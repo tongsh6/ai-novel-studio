@@ -26,6 +26,7 @@ defmodule NovelPersistence.ProseSearchRepo do
   @type hit :: %{
           chapter_id: String.t(),
           chapter_title: String.t(),
+          chapter_seq: pos_integer(),
           snippet: String.t(),
           version: String.t(),
           source_hash: String.t(),
@@ -57,7 +58,9 @@ defmodule NovelPersistence.ProseSearchRepo do
 
     with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
          {:ok, hits} <- indexed_search(work_uuid, query, limit + 1) do
-      sources = Map.new(rows, fn {id, _title, body, version} -> {id, {body, version}} end)
+      sources =
+        Map.new(rows, fn {id, _title, seq, body, version} -> {id, {seq, body, version}} end)
+
       selected = Enum.take(hits, limit)
 
       %{
@@ -120,7 +123,7 @@ defmodule NovelPersistence.ProseSearchRepo do
   defp rebuild(work_uuid, rows, fingerprint) do
     Repo.query!("DELETE FROM prose_search_index WHERE work_id = ?", [work_uuid])
 
-    Enum.each(rows, fn {chapter_id, chapter_title, content, _version} ->
+    Enum.each(rows, fn {chapter_id, chapter_title, _seq, content, _version} ->
       Repo.query!(
         "INSERT INTO prose_search_index(work_id, chapter_id, chapter_title, content) VALUES (?, ?, ?, ?)",
         [work_uuid, chapter_id, chapter_title || "", content]
@@ -163,6 +166,7 @@ defmodule NovelPersistence.ProseSearchRepo do
     |> select([d, s, c], %{
       chapter_id: c.id,
       chapter_title: c.title,
+      chapter_seq: c.seq,
       scene_id: s.id,
       draft_id: d.id,
       revision: d.revision,
@@ -170,11 +174,11 @@ defmodule NovelPersistence.ProseSearchRepo do
     })
     |> Repo.all()
     |> Enum.uniq_by(& &1.scene_id)
-    |> Enum.group_by(&{&1.chapter_id, &1.chapter_title})
-    |> Enum.map(fn {{chapter_id, chapter_title}, scene_rows} ->
+    |> Enum.group_by(&{&1.chapter_id, &1.chapter_title, &1.chapter_seq})
+    |> Enum.map(fn {{chapter_id, chapter_title, chapter_seq}, scene_rows} ->
       body = ReadingProjectionRepo.chapter_prose_text(scene_rows)
-      version = fingerprint({chapter_id, chapter_title, body, scene_rows})
-      {chapter_id, chapter_title, body, version}
+      version = fingerprint({chapter_id, chapter_title, chapter_seq, body, scene_rows})
+      {chapter_id, chapter_title, chapter_seq, body, version}
     end)
     |> Enum.sort_by(&elem(&1, 0))
   end
@@ -183,10 +187,11 @@ defmodule NovelPersistence.ProseSearchRepo do
   # come only from its actual canonical body in the same snapshot. Count is
   # literal, case-sensitive, non-overlapping; a case-folded hit may have zero.
   defp with_navigation(hit, sources, query) do
-    {body, version} = Map.fetch!(sources, hit.chapter_id)
+    {chapter_seq, body, version} = Map.fetch!(sources, hit.chapter_id)
     matches = :binary.matches(body, query)
 
     Map.merge(hit, %{
+      chapter_seq: chapter_seq,
       version: version,
       source_hash: :crypto.hash(:sha256, body) |> Base.encode16(case: :lower),
       prose_total_chars: String.length(body),

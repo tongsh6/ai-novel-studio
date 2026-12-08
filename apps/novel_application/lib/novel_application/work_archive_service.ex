@@ -67,7 +67,19 @@ defmodule NovelApplication.WorkArchiveService do
         Enum.reduce(entries, {[], 0}, fn entry, {refs, start} ->
           finish = start + byte_size(entry.text)
           covered = start >= left_byte and finish <= right_byte
-          refs = if covered, do: [entry.ref | refs], else: refs
+
+          refs =
+            if covered do
+              source =
+                entry
+                |> Map.delete(:text)
+                |> Map.put(:byte_range, %{start: start - left_byte, end: finish - left_byte})
+
+              [source | refs]
+            else
+              refs
+            end
+
           {refs, finish + 1}
         end)
 
@@ -90,7 +102,8 @@ defmodule NovelApplication.WorkArchiveService do
       :crypto.hash(:sha256, :erlang.term_to_binary(entries, [:deterministic]))
       |> Base.encode16(case: :lower)
 
-  defp entry(ref, text), do: %{ref: ref, text: text}
+  defp entry(ref, label, text, metadata \\ %{}),
+    do: Map.merge(metadata, %{ref: ref, label: label, text: text})
 
   defp render_facet(work_id, "profile") do
     p = profile(work_id)
@@ -109,19 +122,19 @@ defmodule NovelApplication.WorkArchiveService do
       |> Enum.reject(fn {_, v} -> is_nil(v) or v == "" end)
       |> Enum.map_join("\n", fn {k, v} -> "#{k}：#{v}" end)
 
-    [entry("archive:profile", if(text == "", do: "作品概况尚未填写。", else: text))]
+    [entry("archive:profile", "作品概况", if(text == "", do: "作品概况尚未填写。", else: text))]
   end
 
   defp render_facet(work_id, "chapters") do
     case ReadingProjectionService.chapter_directory(work_id) do
       [] ->
-        [entry("archive:chapters", "当前尚无章节目录。")]
+        [entry("archive:chapters", "章节目录", "当前尚无章节目录。")]
 
       chapters ->
         Enum.map(chapters, fn c ->
           summary = if is_binary(c.summary) and c.summary != "", do: " — #{c.summary}", else: ""
           prose = if c.has_prose, do: "（已采纳正文 #{c.word_count} 字）", else: "（暂无正文）"
-          entry(c.ref, "第#{c.seq}章 #{c.title} [id=#{c.id}] #{prose}#{summary}")
+          entry(c.ref, c.title, "第#{c.seq}章 #{c.title} #{prose}#{summary}", %{chapter_seq: c.seq})
         end)
     end
   end
@@ -129,23 +142,29 @@ defmodule NovelApplication.WorkArchiveService do
   defp render_facet(work_id, "characters") do
     case characters(work_id) do
       [] ->
-        [entry("archive:characters", "当前尚无已采纳人物档案。")]
+        [entry("archive:characters", "人物档案", "当前尚无已采纳人物档案。")]
 
       chars ->
         Enum.map(chars, fn c ->
           aliases = if c.aliases != [], do: "（别名：#{Enum.join(c.aliases, "、")}）", else: ""
           role = if c.role && c.role != "", do: " · #{c.role}", else: ""
           summary = if c.summary && c.summary != "", do: "：#{c.summary}", else: ""
-          entry("character:#{c.id}", "- #{c.name}#{aliases}#{role}#{summary}")
+          entry("character:#{c.id}", c.name, "- #{c.name}#{aliases}#{role}#{summary}")
         end)
     end
   end
 
   defp render_facet(work_id, "foreshadowing"),
-    do: render_memories(foreshadowing(work_id), "archive:foreshadowing", "当前尚无伏笔或关键剧情事实记录。")
+    do:
+      render_memories(
+        foreshadowing(work_id),
+        "archive:foreshadowing",
+        "伏笔与剧情事实",
+        "当前尚无伏笔或关键剧情事实记录。"
+      )
 
   defp render_facet(work_id, "rules"),
-    do: render_memories(rules(work_id), "archive:rules", "当前尚无世界规则或风格约束记录。")
+    do: render_memories(rules(work_id), "archive:rules", "规则与创作约束", "当前尚无世界规则或风格约束记录。")
 
   defp render_facet(work_id, "stats") do
     s = stats(work_id)
@@ -154,15 +173,22 @@ defmodule NovelApplication.WorkArchiveService do
       "已采纳正文总字数：#{s.words_total}；今日新增：#{s.words_today}；卷数：#{s.volumes}；章节数：#{s.chapters}；" <>
         "已采纳人物：#{s.characters}；已确认设定条目：#{s.memory_items}。"
 
-    [entry("archive:stats", text)]
+    [entry("archive:stats", "作品统计", text)]
   end
 
-  defp render_memories([], ref, empty_text), do: [entry(ref, empty_text)]
+  defp render_memories([], ref, label, empty_text), do: [entry(ref, label, empty_text)]
 
-  defp render_memories(items, _ref, _empty_text) do
+  defp render_memories(items, _ref, label, _empty_text) do
     Enum.map(items, fn item ->
-      prefix = if item.summary && item.summary != "", do: "#{item.summary}：", else: ""
-      entry("memory:#{item.id}", "- [#{item.type}] #{prefix}#{item.content}")
+      named? = is_binary(item.summary) and item.summary != ""
+      prefix = if named?, do: "#{item.summary}：", else: ""
+
+      entry(
+        "memory:#{item.id}",
+        if(named?, do: item.summary, else: label),
+        "- #{prefix}#{item.content}",
+        %{type: item.type}
+      )
     end)
   end
 end

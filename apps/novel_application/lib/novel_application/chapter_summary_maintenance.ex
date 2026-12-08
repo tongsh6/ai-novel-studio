@@ -42,7 +42,13 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
 
       source_hash = :crypto.hash(:sha256, prose) |> Base.encode16(case: :lower)
 
-      with {:ok, summary_text} <- generator.(%{chapter_title: chapter_title, prose_text: prose}),
+      with {:ok, summary_text} <-
+             generator.(%{
+               chapter_title: chapter_title,
+               prose_text: prose,
+               source_ref: source_ref,
+               source_hash: source_hash
+             }),
            summary_text <- String.trim(summary_text),
            true <- summary_text != "" || {:error, :empty_summary},
            {:ok, accepted} <-
@@ -73,21 +79,23 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
     end
   end
 
-  defp generate_summary(%{chapter_title: title, prose_text: prose}) do
-    ir =
-      RequestIR.new(%{
-        context_scope: :operation,
-        run: %{run_id: "summary_" <> Ecto.UUID.generate()},
-        system:
-          RequestIR.system_envelope(run_role: "chapter_summarizer", instructions: @instructions),
-        messages: [
-          RequestIR.message(:user, :author, [
-            RequestIR.text_block("请为《#{title}》提炼章节摘要：\n\n#{prose}")
-          ])
-        ],
-        tools: [],
-        projection: %{tool_choice: "none"}
-      })
+  @doc "摘要的应用任务与实际正文来源；不构造不存在的作者发言。"
+  def summary_request(%{
+        chapter_title: title,
+        prose_text: prose,
+        source_ref: ref,
+        source_hash: hash
+      }) do
+    RequestIR.Operation.text_operation(%{
+      profile_ref: "chapter_summarizer",
+      system: [run_role: "chapter_summarizer", instructions: @instructions],
+      text: "已采纳章节《#{title}》的正文：\n\n#{prose}",
+      source_refs: [%{ref: ref, label: title, version: hash}]
+    })
+  end
+
+  defp generate_summary(input) do
+    ir = summary_request(input)
 
     with {:ok, prepared} <- RequestIR.select_supply(ir),
          {:ok, %{result: %{content: text}}} <-

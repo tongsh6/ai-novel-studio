@@ -8,18 +8,20 @@ defmodule NovelApplication.SessionHistoryTest do
     alias NovelApplication.WorkArchiveService
 
     entries = [
-      %{ref: "character:first", text: String.duplicate("甲", 5997) <> "\r"},
-      %{ref: "character:split", text: "沈砚\r\n末"},
-      %{ref: "character:last", text: "另一位"}
+      %{ref: "character:first", label: "甲", text: String.duplicate("甲", 5997) <> "\r"},
+      %{ref: "character:split", label: "沈砚", text: "沈砚\r\n末"},
+      %{ref: "character:last", label: "另一位", text: "另一位"}
     ]
 
     assert {:ok, first} = WorkArchiveService.page(entries, 0)
-    assert first.refs == ["character:first"]
+    assert [%{ref: "character:first", label: "甲", byte_range: range}] = first.refs
+    assert binary_part(first.text, range.start, range.end - range.start) == hd(entries).text
     assert first.status == "partial"
     assert first.returned_chars == 6000
     assert first.next_offset == 6000
     assert {:ok, last} = WorkArchiveService.page(entries, first.next_offset)
-    assert last.refs == ["character:last"]
+    assert [%{ref: "character:last", label: "另一位", byte_range: range}] = last.refs
+    assert binary_part(last.text, range.start, range.end - range.start) == "另一位"
     assert last.status == "partial"
     assert last.next_offset == nil
     assert last.source_version == first.source_version
@@ -34,8 +36,173 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:ok, whole} = WorkArchiveService.page([List.last(entries)], 0)
     assert whole.status == "ok"
-    assert whole.refs == ["character:last"]
+    assert whole.refs == [%{ref: "character:last", label: "另一位", byte_range: %{start: 0, end: 9}}]
     assert whole.next_offset == nil
+  end
+
+  test "global archive material binding preserves business text and distinguishes same-name entries" do
+    alias NovelApplication.WorkArchiveService
+
+    entries = [
+      %{ref: "archive:profile", label: "作品概况", text: "书名：旧账"},
+      %{ref: "chapter:a", label: "渡口", chapter_seq: 1, text: "第1章 渡口\n沈砚记下 [id=作者原文]"},
+      %{ref: "chapter:b", label: "渡口", chapter_seq: 2, text: "第2章 渡口\n另一场"},
+      %{ref: "character:a", label: "沈砚", text: "沈砚：长者"},
+      %{ref: "character:b", label: "沈砚", text: "沈砚：少年"},
+      %{ref: "memory:a", label: "朱砂信", type: "FORESHADOWING", text: "朱砂信：藏于铜匣"},
+      %{ref: "memory:b", label: "叙事约束", type: "STYLE_RULE", text: "叙事约束：保持克制"},
+      %{ref: "archive:stats", label: "作品统计", text: "章节数：2"}
+    ]
+
+    assert {:ok, page} = WorkArchiveService.page(entries, 0)
+    assert page.text == Enum.map_join(entries, "\n", & &1.text)
+    assert length(page.refs) == length(entries)
+
+    Enum.zip(entries, page.refs)
+    |> Enum.each(fn {entry, source} ->
+      assert Map.drop(source, [:byte_range]) == Map.delete(entry, :text)
+      %{start: start, end: stop} = source.byte_range
+      assert binary_part(page.text, start, stop - start) == entry.text
+    end)
+
+    changed = List.update_at(entries, 1, &%{&1 | ref: "chapter:changed"})
+    assert {:ok, other} = WorkArchiveService.page(changed, 0)
+    assert other.text == page.text
+    refute other.source_version == page.source_version
+  end
+
+  test "search observation keeps actual hit identity, name, chapter sequence and exact snippet together" do
+    alias NovelApplication.AgentTools
+
+    hits = [
+      %{
+        chapter_id: "a",
+        chapter_title: "渡口",
+        chapter_seq: 1,
+        literal_match_count: 2,
+        snippet: "「信」[id=作者原文]"
+      },
+      %{
+        chapter_id: "b",
+        chapter_title: "渡口",
+        chapter_seq: 2,
+        literal_match_count: 1,
+        snippet: "另一封「信」"
+      }
+    ]
+
+    observation =
+      AgentTools.search_observation("信", "search", %{
+        hits: hits,
+        more_chapters: true,
+        source_version: "version-1"
+      })
+
+    assert observation.status == "partial"
+
+    assert observation.coverage == %{
+             "kind" => "search_snippets",
+             "returned" => 2,
+             "more_chapters" => true
+           }
+
+    assert observation.source_refs == [
+             %{ref: "chapter:a", label: "渡口", chapter_seq: 1},
+             %{ref: "chapter:b", label: "渡口", chapter_seq: 2}
+           ]
+
+    assert observation.content["hits"] == [
+             %{"ref" => "chapter:a", "literal_match_count" => 2, "snippet" => "「信」[id=作者原文]"},
+             %{"ref" => "chapter:b", "literal_match_count" => 1, "snippet" => "另一封「信」"}
+           ]
+
+    refute observation.content["summary"] =~ "chapter:"
+    assert observation.versions == %{"observation:search" => "version-1"}
+
+    block = RequestIR.observation_block("search", observation)
+    assert :ok = RequestIR.Observation.validate(block)
+    encoded = RequestIR.Projection.structured_content(block) |> Jason.decode!()
+    assert encoded["data"]["source_refs"] == RequestIR.json_value(observation.source_refs)
+    assert encoded["data"]["content"]["hits"] == observation.content["hits"]
+
+    empty =
+      AgentTools.search_observation("信", "empty", %{
+        hits: [],
+        more_chapters: false,
+        source_version: "version-1"
+      })
+
+    assert empty.source_refs == []
+    assert empty.content["hits"] == []
+    assert empty.content["hit_count"] == 0
+    assert empty.versions == %{"observation:empty" => "version-1"}
+  end
+
+  test "candidate receipt describes only the generated event and keeps the actual title and identity" do
+    alias NovelApplication.AgentTools
+
+    result =
+      AgentTools.execute(
+        "propose_character",
+        %{"name" => "沈砚", "summary" => "原话：ref 与 UUID"},
+        "candidate-call",
+        %{work_id: "work-1", turn_id: "turn-1"}
+      )
+
+    assert result.artifact["title"] == "沈砚"
+    assert result.artifact["payload"]["summary"] == "原话：ref 与 UUID"
+    assert result.artifact["adoption_status"] == "TENTATIVE"
+    id = result.artifact["artifact_id"]
+    assert result.observation.source_refs == [%{ref: "artifact:#{id}", label: "沈砚"}]
+    assert result.observation.content["artifact_id"] == id
+    assert result.observation.content["artifact_type"] == "character_seed"
+    assert result.observation.content["material_kind"] == "proposal_receipt"
+    assert result.observation.content["status"] == "tentative_created"
+    refute Map.has_key?(result.observation.content, "tool")
+    refute result.observation.content["summary"] =~ id
+    assert AgentTools.mutable_source(result.observation) == nil
+  end
+
+  test "automatic chapter summary is an application task, not a fabricated author message" do
+    alias NovelApplication.ChapterSummaryMaintenance
+
+    prose = "沈砚读信。\r\n原文保留 ref、[id=合法设定]。"
+    hash = :crypto.hash(:sha256, prose) |> Base.encode16(case: :lower)
+
+    request =
+      ChapterSummaryMaintenance.summary_request(%{
+        chapter_title: "渡口",
+        prose_text: prose,
+        source_ref: "chapter:actual",
+        source_hash: hash
+      })
+
+    assert request.context_scope == :operation
+    assert request.run[:profile_ref] == "chapter_summarizer"
+    refute Map.has_key?(request.run, :run_id)
+
+    assert [
+             %{
+               role: "application_base",
+               provenance: "application",
+               blocks: [block],
+               source_refs: refs,
+               base_refs: refs
+             }
+           ] = request.messages
+
+    assert refs == [%{ref: "chapter:actual", label: "渡口", version: hash}]
+    assert block.text == "已采纳章节《渡口》的正文：\n\n" <> prose
+    assert request.tools == []
+    assert :ok = RequestIR.validate(request)
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(request, target)
+      encoded = Jason.encode!(wire)
+      assert encoded =~ "非作者原话"
+      assert encoded =~ "渡口"
+      assert encoded =~ "ref、[id=合法设定]"
+    end
   end
 
   test "chapter observation version includes supplied metadata, not just prose bytes" do

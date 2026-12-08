@@ -40,6 +40,64 @@ defmodule NovelApplication.WorkArchiveServiceTest do
         payload: %{"title" => "叙事约束", "content" => "保持冷峻克制", "category" => "style_rule"}
       })
 
+    for seq <- [1, 2] do
+      assert {:ok, _} =
+               adopt_fixture(work.id, %{
+                 artifact_type: "prose_fragment",
+                 payload: %{
+                   "mode" => "create",
+                   "chapter_seq" => seq,
+                   "chapter_title" => "渡口",
+                   "body" => "沈砚读信。第#{seq}段保留 [id=作者原文]。"
+                 }
+               })
+    end
+
+    assert {:ok, chapter_page} = WorkArchiveService.read(work.id, "chapters")
+
+    assert [
+             %{ref: first, label: "渡口", chapter_seq: 1},
+             %{ref: second, label: "渡口", chapter_seq: 2}
+           ] = chapter_page.refs
+
+    refute first == second
+    refute chapter_page.text =~ "[id="
+    assert chapter_page.text =~ "第1章 渡口"
+    assert chapter_page.text =~ "第2章 渡口"
+
+    for facet <- WorkArchiveService.facets() do
+      assert {:ok, page} = WorkArchiveService.read(work.id, facet)
+      assert {:ok, version} = WorkArchiveService.source_version(work.id, facet)
+      assert page.source_version == version
+      assert page.refs != []
+
+      for %{ref: ref, label: label, byte_range: %{start: start, end: stop}} <- page.refs do
+        assert is_binary(ref) and ref != ""
+        assert is_binary(label) and label != ""
+        assert stop > start
+        assert binary_part(page.text, start, stop - start) != ""
+      end
+    end
+
+    assert {:ok, %{refs: [%{type: "FORESHADOWING"}], text: fs_text}} =
+             WorkArchiveService.read(work.id, "foreshadowing")
+
+    refute fs_text =~ "[FORESHADOWING]"
+
+    assert {:ok, %{refs: [%{type: "STYLE_RULE"}], text: rules_text}} =
+             WorkArchiveService.read(work.id, "rules")
+
+    refute rules_text =~ "[STYLE_RULE]"
+
+    context = %{work_id: work.id, turn_id: "read-test"}
+
+    search =
+      NovelApplication.AgentTools.execute("search_prose", %{"query" => "读信"}, "search", context).observation
+
+    assert Enum.sort(Enum.map(search.source_refs, & &1.chapter_seq)) == [1, 2]
+    assert MapSet.new(Enum.map(search.source_refs, & &1.ref)) == MapSet.new([first, second])
+    assert Enum.all?(search.content["hits"], &String.contains?(&1["snippet"], "读信"))
+
     assert {:ok, %{text: profile_text}} = WorkArchiveService.read(work.id, "profile")
     assert profile_text =~ "档案测试"
 

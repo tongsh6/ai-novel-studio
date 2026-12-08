@@ -16,6 +16,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert hit.chapter_id == chapter.id
       assert hit.chapter_title == "第01章：底层灵气账单"
+      assert hit.chapter_seq == 1
       assert hit.snippet =~ "「灵气账单」"
     end
 
@@ -204,9 +205,28 @@ defmodule NovelPersistence.ProseSearchRepoTest do
 
       assert {:ok, %{hits: [renamed]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert renamed.chapter_title == "新章名"
+      assert renamed.chapter_seq == 1
+
+      before_reorder = watermark.()
+      chapter |> Ecto.Changeset.change(seq: 3) |> Repo.update!()
+      assert {:ok, reorder_version} = ProseSearchRepo.source_version(work_id)
+      assert [[_, indexed_version]] = before_reorder
+      refute reorder_version == indexed_version
+      assert watermark.() == before_reorder
+
+      assert {:error, :stale_search_index} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert {:ok, %{hits: [reordered], source_version: ^reorder_version}} =
+               ProseSearchRepo.search(work_id, "灵气账单")
+
+      assert reordered.chapter_seq == 3
+      assert reordered.snippet == renamed.snippet
+      refute reordered.version == renamed.version
+
       refute renamed.version == old.version
 
-      assert {:ok, %{hits: [^renamed]}} =
+      assert {:ok, %{hits: [^reordered]}} =
                ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
 
       current = insert_draft(work_id, scene.id, @prose_01, AdoptionStatus.accepted(), 2)

@@ -47,7 +47,10 @@ defmodule NovelApplication.AgentTools do
         input_schema: %{
           "type" => "object",
           "properties" => %{
-            "chapter_id" => %{"type" => "string", "description" => "章节 UUID"},
+            "chapter_id" => %{
+              "type" => "string",
+              "description" => "章节 UUID；档案或检索的 source_refs 中 chapter:<uuid> 的 UUID 部分"
+            },
             "chapter_seq" => %{"type" => "integer", "minimum" => 1, "description" => "章节序号"},
             "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"}
           }
@@ -323,7 +326,7 @@ defmodule NovelApplication.AgentTools do
         observation: %{
           call_id: call_id,
           status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
-          source_refs: ["chapter:#{ch.id}"],
+          source_refs: [%{ref: "chapter:#{ch.id}", label: ch.title, chapter_seq: ch.seq}],
           versions:
             NovelCommon.RequestIR.Observation.version_binding(
               call_id,
@@ -367,41 +370,55 @@ defmodule NovelApplication.AgentTools do
     limit = parse_pos_int(args["limit"], 5) |> min(10)
 
     case ProseSearchRepo.search(work_id, query, limit: limit) do
-      {:ok, %{hits: hits, more_chapters: more?, source_version: version}} ->
-        summary =
-          if hits == [] do
-            "未在已采纳正文中检索到「#{query}」。"
-          else
-            Enum.map_join(hits, "\n\n", fn h ->
-              "【#{h.chapter_title}】(id=#{h.chapter_id}, 命中 #{h.literal_match_count} 处)\n#{h.snippet}"
-            end)
-          end
-
-        %{
-          observation: %{
-            call_id: call_id,
-            status: if(more?, do: "partial", else: "ok"),
-            source_refs: Enum.map(hits, &"chapter:#{&1.chapter_id}"),
-            versions: NovelCommon.RequestIR.Observation.version_binding(call_id, version),
-            coverage: %{
-              "kind" => "search_snippets",
-              "returned" => length(hits),
-              "more_chapters" => more?
-            },
-            content: %{
-              "tool" => "search_prose",
-              "query" => query,
-              "hit_count" => length(hits),
-              "summary" => summary
-            }
-          },
-          artifact: nil,
-          question: nil
-        }
+      {:ok, result} ->
+        %{observation: search_observation(query, call_id, result), artifact: nil, question: nil}
 
       {:error, reason} ->
         error_result(call_id, "正文检索失败：#{inspect(reason)}")
     end
+  end
+
+  @doc "实际搜索结果的结构化材料；来源引用与逐条片段同源，不把命中冒充全章。"
+  def search_observation(query, call_id, %{
+        hits: hits,
+        more_chapters: more?,
+        source_version: version
+      }) do
+    summary =
+      if hits == [] do
+        "未在已采纳正文中检索到「#{query}」。"
+      else
+        "已在 #{length(hits)} 个章节中找到匹配材料；以下仅为实际命中片段，不是完整章节正文。"
+      end
+
+    %{
+      call_id: call_id,
+      status: if(more?, do: "partial", else: "ok"),
+      source_refs:
+        Enum.map(hits, fn h ->
+          %{ref: "chapter:#{h.chapter_id}", label: h.chapter_title, chapter_seq: h.chapter_seq}
+        end),
+      versions: NovelCommon.RequestIR.Observation.version_binding(call_id, version),
+      coverage: %{
+        "kind" => "search_snippets",
+        "returned" => length(hits),
+        "more_chapters" => more?
+      },
+      content: %{
+        "tool" => "search_prose",
+        "query" => query,
+        "hit_count" => length(hits),
+        "summary" => summary,
+        "hits" =>
+          Enum.map(hits, fn h ->
+            %{
+              "ref" => "chapter:#{h.chapter_id}",
+              "literal_match_count" => h.literal_match_count,
+              "snippet" => h.snippet
+            }
+          end)
+      }
+    }
   end
 
   # Current source qualification uses the same owners as the actual read,
@@ -605,12 +622,13 @@ defmodule NovelApplication.AgentTools do
       observation: %{
         call_id: call_id,
         status: "ok",
-        source_refs: ["artifact:#{artifact_id}"],
+        source_refs: [%{ref: "artifact:#{artifact_id}", label: title}],
         content: %{
-          "tool" => "propose_#{artifact_type}",
+          "material_kind" => "proposal_receipt",
+          "artifact_type" => artifact_type,
           "artifact_id" => artifact_id,
           "status" => "tentative_created",
-          "summary" => "已生成待采纳候选「#{title}」，等待作者在界面中决定采纳、修改后采纳或舍弃。"
+          "summary" => "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
         }
       },
       artifact: artifact,
