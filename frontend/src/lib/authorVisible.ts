@@ -1,12 +1,7 @@
 // 作者可见文本的唯一转换入口：内部 code 必须经 displayName/presentAuthorVisible 转成作者可读文本。
 // 未登记的 code 使用 domain 兜底文案（绝不展示内部 code 本身）。
 
-import {
-  DISPLAY_NAMES,
-  FALLBACKS,
-  FORBIDDEN_TOKENS,
-  type DisplayKind,
-} from "./displayNames";
+import { DISPLAY_NAMES, FALLBACKS, FORBIDDEN_TOKENS, type DisplayKind } from "./displayNames";
 
 /** 品牌类型：只有本模块的转换函数能产出，防止裸 string 冒充作者可见文本。 */
 export type AuthorVisibleText = string & { readonly __authorVisible: unique symbol };

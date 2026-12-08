@@ -388,9 +388,12 @@ export function WorkbenchScreen() {
         idempotency_key: action.idempotency_key,
         ...(editedContent === undefined
           ? {}
-          : { payload: typeof editedContent === "string"
-              ? { edited_content: editedContent }
-              : { edited_items: editedContent } }),
+          : {
+              payload:
+                typeof editedContent === "string"
+                  ? { edited_content: editedContent }
+                  : { edited_items: editedContent },
+            }),
       });
       if (navigation.current !== request) return;
       if (receipt.action_status === "adopted") setStatusNotice(WORKBENCH.adoptionAdoptedNotice);

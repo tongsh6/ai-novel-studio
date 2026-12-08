@@ -42,14 +42,15 @@ export const EditedProseItemSchema = z.object({
 });
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
-export const ProseRevisionItemsSchema = z.array(
-  EditedProseItemSchema.extend({
-    before: z.string(),
-    scene_seq: z.number().int().positive(),
-    target_segment_refs: z.array(z.string()).min(1),
-  }),
-).min(1);
-
+export const ProseRevisionItemsSchema = z
+  .array(
+    EditedProseItemSchema.extend({
+      before: z.string(),
+      scene_seq: z.number().int().positive(),
+      target_segment_refs: z.array(z.string()).min(1),
+    }),
+  )
+  .min(1);
 
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_interaction_id: z.string().min(1),
