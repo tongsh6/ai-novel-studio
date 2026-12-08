@@ -95,7 +95,7 @@ defmodule NovelCommon.RequestIR.Projection do
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
 
   defp scope_header(%{versions: %{"change_reason" => "author_decision_committed"}}),
-    do: "【应用数据 · 已提交的真实作者裁决 · 历史动作及提交时效果，不是当前作品版本或授权】\n"
+    do: "【应用数据 · 已提交的真实作者裁决 · 历史动作或已存裁决及提交时效果，不是当前作品版本或授权；未记录的操作元数据未知】\n"
 
   defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
     do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"

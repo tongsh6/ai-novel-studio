@@ -60,22 +60,12 @@ defmodule NovelPersistence.InteractionRepo do
         extra
       ) do
     fact =
-      %{
-        "artifact_ref" => "artifact:#{entry["artifact_id"]}",
-        "artifact_type" => entry["artifact_type"],
-        "title" => entry["title"],
-        "source_interaction_id" => source.id,
-        "source_session_id" => source.session_id,
-        "source_turn_ref" => source.turn_id,
-        "source_tool_result_ref" => entry["source_tool_result_ref"],
+      adoption_resolution_fact(source, entry, status, extra)
+      |> Map.merge(%{
+        "material_kind" => "committed_action",
         "action_id" => action_id,
-        "action_type" => action_type,
-        "adoption_status" => status
-      }
-      |> Map.merge(
-        Map.take(stringify_keys(extra), ["edited_content", "edited_items", "adopted_effect"])
-      )
-      |> Map.update("adopted_effect", nil, &Map.drop(&1, ["prose_text"]))
+        "action_type" => action_type
+      })
 
     %Interaction{}
     |> Interaction.changeset(%{
@@ -90,15 +80,35 @@ defmodule NovelPersistence.InteractionRepo do
     |> Repo.insert()
   end
 
+  @doc "The actual stored resolution; absent action metadata must remain unknown."
+  def adoption_resolution_fact(source, entry, status, extra) do
+    %{
+      "material_kind" => "recorded_resolution",
+      "work_id" => source.workspace_id,
+      "artifact_ref" => "artifact:#{entry["artifact_id"]}",
+      "artifact_type" => entry["artifact_type"],
+      "title" => entry["title"],
+      "source_interaction_id" => source.id,
+      "source_session_id" => source.session_id,
+      "source_turn_ref" => source.turn_id,
+      "source_tool_result_ref" => entry["source_tool_result_ref"],
+      "adoption_status" => status
+    }
+    |> Map.merge(
+      Map.take(stringify_keys(extra), ["edited_content", "edited_items", "adopted_effect"])
+    )
+    |> Map.update("adopted_effect", nil, &Map.drop(&1, ["prose_text"]))
+  end
+
   @doc "Committed actions in this session, plus actions affecting actually supplied proposals."
-  def committed_adoption_decisions(work_id, session_id, artifact_refs, delivered_ids) do
+  def committed_adoption_decisions(work_id, session_id, artifact_refs, delivered_refs) do
     Interaction
     |> where(
       [i],
       i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
     )
     |> where([i], i.session_id == ^session_id or i.source_ref in ^artifact_refs)
-    |> where([i], i.id not in ^delivered_ids)
+    |> where([i], i.source_ref not in ^delivered_refs)
     |> order_by([i], asc: i.inserted_at, asc: i.id)
     |> Repo.all()
     |> Enum.flat_map(fn row ->
@@ -107,6 +117,7 @@ defmodule NovelPersistence.InteractionRepo do
           [
             Map.merge(fact, %{
               "decision_id" => row.id,
+              "material_kind" => "committed_action",
               "work_id" => row.workspace_id,
               "session_id" => row.session_id,
               "occurred_at" => DateTime.to_iso8601(row.inserted_at)

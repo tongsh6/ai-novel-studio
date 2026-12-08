@@ -51,6 +51,59 @@ defmodule NovelPersistence.AdoptionRepository do
     %{pending_adoptions: pending, resolved_adoptions: resolved}
   end
 
+  @doc "Supply actual committed actions and known resolutions for visible, exactly bound proposals."
+  def decision_materials(work_id, session_id, proposals, delivered_refs) do
+    # One read snapshot: do not read a resolution after a newly committed
+    # action was missed by the first query.
+    Repo.transaction(fn ->
+      proposals = Enum.reject(proposals, &(&1.artifact_ref in delivered_refs))
+      refs = Enum.map(proposals, & &1.artifact_ref)
+      bindings = MapSet.new(proposals, &proposal_binding/1)
+
+      actions =
+        work_id
+        |> InteractionRepo.committed_adoption_decisions(session_id, refs, delivered_refs)
+        |> Enum.filter(fn fact ->
+          fact["session_id"] == session_id or
+            MapSet.member?(bindings, fact_binding(fact))
+        end)
+
+      supplied = MapSet.new(actions, & &1["artifact_ref"])
+
+      remaining = Enum.reject(proposals, &MapSet.member?(supplied, &1.artifact_ref))
+
+      actions ++ recorded_resolutions(work_id, remaining)
+    end)
+  end
+
+  defp recorded_resolutions(_work_id, []), do: []
+
+  defp recorded_resolutions(work_id, proposals) do
+    turn_refs = Enum.map(proposals, & &1.source_turn_ref) |> Enum.uniq()
+    bindings = MapSet.new(proposals, &proposal_binding/1)
+
+    for {row, entry} <- adoption_records(work_id, turn_refs),
+        entry["adoption_status"] in [
+          AdoptionStatus.accepted(),
+          AdoptionStatus.edited_accepted(),
+          AdoptionStatus.discarded()
+        ],
+        fact =
+          InteractionRepo.adoption_resolution_fact(row, entry, entry["adoption_status"], entry),
+        MapSet.member?(bindings, fact_binding(fact)),
+        do: fact
+  end
+
+  defp proposal_binding(proposal),
+    do:
+      {proposal.artifact_ref, proposal.source_session_id, proposal.source_turn_ref,
+       proposal.source_tool_result_ref}
+
+  defp fact_binding(fact),
+    do:
+      {fact["artifact_ref"], fact["source_session_id"], fact["source_turn_ref"],
+       fact["source_tool_result_ref"]}
+
   @doc "Commit the actual available author decision and its work effect together."
   def decide(work_id, session_id, action)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
@@ -217,10 +270,12 @@ defmodule NovelPersistence.AdoptionRepository do
   # A candidate may appear in more than one interaction of the same run.
   # The recorded resolution wins, otherwise its latest actual delivery wins.
   # Both the inbox and the transaction use this single projection.
-  defp adoption_records(work_id) do
+  defp adoption_records(work_id, turn_refs \\ nil) do
+    query = from(i in Interaction, where: i.workspace_id == ^work_id and i.role == "assistant")
+    query = if is_nil(turn_refs), do: query, else: where(query, [i], i.turn_id in ^turn_refs)
+
     rows =
-      Interaction
-      |> where([i], i.workspace_id == ^work_id and i.role == "assistant")
+      query
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 

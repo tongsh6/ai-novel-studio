@@ -109,7 +109,7 @@ defmodule NovelApplication.SessionHistory do
         prepared,
         commit,
         resolve \\ &NovelApplication.AgentTools.source_version/2,
-        decisions \\ &NovelPersistence.InteractionRepo.committed_adoption_decisions/4
+        decisions \\ &NovelPersistence.AdoptionRepository.decision_materials/4
       ) do
     with {:ok, selected} <- RequestIR.select_supply(prepared),
          {:ok, source, selected} <-
@@ -127,47 +127,69 @@ defmodule NovelApplication.SessionHistory do
   end
 
   defp supply_decisions(source, prepared, selected, commit, read) do
-    # A real decision is an event, not a candidate status lookup. Other
-    # sessions contribute only actions tied to an actually supplied proposal.
-    artifact_refs =
-      for %{content: %{"status" => "tentative_created", "artifact_id" => id}} <-
-            RequestIR.Observation.visible_observations(selected),
+    # Only real native proposal observations in the actual supplied window.
+    proposals =
+      for %{
+            role: "tool",
+            provenance: "tool_result",
+            canonical_ref: %{session_id: session_id, parent_turn_ref: turn_ref},
+            blocks: blocks
+          } <- selected.messages,
+          %{
+            type: "observation",
+            call_id: call_id,
+            content: %{"status" => "tentative_created", "artifact_id" => id}
+          } <- blocks,
           is_binary(id),
-          do: "artifact:#{id}"
+          is_binary(session_id),
+          is_binary(turn_ref),
+          is_binary(call_id) do
+        %{
+          artifact_ref: "artifact:#{id}",
+          source_session_id: session_id,
+          source_turn_ref: turn_ref,
+          source_tool_result_ref: call_id
+        }
+      end
 
     delivered =
       for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} <-
             source.messages,
           fact <- facts,
-          do: fact["decision_id"]
+          do: fact["artifact_ref"]
 
-    facts =
-      read.(
-        selected.run.work_id,
-        selected.run.session_id,
-        Enum.uniq(artifact_refs),
-        Enum.uniq(delivered)
-      )
+    with {:ok, facts} <-
+           read.(
+             selected.run.work_id,
+             selected.run.session_id,
+             Enum.uniq(proposals),
+             Enum.uniq(delivered)
+           ) do
+      message =
+        if facts != [] do
+          RequestIR.message(
+            :scope_update,
+            :application,
+            [
+              RequestIR.scope_block(%{
+                "work_id" => selected.run.work_id,
+                "author_decisions" => facts
+              })
+            ],
+            %{
+              versions: %{"change_reason" => "author_decision_committed"},
+              source_refs:
+                facts
+                |> Enum.map(
+                  &%{ref: "interaction:#{&1["decision_id"] || &1["source_interaction_id"]}"}
+                )
+                |> Enum.uniq()
+            }
+          )
+        end
 
-    message =
-      if facts != [] do
-        RequestIR.message(
-          :scope_update,
-          :application,
-          [
-            RequestIR.scope_block(%{
-              "work_id" => selected.run.work_id,
-              "author_decisions" => facts
-            })
-          ],
-          %{
-            versions: %{"change_reason" => "author_decision_committed"},
-            source_refs: Enum.map(facts, &%{ref: "interaction:#{&1["decision_id"]}"})
-          }
-        )
-      end
-
-    commit_preparation(source, prepared, selected, commit, message)
+      commit_preparation(source, prepared, selected, commit, message)
+    end
   end
 
   # Only actual supplied observations, once per mutable source.

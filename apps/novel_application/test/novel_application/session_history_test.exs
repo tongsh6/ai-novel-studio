@@ -318,10 +318,18 @@ defmodule NovelApplication.SessionHistoryTest do
 
     parent = self()
 
-    read = fn "work-1", "session-a", refs, delivered ->
-      assert refs == [ref]
+    read = fn "work-1", "session-a", proposals, delivered ->
+      assert proposals == [
+               %{
+                 artifact_ref: ref,
+                 source_session_id: "session-a",
+                 source_turn_ref: "turn-a",
+                 source_tool_result_ref: "proposal"
+               }
+             ]
+
       send(parent, {:decision_read, delivered})
-      if "decision-1" in delivered, do: [], else: [action]
+      {:ok, if(ref in delivered, do: [], else: [action])}
     end
 
     commit = fn sequence, message ->
@@ -360,13 +368,49 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, again, _} =
              SessionHistory.prepare_execution(next, next, commit, no_mutable, read)
 
-    assert_receive {:decision_read, ["decision-1"]}
+    assert_receive {:decision_read, [^ref]}
     refute_receive {:decision_commit, _, _}, 0
 
     assert Enum.count(
              again.messages,
              &(get_in(&1, [:versions, "change_reason"]) == "author_decision_committed")
            ) == 1
+
+    recorded =
+      NovelPersistence.InteractionRepo.adoption_resolution_fact(
+        %{
+          id: "source-interaction",
+          workspace_id: "work-1",
+          session_id: "session-a",
+          turn_id: "turn-a"
+        },
+        proposal.artifact,
+        "DISCARDED",
+        %{}
+      )
+
+    assert recorded["material_kind"] == "recorded_resolution"
+    refute Map.has_key?(recorded, "decision_id")
+    refute Map.has_key?(recorded, "session_id")
+    refute Map.has_key?(recorded, "occurred_at")
+
+    assert {:ok, historical, _} =
+             SessionHistory.prepare_execution(source, source, commit, no_mutable, fn _, _, _, _ ->
+               {:ok, [recorded]}
+             end)
+
+    assert_receive {:decision_commit, 5, stored_resolution}
+    assert stored_resolution.source_refs == [%{ref: "interaction:source-interaction"}]
+    assert hd(stored_resolution.blocks).content["author_decisions"] == [recorded]
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, body} = RequestIR.Projection.project(historical, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "recorded_resolution"
+      assert wire =~ "DISCARDED"
+      refute wire =~ "occurred_at"
+      refute wire =~ "decision-1"
+    end
 
     assert {:error, :session_history_changed} =
              SessionHistory.prepare_execution(
@@ -487,7 +531,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:ok, actual, preflight} =
              SessionHistory.prepare_execution(source, source, commit, resolve, fn _, _, _, _ ->
-               []
+               {:ok, []}
              end)
 
     assert is_function(preflight, 1)
@@ -528,7 +572,7 @@ defmodule NovelApplication.SessionHistoryTest do
                                                                                         _,
                                                                                         _,
                                                                                         _ ->
-               []
+               {:ok, []}
              end)
 
     assert_receive {:resolve, {:archive, "characters"}}
@@ -546,7 +590,7 @@ defmodule NovelApplication.SessionHistoryTest do
                source,
                fn _, _ -> {:error, :session_history_changed} end,
                resolve,
-               fn _, _, _, _ -> [] end
+               fn _, _, _, _ -> {:ok, []} end
              )
   end
 

@@ -117,6 +117,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       propose_fixture(work.id, %{
         artifact_type: "character_seed",
         title: "沈砚",
+        source_tool_result_ref: "proposal-call",
         payload: %{"name" => "沈砚", "summary" => "35岁"}
       })
 
@@ -163,7 +164,107 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], []) ==
              [fact]
 
+    # Verify the same read boundary actually used by SessionHistory.
+    binding = %{
+      artifact_ref: ref,
+      source_session_id: source.session_id,
+      source_turn_ref: source.turn_id,
+      source_tool_result_ref: "proposal-call"
+    }
+
+    assert {:ok, [^fact]} =
+             AdoptionRepository.decision_materials(work.id, source.session_id, [binding], [])
+
+    assert {:ok, [^fact]} =
+             AdoptionRepository.decision_materials(work.id, operation_session.id, [], [])
+
+    assert {:ok, []} =
+             AdoptionRepository.decision_materials(work.id, source.session_id, [binding], [ref])
+
+    assert {:ok, []} =
+             AdoptionRepository.decision_materials(
+               work.id,
+               source.session_id,
+               [Map.put(binding, :source_tool_result_ref, "unrelated-call")],
+               []
+             )
+
+    assert {:ok, []} =
+             AdoptionRepository.decision_materials(
+               other_work.id,
+               foreign_session.id,
+               [binding],
+               []
+             )
+
+    assert fact["material_kind"] == "committed_action"
+
     assert WorkSessionRepo.transcript(operation_session.id) == []
+  end
+
+  test "recorded resolution is supplied for the exact visible proposal without inventing an action" do
+    alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
+
+    {:ok, work} = WorkRepo.create(%{title: "历史裁决"})
+    {:ok, foreign} = WorkRepo.create(%{title: "外部作品"})
+    {:ok, foreign_session} = WorkSessionRepo.ensure_active_for_work(foreign.id)
+
+    {row, action} =
+      propose_fixture(work.id, %{
+        artifact_type: "character_seed",
+        title: "沈砚",
+        source_tool_result_ref: "actual-call",
+        payload: %{"name" => "沈砚", "summary" => "35岁"}
+      })
+
+    # This represents an already stored actual discard, whose original
+    # schema did not record the operation session or time.
+    assert {:ok, _, _} =
+             InteractionRepo.update_artifact_status(row, action["target_ref"], "DISCARDED")
+
+    ref = "artifact:#{action["target_ref"]}"
+
+    binding = %{
+      artifact_ref: ref,
+      source_session_id: row.session_id,
+      source_turn_ref: row.turn_id,
+      source_tool_result_ref: "actual-call"
+    }
+
+    assert {:ok, [fact]} =
+             AdoptionRepository.decision_materials(work.id, row.session_id, [binding], [])
+
+    assert fact["adoption_status"] == "DISCARDED"
+    assert fact["material_kind"] == "recorded_resolution"
+    assert fact["source_interaction_id"] == row.id
+    assert fact["artifact_ref"] == ref
+    refute Map.has_key?(fact, "decision_id")
+    refute Map.has_key?(fact, "occurred_at")
+    refute Map.has_key?(fact, "session_id")
+
+    assert {:ok, []} =
+             AdoptionRepository.decision_materials(work.id, row.session_id, [binding], [ref])
+
+    assert {:ok, []} = AdoptionRepository.decision_materials(work.id, row.session_id, [], [])
+
+    for {key, value} <- [
+          source_tool_result_ref: "wrong-call",
+          source_turn_ref: "wrong-turn",
+          source_session_id: foreign_session.id
+        ] do
+      assert {:ok, []} =
+               AdoptionRepository.decision_materials(
+                 work.id,
+                 row.session_id,
+                 [Map.put(binding, key, value)],
+                 []
+               )
+    end
+
+    assert {:ok, []} =
+             AdoptionRepository.decision_materials(foreign.id, foreign_session.id, [binding], [])
+
+    assert InteractionRepo.committed_adoption_decisions(work.id, row.session_id, [ref], []) == []
   end
 
   test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
@@ -425,7 +526,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
                work_id,
                row.session_id,
                [],
-               [decision["decision_id"]]
+               [decision["artifact_ref"]]
              ) == []
     after
       Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
