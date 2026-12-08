@@ -612,11 +612,12 @@ export function WorkbenchScreen() {
         onConfirmDiscard={(work) => void handleDiscardWork(work)}
       />
 
-      <ProviderSettingsDialog
-        open={providerDialogOpen}
-        onOpenChange={setProviderDialogOpen}
-        onSaved={refreshProviderHealth}
-      />
+      {providerDialogOpen && (
+        <ProviderSettingsDialog
+          onClose={() => setProviderDialogOpen(false)}
+          onSaved={refreshProviderHealth}
+        />
+      )}
 
       <ExportBookDialog state={exportState} />
     </div>

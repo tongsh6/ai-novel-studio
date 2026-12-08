@@ -26,16 +26,11 @@ import { ModelContextWindowSettings } from "./ModelContextWindowSettings";
 import styles from "./ProviderSettingsDialog.module.css";
 
 export interface ProviderSettingsDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onSaved: () => Promise<void> | void;
 }
 
-export function ProviderSettingsDialog({
-  open,
-  onOpenChange,
-  onSaved,
-}: ProviderSettingsDialogProps) {
+export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDialogProps) {
   const [options, setOptions] = useState<ProviderOptionsResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>("lmstudio");
   const [model, setModel] = useState("");
@@ -46,10 +41,7 @@ export function ProviderSettingsDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
-    setStatusMessage(null);
-    setModels([]);
     void getProviderOptions()
       .then((opts) => {
         if (!active) return;
@@ -70,13 +62,16 @@ export function ProviderSettingsDialog({
     return () => {
       active = false;
     };
-  }, [open]);
+  }, []);
 
   const activeProviderOption = options?.providers.find(
     (provider) => provider.id === selectedProvider,
   );
 
+  const ready = Boolean(activeProviderOption);
+
   const handleRefreshModels = async () => {
+    if (!ready || busy) return;
     setBusy(true);
     setStatusMessage(null);
     try {
@@ -93,6 +88,7 @@ export function ProviderSettingsDialog({
   };
 
   const handleTest = async () => {
+    if (!ready || busy) return;
     setBusy(true);
     setStatusMessage(null);
     try {
@@ -109,6 +105,7 @@ export function ProviderSettingsDialog({
   };
 
   const handleSave = async () => {
+    if (!ready || busy) return;
     setBusy(true);
     setStatusMessage(null);
     try {
@@ -121,7 +118,7 @@ export function ProviderSettingsDialog({
       setApiKey("");
       await onSaved();
       setStatusMessage(SETTINGS.savedNotice);
-      onOpenChange(false);
+      onClose();
     } catch (err) {
       setStatusMessage(SETTINGS.saveFailed(err instanceof Error ? err.message : String(err)));
     } finally {
@@ -130,11 +127,17 @@ export function ProviderSettingsDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} size="md">
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !busy) onClose();
+      }}
+      size="md"
+    >
       <DialogHeader
         title={SETTINGS.dialogTitle}
         trailing={
-          <IconButton label={COMMON.close} onClick={() => onOpenChange(false)}>
+          <IconButton label={COMMON.close} disabled={busy} onClick={onClose}>
             <X size={15} aria-hidden="true" />
           </IconButton>
         }
@@ -145,6 +148,7 @@ export function ProviderSettingsDialog({
           <Select
             id="provider-select"
             autoFocus
+            disabled={!ready || busy}
             value={selectedProvider}
             onChange={(event) => {
               const id = event.target.value as ProviderId;
@@ -152,6 +156,7 @@ export function ProviderSettingsDialog({
               const opt = options?.providers.find((provider) => provider.id === id);
               setModel(opt?.model ?? "");
               setEndpoint(opt?.endpoint ?? "");
+              setApiKey("");
               setModels([]);
             }}
           >
@@ -167,6 +172,7 @@ export function ProviderSettingsDialog({
           <Field label={SETTINGS.endpointLabel} htmlFor="provider-endpoint">
             <Input
               id="provider-endpoint"
+              disabled={busy}
               value={endpoint}
               onChange={(event) => setEndpoint(event.target.value)}
               placeholder={SETTINGS.endpointPlaceholder}
@@ -187,6 +193,7 @@ export function ProviderSettingsDialog({
             <Input
               id="provider-api-key"
               type="password"
+              disabled={busy}
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
               placeholder={SETTINGS.apiKeyPlaceholder}
@@ -198,6 +205,7 @@ export function ProviderSettingsDialog({
           <div className={styles.modelRow}>
             <Input
               id="provider-model"
+              disabled={!ready || busy}
               list="provider-models-list"
               value={model}
               onChange={(event) => setModel(event.target.value)}
@@ -211,7 +219,7 @@ export function ProviderSettingsDialog({
             <Button
               variant="secondary"
               size="lg"
-              disabled={busy}
+              disabled={!ready || busy}
               leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
               onClick={() => void handleRefreshModels()}
             >
@@ -225,7 +233,7 @@ export function ProviderSettingsDialog({
             <ChevronRight size={14} className={styles.advancedChevron} aria-hidden="true" />
             <span>{SETTINGS.advancedHeading}</span>
           </summary>
-          <ModelContextWindowSettings provider={selectedProvider} />
+          {ready && <ModelContextWindowSettings provider={selectedProvider} />}
         </details>
       </DialogBody>
 
@@ -238,15 +246,26 @@ export function ProviderSettingsDialog({
           ) : null
         }
         leading={
-          <Button variant="secondary" size="md" disabled={busy} onClick={() => void handleTest()}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={!ready || busy}
+            onClick={() => void handleTest()}
+          >
             {SETTINGS.testConnection}
           </Button>
         }
       >
-        <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>
+        <Button variant="ghost" size="md" disabled={busy} onClick={onClose}>
           {COMMON.close}
         </Button>
-        <Button variant="primary" size="md" loading={busy} onClick={() => void handleSave()}>
+        <Button
+          variant="primary"
+          size="md"
+          disabled={!ready}
+          loading={busy}
+          onClick={() => void handleSave()}
+        >
           {COMMON.save}
         </Button>
       </DialogFooter>
