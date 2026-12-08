@@ -187,7 +187,7 @@ defmodule NovelCommon.RequestIR.Projection do
             ok?,
             if(ok?, do: nil, else: status),
             if(ok?, do: nil, else: result_text(block["content"], "summary")),
-            observation_identity(block["content"])
+            RequestIR.Observation.identity(block)
           )
 
         %{"type" => "validation_result", "status" => status} ->
@@ -228,12 +228,6 @@ defmodule NovelCommon.RequestIR.Projection do
   end
 
   defp result_text(_value, _key), do: nil
-
-  defp observation_identity(%{"observation_ref" => "observation:" <> identity = ref})
-       when identity != "",
-       do: ref
-
-  defp observation_identity(_content), do: nil
 
   @doc "IR 的 JSON 值边界；单一实现在 `RequestIR.json_value/1`，投影不复制。"
   defdelegate json_value(value), to: RequestIR

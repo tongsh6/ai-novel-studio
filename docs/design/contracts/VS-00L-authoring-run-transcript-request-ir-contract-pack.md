@@ -36,7 +36,7 @@
 | I-ART-1 | AgentRun 唯一事实源；IR 可由 run 事实重建；provider 私有 response id/推理签名/缓存元数据不入事实源 | 用 `previous_response_id` 代替项目 trace |
 | I-ART-2 | 作者原话独立 `user` 消息，provenance=author，字节不变、可追溯 | 把作者话与规则拼成一段 application 文本 |
 | I-ART-3 | `application_base` provenance=application，不冒充作者新指令或模型输出 | 把 Base 渲染成 `user` 角色假装作者要求 |
-| I-ART-4 | 观察必须绑定真实查询与 `call_id`，并以 status 如实表达 ok/partial/truncated/unavailable/stale；失败不得渲染为完整事实 | 读取失败仍输出“作品没有该事实” |
+| I-ART-4 | 观察必须绑定真实查询与 `call_id`，并以 status 如实表达 ok/partial/truncated/unavailable/stale；直接原生观察的资格身份由已有唯一 canonical `call_id` 确定性派生 `observation:<call_id>`，与三 wire 的 observation_ref 同源，不另存身份、不改变原始读取状态或授予额外材料资格；原有显式叶观察身份保持真实。失败不得渲染为完整事实；当前失效须由真实来源核定，不能仅凭身份推断 | 读取失败仍输出“作品没有该事实”，或原生结果无身份而使已声明失效不能生效 |
 | I-ART-5 | 工具校验失败是该 tool_call 的原生失败结果回流；不得追加 `user` 消息冒充纠错历史 | `user: 你刚才漏了…` |
 | I-ART-6 | 模型动作集只有只读/计划/创作/提问/报告缺口；不存在 adopt/canon_write/自我批准工具 | 工具名为 `accept_candidate` |
 | I-ART-7 | 压缩只经显式 checkpoint；canonical 完整保留覆盖选择器、来源 refs、版本与省略范围；可信 Session 的实际供给携带必要摘要与真实回查地址（§20.8.3）；作者原文与 artifact 字节可回查 | 静默截断 transcript |

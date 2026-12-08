@@ -90,6 +90,23 @@ defmodule NovelCommon.RequestIR.Observation do
   defp qualifications(%{supply: %{observation_coverage: coverage}}), do: coverage
   defp qualifications(%{messages: messages}), do: Scope.observation_coverage(messages)
 
+  @doc "观察身份与原生工具调用同源，不新增持久字段；显式叶观察保留自身身份。"
+  def identity(observation) when is_map(observation) do
+    content = Map.get(observation, :content) || Map.get(observation, "content")
+
+    case content do
+      %{"observation_ref" => "observation:" <> id = ref} when id != "" ->
+        ref
+
+      _ ->
+        call_id = Map.get(observation, :call_id) || Map.get(observation, "call_id")
+        type = Map.get(observation, :type) || Map.get(observation, "type")
+
+        if type == "observation" and is_binary(call_id) and call_id != "",
+          do: "observation:" <> call_id
+    end
+  end
+
   @doc false
   def supplied_identities(messages) do
     # Include the aggregate parent as well as its actual leaves. This pure
@@ -106,8 +123,9 @@ defmodule NovelCommon.RequestIR.Observation do
             []
         end
 
-      for %{content: %{"observation_ref" => "observation:" <> id = ref}} <- leaves ++ parents,
-          id != "",
+      for observation <- leaves ++ parents,
+          ref = identity(observation),
+          is_binary(ref),
           do: ref
     end)
     |> MapSet.new()
@@ -121,11 +139,11 @@ defmodule NovelCommon.RequestIR.Observation do
   end
 
   defp qualify(
-         %{content: %{"observation_ref" => ref}, status: status} = observation,
+         %{status: status} = observation,
          qualifications
        )
        when status in ["ok", "partial", "truncated"] do
-    case Map.get(qualifications, ref) do
+    case Map.get(qualifications, identity(observation)) do
       "stale" ->
         %{observation | status: "stale"}
 
@@ -230,12 +248,7 @@ defmodule NovelCommon.RequestIR.Observation do
   defp payload_refs(observation) do
     sources = Map.get(observation, :source_refs, [])
 
-    identity =
-      case Map.get(observation, :content) do
-        %{"observation_ref" => "observation:" <> _identity = ref} -> [ref]
-        _ -> []
-      end
-
+    identity = List.wrap(identity(observation))
     if is_list(sources), do: sources ++ identity, else: identity
   end
 

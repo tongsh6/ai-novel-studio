@@ -822,6 +822,79 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert RequestIR.Scope.current_base_supply(after_update.messages, "run-g1") == scope
     end
 
+    test "原生观察的 canonical 调用身份同时用于 wire 与当前失效资格" do
+      old =
+        RequestIR.observation_block("live-read-1", %{
+          status: "ok",
+          source_refs: ["archive:profile"],
+          content: %{"tool" => "read_archive", "facet" => "profile", "summary" => "旧记录：三条驿道"}
+        })
+
+      current =
+        RequestIR.observation_block("live-read-2", %{
+          status: "ok",
+          source_refs: ["archive:profile"],
+          content: %{"tool" => "read_archive", "facet" => "profile", "summary" => "现行记录：两条驿道"}
+        })
+
+      qualification =
+        message(
+          :scope_update,
+          :application,
+          [
+            RequestIR.scope_block(%{
+              "work_id" => "work-1",
+              "coverage" => %{"observation:live-read-1" => %{"status" => "stale"}}
+            })
+          ],
+          %{versions: %{"change_reason" => "observation_qualification_changed"}}
+        )
+
+      messages =
+        g1_messages() ++
+          [
+            message(:assistant, :model, [
+              RequestIR.tool_call_block("read_archive", %{"facet" => "profile"}, "live-read-1")
+            ]),
+            message(:tool, :tool_result, [old]),
+            qualification,
+            message(:assistant, :model, [
+              RequestIR.tool_call_block("read_archive", %{"facet" => "profile"}, "live-read-2")
+            ]),
+            message(:tool, :tool_result, [current])
+          ]
+
+      source =
+        ir(messages,
+          tools: [%{name: "read_archive", description: "读取档案", input_schema: %{type: "object"}}]
+        )
+
+      assert {:ok, selected} = RequestIR.select_supply(source)
+
+      assert RequestIR.Observation.supplied_identities(selected.messages) ==
+               MapSet.new(["observation:live-read-1", "observation:live-read-2"])
+
+      assert Enum.map(RequestIR.Observation.visible_observations(selected), & &1.status) ==
+               ["stale", "ok"]
+
+      assert [^current] = RequestIR.Observation.usable_observations(selected)
+      assert old.status == "ok"
+
+      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+        assert {:ok, wire} = Projection.project(source, target)
+        encoded = Jason.encode!(wire)
+        assert encoded =~ "observation:live-read-1"
+        assert encoded =~ "observation:live-read-2"
+        assert encoded =~ "旧记录：三条驿道"
+        assert encoded =~ "现行记录：两条驿道"
+      end
+
+      assert Jason.decode!(Projection.structured_content(old))["observation_ref"] ==
+               "observation:live-read-1"
+
+      refute Map.has_key?(old.content, "observation_ref")
+    end
+
     test "三种投影无文本 scope 仍等价且保留历史证据、顺序和版本" do
       scope = fn state, revision ->
         content = %{
