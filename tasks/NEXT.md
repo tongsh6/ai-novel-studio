@@ -6,7 +6,7 @@
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
 | 架构收敛后实窗/实模重锚 | **2026-11-29 ~ 2026-12-07 已完成从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮代码必要性收敛**（全程前因后果、节点实测与退役清单见 [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../docs/project-ledger.md)）：退役静态契约快照/codegen、外层验收与递归测试、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) / [00f](../docs/design/00f-capability-atlas.md) |
-| B87 R19 | doing / NOT PASS。历史 A/B 已退出；完整后端437/437。方案 C 历史原文导航通过；C9 核心能力限域结案、原强制样例退役；编辑后采纳归整体回归。ref CP1–CP5 材料资格机制获7轮真实 Tauri/Splash 证据，旧失效/重读、有效复用、分页与跨作拒收成立；普通作者表达内部标识、技术讨论附加偏差仍 PARTIAL，优先核责任而非重跑机制。单库已回收。原 EXITED 续行、整理终态/重复整理及其余独立门禁保持。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
+| B87 R19 | doing / NOT PASS。历史 A/B 已退出；上轮全后端437/437。方案 C 历史原文导航通过；C9、ref 核心能力限域结案，原失败/表达 PARTIAL 保留。ref 真实7轮材料机制已证，本次全局材料分离/Base/摘要来源修正无库264/264，受影响集成归最终回归；不再重跑专属语言样例。下一步核当前采纳回归（含编辑后采纳、候选裁决状态供给）、原 EXITED 续行、整理终态/重复整理及其余独立门禁。未建库、上轮单库已回收。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
 | B91 §13.10 | S0–S3 核心收敛；S4 DB竞争/回滚、后端425/425、真实阅读定位及采纳/舍弃、等待作者与物理生成期间重订阅同 run、实际停止/补充、停止后续行均已证。离开期间完成、完整分页顺序和连接故障原生补证仍待核；本轮唯一合成库和任务进程已收回，不重复通过项。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
 
 ## 后续候选
