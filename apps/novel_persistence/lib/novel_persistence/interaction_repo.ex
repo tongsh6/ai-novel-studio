@@ -4,6 +4,8 @@ defmodule NovelPersistence.InteractionRepo do
   保持与既有 SQLite `interactions.content`（JSON map）格式完全兼容。
   """
 
+  import Ecto.Query
+
   alias NovelFoundation.ID
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
@@ -44,6 +46,77 @@ defmodule NovelPersistence.InteractionRepo do
       }
     })
     |> Repo.insert()
+  end
+
+  @doc "Record a real committed author decision in the action's session, not a fictional dialogue turn."
+  def record_adoption_decision(
+        work_id,
+        session_id,
+        source,
+        entry,
+        action_id,
+        action_type,
+        status,
+        extra
+      ) do
+    fact =
+      %{
+        "artifact_ref" => "artifact:#{entry["artifact_id"]}",
+        "artifact_type" => entry["artifact_type"],
+        "title" => entry["title"],
+        "source_interaction_id" => source.id,
+        "source_session_id" => source.session_id,
+        "source_turn_ref" => source.turn_id,
+        "source_tool_result_ref" => entry["source_tool_result_ref"],
+        "action_id" => action_id,
+        "action_type" => action_type,
+        "adoption_status" => status
+      }
+      |> Map.merge(
+        Map.take(stringify_keys(extra), ["edited_content", "edited_items", "adopted_effect"])
+      )
+      |> Map.update("adopted_effect", nil, &Map.drop(&1, ["prose_text"]))
+
+    %Interaction{}
+    |> Interaction.changeset(%{
+      workspace_id: work_id,
+      session_id: session_id,
+      turn_id: action_id,
+      role: "system",
+      source_type: "artifact",
+      source_ref: fact["artifact_ref"],
+      content: %{"author_decision" => fact}
+    })
+    |> Repo.insert()
+  end
+
+  @doc "Committed actions in this session, plus actions affecting actually supplied proposals."
+  def committed_adoption_decisions(work_id, session_id, artifact_refs, delivered_ids) do
+    Interaction
+    |> where(
+      [i],
+      i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
+    )
+    |> where([i], i.session_id == ^session_id or i.source_ref in ^artifact_refs)
+    |> where([i], i.id not in ^delivered_ids)
+    |> order_by([i], asc: i.inserted_at, asc: i.id)
+    |> Repo.all()
+    |> Enum.flat_map(fn row ->
+      case row.content do
+        %{"author_decision" => fact} ->
+          [
+            Map.merge(fact, %{
+              "decision_id" => row.id,
+              "work_id" => row.workspace_id,
+              "session_id" => row.session_id,
+              "occurred_at" => DateTime.to_iso8601(row.inserted_at)
+            })
+          ]
+
+        _ ->
+          []
+      end
+    end)
   end
 
   @spec update_artifact_status(Interaction.t(), String.t(), String.t(), map()) ::

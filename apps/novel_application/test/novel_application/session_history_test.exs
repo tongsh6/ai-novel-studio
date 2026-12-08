@@ -231,6 +231,153 @@ defmodule NovelApplication.SessionHistoryTest do
     end
   end
 
+  test "author decision delivery follows actual session and supplied proposal identity, preserves history and Base" do
+    alias NovelApplication.AgentTools
+
+    run = %{
+      run_id: "run-a",
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-a",
+      parent_turn_ref: "turn-a"
+    }
+
+    work_ref = %{ref: "work:work-1"}
+
+    base =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work-1",
+            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
+            operation_materials: %{},
+            coverage: %{"work:work-1" => %{status: "complete"}}
+          })
+        ],
+        %{source_refs: [work_ref], base_refs: [work_ref]}
+      )
+
+    args = %{"name" => "沈砚", "summary" => "35岁"}
+
+    proposal =
+      AgentTools.execute("propose_character", args, "proposal", %{
+        work_id: "work-1",
+        turn_id: "turn-a"
+      })
+
+    id = proposal.artifact["artifact_id"]
+    ref = "artifact:#{id}"
+
+    messages =
+      [
+        RequestIR.message(:application_base, :application, [
+          RequestIR.text_block(RequestIR.application_base_text())
+        ]),
+        base,
+        RequestIR.message(:user, :author, [RequestIR.text_block("讨论人物")], %{
+          source_refs: [%{ref: "author_input:turn-a"}]
+        }),
+        RequestIR.message(:assistant, :model, [
+          RequestIR.tool_call_block("propose_character", args, "proposal")
+        ]),
+        RequestIR.message(:tool, :tool_result, [
+          RequestIR.observation_block("proposal", proposal.observation)
+        ])
+      ]
+      |> Enum.with_index(1)
+      |> Enum.map(fn {m, n} ->
+        Map.put(
+          m,
+          :canonical_ref,
+          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
+        )
+      end)
+
+    source = SessionHistory.build_request_ir(run, messages, AgentTools.specs())
+
+    action = %{
+      "decision_id" => "decision-1",
+      "work_id" => "work-1",
+      "session_id" => "session-b",
+      "source_session_id" => "session-a",
+      "source_turn_ref" => "turn-a",
+      "source_interaction_id" => "source-interaction",
+      "source_tool_result_ref" => "proposal",
+      "artifact_ref" => ref,
+      "title" => "沈砚",
+      "artifact_type" => "character_seed",
+      "action_id" => "edit_then_accept:#{id}",
+      "action_type" => "edit_then_accept",
+      "adoption_status" => "EDITED_ACCEPTED",
+      "edited_content" => "42岁\r\n作者原话",
+      "adopted_effect" => %{"kind" => "character", "character_id" => "character-1"},
+      "occurred_at" => "2026-12-08T12:00:00Z"
+    }
+
+    parent = self()
+
+    read = fn "work-1", "session-a", refs, delivered ->
+      assert refs == [ref]
+      send(parent, {:decision_read, delivered})
+      if "decision-1" in delivered, do: [], else: [action]
+    end
+
+    commit = fn sequence, message ->
+      send(parent, {:decision_commit, sequence, message})
+      {:ok, 1}
+    end
+
+    no_mutable = fn _, _ -> flunk("proposal is not a mutable work read") end
+
+    assert {:ok, actual, _} =
+             SessionHistory.prepare_execution(source, source, commit, no_mutable, read)
+
+    assert_receive {:decision_read, []}
+    assert_receive {:decision_commit, 5, supplied}
+    assert supplied.canonical_ref.sequence == 6
+    assert supplied.source_refs == [%{ref: "interaction:decision-1"}]
+    assert hd(supplied.blocks).content["author_decisions"] == [action]
+    assert RequestIR.Scope.active_supply(actual) == Enum.at(messages, 1)
+    assert source.messages == messages
+
+    assert RequestIR.Observation.visible_observations(actual)
+           |> Enum.map(& &1.content["artifact_id"]) == [id]
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, body} = RequestIR.Projection.project(actual, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "已提交的真实作者裁决"
+      assert wire =~ "EDITED_ACCEPTED"
+      assert wire =~ "42岁"
+      assert wire =~ "35岁"
+      assert wire =~ "session-b"
+    end
+
+    next = %{source | messages: messages ++ [supplied]}
+
+    assert {:ok, again, _} =
+             SessionHistory.prepare_execution(next, next, commit, no_mutable, read)
+
+    assert_receive {:decision_read, ["decision-1"]}
+    refute_receive {:decision_commit, _, _}, 0
+
+    assert Enum.count(
+             again.messages,
+             &(get_in(&1, [:versions, "change_reason"]) == "author_decision_committed")
+           ) == 1
+
+    assert {:error, :session_history_changed} =
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               fn _, _ -> {:error, :session_history_changed} end,
+               no_mutable,
+               read
+             )
+  end
+
   test "actual preparation commits only changes; version lookup is once per supplied source" do
     run = %{
       run_id: "run-1",
@@ -339,7 +486,9 @@ defmodule NovelApplication.SessionHistoryTest do
     end
 
     assert {:ok, actual, preflight} =
-             SessionHistory.prepare_execution(source, source, commit, resolve)
+             SessionHistory.prepare_execution(source, source, commit, resolve, fn _, _, _, _ ->
+               []
+             end)
 
     assert is_function(preflight, 1)
     assert_receive {:resolve, {:archive, "characters"}}
@@ -367,7 +516,7 @@ defmodule NovelApplication.SessionHistoryTest do
       encoded = Jason.encode!(wire)
       assert encoded =~ "observation:old"
       assert encoded =~ "stale"
-      assert encoded =~ "旧年龄35"
+      refute encoded =~ "旧年龄35"
       assert encoded =~ "当前年龄42"
     end
 
@@ -375,7 +524,12 @@ defmodule NovelApplication.SessionHistoryTest do
     qualified = %{source | messages: source.messages ++ [qualifier]}
 
     assert {:ok, again, _} =
-             SessionHistory.prepare_execution(qualified, qualified, commit, resolve)
+             SessionHistory.prepare_execution(qualified, qualified, commit, resolve, fn _,
+                                                                                        _,
+                                                                                        _,
+                                                                                        _ ->
+               []
+             end)
 
     assert_receive {:resolve, {:archive, "characters"}}
     refute_receive {:resolve, _}, 0
@@ -391,7 +545,8 @@ defmodule NovelApplication.SessionHistoryTest do
                source,
                source,
                fn _, _ -> {:error, :session_history_changed} end,
-               resolve
+               resolve,
+               fn _, _, _, _ -> [] end
              )
   end
 

@@ -465,7 +465,10 @@ defmodule NovelCommon.RequestIR.Scope do
          %{role: "scope_update", provenance: "application", blocks: [%{type: "scope"}]} = message
        ) do
     not planned_read_scope?(message) and
-      get_in(message, [:versions, "change_reason"]) != "observation_qualification_changed"
+      get_in(message, [:versions, "change_reason"]) not in [
+        "observation_qualification_changed",
+        "author_decision_committed"
+      ]
   end
 
   defp active_scope?(_message), do: false

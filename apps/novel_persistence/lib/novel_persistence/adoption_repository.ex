@@ -52,10 +52,11 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "Commit the actual available author decision and its work effect together."
-  def decide(work_id, action) when is_binary(work_id) and is_map(action) do
+  def decide(work_id, session_id, action)
+      when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     Repo.transaction(
       fn ->
-        case decide_current(work_id, action) do
+        case decide_current(work_id, session_id, action) do
           {:ok, receipt} -> receipt
           {:error, reason} -> Repo.rollback(reason)
         end
@@ -64,13 +65,18 @@ defmodule NovelPersistence.AdoptionRepository do
     )
   end
 
-  defp decide_current(work_id, action) do
+  defp decide_current(work_id, session_id, action) do
     artifact_id = field(action, :target_ref)
     source_turn_ref = field(action, :source_turn_ref)
     action_id = field(action, :action_id)
     action_type = field(action, :action_type)
 
-    with true <- action_type in @decision_actions || {:error, :unsupported_action_type},
+    with {:ok, work_uuid} <- cast_uuid(work_id),
+         {:ok, session_uuid} <- cast_uuid(session_id),
+         %NovelPersistence.Schemas.WorkSession{work_id: ^work_uuid} <-
+           Repo.get(NovelPersistence.Schemas.WorkSession, session_uuid) ||
+             {:error, :session_not_found},
+         true <- action_type in @decision_actions || {:error, :unsupported_action_type},
          true <-
            (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
              {:error, :adoption_source_required},
@@ -91,31 +97,67 @@ defmodule NovelPersistence.AdoptionRepository do
           {:error, :adoption_action_unavailable}
 
         action_type == "discard" ->
-          with {:ok, _, _} <-
-                 InteractionRepo.update_artifact_status(
-                   row,
-                   artifact_id,
-                   AdoptionStatus.discarded()
-                 ) do
-            {:ok, Map.merge(receipt, %{action_status: "discarded", duplicate: false})}
-          end
+          commit_decision(
+            work_id,
+            session_id,
+            row,
+            entry,
+            action_id,
+            action_type,
+            AdoptionStatus.discarded(),
+            %{},
+            Map.merge(receipt, %{action_status: "discarded", duplicate: false})
+          )
 
         true ->
           with {:ok, effective, status, extra} <- adoption_input(entry, action),
-               {:ok, effect} <- adopt_effect(work_id, effective, status),
-               {:ok, _, _} <-
-                 InteractionRepo.update_artifact_status(
-                   row,
-                   artifact_id,
-                   status,
-                   Map.put(extra, "adopted_effect", effect)
-                 ) do
-            {:ok,
-             Map.merge(receipt, %{action_status: "adopted", duplicate: false, effect: effect})}
+               {:ok, effect} <- adopt_effect(work_id, effective, status) do
+            commit_decision(
+              work_id,
+              session_id,
+              row,
+              entry,
+              action_id,
+              action_type,
+              status,
+              Map.put(extra, "adopted_effect", effect),
+              Map.merge(receipt, %{action_status: "adopted", duplicate: false, effect: effect})
+            )
           end
       end
     else
+      %NovelPersistence.Schemas.WorkSession{} -> {:error, :session_scope_mismatch}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Both writes belong to the caller's same immediate transaction. A failed
+  # receipt insert rolls back the candidate resolution and the canon effect.
+  defp commit_decision(
+         work_id,
+         session_id,
+         row,
+         entry,
+         action_id,
+         action_type,
+         status,
+         extra,
+         receipt
+       ) do
+    with {:ok, _, _} <-
+           InteractionRepo.update_artifact_status(row, entry["artifact_id"], status, extra),
+         {:ok, decision} <-
+           InteractionRepo.record_adoption_decision(
+             work_id,
+             session_id,
+             row,
+             entry,
+             action_id,
+             action_type,
+             status,
+             extra
+           ) do
+      {:ok, Map.put(receipt, :decision_ref, "interaction:#{decision.id}")}
     end
   end
 

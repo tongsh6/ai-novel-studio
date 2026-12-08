@@ -740,7 +740,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       observations = Observation.visible_observations(request)
       old = Enum.find(observations, &(&1.call_id == "qualification-old"))
       assert old.status == "stale"
-      assert old.content["summary"] =~ "三条驿道"
+      assert old.content["material_kind"] == "historical_reference"
+      refute old.content["summary"] =~ "三条驿道"
       assert Observation.source_version(old) == old_version
 
       if "qualification-new" in RequestIR.call_ids(request.messages) do

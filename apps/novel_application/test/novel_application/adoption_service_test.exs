@@ -194,6 +194,39 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert discarded.action_status == "discarded"
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
+
+    facts =
+      NovelPersistence.InteractionRepo.committed_adoption_decisions(
+        work.id,
+        turn.session_id,
+        [],
+        []
+      )
+
+    by_status = Map.new(facts, &{&1["adoption_status"], &1})
+    assert map_size(by_status) == 2
+    edited_fact = by_status["EDITED_ACCEPTED"]
+    assert edited_fact["edited_content"] == "作者亲手改写的定稿正文。"
+    assert edited_fact["adopted_effect"]["chapter_id"] == edited.effect.chapter_id
+    refute Map.has_key?(edited_fact["adopted_effect"], "prose_text")
+    assert by_status["DISCARDED"]["adopted_effect"] == nil
+
+    # Actual later provider preparation consumes the committed decisions,
+    # not a new model inference about the original proposal.
+    Stub.set_handler(fn request ->
+      supplied =
+        for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => decisions}}]} <-
+              request.messages,
+            decision <- decisions,
+            do: decision
+
+      assert MapSet.new(supplied) == MapSet.new(facts)
+      {:ok, %{content: "已按你的决定继续讨论。", tool_calls: []}}
+    end)
+
+    assert {:ok, _} =
+             run_turn(%{work_id: work.id, session_id: turn.session_id, text: "继续讨论刚才的决定。"})
+
     Agent.stop(step_counter)
   end
 

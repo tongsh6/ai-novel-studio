@@ -124,7 +124,10 @@ defmodule NovelCommon.RequestIR do
         |> Scope.observation_coverage()
         |> Map.take(MapSet.to_list(Observation.supplied_identities(selected)))
 
-      messages = Enum.map(selected, &Scope.supply_message/1)
+      messages =
+        Enum.map(selected, fn message ->
+          message |> Scope.supply_message() |> Observation.supply_message(coverage)
+        end)
 
       registered_bases = messages |> Enum.flat_map(&Map.get(&1, :base_refs, [])) |> Enum.uniq()
 

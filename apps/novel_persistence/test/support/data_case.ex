@@ -28,9 +28,9 @@ defmodule NovelPersistence.DataCase do
   # A fixture supplies an actual proposed candidate and uses the production
   # decision boundary; no test-only path writes canon in production code.
   def adopt_fixture(work_id, artifact) do
-    {_row, action} = propose_fixture(work_id, artifact)
+    {row, action} = propose_fixture(work_id, artifact)
 
-    case AdoptionRepository.decide(work_id, action) do
+    case AdoptionRepository.decide(work_id, row.session_id, action) do
       {:ok, %{action_status: "adopted", effect: effect}} -> {:ok, effect}
       error -> error
     end

@@ -108,12 +108,66 @@ defmodule NovelApplication.SessionHistory do
         source,
         prepared,
         commit,
-        resolve \\ &NovelApplication.AgentTools.source_version/2
+        resolve \\ &NovelApplication.AgentTools.source_version/2,
+        decisions \\ &NovelPersistence.InteractionRepo.committed_adoption_decisions/4
       ) do
     with {:ok, selected} <- RequestIR.select_supply(prepared),
-         {:ok, source, selected} <- qualify_request(source, prepared, selected, commit, resolve) do
+         {:ok, source, selected} <-
+           supply_decisions(source, prepared, selected, commit, decisions),
+         {:ok, source, selected} <-
+           qualify_request(
+             source,
+             %{prepared | messages: source.messages},
+             selected,
+             commit,
+             resolve
+           ) do
       {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
     end
+  end
+
+  defp supply_decisions(source, prepared, selected, commit, read) do
+    # A real decision is an event, not a candidate status lookup. Other
+    # sessions contribute only actions tied to an actually supplied proposal.
+    artifact_refs =
+      for %{content: %{"status" => "tentative_created", "artifact_id" => id}} <-
+            RequestIR.Observation.visible_observations(selected),
+          is_binary(id),
+          do: "artifact:#{id}"
+
+    delivered =
+      for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} <-
+            source.messages,
+          fact <- facts,
+          do: fact["decision_id"]
+
+    facts =
+      read.(
+        selected.run.work_id,
+        selected.run.session_id,
+        Enum.uniq(artifact_refs),
+        Enum.uniq(delivered)
+      )
+
+    message =
+      if facts != [] do
+        RequestIR.message(
+          :scope_update,
+          :application,
+          [
+            RequestIR.scope_block(%{
+              "work_id" => selected.run.work_id,
+              "author_decisions" => facts
+            })
+          ],
+          %{
+            versions: %{"change_reason" => "author_decision_committed"},
+            source_refs: Enum.map(facts, &%{ref: "interaction:#{&1["decision_id"]}"})
+          }
+        )
+      end
+
+    commit_preparation(source, prepared, selected, commit, message)
   end
 
   # Only actual supplied observations, once per mutable source.
@@ -154,22 +208,27 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  defp qualify_request(source, prepared, selected, commit, resolve) do
-    case qualification_message(selected, resolve) do
-      nil ->
-        {:ok, source, selected}
+  defp qualify_request(source, prepared, selected, commit, resolve),
+    do:
+      commit_preparation(
+        source,
+        prepared,
+        selected,
+        commit,
+        qualification_message(selected, resolve)
+      )
 
-      message ->
-        tail = List.last(source.messages).canonical_ref
-        ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
-        message = Map.put(message, :canonical_ref, ref)
-        qualified = %{source | messages: source.messages ++ [message]}
+  defp commit_preparation(source, _prepared, selected, _commit, nil), do: {:ok, source, selected}
 
-        # Only a genuine new canonical fact requires a second selection.
-        with {:ok, actual} <- RequestIR.select_supply(%{prepared | messages: qualified.messages}),
-             {:ok, 1} <- commit.(tail.sequence, message) do
-          {:ok, qualified, actual}
-        end
+  defp commit_preparation(source, prepared, _selected, commit, message) do
+    tail = List.last(source.messages).canonical_ref
+    ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
+    message = Map.put(message, :canonical_ref, ref)
+    qualified = %{source | messages: source.messages ++ [message]}
+
+    with {:ok, actual} <- RequestIR.select_supply(%{prepared | messages: qualified.messages}),
+         {:ok, 1} <- commit.(tail.sequence, message) do
+      {:ok, qualified, actual}
     end
   end
 

@@ -981,7 +981,8 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     for target <- @targets do
       assert {:ok, body} = Projection.project(make_ir.(compacted), target)
       wire = Jason.encode!(body)
-      assert wire =~ "原始读到的旧事实"
+      refute wire =~ "原始读到的旧事实"
+      assert wire =~ "historical_reference"
       assert wire =~ "计划读取的旧事实"
       assert wire =~ "observation:native"
       assert wire =~ "stale"

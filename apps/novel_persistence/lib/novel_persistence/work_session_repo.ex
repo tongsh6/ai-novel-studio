@@ -161,7 +161,7 @@ defmodule NovelPersistence.WorkSessionRepo do
   @spec transcript(String.t()) :: [Interaction.t()]
   def transcript(session_id) when is_binary(session_id) do
     Interaction
-    |> where([i], i.session_id == ^session_id)
+    |> where([i], i.session_id == ^session_id and i.role in ["user", "assistant"])
     |> order_by([i], asc: i.inserted_at, asc: i.id)
     |> Repo.all()
   end

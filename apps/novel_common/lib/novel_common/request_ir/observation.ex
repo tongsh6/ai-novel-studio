@@ -140,6 +140,48 @@ defmodule NovelCommon.RequestIR.Observation do
     |> MapSet.new()
   end
 
+  @doc "Revoked native reads retain their real tool identity, not obsolete working content. Canonical history remains unchanged."
+  def supply_message(
+        %{role: "tool", provenance: "tool_result", blocks: blocks} = message,
+        coverage
+      ) do
+    %{
+      message
+      | blocks:
+          Enum.map(blocks, fn
+            %{type: "observation"} = block ->
+              supply_observation(block, coverage, message[:canonical_ref])
+
+            block ->
+              block
+          end)
+    }
+  end
+
+  def supply_message(message, _coverage), do: message
+
+  defp supply_observation(block, coverage, origin) do
+    effective = qualify(block, coverage)
+
+    if effective.status != block.status and effective.status in ["stale", "unavailable"] do
+      %{
+        effective
+        | content: %{
+            "observation_ref" => identity(block),
+            "material_kind" => "historical_reference",
+            "historical_origin" =>
+              RequestIR.json_value(Map.take(origin || %{}, [:run_id, :run_sequence])),
+            "summary" => "该次读取的材料资格已失效或无法确认，不再供应旧业务内容。如需当前事实，请重新读取；如需历史原文，请按会话历史坐标回查。"
+          },
+          source_refs: Enum.map(block.source_refs, &ref_key/1),
+          coverage: %{},
+          next_offset: nil
+      }
+    else
+      block
+    end
+  end
+
   defp project_visible(messages, qualifications, statuses) do
     messages
     |> Enum.flat_map(&visible_message_observations(&1, statuses, qualifications))

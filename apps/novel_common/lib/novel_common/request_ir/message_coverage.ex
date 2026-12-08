@@ -150,6 +150,18 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
       when is_map(materials) and map_size(materials) > 0,
       do: false
 
+  # A later Base does not replace an actual author action.
+  def eligible?(
+        %{
+          message: %{
+            role: "scope_update",
+            versions: %{"change_reason" => "author_decision_committed"}
+          }
+        },
+        _messages,
+        _owner
+      ), do: false
+
   def eligible?(%{message: %{role: "scope_update"} = message, index: index}, messages, owner) do
     source_run = get_in(message, [:canonical_ref, :run_id])
     completed = get_in(message, [:canonical_ref, :run_status]) == "completed"

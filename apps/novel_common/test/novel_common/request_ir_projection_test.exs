@@ -627,16 +627,31 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert [%{versions: %{"scope_revision" => 3}}] =
                Enum.filter(selected.messages, &(&1.role == "scope_update"))
 
-      # Neither history nor the native assistant/observation exchange is rewritten.
+      # Preserve the canonical record and the actual native tool pairing.
+      # Only the revoked working payload is replaced in the selected view.
       assert Enum.map(
                Enum.slice(request.messages, 1, length(exchange)),
                &RequestIR.MessageCoverage.strip/1
              ) == exchange
 
       assert Enum.map(
-               Enum.take(selected.messages, length(exchange)),
+               Enum.take(selected.messages, length(exchange) - 1),
                &RequestIR.MessageCoverage.strip/1
-             ) == exchange
+             ) == Enum.drop(exchange, -1)
+
+      assert [
+               %{
+                 call_id: "call-1",
+                 status: "stale",
+                 content: %{
+                   "material_kind" => "historical_reference",
+                   "observation_ref" => "observation:old"
+                 }
+               } = revoked
+             ] =
+               Enum.at(selected.messages, length(exchange) - 1).blocks
+
+      refute Map.has_key?(revoked.content, "facts")
 
       assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
       assert {:error, _} = RequestIR.validate_used_refs(selected, ["character:1"])
@@ -885,7 +900,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
         encoded = Jason.encode!(wire)
         assert encoded =~ "observation:live-read-1"
         assert encoded =~ "observation:live-read-2"
-        assert encoded =~ "旧记录：三条驿道"
+        refute encoded =~ "旧记录：三条驿道"
+        assert encoded =~ "historical_reference"
         assert encoded =~ "现行记录：两条驿道"
       end
 

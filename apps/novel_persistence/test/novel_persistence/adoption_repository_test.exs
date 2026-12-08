@@ -107,6 +107,65 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              inbox.pending_adoptions
   end
 
+  test "committed decisions retain their real action session and are discoverable only in the correct work and related session" do
+    alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
+
+    {:ok, work} = WorkRepo.create(%{title: "多会话作品"})
+    {:ok, other_work} = WorkRepo.create(%{title: "其他作品"})
+
+    {source, action} =
+      propose_fixture(work.id, %{
+        artifact_type: "character_seed",
+        title: "沈砚",
+        payload: %{"name" => "沈砚", "summary" => "35岁"}
+      })
+
+    {:ok, operation_session} = WorkSessionRepo.create_active(%{work_id: work.id, title: "作者裁决"})
+    {:ok, foreign_session} = WorkSessionRepo.ensure_active_for_work(other_work.id)
+
+    assert {:error, :session_scope_mismatch} =
+             AdoptionRepository.decide(work.id, foreign_session.id, action)
+
+    assert InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], []) ==
+             []
+
+    assert {:ok, %{action_status: "adopted", decision_ref: decision_ref}} =
+             AdoptionRepository.decide(work.id, operation_session.id, action)
+
+    ref = "artifact:#{action["target_ref"]}"
+
+    assert [fact] =
+             InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], [])
+
+    assert fact["session_id"] == operation_session.id
+    assert fact["source_session_id"] == source.session_id
+    assert fact["source_turn_ref"] == source.turn_id
+    assert fact["source_interaction_id"] == source.id
+    assert fact["artifact_ref"] == ref
+    assert fact["adoption_status"] == "ACCEPTED"
+    assert decision_ref == "interaction:#{fact["decision_id"]}"
+
+    assert InteractionRepo.committed_adoption_decisions(work.id, source.session_id, [ref], []) ==
+             [fact]
+
+    assert InteractionRepo.committed_adoption_decisions(work.id, source.session_id, [], []) == []
+
+    assert InteractionRepo.committed_adoption_decisions(
+             other_work.id,
+             foreign_session.id,
+             [ref],
+             []
+           ) == []
+
+    assert {:ok, %{action_status: "already_resolved"}} =
+             AdoptionRepository.decide(work.id, operation_session.id, action)
+
+    assert InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], []) ==
+             [fact]
+
+    assert WorkSessionRepo.transcript(operation_session.id) == []
+  end
+
   test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
     alias NovelPersistence.{ChapterSummaryRepo, Repo}
     alias NovelPersistence.Schemas.{Draft, Scene}
@@ -161,13 +220,13 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       }
     }
 
-    {_row, action} = propose_fixture(work.id, candidate)
+    {row, action} = propose_fixture(work.id, candidate)
     assert {:ok, %{content: content}} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert content == base.content
     expected = "开篇。\r\n重复。\r\n新动作。\r\n末尾。\n\n" <> other
 
     assert {:ok, %{action_status: "adopted", effect: %{prose_text: ^expected, draft_ids: [_]}}} =
-             AdoptionRepository.decide(work.id, action)
+             AdoptionRepository.decide(work.id, row.session_id, action)
 
     assert {:ok, revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert revised.content == expected
@@ -301,7 +360,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       """)
 
       assert_raise Exqlite.Error, ~r/candidate_decision_rejected_after_effect/, fn ->
-        AdoptionRepository.decide(work_id, action)
+        AdoptionRepository.decide(work_id, row.session_id, action)
       end
 
       # The surrounding test does not own a rollback transaction: these are
@@ -316,6 +375,13 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       assert artifact_id == action["target_ref"]
       assert AdoptionRepository.inbox(work_id).resolved_adoptions == []
 
+      assert NovelPersistence.InteractionRepo.committed_adoption_decisions(
+               work_id,
+               row.session_id,
+               [],
+               []
+             ) == []
+
       Repo.query!("DROP TRIGGER reject_candidate_decision")
 
       # Two independent callers submit the same real available action. SQLite
@@ -324,7 +390,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
         for _ <- 1..2 do
           Task.async(fn ->
             receive do
-              :decide -> AdoptionRepository.decide(work_id, action)
+              :decide -> AdoptionRepository.decide(work_id, row.session_id, action)
             end
           end)
         end
@@ -343,6 +409,24 @@ defmodule NovelPersistence.AdoptionTransactionTest do
 
       assert [%{"artifact_id" => ^artifact_id, "adoption_status" => "ACCEPTED"}] =
                inbox.resolved_adoptions
+
+      assert [decision] =
+               NovelPersistence.InteractionRepo.committed_adoption_decisions(
+                 work_id,
+                 row.session_id,
+                 [],
+                 []
+               )
+
+      assert decision["artifact_ref"] == "artifact:#{artifact_id}"
+      assert decision["adoption_status"] == "ACCEPTED"
+
+      assert NovelPersistence.InteractionRepo.committed_adoption_decisions(
+               work_id,
+               row.session_id,
+               [],
+               [decision["decision_id"]]
+             ) == []
     after
       Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
       Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))

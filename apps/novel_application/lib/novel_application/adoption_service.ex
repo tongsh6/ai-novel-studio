@@ -8,9 +8,10 @@ defmodule NovelApplication.AdoptionService do
   alias NovelFoundation.ID
   alias NovelPersistence.AdoptionRepository
 
-  @spec handle_action(String.t(), String.t() | nil, map()) :: {:ok, map()} | {:error, term()}
-  def handle_action(work_id, _session_id, action) when is_binary(work_id) and is_map(action) do
-    with {:ok, receipt} <- AdoptionRepository.decide(work_id, action) do
+  @spec handle_action(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
+  def handle_action(work_id, session_id, action)
+      when is_binary(work_id) and is_binary(session_id) and is_map(action) do
+    with {:ok, receipt} <- AdoptionRepository.decide(work_id, session_id, action) do
       if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
 
       {:ok, Map.merge(receipt, %{received: true, receipt_id: ID.unique("rcpt")})}
