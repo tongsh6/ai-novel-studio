@@ -36,6 +36,22 @@ defmodule NovelCommon.RequestIR.Tools do
   def name(%{"name" => name}) when is_binary(name) and name != "", do: name
   def name(_tool), do: nil
 
+  @doc "从本次实际工具定义读取契约版本；未知调用不冒充已声明工具的版本。"
+  @spec schema_version(RequestIR.t(), String.t()) :: String.t() | nil
+  def schema_version(%RequestIR{tools: tools}, tool_name) do
+    case Enum.find(tools, &(name(&1) == tool_name)) do
+      nil ->
+        nil
+
+      tool ->
+        case field(tool, :schema_version) do
+          nil -> "tools/v1"
+          version when is_binary(version) and version != "" -> version
+          _ -> nil
+        end
+    end
+  end
+
   @doc "本次请求声明的工具目录（规范化视图；`tools` 是唯一来源）。"
   @spec tool_specs(RequestIR.t()) :: [tool_spec()]
   def tool_specs(%RequestIR{tools: tools}), do: normalize_tool_specs(tools)

@@ -196,6 +196,48 @@ WritingCoordinate
 
 **验收义务**：不仅证明生成成功，还分别证明系统位置计算正确、实际模型请求提供同源位置及相关材料、模型据此改变创作/评审行为、作者在生成前真实可见并能走现有裁决/调整入口，且未虚构未实现事实、未忽略已知后文、未越权改章。稳定身份、结构更新、素材资格、旧历史及作者主权保持。真实桌面证据与独立语义审读不可由标签、模型自报、单测或历史 PASS 代签。B87 原退出条件、预注册、既有运行证据不改变；本目标由独立 B93 受控实现。
 
+**大纲的设计态消费（2026-12-09，承接 08 §5.1.1 与 VS-00J 现行卷章写入）**：整书主线骨架、卷蓝图、章场设计分别沿原要素 owner 取得当前已确认设计，而非从目录、章号或正文摘要反推规划。保留来源、版本、覆盖和确定性边界；已采纳的未来情节仍是设计态，已实现正文及其独立 chapter_summary 才承担实现态。现统一 Agent 按真实目标沿 WorkArchiveService/ReadingProjectionService 与 read_archive/read_chapter 的既有 RequestIR Scope/Observation 供应资格取材；优先扩充确有消费者的原档案读口，不恢复旧 packet/专业 Planner、不全量预装大纲、不增加必经模型判断轮。作者可见规划和模型可读取材料使用同一权威设计内容；计划更新后的下一实际请求按已有版本资格处理旧观察，不能让已否决/过期方案继续冒充现行设计。B93 首批用真实「确认大纲后再创作」场景核落档、重新打开、读取和后续实际供给，其他要素消费效果仍归 B92/P1，完整非线性位置判据保持。
+
+**B93 首批读取与实际供给详细评审候选（2026-12-09，持久身份修订）**：
+
+- 持久权威沿 Work/Volume/Chapter 原设计承载；WorkArchiveRepo/Service、ReadingProjectionRepo/Service 读取同一已提交对象与版本。作者端复用 profile/TOC/档案及现 work-facts Query、adoption 事实刷新；候选显示实际设计/结构效果，正式档案只显示已确认设计。章节设计与正文摘要区分，不新建大纲历史或 UI 服务端事实副本。实际目录提供稳定卷、章 ID 与可定位规划入口，不用章号或标题替代身份。
+- 模型沿现 `read_archive` 增 outline facet 及可选 target_ref（仅该 facet）；支持 main_outline:<work_id>、volume_blueprint:<volume_id>、chapter:<chapter_id> 的设计以及 plot_point:<id>、revelation:<id>、scene_plan:<id> 的实际已采纳规划条目。父级读取展示真实列表的每个条目身份、顺序及内容；定点子项读同时表达真实 owner_ref。模型可从实际目录/outline 有界读取发现身份，整书单例由当前 Work 身份派生；不把 ref 列表伪装成内容已读，不动态重造全书 ref 目录。target 不存在、跨作品、拟创建但未采纳、已删除节点明确 unavailable，不按名称/下标回退。真实父级存在但未设计用可验证的缺席表示（不是不存在或查询失败）。针对列表的写操作核实际已供应且版本适格的所属设计/涉及条目与顺序；首批优先完整目标 owner 的有界读取，已有同源材料不强制再读。只读子项足以引用其内容，不自动授予父级重排/删除资格。超长 owner 分页，不必把整书大纲/全部历史装入每次请求。
+- 版本沿现 WorkArchiveService snapshot/page/source_version、AgentTools.mutable_source、SessionHistory.qualify_request，使用 (facet,规范 target_ref) 同一实际 selector + 所属作品；版本绑定沿 `versions["observation:<call_id>"]`，不新增观察 ID。版本由真实身份/内容/对应设计提交来源和必要顺序确定；同一设计提交后来源变化可识别 A→B→A；旧内容不冒充当前权威。设计读取版与候选写入 basis 各保职责，同 owner 的版本计算/依赖语义共用，不能让读取页 hash、正文 base_hash、Work 行无关变化或模型所报版本代替实际设计版本。来源地址及材料同生命周期，原 canonical/实际采用 body 保留历史证据；不为历史全量身份重复供给。
+- 原页协议继续使用 summary（可读内容及必要相邻标识）、source_refs/versions/coverage/next_offset；不再另传同一正文 JSON 副本。完整条目才授予该条目已读引用；部分页中单项跨页时，按实际供给的同 selector、同版本连续 coverage 核完整性，不能只凭最后一页或 ref 即判完整。若需补齐此直接能力，落现读口/Observation owner，不增加分页状态表。目标缺席时只供真实缺席事实及 owner 身份，不假造规划或节点。计划被更改时，下一次实际请求沿现 scope_update.coverage 标记原观察 stale（失败/缺证为 unavailable），保留旧读取和作者决议的历史真实性，合法重新读取才成为当前材料。后续写作按真实目标分别读取有效设计、实现态和进度态，不自动将规划变成已发生剧情，不恢复专业 Planner/packet。
+
+模型请求及观察示例（ID、版本均为演示；沿现 Observation block）：
+```json
+{"facet":"outline","target_ref":"plot_point:P1","offset":0}
+```
+```json
+{"type":"observation","call_id":"call_read","status":"ok","source_refs":[{"ref":"plot_point:P1","label":"剧情节点","byte_range":{"start":0,"end":21}}],"versions":{"observation:call_read":"node_v7"},"coverage":{"kind":"character_range","offset":0,"returned":7,"total":7},"next_offset":null,"content":{"tool":"read_archive","facet":"outline","target_ref":"plot_point:P1","owner_ref":"main_outline:WORK_ID","material_kind":"design","design_state":"present","summary":"发现异常账册。","offset":0,"returned_chars":7,"total_chars":7}}
+```
+真实缺席使用 ok、design_state=absent、真实 owner 及当前版本（例如 main_outline 尚未建立）；partial 必须携带实际 coverage 与 next_offset，长条目未完整供应时不能伪造完整 source_ref；不存在或异作使用 unavailable、稳定错误码且无伪造内容。具体 partial/absent/error 的同源版本与读取资格见现 §3.0.1.1，实施验收对账实际返回字节/覆盖。已替代读取的资格更新沿已有真实应用 Scope：
+```json
+{"role":"scope_update","provenance":"application","blocks":[{"type":"scope","content":{"work_id":"WORK_ID","coverage":{"observation:call_read":{"status":"stale"}}}}]}
+```
+缺席、部分及失败的具体观察示例（partial 以缩短示例页长说明范围关系，不改变实际生产分页大小）：
+```json
+{"type":"observation","call_id":"call_absent","status":"ok","source_refs":[{"ref":"main_outline:WORK_ID","label":"全书大纲","byte_range":{"start":0,"end":15}}],"versions":{"observation:call_absent":"absent_owner_v0"},"coverage":{"kind":"character_range","offset":0,"returned":5,"total":5},"next_offset":null,"content":{"tool":"read_archive","facet":"outline","target_ref":"main_outline:WORK_ID","material_kind":"design","design_state":"absent","summary":"尚未规划。","offset":0,"returned_chars":5,"total_chars":5}}
+```
+```json
+{"type":"observation","call_id":"call_part","status":"partial","source_refs":[],"versions":{"observation:call_part":"node_v7"},"coverage":{"kind":"character_range","offset":0,"returned":3,"total":7},"next_offset":3,"content":{"tool":"read_archive","facet":"outline","target_ref":"plot_point:P1","owner_ref":"main_outline:WORK_ID","material_kind":"design","design_state":"present","summary":"发现异","offset":0,"returned_chars":3,"total_chars":7}}
+```
+```json
+{"type":"observation","call_id":"call_missing","status":"unavailable","source_refs":[],"content":{"error_code":"outline_target_unavailable","summary":"当前作品不存在该可用的规划目标，请核对大纲。"}}
+```
+父级读取与定点子项各使用其实际 selector 版本；同一材料的跨页版本一致，完整 owner 读取的 source_version 才能作为该 owner 的实际阅读基线。上例 node_v7 不能充当 VS-00J 示例的 owner_v7。首次缺席不是新建节点或已存在设计的证明。
+
+作者决议另由现 SessionHistory.supply_decisions 的 author_decisions 供给，保留 artifact/source_turn/source_tool_result/decision_id 等既有绑定，不把采纳事实当当前设计读取。验证真实三 wire 消费一致、无技术标识夹入作者原话或普通叙事、无历史旧版本复活。
+
+首批验收保持纯全书大纲确认/重开/后继真实读取、合法12章结构物化、已有章规划修改且正文不变；增加同文两条身份、节点内容/顺序变化不换身份、删除后旧 ref 不重绑、未采纳新 ref 不授信、A→B→A 旧基线拒绝、分页不跨 selector/version、实际契约版本回查。具体字段仍待实施前核存量及实际 consumer，不降低后续 CP2/CP3 生成前共同位置、B92/P1 效果验收。
+
+**首批实际读口核定（2026-12-09）**：现 WorkArchiveService.read/source_version 共享 snapshot/page；AgentTools.mutable_source 现仅以 {:archive, facet} 识别来源，新增 outline 定点读取必须同批改为该 facet 下的规范 target_ref 身份、相同作品 scope 与同一读口核版。outline 不带 target_ref 时承担有界规划目录发现（真实对象地址、名称、是否已有设计、必要定位），不重复整书设计正文且不授具体设计修改资格；精确 owner 或 node 读取才供应实际内容。chapter_directory 同现正式目录补真实 volume 归属与章 ref，既有 read_chapter 中 summary 仍只是已供的章纲摘要，不能冒充未读全 plan_direction；原正文版本继续覆盖实际供给的正文/摘要。优先按 owner 读全相应设计并复用当前已适格材料，不把定点 node 读、目录发现或全局页版本冒充 owner 写入基线。精确 node 以作品+类型+稳定 ID 核真实所属容器；整书两类节点在现 work map 内，场景计划在该作品 chapter map 内按真实 ID 解析，先用现 Repo/SQLite 读口，不增索引表；无目标/错父级/缺失不回退。实际 owner 版本由同一权威读值、身份/归属和有关设计值及最后真实采纳 source_ref（旧无来源明确标记）派生；单例缺席以真实存在 owner 与缺席事实形成版本。历史来源未知不等于读取失败。作者可读设计、相邻结构化 ref 和完整覆盖均从同一已取快照产生，不能生成第二份版本、全量 ref 目录或重复正文。现 frontend work-facts 采纳更新/会话恢复继续复用；同时遵守 UI41 最新阅读锚点原则。
+
+**承接最新章节位置需求**：真实目录必须供应可用卷归属、稳定章 ref 与当前顺序，使模型表达首/尾或已有章前/后锚点；APP 不从正文或标题猜位置，不让模型逐章改号。结构候选前核实际已供的完整适格结构材料，由同一真实目录派生写入基线（有序身份、归属、位置及影响预览的结构字段，不含正文全文或无关设计值）；现普通档案读页若含正文状态等变化，继续按真实 observation 资格核定，不能把整页变化机械当已持久结构候选冲突。采纳后沿原事实刷新和资格机制供应新顺序；位置依赖记忆与事实按 B64/B67 原契约重核，不全量撤销仍有效材料。真实章间插入/移动、正式空章纠错紧接安全大纲纵切，具体位置操作和事务只归 VS-00J / B93，不在本合同另建结构 writer。当前为设计核定，未执行产品验收。
+
+**读取前置实施检查点（2026-12-09）**：现 read_archive 的 chapters facet 已由 WorkArchiveService.chapter_entries 消费原 ReadingProjectionService.toc；ReadingProjectionRepo.toc 在一次读事务中取得卷、章、现正文状态的同源快照。模型实际分页条目增加真实 volume:<id>（含空卷）、chapter:<id>、chapter_seq 与所属 volume_ref；章按真实全书 seq 排序，同名章不合并，目录中的章纲与已采纳正文状态明确分责，既有未分卷合成分组不授虚假卷 ID。原 snapshot/page/source_version 仍为同一投影，未新增目录表、影子状态或 UI 事实来源。read_archive/v2 为本次实际定义；定点 outline/target_ref、设计 owner 版本、旧观察资格的完整消费与安全大纲写入仍是首批后续同一纵切，实际开放时推进 read_archive/v3。现直接纯投影和 RequestIR 测试/严格编译已通过，现数据库集成测试与真实桌面/模型供应尚未执行，不代签 §3.0.1.1 或整个 B93。
+
 ##### 3.0.1.2 目标绑定与坐标消费
 
 > 2026-12-04 前向设计评审稿，承接 [08 §7.2](../08-novel-element-model.md#72-创作坐标体系) 及 §3.0.1.1 已确认的共同位置感知目标。保留上方原 CP0 结构及其历史执行证据作为现阶段对照；本节提出语义契约与迁移终态，不将旧字段表直接扩展成万能 DTO。B93 CP0 核定具体字段、owner 和生产路径后才实施/替换现役契约，不新增 B87 退出前置。

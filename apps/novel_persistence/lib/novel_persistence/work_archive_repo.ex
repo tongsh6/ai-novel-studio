@@ -42,6 +42,37 @@ defmodule NovelPersistence.WorkArchiveRepo do
     end)
   end
 
+  @doc "同一真实作品的设计与目录快照；不读取正文、不写入数据。"
+  def outline_snapshot(work_id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(work_id) do
+      Repo.transaction(fn ->
+        case Repo.get(Work, uuid) do
+          nil ->
+            Repo.rollback(:work_not_found)
+
+          work ->
+            volumes =
+              from(v in Volume, where: v.work_id == ^uuid, order_by: [asc: v.seq, asc: v.id],
+                select: %{id: v.id, seq: v.seq, title: v.title, status: v.status, blueprint: v.blueprint})
+              |> Repo.all()
+              |> Enum.map(&Map.update!(&1, :blueprint, fn value -> value || %{} end))
+
+            chapters =
+              from(c in Chapter, where: c.work_id == ^uuid, order_by: [asc: c.seq, asc: c.id],
+                select: %{id: c.id, volume_id: c.volume_id, seq: c.seq, title: c.title,
+                  status: c.status, summary: c.summary, plan_direction: c.plan_direction})
+              |> Repo.all()
+              |> Enum.map(&Map.update!(&1, :plan_direction, fn value -> value || %{} end))
+
+            %{work_id: uuid, main_outline: get_in(work.planning_direction || %{}, ["main_outline"]) || %{},
+              volumes: volumes, chapters: chapters}
+        end
+      end)
+    else
+      _ -> {:error, :work_not_found}
+    end
+  end
+
   @spec characters(String.t()) :: [map()]
   def characters(work_id) when is_binary(work_id) do
     with_uuid(work_id, [], fn uuid ->

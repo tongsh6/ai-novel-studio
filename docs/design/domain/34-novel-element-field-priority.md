@@ -222,6 +222,26 @@ v2 采用 additive-first。
 - 大悬念设计说明
 - 主题与结局情绪的连接说明
 
+**现统一 Agent 的承载评审候选（2026-12-09，B93 CP0 待核定）**：承接上述 `main_outline` 领域职责与 08 §5.1.1。主线推进/转折/回收与结局意向按 E08 和上述原字段组织，不复制作品根元信息、人物、世界规则或全部章纲。现 `works.main_goal` 等已有权威字段若与原主线目标同义，沿用其权威引用，不在另一处再写一份相同目标。当前源码未发现 `main_outline` 独立持久实现；`works.planning_direction` 是既有承载 map，且 `planning_mission` 已有原使命语义，二者不能混称大纲。首选评审方案是在仅需一份当前整书规划、无独立并行版本/生命周期需求时，复用该现有承载中的明确、有限的 `main_outline` 语义槽和 Work 已有 revision；保留使命原义，按原字段白名单归一，不将章/场及全部要素深度内嵌到 Work。若真实数据或独立版本/引用消费者证实该载体不足，再兑现原 `main_outline` 对象的独立持久化，而不是新建同义大纲模型。该选择不冻结键名、字段全集、基线口径或迁移；历史值及空字段不自动改为正式大纲。核实际数据、生产者及作者/模型消费链后由 B93 收敛最小字段，不恢复已退役 parser/流程。卷纲及章场原承载见 §4.4、§4.5 和对应既有契约。
+
+**B93 CP0 首批字段与承载评审方案（2026-12-09，待作者确认）**
+
+本轮建议明确复用 `works.planning_direction["main_outline"]` 存放一份当前整书主线设计（无新表/列）；这是原 `main_outline` 领域对象的物理承载方案，不把它降格成作品概况或恢复旧规划使命。历史候选及版本回查沿 Interaction/采纳记录，不另建版本台账。保留现 `planning_mission` 及其他已有数据的原义，按当前键做局部写入；现主线目标、前提、主题、人物、规则仍由各自既有 owner 持有，不复制到新槽。若真实数据/消费者证实独立多版本生命周期或现承载不足，再评审原 main_outline 独立物化，不预先建表。
+
+| 首批建议键 | 持久形态 | 承接原 §4.3/E08 语义 |
+|---|---|---|
+| synopsis | 非空文本 | 主线故事走向、主要任务链/演进；不复制作品根字段 |
+| core_conflict | 非空文本 | 核心对抗、阻力、赌注、悬念；不强制存在单一反派 |
+| plot_points | 有序对象数组，每项 `{id, content}` | 推进、转折、高潮、回收等独立规划节点；顺序是设计组织，不是章号或既成故事时间 |
+| revelation_order | 有序对象数组，每项 `{id, content}` | 独立的真相/悬念/误导揭示规划条目 |
+| ending | 非空文本 | 终局及情绪、主题收束，未定时缺席 |
+
+五键按需使用，至少一项实际设计即可；不强制完整大纲。身份原则承接 [08 §5.1.1](../08-novel-element-model.md#511-大纲作品结构与三态2026-12-09-作者同意承接原设计)、21 §4/§11、B25/B30 与 VS-00M R07/B94。整书规划为现 work 所属单例，`main_outline:<work_id>` 可由真实 Work 身份派生；卷蓝图沿 `volume_blueprint:<volume_id>`，章设计沿稳定 `chapter:<chapter_id>`（材料类型区分设计与正文）。普通字段以所属对象 ref + 字段键寻址，不各建 ID。凡可独立引用、修订、重排的规划条目（plot_points、revelation_order、原 plan_direction.scene_plans）由 APP 在真实候选提交前分配 UUID，持久形态分别为 plot_point:<id>、revelation:<id>、scene_plan:<id>；scope 为实际作品及所属容器，序位仅由数组顺序派生。scene_plans 保留原 title 及 goal/agendas/emotion/opposition/turn/consequence/reader_learns/protagonist_learns/remains_hidden/surface_topic/hidden_conflict/sensory，新增 id 承担身份，不冒充正式 scene_id。创建候选的拟新身份在采纳前不是 canon，采纳按同一身份物化；未采纳、舍弃、删除或历史退出均不让身份被其他对象复用。修改内容或顺序不换 ID。先复用原 map 承载，不为条目独立身份新增表、关系图或状态中心。
+
+**局部修改及来源**：标量缺失保持原值，非空合法值更新，明确撤销用 null；列表采用 VS-00J 具名领域操作，省略保持原列表，create/update/delete 明确生效，update 可变顺序。禁止用下标、文本相似度、缺项或整数组替换隐式删除，空数组/null 不作为列表删除操作。完整清除以已绑定条目的明确删除操作表达。模型不能写身份分配、来源、采纳状态或版本元数据；已有 ID 只可引用真实材料。当前设计写入版本优先利用同一 owner 内最后一次真实成功采纳的 artifact source_ref（卷蓝图已有该字段，main_outline/plan_direction 增相同含义的应用元数据，核存量不冲突后落定），与实际设计值/身份组成材料版本；记录为最后一次变更来源，不冒认未改变字段都由该候选产生。全部内容被清除时仍保留实际最后变更引用，元数据不代表存在设计；A→B→A 不能让老候选借内容 hash 相同获得新资格。现 Work.revision/事务继续负责行更新，正文变化不改设计来源。老数据没有合法来源或条目 ID 时明确未知，保留原件，不按内容/位置合成历史身份；必要的一次性赋址须先核真实存量和引用影响，按作者授权迁移或当前重新采纳，不重写历史请求及回执。不增加版本台账。卷蓝图十二设计槽及章计划九字段沿原设计，篇幅仅可选意向，不登记篇幅偏差。
+
+**首批存量核定（2026-12-09，本机 72a7810f + 当前 WIP）**：在已运行的常驻开发库、既存 WAL/SHM 上用 mode=ro / query_only 的短只读快照核对字段形状，不创建数据库或副本，不输出作者正文。6 份 work 的 planning_direction 和 4 个 volume 的 blueprint 均为 NULL；33 个 chapter 的 plan_direction 为 29 NULL、3 空对象、1 有四个原设计标量键（character_change/ending_hook/information_release/plot_progress），22 章有非空 summary；未发现旧 main_outline、scene_plans、plot_points、revelation_order 或 source_ref 键。此为当时 dev 快照事实，不代表未读作者库。首批采用既有 map 承载及原字段，零新表/列、零存量批量改写、零旧节点赋址脚本；已有结构化章设计及 summary 按真实原值继续读取，空 map 与 NULL 都表达无相应设计。不存在原采纳来源的旧设计仍是当前真实存量，其历史来源明确 unknown；由稳定 owner + 当前设计值 + 明确缺失来源标记派生合法的当前材料版本，不因来源未知剥夺作者读取、修订已有规划的能力。首次实际设计采纳才写入真实 artifact source_ref；只改 chapter.summary 时，同一事务在 plan_direction 保留/更新该 owner 的来源元数据，未改动设计键不丢失。清空最后设计字段仍保留实际最后变更来源，状态为 absent；不为存量虚构旧来源、旧版本或新的作者裁决。后续若实际发现非空旧列表或其他数据来源，再核定真实影响，不预建兼容转换框架。
+
 ### 4.4 volume / arc
 
 > `contracts/VS-00J`（2026-10-22 Frozen）已冻结 `volume -> arc` 与 E14-E17 最小结构化槽（`volumes.blueprint` 键集合、卷身份、卷块产出、开新卷动作）；ADR-0028 为该冻结的决策记录（Proposed）。下方「适合结构化」候选字段中，与 VS-00J 重叠者以 VS-00J 为准；未重叠项仍属设计候选、不是契约。

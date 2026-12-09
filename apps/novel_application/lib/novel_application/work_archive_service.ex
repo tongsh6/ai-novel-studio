@@ -4,9 +4,10 @@ defmodule NovelApplication.WorkArchiveService do
   """
 
   alias NovelApplication.ReadingProjectionService
+  alias NovelDomain.Outline
   alias NovelPersistence.WorkArchiveRepo
 
-  @facets ~w(profile chapters characters foreshadowing rules stats)
+  @facets ~w(profile chapters characters foreshadowing rules stats outline)
   @page_chars 6_000
 
   @spec facets() :: [String.t()]
@@ -30,6 +31,9 @@ defmodule NovelApplication.WorkArchiveService do
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
   def read(work_id, facet, offset \\ 0)
+  def read(work_id, "outline", offset), do: read(work_id, "outline", offset, nil)
+
+  def read(work_id, facet, offset)
       when is_binary(work_id) and is_binary(facet) and is_integer(offset) and offset >= 0 do
     with {:ok, entries} <- snapshot(work_id, facet),
          {:ok, page} <- page(entries, offset) do
@@ -37,7 +41,37 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
+  @doc "定点设计读取与普通档案共用真实分页和版本机制。"
+  def read(work_id, "outline", offset, target_ref) do
+    with {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(work_id),
+         {:ok, page} <- outline_page(snapshot, target_ref, offset) do
+      {:ok, Map.merge(page, %{facet: "outline", work_id: work_id, target_ref: target_ref})}
+    end
+  end
+
+  def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
+  def read(_, _, _, _), do: {:error, :outline_target_unavailable}
+
+  def outline_page(snapshot, nil, offset) do
+    page(Outline.directory(snapshot), offset)
+  end
+
+  def outline_page(snapshot, target_ref, offset) do
+    with {:ok, material} <- Outline.material(snapshot, target_ref),
+         {:ok, page} <- page([Map.drop(material, [:version])], offset) do
+      {:ok, Map.merge(page, %{source_version: material.version, design_state: material.design_state, owner_ref: material.owner_ref})}
+    end
+  end
+
+  def source_version(work_id, "outline", target_ref) do
+    with {:ok, page} <- read(work_id, "outline", 0, target_ref), do: {:ok, page.source_version}
+  end
+
+  def source_version(work_id, facet, nil), do: source_version(work_id, facet)
+
   @doc "只读当前档案快照的确定性版本，与实际读取使用同一来源。"
+  def source_version(work_id, "outline"), do: source_version(work_id, "outline", nil)
+
   def source_version(work_id, facet) do
     with {:ok, entries} <- snapshot(work_id, facet), do: {:ok, version(entries)}
   end
@@ -105,6 +139,47 @@ defmodule NovelApplication.WorkArchiveService do
   defp entry(ref, label, text, metadata \\ %{}),
     do: Map.merge(metadata, %{ref: ref, label: label, text: text})
 
+  @doc "从实际目录快照派生卷章档案条目；身份与实际归属独立于标题及章号。"
+  def chapter_entries(%{volumes: volumes}) do
+    volume_entries =
+      for volume <- volumes, volume.id != "unassigned" do
+        entry("volume:#{volume.id}", volume.title, "第#{volume.seq}卷 #{volume.title}", %{
+          volume_seq: volume.seq
+        })
+      end
+
+    chapter_entries =
+      volumes
+      |> Enum.flat_map(fn volume ->
+        volume_ref = if volume.id != "unassigned", do: "volume:#{volume.id}"
+
+        Enum.map(volume.chapters, fn chapter ->
+          plan =
+            if is_binary(chapter.summary) and chapter.summary != "",
+              do: " — 章纲：#{chapter.summary}",
+              else: ""
+
+          prose =
+            if chapter.audit_status == "empty",
+              do: "（暂无正文）",
+              else: "（已采纳正文 #{chapter.word_count} 字）"
+
+          entry(
+            "chapter:#{chapter.id}",
+            chapter.title,
+            "第#{chapter.seq}章 #{chapter.title}（所属卷：#{volume.title}） #{prose}#{plan}",
+            %{chapter_seq: chapter.seq, volume_ref: volume_ref}
+          )
+        end)
+      end)
+      |> Enum.sort_by(& &1.chapter_seq)
+
+    case volume_entries ++ chapter_entries do
+      [] -> [entry("archive:chapters", "章节目录", "当前尚无章节目录。")]
+      entries -> entries
+    end
+  end
+
   defp render_facet(work_id, "profile") do
     p = profile(work_id)
 
@@ -126,17 +201,7 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   defp render_facet(work_id, "chapters") do
-    case ReadingProjectionService.chapter_directory(work_id) do
-      [] ->
-        [entry("archive:chapters", "章节目录", "当前尚无章节目录。")]
-
-      chapters ->
-        Enum.map(chapters, fn c ->
-          summary = if is_binary(c.summary) and c.summary != "", do: " — #{c.summary}", else: ""
-          prose = if c.has_prose, do: "（已采纳正文 #{c.word_count} 字）", else: "（暂无正文）"
-          entry(c.ref, c.title, "第#{c.seq}章 #{c.title} #{prose}#{summary}", %{chapter_seq: c.seq})
-        end)
-    end
+    work_id |> ReadingProjectionService.toc() |> chapter_entries()
   end
 
   defp render_facet(work_id, "characters") do

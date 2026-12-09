@@ -730,7 +730,10 @@ defmodule NovelCommon.RequestIR do
   def append_assistant_result(%__MODULE__{} = ir, result) do
     result = ToolCalls.normalize_provider_result(call_ids(ir.messages), result)
 
-    blocks = ToolCalls.blocks(result)
+    blocks =
+      Enum.map(ToolCalls.blocks(result), fn block ->
+        Map.put(block, :schema_version, Tools.schema_version(ir, block.name))
+      end)
 
     blocks =
       case Map.get(result, :content, Map.get(result, "content")) do

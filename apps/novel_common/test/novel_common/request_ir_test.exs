@@ -422,6 +422,39 @@ defmodule NovelCommon.RequestIRTest do
       end
     end
 
+    test "actual tool definition versions survive the canonical call and selected request" do
+      versioned = %{
+        name: "read_archive",
+        description: "卷章档案",
+        schema_version: "read_archive/v2",
+        input_schema: %{"type" => "object"}
+      }
+
+      ir = ir(g1_messages(), tools: tools() ++ [versioned])
+
+      assert {:ok, prepared} =
+               RequestIR.prepare_request(ir,
+                 tool_names: ["read_archive"],
+                 tool_choice: "required"
+               )
+
+      assert RequestIR.Tools.schema_version(prepared, "read_archive") == "read_archive/v2"
+      assert RequestIR.Tools.schema_version(ir, "read_character") == "tools/v1"
+      assert RequestIR.Tools.schema_version(prepared, "read_character") == nil
+      assert RequestIR.Tools.schema_version(prepared, "unknown") == nil
+
+      {updated, _} =
+        RequestIR.append_assistant_result(prepared, %{
+          content: "",
+          tool_calls: [
+            %{id: "versioned-call", name: "read_archive", arguments: %{"facet" => "chapters"}}
+          ]
+        })
+
+      assert [%{schema_version: "read_archive/v2", call_id: "versioned-call"}] =
+               List.last(updated.messages).blocks
+    end
+
     test "canonical projection 只承载调用政策，prepare_request 不查询 Gateway" do
       ir = ir(g1_messages())
       assert ir.projection == %{usage_streaming: false}

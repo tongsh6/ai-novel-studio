@@ -711,7 +711,12 @@ defmodule NovelApplication.AuthoringAgent do
 
     call_blocks =
       Enum.map(normalized_calls, fn tc ->
-        RequestIR.tool_call_block(tc.name, tc.arguments, tc.call_id)
+        RequestIR.tool_call_block(
+          tc.name,
+          tc.arguments,
+          tc.call_id,
+          RequestIR.Tools.schema_version(actual_request, tc.name)
+        )
       end)
 
     assistant_msg = RequestIR.message(:assistant, :model, text_blocks ++ call_blocks)

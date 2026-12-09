@@ -22,7 +22,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        description: "按需读取当前作品的已采纳档案面。按 next_offset 续读；版本相同的实际覆盖区间才可合并，最后一页不代表整份档案。",
+        schema_version: "read_archive/v2",
+        description:
+          "按需读取当前作品的已采纳档案面。chapters 提供实际卷章身份、全书章序、卷归属与章纲/正文状态。按 next_offset 续读；版本相同的实际覆盖区间才可合并，最后一页不代表整份档案。",
         input_schema: %{
           "type" => "object",
           "properties" => %{

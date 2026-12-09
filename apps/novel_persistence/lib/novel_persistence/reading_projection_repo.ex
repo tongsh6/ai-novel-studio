@@ -17,62 +17,68 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   def toc(work_id) when is_binary(work_id) do
     case Ecto.UUID.cast(work_id) do
       {:ok, uuid} ->
-        work = Repo.get(Work, uuid)
-
-        volumes =
-          Volume |> where([v], v.work_id == ^uuid) |> order_by([v], asc: v.seq) |> Repo.all()
-
-        chapters =
-          Chapter |> where([c], c.work_id == ^uuid) |> order_by([c], asc: c.seq) |> Repo.all()
-
-        prose_by_chapter = accepted_prose_by_chapter(uuid)
-
-        volume_dtos =
-          Enum.map(volumes, fn vol ->
-            vol_chapters =
-              chapters
-              |> Enum.filter(&(&1.volume_id == vol.id))
-              |> Enum.map(&chapter_toc_dto(&1, Map.get(prose_by_chapter, &1.id, "")))
-
-            %{
-              id: vol.id,
-              title: vol.title,
-              seq: vol.seq,
-              status: vol.status,
-              chapters: vol_chapters
-            }
-          end)
-
-        unassigned =
-          chapters
-          |> Enum.filter(&is_nil(&1.volume_id))
-          |> Enum.map(&chapter_toc_dto(&1, Map.get(prose_by_chapter, &1.id, "")))
-
-        all_volumes =
-          if unassigned != [] do
-            volume_dtos ++
-              [%{id: "unassigned", title: "未分卷", seq: 0, status: "PLANNED", chapters: unassigned}]
-          else
-            volume_dtos
-          end
-
-        total_words =
-          all_volumes
-          |> Enum.flat_map(& &1.chapters)
-          |> Enum.map(& &1.word_count)
-          |> Enum.sum()
-
-        %{
-          work_id: uuid,
-          work_title: (work && work.title) || "",
-          total_word_count: total_words,
-          audit: nil,
-          volumes: all_volumes
-        }
+        {:ok, snapshot} = Repo.transaction(fn -> toc_snapshot(uuid) end)
+        snapshot
 
       :error ->
         %{work_id: work_id, work_title: "", total_word_count: 0, audit: nil, volumes: []}
     end
+  end
+
+  # 目录身份、归属、顺序与已采纳正文状态来自同一次读取快照。
+  defp toc_snapshot(uuid) do
+    work = Repo.get(Work, uuid)
+
+    volumes =
+      Volume |> where([v], v.work_id == ^uuid) |> order_by([v], asc: v.seq) |> Repo.all()
+
+    chapters =
+      Chapter |> where([c], c.work_id == ^uuid) |> order_by([c], asc: c.seq) |> Repo.all()
+
+    prose_by_chapter = accepted_prose_by_chapter(uuid)
+
+    volume_dtos =
+      Enum.map(volumes, fn vol ->
+        vol_chapters =
+          chapters
+          |> Enum.filter(&(&1.volume_id == vol.id))
+          |> Enum.map(&chapter_toc_dto(&1, Map.get(prose_by_chapter, &1.id, "")))
+
+        %{
+          id: vol.id,
+          title: vol.title,
+          seq: vol.seq,
+          status: vol.status,
+          chapters: vol_chapters
+        }
+      end)
+
+    unassigned =
+      chapters
+      |> Enum.filter(&is_nil(&1.volume_id))
+      |> Enum.map(&chapter_toc_dto(&1, Map.get(prose_by_chapter, &1.id, "")))
+
+    all_volumes =
+      if unassigned != [] do
+        volume_dtos ++
+          [%{id: "unassigned", title: "未分卷", seq: 0, status: "PLANNED", chapters: unassigned}]
+      else
+        volume_dtos
+      end
+
+    total_words =
+      all_volumes
+      |> Enum.flat_map(& &1.chapters)
+      |> Enum.map(& &1.word_count)
+      |> Enum.sum()
+
+    %{
+      work_id: uuid,
+      work_title: (work && work.title) || "",
+      total_word_count: total_words,
+      audit: nil,
+      volumes: all_volumes
+    }
   end
 
   @spec chapter_content(String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}

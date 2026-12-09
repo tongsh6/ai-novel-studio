@@ -56,10 +56,13 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert {:ok, chapter_page} = WorkArchiveService.read(work.id, "chapters")
 
     assert [
-             %{ref: first, label: "渡口", chapter_seq: 1},
-             %{ref: second, label: "渡口", chapter_seq: 2}
+             %{ref: "volume:" <> _ = volume_ref, volume_seq: 1},
+             %{ref: first, label: "渡口", chapter_seq: 1, volume_ref: first_parent},
+             %{ref: second, label: "渡口", chapter_seq: 2, volume_ref: second_parent}
            ] = chapter_page.refs
 
+    assert first_parent == volume_ref
+    assert second_parent == volume_ref
     refute first == second
     refute chapter_page.text =~ "[id="
     assert chapter_page.text =~ "第1章 渡口"
