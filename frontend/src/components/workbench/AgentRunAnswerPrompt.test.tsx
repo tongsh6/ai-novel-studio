@@ -1,5 +1,4 @@
-// Design: docs/design/ui/46-state-and-feedback.md §9.7（2026-11-04 修订：等待即回答）
-// 回答上下文提示条：问题 + 结构化选项 chips + 显式「开始新讨论」；输入由主 composer 承担。
+// Direct production answer surface: each question has its own action and reply.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -47,67 +46,75 @@ function questionResult(withFreeText = true): WireTurnResult {
   } as unknown as WireTurnResult;
 }
 
-describe("AgentRunAnswerPrompt（回答上下文提示条）", () => {
-  it("显示定位标签、选项 chips 与「开始新讨论」，不复制问题全文", () => {
+describe("AgentRunAnswerPrompt", () => {
+  it("shows the actual blocking question controls without duplicating the visible question", () => {
     const html = renderToStaticMarkup(
       <AgentRunAnswerPrompt
         result={questionResult()}
         disabled={false}
+        waiting
+        showQuestion={false}
+        reply=""
+        onReplyChange={() => {}}
         onAnswer={() => {}}
-        onStartNewDiscussion={() => {}}
-        onAbandon={() => {}}
       />,
     );
     expect(html).toContain("需要你决定");
-    expect(html).not.toContain("这一章按哪个方向写？");
     expect(html).toContain("回答当前问题");
+    expect(html).not.toContain(">这一章按哪个方向写？<");
     expect(html).toContain("选项A");
-    expect(html).toContain("开始新讨论");
-    expect(html).toContain("也可以直接在下方输入回复。");
-    expect(html).toContain("放弃此问题");
+    expect(html).toContain("回复此问题");
+    expect(html).toContain("输入对此问题的答复");
   });
 
-  it("不可回答时仅显示真实原因，不复活旧问题的操作入口", () => {
-    const html = renderToStaticMarkup(
-      <AgentRunAnswerPrompt
-        result={questionResult()}
-        disabled
-        disabledReason="此问题暂不可回复"
-        onAnswer={() => {}}
-        onStartNewDiscussion={() => {}}
-        onAbandon={() => {}}
-      />,
-    );
-    expect(html).toContain("此问题暂不可回复");
-    expect(html).not.toContain("重新发起此问题");
-  });
-
-  it("等待时长：显示已等待分钟数", () => {
-    const since = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  it("shows an actionable nonblocking question, including its text when off the visible page", () => {
     const html = renderToStaticMarkup(
       <AgentRunAnswerPrompt
         result={questionResult()}
         disabled={false}
-        waitingSince={since}
+        waiting={false}
+        showQuestion
+        reply=""
+        onReplyChange={() => {}}
         onAnswer={() => {}}
-        onStartNewDiscussion={() => {}}
-        onAbandon={() => {}}
       />,
     );
-    expect(html).toContain("已等待 5 分钟");
+    expect(html).toContain("可稍后回答");
+    expect(html).toContain(">这一章按哪个方向写？<");
+    expect(html).not.toContain("需要你决定");
+    expect(html).toContain("选项A");
   });
 
-  it("无自由文本授权时提示只能点选项", () => {
+  it("does not revive a resolved question even if its previous actions remain in the payload", () => {
+    const resolved = questionResult();
+    resolved.author_question!.status = "answered";
+    const html = renderToStaticMarkup(
+      <AgentRunAnswerPrompt
+        result={resolved}
+        disabled={false}
+        waiting
+        showQuestion
+        reply=""
+        onReplyChange={() => {}}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(html).toBe("");
+  });
+
+  it("only displays the actual offered choice when there is no free-text action", () => {
     const html = renderToStaticMarkup(
       <AgentRunAnswerPrompt
         result={questionResult(false)}
         disabled={false}
+        waiting
+        showQuestion
+        reply=""
+        onReplyChange={() => {}}
         onAnswer={() => {}}
-        onStartNewDiscussion={() => {}}
-        onAbandon={() => {}}
       />,
     );
-    expect(html).toContain("请选择上方选项继续");
+    expect(html).toContain("请选择上方选项。");
     expect(html).not.toContain("回复此问题");
   });
 });

@@ -10,7 +10,6 @@ import type { AgentRuntimeFrame } from "./agentRunStateWire";
 
 export type { AuthorActionResult, UserMessageSubmission } from "./schemas";
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
-export type AuthorLimits = NonNullable<UserMessageSubmission["author_limits"]>;
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
 export const LLM_TURN_TIMEOUT_MS = 300_000;
@@ -156,7 +155,6 @@ export async function sendMessage(
   workId: string,
   sessionId: string,
   turnId = newUserMessageId(),
-  authorLimits: AuthorLimits | null = null,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -164,7 +162,6 @@ export async function sendMessage(
     session_id: sessionId,
     turn_id: turnId,
     created_at: new Date().toISOString(),
-    ...(authorLimits ? { author_limits: authorLimits } : {}),
     run_mode: "bounded",
   });
   await saveUserMessage(message);
@@ -189,6 +186,30 @@ export async function sendSteerMessage(
     run_id: runId,
     expected_goal_version: expectedGoalVersion,
     created_at: new Date().toISOString(),
+  });
+  await saveUserMessage(message);
+  return transmitUserMessage(channel, message);
+}
+
+/** Question answers use the same persisted author-input identity and acknowledgement. */
+export async function sendQuestionReply(
+  channel: Channel,
+  workId: string,
+  sessionId: string,
+  turnId: string,
+  text: string,
+  action: NonNullable<UserMessageSubmission["author_action"]>,
+): Promise<SendMessageResult> {
+  const message = UserMessageSubmissionSchema.parse({
+    text,
+    work_id: workId,
+    session_id: sessionId,
+    turn_id: turnId,
+    command: "author_choice",
+    run_id: action.payload.run_id,
+    expected_goal_version: action.payload.expected_goal_version,
+    created_at: new Date().toISOString(),
+    author_action: action,
   });
   await saveUserMessage(message);
   return transmitUserMessage(channel, message);

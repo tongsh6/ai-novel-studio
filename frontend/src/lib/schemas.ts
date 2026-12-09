@@ -62,18 +62,6 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
 });
 export type AdoptionInboxEntry = z.infer<typeof AdoptionInboxEntrySchema>;
 
-export const UiCardSchema = z
-  .object({
-    card_type: z.enum(["result_card", "confirmation_card"]),
-    title: z.string().optional(),
-    body: z.string().optional(),
-    artifact_refs: z.array(z.string()).optional(),
-    artifact_type: z.string().optional(),
-    tentative: z.boolean().optional(),
-  })
-  .catchall(z.any());
-export type UiCard = z.infer<typeof UiCardSchema>;
-
 export const AuthorChoiceActionSchema = z.union([
   z
     .object({
@@ -121,8 +109,8 @@ export const AgentRunStateSchema = z
     session_id: z.string().min(1),
     parent_turn_ref: z.string().nullable().optional(),
     goal: z.object({ text: z.string(), version: z.number().int().positive() }),
-    pending_artifact_refs: z.array(z.string()).optional(),
-    remaining_steps: z.number().int().optional(),
+    open_question_refs: z.array(z.string()).optional(),
+    waiting_question_refs: z.array(z.string()).optional(),
     runtime_live: z.boolean(),
   })
   .catchall(z.any());
@@ -162,7 +150,6 @@ export const TurnResultV3Schema = z
       text: z.string(),
       provider_call_ref: z.string().min(1).optional(),
     }),
-    ui_cards: z.array(UiCardSchema).optional(),
     available_actions: z
       .array(
         z.object({
@@ -194,6 +181,27 @@ export const TurnResultV3Schema = z
         status: z.string().optional(),
         phase: z.string().optional(),
         parent_turn_ref: z.string().nullable().optional(),
+        transition_reason: z
+          .object({
+            code: z.string(),
+            repeated_calls: z
+              .array(
+                z.object({
+                  tool: z.string(),
+                  call_ref: z.string(),
+                  previous_call_ref: z.string(),
+                  kind: z.enum(["unchanged_read", "unchanged_rejection"]),
+                }),
+              )
+              .optional(),
+            question_refs: z.array(z.string()).optional(),
+            after_answer: z.enum(["resume", "finish"]).optional(),
+            provider_completion: z.string().nullable().optional(),
+            provider_reason: z.string().nullable().optional(),
+            timeout_kind: z.string().optional(),
+            detail: z.string().optional(),
+          })
+          .optional(),
         runtime_live: z.boolean().optional(),
       })
       .optional(),
@@ -239,6 +247,7 @@ export const TurnResultV3Schema = z
           .optional(),
         provider_call_ref: z.string().min(1),
         submission_id: z.string().min(1).optional(),
+        source_tool_result_ref: z.string().min(1).optional(),
       })
       .strict()
       .optional(),
@@ -251,7 +260,6 @@ const TurnAdoptionEntrySchema = ArtifactAdoptionEntrySchema.extend({
 });
 
 export const TurnResultSchema = TurnResultV3Schema.extend({
-  ui_cards: z.array(UiCardSchema).optional(),
   adoption_state: z
     .object({
       pending: z.array(TurnAdoptionEntrySchema),
@@ -289,10 +297,6 @@ export const UserMessageSubmissionSchema = z
     expected_goal_version: z.number().int().gte(1).optional(),
     delivery_status: z.literal("rejected").optional(),
     rejection_reason: z.string().optional(),
-    author_limits: z
-      .object({ max_steps: z.number().int().gte(1) })
-      .strict()
-      .optional(),
     author_action: z
       .object({
         source_turn_ref: z.string().min(1),

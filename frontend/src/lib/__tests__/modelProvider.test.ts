@@ -1,6 +1,9 @@
 // Contract: docs/design/acceptance/system/SU-01-model-provider.md
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { providerHealthQuery, refreshProviderHealth } from "../providerHealth";
+
 interface DesktopStoreMock {
   settings: {
     selected_provider: string | null;
@@ -466,6 +469,67 @@ describe("model provider API client", () => {
       provider: "deepseek",
       clear_api_key: true,
     });
+  });
+
+  it("re-reads the global provider health on a lifecycle refresh without polling or copying facts", async () => {
+    const client = new QueryClient();
+    const query = providerHealthQuery();
+    const observer = new QueryObserver(client, query);
+    const connected = { connected: true, provider_display_name: "本地模型" };
+    const disconnected = { connected: false, provider_display_name: "本地模型" };
+    const response = (value: object) => new Response(JSON.stringify(value), { status: 200 });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(response(connected))
+      .mockResolvedValueOnce(response(disconnected))
+      .mockResolvedValueOnce(response(connected));
+    vi.stubGlobal("fetch", fetcher);
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(fetcher).not.toHaveBeenCalled();
+      await refreshProviderHealth(client);
+      expect(observer.getCurrentResult().data).toEqual(connected);
+      await refreshProviderHealth(client);
+      expect(observer.getCurrentResult().data).toEqual(disconnected);
+      await refreshProviderHealth(client);
+      expect(observer.getCurrentResult().data).toEqual(connected);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("does not let an obsolete provider probe overwrite newer connection evidence", async () => {
+    const client = new QueryClient();
+    const query = providerHealthQuery();
+    let deliverOld!: (response: Response) => void;
+    const connected = { connected: true, provider_display_name: "本地模型" };
+    const disconnected = { connected: false, provider_display_name: "本地模型" };
+    const fetcher = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            deliverOld = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(disconnected), { status: 200 }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const first = refreshProviderHealth(client);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      await refreshProviderHealth(client);
+      const firstRequest = fetcher.mock.calls[0][1] as RequestInit;
+      expect(firstRequest.signal?.aborted).toBe(true);
+      expect(client.getQueryData(query.queryKey)).toEqual(disconnected);
+      deliverOld(new Response(JSON.stringify(connected), { status: 200 }));
+      await first;
+      await Promise.resolve();
+      expect(client.getQueryData(query.queryKey)).toEqual(disconnected);
+    } finally {
+      client.clear();
+    }
   });
 
   it("loads live provider models through the backend contract", async () => {

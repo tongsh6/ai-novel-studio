@@ -19,17 +19,28 @@ export interface ComposerDockProps {
   statusNotice: string | null;
   runtimeNotice: string | null;
   onDismissStatusNotice: () => void;
-  openQuestionTurn: WireTurnResult | null;
+  openQuestions: {
+    result: WireTurnResult;
+    waiting: boolean;
+    showQuestion: boolean;
+    reply: string;
+  }[];
+  onQuestionReplyChange: (questionRef: string, text: string) => void;
   readOnlySession: boolean;
   socketConnected: boolean;
-  isRunning: boolean;
+  runLive: boolean;
   isCancelling: boolean;
   sending: boolean;
   canSend: boolean;
   compactionState: Extract<AgentRuntimeState, { operation_kind: "compaction" }> | null;
   canCompact: boolean;
   onCompact: () => void;
-  onSend: (answer?: { actionId: string; candidateRef?: string | null; text: string }) => void;
+  onSend: (answer?: {
+    questionRef: string;
+    actionId: string;
+    candidateRef?: string | null;
+    text: string;
+  }) => void;
   onCancel: () => void;
   onStartNewDiscussion: () => void;
 }
@@ -41,10 +52,11 @@ export function ComposerDock({
   statusNotice,
   runtimeNotice,
   onDismissStatusNotice,
-  openQuestionTurn,
+  openQuestions,
+  onQuestionReplyChange,
   readOnlySession,
   socketConnected,
-  isRunning,
+  runLive,
   isCancelling,
   sending,
   canSend,
@@ -78,20 +90,30 @@ export function ComposerDock({
           </Banner>
         )}
 
-        {openQuestionTurn && !readOnlySession && (
-          <AgentRunAnswerPrompt
-            result={openQuestionTurn}
-            disabled={sending || !canSend}
-            onAnswer={(action: QuestionAction, text: string) =>
-              onSend({
-                actionId: action.action_id,
-                candidateRef: action.candidate_ref,
-                text,
-              })
-            }
-            onStartNewDiscussion={onStartNewDiscussion}
-            onAbandon={onCancel}
-          />
+        {!readOnlySession && openQuestions.length > 0 && (
+          <div className={styles.questions}>
+            {openQuestions.map(({ result, waiting, showQuestion, reply }) => (
+              <AgentRunAnswerPrompt
+                key={result.author_question!.question_ref}
+                result={result}
+                waiting={waiting}
+                showQuestion={showQuestion}
+                reply={reply}
+                onReplyChange={(text) =>
+                  onQuestionReplyChange(result.author_question!.question_ref, text)
+                }
+                disabled={sending || !canSend || isCancelling}
+                onAnswer={(action: QuestionAction, text: string) =>
+                  onSend({
+                    questionRef: result.author_question!.question_ref,
+                    actionId: action.action_id,
+                    candidateRef: action.candidate_ref,
+                    text,
+                  })
+                }
+              />
+            ))}
+          </div>
         )}
 
         <div className={styles.composerCard}>
@@ -102,11 +124,7 @@ export function ComposerDock({
             disabled={readOnlySession || !socketConnected || isCancelling}
             value={inputText}
             placeholder={
-              openQuestionTurn
-                ? WORKBENCH.composerAnswerPlaceholder
-                : isRunning
-                  ? WORKBENCH.creationSupplementHint
-                  : WORKBENCH.composerDefaultPlaceholder
+              runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
             }
             onChange={(event) => onInputChange(event.target.value)}
             onKeyDown={(event) => {
@@ -119,7 +137,7 @@ export function ComposerDock({
           <div className={styles.footer}>
             <span className={styles.hint}>{WORKBENCH.composerShortcutHint}</span>
             <div className={styles.actions}>
-              {!readOnlySession && !isCompacting && !isRunning && !openQuestionTurn && (
+              {!readOnlySession && !isCompacting && !runLive && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -130,7 +148,12 @@ export function ComposerDock({
                   {WORKBENCH.compactSession}
                 </Button>
               )}
-              {!readOnlySession && (isRunning || isCompacting) ? (
+              {!readOnlySession && openQuestions.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={onStartNewDiscussion}>
+                  {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
+                </Button>
+              )}
+              {!readOnlySession && (runLive || isCompacting) ? (
                 <Button
                   variant="danger"
                   size="sm"
@@ -156,7 +179,7 @@ export function ComposerDock({
                 leadingIcon={<Send size={13} aria-hidden="true" />}
                 onClick={() => onSend()}
               >
-                {isRunning ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
               </Button>
             </div>
           </div>

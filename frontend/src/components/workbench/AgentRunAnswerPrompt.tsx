@@ -1,9 +1,8 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { useEffect, useState } from "react";
 import { WORKBENCH } from "../../lib/copy";
 import type { WireTurnResult } from "../../lib/turnResultWire";
-import { Badge, Button } from "../ui";
+import { Badge, Button, Textarea } from "../ui";
 import styles from "./AgentRunAnswerPrompt.module.css";
 
 type Action = NonNullable<WireTurnResult["available_actions"]>[number];
@@ -11,39 +10,22 @@ type Action = NonNullable<WireTurnResult["available_actions"]>[number];
 export function AgentRunAnswerPrompt({
   result,
   disabled,
-  disabledReason = null,
-  waitingSince = null,
+  waiting,
+  showQuestion,
+  reply,
+  onReplyChange,
   onAnswer,
-  onStartNewDiscussion,
-  onAbandon,
 }: {
   result: WireTurnResult;
   disabled: boolean;
-  disabledReason?: string | null;
-  waitingSince?: string | null;
+  waiting: boolean;
+  showQuestion: boolean;
+  reply: string;
+  onReplyChange: (text: string) => void;
   onAnswer: (action: Action, text: string) => void;
-  onStartNewDiscussion: () => void;
-  onAbandon: () => void;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (waitingSince === null) return;
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [waitingSince]);
-
-  const waitingLabel = (() => {
-    if (waitingSince === null) return null;
-    const started = new Date(waitingSince).getTime();
-    if (Number.isNaN(started)) return null;
-    const minutes = Math.max(0, Math.floor((now - started) / 60_000));
-    return minutes < 60
-      ? WORKBENCH.authorQuestionWaitingFor(minutes)
-      : WORKBENCH.authorQuestionWaitingForHours(Math.floor(minutes / 60));
-  })();
-
   const question = result.author_question;
-  if (!question) return null;
+  if (!question || question.status !== "open") return null;
 
   const actions = (result.available_actions ?? []).filter(
     (action) =>
@@ -59,30 +41,20 @@ export function AgentRunAnswerPrompt({
       typeof action.label === "string" &&
       action.label.trim() !== "",
   );
-  const hasFreeText = actions.some(
+  const freeText = actions.find(
     (action) => action.response_kind === "free_text" && action.enabled !== false,
   );
 
   return (
-    <div
-      className={styles.prompt}
-      role="group"
-      aria-label={WORKBENCH.authorQuestionAnswerModeLabel}
-    >
+    <div className={styles.prompt} role="group" aria-label={question.question}>
       <div className={styles.head}>
         <div className={styles.headMeta}>
-          <Badge tone="tentative">{WORKBENCH.authorQuestionDecisionNeeded}</Badge>
-          {/* 全文由消息流问题记录拥有；操作区不按长度复制问题。 */}
-          <span className={styles.brief}>{WORKBENCH.authorQuestionAnswerModeLabel}</span>
-          {waitingLabel !== null && <span className={styles.waiting}>{waitingLabel}</span>}
-        </div>
-        <div className={styles.headActions}>
-          <Button variant="ghost" size="sm" onClick={onStartNewDiscussion}>
-            {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onAbandon}>
-            {WORKBENCH.authorQuestionAbandon}
-          </Button>
+          <Badge tone="tentative">
+            {waiting ? WORKBENCH.authorQuestionDecisionNeeded : WORKBENCH.authorQuestionOptional}
+          </Badge>
+          <span className={styles.brief}>
+            {showQuestion ? question.question : WORKBENCH.authorQuestionAnswerModeLabel}
+          </span>
         </div>
       </div>
       {choices.length > 0 && (
@@ -100,15 +72,28 @@ export function AgentRunAnswerPrompt({
           ))}
         </div>
       )}
-      <div className={styles.footer}>
-        <span className={styles.hint}>
-          {disabledReason !== null
-            ? disabledReason
-            : hasFreeText
-              ? WORKBENCH.authorQuestionAnswerModeHint
-              : WORKBENCH.authorQuestionAnswerModeOnlyChoices}
-        </span>
-      </div>
+      {freeText ? (
+        <div className={styles.reply}>
+          <Textarea
+            rows={2}
+            aria-label={WORKBENCH.authorQuestionReplyLabel}
+            placeholder={WORKBENCH.authorQuestionReplyPlaceholder}
+            value={reply}
+            disabled={disabled}
+            onChange={(event) => onReplyChange(event.target.value)}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={disabled || reply.trim() === ""}
+            onClick={() => onAnswer(freeText, reply)}
+          >
+            {WORKBENCH.authorQuestionReplyLabel}
+          </Button>
+        </div>
+      ) : (
+        <span className={styles.hint}>{WORKBENCH.authorQuestionAnswerModeOnlyChoices}</span>
+      )}
     </div>
   );
 }

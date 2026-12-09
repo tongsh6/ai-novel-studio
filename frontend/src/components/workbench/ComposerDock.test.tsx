@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SessionCompactionStateSchema } from "../../lib/schemas";
 import { ComposerDock, type ComposerDockProps } from "./ComposerDock";
+import type { WireTurnResult } from "../../lib/turnResultWire";
 
 type Compaction = NonNullable<ComposerDockProps["compactionState"]>;
 
@@ -17,10 +18,11 @@ function render(state: Compaction, readOnlySession = false) {
       statusNotice={null}
       runtimeNotice={null}
       onDismissStatusNotice={() => {}}
-      openQuestionTurn={null}
+      openQuestions={[]}
+      onQuestionReplyChange={() => {}}
       readOnlySession={readOnlySession}
       socketConnected={true}
-      isRunning={false}
+      runLive={false}
       isCancelling={false}
       sending={false}
       canSend={canCompact}
@@ -46,6 +48,86 @@ const terminal = (result: Compaction["operation_result"]) =>
     runtime_live: false,
     operation_result: result,
   });
+
+describe("ComposerDock live questions", () => {
+  it("renders two independent question replies and keeps the explicit supplement and stop controls", () => {
+    const question = (ref: string, text: string): WireTurnResult => ({
+      turn_id: "turn-1",
+      phase: "thinking",
+      status: "running",
+      assistant_message: { text },
+      author_question: {
+        question_ref: ref,
+        run_id: "run-1",
+        goal_version: 1,
+        source_turn_ref: "turn-1",
+        question: text,
+        options: [],
+        status: "open",
+        provider_call_ref: "call-1",
+      },
+      available_actions: [
+        {
+          action_id: "reply:" + ref,
+          action_type: "author_choice",
+          source_turn_ref: "turn-1",
+          target_ref: ref,
+          question_ref: ref,
+          expected_goal_version: 1,
+          enabled: true,
+          response_kind: "free_text",
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <ComposerDock
+        composerRef={createRef<HTMLTextAreaElement>()}
+        inputText="补充整体要求"
+        onInputChange={() => {}}
+        statusNotice={null}
+        runtimeNotice={null}
+        onDismissStatusNotice={() => {}}
+        openQuestions={[
+          {
+            result: question("q1", "第一问"),
+            waiting: true,
+            showQuestion: true,
+            reply: "保留第一问草稿",
+          },
+          {
+            result: question("q2", "第二问"),
+            waiting: false,
+            showQuestion: true,
+            reply: "保留第二问草稿",
+          },
+        ]}
+        onQuestionReplyChange={() => {}}
+        readOnlySession={false}
+        socketConnected
+        runLive
+        isCancelling={false}
+        sending={false}
+        canSend
+        compactionState={null}
+        canCompact={false}
+        onCompact={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onStartNewDiscussion={() => {}}
+      />,
+    );
+    expect(html).toContain("第一问");
+    expect(html).toContain("第二问");
+    expect(html).toContain("需要你决定");
+    expect(html).toContain("可稍后回答");
+    expect(html).toContain("保留第一问草稿");
+    expect(html).toContain("保留第二问草稿");
+    expect(html.match(/>回复此问题<\/button>/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="停止创作"');
+    expect(html).toContain("补充整体要求");
+    expect(html).not.toContain(">整理上下文</button>");
+  });
+});
 
 describe("ComposerDock manual compaction", () => {
   it("shows the actual successful outcome and re-enables the operation", () => {

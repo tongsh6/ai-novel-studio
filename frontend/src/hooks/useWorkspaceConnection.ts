@@ -3,6 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import type { AgentRuntimeFrame } from "../lib/agentRunStateWire";
 import { WORKBENCH } from "../lib/copy";
+import { refreshProviderHealth } from "../lib/providerHealth";
+import { AgentRuntimeStateSchema } from "../lib/schemas";
 import { refreshSessionFacts, sessionFactsKey } from "../lib/sessions";
 import { createSocket, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
 import { useAppStore } from "../lib/store";
@@ -52,6 +54,17 @@ export function useWorkspaceConnection({
     onAgentRuntime(ch, (frame) => {
       if (!current) return;
       onRuntimeFrame(ch, frame);
+      // A snapshot covers rejoin/return after a Run finished out of view.
+      // Terminal delivery rechecks real provider health rather than inferring
+      // connectivity from the reason (not every failed Run is a network error).
+      if (frame.kind === "snapshot") {
+        void refreshProviderHealth(queryClient);
+      } else if (frame.kind === "state") {
+        const state = AgentRuntimeStateSchema.safeParse(frame.state);
+        if (state.success && !state.data.runtime_live) {
+          void refreshProviderHealth(queryClient);
+        }
+      }
     });
 
     ch.on("agent_control_error", (payload: { reason: string }) => {

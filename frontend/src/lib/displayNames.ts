@@ -63,6 +63,7 @@ export const DISPLAY_NAMES = {
     propose_work_profile: "更新作品概况",
     register_author_content: "登记作者原文",
     ask_author: "向作者确认",
+    wait_for_author: "等待作者答复",
   },
 } as const;
 

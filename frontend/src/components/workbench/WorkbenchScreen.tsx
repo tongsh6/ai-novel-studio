@@ -10,6 +10,7 @@ import {
   sendAuthorAction,
   sendMessage,
   sendSteerMessage,
+  sendQuestionReply,
 } from "../../lib/socket";
 import {
   archiveWorkSession,
@@ -35,10 +36,10 @@ import {
   type WorkDto,
 } from "../../lib/works";
 import { loadAndSyncModelProviderState } from "../../lib/modelProvider";
-import { getProviderHealth, type ProviderHealth } from "../../lib/providerHealth";
+import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
 import type { AdoptionAction, AdoptionEdit } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
-import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
+import { COMMON, WORKBENCH } from "../../lib/copy";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
@@ -81,7 +82,7 @@ export function WorkbenchScreen() {
   const [confirmDiscardWork, setConfirmDiscardWork] = useState<WorkDto | null>(null);
 
   // Provider health & settings dialog
-  const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+  const providerHealth = useQuery(providerHealthQuery()).data ?? null;
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
 
   // Scoped drafts & submission state
@@ -151,30 +152,33 @@ export function WorkbenchScreen() {
   const sending = sendingScopes.includes(draftKey);
   const pendingActionKey = workId ? (pendingActions[workId] ?? null) : null;
 
-  const openQuestionTurn = useMemo(() => {
-    if (
-      readOnlySession ||
-      runtime.agentRunState?.status !== "awaiting_author" ||
-      runtime.agentRunState.runtime_live !== true
-    ) {
-      return null;
-    }
-    return (
-      snapshot?.open_author_question_turn_results?.find(
-        (result) =>
-          result.author_question?.status === "open" &&
-          result.author_question.run_id === runtime.agentRunState?.run_id &&
-          result.author_question.goal_version === runtime.agentRunState?.goal?.version,
-      ) ?? null
+  const openQuestions = useMemo(() => {
+    const run = runtime.agentRunState;
+    if (readOnlySession || run?.runtime_live !== true || run.phase === "cancelling") return [];
+    const liveRefs = new Set(run.open_question_refs ?? []);
+    const waitingRefs = new Set(run.waiting_question_refs ?? []);
+    const results = (snapshot?.open_author_question_turn_results ?? []).filter((result) => {
+      const q = result.author_question;
+      return (
+        q?.status === "open" &&
+        q.run_id === run.run_id &&
+        q.goal_version === run.goal.version &&
+        liveRefs.has(q.question_ref)
+      );
+    });
+    const visibleRefs = new Set(
+      messages.map((message) => message.turnResult?.author_question?.question_ref),
     );
-  }, [snapshot, runtime.agentRunState, readOnlySession]);
+    return results.map((result) => ({
+      result,
+      waiting: waitingRefs.has(result.author_question!.question_ref),
+      showQuestion: results.length > 1 || !visibleRefs.has(result.author_question!.question_ref),
+      reply:
+        drafts[JSON.stringify([workId, sessionId, result.author_question!.question_ref])] ?? "",
+    }));
+  }, [snapshot, messages, runtime.agentRunState, readOnlySession, drafts, workId, sessionId]);
 
-  const canSend =
-    factsReady &&
-    runtime.runtimeKnown &&
-    !readOnlySession &&
-    !runtime.isCompacting &&
-    (runtime.agentRunState?.status !== "awaiting_author" || openQuestionTurn !== null);
+  const canSend = factsReady && runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
   const canCompact =
     factsReady &&
     runtime.runtimeKnown &&
@@ -182,14 +186,7 @@ export function WorkbenchScreen() {
     !sending &&
     runtime.runtimeState?.runtime_live !== true;
 
-  const refreshProviderHealth = useCallback(async () => {
-    try {
-      const health = await getProviderHealth();
-      setProviderHealth(health);
-    } catch {
-      setProviderHealth({ connected: false, message: SETTINGS.serviceDisconnected });
-    }
-  }, []);
+  const refreshHealth = useCallback(() => refreshProviderHealth(queryClient), [queryClient]);
 
   const loadWork = useCallback(
     async (id: string) => {
@@ -215,7 +212,7 @@ export function WorkbenchScreen() {
     let cancelled = false;
     void (async () => {
       await loadAndSyncModelProviderState().catch(() => undefined);
-      await refreshProviderHealth();
+      await refreshHealth();
       try {
         let all = await queryClient.fetchQuery(worksQuery());
         if (cancelled) return;
@@ -231,7 +228,7 @@ export function WorkbenchScreen() {
     return () => {
       cancelled = true;
     };
-  }, [loadWork, refreshProviderHealth, queryClient]);
+  }, [loadWork, refreshHealth, queryClient]);
 
   const handleCreateSession = useCallback(async () => {
     if (!workId || creatingSession) return;
@@ -262,11 +259,17 @@ export function WorkbenchScreen() {
   });
 
   const handleSend = async (answer?: {
+    questionRef: string;
     actionId: string;
     candidateRef?: string | null;
     text: string;
   }) => {
     const text = answer?.text ?? inputText;
+    const questionTurn = answer
+      ? openQuestions.find(
+          ({ result }) => result.author_question?.question_ref === answer.questionRef,
+        )?.result
+      : undefined;
     if (
       (!text.trim() && !answer?.candidateRef) ||
       !channel ||
@@ -275,7 +278,7 @@ export function WorkbenchScreen() {
       !canSend ||
       sending ||
       runtime.isCancelling ||
-      (answer && !openQuestionTurn)
+      (answer && !questionTurn)
     ) {
       return;
     }
@@ -286,13 +289,19 @@ export function WorkbenchScreen() {
     const turnId = newUserMessageId();
 
     try {
-      if (openQuestionTurn?.author_question) {
-        const q = openQuestionTurn.author_question;
-        const receipt = await sendAuthorAction(channel, {
+      if (answer && questionTurn?.author_question) {
+        const q = questionTurn.author_question;
+        const action = questionTurn.available_actions?.find(
+          (item) => item.action_id === answer.actionId,
+        );
+        if (!action?.idempotency_key) throw new Error("question_changed");
+
+        await sendQuestionReply(channel, workId, sessionId, turnId, text, {
           source_turn_ref: q.source_turn_ref,
-          action_id: answer?.actionId ?? `reply:${q.question_ref}`,
+          action_id: answer.actionId,
           action_type: "author_choice",
           target_ref: q.question_ref,
+          idempotency_key: action.idempotency_key,
           ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
           payload: {
             submission_id: turnId,
@@ -302,9 +311,7 @@ export function WorkbenchScreen() {
             text,
           },
         });
-        if (!receipt.received || receipt.turn_id !== turnId)
-          throw new Error("unconfirmed author input");
-      } else if (runtime.isRunning && runtime.agentRunState?.run_id) {
+      } else if (runtime.agentRunState?.runtime_live === true) {
         await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
@@ -318,9 +325,12 @@ export function WorkbenchScreen() {
         await sendMessage(channel, text, workId, sessionId, turnId);
       }
 
-      if (!answer) {
-        setDrafts((prev) => (prev[draftKey] === text ? { ...prev, [draftKey]: "" } : prev));
-      }
+      const submittedDraftKey = answer
+        ? JSON.stringify([workId, sessionId, answer.questionRef])
+        : draftKey;
+      setDrafts((prev) =>
+        prev[submittedDraftKey] === text ? { ...prev, [submittedDraftKey]: "" } : prev,
+      );
     } catch (err) {
       if (navigation.current === request) {
         setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "send"));
@@ -577,10 +587,16 @@ export function WorkbenchScreen() {
             statusNotice={statusNotice}
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
-            openQuestionTurn={openQuestionTurn}
+            openQuestions={openQuestions}
+            onQuestionReplyChange={(questionRef, text) =>
+              setDrafts((prev) => ({
+                ...prev,
+                [JSON.stringify([workId, sessionId, questionRef])]: text,
+              }))
+            }
             readOnlySession={readOnlySession}
             socketConnected={socketConnected}
-            isRunning={runtime.isRunning}
+            runLive={runtime.agentRunState?.runtime_live === true}
             isCancelling={runtime.isCancelling}
             sending={sending}
             canSend={canSend}
@@ -619,7 +635,7 @@ export function WorkbenchScreen() {
       {providerDialogOpen && (
         <ProviderSettingsDialog
           onClose={() => setProviderDialogOpen(false)}
-          onSaved={refreshProviderHealth}
+          onSaved={refreshHealth}
         />
       )}
 

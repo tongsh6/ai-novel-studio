@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ConversationTimeline } from "./ConversationTimeline";
 import type { ChatMessageFromTranscript } from "../../lib/sessions";
 import type { AgentEventData } from "../../lib/socket";
+import type { AdoptionInboxEntry } from "../../lib/schemas";
 import { narrativePreviews } from "../../lib/agentRunStateWire";
 
 const text = "唯一来源回复";
@@ -43,6 +44,7 @@ function render(
   events: AgentEventData[],
   running = true,
   readOnly = false,
+  adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>(),
 ) {
   return renderToStaticMarkup(
     <ConversationTimeline
@@ -56,7 +58,7 @@ function render(
       hasOlderPages={false}
       fetchingOlder={false}
       messages={messages}
-      adoptionsByInteraction={new Map()}
+      adoptionsByInteraction={adoptionsByInteraction}
       pendingActionKey={null}
       isRunning={running}
       runtimeRunId="run-1"
@@ -119,6 +121,52 @@ describe("ConversationTimeline source handoff", () => {
       { providerCallRef: "a", text: "第一行\n\n    第二行", committed: false },
     ]);
     expect(render([], events, true, true)).not.toContain("第一行");
+  });
+
+  it("shows an actionable committed candidate without narrative while the run continues", () => {
+    const delivery = row("candidate", "");
+    delivery.turnResult!.assistant_message = { text: "" };
+    const candidate: AdoptionInboxEntry = {
+      artifact_id: "artifact-a",
+      artifact_type: "prose_fragment",
+      adoption_status: "TENTATIVE",
+      requires_adoption: true,
+      source_interaction_id: delivery.interactionId,
+      source_session_id: "session-1",
+      source_turn_ref: "turn-1",
+      title: "雨夜正文候选",
+      payload: { mode: "create", body: "灯影落在石阶上。" },
+      available_actions: [
+        {
+          action_id: "accept:artifact-a",
+          action_type: "accept",
+          source_turn_ref: "turn-1",
+          target_ref: "artifact-a",
+          enabled: true,
+        },
+      ],
+    };
+    const entries = new Map([[delivery.interactionId, [candidate]]]);
+
+    const running = render([delivery], [], true, false, entries);
+    expect(running.match(/灯影落在石阶上。/g)).toHaveLength(1);
+    expect(running).toContain("待采纳");
+    expect(running).toContain("<button");
+
+    const final = row("final", "本轮回复结束。");
+    final.turnResult!.status = "completed";
+    final.turnResult!.phase = "completed";
+    const resolved = new Map<string, AdoptionInboxEntry[]>([
+      [
+        delivery.interactionId,
+        [{ ...candidate, adoption_status: "ACCEPTED", available_actions: [] }],
+      ],
+    ]);
+    const finished = render([delivery, final], [], false, false, resolved);
+    expect(finished.match(/灯影落在石阶上。/g)).toHaveLength(1);
+    expect(finished).toContain("本轮回复结束。");
+    expect(finished).toContain("已采纳");
+    expect(finished).not.toContain("待采纳");
   });
 
   it("a structured question does not consume an independent public narrative from the same call", () => {

@@ -154,13 +154,24 @@ export function ConversationTimeline({
             <div className={styles.role}>
               {msg.role === "user"
                 ? WORKBENCH.authorRoleLabel
-                : msg.turnResult?.status === "failed" || msg.turnResult?.status === "cancelled"
+                : msg.turnResult?.status === "failed" ||
+                    msg.turnResult?.status === "cancelled" ||
+                    (msg.turnResult?.agent_run?.transition_reason &&
+                      !msg.turnResult.assistant_message.provider_call_ref)
                   ? WORKBENCH.creationSystemNotice
                   : WORKBENCH.creationAssistantLabel}
             </div>
-            <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-              <MarkdownText text={msg.text} />
-            </div>
+            {msg.text !== "" && (
+              <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
+                <MarkdownText text={msg.text} />
+              </div>
+            )}
+            {msg.turnResult?.author_question?.status === "answered" && (
+              <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
+            )}
+            {msg.turnResult?.author_question?.status === "closed" && (
+              <div className={styles.role}>{WORKBENCH.authorQuestionClosed}</div>
+            )}
             <AdoptionCards
               entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
               pendingActionKey={pendingActionKey}

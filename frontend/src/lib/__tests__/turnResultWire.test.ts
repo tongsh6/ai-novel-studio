@@ -6,19 +6,9 @@ describe("turnResultWire", () => {
     const payload = {
       schema_version: "3.0",
       turn_id: "turn-1",
-      phase: "completed",
-      status: "completed",
-      assistant_message: { text: "已生成第一章正文候选。" },
-      ui_cards: [
-        {
-          card_type: "result_card",
-          title: "第一章",
-          body: "风雪压城。",
-          artifact_refs: ["art-1"],
-          artifact_type: "prose_fragment",
-          tentative: true,
-        },
-      ],
+      phase: "thinking",
+      status: "running",
+      assistant_message: { text: "" },
       adoption_state: {
         pending: [
           {

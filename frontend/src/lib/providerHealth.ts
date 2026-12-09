@@ -1,7 +1,9 @@
 // Contract: GET /api/provider/health
 // Design: docs/design/tech-stack/05-desktop.md §5 (Tauri endpoint abstraction)
 
+import { isCancelledError, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { apiBaseUrl } from "./env";
+import { SETTINGS } from "./copy";
 
 export interface ProviderHealth {
   connected: boolean;
@@ -23,10 +25,37 @@ export function providerHealthUrl(baseUrl = apiBaseUrl): string {
   return `${baseUrl}${PROVIDER_HEALTH_PATH}`;
 }
 
-export async function getProviderHealth(): Promise<ProviderHealth> {
-  const res = await fetch(providerHealthUrl());
-  if (!res.ok) throw new Error(`getProviderHealth failed: HTTP ${res.status}`);
-  return (await res.json()) as ProviderHealth;
+async function getProviderHealth(signal: AbortSignal): Promise<ProviderHealth> {
+  try {
+    const res = await fetch(providerHealthUrl(), { signal });
+    if (!res.ok) throw new Error(`getProviderHealth failed: HTTP ${res.status}`);
+    return (await res.json()) as ProviderHealth;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { connected: false, message: SETTINGS.serviceDisconnected };
+  }
+}
+
+// Global provider health is a server fact, not part of a work or Run state.
+// Only actual lifecycle boundaries request a fresh probe; no polling.
+export const providerHealthQuery = () =>
+  queryOptions({
+    queryKey: ["provider-health"],
+    queryFn: ({ signal }) => getProviderHealth(signal),
+    enabled: false,
+    staleTime: 0,
+    retry: false,
+  });
+
+export async function refreshProviderHealth(client: QueryClient): Promise<void> {
+  const query = providerHealthQuery();
+  await client.cancelQueries({ queryKey: query.queryKey });
+  try {
+    await client.fetchQuery(query);
+  } catch (error) {
+    // A newer authoritative read replaces an in-flight probe.
+    if (!isCancelledError(error)) throw error;
+  }
 }
 
 /**

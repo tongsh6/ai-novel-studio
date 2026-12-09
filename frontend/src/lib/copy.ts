@@ -30,7 +30,7 @@ export const WORKBENCH = {
   creationWorkingLabel: "创作助手 · 处理中",
   creationStop: "停止",
   creationStopping: "正在停止",
-  creationStopLabel: "停止生成",
+  creationStopLabel: "停止创作",
   compactSession: "整理上下文",
   compactSessionHint: "整理较早的只读资料，保留原始讨论和最近创作要求。",
   compactSessionRunning: "正在整理上下文…",
@@ -49,7 +49,6 @@ export const WORKBENCH = {
   creationSupplement: "补充",
   creationSend: "发送",
   creationSupplementHint: "补充你的创作要求，调整这轮创作…",
-  composerAnswerPlaceholder: "回复上方问题以继续创作…",
   composerDefaultPlaceholder: "告诉助手接下来要规划、起草、修改或查证什么…",
   composerShortcutHint: "Enter 发送 · Shift+Enter 换行",
 
@@ -175,6 +174,8 @@ export const WORKBENCH = {
         return "暂时找不到这轮创作，请查看最新讨论记录。";
       case "run_not_running":
         return "这轮创作暂时不能接收补充要求，请查看最新讨论记录。";
+      case "submission_conflict":
+        return "这条提交身份已被其他内容使用，请查看已提交记录。";
       case "not_awaiting_author":
         return "这轮讨论已不再等待回复，请根据最新讨论继续提出要求。";
       case "empty_message":
@@ -202,14 +203,11 @@ export const WORKBENCH = {
   authorQuestionClosed: "此问题已结束",
   authorQuestionAnswerModeLabel: "回答当前问题",
   authorQuestionDecisionNeeded: "需要你决定",
-  authorQuestionAnswerModeHint: "也可以直接在下方输入回复。",
+  authorQuestionOptional: "可稍后回答",
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
-  authorQuestionAnswerModeOnlyChoices: "请选择上方选项继续。",
-  authorQuestionAbandon: "放弃此问题",
-  authorQuestionWaitingFor: (minutes: number) => `已等待 ${minutes} 分钟`,
-  authorQuestionWaitingForHours: (hours: number) => `已等待 ${hours} 小时`,
-  authorQuestionReadOnlyPending: "等待你的回答",
-  authorQuestionRecordLabel: "创作问题记录",
+  authorQuestionAnswerModeOnlyChoices: "请选择上方选项。",
+  authorQuestionReplyLabel: "回复此问题",
+  authorQuestionReplyPlaceholder: "输入对此问题的答复…",
 
   // Transcript Compaction
   transcriptCompactionSummary: (count: number) =>
