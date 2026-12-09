@@ -267,8 +267,8 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # A candidate may appear in more than one interaction of the same run.
-  # The recorded resolution wins, otherwise its latest actual delivery wins.
+  # New exchanges deliver each candidate once. Existing author history may
+  # contain repeated deliveries; keep its recorded resolution authoritative.
   # Both the inbox and the transaction use this single projection.
   defp adoption_records(work_id, turn_refs \\ nil) do
     query = from(i in Interaction, where: i.workspace_id == ^work_id and i.role == "assistant")

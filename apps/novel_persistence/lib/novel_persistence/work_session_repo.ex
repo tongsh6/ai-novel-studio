@@ -168,11 +168,13 @@ defmodule NovelPersistence.WorkSessionRepo do
 
   @spec transcript_page(String.t(), keyword()) ::
           {:ok, map()} | {:error, :cursor_not_found | :turn_not_found}
-  def transcript_page(session_id, opts \\ []) when is_binary(session_id) do
+  def transcript_page(session_id, opts \\ []) when is_binary(session_id),
+    do: paginate_transcript(transcript(session_id), opts)
+
+  defp paginate_transcript(all, opts) do
     limit = parse_limit(Keyword.get(opts, :limit, @default_page_limit))
     before_id = Keyword.get(opts, :before_id)
     around_turn_id = Keyword.get(opts, :around_turn_id)
-    all = transcript(session_id)
 
     cond do
       is_binary(around_turn_id) and around_turn_id != "" ->
@@ -210,10 +212,18 @@ defmodule NovelPersistence.WorkSessionRepo do
     Repo.transaction(fn ->
       with %WorkSession{} = session <-
              get_by_work(work_id, session_id) || {:error, :session_not_found},
-           {:ok, page} <- transcript_page(session.id, opts) do
+           all = transcript(session.id),
+           {:ok, page} <- paginate_transcript(all, opts) do
+        questions =
+          for row <- all,
+              %{"author_question" => %{"status" => "open"}} = result <-
+                [get_in(row.content, ["turn_result"])],
+              do: result
+
         %{
           session: session,
           page: page,
+          open_question_results: questions,
           inbox: AdoptionRepository.inbox(work_id)
         }
       else

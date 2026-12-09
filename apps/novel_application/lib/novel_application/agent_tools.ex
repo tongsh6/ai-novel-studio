@@ -5,7 +5,7 @@ defmodule NovelApplication.AgentTools do
   严格边界：
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
   - 提案工具（`propose_*` / `register_author_content`）只产出 `TENTATIVE` 候选，绝不直接写入正式作品表；
-  - 询问工具（`ask_author`）暂停运行等待作者选择或回复；
+  - `ask_author` 交付问题；只有 `wait_for_author` 请求当前 Run 等待真实答复；
   - 绝不向模型暴露任何采纳或直接写 canon 的工具。
   """
 
@@ -214,7 +214,7 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "ask_author",
-        description: "当存在关键创作分歧或缺失必要决策时，向作者提出清晰问题并暂停等待答复。",
+        description: "向作者提出真实问题并交付可选答案，不暂停执行。可在同一工具组提出多个问题；仍有独立工作时继续执行。回执返回 question_ref。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -233,13 +233,30 @@ defmodule NovelApplication.AgentTools do
           },
           "required" => ["question"]
         }
+      },
+      %{
+        name: "wait_for_author",
+        description:
+          "仅当剩余工作确实依赖作者答复时请求等待。先交付问题；省略 question_refs 表示当前所有未回答问题，包括同组此前提出的问题。after_answer=resume 表示答复后继续创作；finish 仅用于剩余工作就是记录全部作者答复、无需再生成内容的情况。若还有其他未回答问题，不能直接结束。",
+        input_schema: %{
+          "type" => "object",
+          "properties" => %{
+            "question_refs" => %{
+              "type" => "array",
+              "items" => %{"type" => "string"},
+              "minItems" => 1
+            },
+            "after_answer" => %{"type" => "string", "enum" => ["resume", "finish"]}
+          },
+          "required" => ["after_answer"]
+        }
       }
     ]
   end
 
   @doc """
   执行单个原生工具调用。
-  返回 `%{observation: map(), artifact: map() | nil, question: map() | nil}`。
+  返回 `%{observation: map(), artifact: map() | nil, question: map() | nil}`，等待动作额外返回 `wait`。
   """
   @spec execute(String.t(), map(), String.t(), map()) :: map()
   def execute(name, args, call_id, context) when is_binary(name) and is_map(context) do
@@ -258,7 +275,8 @@ defmodule NovelApplication.AgentTools do
       "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
       "register_author_content" -> exec_register_author_content(args, call_id, context)
       "ask_author" -> exec_ask_author(args, call_id)
-      other -> error_result(call_id, "未知工具：#{other}")
+      "wait_for_author" -> exec_wait_for_author(args, call_id, context)
+      other -> error_result(call_id, "未知工具：#{other}", :unknown_tool)
     end
   end
 
@@ -300,6 +318,9 @@ defmodule NovelApplication.AgentTools do
           artifact: nil,
           question: nil
         }
+
+      {:error, {:unknown_facet, _, _} = reason} ->
+        error_result(call_id, "读取档案失败：#{inspect(reason)}", :unknown_facet)
 
       {:error, reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}")
@@ -373,6 +394,9 @@ defmodule NovelApplication.AgentTools do
       {:ok, result} ->
         %{observation: search_observation(query, call_id, result), artifact: nil, question: nil}
 
+      {:error, :empty_query} ->
+        error_result(call_id, "正文检索词不能为空。", :empty_query)
+
       {:error, reason} ->
         error_result(call_id, "正文检索失败：#{inspect(reason)}")
     end
@@ -432,6 +456,129 @@ defmodule NovelApplication.AgentTools do
 
   def mutable_source(%{content: %{"tool" => "search_prose"}}), do: :prose_search
   def mutable_source(_), do: nil
+
+  @doc """
+  Compare only with the immediately preceding native exchange actually supplied to
+  this invocation. A confirmation is allowed. Stop evidence requires that the
+  preceding whole exchange already carried unchanged feedback and the model
+  nevertheless repeats only those unchanged operations.
+  """
+  def repeat_feedback(
+        %NovelCommon.RequestIR{supply: %{}, run: %{run_id: run_id}, messages: messages},
+        calls,
+        observations
+      ) do
+    case Enum.take(messages, -2) do
+      [
+        %{
+          role: "assistant",
+          provenance: "model",
+          canonical_ref: %{run_id: ^run_id, run_sequence: a},
+          blocks: prior_calls
+        },
+        %{
+          role: "tool",
+          provenance: "tool_result",
+          canonical_ref: %{run_id: ^run_id, run_sequence: b},
+          blocks: prior_obs
+        }
+      ]
+      when b == a + 1 ->
+        previous =
+          for %{type: "tool_call", call_id: id} = call <- prior_calls,
+              %{type: "observation", call_id: ^id} = obs <- prior_obs,
+              do: {call, obs}
+
+        marked =
+          Enum.zip_with(calls, observations, fn call, obs ->
+            case Enum.find_value(previous, fn {old_call, old_obs} ->
+                   if same_operation?(call, old_call) do
+                     case unchanged_kind(obs, old_obs) do
+                       nil -> nil
+                       kind -> {kind, old_obs}
+                     end
+                   end
+                 end) do
+              {kind, old} ->
+                feedback = %{
+                  "kind" => kind,
+                  "previous_call_ref" => old.call_id,
+                  "summary" => "该操作的实际结果与已供应的上一次结果一致；请使用已有材料、纠正参数或继续其他工作。"
+                }
+
+                proof =
+                  if get_in(old, [:content, "progress_feedback", "kind"]) == kind do
+                    %{
+                      "tool" => call.name,
+                      "call_ref" => call.call_id,
+                      "previous_call_ref" => old.call_id,
+                      "kind" => kind
+                    }
+                  end
+
+                {put_in(obs, [:content, "progress_feedback"], feedback), proof}
+
+              nil ->
+                {obs, nil}
+            end
+          end)
+
+        observations = Enum.map(marked, &elem(&1, 0))
+        proofs = Enum.map(marked, &elem(&1, 1))
+
+        # Public narration, a different tool outcome or a new author/application
+        # fact is not mechanically equivalent to a repeated read-only exchange.
+        prior_unchanged =
+          previous != [] and
+            Enum.all?(prior_calls, &(&1.type == "tool_call")) and
+            Enum.all?(prior_obs, &is_map(get_in(&1, [:content, "progress_feedback"])))
+
+        if prior_unchanged and proofs != [] and Enum.all?(proofs, &is_map/1),
+          do: {observations, proofs},
+          else: {observations, nil}
+
+      _ ->
+        {observations, nil}
+    end
+  end
+
+  def repeat_feedback(_request, _calls, observations), do: {observations, nil}
+
+  defp same_operation?(a, b), do: a.name == b.name and a.arguments == b.arguments
+
+  defp unchanged_kind(a, b) do
+    alias NovelCommon.RequestIR.Observation
+
+    cond do
+      a.status == "unavailable" and b.status == "unavailable" and
+        a.retryable == false and b.retryable == false and
+        is_binary(a.content["error_code"]) and
+        a.content["error_code"] == b.content["error_code"] and same_material?(a, b) ->
+        "unchanged_rejection"
+
+      Observation.usable?(a) and Observation.usable?(b) and
+        mutable_source(a) != nil and mutable_source(a) == mutable_source(b) and
+        is_binary(Observation.source_version(a)) and
+        Observation.source_version(a) != "" and
+        Observation.source_version(a) == Observation.source_version(b) and
+          same_material?(a, b) ->
+        "unchanged_read"
+
+      true ->
+        nil
+    end
+  end
+
+  defp same_material?(a, b) do
+    material = fn obs ->
+      obs
+      |> Map.take([:status, :source_refs, :coverage, :omissions, :next_offset, :content])
+      |> Map.update!(:content, &Map.delete(&1, "progress_feedback"))
+      |> NovelCommon.RequestIR.json_value()
+    end
+
+    material.(a) == material.(b)
+  end
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
   def source_version(work_id, {:archive, facet}),
@@ -658,7 +805,7 @@ defmodule NovelApplication.AgentTools do
     question_text = String.trim(to_string(args["question"] || ""))
 
     if question_text == "" do
-      error_result(call_id, "ask_author 必须提供非空 question。")
+      error_result(call_id, "ask_author 必须提供非空 question。", :empty_question)
     else
       options =
         args["options"]
@@ -671,18 +818,24 @@ defmodule NovelApplication.AgentTools do
         end)
         |> Enum.reject(&(&1["label"] == ""))
 
+      question_ref = ID.unique("q")
+
       %{
         observation: %{
           call_id: call_id,
           status: "ok",
-          source_refs: [],
+          source_refs: [%{ref: "question:#{question_ref}"}],
           content: %{
             "tool" => "ask_author",
-            "summary" => "已向作者发出问题，当前运行已暂停等待作者回复。"
+            "question_ref" => question_ref,
+            "status" => "open",
+            "summary" => "已向作者交付问题；提问本身不暂停运行。"
           }
         },
         artifact: nil,
         question: %{
+          "question_ref" => question_ref,
+          "source_tool_result_ref" => call_id,
           "question" => question_text,
           "options" => options
         }
@@ -690,13 +843,55 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp error_result(call_id, message) do
+  defp exec_wait_for_author(args, call_id, context) do
+    open_refs = Map.get(context, :open_question_refs, [])
+    refs = Map.get(args, "question_refs", open_refs)
+    after_answer = args["after_answer"]
+
+    cond do
+      Map.get(context, :wait_requested, false) ->
+        error_result(call_id, "本组已有等待请求，请使用一个明确的等待条件。")
+
+      after_answer not in ["resume", "finish"] ->
+        error_result(call_id, "after_answer 必须为 resume 或 finish。", :invalid_wait_mode)
+
+      not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or
+          not Enum.all?(refs, &(&1 in open_refs)) ->
+        error_result(call_id, "等待必须绑定当前真实未回答的问题，请核对 question_ref。")
+
+      true ->
+        wait = %{"question_refs" => refs, "after_answer" => after_answer}
+
+        %{
+          observation: %{
+            call_id: call_id,
+            status: "ok",
+            source_refs: Enum.map(refs, &%{ref: "question:#{&1}"}),
+            content:
+              Map.merge(wait, %{
+                "tool" => "wait_for_author",
+                "status" => "wait_requested",
+                "summary" => "已请求在本组工具交换提交后等待指定问题的答复。"
+              })
+          },
+          artifact: nil,
+          question: nil,
+          wait: wait
+        }
+    end
+  end
+
+  defp error_result(call_id, message, code \\ nil) do
+    content = %{"summary" => message}
+    content = if code, do: Map.put(content, "error_code", Atom.to_string(code)), else: content
+
     %{
       observation: %{
         call_id: call_id,
         status: "unavailable",
         source_refs: [],
-        content: %{"summary" => message}
+        retryable: if(code, do: false),
+        content: content
       },
       artifact: nil,
       question: nil

@@ -150,17 +150,23 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
       when is_map(materials) and map_size(materials) > 0,
       do: false
 
-  # A later Base does not replace an actual author action.
+  # A later Base does not replace a committed author action or run transition.
   def eligible?(
         %{
           message: %{
             role: "scope_update",
-            versions: %{"change_reason" => "author_decision_committed"}
+            versions: %{"change_reason" => reason}
           }
         },
         _messages,
         _owner
-      ), do: false
+      )
+      when reason in [
+             "author_decision_committed",
+             "run_transition_committed",
+             "author_question_resolved"
+           ],
+      do: false
 
   def eligible?(%{message: %{role: "scope_update"} = message, index: index}, messages, owner) do
     source_run = get_in(message, [:canonical_ref, :run_id])
@@ -176,6 +182,10 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
     not is_nil(replacement_run) and
       Enum.any?(Enum.drop(messages, index + 1), fn candidate ->
         candidate.role == "scope_update" and
+          get_in(candidate, [:versions, "change_reason"]) not in [
+            "run_transition_committed",
+            "author_question_resolved"
+          ] and
           get_in(candidate, [:canonical_ref, :run_id]) == replacement_run
       end)
   end

@@ -4,7 +4,7 @@ defmodule NovelApplication.AuthoringAgent do
 
   每轮对话启动一个受 `NovelApplication.AgentRunSupervisor` 监督的 GenServer：
   1. 从 `SessionHistory` 加载会话级 canonical 历史 + 最小可信底座 + 本轮作者原话；
-  2. 在有界步数内派发单个受监督、与本运行链接的 Provider Task，控制进程不等待 I/O；
+  2. 按真实模型反馈继续派发受监督、与本运行链接的 Provider Task，控制进程不等待 I/O；
   3. 原生执行模型返回的 tool_calls（只读探索 / 暂定提案 / 向作者提问）；
   4. 实时通过 `AgentEventRegistry` 推送 `%AgentEvent{}` 与 `agent_run_state`；
   5. 在真实输入、闭合工具交换、等待作者及终态边界提交事实；提交后广播。
@@ -20,8 +20,8 @@ defmodule NovelApplication.AuthoringAgent do
   alias NovelCommon.Contracts.AgentEvent
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
+  alias NovelPersistence.InteractionRepo
 
-  @default_max_steps 8
   @awaiting_author_timeout_ms 30 * 60 * 1_000
 
   defstruct [
@@ -30,20 +30,19 @@ defmodule NovelApplication.AuthoringAgent do
     :session_id,
     :turn_id,
     :goal_text,
-    :max_steps,
     :execution,
-    :open_question,
+    :waiting,
+    :wait_timer,
     :operation_kind,
     :operation_result,
-    :last_turn_result,
     goal_version: 1,
+    open_questions: [],
     status: "running",
     phase: "thinking",
-    step_count: 0,
+    tool_called: false,
     event_seq: 0,
     state_sequence: 0,
-    events: [],
-    artifacts: []
+    events: []
   ]
 
   # ── Public API ────────────────────────────────────────────────
@@ -64,25 +63,22 @@ defmodule NovelApplication.AuthoringAgent do
     with true <- (is_binary(work_id) and work_id != "") || {:error, :work_id_required},
          true <- String.trim(text) != "" || {:error, :empty_message},
          {:ok, session_id} <- resolve_session_id(work_id, field(params, :session_id)) do
-      run_id = ID.unique("run")
+      submit_author({work_id, session_id}, turn_id, nil, text, %{"kind" => "start"}, fn ->
+        run_id = ID.unique("run")
 
-      max_steps =
-        parse_max_steps(
-          field(params, :max_steps) || get_in(params, ["author_limits", "max_steps"])
-        )
+        init_args = %{
+          run_id: run_id,
+          work_id: work_id,
+          session_id: session_id,
+          turn_id: turn_id,
+          text: text
+        }
 
-      init_args = %{
-        run_id: run_id,
-        work_id: work_id,
-        session_id: session_id,
-        turn_id: turn_id,
-        text: text,
-        max_steps: max_steps
-      }
-
-      with {:ok, _pid, state} <- start_owner(init_args) do
-        {:ok, %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
-      end
+        with {:ok, _pid, state} <- start_owner(init_args) do
+          {:ok,
+           %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
+        end
+      end)
     end
   end
 
@@ -109,15 +105,28 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  @doc "回复处于 awaiting_author 状态的提问。"
-  def answer_question(run_id, answer, scope) when is_binary(run_id) and is_map(answer),
-    do: command(run_id, scope, {:answer_question, answer}, 30_000)
+  @doc "回复当前 Run 已真实交付、尚未关闭的问题。"
+  def answer_question(run_id, answer, scope) when is_binary(run_id) and is_map(answer) do
+    turn_id = field(answer, :turn_id) || ID.unique("turn")
+    answer = Map.put(answer, :turn_id, turn_id)
+
+    submit_author(scope, turn_id, run_id, answer_text(answer), answer_submission(answer), fn ->
+      command(run_id, scope, {:answer_question, answer}, 30_000)
+    end)
+  end
 
   @doc "向运行中的 Agent 注入作者补充引导。"
   def steer(run_id, text, opts, scope) when is_binary(run_id) and is_binary(text) do
-    if String.trim(text) == "",
-      do: {:error, :steer_requires_text},
-      else: command(run_id, scope, {:steer, text, opts}, 10_000)
+    if String.trim(text) == "" do
+      {:error, :steer_requires_text}
+    else
+      turn_id = field(opts, :turn_id) || ID.unique("turn")
+      opts = Map.put(opts, :turn_id, turn_id)
+
+      submit_author(scope, turn_id, run_id, text, steer_submission(opts), fn ->
+        command(run_id, scope, {:steer, text, opts}, 10_000)
+      end)
+    end
   end
 
   @doc "接受取消意图，不把接收命令冒充已经退出。"
@@ -235,19 +244,43 @@ defmodule NovelApplication.AuthoringAgent do
   def handle_call({:steer, _text, _opts}, _from, %{operation_kind: :compaction} = state),
     do: {:reply, {:error, :session_busy}, state}
 
-  def handle_call({:steer, text, opts}, _from, %{status: "running", phase: phase} = state)
-      when phase != "cancelling" do
+  def handle_call({:steer, text, opts}, _from, %{status: status, phase: phase} = state)
+      when status in ["running", "awaiting_author"] and phase != "cancelling" do
     turn_id = field(opts, :turn_id) || ID.unique("turn")
 
-    # A submitted version describes the target the author was looking at.
-    # Persist the actual new input before interrupting that target.
-    case field(opts, :expected_goal_version) do
-      version when version == state.goal_version ->
-        next = %{state | goal_text: text, goal_version: state.goal_version + 1}
+    # A new goal supersedes its unresolved questions, in the same author-input commit.
+    case {field(opts, :expected_goal_version), submission_unused?(state, turn_id)} do
+      {version, true} when version == state.goal_version ->
+        resolutions = close_questions(state.open_questions, "superseded")
 
-        case persist_author(next, [author_message(text, turn_id)], turn_id, text) do
+        next = %{
+          state
+          | goal_text: text,
+            goal_version: state.goal_version + 1,
+            status: "running",
+            open_questions: []
+        }
+
+        metadata = %{"submission" => steer_submission(opts)}
+
+        case persist_author(
+               next,
+               [author_message(text, turn_id)],
+               turn_id,
+               text,
+               resolutions,
+               metadata
+             ) do
           {:ok, _} ->
-            next = steer_execution(next)
+            next = next |> clear_wait() |> steer_execution()
+
+            next =
+              if status == "awaiting_author" do
+                send(self(), :execute_step)
+                emit_event(next, :run_resumed, "正在按你补充的要求继续创作。")
+              else
+                next
+              end
 
             {:reply,
              {:ok,
@@ -261,6 +294,9 @@ defmodule NovelApplication.AuthoringAgent do
             {:reply, {:error, reason}, state}
         end
 
+      {_, false} ->
+        {:reply, {:error, :submission_conflict}, state}
+
       _ ->
         {:reply, {:error, :goal_version_changed}, state}
     end
@@ -270,51 +306,114 @@ defmodule NovelApplication.AuthoringAgent do
     {:reply, {:error, :run_not_running}, state}
   end
 
-  def handle_call({:answer_question, answer}, _from, %{status: "awaiting_author"} = state) do
-    reply_text =
-      to_string(
-        field(answer, :text) ||
-          field(answer, :candidate_ref) ||
-          get_in(answer, ["payload", "text"]) ||
-          ""
-      )
+  def handle_call({:answer_question, answer}, _from, %{status: status, phase: phase} = state)
+      when status in ["running", "awaiting_author"] and phase != "cancelling" do
+    turn_id = field(answer, :turn_id) || ID.unique("turn")
 
-    cond do
-      not valid_question_answer?(state, answer) ->
-        {:reply, {:error, :question_changed}, state}
+    with true <- submission_unused?(state, turn_id) || {:error, :submission_conflict},
+         {:ok, question, action, text} <- question_answer(state, answer) do
+      ref = question["question_ref"]
 
-      String.trim(reply_text) == "" ->
-        {:reply, {:error, :answer_text_required}, state}
+      resolution =
+        question_resolution(question, "answered", "answered")
+        |> Map.merge(%{
+          "submission_id" => turn_id,
+          "action_id" => action["action_id"],
+          "response_kind" => action["response_kind"],
+          "candidate_ref" => action["candidate_ref"]
+        })
 
-      true ->
-        turn_id = field(answer, :turn_id) || ID.unique("turn")
+      next = %{
+        state
+        | open_questions: Enum.reject(state.open_questions, &(&1["question_ref"] == ref))
+      }
 
-        next = %{
-          state
-          | status: "running",
-            phase: "thinking",
-            open_question: nil,
-            goal_version: state.goal_version + 1
-        }
+      metadata = %{
+        "author_question_ref" => ref,
+        "action_id" => action["action_id"],
+        "candidate_ref" => action["candidate_ref"],
+        "submission_id" => turn_id,
+        "submission" => answer_submission(answer)
+      }
 
-        case persist_author(next, [author_message(reply_text, turn_id)], turn_id, reply_text) do
+      metadata =
+        if answer_text(answer) != text,
+          do: Map.put(metadata, "submitted_text", answer_text(answer)),
+          else: metadata
+
+      messages = [author_message(text, turn_id)]
+
+      if next.status == "awaiting_author" and pending_wait_refs(next) == [] and
+           next.waiting["after_answer"] == "finish" and next.open_questions == [] do
+        # The model explicitly requested decision collection only. All actual
+        # required answers are present; no new inference is needed to record them.
+        result =
+          build_turn_result(next, %{
+            status: "completed",
+            phase: "completed",
+            assistant_text: "已记录你的答复，本轮讨论已结束。",
+            runtime_live: false
+          })
+
+        effects =
+          [author_interaction(next, turn_id, text, metadata)] ++
+            question_resolution_interactions(next, [resolution])
+
+        finished =
+          persist_transition(
+            next,
+            result,
+            messages ++ question_resolution_messages(next, [resolution]),
+            :run_completed,
+            "已记录作者答复，本轮讨论已结束。",
+            {:author_answers_recorded, next.waiting},
+            [],
+            effects
+          )
+
+        if finished.status == "completed" do
+          {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
+        else
+          {:stop, :normal, {:error, :persistence_failed}, finished}
+        end
+      else
+        resume? = next.status == "awaiting_author" and pending_wait_refs(next) == []
+        target = if resume?, do: %{next | status: "running", phase: "thinking"}, else: next
+
+        case persist_author(target, messages, turn_id, text, [resolution], metadata) do
           {:ok, _} ->
             next =
-              next
-              |> emit_event(:run_resumed, "已收到作者答复，继续创作。")
-              |> broadcast_run_state()
+              cond do
+                resume? ->
+                  send(self(), :execute_step)
 
-            send(self(), :execute_step)
-            {:reply, {:ok, %{run_id: next.run_id, agent_run_state: run_state_dto(next)}}, next}
+                  target
+                  |> clear_wait()
+                  |> emit_event(:run_resumed, "已收到所需答复，继续创作。")
+                  |> broadcast_run_state()
+
+                target.status == "awaiting_author" ->
+                  broadcast_run_state(target)
+
+                true ->
+                  # New author input invalidates an in-flight unaccepted response,
+                  # but does not change the goal or invalidate its other questions.
+                  steer_execution(target)
+              end
+
+            {:reply, {:ok, answer_receipt(next)}, next}
 
           {:error, reason} ->
             {:reply, {:error, reason}, state}
         end
+      end
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
   def handle_call({:answer_question, _answer}, _from, state) do
-    {:reply, {:error, :not_awaiting_author}, state}
+    {:reply, {:error, :question_changed}, state}
   end
 
   # Only the run owner receives control commands and adopts results.
@@ -330,11 +429,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   def handle_info(:execute_step, %{status: "running", execution: nil} = state) do
-    if state.step_count >= state.max_steps do
-      {:stop, :normal, finalize_completed(state, "本轮先处理到这里。你可以继续提出创作要求。")}
-    else
-      {:noreply, start_execution(state)}
-    end
+    {:noreply, start_execution(state)}
   end
 
   def handle_info(:execute_step, state), do: {:noreply, state}
@@ -364,10 +459,15 @@ defmodule NovelApplication.AuthoringAgent do
     GenServer.stop(token)
     next = %{state | execution: nil}
 
-    if reason == :normal and result != nil do
-      next |> consume_execution(result) |> continue_run()
-    else
-      {:stop, :normal, finalize_failed(next, {:execution_exit, reason})}
+    cond do
+      next.phase in ["cancelling", "steering"] ->
+        next |> consume_execution(result) |> continue_run()
+
+      reason == :normal and result != nil ->
+        next |> consume_execution(result) |> continue_run()
+
+      true ->
+        {:stop, :normal, finalize_failed(next, {:execution_exit, reason})}
     end
   end
 
@@ -382,9 +482,14 @@ defmodule NovelApplication.AuthoringAgent do
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
-  def handle_info(:timeout, %{status: "awaiting_author"} = state) do
+  def handle_info(
+        {:author_wait_timeout, tag},
+        %{status: "awaiting_author", wait_timer: {_, tag}} = state
+      ) do
     {:stop, :normal, finalize_cancelled(state, :awaiting_author_timeout)}
   end
+
+  def handle_info({:author_wait_timeout, _tag}, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, %{execution: %{task: task, token: token}}) do
@@ -401,8 +506,11 @@ defmodule NovelApplication.AuthoringAgent do
     {:noreply, state}
   end
 
-  defp continue_run({:awaiting_author, state}),
-    do: {:noreply, state, @awaiting_author_timeout_ms}
+  defp continue_run({:awaiting_author, state}) do
+    tag = make_ref()
+    timer = Process.send_after(self(), {:author_wait_timeout, tag}, @awaiting_author_timeout_ms)
+    {:noreply, %{state | wait_timer: {timer, tag}}}
+  end
 
   defp continue_run({:done, state}), do: {:stop, :normal, state}
 
@@ -426,8 +534,7 @@ defmodule NovelApplication.AuthoringAgent do
       work_id: args.work_id,
       session_id: args.session_id,
       turn_id: args.turn_id,
-      goal_text: args.text,
-      max_steps: args.max_steps
+      goal_text: args.text
     }
 
     messages =
@@ -446,7 +553,7 @@ defmodule NovelApplication.AuthoringAgent do
     owner = self()
     scope = run_scope(state)
 
-    start_task(%{state | step_count: state.step_count + 1}, "calling_model", fn token ->
+    start_task(state, "calling_model", fn token ->
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
       ir = SessionHistory.build_request_ir(scope, messages, AgentTools.specs())
       call_provider(ir, scope, token, owner)
@@ -583,20 +690,8 @@ defmodule NovelApplication.AuthoringAgent do
     tool_calls = List.wrap(result.tool_calls)
 
     if tool_calls == [] do
-      assistant_msg =
-        if String.trim(content) == "" do
-          nil
-        else
-          RequestIR.message(:assistant, :model, [RequestIR.text_block(content)])
-        end
-
       {:done,
-       finalize_completed(
-         state,
-         content,
-         List.wrap(assistant_msg),
-         if(assistant_msg, do: provider_run.provider_call_ref)
-       )}
+       finalize_model_response(state, content, result.termination, provider_run.provider_call_ref)}
     else
       execute_tool_calls(state, content, tool_calls, provider_run, actual_request)
     end
@@ -621,8 +716,9 @@ defmodule NovelApplication.AuthoringAgent do
 
     assistant_msg = RequestIR.message(:assistant, :model, text_blocks ++ call_blocks)
 
-    {state, obs_blocks, artifacts, question} =
-      Enum.reduce(normalized_calls, {state, [], [], nil}, fn tc, {acc_state, obs, arts, q} ->
+    {state, obs_blocks, artifacts, questions, wait} =
+      Enum.reduce(normalized_calls, {state, [], [], [], nil}, fn tc,
+                                                                 {acc_state, obs, arts, qs, wait} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
@@ -631,110 +727,154 @@ defmodule NovelApplication.AuthoringAgent do
             work_id: acc_state.work_id,
             session_id: acc_state.session_id,
             actual_request: actual_request,
-            turn_id: acc_state.turn_id
+            turn_id: acc_state.turn_id,
+            open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
+            wait_requested: not is_nil(wait)
           })
 
         acc_state = emit_event(acc_state, :tool_completed, "已完成：#{label}", %{tool: tc.name})
         block = RequestIR.observation_block(tc.call_id, tool_out.observation)
-        next_arts = if tool_out.artifact, do: arts ++ [tool_out.artifact], else: arts
-        next_q = tool_out.question || q
-        {acc_state, obs ++ [block], next_arts, next_q}
+        next_arts = arts ++ List.wrap(tool_out.artifact)
+        next_qs = qs ++ List.wrap(tool_out.question)
+        {acc_state, obs ++ [block], next_arts, next_qs, wait || Map.get(tool_out, :wait)}
       end)
+
+    {obs_blocks, no_progress} =
+      AgentTools.repeat_feedback(actual_request, call_blocks, obs_blocks)
 
     tool_msg = RequestIR.message(:tool, :tool_result, obs_blocks)
 
-    next = %{state | artifacts: state.artifacts ++ artifacts}
+    new_questions =
+      Enum.map(
+        questions,
+        &Map.merge(&1, %{
+          "run_id" => state.run_id,
+          "goal_version" => state.goal_version,
+          "source_turn_ref" => state.turn_id,
+          "status" => "open",
+          "provider_call_ref" => provider_run.provider_call_ref
+        })
+      )
+
+    next = %{state | tool_called: true, open_questions: state.open_questions ++ new_questions}
     messages = [assistant_msg, tool_msg]
 
-    # A model may provide public narration alongside native tool calls.
-    # Commit that actual output with its tool exchange, not as a second run
-    # or another delivery of the accumulated candidates.
-    narration =
-      if String.trim(content) != "" do
-        build_turn_result(%{next | artifacts: []}, %{
+    # A closed native exchange delivers its own candidates together with
+    # actual public narration, never the accumulated run history.
+    # A tool-only proposal has no fictional assistant text or stream ref.
+    has_narration = String.trim(content) != ""
+
+    delivery =
+      if has_narration or artifacts != [] do
+        build_turn_result(next, %{
           status: "running",
           phase: "thinking",
-          assistant_text: content,
-          provider_call_ref: provider_run.provider_call_ref,
-          available_actions: [],
-          runtime_live: true,
-          tool_called: true
+          assistant_text: if(has_narration, do: content, else: ""),
+          provider_call_ref: if(has_narration, do: provider_run.provider_call_ref),
+          artifacts: artifacts,
+          runtime_live: true
         })
       end
 
-    if question do
-      paused = pause_for_author_question(next, question, provider_run, messages, narration)
-      if paused.status == "awaiting_author", do: {:awaiting_author, paused}, else: {:done, paused}
-    else
-      interaction = if narration, do: result_interaction(next, narration)
+    question_results =
+      Enum.map(new_questions, fn question ->
+        build_turn_result(next, %{
+          status: "running",
+          phase: "thinking",
+          assistant_text: question["question"],
+          available_actions: build_question_actions(question),
+          author_question: question,
+          runtime_live: true
+        })
+      end)
 
-      case persist_facts(next, messages, interaction) do
-        {:ok, _} ->
-          next = if narration, do: publish_narration(next, narration), else: next
-          {:continue, broadcast_run_state(%{next | phase: "thinking"})}
+    deliveries = List.wrap(delivery) ++ question_results
 
-        {:error, reason} ->
-          {:done, persistence_failed(state, reason)}
-      end
+    cond do
+      wait ->
+        paused = pause_for_author(next, wait, messages, deliveries)
+
+        if paused.status == "awaiting_author",
+          do: {:awaiting_author, paused},
+          else: {:done, paused}
+
+      no_progress != nil and deliveries == [] and next.open_questions == [] ->
+        {:done, finalize_failed(next, {:no_progress, no_progress}, messages, [])}
+
+      true ->
+        interactions = Enum.map(deliveries, &result_interaction(next, &1))
+
+        case persist_facts(next, messages, interactions) do
+          {:ok, _} ->
+            next = Enum.reduce(deliveries, next, &publish_delivery(&2, &1))
+            {:continue, broadcast_run_state(%{next | phase: "thinking"})}
+
+          {:error, reason} ->
+            {:done, persistence_failed(state, reason)}
+        end
     end
   end
 
-  defp pause_for_author_question(state, question, provider_run, messages, narration) do
-    question_ref = ID.unique("q")
-    provider_call_ref = (provider_run && provider_run.provider_call_ref) || ID.unique("call")
+  defp pause_for_author(state, wait, messages, deliveries) do
+    state = %{state | waiting: wait}
 
-    author_question = %{
-      "question_ref" => question_ref,
-      "run_id" => state.run_id,
-      "goal_version" => state.goal_version,
-      "source_turn_ref" => state.turn_id,
-      "question" => question["question"],
-      "options" => question["options"],
-      "status" => "open",
-      "provider_call_ref" => provider_call_ref
-    }
-
-    actions = build_question_actions(state, author_question)
-
-    turn_result =
+    result =
       build_turn_result(state, %{
         status: "awaiting_author",
         phase: "awaiting_author",
-        assistant_text: question["question"],
-        available_actions: actions,
-        author_question: author_question,
+        assistant_text: "本轮创作正在等待你的答复。",
         runtime_live: true
       })
 
     persist_transition(
-      %{state | open_question: author_question},
-      turn_result,
+      state,
+      result,
       messages,
       :awaiting_author,
-      "等待作者确认方向。",
-      List.wrap(narration)
+      "等待作者答复。",
+      {:author_decision_required, wait},
+      deliveries
     )
   end
 
-  defp finalize_completed(state, assistant_text, messages \\ [], provider_call_ref \\ nil) do
-    text =
-      cond do
-        String.trim(assistant_text) != "" -> assistant_text
-        state.artifacts != [] -> "已生成 #{length(state.artifacts)} 项待采纳候选，请查看并决定是否采纳。"
-        true -> "本轮处理已完成。"
+  defp finalize_model_response(state, content, termination, provider_call_ref) do
+    if String.trim(content) == "" do
+      finalize_failed(state, :invalid_response)
+    else
+      message = RequestIR.message(:assistant, :model, [RequestIR.text_block(content)])
+
+      if field(termination, :completion) == "incomplete" do
+        # Keep the actual partial model text, but the execution did not finish normally.
+        narration =
+          build_turn_result(state, %{
+            status: "running",
+            phase: "thinking",
+            assistant_text: content,
+            provider_call_ref: provider_call_ref,
+            runtime_live: true
+          })
+
+        finalize_failed(state, {:incomplete_model_response, termination}, [message], [narration])
+      else
+        turn_result =
+          build_turn_result(state, %{
+            status: "completed",
+            phase: "completed",
+            assistant_text: content,
+            provider_call_ref: provider_call_ref,
+            runtime_live: false
+          })
+
+        persist_transition(
+          state,
+          turn_result,
+          [message],
+          :run_completed,
+          "本轮模型回复已结束。",
+          {:model_response, termination}
+        )
       end
-
-    turn_result =
-      build_turn_result(state, %{
-        status: "completed",
-        phase: "completed",
-        assistant_text: text,
-        provider_call_ref: provider_call_ref,
-        available_actions: build_adoption_actions(state),
-        runtime_live: false
-      })
-
-    persist_transition(state, turn_result, messages, :run_completed, "本轮创作已结束。")
+    end
   end
 
   defp finalize_cancelled(%{operation_kind: :compaction} = state, _reason),
@@ -748,11 +888,10 @@ defmodule NovelApplication.AuthoringAgent do
         status: "cancelled",
         phase: "cancelled",
         assistant_text: text,
-        available_actions: build_adoption_actions(state),
         runtime_live: false
       })
 
-    persist_transition(state, turn_result, [], :run_cancelled, text)
+    persist_transition(state, turn_result, [], :run_cancelled, text, reason)
   end
 
   defp finalize_failed(%{operation_kind: :compaction} = state, reason) do
@@ -765,7 +904,9 @@ defmodule NovelApplication.AuthoringAgent do
     finish_compaction(state, "failed", result)
   end
 
-  defp finalize_failed(state, reason) do
+  defp finalize_failed(state, reason), do: finalize_failed(state, reason, [], [])
+
+  defp finalize_failed(state, reason, messages, preceding) do
     LogEmit.emit(:authoring_agent, :run, :error, %{
       run_id: state.run_id,
       work_id: state.work_id,
@@ -779,11 +920,10 @@ defmodule NovelApplication.AuthoringAgent do
         status: "failed",
         phase: "failed",
         assistant_text: text,
-        available_actions: build_adoption_actions(state),
         runtime_live: false
       })
 
-    persist_transition(state, turn_result, [], :run_failed, text)
+    persist_transition(state, turn_result, messages, :run_failed, text, reason, preceding)
   end
 
   # ── Helpers ───────────────────────────────────────────────────
@@ -820,18 +960,37 @@ defmodule NovelApplication.AuthoringAgent do
     })
   end
 
-  defp persist_author(state, messages, turn_id, text) do
+  defp author_interaction(state, turn_id, text, metadata) do
+    {:author,
+     %{
+       work_id: state.work_id,
+       session_id: state.session_id,
+       turn_id: turn_id,
+       text: text,
+       metadata:
+         Map.merge(%{"submission" => %{"kind" => "start"}}, metadata)
+         |> Map.merge(%{"agent_run_id" => state.run_id, "submission_id" => turn_id})
+     }}
+  end
+
+  defp persist_author(state, messages, turn_id, text, resolutions \\ [], metadata \\ %{}) do
+    interactions =
+      [author_interaction(state, turn_id, text, metadata)] ++
+        question_resolution_interactions(state, resolutions)
+
+    reason =
+      if state.status == "awaiting_author",
+        do:
+          transition_reason(
+            {:author_decision_required,
+             Map.put(state.waiting, "question_refs", pending_wait_refs(state))}
+          )
+
     case persist_facts(
            state,
-           messages,
-           {:author,
-            %{
-              work_id: state.work_id,
-              session_id: state.session_id,
-              turn_id: turn_id,
-              text: text,
-              metadata: %{"agent_run_id" => state.run_id}
-            }}
+           messages ++ question_resolution_messages(state, resolutions),
+           interactions,
+           reason
          ) do
       {:ok, _} = committed ->
         broadcast(state.work_id, {:session_facts_changed, state.session_id})
@@ -842,11 +1001,11 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp persist_facts(state, messages, interaction) do
+  defp persist_facts(state, messages, interaction, transition_reason \\ nil) do
     SessionHistory.persist_messages(
       run_scope(state),
       messages,
-      %{status: state.status},
+      %{status: state.status, transition_reason: transition_reason},
       interaction
     )
   end
@@ -861,7 +1020,7 @@ defmodule NovelApplication.AuthoringAgent do
      }}
   end
 
-  defp publish_narration(state, turn_result) do
+  defp publish_delivery(state, turn_result) do
     state
     |> mark_narration_committed(turn_result)
     |> broadcast_turn_result(turn_result)
@@ -877,20 +1036,68 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp persist_transition(state, turn_result, messages, event, summary, preceding \\ []) do
+  defp persist_transition(
+         state,
+         turn_result,
+         messages,
+         event,
+         summary,
+         reason,
+         preceding \\ [],
+         effects \\ []
+       ) do
+    reason = transition_reason(reason)
+    turn_result = put_in(turn_result, ["agent_run", "transition_reason"], reason)
+
+    fact = %{
+      "run_id" => state.run_id,
+      "source_turn_ref" => state.turn_id,
+      "goal_version" => state.goal_version,
+      "status" => turn_result["status"],
+      "reason" => reason
+    }
+
+    message =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [RequestIR.scope_block(%{"work_id" => state.work_id, "run_transition" => fact})],
+        %{
+          versions: %{"change_reason" => "run_transition_committed"},
+          source_refs: [%{ref: "run:#{state.run_id}"}]
+        }
+      )
+
     next = %{
       state
       | status: turn_result["status"],
-        phase: turn_result["phase"],
-        last_turn_result: turn_result
+        phase: turn_result["phase"]
     }
 
-    interactions = Enum.map(preceding ++ [turn_result], &result_interaction(state, &1))
+    terminal? = next.status in ["completed", "cancelled", "failed"]
 
-    case persist_facts(next, messages, interactions) do
+    resolutions =
+      if terminal?,
+        do:
+          close_questions(
+            state.open_questions,
+            if(next.status == "cancelled", do: "cancelled", else: "terminal")
+          ),
+        else: []
+
+    interactions =
+      effects ++
+        Enum.map(preceding ++ [turn_result], &result_interaction(state, &1)) ++
+        question_resolution_interactions(state, resolutions)
+
+    messages = messages ++ question_resolution_messages(state, resolutions) ++ [message]
+
+    case persist_facts(next, messages, interactions, reason) do
       {:ok, _} ->
+        next = if terminal?, do: clear_wait(%{next | open_questions: []}), else: next
+
         next
-        |> then(fn saved -> Enum.reduce(preceding, saved, &publish_narration(&2, &1)) end)
+        |> then(fn saved -> Enum.reduce(preceding, saved, &publish_delivery(&2, &1)) end)
         |> mark_narration_committed(turn_result)
         |> emit_event(event, summary)
         |> broadcast_turn_result(turn_result)
@@ -901,6 +1108,40 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  # Only stable codes and actual provider termination facts enter author history.
+  # Raw transport error details remain in diagnostics, not in a model prompt.
+  defp transition_reason({code, termination})
+       when code in [:model_response, :incomplete_model_response] do
+    %{
+      "code" => Atom.to_string(code),
+      "provider_completion" => field(termination, :completion),
+      "provider_reason" => field(termination, :reason)
+    }
+  end
+
+  defp transition_reason({code, wait})
+       when code in [:author_decision_required, :author_answers_recorded],
+       do: Map.put(wait, "code", Atom.to_string(code))
+
+  defp transition_reason({:no_progress, repeated_calls}),
+    do: %{"code" => "no_progress", "repeated_calls" => repeated_calls}
+
+  defp transition_reason(%{type: :provider_execution_not_admitted, reason: reason}),
+    do: transition_reason(reason)
+
+  defp transition_reason(%{type: :timeout, details: %{timeout_kind: kind}}),
+    do: %{"code" => "timeout", "timeout_kind" => to_string(kind)}
+
+  defp transition_reason(%{type: type}), do: transition_reason(type)
+
+  defp transition_reason({kind, :shutdown})
+       when kind in [:execution_exit, :cancellation_token_exit],
+       do: %{"code" => Atom.to_string(kind), "detail" => "shutdown"}
+
+  defp transition_reason({kind, _}), do: transition_reason(kind)
+  defp transition_reason(reason) when is_atom(reason), do: %{"code" => Atom.to_string(reason)}
+  defp transition_reason(_), do: %{"code" => "unknown"}
+
   # Storage errors must not publish an uncommitted success or author action.
   defp persistence_failed(state, reason) do
     LogEmit.emit(:authoring_agent, :persist, :error, %{
@@ -910,24 +1151,14 @@ defmodule NovelApplication.AuthoringAgent do
     })
 
     text = "这次创作记录未能保存，请确认工作台能够正常保存记录后再继续。"
-    state = %{state | status: "failed", phase: "failed", artifacts: []}
 
-    result =
-      build_turn_result(state, %{
-        status: state.status,
-        phase: state.phase,
-        assistant_text: text,
-        available_actions: [],
-        runtime_live: false
-      })
-
-    %{state | last_turn_result: result}
+    %{state | status: "failed", phase: "failed"}
     |> emit_event(:run_failed, text, %{uncommitted: true})
     |> broadcast_run_state()
   end
 
   defp build_turn_result(state, opts) do
-    cards = Enum.map(state.artifacts, &artifact_to_card/1)
+    artifacts = Map.get(opts, :artifacts, [])
 
     base = %{
       "schema_version" => "3.0",
@@ -942,10 +1173,10 @@ defmodule NovelApplication.AuthoringAgent do
           _ ->
             %{"text" => opts.assistant_text}
         end,
-      "ui_cards" => cards,
-      "available_actions" => opts.available_actions,
+      "available_actions" =>
+        Map.get(opts, :available_actions, []) ++ build_adoption_actions(state.turn_id, artifacts),
       "adoption_state" => %{
-        "pending" => state.artifacts,
+        "pending" => artifacts,
         "resolved" => []
       },
       "agent_run" => %{
@@ -958,8 +1189,7 @@ defmodule NovelApplication.AuthoringAgent do
         "runtime_live" => opts.runtime_live
       },
       "truthfulness" => %{
-        "tool_called" =>
-          Map.get(opts, :tool_called, state.step_count > 1 or state.artifacts != []),
+        "tool_called" => state.tool_called,
         "artifact_adopted" => false,
         "production_write_performed" => false
       },
@@ -972,22 +1202,8 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp artifact_to_card(art) do
-    payload = art["payload"] || %{}
-    body = payload["body"] || payload["content"] || payload["summary"] || Jason.encode!(payload)
-
-    %{
-      "card_type" => "result_card",
-      "title" => art["title"] || "创作候选",
-      "body" => to_string(body),
-      "artifact_refs" => [art["artifact_id"]],
-      "artifact_type" => art["artifact_type"],
-      "tentative" => true
-    }
-  end
-
-  defp build_adoption_actions(state) do
-    Enum.flat_map(state.artifacts, fn art ->
+  defp build_adoption_actions(turn_id, artifacts) do
+    Enum.flat_map(artifacts, fn art ->
       art_id = art["artifact_id"]
 
       [
@@ -995,28 +1211,28 @@ defmodule NovelApplication.AuthoringAgent do
           "action_id" => "accept:#{art_id}",
           "action_type" => "accept",
           "label_key" => "adoption.accept",
-          "source_turn_ref" => state.turn_id,
+          "source_turn_ref" => turn_id,
           "target_ref" => art_id,
           "enabled" => true,
-          "idempotency_key" => "accept:#{state.turn_id}:#{art_id}"
+          "idempotency_key" => "accept:#{turn_id}:#{art_id}"
         },
         %{
           "action_id" => "edit_then_accept:#{art_id}",
           "action_type" => "edit_then_accept",
           "label_key" => "adoption.edit_then_accept",
-          "source_turn_ref" => state.turn_id,
+          "source_turn_ref" => turn_id,
           "target_ref" => art_id,
           "enabled" => true,
-          "idempotency_key" => "edit_accept:#{state.turn_id}:#{art_id}"
+          "idempotency_key" => "edit_accept:#{turn_id}:#{art_id}"
         },
         %{
           "action_id" => "discard:#{art_id}",
           "action_type" => "discard",
           "label_key" => "adoption.discard",
-          "source_turn_ref" => state.turn_id,
+          "source_turn_ref" => turn_id,
           "target_ref" => art_id,
           "enabled" => true,
-          "idempotency_key" => "discard:#{state.turn_id}:#{art_id}"
+          "idempotency_key" => "discard:#{turn_id}:#{art_id}"
         }
       ]
       |> Enum.reject(fn action ->
@@ -1026,19 +1242,90 @@ defmodule NovelApplication.AuthoringAgent do
     end)
   end
 
-  defp valid_question_answer?(%{open_question: question} = state, answer) do
-    field(answer, :question_ref) == question["question_ref"] and
-      field(answer, :expected_goal_version) == question["goal_version"] and
-      field(answer, :target_ref) == question["question_ref"] and
-      field(answer, :source_turn_ref) == question["source_turn_ref"] and
-      Enum.any?(build_question_actions(state, question), fn action ->
-        action["action_id"] == field(answer, :action_id) and
-          (action["response_kind"] == "free_text" or
-             action["candidate_ref"] == field(answer, :candidate_ref))
-      end)
+  defp question_answer(state, answer) do
+    question =
+      Enum.find(state.open_questions, &(&1["question_ref"] == field(answer, :question_ref)))
+
+    action =
+      if question && field(answer, :expected_goal_version) == question["goal_version"] &&
+           state.goal_version == question["goal_version"] &&
+           field(answer, :target_ref) == question["question_ref"] &&
+           field(answer, :source_turn_ref) == question["source_turn_ref"] do
+        Enum.find(build_question_actions(question), fn action ->
+          action["action_id"] == field(answer, :action_id) and
+            action["candidate_ref"] == field(answer, :candidate_ref)
+        end)
+      end
+
+    cond do
+      is_nil(action) ->
+        {:error, :question_changed}
+
+      action["response_kind"] == "choice" ->
+        if answer_text(answer) in [action["label"], action["candidate_ref"]],
+          do: {:ok, question, action, action["label"]},
+          else: {:error, :question_changed}
+
+      true ->
+        text = answer_text(answer)
+
+        if is_binary(text) and String.trim(text) != "",
+          do: {:ok, question, action, text},
+          else: {:error, :answer_text_required}
+    end
   end
 
-  defp build_question_actions(state, question) do
+  defp pending_wait_refs(%{waiting: nil}), do: []
+
+  defp pending_wait_refs(state) do
+    open = MapSet.new(state.open_questions, & &1["question_ref"])
+    Enum.filter(state.waiting["question_refs"], &MapSet.member?(open, &1))
+  end
+
+  defp clear_wait(state) do
+    if state.wait_timer, do: Process.cancel_timer(elem(state.wait_timer, 0))
+    %{state | waiting: nil, wait_timer: nil}
+  end
+
+  defp answer_receipt(state), do: %{run_id: state.run_id, agent_run_state: run_state_dto(state)}
+
+  defp question_resolution(question, status, reason) do
+    question
+    |> Map.take(["question_ref", "source_tool_result_ref", "source_turn_ref", "goal_version"])
+    |> Map.merge(%{"status" => status, "close_reason" => reason})
+  end
+
+  defp close_questions(questions, reason),
+    do: Enum.map(questions, &question_resolution(&1, "closed", reason))
+
+  defp question_resolution_messages(_state, []), do: []
+
+  defp question_resolution_messages(state, resolutions) do
+    [
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            "work_id" => state.work_id,
+            "run_id" => state.run_id,
+            "author_question_resolutions" => resolutions
+          })
+        ],
+        %{
+          versions: %{"change_reason" => "author_question_resolved"},
+          source_refs: Enum.map(resolutions, &%{ref: "question:#{&1["question_ref"]}"})
+        }
+      )
+    ]
+  end
+
+  defp question_resolution_interactions(_state, []), do: []
+
+  defp question_resolution_interactions(state, resolutions),
+    do: [{:question_resolutions, Map.put(run_scope(state), :resolutions, resolutions)}]
+
+  defp build_question_actions(question) do
     q_ref = question["question_ref"]
 
     option_actions =
@@ -1049,12 +1336,12 @@ defmodule NovelApplication.AuthoringAgent do
           "action_id" => "choice:#{q_ref}:#{idx}",
           "action_type" => "author_choice",
           "label_key" => "author_question.option",
-          "source_turn_ref" => state.turn_id,
+          "source_turn_ref" => question["source_turn_ref"],
           "target_ref" => q_ref,
           "enabled" => true,
           "idempotency_key" => "choice:#{q_ref}:#{idx}",
           "question_ref" => q_ref,
-          "expected_goal_version" => state.goal_version,
+          "expected_goal_version" => question["goal_version"],
           "response_kind" => "choice",
           "label" => opt["label"],
           "candidate_ref" => opt["value"]
@@ -1065,12 +1352,12 @@ defmodule NovelApplication.AuthoringAgent do
       "action_id" => "reply:#{q_ref}",
       "action_type" => "author_choice",
       "label_key" => "author_question.reply",
-      "source_turn_ref" => state.turn_id,
+      "source_turn_ref" => question["source_turn_ref"],
       "target_ref" => q_ref,
       "enabled" => true,
       "idempotency_key" => "reply:#{q_ref}",
       "question_ref" => q_ref,
-      "expected_goal_version" => state.goal_version,
+      "expected_goal_version" => question["goal_version"],
       "response_kind" => "free_text"
     }
 
@@ -1141,8 +1428,8 @@ defmodule NovelApplication.AuthoringAgent do
       "session_id" => state.session_id,
       "parent_turn_ref" => state.turn_id,
       "goal" => %{"text" => state.goal_text, "version" => state.goal_version},
-      "pending_artifact_refs" => Enum.map(state.artifacts, & &1["artifact_id"]),
-      "remaining_steps" => max(state.max_steps - state.step_count, 0),
+      "open_question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
+      "waiting_question_refs" => pending_wait_refs(state),
       "runtime_live" => state.status in ["running", "awaiting_author"]
     }
   end
@@ -1160,6 +1447,88 @@ defmodule NovelApplication.AuthoringAgent do
       payload: e.payload,
       emitted_at: e.emitted_at && DateTime.to_iso8601(e.emitted_at)
     }
+  end
+
+  defp answer_text(answer),
+    do: field(answer, :text) || get_in(answer, ["payload", "text"]) || ""
+
+  defp answer_submission(answer) do
+    Map.new(
+      [
+        :question_ref,
+        :source_turn_ref,
+        :target_ref,
+        :action_id,
+        :candidate_ref,
+        :expected_goal_version
+      ],
+      &{Atom.to_string(&1), field(answer, &1)}
+    )
+    |> Map.put("kind", "answer")
+  end
+
+  defp steer_submission(opts),
+    do: %{"kind" => "steer", "expected_goal_version" => field(opts, :expected_goal_version)}
+
+  defp submission_unused?(state, turn_id),
+    do: is_nil(InteractionRepo.author_submission({state.work_id, state.session_id}, turn_id))
+
+  # Exact retransmission returns the actual committed identity, not another execution.
+  # The same write transaction also rejects an occupied identity.
+  defp submit_author(scope, turn_id, run_id, text, submission, execute) do
+    case replay_author(scope, turn_id, run_id, text, submission) do
+      :new ->
+        case execute.() do
+          {:error, _} = error ->
+            case replay_author(scope, turn_id, run_id, text, submission) do
+              :new -> error
+              receipt -> receipt
+            end
+
+          receipt ->
+            receipt
+        end
+
+      receipt ->
+        receipt
+    end
+  end
+
+  defp replay_author({_, session_id} = scope, turn_id, run_id, text, submission) do
+    case InteractionRepo.author_submission(scope, turn_id) do
+      nil ->
+        :new
+
+      %{content: %{"agent_run_id" => committed_run, "submission" => ^submission} = content}
+      when is_binary(committed_run) and (is_nil(run_id) or run_id == committed_run) ->
+        if Map.get(content, "submitted_text", content["text"]) == text do
+          state =
+            case runtime_owner(scope) do
+              {pid, ^committed_run} ->
+                case runtime_snapshot(pid) do
+                  %{state: current} -> current
+                  _ -> nil
+                end
+
+              _ ->
+                nil
+            end
+
+          {:ok,
+           %{
+             run_id: committed_run,
+             turn_id: turn_id,
+             session_id: session_id,
+             goal_version: get_in(state, ["goal", "version"]),
+             agent_run_state: state
+           }}
+        else
+          {:error, :submission_conflict}
+        end
+
+      _ ->
+        {:error, :submission_conflict}
+    end
   end
 
   # Registry is the existing authority for the run's work/session ownership.
@@ -1197,9 +1566,6 @@ defmodule NovelApplication.AuthoringAgent do
       error -> error
     end
   end
-
-  defp parse_max_steps(v) when is_integer(v) and v > 0, do: min(v, 20)
-  defp parse_max_steps(_), do: @default_max_steps
 
   defp field(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

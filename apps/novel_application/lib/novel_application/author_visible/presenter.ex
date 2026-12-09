@@ -96,6 +96,16 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   def error_message(type) when type in [:provider_internal, :provider_error],
     do: "模型未能完成这次回复。你可以稍后继续讨论。"
 
+  def error_message({:incomplete_model_response, %{reason: reason}})
+      when reason in ["length", "max_tokens", "max_output_tokens"],
+      do: "模型本次输出达到长度上限，回复尚未完整结束。已收到的内容仍然保留。"
+
+  def error_message({:incomplete_model_response, _termination}),
+    do: "模型未完整结束本次回复。已收到的内容仍然保留。"
+
+  def error_message({:no_progress, _repeated_calls}),
+    do: "连续操作返回相同材料或相同不可重试的错误，已提示模型仍未取得新结果，本轮停止。此前已交付的内容仍然保留，你可以继续提出要求。"
+
   def error_message(:context_capacity_exceeded),
     do: "本轮创作所需的资料和预期回复超出当前模型可处理的长度。可以缩小讨论范围，或更换支持更长内容的模型。"
 

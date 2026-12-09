@@ -22,7 +22,7 @@ defmodule NovelApplication.WorkSessionService do
   @spec show(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def show(work_id, session_id, opts \\ []) when is_binary(work_id) and is_binary(session_id) do
     with %{} <- WorkService.get(work_id) || {:error, :work_not_found},
-         {:ok, %{session: session, page: page, inbox: inbox}} <-
+         {:ok, %{session: session, page: page, inbox: inbox, open_question_results: questions}} <-
            WorkSessionRepo.session_view(work_id, session_id, opts) do
       entries = Enum.map(page.entries, &serialize_entry/1)
 
@@ -38,7 +38,7 @@ defmodule NovelApplication.WorkSessionService do
              parse_limit(Keyword.get(opts, :limit)),
              Keyword.get(opts, :around_turn_id)
            ),
-         open_author_question_turn_results: open_author_questions(entries),
+         open_author_question_turn_results: questions,
          inbox_pending_adoptions: inbox.pending_adoptions,
          inbox_resolved_adoptions: inbox.resolved_adoptions
        }}
@@ -140,16 +140,6 @@ defmodule NovelApplication.WorkSessionService do
       turn_result: tr,
       inserted_at: row.inserted_at
     }
-  end
-
-  defp open_author_questions(entries) do
-    entries
-    |> Enum.flat_map(fn entry ->
-      case entry.turn_result do
-        %{"author_question" => %{"status" => "open"}} = tr -> [tr]
-        _ -> []
-      end
-    end)
   end
 
   defp page_dto(page, limit, around_turn_id) do

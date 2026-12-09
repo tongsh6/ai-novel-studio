@@ -1053,6 +1053,59 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
   end
 
+  test "已提交的运行状态变化不会替换主动范围或被后续范围覆盖" do
+    base = scope("current", 2, "running", 1, "当前真实作品范围")
+
+    waiting =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work",
+            run_transition: %{
+              run_id: "current",
+              source_turn_ref: "turn-current",
+              goal_version: 1,
+              status: "awaiting_author",
+              reason: %{code: "author_decision_required"}
+            }
+          })
+        ],
+        %{
+          versions: %{"change_reason" => "run_transition_committed"},
+          source_refs: [%{ref: "run:current"}],
+          canonical_ref: coordinate("current", 4, "running")
+        }
+      )
+
+    messages = [
+      text_message("current", 1, "application_base", "application", "稳定应用来源", "running"),
+      base,
+      text_message("current", 3, "user", "author", "准备开篇", "running", [%{ref: "turn-current"}]),
+      waiting
+    ]
+
+    source = %{ir(messages) | context_scope: :session}
+    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert RequestIR.Scope.active_supply(selected) == base
+    assert waiting in selected.messages
+    refute MessageCoverage.eligible?(%{message: base, index: 1}, messages, "current")
+
+    next_base = scope("current", 5, "running", 2, "新作品范围")
+    later = messages ++ [next_base]
+    refute MessageCoverage.eligible?(%{message: waiting, index: 3}, later, "current")
+
+    for target <- @targets do
+      assert {:ok, body} = Projection.project(%{source | messages: later}, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "author_decision_required"
+      assert wire =~ "run_transition"
+      assert wire =~ "模型回复结束不等于作者目标达成"
+      assert wire =~ "新作品范围"
+    end
+  end
+
   test "压缩最新主动供给后不回落到仍可见的较早 Base" do
     old_ref = %{ref: "scope:old-active", version: 1}
     latest_ref = %{ref: "scope:new-active", version: 2}

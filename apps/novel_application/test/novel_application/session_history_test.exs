@@ -138,6 +138,180 @@ defmodule NovelApplication.SessionHistoryTest do
     assert empty.versions == %{"observation:empty" => "version-1"}
   end
 
+  test "unchanged material feedback follows actual supplied exchanges and never infers progress from identity alone" do
+    alias NovelApplication.AgentTools
+    alias NovelCommon.RequestIR.Observation
+
+    run = %{
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-1",
+      run_id: "run-1",
+      parent_turn_ref: "turn-1"
+    }
+
+    base = [
+      RequestIR.message(:application_base, :application, [
+        RequestIR.text_block(RequestIR.application_base_text())
+      ]),
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work-1",
+            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
+            operation_materials: %{},
+            coverage: %{"work:work-1" => %{status: "complete"}}
+          })
+        ],
+        %{source_refs: [%{ref: "work:work-1"}], base_refs: [%{ref: "work:work-1"}]}
+      ),
+      RequestIR.message(:user, :author, [RequestIR.text_block("逐项核查正文线索")], %{
+        source_refs: [%{ref: "author_input:turn-1"}]
+      })
+    ]
+
+    select = fn history ->
+      messages =
+        (base ++ history)
+        |> Enum.with_index(1)
+        |> Enum.map(fn {m, seq} ->
+          Map.put(
+            m,
+            :canonical_ref,
+            Map.merge(run, %{run_sequence: seq, sequence: seq, run_status: "running"})
+          )
+        end)
+
+      {:ok, selected} =
+        RequestIR.select_supply(
+          SessionHistory.build_request_ir(run, messages, AgentTools.specs())
+        )
+
+      selected
+    end
+
+    exchange = fn calls, observations ->
+      [
+        RequestIR.message(:assistant, :model, calls),
+        RequestIR.message(:tool, :tool_result, observations)
+      ]
+    end
+
+    search = fn id, query, version ->
+      call = RequestIR.tool_call_block("search_prose", %{"query" => query}, id)
+
+      block =
+        RequestIR.observation_block(
+          id,
+          AgentTools.search_observation(query, id, %{
+            hits: [],
+            more_chapters: false,
+            source_version: version
+          })
+        )
+
+      {call, block}
+    end
+
+    {a, oa} = search.("a", "线索", "v1")
+    {b, ob} = search.("b", "线索", "v1")
+    {c, oc} = search.("c", "线索", "v1")
+    prior = exchange.([a], [oa])
+
+    # A verification read is allowed; identical outcome does not mean completion.
+    assert {[marked], nil} = AgentTools.repeat_feedback(select.(prior), [b], [ob])
+    assert marked.content["progress_feedback"]["previous_call_ref"] == "a"
+    assert Observation.source_version(marked) == "v1"
+    assert Map.delete(marked.content, "progress_feedback") == ob.content
+
+    history = prior ++ exchange.([b], [marked])
+    actual = select.(history)
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(actual, target)
+      assert Jason.encode!(wire) =~ "progress_feedback"
+    end
+
+    assert {[final],
+            [
+              %{
+                "call_ref" => "c",
+                "previous_call_ref" => "b",
+                "tool" => "search_prose",
+                "kind" => "unchanged_read"
+              }
+            ]} =
+             AgentTools.repeat_feedback(actual, [c], [oc])
+
+    assert final.content["progress_feedback"]["previous_call_ref"] == "b"
+
+    # The same zero-hit result for a different query, version or coverage is not
+    # evidence of a loop; a new candidate alongside a repeat is independent progress.
+    for {call, obs} <- [
+          search.("c", "另一条线索", "v1"),
+          search.("c", "线索", "v2"),
+          {c, put_in(oc, [:coverage, "more_chapters"], true)},
+          {c, %{oc | versions: %{}}}
+        ] do
+      assert {[obs], nil} == AgentTools.repeat_feedback(actual, [call], [obs])
+    end
+
+    proposal =
+      AgentTools.execute(
+        "propose_character",
+        %{"name" => "沈砚", "summary" => "第二版"},
+        "candidate",
+        %{work_id: "work-1", turn_id: "turn-1"}
+      )
+
+    proposal_call =
+      RequestIR.tool_call_block("propose_character", proposal.artifact["payload"], "candidate")
+
+    proposal_obs = RequestIR.observation_block("candidate", proposal.observation)
+
+    assert {[_repeat, ^proposal_obs], nil} =
+             AgentTools.repeat_feedback(actual, [c, proposal_call], [oc, proposal_obs])
+
+    new_author =
+      RequestIR.message(:user, :author, [RequestIR.text_block("请重新确认")], %{
+        source_refs: [%{ref: "author_input:turn-2"}]
+      })
+
+    assert {[oc], nil} == AgentTools.repeat_feedback(select.(history ++ [new_author]), [c], [oc])
+
+    # Deterministic rejection comes from the tool's actual validation, not its
+    # natural-language error similarity or transport uncertainty.
+    invalid = fn id, facet ->
+      args = %{"facet" => facet}
+      call = RequestIR.tool_call_block("read_archive", args, id)
+      obs = AgentTools.execute("read_archive", args, id, %{work_id: "work-1"}).observation
+      {call, RequestIR.observation_block(id, obs)}
+    end
+
+    {ea, eoa} = invalid.("error-a", "not-a-facet")
+    {eb, eob} = invalid.("error-b", "not-a-facet")
+    {ec, eoc} = invalid.("error-c", "not-a-facet")
+    errors = exchange.([ea], [eoa])
+    assert eoa.retryable == false
+    assert {[marked_error], nil} = AgentTools.repeat_feedback(select.(errors), [eb], [eob])
+    actual_error = select.(errors ++ exchange.([eb], [marked_error]))
+
+    assert {[_], [%{"kind" => "unchanged_rejection", "call_ref" => "error-c"}]} =
+             AgentTools.repeat_feedback(actual_error, [ec], [eoc])
+
+    {changed, changed_obs} = invalid.("error-c", "another-facet")
+
+    assert {[changed_obs], nil} ==
+             AgentTools.repeat_feedback(actual_error, [changed], [changed_obs])
+
+    unknown_retry = %{eoc | retryable: nil}
+
+    assert {[unknown_retry], nil} ==
+             AgentTools.repeat_feedback(actual_error, [ec], [unknown_retry])
+  end
+
   test "candidate receipt describes only the generated event and keeps the actual title and identity" do
     alias NovelApplication.AgentTools
 

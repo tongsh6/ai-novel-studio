@@ -10,23 +10,46 @@ defmodule NovelPersistence.InteractionRepo do
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
 
-  @spec record_user_message(map()) :: {:ok, Interaction.t()} | {:error, Ecto.Changeset.t()}
-  def record_user_message(attrs) when is_map(attrs) do
-    content =
-      attrs
-      |> Map.get(:metadata, %{})
-      |> stringify_keys()
-      |> Map.put("text", attrs.text)
+  @doc "Look up the committed author input at its actual session-scoped identity."
+  def author_submission({work_id, session_id}, turn_id) do
+    rows =
+      Interaction
+      |> where(
+        [i],
+        i.workspace_id == ^work_id and i.session_id == ^session_id and
+          i.turn_id == ^turn_id and i.role == "user"
+      )
+      |> limit(2)
+      |> Repo.all()
 
-    %Interaction{}
-    |> Interaction.changeset(%{
-      workspace_id: attrs.work_id,
-      session_id: attrs.session_id,
-      turn_id: attrs.turn_id,
-      role: "user",
-      content: content
-    })
-    |> Repo.insert()
+    case rows do
+      [] -> nil
+      [row] -> row
+      _ -> :ambiguous
+    end
+  end
+
+  @spec record_user_message(map()) :: {:ok, Interaction.t()} | {:error, term()}
+  def record_user_message(attrs) when is_map(attrs) do
+    if is_nil(author_submission({attrs.work_id, attrs.session_id}, attrs.turn_id)) do
+      content =
+        attrs
+        |> Map.get(:metadata, %{})
+        |> stringify_keys()
+        |> Map.put("text", attrs.text)
+
+      %Interaction{}
+      |> Interaction.changeset(%{
+        workspace_id: attrs.work_id,
+        session_id: attrs.session_id,
+        turn_id: attrs.turn_id,
+        role: "user",
+        content: content
+      })
+      |> Repo.insert()
+    else
+      {:error, :submission_conflict}
+    end
   end
 
   @spec record_turn_result(map()) :: {:ok, Interaction.t()} | {:error, Ecto.Changeset.t()}
@@ -46,6 +69,62 @@ defmodule NovelPersistence.InteractionRepo do
       }
     })
     |> Repo.insert()
+  end
+
+  @doc "Resolve the exact delivered question records inside the owner's existing commit transaction."
+  def resolve_author_questions(%{
+        work_id: work_id,
+        session_id: session_id,
+        run_id: run_id,
+        parent_turn_ref: turn_id,
+        resolutions: resolutions
+      }) do
+    by_ref = Map.new(resolutions, &{&1["question_ref"], &1})
+
+    rows =
+      Interaction
+      |> where(
+        [i],
+        i.workspace_id == ^work_id and i.session_id == ^session_id and
+          i.turn_id == ^turn_id and i.role == "assistant"
+      )
+      |> Repo.all()
+
+    matched =
+      for row <- rows,
+          %{
+            "author_question" =>
+              %{"run_id" => ^run_id, "status" => "open", "question_ref" => ref} = question
+          } = result <-
+            [get_in(row.content, ["turn_result"])],
+          resolution = by_ref[ref],
+          not is_nil(resolution),
+          do: {row, result, question, resolution}
+
+    if MapSet.new(matched, fn {_, _, q, _} -> q["question_ref"] end) !=
+         MapSet.new(Map.keys(by_ref)) do
+      {:error, :question_changed}
+    else
+      Enum.reduce_while(matched, {:ok, []}, fn {row, result, question, resolution},
+                                               {:ok, saved} ->
+        updated =
+          result
+          |> Map.put(
+            "author_question",
+            Map.merge(question, Map.take(resolution, ["status", "close_reason", "submission_id"]))
+          )
+          |> Map.update("available_actions", [], fn actions ->
+            Enum.reject(actions, &(&1["question_ref"] == question["question_ref"]))
+          end)
+
+        case row
+             |> Ecto.Changeset.change(content: Map.put(row.content, "turn_result", updated))
+             |> Repo.update() do
+          {:ok, record} -> {:cont, {:ok, [record | saved]}}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end)
+    end
   end
 
   @doc "Record a real committed author decision in the action's session, not a fictional dialogue turn."

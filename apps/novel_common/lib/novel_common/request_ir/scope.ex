@@ -467,7 +467,9 @@ defmodule NovelCommon.RequestIR.Scope do
     not planned_read_scope?(message) and
       get_in(message, [:versions, "change_reason"]) not in [
         "observation_qualification_changed",
-        "author_decision_committed"
+        "author_decision_committed",
+        "run_transition_committed",
+        "author_question_resolved"
       ]
   end
 

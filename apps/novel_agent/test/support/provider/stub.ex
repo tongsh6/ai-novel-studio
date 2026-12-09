@@ -64,7 +64,8 @@ defmodule NovelAgent.Provider.Stub do
               Map.get(reply, :content, ""),
               usage,
               tool_calls: Map.get(reply, :tool_calls, []),
-              termination: %{reason: Map.get(reply, :finish_reason, "stop")}
+              termination:
+                Map.get(reply, :termination, %{reason: Map.get(reply, :finish_reason, "stop")})
             )
 
           initial =

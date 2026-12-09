@@ -105,8 +105,14 @@ defmodule NovelPersistence.AuthoringSessionLog do
         end
 
         Enum.each(List.wrap(interaction), fn
-          {:author, attrs} -> attrs |> InteractionRepo.record_user_message() |> written()
-          {:result, attrs} -> attrs |> InteractionRepo.record_turn_result() |> written()
+          {:author, attrs} ->
+            attrs |> InteractionRepo.record_user_message() |> written()
+
+          {:result, attrs} ->
+            attrs |> InteractionRepo.record_turn_result() |> written()
+
+          {:question_resolutions, attrs} ->
+            attrs |> InteractionRepo.resolve_author_questions() |> written()
         end)
 
         length(inserted)

@@ -108,6 +108,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     session_id: session_id
   } do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
+    author = self()
 
     Stub.set_handler(fn _ir ->
       step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
@@ -132,6 +133,14 @@ defmodule NovelWeb.WorkspaceChannelTest do
            }}
 
         2 ->
+          send(author, {:next_model_request, self()})
+
+          receive do
+            :proceed -> :ok
+          after
+            5_000 -> flunk("author did not release the next request")
+          end
+
           {:ok, %{content: "第一章正文候选已生成，请审阅。", tool_calls: []}}
 
         _ ->
@@ -144,11 +153,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert_push("session_facts_changed", %{kind: "author_input", session_id: ^session_id})
     assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
+    assert_receive {:next_model_request, worker}, 2_000
 
     assert {:ok, snapshot} = WorkSessionService.show(work.id, session_id)
 
-    assert [%{text: "写第一章开篇"}, %{turn_result: %{"adoption_state" => %{"pending" => [art]}}}] =
-             snapshot.transcript
+    assert [
+             %{text: "写第一章开篇"},
+             %{
+               text: "",
+               turn_result: %{"status" => "running", "adoption_state" => %{"pending" => [art]}}
+             }
+           ] = snapshot.transcript
 
     assert [%{"artifact_id" => art_id}] = snapshot.inbox_pending_adoptions
     assert art["artifact_id"] == art_id
@@ -178,6 +193,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert {:ok, adopted} = WorkSessionService.show(work.id, session_id)
     assert adopted.inbox_pending_adoptions == []
     assert [%{"artifact_id" => ^art_id}] = adopted.inbox_resolved_adoptions
+
+    send(worker, :proceed)
+    assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
+    assert {:ok, finished} = WorkSessionService.show(work.id, session_id)
+    assert finished.inbox_pending_adoptions == []
+
+    assert [%{"artifact_id" => ^art_id, "adoption_status" => "ACCEPTED"}] =
+             finished.inbox_resolved_adoptions
+
+    assert %{turn_result: %{"status" => "completed", "adoption_state" => %{"pending" => []}}} =
+             List.last(finished.transcript)
 
     # 重复采纳幂等
     dup_ref =

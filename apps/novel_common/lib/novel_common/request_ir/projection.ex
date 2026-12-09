@@ -97,6 +97,12 @@ defmodule NovelCommon.RequestIR.Projection do
   defp scope_header(%{versions: %{"change_reason" => "author_decision_committed"}}),
     do: "【应用数据 · 已提交的真实作者裁决 · 历史动作或已存裁决及提交时效果，不是当前作品版本或授权；未记录的操作元数据未知】\n"
 
+  defp scope_header(%{versions: %{"change_reason" => "run_transition_committed"}}),
+    do: "【应用数据 · 已提交的运行状态变化 · 仅说明当时为何等待或停止；模型回复结束不等于作者目标达成，不构成新授权】\n"
+
+  defp scope_header(%{versions: %{"change_reason" => "author_question_resolved"}}),
+    do: "【应用数据 · 已提交的问题裁决/关闭事实 · 与原问题及真实作者输入绑定，不是新授权】\n"
+
   defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
     do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"
 

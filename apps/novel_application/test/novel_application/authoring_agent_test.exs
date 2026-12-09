@@ -48,7 +48,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert res.turn_result["adoption_state"]["pending"] == []
 
     history = SessionHistory.load_messages(work.id, res.session_id)
-    assert Enum.map(history, & &1.canonical_ref.run_sequence) == [1, 2, 3, 4]
+    assert Enum.map(history, & &1.canonical_ref.run_sequence) == [1, 2, 3, 4, 5]
 
     assert Enum.all?(
              history,
@@ -61,6 +61,266 @@ defmodule NovelApplication.AuthoringAgentTest do
            ]
 
     assert AuthoringSessionLog.fetch_segment(res.run_id).header["status"] == "completed"
+    reason = res.turn_result["agent_run"]["transition_reason"]
+    assert reason["code"] == "model_response"
+    assert AuthoringSessionLog.fetch_segment(res.run_id).header["transition_reason"] == reason
+
+    assert %{role: "scope_update", provenance: "application", blocks: [%{content: content}]} =
+             List.last(history)
+
+    assert content["run_transition"]["reason"] == reason
+    assert content["run_transition"]["run_id"] == res.run_id
+  end
+
+  test "a single author goal continues beyond twenty progressing model steps", %{work: work} do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end)
+
+      if step > 1 do
+        assert Enum.any?(ir.messages, fn message ->
+                 Enum.any?(message.blocks, fn block ->
+                   match?(
+                     %{type: "observation", content: %{"query" => _}},
+                     block
+                   ) and block.content["query"] == "线索#{step - 1}"
+                 end)
+               end)
+      end
+
+      if step <= 21 do
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "search-#{step}",
+               name: "search_prose",
+               arguments: %{"query" => "线索#{step}"}
+             }
+           ]
+         }}
+      else
+        {:ok, %{content: "已逐项检索全部21个线索。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "逐项检索21个不同的线索"})
+
+    turn_id = started.turn_id
+
+    assert_receive {:turn_result, %{"turn_id" => ^turn_id, "status" => "completed"} = result},
+                   20_000
+
+    assert result["assistant_message"]["text"] == "已逐项检索全部21个线索。"
+    assert Agent.get(counter, & &1) == 22
+    history = SessionHistory.load_messages(work.id, started.session_id)
+    assert Enum.count(history, &(&1.role == "user")) == 1
+    assert Enum.count(history, &(&1.role == "tool")) == 21
+    assert Enum.all?(history, &(&1.canonical_ref.run_id == started.run_id))
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "completed"
+  end
+
+  test "unchanged read feedback is delivered before stopping and keeps the already committed candidate",
+       %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
+
+      case step do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "before-repeat",
+                 name: "propose_character",
+                 arguments: %{"name" => "沈砚", "summary" => "已交付候选"}
+               }
+             ]
+           }}
+
+        step when step in 2..4 ->
+          if step == 4 do
+            assert Enum.any?(
+                     NovelCommon.RequestIR.Observation.visible_observations(ir),
+                     &(&1.call_id == "same-read-3" and
+                         &1.content["progress_feedback"]["previous_call_ref"] == "same-read-2")
+                   )
+          end
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "same-read-#{step}",
+                 name: "read_archive",
+                 arguments: %{"facet" => "profile"}
+               }
+             ]
+           }}
+
+        _ ->
+          flunk("continued after supplied unchanged feedback")
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先给出人物候选，再核对概况"})
+    scope = {work.id, started.session_id}
+
+    assert_receive {:turn_result,
+                    %{"status" => "running", "adoption_state" => %{"pending" => [candidate]}}},
+                   2_000
+
+    assert_receive {:turn_result,
+                    %{"status" => "failed", "agent_run" => %{"transition_reason" => reason}}},
+                   5_000
+
+    assert reason == %{
+             "code" => "no_progress",
+             "repeated_calls" => [
+               %{
+                 "tool" => "read_archive",
+                 "call_ref" => "same-read-4",
+                 "previous_call_ref" => "same-read-3",
+                 "kind" => "unchanged_read"
+               }
+             ]
+           }
+
+    await_idle(scope)
+    assert Agent.get(calls, & &1) == 4
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["transition_reason"] == reason
+    history = SessionHistory.load_messages(work.id, started.session_id)
+    assert "same-read-4" in NovelCommon.RequestIR.call_ids(history)
+
+    assert get_in(List.last(history), [
+             :blocks,
+             Access.at(0),
+             :content,
+             "run_transition",
+             "reason"
+           ]) == reason
+
+    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert pending["artifact_id"] == candidate["artifact_id"]
+
+    Stub.set_handler(fn ir ->
+      assert Jason.encode!(ir.messages) =~ "no_progress"
+
+      if "fresh-read" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        assert Enum.any?(
+                 NovelCommon.RequestIR.Observation.visible_observations(ir),
+                 &(&1.call_id == "fresh-read" and is_nil(&1.content["progress_feedback"]))
+               )
+
+        {:ok, %{content: "已按新要求重新核对概况。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{id: "fresh-read", name: "read_archive", arguments: %{"facet" => "profile"}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, continued} =
+             run_turn(%{work_id: work.id, session_id: started.session_id, text: "请重新核对概况"})
+
+    assert continued.run_id != started.run_id
+    assert continued.turn_result["status"] == "completed"
+    await_idle(scope)
+  end
+
+  test "unchanged deterministic rejection stops only after feedback, but a corrected operation continues",
+       %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
+
+      if step == 3 do
+        assert Enum.any?(
+                 NovelCommon.RequestIR.Observation.visible_observations(ir),
+                 &(&1.call_id == "empty-search-2" and
+                     &1.content["progress_feedback"]["kind"] == "unchanged_rejection")
+               )
+      end
+
+      assert step <= 3
+
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{id: "empty-search-#{step}", name: "search_prose", arguments: %{"query" => ""}}
+         ]
+       }}
+    end)
+
+    assert {:ok, stopped} = run_turn(%{work_id: work.id, text: "检索正文"})
+    assert stopped.turn_result["status"] == "failed"
+
+    assert %{"code" => "no_progress", "repeated_calls" => [%{"kind" => "unchanged_rejection"}]} =
+             stopped.turn_result["agent_run"]["transition_reason"]
+
+    assert Agent.get(calls, & &1) == 3
+    await_idle({work.id, stopped.session_id})
+
+    Agent.update(calls, fn _ -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
+
+      case step do
+        step when step in 1..2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "repair-empty-#{step}", name: "search_prose", arguments: %{"query" => ""}}
+             ]
+           }}
+
+        3 ->
+          assert Enum.any?(
+                   NovelCommon.RequestIR.Observation.visible_observations(ir),
+                   &(&1.call_id == "repair-empty-2" and
+                       &1.content["progress_feedback"]["kind"] == "unchanged_rejection")
+                 )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "repair-valid", name: "search_prose", arguments: %{"query" => "沈砚"}}
+             ]
+           }}
+
+        4 ->
+          assert Enum.any?(
+                   NovelCommon.RequestIR.Observation.visible_observations(ir),
+                   &(&1.call_id == "repair-valid" and &1.status == "ok" and
+                       is_nil(&1.content["progress_feedback"]))
+                 )
+
+          {:ok, %{content: "已按修正参数查询正文。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, repaired} =
+             run_turn(%{work_id: work.id, session_id: stopped.session_id, text: "调整检索词，继续检索"})
+
+    assert repaired.turn_result["status"] == "completed"
+    assert Agent.get(calls, & &1) == 4
+    await_idle({work.id, stopped.session_id})
   end
 
   test "executes native read_archive & propose_prose loop while enforcing tentative-first gate",
@@ -131,69 +391,106 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     Agent.stop(step_counter)
 
-    tr = res.turn_result
-    assert tr["status"] == "completed"
-    assert [pending] = tr["adoption_state"]["pending"]
+    assert res.turn_result["status"] == "completed"
+    assert res.turn_result["adoption_state"]["pending"] == []
+    assert res.turn_result["available_actions"] == []
+
+    turn_id = res.turn_id
+
+    assert_receive {:turn_result,
+                    %{
+                      "turn_id" => ^turn_id,
+                      "status" => "running",
+                      "adoption_state" => %{"pending" => [pending]},
+                      "available_actions" => actions
+                    }}
+
     assert pending["artifact_type"] == "prose_fragment"
     assert pending["adoption_status"] == "TENTATIVE"
-    assert length(tr["available_actions"]) == 3
+    assert length(actions) == 3
 
     # 严格不变量：未采纳前权威章节表为零
     assert ReadingProjectionService.chapter_directory(work.id) == []
     assert WorkArchiveService.stats(work.id).words_total == 0
   end
 
-  test "pauses on ask_author and resumes when author answers", %{work: work} do
-    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
+  test "multiple delivered questions do not block independent work; only explicit wait suspends the run",
+       %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
 
     Stub.set_handler(fn ir ->
-      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
-
-      case step do
+      case Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end) do
         1 ->
           {:ok,
            %{
              content: "",
              tool_calls: [
-               %{
-                 id: "call-ask-1",
-                 name: "ask_author",
-                 arguments: %{
-                   "question" => "第一章希望以什么基调切入？",
-                   "options" => [
-                     %{"label" => "冷峻悬疑", "value" => "冷峻悬疑"},
-                     %{"label" => "轻松市井", "value" => "轻松市井"}
-                   ]
-                 }
-               }
+               ask_call("ask-tone", "第一章采用什么基调？"),
+               ask_call("ask-view", "采用什么视角？")
              ]
            }}
 
+        2 ->
+          assert length(delivered_question_refs(ir)) == 2
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "independent-read", name: "read_archive", arguments: %{"facet" => "profile"}}
+             ]
+           }}
+
+        3 ->
+          assert "independent-read" in NovelCommon.RequestIR.call_ids(ir.messages)
+          refs = delivered_question_refs(ir)
+          {:ok, %{content: "", tool_calls: [wait_call("resume", refs)]}}
+
+        4 ->
+          encoded = Jason.encode!(ir.messages)
+          assert encoded =~ "author_question_resolutions"
+          assert encoded =~ "冷峻悬疑"
+          assert encoded =~ "第三人称"
+          {:ok, %{content: "收到基调与视角，继续按要求构思。", tool_calls: []}}
+
         _ ->
-          assert Jason.encode!(ir.messages) =~ "冷峻悬疑"
-          {:ok, %{content: "明白，接下来按冷峻悬疑基调推进。", tool_calls: []}}
+          flunk("unexpected model call")
       end
     end)
 
-    assert {:ok, started} =
-             AuthoringAgent.start_turn(%{work_id: work.id, text: "准备开篇"})
-
-    assert_receive {:turn_result, %{"status" => "awaiting_author", "author_question" => q}}, 2_000
-    assert q["question"] == "第一章希望以什么基调切入？"
-    assert length(q["options"]) == 2
-    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "awaiting_author"
-
-    answer = %{
-      text: "冷峻悬疑",
-      turn_id: "reply-question-1",
-      question_ref: q["question_ref"],
-      target_ref: q["question_ref"],
-      source_turn_ref: q["source_turn_ref"],
-      action_id: "reply:#{q["question_ref"]}",
-      expected_goal_version: q["goal_version"]
-    }
-
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "准备开篇"})
     scope = {work.id, started.session_id}
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "running",
+                      "author_question" => %{"question" => "第一章采用什么基调？"} = a
+                    }},
+                   2_000
+
+    assert_receive {:turn_result,
+                    %{"status" => "running", "author_question" => %{"question" => "采用什么视角？"} = b}},
+                   2_000
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+    assert Agent.get(calls, & &1) == 3
+
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+
+    assert %{state: %{"status" => "awaiting_author", "waiting_question_refs" => refs}} =
+             AuthoringAgent.runtime_snapshot(owner)
+
+    assert MapSet.new(refs) == MapSet.new([a["question_ref"], b["question_ref"]])
+
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["transition_reason"]["code"] ==
+             "author_decision_required"
+
+    assert {:ok, %{open_author_question_turn_results: questions}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id, limit: 1)
+
+    assert length(questions) == 2
+
+    answer = reply_to(a, "reply-tone", "冷峻悬疑")
 
     assert {:error, :question_changed} =
              AuthoringAgent.answer_question(
@@ -202,21 +499,292 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
+    assert {:ok,
+            %{
+              agent_run_state: %{
+                "status" => "awaiting_author",
+                "waiting_question_refs" => remaining
+              }
+            }} =
+             AuthoringAgent.answer_question(started.run_id, answer, scope)
+
+    assert remaining == [b["question_ref"]]
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
 
-    assert_receive {:turn_result,
-                    %{"status" => "completed", "assistant_message" => %{"text" => text}}},
-                   2_000
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.answer_question(started.run_id, %{answer | text: "另一种基调"}, scope)
 
-    assert text =~ "冷峻悬疑"
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               %{answer | turn_id: "stale-reply"},
+               scope
+             )
+
+    assert Agent.get(calls, & &1) == 3
+
+    assert {:ok, %{open_author_question_turn_results: [open]}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id, limit: 1)
+
+    assert open["author_question"]["question_ref"] == b["question_ref"]
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               reply_to(b, "reply-view", "第三人称"),
+               scope
+             )
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 2_000
+    await_idle(scope)
+    assert Agent.get(calls, & &1) == 4
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "completed"
 
     assert Enum.count(
              SessionHistory.load_messages(work.id, started.session_id),
              &(&1.role == "user")
-           ) == 2
+           ) == 3
 
-    Agent.stop(step_counter)
+    assert {:ok, %{open_author_question_turn_results: [], transcript: transcript}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    answered =
+      for row <- transcript, %{"author_question" => q} <- [row.turn_result], do: q["status"]
+
+    assert answered == ["answered", "answered"]
+  end
+
+  test "collect-only completion records the last real answer without another provider call or replayed run",
+       %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn _ ->
+      assert Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end) == 1
+
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             id: "ask-decision",
+             name: "ask_author",
+             arguments: %{
+               "question" => "采用哪个方案？",
+               "options" => [%{"label" => "方案甲", "value" => "a"}]
+             }
+           },
+           wait_call("finish")
+         ]
+       }}
+    end)
+
+    params = %{work_id: work.id, turn_id: "collect-only", text: "只记录我的选择"}
+    assert {:ok, started} = AuthoringAgent.start_turn(params)
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"status" => "running", "author_question" => q}}, 2_000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+
+    answer =
+      Map.merge(reply_to(q, "choose-a", "方案甲"), %{
+        action_id: "choice:#{q["question_ref"]}:1",
+        candidate_ref: "a"
+      })
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(started.run_id, %{answer | text: "伪造选择"}, scope)
+
+    assert {:ok, %{agent_run_state: %{"status" => "completed", "runtime_live" => false}}} =
+             AuthoringAgent.answer_question(started.run_id, answer, scope)
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "completed",
+                      "agent_run" => %{
+                        "transition_reason" => %{"code" => "author_answers_recorded"}
+                      }
+                    }},
+                   2_000
+
+    await_idle(scope)
+
+    assert {:ok, %{run_id: run, agent_run_state: nil}} =
+             AuthoringAgent.answer_question(started.run_id, answer, scope)
+
+    assert run == started.run_id
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.answer_question(started.run_id, %{answer | text: "异内容"}, scope)
+
+    assert {:ok, %{run_id: ^run, agent_run_state: nil}} =
+             AuthoringAgent.start_turn(Map.put(params, :session_id, started.session_id))
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.start_turn(
+               Map.merge(params, %{session_id: started.session_id, text: "不同内容"})
+             )
+
+    assert Agent.get(calls, & &1) == 1
+
+    assert Enum.count(
+             SessionHistory.load_messages(work.id, started.session_id),
+             &(&1.role == "user")
+           ) == 2
+  end
+
+  test "supplement while waiting supersedes old questions, continues the same owner, and cancels the new wait",
+       %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end) do
+        1 ->
+          {:ok, %{content: "", tool_calls: [ask_call("ask-old", "原方向？"), wait_call("resume")]}}
+
+        2 ->
+          assert Jason.encode!(ir.messages) =~ "superseded"
+          assert Jason.encode!(ir.messages) =~ "调整方向"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               ask_call("ask-new", "新方向？"),
+               Map.put(wait_call("resume"), :id, "wait-new")
+             ]
+           }}
+
+        _ ->
+          flunk("unexpected model call")
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "讨论方向"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"status" => "running", "author_question" => old}}, 2_000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+    opts = %{turn_id: "change-direction", expected_goal_version: 1}
+    assert {:ok, %{goal_version: 2}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
+
+    assert_receive {:turn_result,
+                    %{"status" => "running", "author_question" => %{"goal_version" => 2} = new}},
+                   2_000
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+    assert {:ok, %{goal_version: 2}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.steer(started.run_id, "另一个方向", opts, scope)
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               reply_to(old, "old-reply", "旧答复"),
+               scope
+             )
+
+    assert {:ok, %{open_author_question_turn_results: [open]}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    assert open["author_question"]["question_ref"] == new["question_ref"]
+    assert {:ok, _} = AuthoringAgent.cancel(started.run_id, scope)
+    assert_receive {:turn_result, %{"status" => "cancelled"}}, 2_000
+    await_idle(scope)
+
+    assert {:ok, %{open_author_question_turn_results: [], transcript: transcript}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    closed =
+      for row <- transcript, %{"author_question" => q} <- [row.turn_result], do: q["close_reason"]
+
+    assert closed == ["superseded", "cancelled"]
+    assert Agent.get(calls, & &1) == 2
+  end
+
+  test "answer during independent execution preserves other questions and rejects the old provider outcome",
+       %{work: work} do
+    author = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end) do
+        1 ->
+          {:ok, %{content: "", tool_calls: [ask_call("ask-a", "基调？"), ask_call("ask-b", "视角？")]}}
+
+        2 ->
+          send(author, {:independent_worker, self()})
+
+          receive do
+            :release_old ->
+              {:ok,
+               %{
+                 content: "",
+                 tool_calls: [
+                   %{
+                     id: "stale-question-proposal",
+                     name: "propose_prose",
+                     arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "过期内容"}
+                   }
+                 ]
+               }}
+          end
+
+        3 ->
+          encoded = Jason.encode!(ir.messages)
+          assert encoded =~ "author_question_resolutions"
+          assert encoded =~ "克制"
+          refute "stale-question-proposal" in NovelCommon.RequestIR.call_ids(ir.messages)
+          {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
+
+        _ ->
+          flunk("unexpected model call")
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "讨论两个问题"})
+    scope = {work.id, started.session_id}
+
+    assert_receive {:turn_result,
+                    %{"status" => "running", "author_question" => %{"question" => "基调？"} = a}},
+                   2_000
+
+    assert_receive {:turn_result,
+                    %{"status" => "running", "author_question" => %{"question" => "视角？"} = b}},
+                   2_000
+
+    assert_receive {:independent_worker, worker}, 2_000
+
+    assert {:ok,
+            %{
+              agent_run_state: %{
+                "phase" => "steering",
+                "goal" => %{"version" => 1},
+                "open_question_refs" => refs
+              }
+            }} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               reply_to(a, "early-answer", "克制"),
+               scope
+             )
+
+    assert refs == [b["question_ref"]]
+    assert Agent.get(calls, & &1) == 2
+    send(worker, :release_old)
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               reply_to(b, "last-answer", "第三人称"),
+               scope
+             )
+
+    assert_receive {:turn_result,
+                    %{"status" => "completed", "adoption_state" => %{"pending" => []}}},
+                   2_000
+
+    await_idle(scope)
+    assert Agent.get(calls, & &1) == 3
   end
 
   test "a failed run retains its real tool exchange and the next turn can continue", %{work: work} do
@@ -230,7 +798,12 @@ defmodule NovelApplication.AuthoringAgentTest do
          %{
            content: "",
            tool_calls: [
-             %{id: "call-history-1", name: "read_archive", arguments: %{"facet" => "profile"}}
+             %{id: "call-history-1", name: "read_archive", arguments: %{"facet" => "profile"}},
+             %{
+               id: "call-history-proposal",
+               name: "propose_character",
+               arguments: %{"name" => "沈砚", "summary" => "已经交付的暂定人物"}
+             }
            ]
          }}
       else
@@ -239,14 +812,35 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, first} =
-             run_turn(%{work_id: work.id, text: "查一下概况"})
+             run_turn(%{work_id: work.id, text: "查一下概况并给出人物候选"})
 
     Agent.stop(step_counter)
     assert first.turn_result["status"] == "failed"
+    assert first.turn_result["adoption_state"]["pending"] == []
+    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert pending["source_tool_result_ref"] == "call-history-proposal"
+    assert pending["adoption_status"] == "TENTATIVE"
+    assert WorkArchiveService.characters(work.id) == []
+    assert first.turn_result["agent_run"]["transition_reason"] == %{"code" => "provider_internal"}
+
+    assert AuthoringSessionLog.fetch_segment(first.run_id).header["transition_reason"] ==
+             first.turn_result["agent_run"]["transition_reason"]
+
+    await_idle({work.id, first.session_id})
 
     Stub.set_handler(fn ir ->
       assert "call-history-1" in NovelCommon.RequestIR.call_ids(ir.messages)
+      assert "call-history-proposal" in NovelCommon.RequestIR.call_ids(ir.messages)
       assert Enum.any?(ir.messages, &(&1.role == "tool"))
+
+      assert Enum.any?(ir.messages, fn message ->
+               message.role == "scope_update" and
+                 Enum.any?(message.blocks, fn block ->
+                   get_in(block, [:content, "run_transition", "reason", "code"]) ==
+                     "provider_internal"
+                 end)
+             end)
+
       {:ok, %{content: "继续。", tool_calls: []}}
     end)
 
@@ -272,6 +866,49 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert ref == "session_message:#{first.run_id}:3"
     assert text =~ "查一下概况"
+  end
+
+  test "provider output truncation keeps the actual partial reply and ends with a separate system failure",
+       %{work: work} do
+    Stub.set_handler(fn _ir ->
+      {:ok,
+       %{
+         content: "已找到开篇的第一条线索。",
+         tool_calls: [],
+         termination: %{completion: "incomplete", reason: "length"}
+       }}
+    end)
+
+    assert {:ok, first} = run_turn(%{work_id: work.id, text: "查找开篇的全部线索"})
+    assert first.turn_result["status"] == "failed"
+    assert first.turn_result["assistant_message"]["text"] =~ "输出达到长度上限"
+
+    assert first.turn_result["agent_run"]["transition_reason"] == %{
+             "code" => "incomplete_model_response",
+             "provider_completion" => "incomplete",
+             "provider_reason" => "length"
+           }
+
+    history = SessionHistory.load_messages(work.id, first.session_id)
+
+    assert Enum.filter(history, &(&1.role == "assistant")) |> Enum.map(& &1.blocks) ==
+             [[%{type: "text", text: "已找到开篇的第一条线索。"}]]
+
+    assert AuthoringSessionLog.fetch_segment(first.run_id).header["transition_reason"] ==
+             first.turn_result["agent_run"]["transition_reason"]
+
+    await_idle({work.id, first.session_id})
+
+    Stub.set_handler(fn ir ->
+      wire = Jason.encode!(ir.messages)
+      assert wire =~ "已找到开篇的第一条线索。"
+      assert wire =~ "incomplete_model_response"
+      assert wire =~ "length"
+      {:ok, %{content: "从已返回的第一条线索继续。", tool_calls: []}}
+    end)
+
+    assert {:ok, next} = run_turn(%{work_id: work.id, session_id: first.session_id, text: "继续"})
+    assert next.turn_result["status"] == "completed"
   end
 
   test "control remains responsive while provider is blocked and late cancelled result cannot execute tools",
@@ -341,6 +978,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "cancelled"
 
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["transition_reason"] ==
+             %{"code" => "author_cancelled"}
+
     refute Enum.any?(
              SessionHistory.load_messages(work.id, started.session_id),
              &(&1.role == "tool")
@@ -348,7 +988,18 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:DOWN, ^owner_ref, :process, ^owner, :normal}, 2_000
     assert AuthoringAgent.runtime_owner(scope) == nil
-    Stub.set_handler(fn _ir -> {:ok, %{content: "原会话继续", tool_calls: []}} end)
+
+    Stub.set_handler(fn ir ->
+      assert Enum.any?(ir.messages, fn message ->
+               Enum.any?(message.blocks, fn block ->
+                 get_in(block, [:content, "run_transition", "reason", "code"]) ==
+                   "author_cancelled"
+               end)
+             end)
+
+      {:ok, %{content: "原会话继续", tool_calls: []}}
+    end)
+
     assert {:ok, next} = run_turn(%{work_id: work.id, session_id: started.session_id, text: "继续"})
     assert next.turn_result["status"] == "completed"
   end
@@ -847,8 +1498,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, res} =
              run_turn(%{work_id: work.id, text: "只修订第二行，不保存。"})
 
+    assert res.turn_result["adoption_state"]["pending"] == []
+
     assert [%{"payload" => %{"mode" => "replace_segments", "items" => [item]}}] =
-             res.turn_result["adoption_state"]["pending"]
+             NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
 
     assert item["before"] == "重复。\n"
     assert item["body"] == "新句。\n"
@@ -933,7 +1586,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                "question" => question,
                "options" => [%{"label" => "克制", "value" => "克制"}]
              }
-           }
+           },
+           wait_call("resume")
          ]
        }}
     end)
@@ -949,7 +1603,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result,
                     %{
-                      "status" => "awaiting_author",
+                      "status" => "running",
                       "assistant_message" => %{"text" => ^question} = message,
                       "author_question" => %{"provider_call_ref" => ^ref}
                     }},
@@ -961,12 +1615,42 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{transcript: transcript, open_author_question_turn_results: [open]}} =
              NovelApplication.WorkSessionService.show(work.id, started.session_id)
 
-    assert [a, b] = Enum.filter(transcript, &(&1.role == "assistant"))
-    assert a.id != b.id
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
+    assert [a, b, c] = Enum.filter(transcript, &(&1.role == "assistant"))
+    assert a.id != b.id and b.id != c.id
     assert [a.text, b.text] == [text, question]
+    assert c.turn_result["status"] == "awaiting_author"
     assert open["author_question"]["question"] == question
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "awaiting_author"
+    assert {:ok, _} = AuthoringAgent.cancel(started.run_id, {work.id, started.session_id})
+    await_idle({work.id, started.session_id})
   end
+
+  defp ask_call(id, question),
+    do: %{id: id, name: "ask_author", arguments: %{"question" => question, "options" => []}}
+
+  defp wait_call(mode, refs \\ nil) do
+    args = %{"after_answer" => mode}
+    args = if refs, do: Map.put(args, "question_refs", refs), else: args
+    %{id: "wait-for-author", name: "wait_for_author", arguments: args}
+  end
+
+  defp delivered_question_refs(ir) do
+    for %{role: "tool", blocks: blocks} <- ir.messages,
+        %{content: %{"tool" => "ask_author", "question_ref" => ref}} <- blocks,
+        do: ref
+  end
+
+  defp reply_to(q, id, text),
+    do: %{
+      turn_id: id,
+      text: text,
+      question_ref: q["question_ref"],
+      target_ref: q["question_ref"],
+      source_turn_ref: q["source_turn_ref"],
+      action_id: "reply:#{q["question_ref"]}",
+      expected_goal_version: q["goal_version"]
+    }
 
   defp receive_narration(ref, chunks \\ []) do
     receive do
