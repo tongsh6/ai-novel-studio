@@ -35,16 +35,16 @@
 | [B40-judgment-era-acceptance-reanchor.md](B40-judgment-era-acceptance-reanchor.md) | **doing（2026-10-29 同族批次 done；§13 目标退役/替代验证 todo）**：current-HEAD 18 场景重锚（17 PASS + au05-adoption-safety-freshness retired）；全部 evidence `surface=browser` 如实，native 缺口与残余见 §10.6。 |
 | [B41-quality-evidence-foundation.md](B41-quality-evidence-foundation.md) | **done（2026-10-27，CP0–CP5）**：标准 YAML 解析与单一 manifest 校验（212 场景/2 drafts）、active-only 批次与 0/1/64–69 退出码分层、E2E 聚合 blocked/freshness/来源驱动、verdict v2 生成读取同源与真实消费者、known-gaps 类型词表与 B40/B42 交接；不含产品功能验收。 |
 | [B42-model-behavior-evidence-tier.md](B42-model-behavior-evidence-tier.md) | 机制/模型行为与原生证据分层；§12 完整性回补、CP4 产品/driver/预注册/资源前置以原任务为准，设计接受不代签真实运行。 |
-| [B43-gate-order-residual.md](B43-gate-order-residual.md) | 统一执行裁决 producer、逐步 Gate、幂等/behavior/blocked 与回放；B49 裁决承接及原完整范围见原文。 |
+| [B43-gate-order-residual.md](B43-gate-order-residual.md) | 旧十三门方案及退出理由。运行授权、采纳回执、对象版本与目标身份的现行责任见原文。 |
 | [B44-persistence-transition-boundary.md](B44-persistence-transition-boundary.md) | **done（2026-10-29，CP0–CP3）**：章摘要走 ADR-0019 通用矩阵、审读报告走 A-narrow 维护类生命周期（通用矩阵∪TENTATIVE→SUPERSEDED）；两 repo 移除 update_all，逐行 changeset + 事务回滚；stale 报告不可再裁决翻 ACCEPTED。CP3 current-HEAD 页面回归 d3-summary-lazy-repair + au13-review-adjudication-roundtrip PASS（browser-surface 如实记录）。残余：native AX 覆盖、单活跃替换页面场景、ADR-0019 适用范围说明待作者复核。 |
 | [B45-schema-legacy-governance.md](B45-schema-legacy-governance.md) | 现役/legacy schema、统一裁决词表与 wire、动作兼容、分层输出契约及必要边界校验；状态与范围见原文。 |
 | [B46-persistent-adoption-inbox.md](B46-persistent-adoption-inbox.md) | **doing（CP0–CP2 done）**：AU05/AU09 统一持久 adoption inbox 与待处理视图；CP3 残差矩阵（edit_then_accept/重复提交/跨作品/EXITED 只读）待页面驱动，状态见原任务。 |
 | [B47-canon-freshness-and-conflict-detection.md](B47-canon-freshness-and-conflict-detection.md) | **doing（C07 CP0–CP2 done；CP3 真实角色修订页面待做）**：O1 章正文/O2 角色对象级 freshness；stale/conflict 决策前 fail_with_recovery 零写入、fresh 正常采纳并在既有 receipt 留前后版本。残余：StateTrace 新表、legacy 候选、memory 对象、edit_then_accept、B29 持久层差异。 |
 | [B48-character-revision-noop-and-ambiguity.md](B48-character-revision-noop-and-ambiguity.md) | 角色无变化反馈与上下文感知同名歧义；C04 裁决、实施 checkpoint、B29 T2 的新验收与未闭环范围见原文，不从索引推断完成。 |
 | [B49-core-semantics-and-adr-review.md](B49-core-semantics-and-adr-review.md) | 主链语义与 ADR 收敛；R1–R7 逐项裁决、ADR-0031 整体接受及原 B01/B43/B45 承接见 §7。 |
-| [B50-multi-agent-current-boundary.md](B50-multi-agent-current-boundary.md) | Multi-Agent/24x7 与统一 AgentRun 的边界裁决；C05 选择、当前适用范围及延期能力重新开放条件见原文 §6，不从旧映射推断产品完成。 |
+| [B50-multi-agent-current-boundary.md](B50-multi-agent-current-boundary.md) | 主 Agent 发起的按需独立复核、收益对照及常驻平台取舍。 |
 | [B51-tech-stack-current-rebase.md](B51-tech-stack-current-rebase.md) | **done（2026-10-31，作者选 D）**：技术栈与 canonical 引用重定；PaperTrail 逻辑退役（依赖/配置/第三方测试移除，versions 表/migration 保留），CP0–CP3 完成；当前依赖/lock/CI/Tauri 为准。 |
-| [B52-longrun-batch-draft.md](B52-longrun-batch-draft.md) | **deferred（作者重新开放批量需求才启动）**：多单元后台执行、逐章 tentative、checkpoint 跨重启不重复；不拿 UA01 durable 或 B39 顶替 LongRunner。 |
+| [B52-longrun-batch-draft.md](B52-longrun-batch-draft.md) | 一次指定多章，逐章交待采纳稿，可取消并按真实交付恢复。 |
 | [B53-p2-500k-milestone.md](B53-p2-500k-milestone.md) | **deferred（P1 B/C 与作者预算后）**：≥500K、每章≥2000、分卷、25 章连续性、重开续写与导出；作品级阈值，禁止脚本堆字，P3/P4 不吞并。 |
 | [B54-continuity-time-and-state.md](B54-continuity-time-and-state.md) | **deferred（B39 CP4 后评估）**：故事时间与时点状态读模型建立/映射/退役；先通用探索证据，不先建 timeline_event/state_snapshot 或专用 packet。 |
 | [B55-style-objects-and-consumption.md](B55-style-objects-and-consumption.md) | **deferred（真实风格编辑/版本消费者触发）**：style_sample/preferences/brief/feedback_patch 的对象与版本消费；作者当前 brief 属 Base，不新增固定 packet。 |
@@ -59,7 +59,7 @@
 | [B64-coordinate-aware-memory-consumption.md](B64-coordinate-aware-memory-consumption.md) | 目标章节与记忆有效窗在普通 recall、专业 writer/evaluator 和观察中的一致消费；静态缺口、契约准备及验收范围见原任务。 |
 | [B65-local-http-websocket-origin-boundary.md](B65-local-http-websocket-origin-boundary.md) | 桌面本机 HTTP/WS 来源边界；精确来源、实际配置与真实客户端反例，区别 CORS、身份和业务授权。 |
 | [B66-local-workspace-backup-restore.md](B66-local-workspace-backup-restore.md) | 作者可用的本地快照与恢复；先准备范围/一致性/敏感文件/覆盖/自动触发契约，后续实施条件见原任务。 |
-| [B67-revision-aware-ledger-maintenance.md](B67-revision-aware-ledger-maintenance.md) | 章节修订后的派生账面一致性；旧贡献失效、乱序/并发、来源与作者裁决保护，不等同于单纯补 trace。 |
+| [B67-revision-aware-ledger-maintenance.md](B67-revision-aware-ledger-maintenance.md) | 修订旧章后的跨章事实、独立来源与作者裁决保护，包含旧账面实现的历史记录。 |
 | [B68-experience-rule-governance.md](B68-experience-rule-governance.md) | Experience Engine 的证据、提炼建议、审阅、规则生命周期与后续消费；原条件收编统一落点，启动条件见原任务。 |
 | [B69-renumber-idempotent-temp-seq.md](B69-renumber-idempotent-temp-seq.md) | **done（2026-10-30 CP0–CP3）**：B33 CP3 真实模型原生发现的重编号数据完整性缺陷——from==to 项残留临时 seq=1000001；已修复（两阶段按 DB 当前事实写并事务内复核）并 scoped 复验，台账见 docs/project-ledger.md。 |
 | [B70-author-behavior-corpus-and-state-exploration.md](B70-author-behavior-corpus-and-state-exploration.md) | **done（2026-10-30 CP0–CP3 验证基础设施）**：5 目标族/17 cases、真实 UI 回放与 seeded 探索、PR/nightly/失败转回归和实模 blocked 入口；真实模型、6 not-run cases、完整动作/native 覆盖仍属残余，详见原任务。 |
@@ -67,10 +67,10 @@
 | [B74-candidate-actions-grouped-primary.md](B74-candidate-actions-grouped-primary.md) | 候选动作按对象分组卡片+主次操作：作者反馈按钮平铺；已按 A 方向落地，真实 Tauri 页面证据见 uib74e，作者可继续提文案/批量细化。 |
 | [B75-workbench-popover-outside-close.md](B75-workbench-popover-outside-close.md) | 工作台弹出层 click-outside/Esc 关闭；已实现并在真实 Tauri `uib74f` 验证 click-outside/Esc，done。 |
 | [B76-dialogue-narrative-paragraph-spacing.md](B76-dialogue-narrative-paragraph-spacing.md) | 对话叙事段落双倍空行修复：作者反馈换行过大；根因 flex gap+margin 叠加；CSS 修复、静态守卫与真实 Tauri 页面复验完成。 |
-| [B72-author-behavior-offline-corpus-expansion.md](B72-author-behavior-offline-corpus-expansion.md) | 作者行为离线 LLM 语料扩增（P2）：CP0 设计已就绪；离线生成器/manifest/persona 已实现且契约测试 12/12、质量库 295/295，但 mutation 51.5% 未闭环，独立 checkpoint blocked；真实模型校准与 CP1–CP4 未执行。 |
+| [B72-author-behavior-offline-corpus-expansion.md](B72-author-behavior-offline-corpus-expansion.md) | 有真实行为反例及消费者时评估语料扩充，原样本及历史额度处置见原文。 |
 | [B73-author-behavior-runtime-and-action-coverage.md](B73-author-behavior-runtime-and-action-coverage.md) | **doing（CP0–CP2 done；CP3 门禁与静态扫描残余判定中）**：作者行为运行链与动作覆盖补强；证据与状态见原任务。 |
 | [B77-goal-centric-runtime-architecture.md](B77-goal-centric-runtime-architecture.md) | **deferred（作者研究思考；初稿尚未全面核对项目愿景与元原则）**：已从 NEXT 移除，暂停 R1–R7 裁决及后续 ADR / 实现规划；不授权实现。 |
-| [B78-module-size-debt.md](B78-module-size-debt.md) | **todo（存量职责债务待核查及治理）**：按模块边界 §3.2 审查实际职责；自动规模扫描与基线已退役。保留 P1/P2 真实架构债务核查与原有验证义务。 |
+| [B78-module-size-debt.md](B78-module-size-debt.md) | 发生多重权威或事务职责冲突时治理，旧规模扫描仅作历史。 |
 | [B79-work-import-and-analysis.md](B79-work-import-and-analysis.md) | **todo（2026-11-04 立项；仅登记，未实施）**：存量书稿导入与导入后分析建档——承接 [VS-00G OQ8](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md)「存量书稿导入=本包不做，登记独立 slice」。作者拍板：单一入口先导入正文、分析为导入后可选后续（D1）；源支持单/多 txt·md 与粘贴、不做 docx/epub（D2）；章节自动切分只报统计不逐章预览（D3）；分析六类全要（D4）；分析结果**直接写入档案不走逐项采纳**+批次可撤销（D5）；新建/现有作品均可导入、覆盖需二次确认（D6）；分析手动触发、后台分批长跑可暂停续跑（D7）；分析产出的大纲/卷落现有 schema 零新表、**原文无卷划分不产生卷信息**（D8）。复用 `FactInventoryService` / `fact_inventory_materials`（全书摘要口径）/ `ChapterSummaryGenerator`；直接写入的 ADR-0019 合法路径与批次载体为 CP0 冻结项；覆盖导入=软替换（D9：旧正文 SUPERSEDED、旧章 ARCHIVED，禁止物理删除） |
 | [B80-system-capability-cleanup.md](B80-system-capability-cleanup.md) | **done（2026-11-08，CP0–CP4）**：系统现有功能梳理与完善；00f 实现态能力图谱转 living 文档（真实入口→功能域→实现/消费→证据/缺口），死代码/旧协议/台账一致性收口；后续功能变更按 00f §6 维护规则同步。 |
 | [B81-session-canonical-authoring-history.md](B81-session-canonical-authoring-history.md) | **done（2026-11-11 复核通过；CP1–CP6 全部 done，分项状态见原任务 §7，实模页面/门禁证据见 §12）**：会话级 canonical 创作历史（ADR-0035 落地）——canonical authoring transcript 作用域从 run 提升为 session（跨 turn 连续、身份/前缀/恢复/迁移），run 为执行段；CP2 每轮请求由会话派生、CP3 会话级压缩与自动维护、CP4 三类投影与会话级审计回查、CP5 真实页面多轮+G6、CP6 旧 `:session_transcript`/旧 run 级列退役。CP5 带已知缺口：C9 作者可见面内部标识泄漏由 B86 跟踪（B86 未启动、实现已撤回）。执行状态与剩余后果只维护在原任务。 |
@@ -80,7 +80,7 @@
 | [B86-structured-model-materials-internal-ref-isolation.md](B86-structured-model-materials-internal-ref-isolation.md) | **superseded（责任迁移，原缺陷未关闭）**：历史 C9 作者可见 `chapter:<uuid>` 泄漏与已撤回两次实现仍保留证据；**唯一新执行/验收属 B87 R06**，本任务不再独立排期或复制状态。 |
 | [B87-model-interaction-request-projection.md](B87-model-interaction-request-projection.md) | **Issue #4 模型交互重构；执行状态只见原任务**：遵循 [VS-00M](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md) 的单一 RequestIR/会话 Canonical、按需求证、无历史兼容与新增实体查重红线；范围为 R00–R08、R17–R19，含源头结构化/B86 C9 修复、Scope 合法压缩、工具与既有授权一致性、clean 退役、长篇创作回归及 R19 真实模型/Tauri 验收；原 R09–R16 转入 [B89](B89-author-controlled-execution.md)，不阻塞本任务。排版产品闭环与多轮多步/纠错预算分别转交 B90/B91，均独立验收；B71/B81/B85 现有责任不重复实现。 |
 | [B88-configurable-sidecar-port.md](B88-configurable-sidecar-port.md) | **todo（2026-11-13 作者提出；产品功能）**：sidecar 端口运行时配置（默认 4658、冲突回退/显式配置），前端 API/WS/CSP/OriginPolicy 跟随；B65 release Origin 采集与多实例调试受益，不是验收钩子。 |
-| [B89-author-controlled-execution.md](B89-author-controlled-execution.md) | **作者授权治理与可控自动工作；执行状态只见原任务**：独立承接原 B87 R09–R16，编号 A01–A08；负责新增授权治理、风险/模式/委托与自动采纳能力。按作者决定保持 deferred，明确重新排期后才恢复；不反向阻塞 B87 R00–R08、R17–R19。 |
+| [B89-author-controlled-execution.md](B89-author-controlled-execution.md) | 有来源、有范围、可撤销的作者委托，A01–A08 核权限、风险、可见设置与真实写入。 |
 | [B90-application-formatting-capability.md](B90-application-formatting-capability.md) | 应用侧排版能力与模型工具调用闭环；承接 B87 P2 排版产品专项，复用 ADR-0029/B28，独立排期，执行状态只见原任务。 |
 | [B91-agent-turn-step-execution.md](B91-agent-turn-step-execution.md) | Agent 多轮多步、持续反馈纠错与统一预算；核轮/步/尝试及现运行实体映射，处理固定两次和相关局部限制；优先于 B90，执行状态只见原任务。 |
 | [B92-creative-capability-effectiveness-audit.md](B92-creative-capability-effectiveness-audit.md) | 基于 E01–E37 与四消费面，审计已有创作能力的真实可达、有效消费、维护及创作价值；逐项归责、有限实验与作者裁决，不反向扩大 B87；状态见原任务。 |
@@ -88,6 +88,9 @@
 | [B94-bounded-authoring-context.md](B94-bounded-authoring-context.md) | 会话工作上下文基础：真实请求计量/硬安全、统一维护、供给/资格分离、原文发现回查、摘要执行与恢复、原 G6 同源证据；长历史合法退出与有界供给独立移交 B95。契约 VS-00L §20，执行见原任务。 |
 | [B95-long-history-bounded-supply.md](B95-long-history-bounded-supply.md) | 长历史合法退出与有界工作上下文：承接 B94 未闭合的旧作者原话安全替代、长期规模及100/500同源验收，复用现窗口/回查/容量与恢复机制，保留有效要求和未知责任；独立排期，不反向阻塞 B94/R19，执行状态见原任务。 |
 | [B96-frontend-design-system-and-componentization.md](B96-frontend-design-system-and-componentization.md) | **done（2026-12-08，CP0–CP5）**：前端定设计、定规范与组件化重构——落地 `48-design-system-and-tokens.md`、统一 `07-frontend.md`/`04-frontend.md`/`AGENTS.md`、清理 10 项零消费依赖（锁文件 -25 包）、实现 `components/ui/` 9 组原语与分域 `copy.ts`、解耦 2,624 行旧 `WorkspaceChat` 并消除全部样式寄生与裸色值，完成真实 Tauri 窗口四态截图与 `tauri build --no-bundle` 验证。 |
+| [B97-author-creative-assets.md](B97-author-creative-assets.md) | 作者个人素材的跨作品授权、只读求证与采纳边界。Issue #3 的设计入口，与 B55 风格治理、B79 书稿迁入分别承接。 |
+| [B98-work-reference-library.md](B98-work-reference-library.md) | Issue #1 的本书资料分类、来源与按需引用。 |
+| [B99-character-and-faction-views.md](B99-character-and-faction-views.md) | Issue #2 的人物关系图、势力快照、关键变动与作者纠正。 |
 | [bidirectional-gaps-optimization.md](bidirectional-gaps-optimization.md) | 双向沟通历史计划（2026-11-04 审核）；E2 双 Channel 重复已源头重构（05340350），剩余验收与状态以原计划为准。 |
 | [B30-chapter-structure-maintenance.md](B30-chapter-structure-maintenance.md) | **done（2026-10-27，CP0–CP5 + 完成审计后原生补验收口）**：既有章节重编号/结构维护与卷章类型边界；`maintain_chapter_structure`、old→new 变更计划、两阶段原子 seq 事务、采纳 renumber effect、蓝图 object_kind 防护、ref-first 消费者迁移；原生确定性矩阵（场景1 36/36、场景2 12/12）+ strata/iq3_s scoped 真实模型原生 26/26（T1 采纳全链/T2 越界澄清零写入，不冒充全矩阵）；档案类型边界缺陷修复（`e83c06c5`）+ 原生 T8 6/6；失败批次只读保留；stage 存量清理需授权。 |
 | [B31-author-reply-run-binding.md](B31-author-reply-run-binding.md) | 作者补充输入与待回复任务的稳定绑定；包含原生五场景、问题源动作、目标版本、持久化与三次恢复证据，以及历史失败批次和已登记限制。执行状态见原任务。 |
@@ -125,8 +128,8 @@
 | `Q1B-live-archive-recheck.md` | **done（BIZ-06，2026-10-18）**：十轮实模证明数据/动作链，最后四轮实模证明上下文指代、显式采纳和真实完成回执；具体版本边界见原任务。早期任务表与调用为历史基线，不再标 next。 |
 | `Q3D-message-outcome-roundtrip.md` | **done / verified（BIZ-01–05，2026-10-18）**：消息/来源/待办、仅记录约束与候选用途闭环；真实页面正反例及 Flash Next Q2 实模通过。 |
 | `P1-prose-quality-evidence-and-scoped-revision.md` | **done / 用户定向插单闭环**：复用 VS-00E 质量主链，把句式形式统计降为候选召回，由独立 evaluator 区分机械重复与刻意修辞，并以章功能为参照独立判断章节叙事节奏；质量卡补原句、位置、判断理由、影响范围和置信度，`revise_from_findings` 默认局部修订。三章真实 Tauri 语义边界、局部修订 sibling 与同 run 控制坞均通过；真实模型文学准确度仍按 I10 人工盲评。 |
-| `VS-00G-fact-inventory-run.md` | **doing / CP4d、CP5a-d 已登记完成**：盘点、骨架字段建议与 works 回写、角色暂定机制已有实现；CP5e 页面证明及触发 C/寿命催办/works 级假定等仍按任务清单核对，不以旧 CP4c 描述覆盖后续进度。 |
-| `VS-00F-five-ledgers-three-state.md` | **五账及 CP4c 入口已落地 / 长尾保留**：CP0–CP3、CP4a、CP4c-1/2/3 有完成记录与历史重放/Tauri 证据；rail 计数、定期化关联和 Experience Engine 收编等仍按 slice 余项推进，不再写成待建 Ledgers 面板。 |
+| [VS-00G-fact-inventory-run.md](VS-00G-fact-inventory-run.md) | 从书稿整理设定、暂用和否决的产品判据及原盘点运行链历史。 |
+| [VS-00F-five-ledgers-three-state.md](VS-00F-five-ledgers-three-state.md) | 长篇审读、计划与正文的差异、作者裁决与持久依据，包含原五账实现的历史记录。 |
 | `CA01-planning-context-completion.md` | **CP1 闭环（2026-07-21）/ Order 7 刀二**：规划的世界感——works 创作锚三字段（premise/theme/main_goal，NEM-GAP-01）+ plot_outline 工具上下文纳入阵容/摘要窗（M2 凭空造角机制修复）+ 探索面同步律收口；余 planner 起草层注入/卷投影/写入链路 P2。 |
 | `CA02-writing-facts-context.md` | **CP1 闭环（2026-07-21）/ Order 7 刀一**：写作/评估事实链——确认记忆（伏笔/规则/状态/关系）+ 风格偏好（STYLE_RULE/AUTHOR_PREFERENCE）机械注入 prose 写作 prompt；evaluator 增 facts_context 事实基线（31 §6.12 🟡 门补输入）；余风格对象化/🔴 门读模型/狗粮清算。 |
 | `UA01-judgment-driven-loop.md` | **CP0–CP5 done（2026-07-19）/ CP6 外部探索 deferred**：判断驱动交互循环——判断①②/计划按需/探索两翼；CP1–CP5 已有实现证据。外部网络探索仅在真实研究需求与作者出站授权/来源策略后启动，非默认 todo。 |

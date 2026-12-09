@@ -6,6 +6,10 @@
 
 2026-12-05 前向边界：[B94](B94-bounded-authoring-context.md) / [VS-00L §20.2](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#202-容量与同源测量) 区分实际路由模型容量、输出预留、应用维护窗口。B85 现作者配置/当前生效与 release UI 义务保留，不把 context_windows 或默认值冒充真实模型容量；B94 复用并迁移受影响的配置/展示消费者，实施前核字段与运行事实，不另建设置系统。本记录不启动 B85 或改签结果。
 
+## 设置值与实际运行值
+
+在 ModelContextWindowSettings 查看、保存并重开设置，经 Rust 的 context_window 命令及 profile 偏好传递至 sidecar。对照 ContextPressure 的实际窗口，区分刚保存、重启后生效以及服务读取失败。只补原打包态剩余证据。
+
 ## 1. 作者效果与范围
 
 作者在既有模型设置入口查看当前运行服务实际采用的上下文窗口及来源，可对所选 provider 保存或清除覆盖；明确区分「当前生效」与「已保存，重启后生效」。这是高级模型配置，不要求作者理解或操作自动整理。不新增系统设置体系、不做模型级覆盖、热更新、自动重启、压力指示器或整理开关，不改 0.70/0.90、keep_recent_items=4 与保守默认表。默认值不是供应商承诺的模型最大能力。

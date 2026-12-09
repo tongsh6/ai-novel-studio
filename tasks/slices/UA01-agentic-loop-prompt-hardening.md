@@ -5,6 +5,10 @@
 - 登记日期：2026-07-05
 - 来源：2026-07-05 Agentic Loop prompt 设计与实现 review（对话记录）；`docs/design/adr/ADR-0023-agentic-loop-plan-driven-execution-v3.md` CP4 后形态
 
+## 计划调整的现行职责
+
+作者应可修改下一步而不会重做已提交效果。由同一运行读取实际工具结果与作者动作，再重规划。公开叙事、工具观察和正式回执各有来源，私有推理不展示。旧 T3′ 完整计划复写和测试专用修订协议退出，剩余供应商实测按 B82/B83 原条件。
+
 ## 1. 背景
 
 ADR-0023 CP4 后，loop 的模型调用收敛为五类：profile 路由（strict-JSON）、计划起草/修订（native tool call，`AgenticPlanDraftPlanner`）、writer、evaluator。review 确认骨架健康（schema 枚举约束、纠错重试、叙事/结构双通道、目录带 kind），但 CP4 快速迁移留下六个方向的问题：
@@ -122,6 +126,8 @@ xref/arch、I1/I2/I3/N-NARR/I-CACHE、静态扫描；Acceptance Driver=既有外
   为准；两条既有 gitleaks disposition 不改，不修无关历史/不绕过门禁。
 
 ## T3-T5 当前语义审计与承接
+
+**2026-12-09 按作者目标复核。** T3′ 要保护的是作者改变方向、恢复写作以后，已经完成的动作不会再执行。真实已提交的结果才能证明此前发生了什么，模型重新抄一遍计划即使完全一致，也不能证明那一步已经提交成功。依统一主 Agent 的按需规划原则，完整计划前缀校验及专用 fixture 维持 superseded，恢复、重规划与效果幂等由 [B91](B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) 验证。[愿景 §2.1](../../docs/design/00-vision-and-engineering-roadmap.md#21-agent-系统的核心会话结构) · [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)
 
 - 状态：**blocked（2026-10-31 CP0 done；T4 finding 结构渲染+单测完成；D2 页面 driver 超时待 reanchor；T3 已按 2026-11-13 作者选 A 待实施；T5 已由作者 2026-11-13 移除，不再阻塞）**。
 - 来源：本文件 §3 T3/T4/T5 与 [全量对账 E05](../2026-10-27-design-to-execution-reconciliation.md#45-其余任务)。旧任务表含七月协议假设，须先按当前 B26/B27 单调用主链及 [ADR-0031](../../docs/design/adr/ADR-0031-core-chain-semantics-narrowing-v3.md) 复核；ADR-0022 保留历史血缘，不恢复其已被替代的协议形态。

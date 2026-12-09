@@ -4,6 +4,10 @@
 - 类型：Acceptance Slice / Projection Slice / UI Contract Slice
 - 启动日期：2026-06-21
 
+## 阅读失败与重读
+
+原批次 done，现行独立核对项 todo。ReadingScreen 从 readingProjectionQuery 取本书目录和选定章，WorkspaceChannel 作用域限定实际读取。连接中断或查询失败时要呈现真实失败，重新连接后能读回同一章节，不能让旧请求覆盖另一作品。成功采纳后的阅读刷新可复用 R19，错误、空正文和未连接的差异仍需当前原生窗口分别核。
+
 ## 1. 用户 / 系统目标
 
 把 `docs/design/acceptance/author/AU-08-reading-mode.md` 从 2026-05 的 mock/缺 handler 旧结论推进到当前 checkout 的文件级可交付状态：逐场景对账真实 Reading Projection 链路、补 quality manifest 入口、把未闭合的 projection refresh 状态机登记为 P1 后续，而不是把单个历史 checkpoint 当成 AU-08 全量完成。

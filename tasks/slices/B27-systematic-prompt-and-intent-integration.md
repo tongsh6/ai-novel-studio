@@ -8,6 +8,10 @@
 - 授权沿革：初次只授权设计和排期；2026-10-24 已确认共享入口实现与验证。原作品数据修复仍需独立授权。
 - 关联任务：[B26 单调用协议](B26-single-call-judgment-protocol.md)、[VS-00D](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md)、[UA01 提示词任务](UA01-agentic-loop-prompt-hardening.md)、[AU11 口吻](AU11-creative-partner-conversational-voice.md)、[Q3D](Q3D-message-outcome-roundtrip.md)、[Q3B](Q3B-capability-gap-exit.md)。
 
+## 单主 Agent 的语义责任
+
+B27 核自然语言是否得到正确作者效果：讨论不能冒充写入，原文缺少时允许求证或澄清。使用统一 System、实际作者消息、具体工具与权威回执对照，不恢复 judgment/plan 固定阶段或重新刷旧双臂分数。M02/M18 原失败及独立复验条件保留。真实重复生成不同候选先分辨目标、调用与后果；相同文本本身不能判定协议重复或宣称已改。
+
 ## 1. 产品目标与完整闭环
 
 作者通过正常创作语言表达想法、疑问、反馈和修改意愿；应用提供真实作品状态、连续对话上下文与准确的能力边界，模型据此理解、取证、分析、行动或提出必要问题。作者只承担创作选择与采纳，不承担编写工具指令或纠正模型路由的工作。

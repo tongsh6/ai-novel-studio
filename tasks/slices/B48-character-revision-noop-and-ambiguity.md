@@ -52,6 +52,10 @@ B29 主业务 done 不能重开，T2 也不能记 PASS。任何硬化都不能�
 6. **Acceptance Driver**：真实 Tauri + 真实模型，覆盖同名未消歧、跨轮唯一消歧、old==new、真实修订四类；产品验收感知逻辑 **no**。
 7. **Exploration**：角色 refs、消歧依据、old/new 与回执可从候选/why/replay 查询，不把跨轮来源当隐式默认身份。
 
+## 现行人物选择
+
+**todo，2026-12-08 重新核对 CP3。** 工具允许按 `character_id` 指定人物，也允许只给名字。现行采纳路径缺 ID 时按本作品名称查询并取一行，作品与姓名的组合索引允许重名。先核真实作者能建立或读到哪些同名对象、候选卡怎样表达目标，再判定具体需要修改什么。已指定的人物应只更新该对象。仅有名字而确有多种匹配时，作者应能消歧。已消歧或实际无变化时，核反馈及零重复效果。本次为源码线索，没有记录新的误写事故。[人物工具](../../apps/novel_application/lib/novel_application/agent_tools.ex) · [采纳查询](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) · [人物索引](../../apps/novel_persistence/priv/repo/migrations/20260430000001_create_domain_core_objects.exs)
+
 ## 4. 非目标
 
 - 不重开 B29 主业务，不把 T2 写成通过。

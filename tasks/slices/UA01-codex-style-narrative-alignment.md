@@ -1,9 +1,14 @@
 # UA01 Codex 式叙事体裁对齐（46§9.4 实施）
 
-- 状态：doing（2026-07-15 用户批准设计稿后开工）
+- 状态：**superseded（旧叙事编排独立任务）**。执行入口见[伙伴叙事的当前落点](#伙伴叙事的当前落点)。
+- 历史登记：doing（2026-07-15 用户批准设计稿后开工）
 - 类型：Prompt Asset Slice / UI Layout Slice
 - 父设计：`docs/design/ui/46-state-and-feedback.md` §9.4（用户 2026-07-15 拍板）
 - 父 slice：`UA01-agentic-loop-streaming-reasoning-card-simplification.md`（三层收敛的体裁演进）
+
+## 伙伴叙事的当前落点
+
+作者需要看懂当前在做什么，模型公开叙事由真实 Provider 来源与已提交 Interaction 呈现。自然交谈质量归 AU11，预览交付归 B71，真实等待和终态归 B91。Composer/Timeline 不根据阶段数编造模型结论。
 
 ## 1. 目标
 

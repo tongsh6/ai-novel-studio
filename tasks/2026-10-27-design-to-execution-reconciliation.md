@@ -1472,3 +1472,532 @@ NEXT当前项改为B42-BINDING的CP0梳理入口；后续优先B33-SEMANTICS、B
 收官、情绪等已批准政策保持具体复核流程；Experience Engine、多Agent、批量、实模窗口、历史数据修复等原条件不变。本次重排不授权本轮改代码，也不改任何既有ADR状态或验收标准。
 
 本轮最终核对：11份任务/索引文档净变更，43处新增本地链接/锚点有效；NEXT与空白检查通过。误改的4份代码/测试/schema文件均与本轮开始快照逐字节一致，质量代码目录无本轮差异；验证记录位于 `artifacts/task-audit/2026-10-30-remediation-doc-only/validation.json`。代码修复及新增测试均未保留。
+
+## 18. 本轮任务池复核
+
+**2026-12-08，基线 `f448832d`。** 核对了当时 `tasks/slices/` 顶层的 227 份非索引文档入口、v3 历史 DAG、B87/B89 子卡归属、原 NEXT 及 GitHub 全部 4 个开放需求。以下判断深入到影响本次调序的契约、实现和证据。原任务保存执行状态，[NEXT](NEXT.md) 保存唯一当前顺序。
+
+### 从愿景核对到产品
+
+| 判断依据 | 对任务池的实际影响 |
+|---|---|
+| 作者用自然语言和同一个创作伙伴工作，作品由作者裁决。模型从最少必要材料开始，按需要查证，使用的事实有来源。[愿景 §2.1–2.4](../docs/design/00-vision-and-engineering-roadmap.md) | 首先看作者能否指明原文、及时接手、纠正错误，已采纳内容能否被后续创作正确读取。 |
+| 统一主 Agent 负责模型和工具循环，应用提供作品事实、权限与采纳事务，桌面工作台和阅读视图消费已提交结果。项目处于研发阶段，须保护真实作者内容。[项目画像](../docs/engineering/project-operating-profile.yaml) · [ADR-0037 §5](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md#5-收敛后的唯一核心产品边界) · [现行能力图谱](../docs/design/00f-capability-atlas.md) | 愿景与作者操作决定项目需要交付什么。设计确定责任和约束，实现与验收用于核定已经做到哪里。官方模型、桌面交互和文学质量各按自己的证据判断。 |
+| 桌面 [WorkbenchScreen](../frontend/src/components/workbench/WorkbenchScreen.tsx) 经 [WorkspaceChannel](../apps/novel_web/lib/novel_web/channels/workspace_channel.ex) 调用 [AuthoringAgent](../apps/novel_application/lib/novel_application/authoring_agent.ex) 与 [AgentTools](../apps/novel_application/lib/novel_application/agent_tools.ex)。采纳走一个[写入事务](../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex)，读者和导出消费正式正文。 | B87 的本地 12/12 批次已按应用范围签收。最后一批 6 条真实调用的日志和裁决截图散列与 R19 原卡一致。已有采纳、舍弃、重订阅和整理证据可复用。步数耗尽仍会走完成出口、多个问题只留最后一个，运行和作者交互继续放在 B91。[最终证据范围](slices/B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界) · [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
+
+### 新增与复用的来源
+
+| 来源与独立判据 | 归属 |
+|---|---|
+| 12 月 8 日真实模型先返回字符串大纲，随后返回合法 12 章数组。原调用 11/12 和后续包含第 13 章真实身份的调用可对应。源码的候选入口接受两者，事务把错误形状当单章。 | 在 [B93](slices/B93-nonlinear-authoring-coordinate.md#大纲候选准入) 增加防止误建的独立检查点。已采纳空章的[作者纠错](slices/B93-nonlinear-authoring-coordinate.md#正式空章纠错)另行验收。早期 B28/B30 曾记录重复章与卷章混淆，原因不能从症状相似推定。 |
+| 愿景 §2.2 要求作者原文字节可追溯。在同一真实生产入口上用合成材料对照，当前作者文字和改写文字都能取得 `author_verbatim`。这次证据止于候选生成，未观察真实作品误采。 | 在 [Q3C](slices/Q3C-author-content-materialization.md#现行原文登记) 登记现行架构的回归。B27 对模型会不会选择**正确的一段真实原话**另有语义判据，两者分别承担。 |
+| 作者 12 月 7 日明确以当前桌面连续创作 10–20 章来检验创作价值。7 月 P1 十万字已由作者签收并登记质量豁免。10 月连续十章的完整样本来自浏览器，另有范围较小的原生样本。12 月 R18 按应用范围收口，长章/连续样本的历史失败与 I10 人评仍在。 | 复用 [P1 真实创作复验](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) 开一轮。记录同书的内容连续性、作者风格、修订成本和导出。章节数单独统计。[产品里程碑](../docs/product/novel-output-milestones.md#5-阶段-definition-of-done) · [R18](slices/B87-model-interaction-request-projection/R18.md) |
+| 远端 [#3 作者创作资产](https://github.com/tongsh6/ai-novel-studio/issues/3) 明确要求先登记 CP0 设计。一段作者素材授权给甲书、不给乙书，是与整本迁入、作品内记忆或风格偏好不同的作者动作。 | 新增 [B97](slices/B97-author-creative-assets.md)，只排 CP0。B79 承接旧书迁入，B55 承接风格对象。 |
+| 远端 [#1 单书资料库](https://github.com/tongsh6/ai-novel-studio/issues/1) 和 [#2 人物与势力图](https://github.com/tongsh6/ai-novel-studio/issues/2) 各有独立需求。 | 初次复核由 B92 收集样本，全池复核已分别补 [B98](slices/B98-work-reference-library.md) 和 [B99](slices/B99-character-and-faction-views.md) 设计入口。远端 [#4](https://github.com/tongsh6/ai-novel-studio/issues/4) 开放，本地 B87 原应用范围已签。 |
+
+### 退出排期的依据
+
+- **已结案的前置从队列移除。** [B87 总表](slices/B87-model-interaction-request-projection.md#2-批次状态与执行入口)已签 R00–R08、R17–R19 各自范围，原 R09–R16 移交 B89。原 NEXT 中逐批等待的条目和 R19 旧阻塞失效。[B80](slices/B80-system-capability-cleanup.md) 的能力盘点、[B81](slices/B81-session-canonical-authoring-history.md) 的会话历史、[B94](slices/B94-bounded-authoring-context.md) 的窗口治理和 [B96](slices/B96-frontend-design-system-and-componentization.md) 的界面重构均有本任务范围的交付。G6 原有历史证据和后来 B94/R19 的补证各有归属，B95 仍负责长历史上限。
+- **产品目标与旧方案重新核定。** 12 月 8 日把四个原任务一起标为退役，漏掉了作者仍需要的独立操作。12 月 9 日已回原任务更正，详见[四项退役决定的复核](#四项退役决定的复核)。
+- **旧步骤与重复入口退出。** [UA01 T3′](slices/UA01-agentic-loop-prompt-hardening.md#t3-t5-当前语义审计与承接) 的原目标是重规划后不重复已完成的动作。真实执行记录和恢复效果能验证这一点，重复输出完整计划无法证明副作用是否已经发生。该义务归 B91。[B01](#b01-cp1-实施窗口2026-11-27b87-s1-独立来源依赖) 的迁移步骤已有实施记录，真实来源仍按原任务核对。[B82](slices/B82-b71-golden-slice-evidence.md) 是 G3/G5 和官方协议取证的唯一排期入口，[B71](slices/B71-provider-message-fidelity.md) 保留独有的流式预览和 CP5。B87/R19 的历史 A/B 与指定 EXITED 会话按作者明确裁决退出，合法会话恢复与当前多轮事实仍按原边界验证。
+- **有条件价值的工作延期。** [B78](slices/B78-module-size-debt.md) 在现役模块发生可说明的职责冲突时恢复。前端已由 B96 承接。[B72](slices/B72-author-behavior-offline-corpus-expansion.md) 在有限语料有真实消费入口时恢复。过去的模型额度和文件行数本身不足以触发一批工作。
+
+### 四项退役决定的复核
+
+2026-12-09。作者可以自由起步，AI 对既有作品的判断需有来源，创作方向和正式改动由作者裁决。用这三点反问：如果删掉某项能力，作者会失去哪一个操作，哪个设计承诺会落空？ADR-0037 约束方案选择，任务是否必要取决于作者仍需取得的结果。[愿景 §2.1–2.4](../docs/design/00-vision-and-engineering-roadmap.md#21-agent-系统的核心会话结构) · [架构裁决](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)
+
+| 原任务 | 项目为什么需要这个结果 | 如何承接 |
+|---|---|---|
+| VS-00F 长篇审读 | 小说可以有意偏离大纲。作者看清原计划、正文和承诺的兑现进度，才能决定是否保留转折。历史长篇也曾出现要角消失、另一条线无计划地接手。[小说要素 §5](../docs/design/08-novel-element-model.md#5-三态与对账) · [原始创作问题](../docs/design/adr/ADR-0026-five-ledgers-three-state-reconciliation-v3.md#背景) | 恢复[长篇审读与裁决](slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决)。作者可主动或阶段性审读，有出处、有逐项处置。先用主 Agent 对照书稿。真实长篇若反复漏掉某一维度，再判断该维度需要怎样持续维护。 |
+| VS-00G 设定盘点 | 作者可能先写再建档。正文里写明的、AI 推测的和作者确认的设定，后续可用的方式不同。把猜测写成正式设定会替作者做主，强迫先填齐档案则妨碍开写。[VS-00G §1](../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#1-范围与真实作者问句) · [AU-14](../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#1-我能做什么) | 恢复[从书稿整理设定](slices/VS-00G-fact-inventory-run.md#从书稿整理设定)。按需读原文、逐项裁决、暂用有标识、否决后停止使用。独立盘点子系统及固定催办阈值维持退役。 |
+| B67 修订后的事实 | 删掉第 3 章唯一的揭密对白后，它便不能再证明人物当时知情。若第 10 章另有揭密，人物从第 10 章起仍可知情。只验证单章摘要或章节定位，无法证明这个跨章结果。[创作生命周期 §12.3](../docs/design/domain/28-authoring-lifecycle.md#123-修订后也必须再维护) · [位置与版本不变量](../docs/design/08-novel-element-model.md#722-共同不变量与消费边界) | 恢复 [B67](slices/B67-revision-aware-ledger-maintenance.md#修订后的有效依据)。核对改稿前后哪些证据仍有效，以及后续写作真正采用的根据。旧版可回查，作者另作的裁决保留。 |
+| B43 执行约束与回执 | 作者讨论修改、同意执行、作品实际写入，是三个不同事实。重复写入和用第一次的成功答复冒认第二份编辑都会破坏作者控制。约束应落在可能产生该后果的动作之前，成功回执只在提交之后。[采纳边界](../docs/design/adr/ADR-0010-state-adoption-boundary-v3.md#最终决策) · [工作台契约 §2.6](../docs/design/07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c) | [原十三门改造](slices/B43-gate-order-residual.md#作者主权与动作回执) 维持退役。B91 核运行授权、预算与真实终态，B46 核裁决与重传回执，B47/B93 分别核对象版本与目标身份。让普通讨论也穿过全部写入检查只会增加无关耦合。 |
+
+VS00F-TRACE 的业务责任一并恢复。作者重开后应能查明依据哪一版、谁作了决定、维护或裁决实际改变了什么。失败和重复操作不能留下虚假变更。原裁决要求最小持久依据，独立表和回放引擎的必要性须由实际追溯缺口证明。[维护留痕原任务](slices/VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)
+
+三个恢复的产品任务可以共用 P1 书稿与操作机会，各自验收。一个样本能证明该场景的作者结果，跨题材的文学收益仍需独立判断。
+
+### 原队列其余事项
+
+| 原事项 | 接收方与恢复条件 |
+|---|---|
+| 自然语言判断和真实求证 | [B27](slices/B27-systematic-prompt-and-intent-integration.md#2026-12-04-r08-限域结案后的模型语义残余承接) 保留 M02/M18、旧 34/40 和重启条件。M01/M08/M16 已有定向实证。R08 已接受限域结案。[B39](slices/B39-evidence-seeking-authoring.md) 的旧 setup 停止独立驱动，真实观察进入后续请求由 B71/B42 核。[B38](slices/B38-world-rule-save-intent.md) 保留作者批准的一次定向观察与真实保存意图复现条件。 |
+| 正文回修、写作位置与事实有效期 | [Q1C](slices/Q1C-adopted-content-revision.md) 保留原生失败、有限诊断和定向复验。[B28](slices/B28-whole-chapter-revision.md) 的历史误建根因与 B93 新事故分别求证。[B64](slices/B64-coordinate-aware-memory-consumption.md) 的目标章有效窗实模义务仍在，重跑前先找当前真实读取者。B93 全面跳写/补写待最小纠错及首轮真实书稿反馈，B54/B55/B56 按各自真实消费者触发。 |
+| 阅读统计、连接和导出 | [AU08](slices/AU08-file-level-closure.md) 核阅读失败与恢复。[P1 字数 B/C](slices/P1-word-count-audit.md) 核缺章/重复与阅读的真实结果。[AU10](slices/AU10-workbench-recovery-taskstate.md) 核导出失败的作者反馈。B91 的会话断线、P1 的导出成功各只覆盖自己的效果。原作者批准的 scoped 复验仍按各原任务资源和真实入口判定。 |
+| 作者动作、候选收件箱与失败 | [AU04/AU06](slices/AU04-AU06-author-action-binding.md) 的操作归属与 [UA01/B13](slices/UA01-provider-execution-stream-unification.md) 的真实失败、取消、恢复，先对照 B91 的状态和现有原生记录。[B46 §12](slices/B46-persistent-adoption-inbox.md#12-残差矩阵-cp0-冻结2026-10-31) 已登记跨会话与隔离矩阵结果，再以 R19 的当前正例核具体差额。旧 DecisionTrace、Why/Replay 的专属实现退出。[B40 §13](slices/B40-judgment-era-acceptance-reanchor.md#13-候选失败策略裁决材料) 已退役自动补候选，安全失败及作者恢复仍核现役入口。 |
+| 限定资源与独立能力 | B84、B85、B88、B65、SU04 各依实际平台和取证条件。B79 等作者决定启动旧稿迁入，B53/B68/B77 各依原条件。B50/B52/B89 已按[三项目标的前向设计](#协作委托与批量初稿)入候选。I10 保留人工评审条件。 |
+
+排期先保护正式书稿的写入，再以连续创作核实作者体验。12 月 8 日的源码和日志定位了大纲与原文来源缺陷，12 月 9 日的退役复核以愿景、领域模型和作者场景为据。两次排期工作均未执行新的整书、桌面或实模验收。
+
+## 19. 全任务池的产品必要性与架构适配
+
+**2026-12-09。** 从本书作者必须能做什么开始核对，再用设计约束判断责任，最后核当前结果由谁产生和消费。承接范围包括复核开始时 `tasks/` 的 276 份 Markdown（228 份顶层 slice、其余 48 份为子卡、规划和导航）、本分支历史中已删除或改名的 51 个旧路径、散在原对账中的独立欠项，以及 GitHub 的 4 个开放需求。此次补入 B98、B99 后，逐项索引涵盖 278 份当前文档。索引是此次设计审查的记录，执行状态和未通过证据回原任务，活动顺序只维护在 [NEXT](NEXT.md)。
+
+工作树开始于 `f448832d`。审查期间，`8594a3c9` 合入了公开叙事流与正式历史的同来源接管，本次据此复核 B71/B91/R19 的分工。此提交不证明两份不同模型候选是重复渲染，也不代签持久化事务、原生窗口和真实模型效果验收。[R19 专项](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)
+
+### 决定任务去留的依据
+
+- 作者通过自然语言与同一创作伙伴工作。讨论、试写和设定可以先于建档。应用应提供可信事实、来源和授权边界，允许作者纠正 AI，并以作者实际采纳作为作品生效条件。[愿景 §2.1–2.4](../docs/design/00-vision-and-engineering-roadmap.md#21-agent-系统的核心会话结构)
+- 长篇必须能改旧章、继续写、查出处、阅读、导出，并区分计划、实际写出的内容和兑现进度。历史签收证明当时的范围，接口仍在或旧界面消失都不足以判断作者是否需要这个结果。[小说要素 §5](../docs/design/08-novel-element-model.md#5-三态与对账) · [产出目标](../docs/product/novel-output-milestones.md#4-通用验收标准)
+- 每项先选一个作者可观察的正常结果和一个反例。若已有责任可以独立交付，归并并保留验收义务；若作者有独立操作且现有任务无法交付，恢复原任务或补一个设计入口。明确暂停的方向保留原触发条件。历史实现恢复、数据写入和模型预算各按原授权处理。[项目画像](../docs/engineering/project-operating-profile.yaml) · [任务规则](README.md#问题登记与闭环)
+
+### 当前架构如何承接
+
+| 作者问题 | 真实边界与前向设计 |
+|---|---|
+| 我说的话、模型看到的材料、已经提交的结果分别是什么？ | [SessionHistory](../apps/novel_application/lib/novel_application/session_history.ex) 装配会话与底座，[RequestIR](../apps/novel_common/lib/novel_common/request_ir.ex) 选择和投影供给，[Gateway](../apps/novel_agent/lib/novel_agent/provider/gateway.ex) 执行真实传输。[AuthoringSessionLog](../apps/novel_persistence/lib/novel_persistence/authoring_session_log.ex) 保存会话事实。原文、所选材料、公开回复、工具参数和系统裁决不能互换。 |
+| 什么时候应查资料、等我或让工作继续？ | [AuthoringAgent](../apps/novel_application/lib/novel_application/authoring_agent.ex) 持有本运行，[AgentTools](../apps/novel_application/lib/novel_application/agent_tools.ex) 提供显式工具。运行控制与实际采纳分开；已提交事实由 [WorkspaceChannel](../apps/novel_web/lib/novel_web/channels/workspace_channel.ex) 通知 [sessions 查询](../frontend/src/lib/sessions.ts) 重读，实时预览按真实调用身份交给正式历史。 |
+| 什么已经是作品事实？ | [AdoptionService](../apps/novel_application/lib/novel_application/adoption_service.ex) 进入 [AdoptionRepository](../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) 的同一事务，写入正式对象和真实回执。以原对象、候选来源、授权及必要基线决定新增、替代、舍弃、重复或冲突。当前事实与原文历史可各自合法保留。 |
+| 小说在哪一章发生了什么？ | [档案读取](../apps/novel_application/lib/novel_application/work_archive_service.ex)、[阅读投影](../apps/novel_persistence/lib/novel_persistence/reading_projection_repo.ex)、[正文搜索](../apps/novel_persistence/lib/novel_persistence/prose_search_repo.ex) 与 [摘要维护](../apps/novel_application/lib/novel_application/chapter_summary_maintenance.ex) 共享作品身份及已采纳材料。位置有效性、版本、覆盖与未知是下一次求证的输入，摘要正确并不单独证明后文判断正确。 |
+| 我的书能看、能改、能带走吗？ | [WorkbenchScreen](../frontend/src/components/workbench/WorkbenchScreen.tsx)、[ArchiveDrawer](../frontend/src/components/archive/ArchiveDrawer.tsx) 与 [ReadingScreen](../frontend/src/components/reading/ReadingScreen.tsx) 消费真实数据与可用动作。[ExportService](../apps/novel_application/lib/novel_application/export_service.ex) 导出正式正文；本地配置、选择文件、进程和恢复属于 [Tauri](../frontend/src-tauri/src/lib.rs) 的桌面生命周期。 |
+
+已将[审读](../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md#统一主-agent-下的审读路径)、[盘点](../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#统一主-agent-下的盘点路径)、[只读求证](../docs/design/contracts/VS-00K-evidence-seeking-authoring-contract-pack.md#现行工具与证据归属)、[卷章纠错](../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#现行卷章写入与纠错)和[采纳替代](../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#现行采纳重传与替代)的前向设计写入已有 contract pack。涉及新增产品结构的内容属于规划，历史 Frozen/Accepted 决策和原始证据保留其当时的范围。
+
+### 哪些决定改变了排期
+
+| 变化 | 产品理由与可验证的差额 |
+|---|---|
+| 前移 B46，恢复 Q1C | 正式写入的错误很难靠后续模型修正。当前已决候选能直接返回通用“已处置”，尚须对照作者原编辑内容；设定采纳的当前写入路径是插入新记录。前者核同动作异内容、后者核明确替代旧对象，分别由原任务承接。[B46](slices/B46-persistent-adoption-inbox.md#裁决重传的当前落点) · [Q1C](slices/Q1C-adopted-content-revision.md#替代一条正式设定) |
+| 恢复阅读统计与导出终态 | 作者需要知道是否有未完成、过短或重复的章节，并能拿到完整成稿。目录目前只给每章空/正常、作品级 audit 为 nil，而桌面已消费完整审计形状。导出对单章读取错误映射为空场景，文件系统错误路径需核实际作者反馈。均有真实边界，尚未把源码线索当作发生过的数据事故。[P1 阅读审计](slices/P1-word-count-audit.md#现行阅读审计) · [AU10 导出](slices/AU10-workbench-recovery-taskstate.md#导出完整性与失败) |
+| 恢复历史另开、阅读恢复与自然引导 | 作者应能在本书沿一段历史另开对话，原会话不被改变。动作要显式引用正确来源；普通新建仍是隔离的新会话。读失败要能恢复，无工具讨论也应真能推进写作。三项均复用原任务，不能拿旧的退出会话验收或固定台词替代。[历史另开](slices/AU03-branch-from-history.md#从历史来源另开) · [阅读恢复](slices/AU08-file-level-closure.md#阅读失败与重读) · [自然引导](slices/AU11-creative-partner-conversational-voice.md#自然对话的真实交付) |
+| B64 前移，B54/B55/B56 按场景触发 | 回写第三章时，已经确认但第八章才生效的知识不应影响第三章叙事。WorkArchiveRepo 当前规则/伏笔读取限定作品与权威状态，未供给有效窗口。B64 是本轮直接差额；专门的故事时间、风格版本和质量门须等各自真实材料与需求，P1 可以先取样。[B64](slices/B64-coordinate-aware-memory-consumption.md#指定章节的事实窗口) |
+| 维持四项上轮裁决并适配实现 | VS-00F、VS-00G、B67 和维护留痕分别保护有依据的审读、设定整理、旧章修订及可解释的真实变化。保留 B43 的动作前提与真实回执，退役固定十三门。各能力现在有具体工具、读取、交付和事务边界。[逐项理由](#四项退役决定的复核) |
+| 补两个设计入口 | Issue #1 要求管理本书外部参考和分类，Issue #2 要求作者实际查看与纠正关系及势力变化。B92 的审计无法交付这两种操作。两项只排 CP0 设计，优先级低于把同一部书写好。#3 的 B97 保留跨作品明确授权；#4 对应已限域签收的 B87，近期专项独立取证。[B98](slices/B98-work-reference-library.md) · [B99](slices/B99-character-and-faction-views.md) |
+| 退役独立工程或固定角色 | B40 的旧通用重锚、UA01 分段叙事及统一运行编排转给真实业务任务。AU02 自动补候选、CA03/04 固定投喂、每次创作前的专职使命、独立记忆管理台、多轨回放、schema 生成和递归测试退出独立排期。有效业务判据分别见逐项处置。 |
+| 其余条件项 | B53 等书稿与预算，B68 等跨次经验需求，B72 等真实语义反例，B78 等具体职责冲突。B77 的跨设备常驻平台依原研究边界。平台资源和官方凭证仅阻塞对应范围。 |
+
+### 协作、委托与批量初稿
+
+12 月 9 日，作者要求对这三项直接判断必要性，并适配现有架构。三项都是当前有下一步的设计工作。10 月 C05 和 11 月的排期记录保留其历史含义。
+
+| 作者问题 | 必要性和取舍 | 首个适配与验收 |
+|---|---|---|
+| 能不能让它在我划的边界内继续做，随时能收回？ | **需要 B89。** 对每一次已允许的起草都询问会打断作者，泛化为“全权”又可能覆盖未授权的正文。 | 明确作品、目标、允许效果、预算/期限与撤销，把真实作者动作交给主运行；正式写入前在采纳事务重核。作者在首项后撤销，剩余操作应停止，重开能核实际发生了什么。四模式的取舍与 critical 逐次确认分别留义务。[委托设计](slices/B89-author-controlled-execution.md#作者委托的最小闭环) |
+| 能不能只说一次，把指定的几章初稿给我？ | **需要 B52。** 已有章节目标时反复发同一条指令没有新的创作判断。章节之间可能有未决内容，批量也要保留逐章纠错。 | 同一 AuthoringAgent 按稳定章身份逐个求证、出候选，与交付一并记该单元进度。三章中途重开只接未完成项；作者可分别采纳、舍弃或暂存。只出草稿不依赖多 Agent 或 B89 全部模式。[逐章交付设计](slices/B52-longrun-batch-draft.md#逐章交稿与恢复) |
+| 一个不同的审读视角会发现主笔漏掉的问题吗？ | **需要验证独立复核的价值，通用多 Agent 平台及 24×7 常驻角色退出本期设计。** 同一伙伴可以在需要时借助辅助判断，长期常驻和增加角色数量本身没有作者结果。 | 父运行限定问题、只读材料、版本、预算与取消。对照一次普通审读和一次不看主笔结论的辅助调用，依据作者实际采用的独有发现、误报和成本决定。子操作不能写 canon 或成为第二个会话控制者。[协作设计](slices/B50-multi-agent-current-boundary.md#按需的独立复核) |
+
+按独立价值排序先安排 B89 的授权与撤销，再安排 B52 的逐章交付，B50 用同书审读样本核增益。该顺序不要求完整 B89 成为 B52 起草的硬前置，也不把 B50 设为两者依赖。
+
+### 在库原任务逐项处置
+
+下表按原文件导航。**随某任务**表示其独立不变量在该作者动作上验证，**历史结案/留证**只认可原受测范围，**恢复核对**表示目标需要且当前达成度尚待验证。编号相近或使用同一书稿的任务仍各有独立结果。
+
+#### 作者旅程
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [AU01 空消息](slices/AU01-empty-message-guard.md) | 随 B91 | 输入框与服务端受理都应拒绝空输入，历史和预算不多出一轮。 |
+| [AU01 普通对话验收总项](slices/AU01-file-level-closure.md) | 归并 B91/B27 | 保留作者正常发送和连续两轮的效果，由当前会话历史核实。 |
+| [AU01 结构错误的可读反馈](slices/AU01-frame-validation-friendly-error.md) | 随 B91 | 错误工具响应由主循环给可理解的反馈或有限纠正，不重建 DialogueFrame。 |
+| [AU01 损坏响应恢复](slices/AU01-garbage-json-recovery.md) | 随 B91/B82 | 按具体适配器响应、运行终态及后续正常输入判定恢复，不用固定兜底回复。 |
+| [AU01 普通两轮对话](slices/AU01-ordinary-chat-two-turn-roundtrip.md) | 随 P1/B27 | 讨论不影响书稿，第二轮仍理解上下文，直接核模型回复与零正式写入。 |
+| [AU01 历史与界面一致](slices/AU01-turnresult-recorder-ui-consistency.md) | 随 B91 | 以已提交 Interaction 和作用域查询重读核对，停用专用 recorder 的第二份结果。 |
+| [AU02 候选到采纳](slices/AU02-candidate-adoption-bridge.md) | 随 B46 | 把作者选择与采纳区分，候选卡提交服务器给出的动作，由采纳事务决定正式效果。 |
+| [AU02 失败时补候选](slices/AU02-candidate-fallback-ui.md) | 退役独立方案 | 虚构备选会混淆作者。模型失败应诚实结束或在预算内纠正，责任归 B91/B27。 |
+| [AU02 多轮讨论候选](slices/AU02-candidate-multiturn-context.md) | 随 B46/B91 | 回到持久候选身份继续讨论，避免引用上一轮同名候选。 |
+| [AU02 候选代码生成](slices/AU02-candidate-schema-codegen.md) | 退役独立方案 | 实际交付由服务端候选和 Zod 入站校验保护，不再维护跨语言快照代码生成。 |
+| [AU02 候选旅程总项](slices/AU02-file-level-closure.md) | 归并 B46/Q3C | 讨论、登记原文和采纳各用自身业务回执。无须再跑一套候选总矩阵。 |
+| [AU02 候选后自由追问](slices/AU02-freeform-followup-after-candidate.md) | 随 B27 | 允许作者继续提问或改主意，问题本身不表示采纳。 |
+| [AU02 自由探索创意](slices/AU02-natural-exploration-no-slot-form.md) | 随 B27/VS-00G | 创意模糊时由主 Agent 提议或必要时提问，强制填槽会打断构思。 |
+| [AU02 未采纳正文不入阅读](slices/AU02-unadopted-candidate-no-reading-fact.md) | 随 P1 | 读取已采纳事实的阅读投影，检查生成候选前后阅读与导出都不变。 |
+| [AU03 从历史另开会话](slices/AU03-branch-from-history.md) | 恢复独立核对 | 显式选中本书历史位置，新开会话记录出处，旧会话仍只读。独立于 R19 已排除的原 EXITED 续行。 |
+| [AU03 本书档案证据入口](slices/AU03-current-work-archive-evidence-entry.md) | 随 B42/B92 | 档案与模型共读 WorkArchiveService，按实际页与来源核对作者看到的事实。 |
+| [AU03 上下文与会话总项](slices/AU03-file-level-closure.md) | 归并 AU03/B91 | 搜索定位、只读历史、最新会话各沿 sessions 查询，不重建全量会话快照。 |
+| [AU03 只读历史](slices/AU03-session-history-readonly.md) | 随 B91/AU03 | 回看旧会话不授予控制权。若要续写，使用新会话的明确作者动作。 |
+| [AU03 建立新会话](slices/AU03-session-new-active.md) | 随 AU03 | WorkSessionService 建新 active 后重新订阅；原历史不复制成新作者输入。 |
+| [AU04/AU06 作者动作绑定](slices/AU04-AU06-author-action-binding.md) | 当前随 B91 | 按作品、会话、当前问题和运行身份核对答复与撤销。待定风险模式仍归 B89。 |
+| [AU04 执行与确认总项](slices/AU04-file-level-closure.md) | 归并 B91/B46 | 权限先于效果，写入和实际回执同源。独立十三门或二次通用确认卡退出。 |
+| [AU05 采纳安全旧场景](slices/AU05-adoption-safety-freshness.md) | 维持替代 | 已有目标与版本保护由 B47、跨作品写入由 B46 直接核对。旧高风险卡不能充当需求来源。 |
+| [AU05 作品事实冲突](slices/AU05-canon-conflict-recovery.md) | 归并 B47/Q1C | 用正式对象和基线版本识别冲突，作者决定替代，旧候选不得静默覆盖。 |
+| [AU05 跨作品冲突恢复](slices/AU05-conflict-cross-work-recovery.md) | 随 B47 | 按作品限定读写和回执，拒绝后返回原作品仍可继续。 |
+| [AU05 采纳门禁总项](slices/AU05-file-level-closure.md) | 归并 B46/B47 | 采纳、弃置、冲突和重传走一次事务。误弃恢复保留原条件。 |
+| [AU05 过期与异作目标](slices/AU05-stale-conflict-cross-work-freshness.md) | 随 B47 | 目标或版本失效时不写且说清原因，不靠候选自报无冲突。 |
+| [AU06 等待与行为总项](slices/AU06-file-level-closure.md) | 归并 B91 | 只等待真正依赖的决定，重入核 live owner，旧 BehaviorState 总账退出。 |
+| [AU07 终态历史](slices/AU07-behavior-trace-terminal-replay.md) | 随 B91 | 重开按已提交事实展示真实结局，回看不能重跑动作。 |
+| [AU07 作者解释与回看总项](slices/AU07-file-level-closure.md) | 归并 VS00F-TRACE/B91 | 需要解释依据、权限及效果；独立多轨回放及 developer 面板留到有明确使用者。 |
+| [AU07 阻断原因](slices/AU07-gate-reason-why.md) | 随 B91/B46 | 说明为何暂不能继续、下一步能做什么。实际受理结果优先于通用门序号。 |
+| [AU07 不完整的历史解释](slices/AU07-partial-replay-ui.md) | 随 VS00F-TRACE | 缺证时只解释已知部分。通过历史记录读取，避免再次调用模型来补造过去。 |
+| [AU07 采纳变更来源](slices/AU07-state-trace-adoption-replay.md) | 随 VS00F-TRACE | 用真实候选、作者动作、版本与事务回执说明变更，并与系统摘要维护区分。 |
+| [AU07 历史查询隔离](slices/AU07-trace-query-scope-negative-matrix.md) | 随 B91/VS00F-TRACE | 查询只读且按作品、会话限定，回看甲书不会看见乙书材料。 |
+| [AU07 历史链完整性](slices/AU07-trace-replay-integrity.md) | 随 VS00F-TRACE | 只能重建有真实记录的因果顺序；缺链接显式不足，不建立第二条权威历史。 |
+| [AU08 阅读失败后恢复](slices/AU08-file-level-closure.md) | 恢复定向核对 | ReadingScreen 与 readingProjectionQuery 区分未加载、失败、真实空章。重试或重开恢复同作品，不产生正式写入。 |
+| [AU08 从阅读返回](slices/AU08-reading-return-context.md) | 随 AU08 | 保留本书、所选章节及创作会话，以稳定章身份返回，不按同名或位置猜。 |
+| [AU08 按卷规划](slices/AU08-volume-structured-planning.md) | 随 B93/VS-00F | 卷目标和章目录可按需读取。合法创建卷与讨论卷纲分开，不复活卷蓝图专职 Agent。 |
+| [AU09 会话与作品记忆分层](slices/AU09-AU03-session-memory-layering.md) | 随 B95/VS-00G | 对话历史可回看，采纳事实才进作品。压缩不能改变其来源或作用范围。 |
+| [AU09 档案往返](slices/AU09-archive-memory-roundtrip.md) | 随 VS-00G/Q1C | 对照作者采纳后档案和下一请求的真实值，舍弃项不得成为正式规则。 |
+| [AU09 作品统计](slices/AU09-archive-stats-current.md) | 随 P1 字数审计 | 明确统计口径，作品统计与阅读/导出对比当前正文，不把版本总数当字数。 |
+| [AU09 逐人物采纳](slices/AU09-character-candidate-per-item-adoption.md) | 随 B46/B48 | 同批多个对象分别裁决，一项同意不能变成整组写入。 |
+| [AU09 人物档案](slices/AU09-character-dossier-roundtrip.md) | 随 B47/B48 | 用稳定人物身份修改并从同一作品档案读取，演化与时间有效性归 B64/B67。 |
+| [AU09 主角角色含义](slices/AU09-character-role-taxonomy-protagonist-policy.md) | 随 VS-00G | 书稿可先于档案。明确已有主角、有根据的推断和正式确认之间的差别。 |
+| [AU09 作品记忆隔离](slices/AU09-cross-work-memory-isolation.md) | 随 B64/B98 | 作品只读查询先限定 work，跨书作者素材只能走 B97 的明确授权。 |
+| [AU09 故事记忆总项](slices/AU09-file-level-closure.md) | 归并 VS-00G/Q1C/B64 | 分别核事实采纳、修订和目标位置读取，避免再造通用记忆管理系统。 |
+| [AU09 记忆列表重设计](slices/AU09-memory-list-ux-redesign.md) | 退役旧管理面 | 档案抽屉展示正在使用的规则和出处，真实修改走 Q1C。布局改动沿 B96 原语。 |
+| [AU09 独立记忆工作台](slices/AU09-memory-management-workbench-entry.md) | 退役独立方案 | 作者需要读、改、否决具体材料，已有档案与采纳链可承载，独立全功能后台缺独立目标。 |
+| [AU09 记忆类型与写入](slices/AU09-memory-taxonomy-write-policy.md) | 随 Q1C/B64 | 以采纳的角色、方向或规则为来源，对应读面能找回；类型名本身不能证明作用。 |
+| [AU09 记忆变更轨迹](slices/AU09-memory-trace-roundtrip.md) | 随 VS00F-TRACE/Q1C | 对已生效的规则才能给出真实来源、版本与作者处置，未经采纳推断不升级。 |
+| [AU09 按章节有效的记忆](slices/AU09-validity-window-recall.md) | 随 B64 | 以目标章节检索生效窗口，旧章回改不能套用后来才生效的规则。 |
+| [AU09 创作方向跨轮保留](slices/AU09-work-direction-memory-recall.md) | 补充 B64/B55 | 已确认的本书方向须有后续实际读者。区分本轮要求、作品方向与跨书偏好。 |
+| [AU10 过期动作与重复点击](slices/AU10-action-idempotency-stale-disabled.md) | 随 B46 | 按钮禁用只能改善体验。同一动作内容相同可重传，内容不同须说明且不再写。 |
+| [AU10 工作台旅程总项](slices/AU10-file-level-closure.md) | 归并 B91/AU10 | 把连接、导出和交互恢复分到具体操作，不建立全局任务面板。 |
+| [AU10 断线与超时恢复](slices/AU10-workbench-recovery-disconnect-timeout.md) | 随 B91/AU08 | 按当前 scope 重订阅和重读，区分未确认送达与真实终止，不自动重复创作。 |
+| [AU10 导出失败可见](slices/AU10-workbench-recovery-taskstate.md) | 恢复独立核对 | 导出成功须有完整成品。文件错误、取消和空作品分别回到同一导出对话框。 |
+| [AU10 界面渲染稳定](slices/AU10-workbench-render-stability.md) | 随 B91/B96 | 验作者是否丢草稿、重复显示流或看到错误按钮，不以渲染计数替代体验。 |
+| [AU11 创作伙伴口吻](slices/AU11-creative-partner-conversational-voice.md) | 恢复随试写 | 由统一 System 和模型回复承载。用真实作品谈话检验是否给出有根据的下一步，拒绝预制台词。 |
+| [AU11 引导合同旧 Envelope](slices/AU11-file-level-closure.md) | 维持替代 | 小说判断、作品事实和本轮意图仍必要，沿 SessionHistory、按需观察和主 Agent 验证。 |
+| [AU11 作品状态缺失](slices/AU11-missing-workstate-policy.md) | 随 VS-00G/B42 | 查询失败、未读和确实没有资料分别表达，允许作者在不确定处继续构思。 |
+| [AU11 有依据的质量诊断](slices/AU11-quality-diagnosis-message-envelope.md) | 随 B56/B92 | 从作者说要改好的段落出发，引用正文并提供可拒绝的建议，不为诊断添加固定 envelope。 |
+| [AU12 运行中查看档案](slices/AU12-archive-concurrent-model-run-read-snapshot.md) | 随 B91 | 档案读取选定作品的已提交事实。慢请求或切换不能覆盖新作用域。 |
+| [AU12 相似人物身份与合并](slices/AU12-character-identity-merge.md) | 随 B48 | 姓名和别名只提供线索，明确对象和作者选择后才合并，不因同名自动更新。 |
+| [AU12 自然语言纠错](slices/AU12-correction-intent-roundtrip.md) | 随 B93/Q1C | 先辨认作者是讨论还是要改指定对象，再走正式写入口并回读结果。 |
+| [AU12 作品档案总项](slices/AU12-file-level-closure.md) | 归并 VS-00G/B93 | 作品资料、设定和待采纳是不同权威状态，分别从作品查询和收件箱消费。 |
+| [AU12 档案读取失败](slices/AU12-profile-read-failure-degrade.md) | 随 AU08/B91 | 暂时失败应保留可理解的失败与重读入口，不能显示成作者从未填写。 |
+| [AU12 作品概览](slices/AU12-work-profile-overview.md) | 随 VS-00G | 概览读取 WorkArchiveService 的正式字段，模型建议不直接覆盖书名与定位。 |
+| [AU12 档案状态隔离](slices/AU12-work-profile-status-isolation.md) | 随 B46/VS-00G | 跨书、空值、暂定及已采纳的标识由事实来源给出。 |
+
+#### B 轨与作者需求
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [B11A 卷蓝图](slices/B11A-volume-blueprint.md) | 归并 B93/VS-00F | 卷目标是设计态，章是实际结构。复用稳定卷章身份、候选和阅读目录，卷纲不得物化成章。 |
+| [B11C 场景技法](slices/B11C-scene-craft-completion.md) | 随 B92 | 回到目标场景和原文，检验冲突、情绪或对白改善，停用每章固定供给的技法字段。 |
+| [B11D 质量定位粒度](slices/B11D-quality-field-granularity.md) | 随 B28/B92 | 意见须能指到正文范围及版本，由作者选择局部修订，场级诊断不授权整章重写。 |
+| [B13B 历史 ADR 对账](slices/B13B-adr-enforcement-reconciliation.md) | 结案留证 | 原裁决可追溯。失败回执、采纳恢复与授权事项按具体接收方核验，不恢复逐 ADR 扫描。 |
+| [B21 首章及续写场名](slices/B21-first-append-scene-naming.md) | 随 P1/B93 | 以实际创建或追加的场和章身份显示，旧占位场号不应冒充作者标题。 |
+| [B22 模型存活与预算](slices/B22-provider-liveness-and-budget-policy.md) | 随 B91/B82 | Gateway 的活动、超时和取消分开记录，预算耗尽须说明；新模型档位按真实调用校准。 |
+| [B23 等待作者的出口](slices/B23-awaiting-author-reason-and-exit-surface.md) | 当前随 B91 | 问题有原因、对象与合法回答方式，重新进入仍识别同一运行。 |
+| [B24 完整读取目标章](slices/B24-exploration-chapter-full-read.md) | 随 B42/B71 | 用 read_chapter 的分页与可核来源取得需要的原文，首页预览不代表已读完整章。 |
+| [B25 章节身份](slices/B25-chapter-identity-unification.md) | 随 B93 | 稳定 chapter_id 与可变章号、标题分离，结构和修订均按作者指明对象。 |
+| [B26 单次判断协议](slices/B26-single-call-judgment-protocol.md) | 退役独立协议 | 判断是否讨论、求证或行动仍重要，沿主 Agent 原生循环验，不恢复强制 judgment_decision。 |
+| [B27 自然语言判断](slices/B27-systematic-prompt-and-intent-integration.md) | 保留条件复验 | B27 负责真实语义原分母及 M02/M18；作用域错误可先修，单次模型表现不启动无限调词。 |
+| [B28 整章修订](slices/B28-whole-chapter-revision.md) | 随 B67/B90/P1 | 沿 propose_prose 的真实版本与模式交候选，核只修授权范围、采纳与阅读结果。 |
+| [B29 已有角色修订](slices/B29-existing-character-role-revision.md) | 随 B47/B48 | 先读角色稳定身份和来源，提案后由采纳事务改同一人，避免按名字生成另一个人物。 |
+| [B30 章节重排](slices/B30-chapter-structure-maintenance.md) | 随 B93 | 作者发出结构操作时按稳定身份在单事务更新，目录和后续定位同步。B30 历史通过不代签当前入口。 |
+| [B31 作者答复绑定](slices/B31-author-reply-run-binding.md) | 当前随 B91 | 工作台发送的答复与当前问题、运行、作用域一致，迟到答复不得激活别项工作。 |
+| [B33 创作意图可靠性](slices/B33-authoring-intent-judgment-reliability.md) | 随 B27/P1 | 以自然语言的真实结果查错对象、错操作，固定关键词与历史调用轮数不作为产品规则。 |
+| [B34 意图样本](slices/B34-author-intent-corpus-validation.md) | 历史证据沿用 | 历史输入和已知失败留给 B27 作有比较意义的样本；专属离线评分管线退役。 |
+| [B35 修订采纳范围](slices/B35-revision-adoption-scope-integrity.md) | 随 Q1C/B67 | 将来源版本和目标范围带到事务提交，舍弃或局部改动应留下未选正文原样。 |
+| [B36 局部修订算法](slices/B36-localized-revision-algorithm.md) | 随 B67/B90 | 复用 ProseRevision、真实段落与基线，作者修改后再采纳须核未选字节。R19 未观测的细分项仍缺证。 |
+| [B37 外部等待与清理](slices/B37-acceptance-wait-supervision.md) | 工程约束 | 真实窗口与进程 owner 自己结束并释放资源；不因旧监督器通过而给产品运行盖章。 |
+| [B38 保存世界规则的意图](slices/B38-world-rule-save-intent.md) | 条件保留 | 真实请求或原授权的一次观察触发。Q3C 保护原文字节，Q1C 保护之后修改，B38 只核语义分流。 |
+| [B39 最小供给与求证](slices/B39-evidence-seeking-authoring.md) | 归并实现、保留语义 | 用 read_archive/read_chapter/search_prose 的观察进后继请求。请求侧归 B71，模型是否真的查证归 B42。 |
+| [B40 旧判断纪元验收重锚](slices/B40-judgment-era-acceptance-reanchor.md) | 退役独立工程批次 | 旧 fallback、注册表及通用总跑退出。坏响应、真实失败和作者恢复分别回 B91/B27/B42。 |
+| [B41 质量证据基础设施](slices/B41-quality-evidence-foundation.md) | 历史结案 | 保留独立业务预期、真实来源和缺证标注；通用 verdict、tier 调度与自测不作当前交付。 |
+| [B42 模型行为证据](slices/B42-model-behavior-evidence-tier.md) | 随试写优先 | 沿真实 Provider 请求、只读观察、后续正文及作者判断核效。使用实际 Tauri 与真实模型，文学盲评另算。 |
+| [B43 固定执行门序](slices/B43-gate-order-residual.md) | 维持替代 | 授权、预算必须在效果发生前，成功在提交后。B91/B46/B47/B93 各负实际边界。 |
+| [B44 持久状态转换](slices/B44-persistence-transition-boundary.md) | 随采纳与维护 | 正式变更入事务，派生摘要有来源版本。只为真实写入验证转换，不恢复已退出报告实体。 |
+| [B45 历史 schema 与代码生成](slices/B45-schema-legacy-governance.md) | 退役旧治理方式 | Elixir 纯契约、边界 Zod 和真实作者数据分别保护，未发布的旧内部格式无默认兼容义务。 |
+| [B46 候选收件箱与回执](slices/B46-persistent-adoption-inbox.md) | 前移至写入安全 | 复用持久 Interaction、真实裁决和当前可执行动作。已处置仅凭标识判重复，须区分同内容和冲突内容。 |
+| [B47 采纳时版本冲突](slices/B47-canon-freshness-and-conflict-detection.md) | 优先正式事实 | 同一人物两份不同候选依序采纳，按该人物当前版本和作者明确字段判定。单候选防重不能保护不同候选。 |
+| [B48 同名与无变化修订](slices/B48-character-revision-noop-and-ambiguity.md) | 优先正式事实 | 明确 ID、同名待消歧、实际无改动应得到不同结果。先核作者入口与名称查询，再决定最小变更。 |
+| [B49 旧主链语义裁决](slices/B49-core-semantics-and-adr-review.md) | 历史结案 | 统一语义的理由保留；现在的约束分别落在主 Agent、采纳、历史与边界类型。 |
+| [B50 多 Agent 与独立复核](slices/B50-multi-agent-current-boundary.md) | 适配后入池 | 按需取得不受首稿结论影响的复核意见，父运行保有预算、控制和写权。默认常驻多角色平台退出。 |
+| [B51 技术栈重定](slices/B51-tech-stack-current-rebase.md) | 历史结案 | 实际依赖和 ADR 是工程边界；继续维护可追溯来源，无需复活 PaperTrail 或技术名录。 |
+| [B52 多章批量初稿](slices/B52-longrun-batch-draft.md) | 恢复并改设计 | 单主 Agent 逐章交待采纳稿，以已提交的候选恢复。仅起草不要求自动采纳或多个 Agent。 |
+| [B53 五十万字里程碑](slices/B53-p2-500k-milestone.md) | 维持延期 | 按同书可读、修订、重开、导出与连续性验收；P1 统计及作者预算到位后启动，不用脚本凑字。 |
+| [B54 故事时间与时点状态](slices/B54-continuity-time-and-state.md) | 条件保留 | 倒叙、相对时间和人物当时知情不同于章序。用 B67/VS-00F 的有效原文验证现有读取，不预建全书时间库。 |
+| [B55 作品风格与作者偏好](slices/B55-style-objects-and-consumption.md) | 条件保留 | 试写中的本书风格和当前 brief 可直接核查。独立样本库及版本治理等真实编辑需要，跨书授权归 B97。 |
+| [B56 质量与维护提醒](slices/B56-quality-maintenance-gates.md) | 按实际问题保留 | 规则冲突、时间、伏笔、连载节奏分别看当次证据。先由主 Agent 提醒与建议，作者决定修订。 |
+| [B57 不可信材料边界](slices/B57-sec-injection-boundary.md) | 随主链核验 | 作品文字和外部材料是数据，实际授权与写入由应用决定。原缺证按当前真实入口补防护证据。 |
+| [B58 人工确认与采纳策略](slices/B58-human-approval-policy-unification.md) | 随 B46/B89 | 普通候选经作者明确采纳。自动采纳需委托明确覆盖具体效果，不能借一次同意扩大写权限。 |
+| [B59 运行步来源](slices/B59-agent-run-step-trace-persistence.md) | 随 B91/VS00F-TRACE | 以真实物理调用、持久事实和回执说明发生了什么。独立步骤审计表无默认恢复要求。 |
+| [B60 类型检查基线](slices/B60-backend-dialyzer-baseline.md) | 历史结案 | 按现役质量门核静态类型，旧基线及扫描数量没有独立作者效果。 |
+| [B61 原生场景覆盖](slices/B61-native-acceptance-driver-coverage.md) | 历史证据 | 保留真实 Tauri 操作与版本范围。现产品按具体业务取证，不恢复统一 driver 扫描。 |
+| [B62 旧判断家族的原生覆盖](slices/B62-native-coverage-b40-family.md) | 历史证据 | 已验场景按当时范围引用，持续的失败恢复、来源解释回当前业务入口。 |
+| [B63 历史已知缺口治理](slices/B63-known-gaps-remediation.md) | 归并原任务 | 失败记录、条件与修复来源保留，按对应消费者决定工作，旧汇总门禁退役。 |
+| [B64 目标章有效窗](slices/B64-coordinate-aware-memory-consumption.md) | 前移至连续创作 | WorkArchiveRepo 按作品、状态、种类读取，现有查询不表达指定目标章的窗口。与 B93 的稳定目标及 B67 的改稿事实协同。 |
+| [B65 本机来源边界](slices/B65-local-http-websocket-origin-boundary.md) | 条件保留 | OriginPolicy 与真实打包端点共同界定合法客户端，单独记录 release 证据条件，不要求扩开放行范围。 |
+| [B66 工作区备份与恢复](slices/B66-local-workspace-backup-restore.md) | 保留独立交付 | 用 Tauri profile 文件与 SQLite 一致性建立手动恢复，排除秘密和日志。Markdown 导出不能恢复会话与待采纳项。 |
+| [B67 改旧章后的有效事实](slices/B67-revision-aware-ledger-maintenance.md) | 随书稿恢复 | 摘要源版本、实际读取和后续请求都要对回改负责，有其他独立出处的结论仍可成立。 |
+| [B68 经验规则治理](slices/B68-experience-rule-governance.md) | 维持作者延期 | 单次否决仅在原作用域生效。有跨任务重复需求、审阅与撤销决定后才讨论持久经验规则。 |
+| [B69 重编号时的重复写](slices/B69-renumber-idempotent-temp-seq.md) | 随 B93 | 旧实现的临时序号算法只留历史，验证稳定章身份、原子重排、重复操作不产生额外变更。 |
+| [B70 作者行为测试体系](slices/B70-author-behavior-corpus-and-state-exploration.md) | 退役专用体系 | 作者行为反例按具体入口直接验证；离线状态空间生成、专用判定器及其自测不必恢复。 |
+| [B71 供应给模型的信息与预览](slices/B71-provider-message-fidelity.md) | 保留独有义务 | SessionHistory/RequestIR→Gateway→作者可见流分别核。额外官方实模取证由 B82 统一负责。 |
+| [B72 批量作者语料](slices/B72-author-behavior-offline-corpus-expansion.md) | 维持延期 | 有限样本须对应真实失误和真实消费入口；既有额度本身不是重新生成几百条语料的理由。 |
+| [B73 运行与动作覆盖](slices/B73-author-behavior-runtime-and-action-coverage.md) | 归并 B91/B46 | 以真实停止、回答和采纳证明，不把离线作者模拟矩阵重建为第二套门禁。 |
+| [B74 逐候选的主要动作](slices/B74-candidate-actions-grouped-primary.md) | 随 B46/B96 | AdoptionCards 只展示该候选真实 available_actions，逐项裁决不因同组而扩大。 |
+| [B75 浮层外部关闭](slices/B75-workbench-popover-outside-close.md) | 随 B96 | 使用共用 UI 原语处理关闭和焦点，真实可用性随受影响界面回归。 |
+| [B76 叙事段落间距](slices/B76-dialogue-narrative-paragraph-spacing.md) | 随 B96/B71 | MarkdownText 与设计令牌承载流式排版，保留段落层次，不增加叙事加工环。 |
+| [B77 常驻目标架构研究](slices/B77-goal-centric-runtime-architecture.md) | 维持作者延期 | B91 承接一个目标内的继续、预算与恢复。独立 Watchdog、Router/Worker 和跨设备架构需另有产品决策。 |
+| [B78 历史模块规模清单](slices/B78-module-size-debt.md) | 条件保留 | 实际业务事务或读写职责出现冲突时在该任务拆分，行数不足以触发全仓工程。 |
+| [B79 整本旧稿迁入](slices/B79-work-import-and-analysis.md) | 待作者启动 | 作者授权的批次、直接写入或分析、软替换与可撤销需有真实持久归属。单主 Agent 负责必要分析，不恢复旧盘点引擎。 |
+| [B80 现有能力盘点](slices/B80-system-capability-cleanup.md) | 历史结案 | 以 00f 查真实入口，功能变动时修所属项，避免再立长期巡检。 |
+| [B81 单会话权威历史](slices/B81-session-canonical-authoring-history.md) | 沿用基础 | 以 AuthoringSessionLog 追加事实为依据，B95 处理窗口，B91 处理运行；历史 CP 不代签新效果。 |
+| [B82 真实供应商的请求证据](slices/B82-b71-golden-slice-evidence.md) | 保留独立取证 | Chat 可先核 G3/G5 与 R19 交集；Responses/Anthropic 的原始请求、响应及流须用相应授权供应商。 |
+| [B83 供应商用量选项](slices/B83-vendor-stream-options-matrix.md) | 有窗口再补 | 区分请求选项、返回字段与真实用量，按各适配器验证；本地 Splash 与官方数据分列。 |
+| [B84 测试环境与平台](slices/B84-web-slow-tests-and-arch-debt.md) | 维持作者延期 | 具体业务复用生命周期、资源回收与直接测试。平台剩余按设备、CI 条件，旧测试器的自测退出。 |
+| [B85 模型上下文窗口设置](slices/B85-model-context-window-settings.md) | 保留打包余项 | settings 读取真实有效值，Rust 偏好在 sidecar 启动边界生效，核重启及 profile 隔离。 |
+| [B86 内部标识与材料隔离](slices/B86-structured-model-materials-internal-ref-isolation.md) | 维持历史转交 | 作者看书名章名，模型按真实来源寻址。实际范围由 B87/R06/R19 与 B71 原件分别界定。 |
+| [B87 统一模型交互改造](slices/B87-model-interaction-request-projection.md) | 限域结案 | 12 批按原边界签收。实际语义、供应商、人评及运行余项按 B27/B82/I10/B91，没有新的整包回验。 |
+| [B88 桌面服务端口](slices/B88-configurable-sidecar-port.md) | 保留产品需求 | Rust 选择端口并交给 sidecar、HTTP/WS 与来源策略；默认、冲突和显式配置共用同一实际值。 |
+| [B89 作者可控委托](slices/B89-author-controlled-execution.md) | 恢复并改设计 | 作者限定作品、目标、效果和预算/期限，可撤销；运行前和正式提交前均核实际权限。 |
+| [B90 只改排版](slices/B90-application-formatting-capability.md) | 试写后独立 | 让模型提议换行位置，应用验证非换行字节、源版本、预览与提交；沿 ProseRevision/Adoption，不另建 Writer。 |
+| [B91 作者接手与运行生命周期](slices/B91-agent-turn-step-execution.md) | 唯一当前 | 指令、候选、问题、作者决定和真实终态各有归属。以同一 AuthoringAgent、已提交历史、实时 owner 和实际工作台核定。 |
+| [B92 创作能力实际价值](slices/B92-creative-capability-effectiveness-audit.md) | 随书稿审计 | 覆盖 E01–E37，保留实际作品样本、模型消费与作者返工。审计负责判断价值，具体产品交付回各责任人。 |
+| [B93 章节结构与非线性位置](slices/B93-nonlinear-authoring-coordinate.md) | 优先防错 | 错误大纲先拒绝；正式空章更正须由作者决定。阅读、目录、后继取材共用稳定章身份。 |
+| [B94 窗口与整理基础](slices/B94-bounded-authoring-context.md) | 限域结案 | 沿用实际容量、合法整理及原文导航。100/500 的长期有界性独立归 B95。 |
+| [B95 长历史供给](slices/B95-long-history-bounded-supply.md) | 试写后优先 | RequestIR.select_supply 与 Compaction 只移出已有合法替代的材料，当前约束/未决事项与按需回查仍须真实消费。 |
+| [B96 前端设计系统](slices/B96-frontend-design-system-and-componentization.md) | 限域结案 | WorkbenchScreen、ReadingScreen、组件自有样式与基础原语延续，历史全量 UI 重写不重开。 |
+| [B97 作者个人素材](slices/B97-author-creative-assets.md) | 仅设计 | 作者明确授权不同作品使用同一原件，素材、推断、采纳各自有来源；B55 管偏好，B98 管本书资料。 |
+| [B98 单书参考资料](slices/B98-work-reference-library.md) | 新增，限设计 | 分类、外部出处及作品隔离需独立交付。用作品级只读来源和真实后继引用，不能把参考书目当 canon。 |
+| [B99 人物与势力图](slices/B99-character-and-faction-views.md) | 新增，限设计 | 作者需要能看和纠正人物关系，势力事件只在相关题材展示。先核关系依据与采纳，再设计档案视图。 |
+
+#### 上下文、采纳、成稿与工程不变量
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [BEHAVIOR 行为生命周期裁决](slices/BEHAVIOR-LIFECYCLE-DECISION-AUTHORITY.md) | 归并 B91/B46 | 回答当前问题和采纳候选各自产生真实效果，保留唯一作用域与历史；通用 BehaviorState 决策面退出。 |
+| [CA01 规划上下文](slices/CA01-planning-context-completion.md) | 随 VS-00G/B42 | 规划时按需读取当前作品及已确认方向，不为了覆盖所有字段拼一个固定规划包。 |
+| [CA02 写作事实与风格](slices/CA02-writing-facts-context.md) | 随 B64/B55 | 从目标章、已有事实与本轮 brief 出发，按后续实际请求核材料资格与风格使用。 |
+| [CA03 固定携带注册表](slices/CA03-carry-selection-registry.md) | 退役独立机制 | 保留防止遗漏的目标。最小底座以外由主 Agent 读取，观察和后继请求可核。 |
+| [CA04 固定材料补齐](slices/CA04-carry-gap-closure.md) | 退役旧方案、保留判据 | 卷目标缺失时可求证或澄清，B42/B93 负责可达材料与作用位置，不回填通用 packet。 |
+| [D1 空角色档案开写](slices/D1-character-vacuum-closure.md) | 随 VS-00G | 允许作者先自由写作，草稿人物与已确认主角分开。没有档案不等于没有正文线索。 |
+| [D3 章节摘要可靠性](slices/D3-summary-maintenance-reliability.md) | 随 B67 | ChapterSummaryMaintenance 按已采纳整章和源哈希派生；迟到摘要不能覆盖新版。 |
+| [D4 生成暂时失败](slices/D4-planner-transient-retry.md) | 随 B91/Gateway | 区分传输失败和工具参数纠正，核有界结果及取消，无须恢复专用 Planner。 |
+| [D5 盘点遇到模型退化](slices/D5-inventory-thinking-model-adaptation.md) | 随 VS-00G/B42 | 忠实记录可用材料、部分产出和未完成，按实际模型能力核对，不硬编码思考模型特例。 |
+| [D6 按用途选模型](slices/D6-purpose-model-routing.md) | 条件复核 | 当前本地入口聚合、Gateway 路由与真实生效模型分别核对。双模型 UI 仅随原授权场景，不借此恢复固定多角色。 |
+| [D7 续写安全默认](slices/D7-continuation-intent-safe-default.md) | 随 B91/B67 | 续写与整章替代需不同范围，输入含糊不能覆盖已采纳正文，实际候选和事务作证。 |
+| [DS01 决策面 schema](slices/DS01-decision-surface-schema-gate.md) | 退役代码生成、保留边界 | 以实时状态、服务端动作和 Zod 校验真实消息，等待/失败的作者出口随 B91。 |
+| [DS02 采纳状态映射](slices/DS02-adoption-status-canonicalization.md) | 随 B46/Q1C | 同一采纳态从事务到 UI 语义一致，写入失败不能显示成成功。 |
+| [DS03 等待与恢复界面](slices/DS03-awaiting-author-runtime-validity-and-recovery-surface.md) | 当前随 B91 | 实际 live 状态与持久事实共同决定能否回答，重开不能凭旧按钮获得运行控制。 |
+| [E2E01 端到端总验收](slices/E2E01-file-level-closure.md) | 历史结案 | 保留产品全链验收，复用真实桌面与原始证据，不恢复聚合器及其自测。 |
+| [GATE 固定十二门](slices/GATE-ORDER-CLOSURE-execution-gate-order-12.md) | 维持替代 | B43 已将权限、目标、幂等、结果分给 B91/B46/B47/B93，门数不是验收标准。 |
+| [NEM04 场景技法规划](slices/NEM04-scene-craft-planning.md) | 随 B92 | 对目标场景提出有依据的建议，按文本质量和作者使用核对，不把技法列表预装进每轮。 |
+| [P1 章节采纳到阅读](slices/P1-chapter-adoption-reading.md) | 随 P1 | 候选未采纳不可读，正式采纳后从相同阅读源核对正文、字数和导出。 |
+| [P1 单章成稿](slices/P1-chapter-draft-generation.md) | 随 P1 | 按明确章节生成 tentative，可读成稿来自真实作者采纳，核实际正文质量。 |
+| [P1 章节追加与扩写](slices/P1-chapter-expansion.md) | 随 P1/B67 | 以真实章与修订基线区分追加和重写，已采纳部分和素材来源可追溯。 |
+| [P1 章节计划](slices/P1-chapter-plan-minimum.md) | 随 B93/P1 | 在真实作品形成合法计划，规划条目不当作已写正文，卷纲不额外建章。 |
+| [P1 正文伴生素材](slices/P1-prose-companion-artifacts.md) | 随 VS-00G/B92 | 有依据的设定按需提案，不能为凑数复制正文或静默入档。 |
+| [P1 质量意见与局部修订](slices/P1-prose-quality-evidence-and-scoped-revision.md) | 随 B56/B67 | 意见指向实际段落与版本，采纳受授权范围约束；自动评分不证明文学收益。 |
+| [P1 书稿字数与缺章审计](slices/P1-word-count-audit.md) | 恢复现行检查点 | ReadingProjectionRepo.toc 目前返回 audit=nil。正式目录、实际正文经同源聚合供阅读展示，区分合法跳写和缺章。 |
+| [Q1B 实时作品档案回读](slices/Q1B-live-archive-recheck.md) | 随 Q1C/B64 | 追问实际采纳的设定或角色，重开后仍依据作品事实，不以同轮回复自证已保存。 |
+| [Q1C 已采纳设定修订](slices/Q1C-adopted-content-revision.md) | 恢复、优先正式写入 | 现 world_setting 采纳会插入新记录。需显式绑定目标/版本、确认替代并在同一事务退旧立新。 |
+| [Q1CB 采纳转换矩阵](slices/Q1CB-ADOPTION-TRANSITION-ENFORCEMENT.md) | 沿用、复活有条件 | 确认和拒绝的合法转换仍重要。撤回误丢弃仅按原触发回到 tentative，不能自动成为正式内容。 |
+| [Q3B 能力缺口的诚实出口](slices/Q3B-capability-gap-exit.md) | 随 B27/B91 | 实际动作受理失败如实说明最近可行路径。作者明确暂缓模型能力认知整治，不建立专用建议拦截。 |
+| [Q3C 作者原文登记](slices/Q3C-author-content-materialization.md) | 优先正式来源 | 从合法作者消息或原文回查取相应字节，模型改写只能算模型候选，编辑后采纳另记作者动作。 |
+| [Q3D 一条输入的最终后果](slices/Q3D-message-outcome-roundtrip.md) | 当前随 B91 | 可区分讨论、候选、等待、失败和真实写入，重开从 Interaction/运行事实还原。 |
+| [R10R11 卷结构偏离](slices/R10R11-VOLUME-DEBT-SCENARIO.md) | 随 VS-00F/B93 | 对照计划的卷和实际内容后给出证据并交作者处置，无条件阈值不能判定一本书应收官。 |
+| [SI-001 真实作者输入贯通](slices/SI-001-scenario-invariants-i3-nonce.md) | 保持产品不变量 | 从作者输入到实际请求/结果可追踪，旧 nonce 驱动不恢复，直接在对应产品链核证。 |
+| [SI-002 统一不变量 CI](slices/SI-002-scenario-invariants-ci-enforcement.md) | 退役独立设施 | 保留 CI 和真实功能回归，已删除的脚本不重建为递归测试门禁。 |
+| [SI-003 内容因果来源](slices/SI-003-scenario-invariants-i1-causal.md) | 保持产品不变量 | 作者字节、模型输出、确定性派生和动作回执分清，Q3C/B71 直接核来源。 |
+| [SI-004 不同输入的产出](slices/SI-004-scenario-invariants-i2-variation.md) | 保持产品不变量 | 两个独立请求不能共用伪造结果。用主链真实输入与生成记录验证。 |
+| [SI 模型行为契约](slices/SI-model-behavior-contracts.md) | 归并 B42/B82/B83 | 保留需要真实模型才能证明的行为与厂商条件，专属 nightly 与离线自证退役。 |
+
+#### 桌面与供应商
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [SU01 密钥脱敏](slices/SU01-api-key-secret-redaction.md) | 保持产品约束 | Tauri 原生 secret 存取、Provider 传输和日志脱敏各守边界，证据与备份排除密钥。 |
+| [SU01 供应商管理总项](slices/SU01-file-level-closure.md) | 随 B85/B82 | 模型配置、健康状态与实际能否发起请求分别验证，账号条件独立。 |
+| [SU01 本地服务断连](slices/SU01-lmstudio-disconnected-health.md) | 随 B85/B91 | 设置和创作均显示真实连接结果，断连不丢草稿或谎报成功。 |
+| [SU01 供应商端点校验](slices/SU01-provider-endpoint-validation.md) | 保留直接约束 | 由配置入口和适配器校验实际选定端点，配置成功不能等于模型调用成功。 |
+| [SU01 实际模型列表](slices/SU01-provider-model-list-success.md) | 随 B85 | ProviderController 与设置页的真实响应只属当前服务商，过期请求不得覆盖当前选择。 |
+| [SU01 多厂商兼容矩阵](slices/SU01-provider-vendor-matrix-openai-minimax-zhipu-kimi-gemini.md) | 条件保留 | 凭据和原始流式证据到位才签厂商能力，B82/B83 分别维护协议与用量。 |
+| [SU01 Splash 本地接入](slices/SU01-splash-local-provider.md) | 沿用供应商入口 | 产品本地模型选择与实际后端路由分别核对，不再造一个作者必须区分的品牌入口。 |
+| [SU01 旧 Strata 管理本地模型](slices/SU01-strata-local-models.md) | 维持退役 | 作者选择可用本地模型的目标由当前统一入口承接，旧的加载/卸载专职产品流程不恢复。 |
+| [SU01 Strata 适配器](slices/SU01-strata-local-provider.md) | 沿用真实传输 | 已有 transport 与统一本地选项可各有职责，单一供应商上的结果不外推所有协议。 |
+| [SU02 作品间产物与轨迹隔离](slices/SU02-artifact-projection-trace-isolation.md) | 随 B46/B91 | 跨书切换不得混入另一书候选、正文或历史，按真实 scope 查询。 |
+| [SU02 空工作区启动](slices/SU02-empty-start-unnamed-work.md) | 沿用桌面基础 | 作品身份与初始书单由 WorkService 创建或恢复，只读核查不启动可自动建库的流程。 |
+| [SU02 作品管理总项](slices/SU02-file-level-closure.md) | 保留条件余项 | 启动、重开、切换和弃置的实际作者结果随真实入口核；重名和并发等余项按原条件。 |
+| [SU02 迟到结果作品隔离](slices/SU02-pending-result-work-isolation.md) | 当前随 B91 | 结果回到原作用域，不能替换当前书的历史/候选或按钮。 |
+| [SU02 作品生命周期](slices/SU02-work-lifecycle-management.md) | 沿用基础 | 通过 WorkService 与作品选择处新建、切换、弃置，真实作者作品操作保护不因重构取消。 |
+| [SU02 作品重开](slices/SU02-work-restart-recovery.md) | 随 P1/B91 | 恢复真实书、会话、正式内容与有效动作；失效最近选择应明确恢复。 |
+| [SU03 助手显示名](slices/SU03-assistant-display-name-boundary.md) | 沿用 UI 约束 | 呈现层使用作者偏好，显示名不能改变实际 Provider 或消息身份。 |
+| [SU03 外壳身份总项](slices/SU03-file-level-closure.md) | 历史结案 | 已核默认显示等历史范围保留，偏好与提示身份继续分别归属。 |
+| [SU04 桌面打包与 sidecar](slices/SU04-desktop-sidecar-packaging.md) | 条件保留 | 真实 Tauri 生命周期、路径、端口与资源释放需打包验证；签名与其他平台等原资源条件。 |
+
+#### Agent 的运行与交付
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [UA01 可恢复运行](slices/UA01-CP5-durable-agent-run-resume.md) | 随 B91、委托另排 | 从已有已提交步骤和授权恢复当前合法工作，不能重发历史效果或激活已终止实体。 |
+| [UA01 取消及只读批次](slices/UA01-CP6-stream-cancel-readonly-batch.md) | 随 B91/B42、对外有条件 | 只读探索可取消，已发生的调用可查；作品外研究须实际需求和出站许可。 |
+| [UA01 旧结构化计划工具](slices/UA01-agent-plan-native-tool-calling.md) | 退役专属协议 | 原生工具要可核，作者不需每轮先有计划对象。按需计划由同一 Agent 决定。 |
+| [UA01 固定计划循环](slices/UA01-agentic-loop-plan-driven-execution.md) | 退役独立编排 | 遇到新事实应能调整目标与计划，已提交效果沿 B91 保护，绝不能由重抄旧计划授权。 |
+| [UA01 提示与计划前缀](slices/UA01-agentic-loop-prompt-hardening.md) | 归并 B91/B42 | 保留恢复不重复、观察不足如实说明与厂商条件，独立完整前缀校验和 fixture 退出。 |
+| [UA01 流式呈现与精简卡片](slices/UA01-agentic-loop-streaming-reasoning-card-simplification.md) | 归并 B71/B91 | ConversationTimeline 展示作者可见流和真实操作，终态以已提交历史替换，私有推理不进作者界面。 |
+| [UA01 有界运行终止](slices/UA01-bounded-run-single-candidate-termination.md) | 当前随 B91 | 达到预算与实现目标是两种结果，多候选各有作者决定。旧“必须恰一项”的终止器退出。 |
+| [UA01 角色演化专职 Agent](slices/UA01-character-evolution-agent-profile.md) | 退役角色、保留业务 | 从本书人物事实提出有依据的修订，沿 B47/B48/B64，不换主 Agent 身份。 |
+| [UA01 叙事呈现](slices/UA01-codex-style-narrative-alignment.md) | 归并 B71/AU11 | 模型的作者可见文字与真实活动分开；统一会话呈现，避免阶段卡复述同一段文字。 |
+| [UA01 动态预算](slices/UA01-dynamic-agent-run-budget.md) | 随 B91/B95 | 真实物理开销与授权累计，窗口容量和目标终态分别判断，不用固定步骤猜完成度。 |
+| [UA01 判断驱动主循环](slices/UA01-judgment-driven-loop.md) | 沿用目标、归并 B91 | 讨论、探索、产候选按目标进行。完整旧 judgment 协议退出，外部探索保留条件。 |
+| [UA01 结构化调用可靠性](slices/UA01-judgment-structured-call-reliability.md) | 随 B82/B91 | 在实际传输和工具接收的边界核验、有限纠正，不能由客户端伪造成功结构。 |
+| [UA01 自然语言补充要求](slices/UA01-natural-language-steering.md) | 当前随 B91 | 向同一活跃运行提交 steering，更新目标范围，原提交事实与预算保留。 |
+| [UA01 大纲专职 Agent](slices/UA01-plot-outline-agent-profile.md) | 退役角色、保留创作 | 大纲建议走主循环与 propose_outline，B93 校验形状和身份，采纳后核目录。 |
+| [UA01 Provider 流与失败证据](slices/UA01-provider-execution-stream-unification.md) | 归并 B71/B82/B91 | 实际传输、取消和失败能关联到运行，作者看到真实终态；独立 DecisionTrace 不再作前置。 |
+| [UA01 按质量意见修订](slices/UA01-quality-revision-action-run-anchoring.md) | 随 B56/Q1C/B67 | 明确目标、原版本及提议改动，由作者决定。一个质量建议不自动串行启动新任务。 |
+| [UA01 统一运行主线](slices/UA01-unified-agent-run-mainchain-closure.md) | 归并 B91 | 单主 Agent 与应用事务承担现役目标，原多代主链整包不再另行建设。 |
+
+#### 审读、盘点、创作技法与通信
+
+| 原任务 | 处置与归属 | 当代设计及理由 |
+|---|---|---|
+| [VS-00F 长篇审读和裁决](slices/VS-00F-five-ledgers-three-state.md) | 随 P1 恢复 | 比较大纲、已采纳正文和承诺兑现进度，作者决定改计划或改正文。证据与实际决定持久可查。 |
+| [VS-00G 从书稿整理设定](slices/VS-00G-fact-inventory-run.md) | 随 P1 恢复 | 基于原文按需读取，提炼有出处、暂定有标识、逐项采纳和拒绝都影响下一次写作。 |
+| [VS00D-G 跨旅程遗留与试写](slices/VS00D-G-GAP-RECONCILIATION.md) | 保持原归属 | P1 同一本书取证，I10 人评另列，B3–B10 及可撤回误弃等触发条件见原小节。 |
+| [VS00F 读者与角色知情](slices/VS00F-information-ledger.md) | 随 VS-00F/B64 | 可阅读的研究材料不等于人物当时知情。用出处和揭示位置核，不预建全量知识图谱。 |
+| [WORKBENCH 当前卷的含义](slices/WORKBENCH-CURRENT-VOLUME.md) | 随 B93 | 目录所看卷、要写的卷和正文实现进度分别来自身份和实际采纳，不能互相推断。 |
+| [WR01 写前章节使命](slices/WR01-chapter-mission-pre-writing-reasoning.md) | 退役固定预调用 | 作者意图和章目标仍可在需要时读出、讨论；每次固定一次使命生成无独立收益依据，质量归 B92。 |
+| [WR01b 作者裁决章节使命](slices/WR01b-chapter-mission-author-decision.md) | 随 B46/VS-00F | 作者认定的章节方向可查可修，沿候选与作者动作，避免独立使命对象成为第二权威。 |
+| [WR01c 创作简报的依据](slices/WR01c-mission-why-brief-and-planning-decision.md) | 随 B42/VS-00F | 从实际供给和采纳依据解释为何这样写，避免固定 Why 面板或每轮多次推理。 |
+| [WR02 规划前使命](slices/WR02-planning-mission-pre-outline-reasoning.md) | 退役固定预调用 | 规划意图由单主 Agent 在本次目标内按需确认，卷章效果用 B93/VS-00F 检查。 |
+| [bidirectional 双向通信缺口](slices/bidirectional-gaps-optimization.md) | 归并 B91/B46 | 命令进唯一运行入口、已提交事实通过 scoped Query 重读。停止旧事件清单工程，实际断连及迟到仍需验。 |
+
+### 子卡、早期竖切与规划文件
+
+子卡从属原任务，表中给出每个编号的结果或解锁条件。
+
+| 来源 | 现行设计与理由 |
+|---|---|
+| [2026-06-14-design-v2-to-v3-absorption](2026-06-14-design-v2-to-v3-absorption.md) | 既有设计吸取的历史依据，原合并批次不重开。 |
+| [2026-10-27-design-to-execution-reconciliation](2026-10-27-design-to-execution-reconciliation.md) | 跨任务设计与去向的本次核定，执行状态仍在原任务。 |
+| [2026-11-13-project-operating-context-adoption](2026-11-13-project-operating-context-adoption.md) | 工程画像采用记录。保护作者数据、资源授权与生命周期继续生效。 |
+| [NEXT](NEXT.md) | 唯一活动顺序。 |
+| [README](README.md) | 任务状态、问题登记、转交与关闭规则。 |
+| [B87 / R00](slices/B87-model-interaction-request-projection/R00.md) | 契约审计留在原范围，当前对照 ADR-0037 和真实消费者，避免重复造实体。 |
+| [B87 / R01](slices/B87-model-interaction-request-projection/R01.md) | 历史测量只作基线。新长历史问题用 B95 的实际供给与计量核。 |
+| [B87 / R02](slices/B87-model-interaction-request-projection/R02.md) | 作者原话与作品事实在 IR 内须分源。候选来源的实现差额由 Q3C 负责。 |
+| [B87 / R03](slices/B87-model-interaction-request-projection/R03.md) | 合法整理和原文导航留 B94，长历史的未解承诺及重新取材留 B95。 |
+| [B87 / R04](slices/B87-model-interaction-request-projection/R04.md) | 一个有效作用范围投影三类 wire。独立官方实模由 B82 留证。 |
+| [B87 / R05](slices/B87-model-interaction-request-projection/R05.md) | 维持最小底座与按需读取。实际逐请求和语义分别由 B71/B42 负责。 |
+| [B87 / R06](slices/B87-model-interaction-request-projection/R06.md) | 作者可见称谓与机器身份分界按原范围结案。真实局部修改仍按相应产品任务。 |
+| [B87 / R07](slices/B87-model-interaction-request-projection/R07.md) | 工具身份、接收结果和后继观察留真实来源。新出现的错误大纲归 B93。 |
+| [B87 / R08](slices/B87-model-interaction-request-projection/R08.md) | 原应用范围限域签收，M02/M18、未测官方模型仍按 B27/B82 的独立条件。 |
+| [B87 / R17](slices/B87-model-interaction-request-projection/R17.md) | 旧平行协议退役，后续变更只维护当代单主链。 |
+| [B87 / R18](slices/B87-model-interaction-request-projection/R18.md) | 专业创作应用范围已签。原长章/连续失败、文学收益与 I10 保留，P1 另取本代书稿。 |
+| [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) | 原应用范围已签。另有 12 月 9 日同源流式接管回归，当前专项依据本卡末节，事务和原生证据分别核，不重新打开 12 批。 |
+| [B87 / README](slices/B87-model-interaction-request-projection/README.md) | 父任务的共享执行说明，不是独立交付。 |
+| [B89 / A01](slices/B89-author-controlled-execution/A01.md) | 实际能力与允许效果。从真实 AgentTools 的规格/执行分派、WorkspaceChannel 的作者命令以及候选的 available_actions 核合法动作。 |
+| [B89 / A02](slices/B89-author-controlled-execution/A02.md) | 按本次效果定风险。复用目标对象、当前已采纳状态、修改范围及可回滚性算实际风险。 |
+| [B89 / A03](slices/B89-author-controlled-execution/A03.md) | 持久授权与撤销。明确作品/目标/效果、上限、有效期和委托来源。 |
+| [B89 / A04](slices/B89-author-controlled-execution/A04.md) | 作者能看见并取消的委托。用工作台现有原语显示授权给哪本书、哪几章、能做什么、何时停及撤销动作。 |
+| [B89 / A05](slices/B89-author-controlled-execution/A05.md) | 关键动作的一次确认。在会改变正式作品的具体动作处展示对象、范围、版本和后果。 |
+| [B89 / A06](slices/B89-author-controlled-execution/A06.md) | 最小有界委托。在作者明确发起时登记作品、稳定目标、允许的效果、资源/期限和撤销来源。 |
+| [B89 / A07](slices/B89-author-controlled-execution/A07.md) | 已授权效果的原子采纳。仅在确切委托允许本目标、仍有效且该操作非 critical 时，应用把它作为有来源的审批主体带入唯一采纳事务。 |
+| [B89 / A08](slices/B89-author-controlled-execution/A08.md) | 可重算策略与人工回退。Smart 只对合法动作及现有授权选择操作方式，不能推断新权限。 |
+| [B89 / README](slices/B89-author-controlled-execution/README.md) | 父任务的共享执行说明，不是独立交付。 |
+| [v3 / DAG](slices/v3/DAG.md) | 历史实施依赖索引，活动顺序以 NEXT 为准。 |
+| [v3 / README](slices/v3/README.md) | 子目录导航，旧编号保留检索。 |
+| [v3 / VS-00-implementation-plan](slices/v3/VS-00-implementation-plan.md) | 历史计划作为血缘，真实对话改由 B91/B71 和作品采纳任务验证。 |
+| [v3 / VS-00-reply-only-dialogue-frame-turn-result-trace](slices/v3/VS-00-reply-only-dialogue-frame-turn-result-trace.md) | 普通回复保持可解释与零意外写入，旧 DialogueFrame 由统一会话取代。 |
+| [v3 / VS-00A-creative-exploration-loop](slices/v3/VS-00A-creative-exploration-loop.md) | 自由构思和候选建议归 B27/AU11，不因没选方向就强制停等。 |
+| [v3 / VS-00B-dialogue-context-grounding](slices/v3/VS-00B-dialogue-context-grounding.md) | 作者明示输入和按需作品证据归 B39/B42，固定上下文包退出。 |
+| [v3 / VS-00C-creative-context-assembly](slices/v3/VS-00C-creative-context-assembly.md) | 真实目标、材料出处、覆盖与版本归 SessionHistory/B64，原字段列表只作设计来源。 |
+| [v3 / VS-00D-ai-guided-authoring-message-contract](slices/v3/VS-00D-ai-guided-authoring-message-contract.md) | 小说层、作品层与本轮意图保留，B27/B71/VS-00G 审实际调用的交付。 |
+| [v3 / VS-01-micro-plan-downgrade-confirmation](slices/v3/VS-01-micro-plan-downgrade-confirmation.md) | 按需制定计划与诚实降级归 B91，MicroPlan 固定阶段退出。 |
+| [v3 / VS-02-tool-request-result-trace-loop](slices/v3/VS-02-tool-request-result-trace-loop.md) | 实际工具调用、观察与后继使用归 B71/B42，查询不自动写入。 |
+| [v3 / VS-02A-tentative-creative-artifact](slices/v3/VS-02A-tentative-creative-artifact.md) | 所有创作提案默认暂定，B46 与 Q3C 区分模型及作者来源。 |
+| [v3 / VS-03-clarification-confirmation-behavior-lifecycle](slices/v3/VS-03-clarification-confirmation-behavior-lifecycle.md) | 必要澄清、确认及过期退出归 B91/B46，不恢复行为总账。 |
+| [v3 / VS-04-candidate-selection-adoption-boundary](slices/v3/VS-04-candidate-selection-adoption-boundary.md) | 选择不等于采纳，正式效果只经作者裁决事务，归 B46/Q1C。 |
+| [v3 / VS-05-ui-available-action-roundtrip](slices/v3/VS-05-ui-available-action-roundtrip.md) | 工作台仅用服务端动作，按当前会话和对象执行并读真实结果。 |
+| [v3 / VS-06-trace-summary-replay-explanation](slices/v3/VS-06-trace-summary-replay-explanation.md) | 能解释依据和结果，不能为了回看再执行。源头归 VS00F-TRACE/B91。 |
+| [v3 / VS-07-frontend-workbench-ui-consumer](slices/v3/VS-07-frontend-workbench-ui-consumer.md) | Tauri 工作台、真实消息、作用域查询和设计原语承担界面消费。 |
+| [v3 / VS-08-end-to-end-integration-tests](slices/v3/VS-08-end-to-end-integration-tests.md) | 以当前原生产品检查作者旅程，旧集成汇总测试器退出。 |
+| [v3 / VS-09-work-management](slices/v3/VS-09-work-management.md) | 真实作品创建、切换、弃置和阅读继续沿 WorkService/桌面入口。 |
+| [v3 / VS-10-observability-spine](slices/v3/VS-10-observability-spine.md) | 保留 Gateway/NovelTelemetry 的调用来源和脱敏观测，避免另做业务审计平台。 |
+| [v3 / VS-11-desktop-stage-process-ownership](slices/v3/VS-11-desktop-stage-process-ownership.md) | 真实 Rust sidecar 的生命周期、隔离与回收由 SU04/B84 按条件验。 |
+| [slices / README](slices/README.md) | 单项任务导航，负责链接原任务。 |
+
+### 没有单独文件的工作项
+
+下表与 §4 的对账号对应。相同原因的项目一起列出。编号只在各自原表内有效，例如对账 B10 与历史 B 轨 B10、B89/A01 与对账 A01 均非同一工作。产品优先级跟其接收任务，独立失败、历史门槛与作者的重新开放条件保留。
+
+| 上游编号 | 当代承接与判据 |
+|---|---|
+| A01、B11、D01、F06 | B39 的正文、规划、修订及恢复须能请求真实资料。请求投影归 B71，实模是否按需读取与引用归 B42。 |
+| A02、B08、D07、D08、F09、F25、F26、E22 | B27 留原失败、AU11 验自然引导，退役固定 Envelope、旧规则臂运行器和场景文案模板。能讨论、正确求证或如实拒绝比结构齐全重要。 |
+| A03、B07、D16、E07、E26、F19、F20 | VS-00G 负责依据正文整理和暂定，作品规划与规则按各自真实写入口采纳，不能全都更新作品表。VS-00F 审读过早收束。 |
+| A04、E28 | B52 逐章提交初稿与检查点，B91/B52 处理恢复。VS-00F 按需审读，忽略本次意见不能自动生成 B68 的长期规则。 |
+| A05、D13、E11、F17 | AU08 核连接失败与重读，P1 核正式阅读统计。有效旧内容、真实空章和读取失败有不同用户后果。 |
+| A06、B05、D11、E10、F11、F18 | 保留受权写入和维护的持久原因、前后值及只读回看，归 VS00F-TRACE/B91。无请求重放、领域无关的大型开发者面板与多轨审计不排期。 |
+| A07 | B57 保护工具输入、作品材料及作者权限。独立 guard 或验证器不是保护成立的证据。 |
+| A08、A09、A11、B18、B19、E01、F01、F02、F03、F04、F08、F28、F29 | B51/B45 等历史治理结果留证。当前靠实际边界契约、直接产品门禁、原生证据及 B96 视觉规范。PaperTrail、全量快照/代码生成、通用 verdict、扫描测试器退出。 |
+| A10 | B50 采用可隔离的只读复核。B91 维持单一作者运行控制，通用多角色常驻和 24×7 自治退出当前设计。 |
+| A12、D15、E24、F21 | B64 保护写作位置的材料资格，B54 只在真实故事时间问题出现时核专门读模型。角色演化归 B47/B48/B67，B55 风格与 B56 四类质量问题按实际样本分开。 |
+| A13、D03、E08 | 作品方向的真实长期消费沿 AU09、B64/B55 核；一次聊天要求不自动升级为作品规则。 |
+| A14、B13、E09 | Provider 与工具的实际物理调用来源关联到作者输入/运行；沿 Gateway、NovelTelemetry 和 B71/B91 取证，不恢复审计平台。 |
+| A15、B15、E14、E25 | B42/B95 核材料覆盖、省略、恢复，B93 核卷章目标。退役为每一类知识硬添的固定材料包。 |
+| A16、B16、E13、E16、F05、F23 | B82/B83/SU01 按真实授权与实际协议取证。OAuth 不是普通 API key，缺外部账号只阻塞对应能力。 |
+| A17、A18、E06、E12 | P1 阅读审计核正式正文的空、短、缺与重复，10 万字历史签收保留，50 万字新目标由 B53 按原资源条件承接。 |
+| A19、B02、B03、B12、D05、D06、E02、E04、F22、F27 | B91 确保当前问题和运行所有者，B46 确保真实裁决与幂等，B47/B93 绑定对象。B89 负责后续委托。退役 BehaviorBinding 总账、固定门序以及无人消费的回执模型。 |
+| A20、E30 | 外部资料探索由 UA01-CP6 在真实研究需求、出站授权和来源约束成立时恢复。保存本地资料或 URL 的设计归 B98。 |
+| A21、A23、B09、D17、E20、E21 | 同一当前 Tauri 书稿取多章创作、改稿与导出的作者证据。P1 实写和 I10 独立人评分别负责，不用统计量证明文学质量。 |
+| A22、E31、F24 | 作品与历史会话的选择、只读、定位和显式另开沿 SU02/AU03，迟到结果不串书归 B91。 |
+| B01、B10、B14、E05、F07、F12、F13、F14、F15 | 真实作者输入和完成步骤留痕归 B91/B71，历史迁移及已验的原生批次留原处。旧 frame、十二/十三门、两层调用、nightly 总跑及重复候选注册退出。 |
+| B04、E03、E32 | 维护只允许合法状态转换，章摘要只基于仍有效的整章来源。现有业务边界归 B67/VS00F-TRACE，静态告警不是业务义务。 |
+| B06 | 五类贯穿问题属于 VS-00F 的审读维度。由书稿证据决定持久读视图，旧五种 payload 的代码生成不单独恢复。 |
+| B17、E15 | B90 确保仅排版时非换行字节不变；Q1C 替代已确认设定。两者的阅读/后继取材需分别验证。 |
+| B20、E29 | 作者看到的是可理解的业务名与来源，技术身份仅用于确有需求的诊断。普通作者视图不依赖 developer 面板。 |
+| D02、D04、D09、D10 | B27 的定向语义失败、B48 的同名/无变化、B46 的真实收件箱、B47 的目标版本分别查证，单次采纳不能替它们全部销账。 |
+| D12、F16 | 无作品事实、尚未读取、读取失败分别表达，普通创作可继续到证据允许的位置。归 AU03/AU11、VS-00G 与 B42。 |
+| D14、F10 | AU10 核导出进度、失败和能否取得完整文件；B91/B71 核模型流及最终来源。旧消息名不能顶替产品结果。 |
+| D18 | 历史书稿数据处置须有具体作者授权。B93 防止误建并提供作者纠错，不把开发修复当作删除旧内容的许可。 |
+| E17、E18、E19、E23 | SU04 保留签名/平台条件，D6/B85 核实际模型配置。空人物档案、暂时模型退化、续写/覆盖分责交 VS-00G/B91/B67。B22/B24 保留真实长章、超时和分页的触发条件。 |
+| E27 | 原 Q1CB 误丢弃/恢复旧版本仍待作者实际使用触发。若恢复，须产生新的待裁决状态，不能把历史动作原封重放。 |
+
+§10 的 C01–C08 是已经作出的路线或资源选择。C01 求证归 B39/B42，C02 主链语义归 B91/B46，C03 正文有据质量判断归 B56/B92，C04 人物无变化归 B48，C05 多 Agent 归 B50，C06 空候选诚实失败归 B91/B27，C07 实际对象冲突归 B47，C08 文学盲评保留作者指定评审条件。
+
+旧 B 轨的 B3（作品方向、过期候选、遥测）、B4（厂商凭证）、B5（文案）、B6/B7（驱动与旧多段判断）、B9（确认、空章及重复）、B10（省略与摘要质量）逐项留在[开放债务原表](slices/VS00D-G-GAP-RECONCILIATION.md#6-开放债务状态)。现行消费分别归 B64/B46/B71、B82/B83、AU11、B27/P1、P1 与 B42/B67/B95。其余早期 B 号由[历史 B 轨](../docs/project-ledger.md#历史-b-轨快照)与[原任务转交](slices/VS00D-G-GAP-RECONCILIATION.md#7-条件项与未关闭后果)定位。试写不覆盖真实旧记录的历史事实。
+
+B1 的失主运行与 B2 的预算/无进展归 B91，B8 的本地模型窗口持久性归 B85。B11 的卷章目标归 B93，B12 的工作台稳定性归 B91/B96，B13A/B 的历史 ADR 追溯归 B13B/B51。B14、B17–B20 的等待、超时、预算与失败回执仍按 B91/B46，B15 按真实调用日志核关联。B16 已有依赖维护历史记录，本次不触发升级。
+
+领域 G1–G7 与 NEM-GAP-01–08 仍由原差距源维护：小说层/引导和实际消息归 B27/B71，作品事实按需探索归 B42/B64，场级技法与文学效果归 B92/I10，账面、三态和设定补全归 VS-00F/VS-00G，卷章结构归 B93。成长体系、命名、动作、内心、转场等先在具体样本判断，不能从缺少一个字段推导需要一套子系统。[原差距对账](slices/VS00D-G-GAP-RECONCILIATION.md#1-cp0-侦察结论2026-10-24) · [要素差距源](../docs/design/08-novel-element-model.md#62-缺口编号-nem-gap供后续-contract-pack-引用)
+
+G1/G3 核小说层与自然引导（B27/AU11），G2 核本书事实与风格（B64/B55），G4 核章目标与实际决策（B93/VS-00F），G5 核材料选择和解释（B42），G6 核质量意见、修订和文学判断（B56/B92/I10），G7 核现行 IR 投影（B71/B82）。NEM-GAP-01 的主题/前提消费由 VS-00G/B27 接，02 的题材体系与 04 的场景技法由 B92 依实际使用核，03 的章级设计与 07 的卷结构归 B93，05/06 的跨章进展和对账归 VS-00F，08 的骨架与事实补全归 VS-00G。
+
+### 已删除及改名的历史路径
+
+用本分支 `git log --no-renames --diff-filter=D -- tasks` 查得 51 个已不在工作树的路径。30 项源于 `b2752549` 的整合，可用 `git show 1efedafb:tasks/<旧路径>` 查原文；另 21 项为 `42159908`、`4007758d`、`7af913d0` 的改名/迁移。以下只记录承接，不恢复文件或历史数据。
+
+| 原路径（相对 tasks/） | 产品目标与处置 |
+|---|---|
+| `2026-04-26-phase-0-week-1-bootstrap.md` | 仓库脚手架及首批 schema 作为历史，当前架构检查和实际纯契约足以承接。 |
+| `2026-04-27-phase-0-week-2-supervision-persistence.md` | 监督与持久化是产品基础，当前以主运行 owner、AuthoringSessionLog 与作品事务为边界。 |
+| `2026-04-28-contract-enforcement.md` | 契约约束仍需实际产品检查，旧跨语言快照/重复强制设施退出。 |
+| `2026-04-28-phase-0-week-3-cross-cutting-provider.md` | Provider、日志与适配器保留真实运行责任，按 B71/B82 和 telemetry 复用。 |
+| `2026-04-28-phase-0-week-4-e2e-smoke.md` | 端到端验收直接操作真实桌面，保留正常/失败效果，不恢复历史 smoke 总包。 |
+| `2026-04-28-phase-1-consistency.md` | 并发与版本的产品责任由 B46/B47/B67 的具体写入事务承担。 |
+| `2026-04-28-phase-1-long-runner.md` | 由 B52 以主 Agent、真实候选和逐章断点承接，B91 管单次运行控制。 |
+| `2026-04-28-phase-1-memory-foundation.md` | 当前历史、窗口、作品事实分别归 B81/B95/VS-00G，旧冷热层架构无默认恢复义务。 |
+| `2026-04-28-phase-1-multi-agent.md` | 按需独立复核归 B50，作者的业务授权归 B89。通用常驻多角色平台退出本期建设。 |
+| `2026-04-29-memory-system-v2-analysis.md` | 历史记忆分析留作设计来源，长历史与可采纳设定分别核实际目标。 |
+| `2026-04-30-engineering-operating-system.md` | 旧工程阶段计划保留历史，排期、验证和追踪使用 tasks 既有入口。 |
+| `slices/B73-dialogue-narrative-paragraph-spacing.md` | 更名为 B76 段落间距。当前 B73 的作者行为任务与它不同。 |
+| `slices/B85-model-interaction-request-projection.md` | 早期模型交互总计划重编号 B87，当前 B85 的窗口设置是独立需求。 |
+| `slices/B85-model-interaction-request-projection/R00.md` | R00 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R01.md` | R01 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R02.md` | R02 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R03.md` | R03 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R04.md` | R04 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R05.md` | R05 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R06.md` | R06 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R07.md` | R07 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R08.md` | R08 的旧 B85 目录在 4007758d 转入 B87。该批目标及剩余责任见上面的 B87 子卡。 |
+| `slices/B85-model-interaction-request-projection/R09.md` | R09 的旧 B85 目录在 4007758d 转入 B87。早期 R09 的内容版本及后来授权批次的去向，须依对应提交，现 B89 按 A01–A08 接收授权范围。 |
+| `slices/B85-model-interaction-request-projection/README.md` | 早期 B85 模型交互共享说明迁入 B87，当前 B85 是模型窗口设置。 |
+| `slices/B87-model-interaction-request-projection/R09.md` | 在 7af913d0 迁入 B89/A01，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R10.md` | 在 7af913d0 迁入 B89/A02，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R11.md` | 在 7af913d0 迁入 B89/A03，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R12.md` | 在 7af913d0 迁入 B89/A04，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R13.md` | 在 7af913d0 迁入 B89/A05，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R14.md` | 在 7af913d0 迁入 B89/A06，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R15.md` | 在 7af913d0 迁入 B89/A07，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/B87-model-interaction-request-projection/R16.md` | 在 7af913d0 迁入 B89/A08，按有界委托的新设计承接。B87 的原签收范围独立。 |
+| `slices/DAG.md` | 旧实施依赖索引，只作历史导航，现行排期在 NEXT。 |
+| `slices/VS-001-turn-result-contract-spine.md` | 已提交的实际结果由 Interaction、受理回执与当前历史表达，归 B91/B46。 |
+| `slices/VS-002-clarification-card-loop.md` | 关键问题经 ask_author/当前运行回复，归 B91。 |
+| `slices/VS-003-confirmation-before-execute-loop.md` | 执行前的真实作者授权归 B91/B46/B89，不能由一次普通同意扩大范围。 |
+| `slices/VS-004-tentative-artifact-adoption-boundary.md` | 创作候选默认 tentative，作者选中与正式采纳沿 B46/Q1C 区分。 |
+| `slices/VS-005-accepted-artifact-marks-projection-stale.md` | 采纳后刷新本书阅读与档案查询，归 AU08/P1，不以 stale 字串证明正确。 |
+| `slices/VS-006-turn-memory-write-through.md` | 对话历史和长期作品事实分源，Q3C/VS-00G 保留作者裁决。 |
+| `slices/VS-007-intent-registry-expansion.md` | 模型决定意图与探索；旧 intent registry 路由独立扩张退役，B27 验语义。 |
+| `slices/VS-008-provider-gateway-real-adapter.md` | 本地适配器的真实可用性与设置由 SU01/B85 核。 |
+| `slices/VS-009-governed-memory-recall-pipeline-close.md` | 有效记忆的工作范围、来源与目标章归 B64/B95，恢复旧管线无独立必要。 |
+| `slices/VS-010-novel-domain-core-objects.md` | 作品、卷、章、人物的稳定身份归现领域与 B93/B48。 |
+| `slices/VS-011-real-provider-gateway.md` | 真实 Anthropic 协议由 Gateway/B82 按官方条件验证。 |
+| `slices/VS-012-end-to-end-creative-turn-pipeline.md` | 创作端到端效果归 P1 的真实桌面、采纳、阅读及导出。 |
+| `slices/VS-013-modify-draft-closed-loop.md` | 草稿与正式内容的精确修订分别沿 ProseRevision、Q1C、B67。 |
+| `slices/VS-014-reading-mode-real-content-projection.md` | 正式阅读投影归 AU08/P1，未采纳材料不得当作成稿。 |
+| `slices/VS-015-create-character-candidates.md` | 人物建议交逐项采纳；已有人物身份归 B47/B48。 |
+| `slices/VS-016-quality-pass-character-outline.md` | 大纲及人物的真实结构与逐项裁决分别归 B93/B46，质量评价归 B92。 |
+| `slices/VS-017-cross-turn-slot-accumulation.md` | 跨轮作者意图/未决问题由 B91/B95 保持，旧 slot 表单退出。 |
+| `slices/VS-018-llm-call-logging.md` | 物理调用日志、关联与脱敏归 Gateway/NovelTelemetry 与 B71/B82。 |

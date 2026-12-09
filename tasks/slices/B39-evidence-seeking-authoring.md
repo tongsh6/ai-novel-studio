@@ -6,6 +6,10 @@
 - 上游：[00 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板)、[ADR-0030](../../docs/design/adr/ADR-0030-evidence-seeking-authoring-v3.md)、[VS-00K](../../docs/design/contracts/VS-00K-evidence-seeking-authoring-contract-pack.md)、[AU-15](../../docs/design/acceptance/author/AU-15-evidence-seeking-authoring.md)。
 - 当前可依已接受基线进入 CP1 设计与实现；本会话继续逐项作者裁决，尚未启动产品施工或实模运行。执行与资源边界见 §9.7.17。
 
+## 四类求证责任
+
+保留 CP1–CP4 及 AU-15 尚未证明的语义场景，历史失败仍归原案例。规划、正文、修订、复核与恢复都用单一 AuthoringAgent 工具循环。SessionHistory/RequestIR 负责来源、已供给范围及后继请求；B71 核传播与恢复，B42 核模型是否实际选用必要的观察，B92/I10 核语义与文学收益。能由作者决定的关键分歧交 B91 的问题出口。原独立 writer 流、固定材料包与专属批量 driver 不再派工。
+
 ## 1. 核心问题与完整目标
 
 当前系统已有 AgentRun、模型计划与修订、判断循环探索、写前使命和 self_report，但正文、规划与修订的知识保障仍主要依赖 APP 预选材料。继续为每类知识增加固定 packet，会让 APP 永远预测并追赶模型的信息需求。

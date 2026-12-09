@@ -1,8 +1,18 @@
 # B67：章节修订后的派生账面一致性
 
-- 状态：**blocked（2026-10-31 CP0/CP1 done；CP2 机制进展但 StateTrace 留痕依赖 VS00F-TRACE owner 先落地，CP3 页面驱动未开工；依赖见下）**。
+- 状态：**todo（2026-12-09，恢复修订后跨章事实有效性的产品任务）**。作者改了旧章，新正文应决定哪些推断仍然成立，保留其他独立出处和作者裁决。当前入口见[修订后的有效依据](#修订后的有效依据)。旧账种的重算器与独立回放栈按 ADR-0037 退役。
 - 来源：修订后必须重新对齐连续性；现有增量记账以本次处理章更新最近出场/推进，缺少旧章修订和旧贡献失效的完整矩阵。本轮已有弧光账纯函数反例，尚未进行数据库或真实页面复现。
 - 上游：[VS-00F 原任务](VS-00F-five-ledgers-three-state.md)、[VS-00F 契约](../../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md)、[ADR-0026](../../docs/design/adr/ADR-0026-five-ledgers-three-state-reconciliation-v3.md)、[B28](B28-whole-chapter-revision.md)、[B30](B30-chapter-structure-maintenance.md)。本项负责派生值与有效来源的正确性；VS00F-TRACE 负责权威变更留痕，不能互相代签。
+
+## 修订后的有效依据
+
+作者删去第 3 章一段揭密对白后，档案、后续提示或审读若还说人物在第 3 章就知道真相，改对了正文也会续错书。另若第 10 章仍独立写明他获知真相，回改第 3 章也不能抹掉第 10 章。编辑顺序、故事进度与材料版本有不同含义。B93 负责定位哪一章，B67 负责基于这些章节得出的判断在什么位置、凭哪一个来源仍成立。[创作生命周期 §12.3](../../docs/design/domain/28-authoring-lifecycle.md#123-修订后也必须再维护) · [小说要素 §7.2.2](../../docs/design/08-novel-element-model.md#722-共同不变量与消费边界)
+
+首例在同一作品改一处有下游影响的正文。修订尚待采纳时沿用正式旧稿。采纳后，在第 3 章和第 10 章分别追问并继续写，核对模型后继请求中实际有效的来源及它写出的内容。旧版原文仍可作为历史查到，不能继续证明当前第 3 章的事。已有独立作者裁决如与新正文冲突，应让作者复核，保留决定及当时的依据。该判据既适用于按需重读，也适用于预先保存的摘要等派生材料。后者还须防止迟到的旧结果覆盖新版本。[愿景 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板) · [维护与裁决留痕](VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)
+
+现行设计沿 [ChapterSummaryMaintenance](../../apps/novel_application/lib/novel_application/chapter_summary_maintenance.ex) 的整章来源和 [ChapterSummaryRepo](../../apps/novel_persistence/lib/novel_persistence/chapter_summary_repo.ex) 的版本条件写入防止旧摘要回灌。在 SessionHistory 准备后继请求时由真实已选来源撤销失效观察，只重读受影响材料。作者显式确认的独立设定与自动派生信息分别处理。验收须进一步读出下一章的实际判断。
+
+以下为旧账面实现的历史分工与证据。
 
 ## 1. 作者场景与已有证据
 

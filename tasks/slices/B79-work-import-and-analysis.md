@@ -3,10 +3,14 @@
 - 状态：**todo（2026-11-04 立项；契约已登记待建，实施未开始）**
 - 来源：作者 2026-11-04 原话「登记一个导入功能，1 可以直接导入 2 可以导入全文和分析」+ 两轮提问拍板（§2）。
 - 上游契约登记：
-  - [VS-00G §1 非目标 / §8 OQ8](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md)：「存量书稿导入 = 本包不做，登记独立 slice（盘点是其核心引擎，先建引擎）」——盘点是核心引擎的先建条件已由 VS-00G CP4 完成，本 slice 即该承接项。
+  - [VS-00G §8 OQ8](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md) 把存量书稿导入转出，本任务承接。下文盘点引擎及映射表是立项时的实现参照。[ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 已退役独立盘点服务。作者确认启动后，CP0 沿现行读取、提案、采纳和直接导入的授权边界核对全文分析方案。
   - [AU-14 §7 已知限制](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md)：存量书稿导入（粘贴旧稿→建档）不在 AU-14。
   - [45 §4.3 风格样本导入](../../docs/design/ui/45-guided-conversation-flows.md)：大量文本→提取分析态→特征卡片，是本 slice 文风分析的最小交互先例（落地语义以 §4 为准）。
 - 本任务不复制验收标准到第二份文档；契约与场景在 CP0 冻结时登记到既有落点（`docs/design/contracts/`、`quality/acceptance/`）。
+
+## 书稿迁入与后续分析
+
+保留 §2 作者已定的直接导入、可选全文分析、显式批次授权及撤销语义。经 Tauri 读取作者指定文件或粘贴文本，应用按卷章身份、来源与批次收据保存正文；确定性导入不经过模型改写。分析沿单主 Agent 按范围取原文，批次已获准的写入按该授权验证，越出批次的普通提案仍走人工采纳。覆盖按原设计软替换，撤销只作用于该批次，不能损害后来独立的作者编辑。跨书素材见 B97，本书参考资料见 B98。待作者确认启动。
 
 ## 1. 问题与判断
 

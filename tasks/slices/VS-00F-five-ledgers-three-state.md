@@ -1,13 +1,21 @@
 # VS-00F 五本账与三态对账（M3 主 slice）
 
-- 状态：**CP0–CP3、CP4a、CP4c-1/2/3 已有完成记录**（2026-10-05 按本文件 CP 表校准入口）：五账对象、维护/探索、规划消费、脉络面板、显式审读和四处置入口已落地并有历史 Tauri 证据；剩余收起态 rail 计数、定期化 LongRunTask 关联及 dismiss 的 Experience Engine 收编等仍保留，未重跑页面验收。
+- 状态：**todo（2026-12-09，恢复长篇审读与作者裁决的产品任务）**。本任务负责回答作品原先怎么计划、已采纳正文实际写了什么、承诺兑现到了哪里。下一步见[长篇审读与裁决](#长篇审读与裁决)。[ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 已取代五种账本状态机及独立对账子系统的架构决策。
 - 类型：Domain Ledger Slice（领域层，M3 阶段主任务）
 - 启动日期：2026-07-21
 - 所属契约：`docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md`
 - 上游：`08-novel-element-model.md`（§10 授权冻结/§11.2 立项指令）、`domain/25`（提炼钩子信封）、`VS-00C`（CP2 四栏摘要 + CP4 章计划 = 提炼数据基础，均已闭环）、`VS-04`/ADR-0010（采纳边界）
 - 领域拉动：M2 达标跑 Q5 实证（要角/题材随扩章批漂移，`tasks/NEXT.md` 2026-07-21 缺陷账）——07-19 复盘"机制层只在被领域要素拉动时才动"的正向案例
 
-> 本文件是 slice 入口。CP0 = 契约冻结 + 立项；CP1 起逐账落地，每 CP 走完整承重竖切面（提炼→对账→作者裁决→消费闭环 + 外部自动化真实页面验收）。
+## 长篇审读与裁决
+
+大纲说主角会守约，正文却已写出他违约。两份材料都可以是真的，偏离也可能是作者写到这里才发现的好转折。项目要让作者看到具体出处后选择改大纲、改正文、接受偏离或忽略误报。仅检索出两段话，仍把识别差异和作决定的全部工作留给作者。人物弧光、冲突、读者与角色分别知道什么、情绪变化、对读者的承诺，都是可能跨章累积的审读内容。[小说要素 §4.5、§5](../../docs/design/08-novel-element-model.md#5-三态与对账) · [AU-13 作者场景](../../docs/design/acceptance/author/AU-13-ledgers-and-reconciliation.md#1-我能做什么)
+
+在[同书连续创作](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)中，按产出标准每 10–20 章检查一次，作者也可主动发起。选一条能对照大纲与已采纳段落的承诺，指出截至目标章的兑现程度和证据范围。作者选择保留有意偏离，后续审读应尊重该决定。选择修订时先提交可审阅的候选，采纳前原稿不变。材料不足时说明已查范围。首例可通过同一创作伙伴按需阅读完成，若在真实书稿上反复漏掉重要偏离或作者无法追查来源，再评估哪一维需要专门维护。[愿景 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板) · [产出标准 §4.4](../../docs/product/novel-output-milestones.md#44-连续性标准)
+
+前向适配沿 [VS-00F 的统一主 Agent 审读路径](../../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md#统一主-agent-下的审读路径)。实际取材、意见、裁决和后继修订分别绑定其真实来源，优先复用会话交付、档案读取及采纳事务。
+
+下列 CP0–CP4 是原五账实现及其历史验收记录。
 
 ---
 
@@ -81,7 +89,9 @@ tauri/summary.json`。配套 test-support：slice_verify 四栏摘要 clause（�
 
 ## 维护 StateTrace 后续 checkpoint
 
-- 状态：**todo（作者 2026-11-13 选 A：新增最小持久 StateTrace 实体；需先冻结 schema/迁移设计并获授权；CP0 盘点 done，未实施）**。
+- 状态：**todo（维护及裁决的持久留痕）**。作者需能在重开后查到谁改了什么、基于哪版材料、改前改后结果如何。11 月 13 日作者要求最小持久记录，只有现有持久事实无法承载时才考虑新实体。随 [B67](B67-revision-aware-ledger-maintenance.md#修订后的有效依据) 取一个系统维护样本，随裁决取一个作者动作样本。核对成功变更、重复操作及回滚的真实后果，回看时不重发模型请求或再次写入。记录是否能解释变化由本小节验，当前事实是否正确由业务任务验。先核最少须持久保留的事实，旧五账专用表与独立回放栈继续按 ADR-0037 退役。[追溯设计 §10–11](../../docs/design/06-memory-context-and-trace.md#10-statetrace-与-memorytrace)
+
+以下为此前 CP 的设计、决策及盘点原始记录。
 - 来源：本文件 CP1 剩余登记、[VS-00F 契约 §3.2](../../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md#32-增量更新的自动通过首次契约化-25-93-policy)、[全量对账 B05/E10](../2026-10-27-design-to-execution-reconciliation.md#42-契约adr-与-schema)。权威账面每次真实变更须有 StateTrace；业务日志或面板可读不能替代权威变化回放。
 - 下一步：从章摘要/账面维护及作者裁决的实际入口盘点变更、事务结果、现有 StateTrace producer/存储/读取方，确定哪些已有记录、哪些只有业务日志，再冻结同源追踪与失败矩阵。该盘点不修改旧记录、不预建第二 trace 系统。
 - 完整后果：覆盖系统发起与作者发起两类合法权威变更，真实前后状态、来源与作品/会话/turn 关联可追溯；失败/回滚不产生虚假权威 diff，重复请求不重复变更；既有 Replay/Why 消费保存的事实，回放无 provider 调用与生产写入。章摘要维护的同源缺口若仍存在，须明确同批修复或具体承接，不能只补一处日志便关闭维护 trace 债。

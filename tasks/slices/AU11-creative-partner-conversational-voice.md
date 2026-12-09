@@ -1,10 +1,15 @@
 # AU11 Creative Partner Conversational Voice / 创作伙伴对话口吻
 
-- 状态：设计（backlog，未开工）
+- 状态：**todo（试写取样，核统一主 Agent 的引导与口吻）**。执行入口见[自然对话的真实交付](#自然对话的真实交付)。
+- 历史登记：设计（backlog，未开工）
 - 类型：Dialogue Prompt / Persona Slice（提示词层，非路由、非运行时）
 - 启动日期：2026-06-29
 - 来源反馈：路由校准 + 消除「思考中」验证期间的真实观察——trivial 输入「测试」回应「测试已收到，系统运行正常。随时可以继续创作或讨论。」（系统诊断腔）
 - 所属验收：`docs/design/00-vision-and-engineering-roadmap.md` §2 / §2.2（AI 引导式创作）；关联 `docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md`、`docs/design/02-dialogue-frame-and-micro-plan.md`（DialogueFrame.assistant_message）。
+
+## 自然对话的真实交付
+
+保留自然开场、讨论作品并给出有依据下一步的目标。SessionHistory 的统一 System 与作者原话形成请求，由 Provider 产生回复，ConversationTimeline 按正式历史呈现。无须创建 persona 路由、静态问候语或旧 Planner。用同一作者的模糊开场与一条明确修改要求核引导是否合宜、是否虚构事实或未经采纳写入；实际口吻由阅读样本判断。
 
 ## 1. 用户 / 系统目标
 

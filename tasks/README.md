@@ -95,7 +95,7 @@
 | [NEXT.md](NEXT.md) | 当前任务、后续候选和阻塞；只维护排期 |
 | [slices/](slices/README.md) | 各任务执行状态与恢复入口；索引只导航 |
 | [2026-06-14-design-v2-to-v3-absorption.md](2026-06-14-design-v2-to-v3-absorption.md) | 既有设计整合任务 |
-| [2026-10-27-design-to-execution-reconciliation.md](2026-10-27-design-to-execution-reconciliation.md) | 全量设计、v3 与后续 slices 的实现/验收/承接对账；§10 为跨任务裁决材料，§11–§17 记录裁决收口、候选规则、逐文件承接、元原则审查及整改排期；裁决结果与执行状态仍写回各原任务 |
+| [2026-10-27-design-to-execution-reconciliation.md](2026-10-27-design-to-execution-reconciliation.md) | 跨任务决策和历史逐项对账。当前查[§19 全池必要性与架构适配](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，初次退役复核见 §18，执行状态回各原任务。 |
 | [2026-11-13-project-operating-context-adoption.md](2026-11-13-project-operating-context-adoption.md) | 项目画像接入、机械校验、决策验收与证据边界；不替代产品任务排期 |
 | [历史执行记录](../docs/project-ledger.md#10-next-历史执行记录) | 从旧 NEXT 迁回的完成记录、历史 Order 与决策；不是当前状态源 |
 

@@ -77,7 +77,7 @@
 
 ## 20. B87 与 B89 的范围拆分（2026-11-24）
 
-作者已裁决 R09–R16 整体移交 [B89](B89-author-controlled-execution.md) A01–A08，B87 保留 R00–R08、R17–R19。旧范围与证据不改写；B89 暂缓、不反向阻塞 B87。见[历史 §20](https://github.com/tongsh6/ai-novel-studio/blob/b73ae2c0961594c409bcb12e9fe060ec17f7ace4/tasks/slices/B87-model-interaction-request-projection.md#L3749)。
+作者在 11 月 24 日将 R09–R16 移交 [B89](B89-author-controlled-execution.md) A01–A08，B87 保留 R00–R08、R17–R19。12 月 9 日 B89 已按有界委托重新核定设计，继续与 B87 的原签收范围独立。[历史 §20](https://github.com/tongsh6/ai-novel-studio/blob/b73ae2c0961594c409bcb12e9fe060ec17f7ace4/tasks/slices/B87-model-interaction-request-projection.md#L3749)
 
 ### 20.2 当前范围与依赖
 

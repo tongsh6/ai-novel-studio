@@ -4,6 +4,10 @@
 - 登记日期：2026-10-27；来源：`novel-output-milestones.md` 的 P2 目标尚无 500K 验收，`ReadingProjectionRepo` 的 `@audit_stage :p1` 不能直接复用为作品配置。
 - 上游：`docs/product/novel-output-milestones.md` §5 P2、[P1-word-count-audit](P1-word-count-audit.md)、[B39](B39-evidence-seeking-authoring.md)。
 
+## 现行长篇里程碑
+
+维持原触发。阅读投影与 Markdown 导出核相同正式正文；B67/VS-00F 用同作品的修订、角色和承诺持续性核质量。单章/总量按 P2 的设计口径，保留 P1 历史豁免和 I10 人工判断的独立性。先落实 P1 缺章/重复统计及作者资源安排，不能靠切大阈值或扩预填数据完成。
+
 ## 1. 目标与边界
 
 P2 是新的产品里程碑，不是把 P1 canonical 轮次改成 500K，也不是用脚本堆字：

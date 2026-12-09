@@ -1,9 +1,14 @@
 # AU10 Workbench Recovery TaskState / 工作台恢复态 task_state
 
-- 状态：checkpoint closed
+- 状态：**todo（恢复实际导出失败与终态的独立核对）**。执行入口见[导出完整性与失败](#导出完整性与失败)。
+- 历史登记：checkpoint closed
 - 类型：UI Contract Slice / Acceptance Slice
 - 启动日期：2026-06-17
 - 来源：`tasks/NEXT.md` Order 26；`docs/design/acceptance/author/AU-10-workbench-ui.md` SC-AU10-D2 / AU10-GAP-07 / AU10-GAP-11。
+
+## 导出完整性与失败
+
+沿 useBookExport 的原生选目录、WorkspaceChannel 的 export_work、ExportService、ReadingProjectionService 及 ExportDocument 核一份包含多章的正式稿。用户取消选择、空作品和读写失败须能分清。当前逐章读取错误分支会将该章映射为空列表，文件操作也可能抛错。若发生真实读取或写出错误，沿已有 reply/错误状态传回，不能把残缺 Markdown 报为完整导出。先核作者可达的输出失败与重试，保留成功文件、目录和正文逐章一致的判据。旧长任务日志和专用失败事件不作实施前提。
 
 ## 1. 用户 / 系统目标
 

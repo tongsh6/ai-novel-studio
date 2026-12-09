@@ -4,6 +4,10 @@
 - 类型：Agent Runtime Slice / Provider Runtime Slice / UI Contract Slice / Acceptance Slice
 - 启动日期：2026-06-29
 
+## 真实传输、失败与显示
+
+保留真实失败、取消/恢复、跨作品和官方供应商的原义务。Gateway 的实际 ProviderRun 与公开流，AuthoringSessionLog 的已提交历史，以及 WorkspaceChannel 的受理/终态分别取证。B71/B82 核真实消息和传输，B91 核恢复与诚实终态。无需恢复单独 DecisionTrace 及供应商活动面板来证明调用发生。
+
 ## 1. 用户 / 系统目标
 
 提升作者体感时，provider streaming 不能作为 `complete` 之外的可选支路，也不能用“不支持则回退旧 complete 体系”的口径落地。本 slice 的完整目标是把 provider 执行统一为一套事件流架构：所有 writer / evaluator / revision / conversation / tool provider 调用最终都通过同一个 provider execution stream 产生 author-safe progress、最终输出、失败、计费和 trace 事实。

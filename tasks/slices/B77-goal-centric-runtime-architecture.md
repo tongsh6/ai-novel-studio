@@ -7,6 +7,10 @@
 - 关联：[B50](B50-multi-agent-current-boundary.md)、[B52](B52-longrun-batch-draft.md)、[B71](B71-provider-message-fidelity.md)、ADR-0021 / 0027 / 0033、UA-01、04a、06、07。
 - 2026-11-25 职责查重：[B91](B91-agent-turn-step-execution.md) 在现有 Session/AgentRun/判断与工具链内处理多轮多步、反馈纠错和局部次数政策；不引入本稿的 Goal/EventEnvelope/WorkItem、Router–Worker、外部事件、Watchdog 或跨设备控制面。本稿 R1–R7 与 deferred 决定保持，既有运行链的限定重构不以本稿整体接受为前置。
 
+## 现有主线与研究边界
+
+B91 的运行、SessionHistory 的会话事实、B95 的窗口治理和 B89 的委托可分别验证。跨设备持久在线、独立任务调度与 Watchdog 只有在作者重开研究并证明这些边界无法满足具体操作时才进入设计。R1–R7 不作为当前主线的隐含实现清单。
+
 ## 1. 范围与目标
 
 形成一套可评审的 Goal-centric 持续运行目标架构，统一：
@@ -54,7 +58,7 @@ CP0 的“初稿文本产出完成”不等于目标架构 Accepted，不等于�
 - 当前 bounded / durable / LongRunTask / BehaviorState 分层若直接叠加 Goal，会产生重复等待与恢复语义。
 - TaskRunner 的真实异步执行仍是占位，不应在其上继续补新控制面。
 - ADR-0033 的统一运行事实、Transcript、观察和 checkpoint 是必须承接的执行底座。
-- B50 已记录多 Agent / 24×7 deferred；本次作者需求是重新评审输入，但不是自动实施授权。
+- 2026-12-09 将独立复核、有界委托和逐章交付分别适配到 B50、B89、B52。三项都不要求先建设跨设备常驻目标平台或 Watchdog。
 - 当前桌面 sidecar 不具备机器关机后的 24×7 能力，持续在线必须明确常开控制面和节点离线语义。
 
 ## 6. 评审后承接

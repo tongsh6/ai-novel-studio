@@ -1,8 +1,13 @@
 # AU03 Branch From History / 从历史会话继续
 
-- 状态：done（checkpoint closed）
+- 状态：**todo（恢复当前桌面入口的产品核对）**。执行入口见[从历史来源另开](#从历史来源另开)。
+- 历史登记：done（checkpoint closed）
 - 类型：Acceptance Slice / UI Contract Slice / Persistence Slice
 - 启动日期：2026-06-19
+
+## 从历史来源另开
+
+历史只读和新会话隔离可以与显式引用并存。WorkSessionsController.create、WorkSessionService.create 和 WorkSession 已接收来源会话/回合，当前 WorkbenchScreen 新建动作只传标题。优先复用同一创建入口，仅在作者明确选择某段同作品历史时，核实来源属于该作品及该回合，将出处交给新会话。旧历史仍只读，新 transcript 不复制整段旧对话，任何模型引用须有合法读取。用普通新建作对照。此项不恢复或续跑 R19 已退出的原 T7/T8 会话实体。
 
 ## 1. 用户 / 系统目标
 

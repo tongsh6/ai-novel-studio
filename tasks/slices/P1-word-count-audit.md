@@ -1,11 +1,16 @@
 # P1 Word Count Audit / 10 万字最小长篇正文有效字数审计
 
-- 状态：blocked（checkpoint A 闭环；B/C CP0/CP1 实现+artifact writer 完成；真实 Tauri 页面被 stale banner 语义阻断，待 AU08/投影新鲜度消费修复后复跑）
+- 状态：**todo（恢复现行阅读投影的数量审计）**。执行入口见[现行阅读审计](#现行阅读审计)。
+- 历史登记：blocked（checkpoint A 闭环；B/C CP0/CP1 实现+artifact writer 完成；真实 Tauri 页面被 stale banner 语义阻断，待 AU08/投影新鲜度消费修复后复跑）
 - 类型：Product Slice / Novel Output Milestone P1
 - 来源：`docs/product/novel-output-milestones.md` §2 统计口径、§3 阶段目标、§4.1 数量标准、§5 P1 Done、§7 #4、§8 验收产物；`docs/product/user-journeys.md` Journey D7 / G / J；`tasks/slices/P1-chapter-adoption-reading.md`「后续 checkpoint（未做）」。
 - 当前目标：在已采纳正文进入阅读投影并显示有效字数之后，补齐**确定性审计层**——把"哪些章是空章 / 短章 / 达标"和"是否达到 P1 门槛（单章≥1000、总≥100,000）"算出来，并让真实工作台的阅读消费者（ReadingMode）看得到，不达标的章节有明确标记。
 
 ---
+
+## 现行阅读审计
+
+ReadingProjectionRepo.toc 当前提供逐章正式正文字数，但作品 audit 为 nil，章状态仅按有无文本分空/正常。ReadingScreen 已能消费短章、缺章及重复数据。先从同一份正式目录与正文生成原 §6 的独立统计，沿 ReadingProjectionService → get_toc → 阅读视图消费，导出核相同正文。计划未成稿应可见，作者明确跳写不自动判为目录损坏，未给计划的作品保持缺章率不适用。首次用空章、短章及真实重复段与一次修订核对。原 banner 的原生失败保留，重跑入口改用当前 Tauri 阅读模式。
 
 ## 1. 产品目标
 

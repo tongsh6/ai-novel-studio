@@ -4,6 +4,10 @@
 - 来源：有效期已在普通 recall 路径验证，但 CA02 的专业创作事实读端口没有目标章或有效窗输入；本轮只读代码核对发现消费边界不一致，尚未运行数据库、真实模型或页面反例。
 - 上游：[AU09 有效窗原任务](AU09-validity-window-recall.md)、[CA02](CA02-writing-facts-context.md)、[VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md)、[B39](B39-evidence-seeking-authoring.md)。本项保护既有章节级窗口，不等待 B54 新建故事时间读模型，也不重复建设 B39 的求证循环。
 
+## 指定章节的事实窗口
+
+作品已写到第十章，作者回写第三章时，本书已确认规则与在第三章生效是不同判断。WorkArchiveService.read 和 WorkArchiveRepo 的规则/伏笔查询区分作品、种类、权威状态及可召回性，当前列表没有投影 MemoryItem 的 valid_from / valid_until。先沿相同的档案事实读源提供有出处的目标章适用性，保留档案浏览全书资料的能力。SessionHistory/RequestIR 区分可读的后文材料与当时可当作事实的材料，后继真实模型请求和写出的正文分别核证。显式目标归 B93、旧章改稿后的依据归 B67，原有实模条件与失败保留。
+
 ## 1. 作者场景与静态缺口
 
 作品已写到第 10 章，作者回到第 3 章续写或重写。设定 A 仅在第 2–4 章有效，设定 B 从第 8 章生效。模型必须知道本轮作用位置与材料适用范围，不能把“全书写到哪里”当作每次创作的目标，也不能把所有确认记忆一律标成当前必须遵守的事实。

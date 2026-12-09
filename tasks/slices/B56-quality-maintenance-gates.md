@@ -4,6 +4,10 @@
 - 登记日期：2026-10-27；来源：`worldrule_conflict`、`timeline_and_state`、`foreshadowing`、`serialization_retention` 在质量门实现对照中仍为仅设计/无运行钩子。
 - 上游：`docs/design/quality/31-novel-quality-gates.md` §6.1/6.3/6.4/6.10/6.12、[B54](B54-continuity-time-and-state.md)、[B39](B39-evidence-seeking-authoring.md)、I10。
 
+## 按作者问题拆开质量检查
+
+全面质量门仍 deferred。已采纳规则冲突用 VS-00G/Q1C 的有效规则与原文，两处时间矛盾用 B54/B64，伏笔与连载节奏用 VS-00F 的设计及进度。主 Agent 给出对应章段和证据范围，作者可接受偏离或指示局部修订。切实发生的冲突、被误报的有意转折及采纳后正文分别核对。是否需要机械阻断应由实际权限或数据不变量决定，文学判断只形成建议。
+
 ## 1. 范围与拆分原则
 
 四个质量门不能靠一个“质量门大全”任务假装闭环，应按阶段和读模型拆开：

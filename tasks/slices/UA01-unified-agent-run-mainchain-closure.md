@@ -1,8 +1,13 @@
 # UA01 Unified AgentRun Mainchain Closure
 
-- 状态：doing
+- 状态：**superseded（旧多层主链收敛批次）**。执行入口见[统一运行的责任转交](#统一运行的责任转交)。
+- 历史登记：doing
 - 类型：Turn Slice / Agent Runtime Slice / UI Contract Slice / Acceptance Slice
 - 启动日期：2026-06-29
+
+## 统一运行的责任转交
+
+单一 AuthoringAgent 负责当前目标、工具反馈、停止与重订阅；SessionHistory 和 AuthoringSessionLog 保留作者输入及事实，WorkspaceChannel 只交付对应作用域。原能力缺口中运行控制由 B91、模型投影由 B71、作者写入由 B46 统一验证。
 
 ## 1. 用户 / 系统目标
 

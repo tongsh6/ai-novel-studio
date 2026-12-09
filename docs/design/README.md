@@ -4,7 +4,7 @@
 
 > 模型交互协议候选的完整阅读入口：[VS-00M 配套规范与样例](contracts/model-interaction/README.md)。历史候选 Schema/派生样例通过固定 Git 归档查阅；[覆盖矩阵](acceptance/model-interaction-coverage.md) 与 [B87](../../tasks/slices/B87-model-interaction-request-projection.md) 相互关联，不另建协议/任务真源。
 
-> 2026-11-24 当前范围裁决：作者将原 R09–R16 独立为 [B89 · 作者授权治理与可控自动工作](../../tasks/slices/B89-author-controlled-execution.md)，现编号 A01–A08，明确重新排期后才恢复；[B87](../../tasks/slices/B87-model-interaction-request-projection.md) 保留 R00–R08、R17–R19，B89 不作为其完成前置。[VS-00M](contracts/VS-00M-model-interaction-request-response-contract-pack.md) 仍为共同设计入口，执行状态分别只在两份原任务维护；既有失败与未验收结论不变。以下日期记录保留原决策背景，当前范围以本条及原任务为准。
+> 2026-12-09 设计复核：[多 Agent 的按需独立复核](tech-stack/08-multi-agent.md#按需复核的架构适配)、[可撤销的有界委托](contracts/VS-00M-model-interaction-request-response-contract-pack.md#有界委托的当代执行边界)、[逐章批量初稿](04a-planning-and-long-run.md#统一运行的逐章交付) 各有设计入口。11 月 24 日的范围拆分保留：B89 承接原 R09–R16，B87 原签收范围独立。其它任务去向见[全池复核](../../tasks/2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)。
 
 > 2026-11-13：作者授权 Issue #4 的系统级设计与批次重审，确认**未发布/不兼容历史/所有新实体先存在性审计**；[VS-00M](contracts/VS-00M-model-interaction-request-response-contract-pack.md) 重构为唯一增量设计（Proposed，需先核对 Frozen 契约），[B87](../../tasks/slices/B87-model-interaction-request-projection.md) 登记 R00–R19、统一 clean/授权/创作质量最终验收；B86 C9 责任归 B87 R06，原历史证据保留。此处不是实施完成声明。
 

@@ -4,6 +4,10 @@
 - 登记日期：2026-10-27；来源：CA02 仍主要只有 STYLE_RULE/AUTHOR_PREFERENCE 记忆注入，`style_sample/writing_preferences/brief/feedback_patch` 的对象与版本消费未形成闭环。
 - 上游：[CA02-writing-facts-context](CA02-writing-facts-context.md)、`docs/design/domain/23-style-and-author-intent.md`、[B39](B39-evidence-seeking-authoring.md)。
 
+## 作品风格的适配边界
+
+维持独立风格对象治理的 deferred。本书已采纳的风格规则可由 read_archive 的 rules 读取，当前作者在会话内的写法要求进入实际请求。用一次“只在本章克制对白”核本章与后继章，区分任务内 brief、本书规则和 B97 跨书素材。出现真实编辑、版本比较或撤销后再核对象化需要。是否更像作者须由作者审读成稿，不能用命中字段或模型自评代替。
+
 ## 1. 问题
 
 当前 L4 已有最小风格记忆与规则注入，但这不等于风格对象体系完成：

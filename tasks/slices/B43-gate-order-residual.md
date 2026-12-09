@@ -1,8 +1,18 @@
 # B43：统一执行裁决与 Gate 残余——行为输入、幂等输入与回放
 
-- 状态：**todo（作者 2026-11-13 选 A：GateOrder 增加显式 missing_policy gate 并改 ADR-0005 门集合/顺序；CP0/CP1 done、CP2 Form R/Replay 已落地；CP2 剩余统一进门与 CP3/CP4 待实施）**。
+- 状态：**superseded（2026-12-09，保留动作发生前的授权约束，退役独立十三门改造）**。作者的一句讨论、允许开始创作、采纳具体文本是三种不同的授权。必须在产生相应后果之前核定目标、范围和权限，在真实提交后才能报告成功。每次只读讨论都穿过一套固定写入门序，无助于保护正文，还会阻塞原本可以进行的讨论。职责按下表归属。[愿景 §2.1–2.4](../../docs/design/00-vision-and-engineering-roadmap.md#23-产品形态判断驱动的创作伙伴2026-07-15-用户拍板收敛) · [采纳边界](../../docs/design/adr/ADR-0010-state-adoption-boundary-v3.md#最终决策) · [桌面动作契约](../../docs/design/07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)
 - 登记日期：2026-10-27；来源：12 门与 allow 路径已验收，但 blocked 页面、open_behavior/slot 顺序和同键异 payload 仍未闭合。
 - 上游：ADR-0005、[GATE-ORDER-CLOSURE](GATE-ORDER-CLOSURE-execution-gate-order-12.md)、[B40](B40-judgment-era-acceptance-reanchor.md)、[B49](B49-core-semantics-and-adr-review.md)。
+
+## 作者主权与动作回执
+
+| 必须保护的作者结果 | 独立责任 |
+|---|---|
+| 普通讨论可以继续。受影响的执行须先确定权限、目标与可用预算。需要作者回答时显示阻断原因及可行的下一步，过期答复不能启动新的创作。停止或重连后可追查实际结果。 | [B91 运行与控制](B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛)。章节目标缺失或歧义由 [B93](B93-nonlinear-authoring-coordinate.md) 核目标绑定。 |
+| 作者点击采纳，同一动作同内容重传只产生一次作品变更。同一动作标识带不同编辑内容必须拒绝，第二份内容不会获得第一份的成功回执。 | [B46 采纳与收件箱](B46-persistent-adoption-inbox.md)。目标已另被修改时由 [B47](B47-canon-freshness-and-conflict-detection.md#现行人物采纳) 核版本冲突。 |
+| 作者重开后能区分已写、未写及原因。失败和回滚不能留下成功变更。查历史不重复执行。 | 操作端沿上两项验作者可见结果。对持久来源、授权和前后效果的核对见 [VS00F-TRACE](VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)。 |
+
+这些约束的相对顺序属于产品契约。固定十三门、每个回复一份通用裁决对象和独立回放引擎，已由统一主 Agent 的设计取代。[ADR-0037 的决策范围](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)
 
 ## 1. 真实缺口
 

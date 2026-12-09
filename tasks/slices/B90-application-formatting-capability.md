@@ -2,6 +2,10 @@
 
 **状态**：**todo（2026-11-25 规划登记；尚未实施或验收）**。独立排期，优先级低于 B91；不作为 B87 完成前置。唯一执行状态源为本文件，排期见 [NEXT](../NEXT.md)。
 
+## 排版的当前材料与事务
+
+作者要求的变化只限分段时，选定实际章与版本，由主 Agent 提议必要位置，应用确定性应用允许的换行并校验全部非换行字节。经现有候选预览、采纳和 ReadingProjection 核结果。沿 ProseRevision/AdoptionRepository 验源版本、范围与无改动反馈；是否需一个新的工具操作在 CP0 查重后决定。
+
 ## 1. 来源、目标与范围
 
 作者于 2026-11-25 明确：排版不是核心价值，若继续解决应单独起 slice；应用提供可靠能力给模型调用。同次讨论确认另起 [B91](B91-agent-turn-step-execution.md) 处理多轮多步和局部两次限制。本任务继承 [ADR-0029](../../docs/design/adr/ADR-0029-prose-formatting-plan-v3.md) 与 [B28](B28-whole-chapter-revision.md)，承接 [B87 §28](B87-model-interaction-request-projection.md#28-排版与多轮多步的独立承接2026-11-25) 中 P2 的排版产品交付目标。
@@ -14,7 +18,7 @@
 
 ## 2. 已核实基础与查重复用
 
-登记基线：`develop/dialogue-based-novel-workbench`，HEAD `6598b151bf33bd6b81c8faf3db52c540c969c141`。既有机制已经接线，本任务不是从零实现排版。
+下表是登记基线 `6598b151` 的历史复用清单。12 月 8 日在 `f448832d` 复核，旧独立排版分析器和 Writer 包装已退役。下次 CP0 从现行 [正文工具](../../apps/novel_application/lib/novel_application/agent_tools.ex)、[正文修订](../../apps/novel_domain/lib/novel_domain/prose_revision.ex) 及采纳事务核对换行授权、预览与字节保真。优先级由连续创作中实际出现的排版需求校准。
 
 | 责任 | 既有 owner | 取舍 |
 |---|---|---|

@@ -5,9 +5,19 @@
 - 2026-10-29 本轮范围：CP0 冻结 + CP1 对象级基线比较/自动 stale 检测 + CP2 采纳重 gate/receipt 前后版本/幂等；**不做**真实 Tauri/长跑/页面矩阵（CP3 交接 Lead）。
 - 上游：[AU05-canon-conflict-recovery](AU05-canon-conflict-recovery.md)、[AU05-file-level-closure](AU05-file-level-closure.md)、[B28](B28-whole-chapter-revision.md)、[B29](B29-existing-character-role-revision.md)、[B36](B36-localized-revision-algorithm.md)。
 
+## 正式目标及可操作资格
+
+已展示候选属于哪个工具调用，与它是否还能修改该对象是两个事实。对同一人物两份候选，从可核的读取事实绑定目标与基线，采纳时在同一数据库事务按作品及当前对象重核。候选只改简介就只影响经作者授权的字段。另一个真实提案可单独展示；过期时解释缘由，不靠 UI 隐藏同文候选。先核真实采用或拒绝两个分支。
+
+## 现行人物采纳
+
+**todo，2026-12-08 重新核对 O2。** 现工作台支持同一人物存在待处理候选及跨会话裁决。当前人物提案允许指定 `character_id`，采纳事务按作品及人物身份取当前行，再写入候选属性。正文修订有源版本比较，人物写入路径未见相应比较。R19 的跨会话正例证明了已选人物更新及后续取材，尚未证明两份候选先后写同一人物时能保护较新的修改。尚无本次观察到的真实作者丢失修改事故。[采纳事务](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) · [R19 签收范围](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界)
+
+先沿两份候选各自形成、作者采纳其中一份、再打开另一份的正常路径核对。在对象已经变化时，作者能看到变化并重新决定。旧候选不能静默覆盖较新的正式字段或取得虚假的成功回执。已有同一候选的重复裁决保护与不同候选的来源版本分别验证。人物身份歧义归 [B48](B48-character-revision-noop-and-ambiguity.md#现行人物选择)。
+
 ## 1. 问题与目标
 
-当前系统能处理“候选自己声明有冲突”的情况，但真正的持久事实安全还需要：
+原任务登记时，系统能处理“候选自己声明有冲突”的情况，持久事实安全还需要：
 
 - 候选与当前 canon 的冲突由系统按真实对象和版本发现，而不是靠模型或候选自报；
 - base revision/fingerprint 变化后旧候选被识别为 stale，不得继续写入；

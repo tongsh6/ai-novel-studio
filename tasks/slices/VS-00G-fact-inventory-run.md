@@ -1,11 +1,21 @@
 # VS-00G 设定盘点运行链
 
-- 状态：doing（CP5e A2/A3 当前 HEAD 真实 Tauri 复验 PASS；CP5 余项=触发 C、假定寿命催办、works 级假定、记忆类注入富化）
+- 状态：**todo（2026-12-09，恢复从正文整理设定与处理暂定内容的产品任务）**。作者可以先写书，在需要时让同一创作伙伴整理档案。未确认的想法要与作品事实区分。当前入口见[从书稿整理设定](#从书稿整理设定)。独立盘点服务与工作假定管理子系统按 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 退役。
 - 所属完整闭环：VS-00G 承重事实完备性与补全回路 CP4/CP5
-- 当前 checkpoint：CP5a-d done（字段位+生命周期/盘点暂定候选/【暂定】注入/暂定设定区）；
+- 历史 checkpoint：CP5a-d done（字段位+生命周期/盘点暂定候选/【暂定】注入/暂定设定区）。
   CP5e（SC-AU14-A2/A3）已有历史 Tauri 证据，是否当前 HEAD 复跑通过需另行核对；余项=触发 C、works 级假定、记忆类注入富化
 - 验收锚点：`docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md`
 - 契约锚点：`docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md` §3.3 / §5 / §7
+
+## 从书稿整理设定
+
+档案为空时，正文里仍可能已经写清人物关系、世界规则、伏笔、文风或写作约束。作者有权自由开写，也有权要求 AI 从已写内容整理出可用档案，区分有出处的提炼、全书规划建议和待作者决定的假定。要求作者先填完设定，或把模型为续写所作的猜测当成确认事实，都会妨碍这一创作方式。[愿景 §2.2](../../docs/design/00-vision-and-engineering-roadmap.md#22-ai-引导式创作) · [VS-00G 的作者问题与裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#1-范围与真实作者问句)
+
+首例取同一书稿中一条明确写出的设定和一个正文未交代的动机。作者说“整理一下这几章的人物和设定”，创作伙伴按需读原文，列出处和未覆盖范围，供作者逐项采纳、编辑或舍弃。作者要带着暂定动机继续试写时，应能看到其暂定性质和依据。否决后，下一轮写作不能把它当成既定事实或自动重提，已确认的其他设定继续有效。保留作者主动盘点、因审读发现缺口而整理、对话内适时提议且可关闭的需求。分级暂用及三类产出的原裁决见契约 §8。先用一个作者动作核效果，专用运行角色、固定全量材料包、按章数催办的必要性另以作者负担和漏项判断。[AU-14 作者场景](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#1-我能做什么) · [暂定设定与作者裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#8-裁决记录2026-07-22-用户拍板--建议默认)
+
+当前工具分工和待核的读写边界见 [VS-00G 的统一主 Agent 盘点路径](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#统一主-agent-下的盘点路径)。本轮首例同时对照模型实际读到的原文与作者处理后的档案。
+
+以下为原独立盘点运行链的分期及历史记录。B79 仍负责书稿迁入及作者明确授权的批次分析。
 
 ## 1. 用户 / 系统目标
 

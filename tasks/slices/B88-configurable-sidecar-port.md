@@ -4,6 +4,10 @@
 - 来源：B65 release 打包 Origin 采集受阻——`frontend/src-tauri/src/lib.rs` 硬编码 `SIDECAR_PORT = "4658"`，release app 无法在不改产品的情况下用代理占位转发；作者裁定“端口可配置应该成为一个产品功能”。
 - 关联：[B65](B65-local-http-websocket-origin-boundary.md)（release Origin 采集受益，但不是本任务目的）、[SU04](SU04-desktop-sidecar-packaging.md)（release 生命周期/端口冲突）、[B71](B71-provider-message-fidelity.md)（多实例/调试互不干扰）。
 
+## 端口与打包消费者
+
+Rust 启动时确定端口、传给 sidecar，并以同一个值供桌面 HTTP/WS 启动使用。先核静态 CSP 与 OriginPolicy 的允许面，保留默认 4658 和 loopback 限定。自定义端口或遇占用的真实打包运行应给出清晰效果，不以增加测试专用端口证明产品功能。
+
 ## 1. 目标
 
 把 sidecar 端口从编译期常量变成运行时配置，默认保持 4658；支持端口冲突回退或作者显式配置；前端 API/WS、CSP 与来源策略跟随同一端口。仍只绑 `127.0.0.1`，不扩远程监听。

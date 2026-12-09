@@ -4,6 +4,10 @@
 - 登记日期：2026-10-27；来源：连续性设计包含 `timeline_event/state_snapshot`，生产尚无同名对象，MemoryItem/Ledger 可能承接部分语义但没有 Accepted 映射。
 - 上游：`docs/design/domain/22-continuity-model.md`、`docs/design/notes/2026-10-26-story-timeline-management.md`、[B39](B39-evidence-seeking-authoring.md)、[B56](B56-quality-maintenance-gates.md)。
 
+## 适配单主 Agent 的启动条件
+
+维持完整故事时间模型的 deferred。先随 B67/VS-00F 从已采纳正文验证明确的先后、相对天数与不确定表达。通过 read_chapter/search_prose 读取两段真实材料，再在下一请求看它是否分清叙述顺序、故事时间和角色知情。原 CP4 的真实求证证据门槛保留。只有按需重读不足以回答具体时点问题时，才讨论附稳定章节与版本的派生读模型。
+
 ## 1. 为什么不直接建表
 
 “没有同名模块”不等于语义完全缺席：

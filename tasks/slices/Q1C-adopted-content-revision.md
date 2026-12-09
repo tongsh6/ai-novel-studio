@@ -1,6 +1,6 @@
 # Q1c 已采纳内容修订：保留/替代、覆盖确认与后续上下文
 
-- 状态：**CP1–CP4 done / CP5 done / Q1c closed（2026-10-21 收口）**
+- 状态：**todo（现行已采纳设定的修订与后续取材）**。10 月 21 日原批次 CP1–CP5 的签收范围和随后原生失败原样保留。当前从[替代一条正式设定](#替代一条正式设定)进入。
   - A1 已拍板：`SUPERSEDED` + 双向 revision link；enum/schema/migration/domain/application/UI 已落地。
   - 正式 browser 场景 `q1c-adopted-content-revision`（`slice_verify`）PASS：来源设定采纳 → 修订命中 accepted 目标 → 覆盖确认 → 旧版 `SUPERSEDED` / 新版 `CONFIRMED` → 追问读新值。
   - 四条拒绝矩阵：歧义（application）、stale / 跨作品（persistence 事务 guard）、放弃（application）；AU-05/09/12 由既有 application/domain 测试覆盖。Tauri 页面回归尝试 AU-05/AU-09 失败（既有场景漂移，未作为 Q1c 证据）。
@@ -9,7 +9,13 @@
   - 2026-12-06：旧专属 batch 已退役；现 `TAURI_NATIVE_ARTIFACT_TAG=<唯一标签> bash scripts/quality_accept.sh q1c-adopted-content-revision --surface tauri --provider slice_verify` 由统一 runner 调用原 driver/verifier。历史原生未签事实不改写。
 - 类型：Journey D5 / Q1c；作者主权与 canon 修订边界
 - 上游：`tasks/slices/Q1B-live-archive-recheck.md` §9/§10（第十轮提出“保留或替代”，未执行）；`docs/product/user-journeys.md` D5；`docs/design/contracts/VS-04-adoption-boundary-contract-pack.md` §2/§4；`docs/design/adr/ADR-0019-adoption-status-transition-v3.md`；`docs/design/adr/ADR-0027-author-obligation-state-v3.md` D5；`docs/design/06-memory-context-and-trace.md` §4.4
-- 队列：`tasks/NEXT.md` Q1c（唯一 next）
+- 当前排期见 [NEXT](../NEXT.md)。
+
+## 替代一条正式设定
+
+作者说“把已经保存的设定改成这个版本”，不能留下两条相互矛盾的现行规则。[AdoptionRepository.adopt_world_setting](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) 的现行路径新建 CONFIRMED 记录。[MemoryItem](../../apps/novel_persistence/lib/novel_persistence/schemas/memory_item.ex) 已有版本和替代关系。沿主 Agent 读取原对象、提交绑定目标与基线的设定候选，经工作台确认实际覆盖范围，再由同一采纳事务退旧立新、记录作者决定。提案应区分新增和替代。历史回看保留原文，档案与后继实际模型请求只把新版本作为该项现行事实。作者舍弃候选或原基线已变化时，原权威记录不得被错误改写。
+
+首例只改一条设定，核对采纳前、采纳后及重开后追问，再核同名或过期目标的实际业务结果。原 scoped 原生失败仍是缺证。已有旧脚本、旧确认卡和历史计数不决定现版本是否完成。[采纳契约](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md) · [B47 对象版本](B47-canon-freshness-and-conflict-detection.md)
 
 ---
 

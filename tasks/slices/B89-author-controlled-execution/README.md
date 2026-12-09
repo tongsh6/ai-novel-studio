@@ -6,7 +6,7 @@
 
 ## 1. 开工与范围
 
-每批以本 README + 当前一张 Axx 卡启动独立会话，自行读取仓库原文与真实消费者。先核 B89 当前状态；deferred 期间不得因卡片存在或 B87 批次已结束自动实施。
+每批按 B89 总任务、对应 Axx 卡及 VS-00M §7 取证。当前从作者可理解的一份有界委托设计进入，按真实依赖安排实际交付。旧卡下方所列专职 Gate、四套处理器和历史 driver 皆须服从卡首的前向适配，未实测不签收。
 
 1. 核最新分支、HEAD、工作树与他人 WIP，读取 AGENTS.md、tasks/README.md、tasks/NEXT.md、项目画像、B89 总任务、当前卡、必要前置与 Frozen 契约。愿景 → 元原则 → 设计 → 任务规划 → 实现；不以现役代码或既有测试自动证明设计正确。
 2. 回答 Contract/Invariant/Boundary/Consumer/Proof/Acceptance Driver/Exploration 七问；逐一列新增模块、字段、表、Schema、工具、事件和配置的现存等价物、真实消费者及 reuse/refactor-and-retire/truly-new/reject 裁决，无新增也写 none。

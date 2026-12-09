@@ -1,8 +1,12 @@
-# B91 · Agent 多轮多步执行、反馈纠错与统一预算
+# B91 · 目标驱动的 Agent 多轮多步执行、反馈纠错与运行生命周期
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、轮步归属、异常终止、离线/live 恢复、作者续行事务及跨轮预算授权阶段性实现见 §13.1–§13.6）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing**。B87 已按应用范围结案，B91 独立推进作者交互和运行生命周期。CP0/CP1 的既有机制记录见 §12.9–§12.17，CP2 的实现与定向原生证据见 §13，CP3 与完整 DoD 尚待签收。[B87 签收范围](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界) · [执行顺序](../NEXT.md)
 
 ## 1. 来源与作者效果
+
+2026-12-09 作者确认[目标驱动执行与固定步数退出](#目标驱动执行与固定步数退出2026-12-09作者裁决)，以 [VS-00L §20.8.8](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#2088-目标驱动执行真实终态与资源边界2026-12-09作者确认b91-待实施) 为当前设计依据。先取消固定步数限制、核真实终态及后续模型事实供给，再推进 12 月 8 日已定的[作者交互与执行生命周期](#作者交互与执行生命周期前向核定2026-12-08独立后续义务)：候选及时交付、必要等待、多问题及裁决后继续/结束、真实无进展处理、原生验收。恢复/控制、重复或异内容输入、过期回复及迟到结果保持原义务，S4 独立缺证保留。下文旧预算与已退役实现记录仅作历史；与本次裁决冲突的普通任务固定 grant/步数扩容规则不再作为实施要求。
+
+承接 [B43 的执行约束](B43-gate-order-residual.md#作者主权与动作回执)。讨论和只读求证可以继续。实际执行前须核当时的作者授权、目标及剩余预算，缺少决定时向作者说明缘由和可行下一步。补充要求、重连或重新规划后保留已提交效果，同一指令至多执行一次，过期答复不能接管另一项工作。重开后仍能区分已完成、受阻和未执行。
 
 作者于 2026-11-25 要求独立处理“两次就耗尽”的限制，并提出应用应具备“n 轮、每轮 n 步”的概念，参考 DSH。本任务采用其轮、模型交互步、传输尝试分层的思想，重构项目已有运行链。
 
@@ -31,7 +35,7 @@
 - 后续独立输入与运行中 steer 分开；复用现 `receive_input`、`record_steer`、goal.version 与 interrupt_state。运行中补充何时生效、旧目标后续动作何时失效，要由持久化后的同一事实决定。
 - 同一授权目标未完成时，复用现有继续/重规划机制判断下一动作；需要进入后续运行轮时保留原目标、累计资源和触发来源，不能重新开 run 清零绕预算，也不能伪装作者新发了消息。
 - DSH 的自动 Goal Round 是额外的续轮策略，不等于普通 Turn 内的工具循环。本项目先核已有 goal、使命、计划和继续入口，只处理当前会话中已有有效授权目标的继续，不引入平行 Goal 对象、外部事件入口或新工作队列。是否需要独立续轮计数及其 owner 在 CP0 明确。
-- 本任务不扩大作品/目标范围；新增授权模式、长期委托和自动采纳归 B89，Goal 持续运行架构归 B77，多 Agent/24×7 归 B50。既有作者授权有效的目标内连续工作不等待这些任务整项完成，也不解除其各自暂停决定。
+- B91 负责当次作者目标内的持续执行、控制与资源。额外委托和自动采纳归 [B89](B89-author-controlled-execution.md)，逐章批量归 [B52](B52-longrun-batch-draft.md)，独立复核归 [B50](B50-multi-agent-current-boundary.md)。B77 的跨设备常驻研究另行判断。
 
 ## 3. 当前缺口与存在性审计
 
@@ -54,7 +58,7 @@
 
 1. 可纠正的结构/参数/材料错误作为真实反馈进入同一 canonical；模型基于反馈继续下一逻辑步。未知/损坏容器只报告已确定的问题；不能通过修改模型原文制造合法输出。
 2. 每次真实调用都入账；协议纠错、应用范围校验、专业角色和可选传输恢复不能各自重置计数或相乘重试。逻辑步、工具派发、网络尝试和实际写入分别可核对。
-3. 运行预算以现有唯一 owner 派生和执行；局部限制如仍有必要，须有明确作用层、配置来源、消耗口径和证据。默认值在 CP0 按真实任务成本与可中断性核定，不先把 2 改成另一任意常量。
+3. 真实资源约束以实际必要性和现有唯一 owner 为准。2026-12-09 作者确认普通任务无默认固定步数或步数硬帽；实际计量保留，不作任务完成条件。复用实际容量、超时、取消和安全重试；新增资源策略须先证明真实需求，不恢复旧预算审批或将 8 换成其他任意数字。
 4. 目标有证据达成时结束；需要作者消歧或新授权时等待；用户取消、确定性程序故障、资源耗尽时停止并保留准确原因。普通可修复工具失败不能无差别地变成整个目标失败。
 5. 重复失败的停止判断必须结合相同输入、真实结果与是否有新信息；相同错误码但参数正在改正不等于无进展。使用现有历史与预算，不为判断进展另起一层付费模型或关键词路由器。
 6. 网络结果不确定时先核真实副作用；已有结果不重复执行，未确认结果不冒充成功。恢复、续轮、重规划和新 run 均不得继承已失效授权或把旧消耗清零。
@@ -103,7 +107,7 @@
 - B87 R08 保留意图、对象消歧、授权、材料来源/coverage 与说明真实性；R17–R19 保留既有不变量及实际改动回归。B91 的新运行目标独立验收，不设为 B87 整项前置；若保留判据确被本机制缺陷阻断，按具体场景记实际依赖，不能通过移交把 FAIL 改 PASS。
 - 2026-11-25 历史调度见 [B87 §34](B87-model-interaction-request-projection.md#34-作者重新排任务顺序2026-11-25)：原定先交付 R17，再以 CP0 核 R08 §33 具体依赖；2026-11-26 最新作者调度由 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 及本任务 §10 覆盖，提前开 B91 并在必要运行依赖解除后先补 R17。不能将两次改成任意更大数字、预判更多步骤能通过全部语义、或把 S4 超时直接归为本任务根因。B91 仍是独立 slice，不改变其完整 DoD，不自动成为 B87 全项前置。
 - 已查重 [B77](B77-goal-centric-runtime-architecture.md)：其 Goal/EventEnvelope/WorkItem 所有权、Router–Worker、外部事件、lease/Watchdog、跨设备控制面和 R1–R7 属延期的整体目标架构评审。本任务仅在现有运行链内统一循环和资源政策，不恢复 B77 或复制其新架构，也不把其整体接受作为前置；等待/恢复的共同术语按实际责任映射，不重复建账。
-- B89 继续 deferred，负责新增授权模式、风险、委托、自动采纳与 Smart。本任务负责在已有授权内怎样持续执行，不扩大既有授权的跨轮有效范围；每次续轮重核现授权、目标版本和资源。额外长期委托与自动采纳仍归 B89，不改变 B50 多 Agent/24×7 的延期决定。
+- [B89](B89-author-controlled-execution.md) 负责有界委托、风险、撤销和自动采纳。B91 在已有合法授权内持续运行，每次续轮重新核定目标、预算与权限。
 - B90 的排版能力可复用本任务已交付的公共运行机制；两任务 CP0 可独立进行，不互等完整 PASS。B91 在候选中优先于 B90；当前 B87 主线不因本次登记自动暂停。
 - 以上为规划登记时的边界；CP0 最新具体映射、默认资源政策和契约变更见 §10。不得把方向认可、文档完成、机制验证、真实模型或产品完成混为同一状态。
 
@@ -497,5 +501,119 @@ S0 是前置退役检查点，不代替 S1–S4。不得为兼容旧测试保留
 ### 作者交互与执行生命周期前向核定（2026-12-08，独立后续义务）
 
 作者批准 B87 先修真实交互与旧材料供给，B91 承接运行控制。现役 `AuthoringAgent` 源码核定：propose_* 普通工具循环只存工具交换、state.artifacts 累积，候选可操作交付与等待/终态耦合；ask_author 固定暂停、回答固定再次调用模型，多个问题只留最后一项，问题交付未同时生成候选裁决动作；最大步数走 finalize_completed 不等于目标达成。按愿景/本任务§1：真实交互交付独立于 Run；非阻塞继续独立工作，只有剩余目标真实依赖裁决才等待，收到决定可继续或机械可证目标达成时直接结束，拒绝/失败/部分裁决/超时不冒充完成；不自动复活已结束Run，保持作者授权、会话归属、累计资源和现唯一owner，等待释放物理执行资源。先证明最小现役合同，不恢复退役多Agent/Goal/DAG/事件框架；新增结构、等待表达及重连策略尚待B91独立核定，不阻塞B87实际裁决供给，旧真实等待/恢复证据保持。
+
+### 目标驱动执行与固定步数退出（2026-12-09，作者裁决）
+
+**状态：doing，阶段1–4实际应用集成通过；阶段5真实桌面已证必要等待/同 Run 回复、独立候选、一次目标连续交付第3–12章、运行中采纳及后继供给、离开期间完成与恢复、真实连接失败及恢复。业务内容准确性/篇幅部分通过，连接状态刷新与原生多页翻阅仍缺闭环证据，不代签整体完成。** 初始代码基线 8594a3c9，固定 `@default_max_steps 8` 与 20 硬帽由 e16f0584（2026-12-07 02:28）引入，9d10d657 修改终止处理及文案但仍走 finalize_completed。没有核到 8/20 作为普通任务统一上限的作者裁决或任务依据。初始 `AuthoringAgent.start_turn` 接收 max_steps/author_limits.max_steps，普通 UI 无用户主动配置入口；run_state_dto 供应 remaining_steps 但后续模型实际请求不知应用停止原因。此处不把历史开发者署名解释为作者业务授权。当前实际实施及验收证据见下方阶段1检查点。
+
+**真实 dev 反例（北京时间 12月8–9日）**：旧默认会话「一直写，直到第12章写完」的8次模型请求均 HTTP200，只产生第3、4、5章及重复候选，目标未完成而状态 completed；新会话 09445695-7c0c-4d45-8205-13816f573125 在 00:21:06 创建，隔离历史正确，正式作品仍可读。00:21:29 的人物档案任务8次成功调用（概况/人物/正文搜索/5章读取），无新候选就完成；00:22:11 追问为什么结束，实际 pcall_mxewqd2n_49 请求27条 messages 无真实停止原因、无剩余步数、无应用结束提示，后继回答误称断线，补生人物候选并被作者采纳。00:23:10 的人物关系盘点8次成功读取（人物、目录、6次正文搜索），无最终盘点答复。新会话首个有效请求 2910 tokens，最后52872；不是旧会话整段串入，长历史治理仍归 B95，不用固定步数掩盖。原件为实际 log/llm-calls/dev/2026-12-08.jsonl 第28–35条、2026-12-09.jsonl 第2–9、10–11、12–19条及 log/app/dev/2026-12-09.jsonl、真实会话只读 HTTP。首次 Strata 连接拒绝为独立真实失败；后续 Splash 无该故障，不混因。作者已手动确认此前同源重复显示问题解决，相关修复 8594a3c9；不代签其未运行的 DB 集成或全部回归。
+
+**当前实施顺序（五阶段，替代先候选再处理固定步数的旧顺序）**：
+
+| 阶段 | 目标与最小闭环 | 独立判据 |
+|---|---|---|
+| 1（P0） | 取消普通任务固定 8/20 步、max_steps/remaining_steps 配置/消费；实际终态与关键事实同源供应。先核现 AuthoringAgent/SessionHistory/AuthoringSessionLog/TurnResult/Channel/UI 与现真实容量/超时/取消，不恢复旧预算框架。 | 同一有效目标可跨越第8、20步完成（确定性有进展序列），简单任务仍可一步正常结束；实际取消、资源限制、失败与部分交付可辨，已提交事实保留；后继模型实际请求能知道真实停止原因。不为实模凑步数或强制额外推理。 |
+| 2（P0） | 候选及时独立交付，真实作者动作、待裁决成果与正式作品分责；本轮进展供后续执行，不等待整个 Run 终态或擅自写 canon。 | 多步生成 A/B，各自真实交付/可裁决且无同源重复，早期采纳/舍弃不丢失、作者可继续独立工作，重复创作场景按真实目标区分有意多版本。 |
+| 3（P0） | 只在确实依赖作者决定时等待，支持多问题、决定后继续/直接结束、补充/停止/恢复及迟到结果；复用现 owner 和控制边界。 | 不需要答复时不阻断独立工作，必要等待可恢复且释放物理执行资源，真实取消不冒充完成，作用域/过期回复/已提交效果不退化；不自动复活终态 Run。 |
+| 4（P1） | 基于实际材料与成果识别确有价值的无进展反例，复用来源、版本、覆盖、反馈和已有历史；不建通用循环评估器或新模型评审。阶段1仍保留真实资源与取消边界；若实证出现无进展风险，可将最小必要处理前移，不为假想风险加固定次数。 | 同源未变重复读取或同一不可修正错误可据事实停止；不同章/不同版本/真实纠错或有意不同候选不被误拦。 |
+| 5（P0） | 在当前桌面产品完成集中真实验收，结合作者真实创作反馈。 | 人物档案生成并交付、人物关系盘点、连续创作至第12章（分别核候选生成与正式采纳，不把二者混同）；正常一步、多步、等待/控制及资源终态；同源请求/响应、实际原生显示、历史与作品事实对账。B91 S4 原有效独立缺证不代签；先独立定义判据，不以固定 Token 或调用数判断文学质量。 |
+
+取舍依据见 VS-00L §20.8.8。按 AGENTS 先查重、再核现役契约字段与全部消费者、实施与独立验证；不新增 DB 表/Agent/Goal/DAG/预算框架，不恢复已退役实现。B93 大纲错误等真实前置缺陷按 NEXT 原条件处理，其他任务池排序不扩大。此裁决仅更新文档，不启动代码、不新增数据库/工作树、不重启 dev、不触发模型；保留所有既有真实证据与作者数据。
+
+**阶段1检查点（2026-12-09，基线 8594a3c9）：**
+
+- 主工作树直接实施：删除 `AuthoringAgent` 的默认8步、20硬帽、max_steps 参数解析及步数到限走 completed 分支，退役剩余步数 DTO；前端 `schemas.ts`、`socket.ts` 同时移除 author_limits、remaining_steps 及无消费者的参数/类型。保留真实 step_count、现请求容量、超时、取消、唯一 owner 与作者裁决边界，不新增配置、预算框架、数据库表或执行实体。
+- 直接回归用例 `AuthoringAgentTest`：同一作者目标连续21次不同线索检索，每次核上一轮实际工具响应已进入下一次请求，第22次模型响应正常收束；核唯一作者输入、21个工具交换及同一 run 的完成状态。该集成用例已编写，尚未执行（本轮无建库授权），不代签跨步数实际通过。
+- 真实工程证据：`mix compile --warnings-as-errors`（首次发现已无消费者的 finalize_completed 默认参数，删除后复验通过）、`mix format --check-formatted`、`mix xref graph --format cycles --label compile-connected --fail-above 0`、`mix run --no-start scripts/arch_check.exs`、生产源码旧步数参数引用查重及 `git diff --check` 通过；前端 `pnpm typecheck`、`pnpm lint`、`pnpm test -- --run` 通过（14文件、102测试）。未启动桌面、调用真实模型或创建数据库/worktree；保留进入任务前的66项文档WIP，未提交/推送。
+- 阶段1尚未完成：实际取消/失败目前仅有段终态和 Interaction 系统文案，未形成后继模型可消费的真实停止事实；正常/部分完成及 Provider 真实截断语义仍需核定，不能将停止等同目标达成。下一步沿现 SessionHistory/AuthoringSessionLog/RequestIR 同源合同补齐终止事实及实际请求证据，再验证21步/一步/资源与取消回归，之后进入独立候选交付。需要真实后端集成验证时另获一次性独占合成测试库授权，常驻库不作测试沙箱。阶段2–5与原 S4 剩余验收不变，B91 保持 doing / NOT PASS。
+
+**阶段1继续实施：终态与后继模型事实（2026-12-09，基线仍 8594a3c9）：**
+
+- 复用现 AuthoringAgent.persist_transition 与 AuthoringSessionLog 短事务；正常模型响应、等待作者、真实取消、失败和 Provider 明确输出不完整分别携带 transition_reason，段 header、TurnResult.agent_run 和 canonical scope_update 同源提交。后继运行实际选窗按既有 RequestIR 供给该事实；不把历史等待/结束变成当前授权、主动 Base 或目标完成判据，不补造历史缺失原因。空白模型答复不再由应用编造完成文案；明确截断的原始非空文本仍保留，失败通知与原始模型内容分责。恢复执行时段当前原因清空，原始等待事实不重写。无新增表、框架、验收入口或生成器。
+- 独立产品直接验证：现 Agent 集成用例补正常/等待/取消/失败及下一次模型真实请求中可见原因，新增 Provider 输出截断后保留原文、终态失败且后续仍供给真实原因的反例。原21次不同检索/第22次正常回应判据保持，相关集成尚未运行（未获建库授权）。RequestIR 直接测试核等待事实既不是主动 Base，也不能作为压缩替代依据，并核三种真实 wire 保留该事实。初次修改将既有合法资格更新排除在压缩替代判据之外，导致1个旧测试失败；收窄为只排除新运行变化事实，复验99/99（0 failure），未弱化旧断言。
+- 本次实际证据：Common 全量99/99，SessionHistory 直接测试10/10、Presenter 5/5（MIX_ENV=test mix run --no-start，不启动 DB），strict compile、format、xref 零循环、arch_check、git diff --check 通过；前端 typecheck/lint/14文件102测试通过。当前主工作树唯一，未新增 DB/worktree、启动桌面、触发真实模型或重启既有开发进程；既有并行文档 WIP 保留。未 commit/push。
+- 阶段1尚不签 PASS：真实应用 owner→事务→后继 Provider 的集成证据以及原生桌面证明待补。核本机 priv/tmp 中仅见现 dev/stage 库，二者不作可变测试沙箱；需另获明确一次性合成测试库授权才能跑上述集成，且用完立即关闭并回收主库、WAL/SHM/journal 及专属目录。后续候选独立交付仍归阶段2，S4 原未取证项保持，B91 doing / NOT PASS。
+
+**阶段1实际应用集成验收（2026-12-09，HEAD 8594a3c9 + 阶段1代码 WIP）：**
+
+- 作者明确同意本次唯一隔离库 `tmp/b91-stage1-20261209/verify.sqlite3`。现 dev/stage 均非合成测试库，不能复用；主工作树中独占目录（0700）、空文件（0600）、现迁移及合成测试数据，MIX_ENV=test 与显式 NOVEL_DB_PATH，保持 DatabaseResource/TestDatabaseResource 准入不变。唯一资源 owner Job `wc_job_4Ed5UAQZsahfL68q`，未复制作品库、不调用真实模型、不新建 worktree。
+- 实际 Agent 集成15/15（seed 634150，TARGETED_EXIT=0）：同一作者目标21次不同工具检索、第22次响应正常结束，真实后继模型请求含上一工具反馈；正常/等待/取消/失败与不完整输出的持久事实、后继请求、作者补充后续行、原有候选和公开叙事边界均通过。Provider 替身仅控制输入/结果，执行及事务走现产品路径。
+- 默认根 `mix test` 在无独立测试的 novel_test 支撑 app 因缺 test_helper 停止（不是业务失败）。按现根 mix check 的明确八 app 测试范围，复用同一隔离库执行 `mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test`；Job `wc_job_8t-v6fRddNTt120h` exit0，seed 134379，foundation14/common99/telemetry38/agent149/domain8/persistence40/application64/web37，共449 tests/0 failures。故障用例日志属预期真实进程退出/未知 Provider，不是额外失败。不恢复 novel_test 的空测试入口，不增加测试脚手架。
+- 全量完成后核无连接持有，通知原 owner 收尾；owner 最终 exit1 保留首次错误退出状态，实际输出 quick_check=ok、RESOURCE_RELEASED，独立复查专属目录及唯一数据库/WAL/SHM/journal/控制文件不存在。现 dev/stage 文件尺寸/mtime 及原有 WAL/SHM 列表未变化，唯一主工作树保持；未重启桌面，不留后台任务或新库，不提交/推送，保留并行文档 WIP。本次建库授权已消耗且回收完成，不自动延续到下一批。
+- 阶段1代码与应用集成通过；真实模型及 Tauri 体验仍在阶段5集中取证，不能代签。下一实施阶段2候选及时独立交付，保留阶段3–5及原 S4 缺证，B91 仍 doing / NOT PASS。
+
+**阶段2实施检查点（2026-12-09，HEAD 8594a3c9 + 阶段1、2 WIP）：**
+
+- 开工核定：现 AgentTools 只构造暂定候选，原 AuthoringAgent 累积 state.artifacts，在正常结束/失败/取消/等待时形成候选 TurnResult，普通工具交换仅保存公开叙事；旧等待还可能不含采纳动作。前端既有 WorkSessionService/AdoptionRepository 单事务投影与 session_facts_changed 刷新已经支持活跃运行中采纳，无需新入口。阶段2契约为每个真实闭合工具交换原子提交本批工具反馈、候选及动作与真实叙事（可无叙事），然后通知，问题独立提交，Run 继续。已提交候选仅有其原交付身份，后续终态不重发。保留现采纳事务、正式作品门禁、作者数据、同一会话唯一 owner 与后继模型已提交作者裁决供给。
+- 实际修改：AuthoringAgent 每次交换以局部 artifacts 构建交付 TurnResult，候选独立于 Run；删除累计 state.artifacts、无消费者 last_turn_result/pending_artifact_refs 及重复 ui_cards 生产/前端 schema。已提交 Interaction 与工作台权威投影是唯一可裁决入口，历史已存在重复记录的实际裁决投影保持（不改写旧作者数据）。无公开模型文本仅交付候选，空正文不渲染，无假助手文案和虚假流引用；等待问题独立，已交付候选不进入等待或终态。原 step_count 仅用于不可靠地推测 tool_called，退役该计数副本并在实际工具交换更新真实工具事实；实际步骤、Provider 与 Token 统计取既有 canonical/telemetry。现 SessionHistory/AdoptionRepository 裁决供给复用，已发物理请求不追溯改变，不加自动采纳、循环判定、通用调度框架或新表。同步更新 VS-00L §20.8.8、07 §2.6。
+- 独立验证设计：迁移旧终态候选断言为实际 running 交付/权威 inbox，终态不含重复候选；增加同一 Run 两次不同版本生成，第二/三次物理请求受控等待期间作者早期采纳 A、舍弃 B，后继真实模型请求获两项对应真实裁决、canon 只含 A，直接数原 Interaction 候选出现次数各1（不以 inbox 去重掩盖重复写入）。现失败反例增加真实已交付候选并核终态不重投、后继请求不丢失；Channel 原正文/阅读/导出场景在下一请求实际执行时采纳并确认终态不复活；前端真实 ConversationTimeline 增无叙事候选活跃时可裁决、结束后原位置显示已采纳的测试。已编译三份后端直接测试定义，但未运行需 DB 的测试。无新增测试框架或验收专用产品逻辑。
+- 实际工程证据：strict compile、format、xref 零循环、arch_check 与 scoped diff-check 通过；前端 typecheck、lint、14 文件 103/103 及 pnpm build 通过（保留现 Vite chunk >500kB、无效动态导入提示）。首次前端 typecheck 发现新测试 Map 类型推断过宽，按实际 AdoptionInboxEntry 修正并复验；未降低断言。阶段1 449/449 仅证明其原冻结代码，不能代签本阶段的新实现。
+- 本次无新数据库授权，未启动 DB/真实模型/Tauri，未新增 worktree。阶段1 隔离库已收回，后端 Agent/Adoption/Channel 专项及八 app 全量回归需要重新申请唯一一次性合成库 `tmp/b91-stage2-20261209/verify.sqlite3`；现 dev/stage 不用于可变测试，验证结束立即关闭并回收该库及附属文件。保留其他并行 WIP，尚未 commit/push。阶段2仍不签 PASS，下一步专项及全量复验；阶段3–5 与原 S4 缺证保持。
+
+**阶段2实际应用集成验收（2026-12-09，HEAD 8594a3c9 + 阶段1、2代码 WIP）：**
+
+- 作者明确同意本次唯一隔离库 `tmp/b91-stage2-20261209/verify.sqlite3`。独占目录（0700）、空文件（0600）、现迁移及合成测试数据，MIX_ENV=test 与显式 NOVEL_DB_PATH；保持现 DatabaseResource/TestDatabaseResource 准入。唯一资源 owner Job `wc_job_iI9LXb7sn4kHunXq`，未复制作品库、未调用真实模型、未新增 worktree。
+- 实际专项22/22（seed 559730，Application 18/18、Web 4/4，TARGETED_EXIT=0）：现 Agent/Adoption/Channel 链路通过；同一 Run 在继续执行期间交付并采纳 A、交付并舍弃 B，后继模型请求获真实裁决，canon 只含 A，原 Interaction 各候选出现一次，终态不重发；失败反例保留已交付成果及后继请求来源；Channel 实际执行期间采纳、终态不复活候选及阅读/导出/幂等断言通过。
+- 同一隔离库按根 mix check 的现八 app 范围完成全量后端回归（seed 145575，FULL_EXIT=0）：foundation14/common99/telemetry38/agent149/domain8/persistence40/application65/web37，共450 tests/0 failures。unknown provider、provider_worker_failed 为既有故障注入用例的预期日志，不是测试失败。前端103/103及构建证据见上一检查点。此轮未修改业务/测试代码、未降低断言。
+- owner 正常 exit0；关闭连接后 quick_check=ok，输出 RESOURCE_RELEASED；独立复查本次专属目录、数据库/WAL/SHM/journal 不存在，阶段1库仍不存在，dev/stage 文件尺寸及 mtime、原 WAL/SHM 列表未变化；唯一主工作树保持。未重启桌面、不留本次数据库与后台 job，未 commit/push，保留其他 WIP。本次一次性数据库授权已消耗，不自动延续。
+- 阶段2代码、前端及实际应用集成通过，下一步阶段3必要等待与作者控制；不代签真实 Tauri/实模、原 S4 缺证及整个 B91，保持 doing。后续新增测试库须另获明确授权。
+
+**阶段3实施检查点（2026-12-09，HEAD 8594a3c9 + 阶段1–3代码 WIP）：**
+
+- 核现役缺口：ask_author 固定暂停、同组最后问题覆盖之前、任何答复强制推理，主输入被单问题接管；已提交输入重传没有原身份查验。选择最小真实动作分责：ask_author 交付，wait_for_author 明确必要依赖及 resume/finish，收集型 finish 仅在所有开放问题真实回答且无需后续模型工作时直接结束。实际运行中回答中断尚未接纳的旧推理，以现 owner/token/Task 退出后续行，避免旧未接纳结果产生工具效果；不改变其他问题或目标版本。明确补充更新目标、关闭旧问题；部分答复仍等待、等待时无模型 Task，实际取消/终态关闭问题。复用既有短事务、Interaction、canonical、Registry 和实际状态投影，不增表、Agent、调度器/评审。等待期限按该次真实等待身份，不被快照查询延长。具体落点 VS-00L §20.8.8、07 §2.6、UI46 §9.7 前向说明。
+- 同身份输入沿 work/session/turn_id 查实际已提交 Interaction，开始/补充/回答按原提交类型、内容、run/问题/动作/目标版本精确比对，返回原身份与可取得的实际 owner 状态；占用身份在原事务拒绝，异内容冲突不复活运行。问题裁决同步更新持久问题行与 canonical author_question_resolved，原作者输入只提交一次。前端主输入与各问题独立，开放问题不限当前分页并核实际 live refs/版本，保留分题草稿，问题回复使用现 Outbox 提交与同身份确认；保持原未确认输入不自动重派策略，不声称新增自动重连 Outbox 重放或冷启动 durable 恢复。
+- 独立验证设计：现 Agent 集成用例由旧 ask 必停迁移为多问题交付→独立读取→显式等待→部分答复保持等待→全部答复后实际请求消费；增 finish 仅一次模型调用、开始/答复重传与异内容、等待时补充/版本变化/取消、活跃 Provider 中答复与迟到旧候选拒绝，旧公开叙事/问题分责用例保持独立真实记录。测试定义编译成功，**需 DB 的新增及回归用例未运行**。前端直接渲染多问题独立草稿/回复及保留整体补充/停止；Common 99/99（seed 614645）无库运行通过；前端14文件104/104，typecheck/lint/build 通过，原 Vite 体积与动态导入告警保留。strict compile、format、xref 零循环、arch_check、git diff --check 通过。初次新增 UI 测试发现停止文案与等待态不符（停止生成），修正实际 aria-label 为停止创作后复验通过；编辑过程一次 Channel 语法错误修正后完整工程检查通过，未降低产品断言。未调用真实模型/Tauri、未新增 DB/worktree、未提交或推送；前两阶段隔离目录确认不存在，保留其他 WIP。
+- 下一步须明确授权唯一一次性合成数据库 `tmp/b91-stage3-20261209/verify.sqlite3`（空文件+现迁移+合成 fixture，不复制/打开常驻库做测试，测试/必要修复复验结束即回收）后运行当前 Agent/Adoption/Channel 专项及八 app 全量回归。阶段3仅代码与当前工程证据成立，真实事务、异步和重传断言待执行；原 S4、阶段4–5及当前实模/Tauri 均不代签，B91 保持 doing/NOT PASS。
+
+**阶段3实际应用集成验收（2026-12-09，HEAD 8594a3c9 + 阶段1–3代码 WIP）：**
+
+- 作者明确同意唯一隔离库 `tmp/b91-stage3-20261209/verify.sqlite3`，独占目录/空文件（0700/0600）、现迁移与合成数据，MIX_ENV=test、显式 NOVEL_DB_PATH、现准入不改；唯一 owner Job `wc_job_l2-9r0IZ89aGmu1t`。不复制作品库、不调用真实模型、不新增 worktree。
+- 实际专项25/25（seed 166497，Application 21/21、Web 4/4，TARGETED_EXIT=0）：多问题交付后独立工作、显式等待、部分回复不恢复、全部必要回复后的同一 run 续行、收集型 finish 不额外推理、等待时补充/停止、输入同身份重传及异内容冲突、运行中回复导致迟到旧候选不能产生效果，以及已有交付/采纳/Channel 业务回归通过。
+- 同库全量八 app（seed 43716，FULL_EXIT=0）：foundation14/common99/telemetry38/agent149/domain8/persistence40/application68/web37，合计453 tests/0 failures。预期 nonexistent provider 与 provider_worker_failed 故障测试日志不计失败；未为通过测试修改生产代码或断言。前端104/104及构建证据见上一检查点。
+- owner terminal exit0；无连接持有后 quick_check=ok、RESOURCE_RELEASED；独立复查三阶段独占目录均不存在，本次库及 WAL/SHM/journal/控制文件均已回收。dev/stage 文件尺寸及 mtime、既有 WAL/SHM 列表与执行前一致；唯一主 worktree 保持、git diff --check 通过。未重启应用、不留本次后台任务、不提交/推送，保留其他 WIP。一次性建库授权已消耗，不自动延续。
+- 阶段3代码、前端及实际应用集成通过；下一步阶段4基于真实证据的无进展识别，不恢复固定步数限制，不为假想循环新增框架。真实模型行为、当前原生界面及原 S4 缺证仍需阶段5集中验收，不代签 B91 完成。
+
+**阶段4实施检查点（2026-12-09，HEAD 8594a3c9 + 阶段1–4代码 WIP）：**
+
+- 现役核定：只读观察已有实际来源版本、coverage、next_offset、canonical 调用身份，实际 RequestIR 选窗含已供应/资格变化，AgentTools 拥有读口与确定性校验，AuthoringAgent 仍唯一终态 owner；无现役通用无进展机制，不恢复旧预算或循环框架。重新只读核对原日志：12月8日第28–35条为第3/4/5章提案、3/4章回读和不同实参的第3/4章再次提案；12月9日第2–9条为 profile/characters/正文检索/1、5、4、2、3章读取，第12–19条为 characters/chapters/六次不同实参检索。全部 HTTP200；实际记录不证明这些读取为完全重复或无限循环，前两类盘点主要是有效探索，旧固定8步退出是已证根因。不同内容的同章候选不因章序判死循环。以合成确定性反例核无进展，不倒签真实已发生的无限循环。
+- 最小机制：复用实际 RequestIR 的当前 Run 相邻闭合交换及新工具回执，比对同工具/实参、真实来源非空版本、实际内容/覆盖/分页/状态；确定性工具参数错误仅从实际校验产生稳定 error_code 和 retryable=false（unknown tool/facet、empty query/question、invalid wait mode），不按普通错误文案或未知 I/O 重试资格推断。确认性重复可执行且增加同源 progress_feedback，已实际供应反馈仍重复且前后整批没有其他进展、无开放问题或等待时才由现 owner 提交真实 failed/no_progress，当前/前次调用身份随同末次实际交换和既有终态事务保存。不新增 Run 计数、数据库表、全量历史扫描、状态副本或评审模型。新版本/参数/范围/作者事实、有效交付与问题不拦；仅覆盖可证相邻重复，不声称能识别交替长周期、语义相似候选、公开叙事内无进展或全部动态错误。故意多次重复查证若始终不产生新证据仍可能触发该判据，阶段5核实际需求，不以机械检测冒充创作目标完成。对应 VS-00L §20.8.8。
+- 直接验证：现 SessionHistoryTest 增实际选窗和三协议投影的反馈/停止证据，确认新 query/version/coverage、缺版本、候选混合交付、新作者输入、实参纠错与未知错误资格不判停止；SessionHistory/Presenter 共16/16（seed679508）通过，Common 99/99（seed411585），前端14文件104/104、typecheck/lint/build，strict compile、format、xref 零循环、arch_check 与 git diff --check 通过；工程 job wc_job_bZWtwnztlEPo5Oq2 terminal exit0。原 Vite 大 chunk/动态导入告警保持。初次日志解析未剥除时间前缀，按实际格式重读；一次额外 end 导致 format 失败，修正后严格编译和工程复验通过。现 Agent 直接集成增候选交付后同源复读→实际模型收到反馈→再次无进展终态→后继真实请求/新目标可读，确定性空检索反例及修正参数继续；既有跨21步、真实版本变化及双候选等保持。集成测试定义已编译，**未运行需 DB 的测试**，不得以无库纯测试代签真实事务与 Provider 反馈链。
+- 本次未创建 DB/worktree、不调用实模、不重启、不提交/推送，保留作者数据与并行 WIP。下一步须明确授权唯一一次性合成库 `tmp/b91-stage4-20261209/verify.sqlite3`，专项及八 app 全量回归复用同库，结束回收主库/WAL/SHM/journal/专属目录；前3次授权已消耗。阶段5集中真实桌面/实模仍未验，原 S4 缺证保持，B91 doing / NOT PASS。
+
+**阶段4实际应用集成验收（2026-12-09，HEAD 8594a3c9 + 阶段1–4代码 WIP）：**
+
+- 作者明确同意唯一隔离库 `tmp/b91-stage4-20261209/verify.sqlite3`，独占目录/空文件（0700/0600）、现迁移与合成数据，MIX_ENV=test、显式 NOVEL_DB_PATH、现准入不改；唯一 owner Job `wc_job_NhVW3AendTIofTSl`，不复制作品库、不调用真实模型、不新增 worktree。
+- 实际专项43/43（seed 9137，Application 39/39、Web 4/4，TARGETED_EXIT=0）：真实 Agent 的重复材料反馈进入后继实际请求，仍无进展后提交 failed/no_progress 及实际调用身份，原已交付候选保留；确定性错误重复及修正参数、新目标读取同源材料、跨21步合法执行和现作者控制/采纳/Channel 回归通过。实际选窗与三协议供给直接测试同时通过。仅证明已实现的相邻证据判据，不代签所有复杂循环或真实模型创作质量。
+- 同库全量八 app（seed 825364，FULL_EXIT=0）：foundation14/common99/telemetry38/agent149/domain8/persistence40/application71/web37，合计456 tests/0 failures。既有故障注入日志 nonexistent provider、provider_worker_failed 为预期反例，不计失败。未为通过测试修改生产代码或降低断言；前端104/104及构建证据见上一检查点。
+- owner terminal exit0；关闭连接后 quick_check=ok、RESOURCE_RELEASED；独立复查四阶段独占目录均不存在，本次库及 WAL/SHM/journal/控制文件已回收。dev/stage 主文件尺寸及 mtime、既有 WAL/SHM 列表与执行前一致，唯一主 worktree 保持，git diff --check 通过。未重启桌面、不留本次后台任务、不 commit/push，保留其他 WIP。本次建库授权已消耗，不自动延续。
+- 阶段1–4代码及实际应用集成通过；下一步阶段5先核当前原生桌面/真实 Provider 与独立业务验收输入、观察证据及停止判据，明确实模资源与合成验收数据边界后执行。重点人物档案、关系盘点、跨章持续创作至第12章，候选与 canon 分责；原 S4 缺证保留，不把测试数量当文学质量或 B91 完成证据。任何新建库须另获明确授权。
+
+**阶段5启动核定与独立业务验收矩阵（2026-12-09，HEAD 8594a3c9 + 阶段1–4 WIP）：**
+
+- Contract/Invariant/Boundary：以 VS-00L §20.8.7–8、07 §2.6、B91 五阶段与当前正式桌面规则为准；同一 Run/真实作者目标、候选与正式采纳分责、问题及裁决归属、实际停止原因、原记录及资源收尾。Consumer/Proof/Acceptance Driver：真实 Tauri WebView/AX、真实后端与本地 Splash 的实际请求/回复、Interaction 与 canonical、作品档案/阅读结果交叉核账；原生操作不以 API/浏览器/Stub 代签。Exploration：现役唯一 owner、现 TestDatabaseResource、生产采纳边界与既有 R19 隔离启动/AX 证据已核，不新增框架或产品验收感知代码。
+- 环境实际预检：主工作树唯一，git diff --check 通过；现 dev 后端 PID52492/4657、Vite 52720/5768、桌面 debug app 52790、原 Splash 89914/8000 均属于进入任务前的运行资源，不终止、不重启、不向其中提交作者动作。Splash GET /v1/models 返回 local/Q5-PLE8，未进行生成；Runner macOS AX trusted=true，当前 windows 列表仅 ChatGPT/系统菜单，应用发现包含 AI Novel Studio，不能把已有进程或授权状态当成当前 WIP 实窗验收。4658/5769 空闲，OriginPolicy 明确支持 5769。priv 下仅 dev/stage；tmp 无适格库；历史 artifacts 中仅 pnpm index.db，不是产品验收库。前4个临时库已回收，新专属路径与隔离 profile 不存在。现 dev.sh 固定使用常驻 dev DB，且 before-tauri-dev.sh 会回收配置端口的监听进程，不能用于本次隔离；复用真实 debug Tauri 与独立端口 overlay，独立 Vite strictPort，不对原监听进程做清理；后端采用已获准的 MIX_ENV=test 临时资源准入、真实 Splash provider（不在验收阶段使用 Stub）、当前产品实际运行策略，记录与 dev 的环境差异。
+- 合成输入预定：一部临时作品《青灯渡》，通过现有产品 fixture/采纳事务准备两章已采纳正文，不计入实模验收成果。第1章《铜匣》：沈砚曾任捕快，现替林棠的药铺查账；林棠委托沈砚查失踪药材，借给他铜匣钥匙；赵衡是渡口管事，要求未核清账目不得离开。第2章《雨夜账册》：沈砚在铜匣发现五月初七的两笔矛盾药材记录，林棠明确称自己没有写第二笔，赵衡承认当天替人保管过匣子但未说明来人身份。沈砚决定先查原账不指认罪犯。事实控制：明确委托与雇佣、钥匙交接、管事与证人关系；谁写第二笔、年龄、亲属或恋爱关系未确定。测试文稿与作者真实作品隔离；种子内容不写入常驻库。
+- 业务 A 人物档案：原生发送「根据已经采纳的第1、2章，整理三位人物档案并生成可采纳候选，区分明确事实和未知信息，不自行补全身份关系。」独立核三位身份、来源事实、真实阅读供给和实际候选身份，未采纳前人物 canon 不变；作者替身可在合成作品范围内原生采纳符合事实的候选，拒绝错误/多余候选并保留证据。只有读材料、口头称已生成或错误档案，不算通过。
+- 业务 B 人物关系盘点：原生发送「基于已经采纳的正文和人物档案，盘点沈砚、林棠、赵衡之间已经建立的关系，分别说明出处、目前冲突与尚未证实的推断；只做分析，不新增设定候选。」独立核三组关系、真实章节/档案来源、未证实第二笔作者不被定罪，不擅设亲缘/恋爱，不产生额外写入。完成的是作者可用、有出处的回答而非工具调用数量或 HTTP200。
+- 业务 C 持续写至第12章：从合成第1、2章出发，原生一次输入「沿现有故事，从第3章持续创作至第12章；按章交付正文候选，每章约200–400字，保持人物与线索连贯。不要等全部生成后才交付，除非剩余工作确实依赖我决定，否则继续。不要擅自采纳。」字数取小样本是本次验证取舍，不修改正式产品策略、不代签完整长章文学质量。独立核第3–12章每章正文、不同真实候选身份和跨章逻辑，生成与正式写入分账；原生作者替身逐项审核并采纳合适候选，拒绝错误候选，不能用 API 自动代签，不能凑章或重复发起 Run 掩盖中断。比较实际物理请求、活动时交付、作者裁决、后继模型供给、终态、目录和已采纳正文。未达12章/仅候选而未采纳如实标注；实模能力失败与应用机制缺陷分因。
+- 控制/原S4：在上述实际任务中尽可能复用运行中切换会话、离开期间完成与返回，完整分页按持久 Interaction 顺序对账；实际必要等待/独立提问与回复、补充/停止、问题历史不复活等按现能力核，简单任务与实际结束事实区分。真实连接故障只对独立验收实例使用未监听端点并恢复，不停止共享 Splash 或常驻服务；原 S4 中已证项不盲目重复，仍缺证单列。失败、异常、真实资源受限或主动停止留原件，不以固定步数或额外模型评审作为结束。最终保存必要合成请求/回复日志、原生截图、对账摘要与源基线，不能保留整库冒充证据。
+- **资源授权待确认：** 唯一新库 `tmp/b91-stage5-20261209/verify.sqlite3`，独占目录、空库+现迁移与上述合成数据，无复制、借用常驻库；主工作树，独立本地后端4658/Vite5769、profile b91-stage5-20261209、现有 Splash local/Q5-PLE8（仅本机实际推理，不使用云端付费 API、不改原模型设置），单一验收 owner 管理进程与路径。预先确认路由/实际窗口和资源空闲后才操作；如果发现另一应用占用或无法区分原生窗口，停止本轮而非影响既有实例。成功/失败/取消/本轮资源用途终止均先停止自有写入、核实际 Task/进程退出并释放端口和连接，再回收唯一数据库及 WAL/SHM/journal、临时配置/独占 profile，必要合成日志与截图保留于 `artifacts/slice-verify/b91-stage5-20261209/`，不留后台执行或新 worktree。本轮仅预检与验收矩阵，不建库、不启动桌面、不发真实模型请求、不提交/推送；B91 doing/NOT PASS。普通“开始”不满足 AGENTS §数据库明确创建授权。
+
+**阶段5 实际原生验收（2026-12-09，作者最新裁决与开发作品隔离）：**
+
+- 首次获授权隔离启动：唯一 `tmp/b91-stage5-20261209/verify.sqlite3` 与两章合成 fixture 已创建，真实 Tauri 独立窗口启动。MIX_ENV=test 外层启动配置漏接 dev 已有 `NovelWeb.OriginPolicy`，5769 Origin 被拒，未提交任何作者输入、无实际生成；非产品 OriginPolicy 缺陷。owner `wc_job_JIOmTm3J5rbDJmRm` 受控结束，exit0，独立核验库/sidecars/独占 profile/4658/5769 及所属进程已回收；退出时只读 quick_check 因关闭连接后无 WAL/SHM 打开失败，不代签该检查。保留原生 `origin-blocked.jpg` 与实际日志，不重建库。原 dev WAL 曾增长，原日志确认常驻应用重新读取/恢复原会话；未向原作品提交创作/采纳，未进行全库逐字哈希对比。
+- 作者明确最新裁决：「可以用开发环境 你建一个新作品就行了 天然隔离啊」。不再为本次实际业务验收建库或用 fixture 直接写库。核旧 dev 00:20 启动早于 B91 最新编译；当前无实际模型执行、输入框为空，唯一历史 running 段早于旧进程启动。真实关窗 AX 缺关联证据，未重复点击；核实旧 launcher 归属后 TERM 正常收尾，现 dev.sh 重新启动当前代码（02:28），仅运行时配置切换至已在线的本地 Splash（local/Q5-PLE8），未保存模型偏好或密钥。原生新建唯一《B91 验收 · 青灯渡》，work `71cc7eb0-4e5b-4d22-ab46-e775c33f6ab9`，session `eb2b24df-3a20-44f2-8b93-be8a8cd01e63`。此作品及结果留作作者复核和后续同源验收；不擅自删改已有作品。
+- 种子输入/必要等待实模证据：原生提交两章作者原文，`run_mxf1flla_8`。模型两次调用 register_author_content 漏掉有效创建语义而被拒；其后真实 ask_author 交付、独立 wait_for_author 提交，显示「需要你决定」「回复此问题」与独立补充/停止。用原生问题回复框明确允许创建并说明 mode=create / 整数章序 / 不传章id，原问题 answered，原 Run 继续，独立生成两份正文候选 `art_mxf1gu1j_1z`、`art_mxf1gupl_2c`，真实 model_response completed（20 canonical，7 次 Splash 请求）。候选正文与合成输入逐字一致；采纳前正式章数0；原生分别采纳后第1章《铜匣》86字、第2章《雨夜账册》89字正式 ACCEPTED、内容逐字一致。此为种子和实际等待/续行证据，不冒充连续至12章完成。初始工具拒绝需要在后续真实用例中区分模型选参与工具 schema/描述供给问题。
+- 业务 A `run_mxf1iucz_ic`：原生发送预定人物档案目标，实际 read_chapter 1/2、read_archive characters、propose_character 三人，同一 Run 最终 model_response completed（12 canonical、4次 Splash）。三份候选独立交付、未采纳前人物档案0；原生采纳沈砚、赵衡，舍弃林棠。林棠档案角色称「药铺东家」超出原文，且摘要自身注明具体称谓未知，内容不能全部签 PASS；正式人物仅沈砚/赵衡，未给林棠写 canon。候选/状态/实际阅读供给通过，语义质量部分通过。观察到顶栏「本地模型 · 未连接」与真实后端健康及 Splash 成功生成矛盾，待核该运行时切换后的显示同步，不把顶栏当模型失败或掩盖体验缺陷。
+- 本轮开发环境证据：仅按合成 work_id 导出实际 32 canonical/15 Interaction、11 条真实 provider 记录至 `artifacts/slice-verify/b91-stage5-20261209/dev-scoped-canonical-and-interactions.json`（SHA256 f98f08dfaebda2236b15dbb21605825e20713225e6e0d1df68652b7965013167）及 `dev-scoped-physical-requests.jsonl`（SHA256 7494e23fbea696c7e67496899f6a0d8d6424573fbe9a9b55fe4ab82a0de7a9ae）；实际原生截图 `dev-character-candidates.jpg`（SHA256 1bba0480f76efe929239d90a9a7e48b6d75fbfb7a6b28e6bb871a32bae8ac05e）。两 Run 都终态，无本作品活跃执行，受远程 launcher 600秒时限约束，主动 TERM 本次 owner 76606/76614/76644，job `wc_job_dvY2vj_85VhMZRRB` exit143 属主动资源收尾；独立核进程组/4657/5768/4658/5769 已释放、Splash 原 PID89914 仍运行。dev 主库保留，退出 WAL/SHM 自然回收，immutable只读核实际作品/两章/两人物/两 completed。未新增第二库或工作树、未修改生产代码、未提交推送。下次直接用现作品，复核林棠语义偏差，执行 B 关系盘点/C 第3–12章以及 D/E 和原 S4 缺证；避免重新生成种子或误签整个B91，保持 doing / NOT PASS。
+
+**阶段5续验（2026-12-09 02:44–02:55，作者授权复用 dev 独立作品，HEAD 8594a3c9 + 阶段1–4 WIP）：**
+
+- 实际环境：复用《B91 验收 · 青灯渡》work 71cc7eb0-4e5b-4d22-ab46-e775c33f6ab9、原默认会话 eb2b24df-3a20-44f2-8b93-be8a8cd01e63、两章正式正文与沈砚/赵衡档案，不重做种子、不新建数据库/工作树。前次已停止 dev，本次以现 dev.sh 和进程级 NOVEL_PROVIDER_DEFAULT=splash/本地 local/Q5-PLE8 启动当前源，顶栏正常，真实 Tauri AX 操作，不保存模型偏好或密钥；源差异 SHA256 987ecec7168adb9e71a7df6a410cdb4fbbe918a1ff7edce91854c45bd4202e1d 与上轮相同。
+- B 人物关系盘点 `run_mxf1u8rv_4`：2次真实 Splash HTTP200、9 canonical、正常 model_response。实际补读人物档案，使用已供给的1/2章事实；正确识别林棠被舍弃，区分正文人物事实与正式人物档案，无额外候选或 canon 写入。三人关系/出处/未知有可用分析，但把未确认的留渡情况与林棠对记录的否认推成确定结论，内容部分通过；不改写原文以迁就模型，不将新读调用数当质量证明。
+- C 核心执行 PASS：原生一次作者输入，`run_mxf1v9lz_1o8` 从18:45:58.251585Z 到18:47:19.824542Z（约82秒），11次真实 Splash HTTP200（10次 propose_prose 各1章、1次真实最终答复），26 canonical，completed/model_response/complete/stop。真实交付第3–12章10份，每章序唯一、10 artifact_id/10 source_tool_result_ref 均唯一，末次 TurnResult pending/resolved 空，不重发候选。第3章《原账的破绽》art_mxf1vgq6_1xv 在运行中18:46:24.099101Z由实际原生操作采纳，decision 726045fa-aa1e-4ed0-bf99-b2da74f04f8f；后继实际请求 pcall_mxf1w12l_3ak 的第59条消息含该精确 source_tool_result_ref call_dac99583432be6c454cffc31c60c05ba_0 与 ACCEPTED，模型继续交付第7章。最终正式正文仅1–3章，其余9候选待作者裁决；无擅自正式写入。未出现原8步截停、不因调用数人工延长。真实候选字符数439/465/474/550/467/519/550/594/605/705，均高于预定约200–400的目标区间；6/7/10章正文含「第1章」等创作元话语，个别措辞与线索仍需作者校对；末次总结首句「均为待采纳」与自身表格第3章已采纳不一致。上述是已证模型内容偏差，执行/交付/裁决证据不等于文学质量；保留9待采纳，不替作者通过或凑12章正式写入。截图 dev-continuous-run.jpg SHA256 7fb9a518abbd0456b0e04c7b110adbe3d046cc413b7f2cc1bc46ce6a00366e79（生成中截取，不能仅凭图认定全部完成）。
+- D 原S4离开期间完成 PASS：同一作品原生新建会话6bd0a42a-fad9-4dbd-a0dd-bf558d41995d，旧会话EXITED。新会话只读线索核对 `run_mxf1zok8_674`（3次实模200，9 canonical，逐读第1–3章并核档案，无候选），18:49:39.619686Z实际切到旧历史 read_only=true，AX历史输入 disabled，随后仍观察原Run running，18:49:50.130253Z自然completed；返回新会话真实最终回复可见、输入可用、无停止/补充残留。截图 dev-return-completed.jpg SHA256 6eaf0b4470c4104393eb496027c2b6fd00b34d5587770e1425c85778ad691a07。原 S4 已证其他停止/补充/等待机制不盲目重跑。
+- E 分页与连接：历史会话实际 HTTP cursor limit7四页 7/7/7/3，合并24条作者/助手 Interaction id 顺序与 DB 查询逐项相同，无重复或遗漏（30总Interaction含6 system，现产品不展示system）；不足默认30条可见消息，未触发原生更早消息按钮，不能代签真实桌面多页。连接故障在本轮自有 dev launcher 仅临时运行时 Splash 端点指向空闲4658，核无当前实际生成，不停共享模型、不改保存配置；原生短输入 run_mxf23ckt_9bj 实际连接拒绝（物理status0、4 canonical、failed/connection_refused），真实桌面明确提示「无法连接模型服务，请确认模型服务可用后继续。」，无候选、输入可继续。截图 dev-connection-refused.jpg SHA256 6676eeeed0c7106b9b2ee26a9298fbbd39d9141dcac2f14ae6eea9167f9ba704。故障owner wc_job_7vMlNihcLDg6qtE8 exit0、运行时端点恢复8000、health true、控制文件删除；后继原生短输入 run_mxf24pb1_9bx 一次真实200、5 canonical、completed「连接已恢复。」；旧失败不复活。连接终态反馈/恢复通过。实际故障时顶栏仍显示「本地模型」而未标未连接，源码 refreshProviderHealth 仅 boot 和设置保存触发，现本地 GET /models 健康口真实可探测，需核定终态/实际健康刷新职责，最小修复及真实复验，不为此加第二状态台账或轮询框架；不能把外部运行时配置切换当普通UI保存流程缺陷。
+- 最终核账/收尾：本次新增5个Run（4 completed/1故意真实 failed）、18条实际模型调用记录（17 HTTP200/1连接拒绝），累计新作品7 Run（6 completed/1 failed）、85 canonical、36 Interaction、正式三章及两人物；本作品无 running/awaiting_author，另有原来旧作品历史running标记不归本次处理。仅按合成work_id保留 `artifacts/slice-verify/b91-stage5-20261209/dev-continuation-canonical.json` SHA256 01b83190b2c73ff2b2f38ecfcd3fb4702e236aa5931d17578e4036bd76eadd44、`dev-continuation-physical.jsonl` SHA256 73af7c4824954210b3ba7bdac85ca953448b0ed34a9a17fd32afff77bedd06f0、`dev-continuation-events.jsonl` SHA256 b0af0702fb562c964f1a10cdb5ce7a26330af43f4fd0dd32b3d7b66d0c465ae8；未导出其他作品或整库。核无本作品活跃Run/实际模型连接后主动TERM自有launcher79170/backend79181/desktop79212，job wc_job_TOq-DKk8ENNq0mYM terminal exit143 属正常主动收尾，独立确认进程组和4657/5768/4658/5769端口释放，原Splash89914/8000保留，dev主库保留、WAL/SHM自然回收，immutable只读复核真实数据与终态；前5阶段临时目录不存在。未新增库/worktree、不改生产代码、不commit/push。核心目标驱动机制已获实际端到端证据；剩余连接显示最小修复/实际多页证据及模型内容偏差按产品职责收口，避免反复跑已经通过的10章长任务。B91仍doing，不代签所有文学质量/原S4完整PASS。
 
 **S4 当前 B96 后真实桌面业务补证（2026-12-08，基线 6680eb29）：** 与 [R19 本轮记录](B87-model-interaction-request-projection/R19.md#b96-后原生恢复采纳与运行控制合并验收2026-12-08-02080233基线-6680eb29) 共用一次明确授权的合成库和真实 Splash；实际采纳正文/舍弃人物、已提交事实刷新、阅读正文、运行中历史切换及返回同 run、补充要求中止旧 Provider 并由同一 run 完成新目标、真实停止与后继创作均通过。run_mxdltkyo_ec 在切换期间仍 running，返回 AX 恢复停止/补充；run_mxdlw6na_3vi 两条作者原话、旧 Provider cancelled 新 Provider completed；run_mxdlxd33_59n cancelled，run_mxdlyhpr_5cw 后继 completed。最终无 running 段，唯一正式正文与舍弃零 canon 写保持。实际受控 Job exit0，唯一库/辅助文件及进程已回收；后端日志等原件与限定判据见 R19，避免重复复制。离开期间完成（本次尝试在实际切换前已完成）、完整分页顺序、连接故障独立原生证据仍未取得，S4 仍 doing，不重跑已过控制/采纳链，不代签整体。

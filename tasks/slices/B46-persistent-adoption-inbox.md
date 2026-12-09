@@ -1,10 +1,16 @@
 # B46：持久 Adoption Inbox 与待处理视图
 
-- 状态：**doing（2026-10-31 CP0/CP1/CP2 done：跨会话 inbox 经既有候选卡呈现、来源 turn 读回、处理后移除/只读隐藏已落地；CP3 真实页面矩阵待做）**。
+- 状态：**doing（现行入口的剩余差额核对）**。原 CP3 与 §12 已记录包括修改后采纳、重复提交及跨作品隔离的旧批次，12 月的 [R19](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界) 又证明了跨会话裁决及后继模型消费。查重后仅核尚有实际差异的收件箱行为。重复或相反的后到裁决须如实反映先前结果且不产生第二次写入。来源展示细化见文末，未获当前整矩阵验收结论。
 - 登记日期：2026-10-27；来源：待处理项主要依赖 transcript/runtime pending state，重开或换会话后缺少集中恢复与处理入口。
 - 上游：[AU05](AU05-file-level-closure.md)、[AU09](AU09-file-level-closure.md)、[AU09-archive-stats-current](AU09-archive-stats-current.md)、[B31](B31-author-reply-run-binding.md)。
 
+## 裁决重传的当前落点
+
+AdoptionRepository.decide_current 在解析已处置候选时直接给 already_resolved。沿同一候选实际提交过的 Interaction 裁决，核已认证作者动作的身份、编辑字节及正式效果；相同重传与不同编辑不得给相同成功语义。会话级查询失效后重新读该事务结果，不以按钮禁用防重，也不另建通用幂等账。真正由不同工具调用生成的两个候选保留各自来源，是否已过期归 B47，不按正文相等在前端吞掉。
+
 ## 1. 目标与边界
+
+承接 [B43 的裁决回执义务](B43-gate-order-residual.md#作者主权与动作回执)。一次修改后采纳遇到重传时，同标识、同内容应返回真实原结果，作品只变更一次。同标识携带不同编辑内容时，须明确拒绝该次请求，重开后能核对实际生效的版本和原裁决。两种结果都没有第二次写入，但作者得到的答复必须区分。
 
 为作者提供一个跨会话可恢复的待处理工作箱：
 

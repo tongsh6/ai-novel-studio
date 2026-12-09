@@ -1,6 +1,6 @@
 # B92 · 创作能力有效性审计与消费闭环收敛
 
-**状态**：**todo（2026-11-30，作者同意独立立项、先登记文档；尚未启动审计）**。B87 继续唯一当前主线，本任务不构成其整体完成前置；排期见 [NEXT](../NEXT.md)，执行状态、裁决与证据仅维护在本文件。
+**状态**：**todo**。作者已同意独立立项，实际审计尚未启动。优先取[连续创作](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)中人物、设定、伏笔、文风及返工的具体样本，再依 CP0–CP4 核定 37 要素的适用性与价值。排期见 [NEXT](../NEXT.md)。
 
 ## 1. 来源与目标
 
@@ -32,6 +32,8 @@ E01–E37 是审计分母，不是 37 项新增功能需求。不建立第二份
 
 ## 3. 登记时已核实的线索（不是全局审计结论）
 
+本书资料的分类与来源由 [B98](B98-work-reference-library.md) 承接，人物关系、势力图及关键事件由 [B99](B99-character-and-faction-views.md) 承接，跨书复用作者个人素材由 [B97](B97-author-creative-assets.md) 承接。B92 用具体成稿判断作者何时确实要查一种资料、借关系图发现了什么矛盾、修改负担是否下降。各独立产品操作回原任务设计和验收。
+
 基线：`develop/dialogue-based-novel-workbench`，HEAD `108620366ae79c1ddbd748ae8defdb6671b293e3`，工作区干净。以下为本次立项的已读源和待证假设，开工按当时实际源码、现役入口与历史证据重新核定。
 
 | 能力 | 现有基础或已观察事实 | 需要验证的实际价值/缺口 |
@@ -43,6 +45,8 @@ E01–E37 是审计分母，不是 37 项新增功能需求。不建立第二份
 | 五本账及全书骨架 | [VS-00F](VS-00F-five-ledgers-three-state.md)、[VS-00G](VS-00G-fact-inventory-run.md)、LedgerMaintenance/LedgerViewService/审读动作、作品前提/主题等已有实现；08 §6.2 明列长篇效果、部分消费与余项。 | 核自动维护、现役读取、对账/作者裁决与后续创作是否减少漂移，尤其 [B64](B64-coordinate-aware-memory-consumption.md)、[B67](B67-revision-aware-ledger-maintenance.md) 原义务；不得将未证效果等同功能闲置。 |
 
 S6 对照保留原 [R08](B87-model-interaction-request-projection/R08.md) 与 `artifacts/slice-verify/b87-r08-v1-b95a1ad8-forward-01/`：第03章无结构化计划，单行方向与正文同文，计划仅 preview；实际最终请求还正确供应第05章已有正文，模型却推断第03章是全书最后正文。前者为材料来源表达及更广的细纲管理线索，后者是已供应事实被错误组合的模型语义失败；两轮不同结果不能估计发生率或证明特定修复必然提高准确性。原件、分母、验收责任仍归 B87，不由 B92 改签。
+
+B91 2026-12-09 真实短章样本可作为本任务 CP0–CP4 的现成输入：第6/7/10章元话语侵入正文，人物档案与关系盘点存在推断越界。先核现有创作目标、正文执行 brief、事实求证与叙事材料的实际生产/供给/消费职责（不假设缺字段或模块），以成稿和作者返工量检验真实价值。原质量与事实求证分别沿 P1/B42 现有责任验收，不复制状态源、不新建评估 Agent；B91 只签运行/交付机制，不因本任务扩大。见 [B91](B91-agent-turn-step-execution.md#目标驱动执行与固定步数退出2026-12-09作者裁决)。
 
 ## 4. 审计方法与证据
 
@@ -86,6 +90,6 @@ S6 对照保留原 [R08](B87-model-interaction-request-projection/R08.md) 与 `a
 
 **B87 边界**：R08 仍负责现有材料身份/来源/覆盖、S6 的真实表达机制、V1 四案、V2 五案、F；R18/R19 保持既有创作回归与最终真实模型验收。已存在的章细纲若被错误投影、材料性质混淆，属于 B87 现行合同内的实际缺陷；完整章细纲管理、扩展能力消费及更广创作价值评估不作为 B87 新增退出义务。若发现现行必选验收确实依赖其他能力，先把具体失败、依赖和恢复条件写回原 owner，交作者明确裁决，不自动挂起、不降低门槛。
 
-**其他任务边界**：[B89](B89-author-controlled-execution.md) 新授权模式；[B90](B90-application-formatting-capability.md) 排版；[B91](B91-agent-turn-step-execution.md) 多轮多步；[B79](B79-work-import-and-analysis.md) 导入及建档；作者资产库原独立需求；VS-00F/VS-00G、B64/B67 等现 owner 的已登记欠项继续由其维护。B92 不借审计重复开发或关闭这些任务。
+**其他任务边界**：[B89](B89-author-controlled-execution.md) 负责新授权模式，[B90](B90-application-formatting-capability.md) 负责排版，[B91](B91-agent-turn-step-execution.md) 负责运行控制，[B79](B79-work-import-and-analysis.md) 负责导入及建档，[B64](B64-coordinate-aware-memory-consumption.md) 负责目标章上的有效事实消费。[VS-00F](VS-00F-five-ledgers-three-state.md#长篇审读与裁决) 承接跨章审读和作者裁决，[VS-00G](VS-00G-fact-inventory-run.md#从书稿整理设定) 承接从书稿整理设定，[B67](B67-revision-aware-ledger-maintenance.md#修订后的有效依据) 承接改稿后的有效来源。B92 可据这些任务的同书样本判断创作价值，产品结果分别在原任务验收。
 
-本次决定只登记 todo 及后续候选，保留既有候选相对顺序，不启动 CP0、不授权模型预算、不修改产品设计或 B87 退出条件。B87 收口后按作者排期启动；若作者另行授权，CP0/CP1 可独立只读推进，不争抢当前验收窗口。恢复时先读 NEXT、本文件、08、对应契约、原任务及当前 Git 事实，按有限清单继续，禁止重做全库无边界综述。
+11 月 30 日立项只登记 todo 和范围。12 月 8 日的排期见 [NEXT](../NEXT.md)。CP0/CP1 只读核查与后续实模实验各用相应的证据和资源条件。

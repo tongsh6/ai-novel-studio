@@ -12,6 +12,10 @@
 
 ---
 
+## 统一主 Agent 下的审读路径
+
+2026-12-09 前向设计，达成度见对应任务。作者仍可对照大纲、已采纳正文和承诺进展，逐项决定是否修订。按 [ADR-0037](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 和 [08 §5](../08-novel-element-model.md#5-三态与对账)，先从同一主 Agent 调用 `read_archive`、`read_chapter` 或 `search_prose` 开始。应用交付真实章、版本、已读范围及观察，后续实际请求据此形成审读意见。发现偏离只产生意见，作者决定修订时复用对应候选和采纳事务，重开可查依据与裁决。对跨章长期重复漏掉的一类信息，再论证是否需要最小持久视图。原五账信封、定期后台作业与回放栈属于旧实现设计。[任务与判据](../../../tasks/slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决)
+
 ## 1. 范围与非目标
 
 本 pack 冻结：
