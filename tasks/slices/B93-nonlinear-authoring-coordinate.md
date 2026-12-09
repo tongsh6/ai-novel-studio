@@ -1,11 +1,9 @@
 # B93 · 章节结构与非线性创作位置感知
 
-**状态**：**todo**。作者已同意章节纠错和作者与模型共同感知创作位置。当前优先核对[大纲候选准入](#大纲候选准入)及[正式空章纠错](#正式空章纠错)，整体非线性创作仍按 CP0–CP4。执行顺序见 [NEXT](../NEXT.md)。
-
+**状态**：**todo（CP0 设计收敛中）**。作者已同意章节纠错、作者与模型共同感知创作位置，以及承接原大纲领域设计、区分设计与实际结构。当前优先核定[大纲候选准入](#大纲候选准入)，再按[正式空章纠错](#正式空章纠错)及原 CP0–CP4 处理结构与非线性创作。字段及实现未冻结；执行顺序见 [NEXT](../NEXT.md)。
 ## 两条正式章节操作
 
-大纲准入先沿 AgentTools 与已存候选的 AdoptionRepository 边界分清整份 outline 和确有单章语义的条目；错误结构不能在确认时退化成单章。已误建的正式空章则是作者确定性操作，沿 ArchiveDrawer/ReadingScreen 的稳定 chapter_id，经应用与持久化同一事务校验归属、关联及授权，再刷新阅读与档案。历史回执保持指向原身份。两项分别取证，不要求先完成完整非线性编辑器。
-
+大纲的设计态与实际卷章结构操作先沿 [08 §5.1.1](../../docs/design/08-novel-element-model.md#511-大纲作品结构与三态2026-12-09-作者同意承接原设计)、[34 §4.3–4.5](../../docs/design/domain/34-novel-element-field-priority.md#43-main_outline) 和 [VS-00J 现行契约](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#现行卷章写入与纠错) 分责。现役 AgentTools 与 AdoptionRepository 不能把纯叙事设计或非法结构退化成单章；已误建的正式空章则由作者确定性操作，沿 ArchiveDrawer/ReadingScreen 的稳定 chapter_id 经应用与持久化同一事务核归属、关联及授权，再刷新实际目录与档案。历史回执保持指向原身份。分别取证，不要求先完成完整非线性编辑器。
 ## 1. 来源、目标与决策
 
 来源：B87 R08 S4（第01、03、05章已有已采纳正文，第07章已规划待写，02/04/06章不存在），以及作者提出「真实创作是否会跳章」「模型以及作者是否能感知到在进行跳章创作」。2026-11-30 作者基本同意整体结构、创作顺序和实现状态解耦，随后确认共同位置感知原则。
@@ -101,19 +99,20 @@ CP0 在上述权威设计与 §4 开放项内收敛以下工作，复用已登�
 | CP3 | 作者可感知：沿现计划/活动、结构面与说明消费 CP2 事实，现目标调整、提问/缺口、采纳与恢复。 | 真正生成前能看见目标及异常位置，作者可定位并通过现动作调整；不把明确跳章变成强制二次确认，不显示技术 ref；同源内容和刷新/恢复反例。 |
 | CP4 | 受控端到端验证、消费者清理、文档与真实桌面/独立语义收口。 | 确定性矩阵、真实 Tauri 及有限实模语义分别达标，完整现役门禁与同源证据通过；无旧协议/失效 UI 双轨，无无主承重缺口，失败保留不刷分。 |
 
-### 5.1 分组交付与具体核查矩阵（第四阶段候选）
+### 5.1 分组交付与具体核查矩阵（当前架构评审候选）
 
-以下细化原 CP，不是新 task 或新的排期；每组完成其独立证据后按可 review 粒度提交，CP3 必须和 CP2 有效消费同步，不允许后端标完成而 UI 长期落后。
+以下细化原 CP，不新增 task 或另行排期；2026-12-04 的旧实现名称在 §4.1 保留为历史核查证据，不作为当前实施指令。本矩阵以 72a7810f 的统一 Agent、现有真实读口与事务为起点，独立业务判据不降低。CP3 必须与 CP2 有效消费同步；已不存在的 parser、专门 Planner、旧 runner 和测试资产不复活。
 
-| 组 | 涉及现有 owner / 资产 | 交付和独立验证 |
+| 组 | 现役 owner / 原有效契约 | 交付和独立验证 |
 |---|---|---|
-| CP0-A | 08 §7.2、VS-00C §3.0.1.2–3、VS-00J、B25/B30、AgentRun/AuthoringTask/Scope、现任务与 schema | 核实际 ref/授权、创建与结构变更入口、归档和完成语义、真实数据处置边界、Scope/Observation/作者投影的必要字段与预算。补独立正反例和必要 ADR/现合同修订，未确认处不写产品。 |
-| CP1-A | Chapter.sequence_rules/next_sequence、AdoptionRepository.renumber_chapters 与现物化入口、SQLite chapter index | 独立反例：跨卷正式顺序、1/3/5 缺号、插入/合法删除/重排、归档占号及事务失败；核最后实际结构连续、身份不变、无无据新章、作者内容不变。复用 b30_renumber_test、b30_renumber_adoption_test、b30_chapter_structure_maintenance_test；未证真实数据不执行迁移。 |
-| CP1-B | ReadingProjectionRepo/Service、WorkspaceContext、原进度读口；现 reading_projection_repo_test、ledger_repository_test、B30 消费回归 | 同快照正式目录＋当前 canon 正文元数据，独立 fixture 区分空章、候选、历史稿、部分场、非 PLANNED 无稿、未知与归档；证明前后位置、最远/连续有正文结果，不把完整完成标错。查询不把整书正文作为位置计算必需材料；实际成本随现元数据量评估，不增缓存或新表。 |
-| CP2-A | TurnExecutionService.resolve_target_chapter_identity/bind_native_prose/prepare_execution、MissingPolicyResult、AuthoringTaskBuilder、AgentRun/AgentPlanToolContract | 现唯一解析责任，明确作者选择、模型提议、未定/缺失/歧义、跨作品、合法新建与受理资格；复用 cp0_writing_coordinate_test、agent_run_native_prose_flow_test、missing_policy_result_test 的业务断言；核相邻修订/规划目标不被错误归一。 |
-| CP2-B | DialoguePlanningService.judgment_scope、JudgmentProtocol.refresh_transcript、ChapterMissionStep/Qualification、ExplorationService、RequestIR/ObservationQualification | 同源真实目标与位置 facts 先于承重生成；既有 scope_revision/goal 和实际材料资格更新；检查模型自由选择与作者显式选择、补写/跳写、read≠write、旧 scope/错误 ref/裁剪/版本变化。复用 judgment_initial_snapshot_test、chapter_mission_binding_test、现 native prose flow 和 chapter read 测试；不可用时不伪造事实，不新增固定轮次。B64/B67/B54 只按各自已登记边界衔接。 |
-| CP3 | AgentRunState、ProviderActivityService、WorkspaceChannel、AgentEvent、前端 agentRunStateWire/WorkspaceChat（沿 B91 §13.10）、现结构面、Pencil 及 UI 设计 | 真实目标在生成前可见，目标变更/跨会话/恢复按正确版本显示，浏览不改权限，历史和建议不冒认当前；复用现状态 wire/WorkspaceChat 运行测试、原生 Tauri 驱动，先核原型及实际入口，保留可用作者动作。必要的产品/原型截图按 AGENTS 随实现交付。 |
-| CP4 | 写作坐标旧域对象、TurnResult schema/codegen、get_writing_coordinate、旧前端接口、日志、Why/replay、原 CP0/VS00E/Channel 验收资产 | 按实际引用迁移/退役，不将旧测试 PASS 作为新义务；查 `git grep WritingCoordinate/writing_coordinate/get_writing_coordinate` 的现役消费者，历史原件不重写。复用现 B30/WR01/B71 等注册原生 driver 的适格部分，B93 真实语义分母仍为 §6；确定性与独立实模分别记录，工程门禁、桌面证据及清理完整才签收。 |
+| CP0-A | 08 §5.1.1/§7.2、21 §6、34 §4.3–4.5、VS-00C、VS-00J、VS-04、AgentTools/AdoptionRepository/RequestIR | 先冻结大纲设计和结构操作的真实语义、最小字段、原承载适用性及独立正反例；明确源/身份/基线、作者授权与真实消费者；不冻结未证实的新对象或通用框架。 |
+| CP1-A | Chapter.sequence_rules/next_sequence、现 AdoptionRepository 的创建/规划物化、SQLite chapter index、B25/B30 原不变量 | 优先完成下方大纲候选准入纵切，再处理空章及必要的结构编辑。跨卷顺序、缺号、插入/删除/重排、归档占号及事务失败，证明实际结构连续、身份和未涉及内容不变。查重现实现及直接测试，不恢复已退役结构维护代码，未授权不迁移真实数据。 |
+| CP1-B | ReadingProjectionRepo/Service、WorkArchiveService、ChapterSummaryRepo、现阅读与档案消费者 | 从同一可信目录与正文元数据派生真实进度及位置，区分空章、候选、历史稿、部分场、已知/未知与归档；不把整书正文作为位置计算必要材料，不新建缓存或表；原语义分母不变。 |
+| CP2-A | AuthoringAgent 当前 goal/版本、AgentTools 实际解析与 proposal 受理、RequestIR.Scope/Observation、稳定对象身份 | 区分作者选择/模型提议、未定/缺失/歧义、异作、合法新建及规划/正文/结构不同操作；读取资格不替代修改授权；不以 TOC 回退或最大章号决定写入目标。 |
+| CP2-B | SessionHistory/RequestIR 实际供应、WorkArchiveService/ReadingProjectionService、原 B39/B64/B67/B54 合同 | 真正生成前的同源位置事实、已确认设计、真实前文与已有后文约束；实际 scope、版本、coverage/omissions 与后续请求，核 steer、裁剪、过期/错 ref、未知和非线性创作；不新增固定判断轮。 |
+| CP3 | WorkspaceChannel、WorkbenchScreen、现 Query/agent_runtime/事实读取和候选动作；既有 UI 合同 | 候选预览实际设计与结构效果，真正生成前目标/位置事实可见，跨会话/恢复/目标调整按当前权威事实展示；浏览不改变执行权限；必要真实桌面证据与截图同批交付。 |
+| CP4 | 现役生产/消费及测试、原设计中有效不变量与历史证据 | 逐项核 WritingCoordinate、writing_coordinate、get_writing_coordinate、旧候选类型等真实消费者和独立必要性，再迁移/退役；不用旧测试代签；按 §6 的原非线性分母及本节首批新增业务判据验收，工程门、真实桌面、独立语义、资源及 review 提交分别闭环。 |
+
 
 补充反例（细化 §6，不改变其既有分母）：① 目录含归档第2章、活动第1/3章：不能把隐藏归档冒充未写章；真实数据修复前诚实报告结构缺口，不补造数据。② 只有已采纳第1场及计划第2场，或自动 COMPLETED 但未证章使命完整：显示已有正文及已知覆盖，不显示写完。③ 读取第1/7章、目标第3章：真实材料不授权其他章；实际生成前的位置证明绑定第3章，不能用同轮工具输出事后补证。④ 合法 steer、重编号/正文变化和候选旧版本：下一受影响操作重核，历史原件及其他仍合格观察可留。⑤ 无绑定目标、查询失败、只读到截断目录：不把未知当空，不能从 UI 或 max seq 伪造目标。⑥ 正常顺序/讨论/规划/合法新建：没有位置依赖时不为统一坐标增加模型调用或确认门。
 
@@ -156,7 +155,103 @@ CP0 在上述权威设计与 §4 开放项内收敛以下工作，复用已登�
 
 **todo**。12 月 8 日开发日志第 11 次调用的 `chapters` 是字符串，第 12 次是 12 项数组。对 `f448832d` 的生产工具入口用合成输入直接核对，两种形状都返回 `ok / TENTATIVE`。采纳事务又把非空数组以外的输入当作单章。误建发生在这两处相接时，上节记录了真实采纳后果。[提案契约与入口](../../apps/novel_application/lib/novel_application/agent_tools.ex) · [章节写入事务](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex)
 
-下一步沿现有大纲生产者、作者原文登记及已存待采纳候选，核清大纲和合法单章计划各自的输入形状。成功判据是错误大纲得到可纠正的反馈，不能产生可采纳的错章，已存在的错误候选也不能在确认时建卷、建章或取得成功回执。相同内容改为合法的 12 项数组后，只有作者实际采纳才按预期生成这 12 章。用隔离材料核对目录、阅读与实际事务，保留真实作品及旧回执。
+下一步按 [VS-00J 现行卷章写入与纠错](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#现行卷章写入与纠错) 的作者同意方向实施，而不是将大纲限定为一组章。首批业务判据见下方；具体字段、载体、事务及源版本口径先 CP0 冻结。合法作者原文登记不绕过结构契约，原文来源核验保留 Q3C 原义务。
+
+#### 2026-12-09 承接原大纲设计的 CP0 评审候选
+
+**现役基线及来源**：本次重新核当前主分支 HEAD `72a7810f`，起始工作树干净。此前真实事故及 8594a3c9 + WIP 的只读核查记录保留；实际 `AgentTools.propose_outline` 仍仅暴露 title/volume_title/chapters，`exec_propose` 未按类型核 payload，`register_author_content` 共享提案入口；`AdoptionRepository.adopt_outline` 仍把非有效数组退化为 [payload]，按 seq upsert 既有章、无 seq 时在写入阶段分配章号、使用现第一卷，前端 AdoptionCards 缺 seq 时自行补号。当前未找到独立 chapter_plan 现役生产入口（既有候选/历史记录需核）；Work、Volume、Chapter 已有规划承载字段，但完整消费路径没有被核到。当前开发库有活动 sidecar，本轮不打开或复制库，因此不声称这些规划字段实际为空、不自动改历史内容。
+**原有设计资产与责任承接**（权威定义在 08/21/34/VS-00C/J/E，不重复定义字段全集）：
+
+| 原领域职责 | 当前可复用载体/真实消费者 | 本次处理 |
+|---|---|---|
+| 整书主线骨架 main_outline（21 §6.3、34 §4.3、24 主线族、E08） | works 已有 premise/theme/main_goal/planning_direction、revision；profile 读写真实可用 | 保留原 main_outline 语义，不新建同义对象。先核 34 §4.3 最小载体评审候选、规划使命区别及已有字段重叠；首批验证全书大纲独立落档可读，不产生卷章。 |
+| 卷/弧规划（E14–E17、ADR-0028、VS-00J） | volumes.blueprint、稳定卷/章关系；现目录 | 保留卷蓝图与卷内 arc 的原设计，按首批真实范围恢复适用卷规划消费，不建 arc 表。跨卷故事演进先归整书主线；明确规划新卷才产生卷结构操作。 |
+| 章/场设计（E18–E30、VS-00C CP4、VS-00E） | chapters.summary（写前）、plan_direction/scene_plans；现实际 read_archive chapters 与阅读投影 | 章纲/细纲沿原结构化方向字段，不把设计摘要当已写摘要，场设计不自动创建实际场；按真实写作对象恢复必要消费者，不强制全槽齐备。 |
+| 正文实现与进度（E31–E37） | Chapter/Scene/Draft、独立 chapter_summary、现已采纳投影、原账本及维护契约 | 不改变正文或补造已发生事实；B93 核规划/结构/位置的实际必要供给，原三态对账和质量效果归既有 B92/P1/VS-00F/G 等责任。 |
+
+**推荐实现边界（待字段冻结，不授权开工）**：沿现一个 `outline` 候选与现 `propose_outline` 能力，在结构契约中明确区分「修改设计」与「创建/调整实际结构」两种效果；按实际作品/目标范围携带原领域规划内容。合法单章规划不需要第二种候选类型，仅在有实际独立消费者时才保留 chapter_plan；没有目标章时不能把描述自动写成章。必要的父级创建、结构位置和真实影响在交付候选前确定，作者已明确授权组合操作时同一次采纳原子完成。不是一套通用操作 DSL 或 DAG；仅确定现役首批必需的形状。共享纯业务判定优先放现 Domain 边界（Application/Persistence 都已依赖 Domain），AgentTools 负责结合当前真实目标受理候选，AdoptionRepository 复用现 immediate 事务及同一结构语义，重核实际目标/占位/基线和效果后提交；原作者动作、来源、裁决回执不变。稳定字段引用和现 revision/读取版本按 owner 复用，不新设全局版本中心。前端只展示已经解析的实际操作及规划内容；使用现作品/会话事实通知刷新当前设计/目录，模型按现档案探索和 RequestIR 供应，不恢复旧 plot_outline 专业流程。
+
+**首批推进顺序**（原 CP0–CP4 内的纵切，不另立 B93-A/B/C 等任务编号）：
+
+1. CP0 核定原 main_outline 的最小内容与物理承载、有效旧数据、真实 plan 字段/目标身份、操作形状、必要基线与结构效果预览。核所有旧候选真实资格；无必要消费者的别名/兼容分支列入退役。先确定判据，再改代码。
+2. CP1-A 优先安全的大纲纵切：全书主线规划候选→实际采纳→独立读取/后继请求（不创建卷章），以及明确章节规划→合法章结构候选→真实事务物化/指定章规划修订。按该纵切实际需求复用卷/章蓝图承载；不以恢复全部 E01–E37 或 arc 为前置。已存格式错误候选不能写作品。必要现作者预览/事实读取同步。
+3. CP1-A/B 紧接安全大纲纵切完成[章间插入与叙事顺序调整](#章间插入与叙事顺序调整)、[正式空章纠错](#正式空章纠错)、原结构不变量和真实实现状态；CP2/CP3 完成原非线性共同位置感知；CP4 完整验收、清理、分组提交。各组先证独立价值，不以首批 PASS 代签整个 B93。
+
+**首批独立正反例**（使用合成作品、现开发环境独立作品原生验收与按批准范围的直接产品测试；不新建库或执行实模直至明确资源边界）：
+
+| 输入或事件 | 必须可观察的结果 |
+|---|---|
+| 「帮我设计全书主线大纲」，作者确认，无章数授权 | 非空且有实际内容的整书规划落档；重开可读，后继真实请求读取现设计；卷章数量和正文不变，不要求章节数组。 |
+| 探索式创作中「先写开头，结局暂未确定」 | 不强迫补全大纲、结局或所有层级，不创建假规划/假结构。 |
+| 已有卷的剧情方向或已有章细纲修订 | 绑定稳定目标、只变更规划，已有正文、身份、章号和未涉及设计不变；不把未来情节当实现态；旧设计按实际基线失效。 |
+| 明确「规划并创建前12章」 | 候选预览确切12章及合法归属，未采纳不写入，采纳后恰12章且正确顺序/身份；无13章或额外卷，重复裁决不重复写。 |
+| 章节结构操作中的 chapters 字符串/空/非法条目/重复号/错作身份 | 明确可纠正反馈，不交付可执行错章；纯设计无 chapters 不混判非法。已存非法候选确认不写入，不产生成功回执。 |
+| 创建章号已占用；候选后结构/目标版本变化 | 拒绝误覆盖或旧绑定，不从创建退化为修订；用真实当前目标修正后可继续，不靠固定次数拦合法修正。 |
+| 组合设计与结构写入的一项失败 | 现事务全部回滚，既有作者资料、采纳状态与历史不受损；不会只留下部分卷章或伪造成功。 |
+| 确认设计后续写与改纲 | 实际物理请求有当前设计内容和真实来源；已采纳正文/章摘要仍独立，未写剧情不冒充已发生；改纲不擅自改正文；被替代设计不继续作为当前有效依据。 |
+
+**CP0 详细方案已形成（2026-12-09，HEAD 72a7810f + 本任务文档 WIP，待作者评审）**：本轮已只读核现工作树、当前 live 资源与实际工具/采纳/读取/前端链路，并从 Git 历史确认旧 `ChapterPlanDirection` 九键、`scene_plans` 与旧 `VolumeBlueprint` 十二设计槽（这些生产模块已在 e16f0584 统一 Agent 重构中退役，不恢复旧流程）。原章方向键为 chapter_role、plot_progress、character_change、information_release、foreshadowing_action、emotion、opening_hook、ending_hook、word_count_and_scenes；scene_plans 原条目 title 必需，其余 goal/agendas/emotion/opposition/turn/consequence/reader_learns/protagonist_learns/remains_hidden/surface_topic/hidden_conflict/sensory 可按实际规划使用。保留原设计语义，未知与缺失不伪造；篇幅字段仅是可选作者意向，不登记篇幅偏差。卷蓝图原键及采纳元数据沿 VS-00J §2.1。现 works.planning_direction、volumes.blueprint、chapters.plan_direction 只见持久承载，尚无完整当前生产/消费；现 Work.revision 有 optimistic_lock，现 archive 具实际分页/版本/资格刷新，现 adoption 具唯一事务及事实通知。当前 dev 后端与 WAL/SHM 实际存在，未直接打开或复制库，本轮不声称已有规划字段为空或待采纳存量已核尽。
+
+**已落实到原权威设计的详细候选**（只引用，不在任务文档重复 schema）：
+
+| 核定项 | 建议裁决 | 权威落点 |
+|---|---|---|
+| C0.1 领域承载 | 原 main_outline 五个按需语义槽，复用原承载；可独立编辑的剧情/揭示/场景规划条目具有稳定 app ID，普通字段不另建身份；不新增表/列 | [34 §4.3](../../docs/design/domain/34-novel-element-field-priority.md#43-main_outline) |
+| C0.2 工具与候选 | 一个 propose_outline / outline，main_outline 单例可独立；卷 bind/create、章 create/update；规划条目显式 create/update/delete 和位置，真实 ref 不按下标/文字回退；实际工具与持久候选版本明确 | [VS-00J 首批契约](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#首批原生大纲交互契约b93-cp0-详细评审候选) |
+| C0.3 唯一写入与基线 | 真实闭合交换原子保存拟新 UUID/实际操作与必要基线；采纳采用同一 ID、现作者 action/decision/效果，来源绑定版本区分 A→B→A；旧候选无足够证据则不可执行 | [VS-00J 候选与事务](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#候选的实际基线作者裁决与事务同一评审候选) |
+| C0.4 实际消费 | 原 read_archive outline facet/target_ref 支持真实规划条目和父级，复用 source_version/coverage/资格、现作者档案/Query/采纳刷新；身份、历史裁决与当前材料分责 | [VS-00C §3.0.1.1](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#3011-非线性创作与共同位置感知2026-11-30-作者确认目标b93-待实施) |
+
+
+**实施顺序细化（首批 CP1-A，待 CP0 评审与资源边界落实后开工）**：
+
+| 检查点 | 真实变更边界 | 独立证据/退出判据 |
+|---|---|---|
+| 1. 实施前存量核对 | 在已有 dev/stage 可安全只读时按字段/候选类型核非空值形状、来源及真实消费者；如无安全读口，先记录缺证，禁止静默迁移/删除。检查 outline/chapter_plan、propose_prose 共用 upsert、所有真实 UI 投影及旧测试。 | 现有数据去向与合法候选资格有明确处理；若与建议承载冲突先修原设计，不以空库推断作者数据。 |
+| 2. 安全纵切 | 实现同一有限领域结构判定、AgentTools/原文登记的明确候选准入、AdoptionRepository 当前事务，以及必要现 profile/TOC/档案候选预览；纯大纲与显式合法卷章操作必须同批有真实可用入口，删除旧字符串兜底/隐式 upsert，不能以临时取消大纲功能代签。 | 纯领域/实际工具输入反例；持久事务的全部/回滚与稳定身份、作者裁决及原候选保持；现有正文/人物/其他采纳不回归。 |
+| 3. 实际设计供给 | 沿 WorkArchiveService/ReadingProjection 原读口、RequestIR 资格、现作者 Query 扩真实设计消费；补现调用 schema 三协议投影，覆盖及版本，前端展示只消费权威数据；不得另存第二份大纲。 | 同一候选预览/正式落档/重开/模型下一次实际请求一致；纯设计不建章；旧设计变更后资格准确；错误输入可纠正。 |
+| 4. 真实验收与收口 | 使用现 dev 独立合成作品真实 Tauri、本地模型，避免重复长任务；先定义实际作者输入及独立预期，再运行；后端测试如需新库须另获明确授权，使用既有门禁和直接测试。 | 实际纯全书大纲→采纳→后继真实读取；合法12章结构→采纳与原生目录；既有章设计修订且正文不变；真实坏输入/已存候选/冲突的确定性反例。区分机制、真实模型语义、未证缺口；源 diff、资源收尾、review 提交。 |
+
+追加反例：缺省可选设计字段不强制补造；明确清除与未提交字段区分；非法附带字段不默默丢弃；一个组合中后续项目失败不留下前面新增卷/章；同一已有对象在不同卷、同名章节、候选产生后目录/设计变化、无关正文变化分别按实际基线区分；同一次作者允许的组合只需一次采纳，不为无依赖增加模型轮次；场景规划不能物化真实场/稿；作者原文与模型抽取的规划来源不得冒称。现测试优先复用 adoption_repository_test、adoption_service_test、authoring_agent_test、work_archive_service_test、RequestIR 直接测试及 AdoptionCards.test.tsx 的真实产品责任，不恢复历史 runner 或递归测试。
+
+**开工七问（首批）**：Contract 为 08/34/VS-00J/VS-00C 与现 VS-04；Invariant 为设计不等于结构/实现、稳定身份、明确范围与真实预览及原子作者裁决；Boundary 为 Domain 纯判定、Application 现主 Agent、Persistence 真实权威事务、Web/Frontend 实际消费，不改 Provider 运输层或增加 Agent；Consumer 为现 outline 候选卡/ArchiveDrawer、主 Agent 的 read_archive 与现采纳入口；Proof 为上述独立正反例及真实持久/请求对账；Acceptance Driver 现 Tauri/AX 及实际 Splash，仅合成作品，不加验收感知逻辑；Exploration 现 archive 版本/覆盖/按需读取，实际操作绑定和后继请求资格真实，不全量塞纲。
+
+**2026-12-09 持久身份交互设计复核（作者确认原则；实施形状待核定）**：重新核 B25 的 chapter:<id> 唯一寻址、B30 §7.2 的实际 mapping/basis/effects、VS-00M §5.3 “引用指针不是当前基线”、§6.3 R07 的领域目标 ID/材料 ref/observation_ref/provider_call_ref 分工，§6.4 B94 作者原字节和地址同生命周期，以及 VS-00L B91 完整交换与裁决。现 RequestIR.tool_call_block 支持 schema_version 但 AuthoringAgent 当前仍依赖 tools/v1 默认；Observation.version_binding 绑定实际 observation:<call_id>，SessionHistory 真实供给 author_decisions 并按 mutable_source 复核版本。现候选 artifact_id/source_tool_result_ref 与 Interaction 决议是真实 owner，不另建身份/版本 registry。原设计字符串列表及整体替换会复现标题/位置代替身份问题；本次已在 34/VS-00J/VS-00C 原权威契约替换为按持久身份修改的闭合形态，不恢复旧字段框架。拟新 UUID 在候选事务保存、采纳同 ID 物化，未采纳 ID 无正式材料资格；不新增独立剧情节点表。首批建议来源 token 复用实际最近成功采纳 artifact ref 与真实设计内容，明确缺席及旧来源 unknown，不用正文 hash/全局 Work 无关变化代替；现旧字段实际存量尚未核定，source_ref 冲突及旧条目赋址必须先查真实数据，不能静默迁移或补历史来源。
+
+**追加独立身份反例**（同原首批矩阵，不新增 task）：① 同文字双节点分别获稳定 ID，重开后指定一项仅其改变；重排/内容修改保持原 ID，未涉及节点不删除；② create 候选 ID 在持久/展示/采纳/后继真实读取一致，舍弃/失败/未采纳新 ref 不授信，删除后同名新节点不继承旧 ID；③ 已有卷绑定不产生卷写入，scene_plan 不产生实际 Scene，正式结构删除归后续；④ 候选前实际材料缺失/跨作品/错父级/旧版本明确失败，A→B→A 旧基线仍不可借相同内容通过，无关正文变化不误废规划；⑤ 组合一项失败全部回滚，重复实际作者动作不重复写入，旧候选不按当前目录重新解释；⑥ 工具实际 schema_version、call_id、canonical 坐标、artifact/decision ref 可从持久记录回查，三 wire 使用同一真实工具定义，错误/无变化无候选与成功回执；⑦ 读 target_ref 及父级列表可找到真实规划身份，partial/缺席/不存在/stale 分开，同版本连续页才有完整材料资格，历史采纳不会变成当前大纲；⑧ 作者可见叙事自然，结构化源 ref 不显示为作者文字，原文登记不以模型结构化提炼冒称原字节（Q3C 独立来源义务保持）。未执行任何验收。
+
+**实施前核定检查点（2026-12-09，72a7810f + B93/并行 B91 WIP）**：按作者提醒重新读最新主线、原权威契约和工作树。NEXT 当前仍是 B91；UI41 新增「阅读位置归作者」，B91 历史分页锚点修复已登记（106 项前端测试通过，真实窗口专项未签收）。本轮读取到作者实际创作及新增章间插入/顺序调整需求；中途因 VS-00J/B93/NEXT 并行更新，原批量编辑被 revision 门禁拒绝且零写入，已按最新文档重新合并，不覆盖并行 B91/界面文件或新需求。B93 继续完成独立 CP0 首批实施前核定，不抢当前主线生产变更。
+
+- 现常驻 dev 当时已有主库、WAL/SHM；SQLite mode=ro、query_only=1、短只读快照仅聚合字段形状和候选身份/类型/状态/必要结构键，未输出书稿正文、作者输入或整库，不复制、不创建库、不启停服务；结束 rollback/close，三文件 inode 不变。6 work planning_direction 全 NULL、4 volume blueprint 全 NULL；33 chapter plan_direction 中29 NULL/3 空对象/1 含 character_change/ending_hook/information_release/plot_progress，22 章非空 summary；当时章号缺口作品数0。未发现旧 main_outline、scene_plans、plot_points、revelation_order 或 source_ref 键。后续尝试仅补核卷序/归属时发现活动 sidecar 已不存在，跳过未读，不推断卷序等检查通过。首批采用原 map，无批量迁移/赋址脚本或新增表/列；原标量及摘要保持，历史来源 unknown 可按真实 owner/设计值/缺失来源标记正常读取和修订，首次真实采纳才写当前来源。其他未读作者库不推断。权威见 34 §4.3。
+- 当前快照按候选身份聚合14 outline（11 ACCEPTED、2 TENTATIVE、1 DISCARDED），0 chapter_plan；已采纳含7 非空合法旧数组、1 字符串、3 缺 chapters，舍弃1 缺 chapters；2 待采纳为非空旧数组但无 schema_version/basis，未见同候选/来源重复。沿当前 adoption_records/available_actions 共享投影保留原件与 discard，去除无依据的可执行 accept；不自动改状态或重解释旧操作。无现役生产/存量证据的 chapter_plan 写入分支列入退役，仅保留真实历史解释需要。
+- 实际消费者：AgentTools/AdoptionRepository 原通用候选、隐式 seq upsert、默认卷路径；RequestIR.tool_call_block/4 已支持 schema_version 但当前 AuthoringAgent 使用默认 tools/v1，改由 actual_request.tools 的真实定义提供；WorkArchiveService.read/source_version 同源，mutable_source 现只按 facet，新 outline 的 target_ref 必须同读同版；AdoptionCards.candidateBody 仍按旧 chapters 数组自行补号，使用已持久候选实际效果、现动作资格与现 Query 刷新，不另建 UI/状态。原文登记未能证明来源时拒绝原样登记；模型结构化提炼走 propose_outline，不冒称 author_verbatim，Q3C 义务保持。模型理解自然语言的正确性须真实模型验收，不靠词表或额外审批轮假称系统已判定；APP 保证纯规划无结构副作用、结构变更只执行作者确认的明确预览。
+- 本轮将最新章间插入要求合并至 VS-00J：建议从首个纵切就以显式 position.kind=last 代替模型给新章填 seq，由 APP 预先派生最终章号；紧接同一工具增加 first/last/before/after 稳定锚点，以及已有章 update 的明确 position/title。新结构候选保存真实身份、结构 basis 与实际 before/after 影响；同一事务复核并维护 chapters(work_id,seq) 唯一及连续编号，参照 B30 Q04 两阶段临时 seq，不恢复退役工具。现正文 create 也经 resolve_prose_chapter/ensure_default_volume/upsert_chapter，须在 CP1 连续目录闭环内复用同一确定性新增结构边界；保留已有章稳定身份与 B91 独立待采纳正文交付，不补造缺章。最新 UI41 锚点原则纳入实际原生验收：历史阅读时交付、采纳、刷新不抢位置。先安全大纲纵切，再紧接新增插入/移动/改名及既定空章纠错；不把它们拖到全部非线性坐标完成后。实际新 schema 开放时才推进真实版本，不广告尚未实现的操作。
+- **首批存量/消费者核定已取得证据，具备首批实施评审条件**，完整 CP0 的非线性、结构与空章数据处置开放项仍保留。按 NEXT/B91 收口实际状态核定 CP1-A 切换；实施前核最新契约、实际数据变化和安全验收资源，首批同一纵切完成真实读/写/交互消费，不能只实现孤立 DTO 或保留旧 writer 长期并行。未改产品代码、未建库/worktree、未执行产品测试或模型、未操作作者窗口、未提交推送。
+
+**读取前置实施检查点（2026-12-09，72a7810f + B93/并行 B91 WIP）**：作者继续推进。最新 NEXT 仍以 B91 为当前主线，其 UI41 历史阅读锚点专项未签；现后端、桌面进程已退出，仅原 Splash 89914/8000 在运行。本次先补可独立服务现主 Agent 的实际只读目录及契约版本链，不改 B91 并行时间线/工作台实现，不启动新大纲写入、正式结构重排或真实作品修改。实际无 DB sidecar 时用原 dev 文件 mode=ro&immutable=1/query_only 聚合补核：6 work/4 volume/33 chapter，重复卷序0、错作品卷归属0、卷序倒置0、章号缺口作品0；原 map 形状与14份 outline（11 ACCEPTED/2 TENTATIVE/1 DISCARDED）、0 chapter_plan 及两旧待采纳无版本/基线结论不变。DB inode/size/mtime 均不变，无新 sidecar；不读其他作者库。
+
+- 开工七问：Contract 为 VS-00C 当前档案/位置读口、VS-00J 持久身份/工具版本与现 RequestIR；Invariant 为稳定卷章身份及真实归属/顺序、同次读快照、版本来自实际工具 definition 而非猜测；Boundary 为 Persistence 现 ReadingProjectionRepo、Application 现 WorkArchiveService/AgentTools/AuthoringAgent、Common RequestIR.Tools，现 Provider wire 及 writer/前端不改；Consumer 为真实 read_archive chapters 与 canonical tool call；Proof 为直接产品目录投影/实际 RequestIR 工具选择及调用构造测试、现 archive 集成断言更新；Acceptance Driver 为后续首批同一 Tauri 作品/真实模型实际读与采纳，不新增验收感知逻辑；Exploration 继续原 snapshot/page/source_version/Observation，目录身份不等于已读完整设计或写入授权。实际实现：ReadingProjectionRepo.toc 同一读事务复用原目录，WorkArchiveService.chapter_entries 给出真实卷（含空卷）、全书章序、稳定 chapter ref/volume_ref、章纲与已采纳正文状态；不授合成分组虚假卷身份，不新建索引表。现 AgentTools.read_archive 实际合同为 read_archive/v2，RequestIR.Tools.schema_version 按真实采用的工具定义绑定 AuthoringAgent 和现 append_assistant_result 的 canonical call，已知旧工具沿 tools/v1、未知不冒认。目标定点 outline/target_ref 尚未开放，后续实际扩展改 read_archive/v3；propose_outline/v2 与候选 schema 未实施。不得用新目录的 ref 证明已读设计。
+- 证据：现主树精确文件 mix format；mix compile --warnings-as-errors 通过；直接 elixir（现 _build/dev/lib/*/ebin、ExUnit.start，不启动 umbrella，不调用 mix test）执行 request_ir_test.exs 和真实 work_archive_directory_test.exs，共33 tests/0 failures；覆盖同名章身份、空卷、归属及正文状态、实际工具选择/版本与未知工具；已同步现 work_archive_service_test 的真实 DB 集成预期但未运行（无该次建库授权）。mix xref compile-connected cycles 为0，mix run --no-start scripts/arch_check.exs 通过，git diff --check 通过。DB 主文件 inode/size/mtime 不变、无 WAL/SHM，不启动桌面/后端或模型、不建 DB/worktree。该检查点是局部代码与无库直接验证，不是整个 CP1-A 或真实 Tauri/模型验收；不提交以免绕开现工程门禁或混入并行 B91 WIP。
+
+**当前仍未确认**：本详细候选的具体字段与 scope/version 表示待作者评审；当前 dev 存量与旧候选已按上方检查点核定（未读作者库及后续变化仍须在实际实施前核对）；正式空章纠错、插入/重排/连续结构、真实缺号及后续位置感知仍有原 CP0 开放项，保持原 §6 分母，不能签整个 CP0 done。已实施上方只读目录/契约版本前置并通过无库直接验证；新大纲候选及正式写入尚未开工，完整 CP0/CP1 和真实桌面仍待核定与验收。未修改作品数据、未运行真实模型、未启动/停止已有服务、未新增 DB/worktree、未提交推送。
+
+### 章间插入与叙事顺序调整
+
+**todo（2026-12-09，作者真实 dev 反馈，已要求落文档）。** 模型实际回复：「结构确认。方案三要在章间插群像章，但我没有插入或重排章节的工具，只能在末尾新建章节，再由你在界面里拖动排序。因此我先按“插入位置”给每章标号，你采纳后把顺序调好即可。」作者指出这是产品应补足的能力。基线 `72a7810f` + 现 CP0 文档 WIP；`AgentTools.specs/0` 中 `propose_outline` 仅 title/volume_title/chapters(seq,title,summary)，`propose_prose` 的 create/append/replace_scope/replace_segments 不表达章节插入或移动；`AdoptionRepository.adopt_outline/2` 经 seq upsert，不能表达结构位置移动，按已占号创建还可能修改原章字段；`resolve_prose_chapter/3` 在明确未占用章号可创建章，但没有插入重编号能力。当前生产代码/前端检索未找到拖动章节排序实现，模型的该能力声明无现役依据；不把模型回复自身当作真实写入证据。未核实此次回复之后有无采纳，不触碰作品数据。
+
+产品目标与唯一契约见 [VS-00J 章间插入与叙事顺序调整](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#章间插入与叙事顺序调整b93-cp1-必要产品能力2026-12-09)。本轮建议将插入、移动、批量重排、改名与既定空章纠错作为 CP1-A 的紧接大纲准入纵切的必要能力，不新增 B 号，不改变 B91 当前主线。跨卷移动后续按实际卷归属需求核定；拆分/合并按正文与来源语义另行核证，不把它们当本批前置。具体 schema、是否复用同工具或拆出必要入口、版本口径与事务实现仍需 CP0 查重冻结；不得直接恢复已退役 B30 实现，不用 seq upsert、末尾追加再人工修补或额外拖拽 UI 替代对话目标。
+
+**独立验收矩阵**（沿 §5.1、§6 与现真实 Tauri 验收边界；不另建框架或先创建数据库）：
+
+| 场景 | 作者可观察的通过条件 |
+|---|---|
+| 在原第2章之后插入群像章 | 真实作者对话→模型读取目录→可审阅候选明确原锚点与新位置；采纳后 A/B/新E/C/D 顺序、章号 1..5，A/B/C/D 原 ID、正文、场及相关历史不变；无需作者拖动。 |
+| 一次方案在多个位置插章 | 同一结构候选预览所有实际变化，采纳后每个目标位正确、未涉及章相对顺序不变；重复采纳不重复建章，不允许只建一部分或依赖序号猜测。 |
+| 移动已有第8章到第5章前、批量重排 | 使用实际稳定身份，结果顺序、卷归属与预览一致；原章及正文无复制/丢失，当前目录、阅读和导出一致。 |
+| 改名与删除正式空章 | 仅明确目标变化，原历史可回查；复用下节真实资产纠错判据；不扩大为非空章删除。 |
+| 只讨论/舍弃、错作错卷、过期结构候选、重复身份、事务失败 | 未授权不写；不按当前章号重绑旧身份，不覆盖其他章，全部失败回滚；真实回执表达结果。 |
+| 结构变更后续写与旧候选裁决 | 下一实际模型请求读取新顺序与稳定目标，作者可见位置一致；按真实依赖基线区分仍有效与过期的旧候选/观察，保留独立来源及历史回执，不能以 UI 或模型自报代签。 |
+
+验收以现 dev 独立验收作品的真实原生操作、实际 Provider 请求、持久化对象/顺序/正文身份对账为证，先用最小确定性样例确认事务与引用，再以有限真实模型交互验证作者一次意图到候选及实际采纳。遵守现数据/工作树授权、现 B46/B64/B67 相邻 owner；无真实运行证据不签 PASS。此次只登记设计与执行目标，未开工、未改变数据库。
 
 ### 正式空章纠错
 
