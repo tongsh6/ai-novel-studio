@@ -73,6 +73,7 @@ export function WorkbenchScreen() {
   // Per 40-ui-overview.md §7.1 and 48 §5: archive drawer starts collapsed so conversation leads.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [compactionExpanded, setCompactionExpanded] = useState(false);
+  const [followLatestRequest, setFollowLatestRequest] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Work management dialogs
@@ -287,6 +288,7 @@ export function WorkbenchScreen() {
     setSendingScopes((prev) => [...prev, draftKey]);
     setStatusNotice(null);
     const turnId = newUserMessageId();
+    setFollowLatestRequest((value) => value + 1);
 
     try {
       if (answer && questionTurn?.author_question) {
@@ -544,6 +546,8 @@ export function WorkbenchScreen() {
       <div className={styles.mainArea}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
+            key={JSON.stringify([workId, sessionId, aroundTurnId])}
+            followLatestRequest={followLatestRequest}
             workTitle={activeWork?.title ?? null}
             sessionId={sessionId}
             aroundTurnId={aroundTurnId}

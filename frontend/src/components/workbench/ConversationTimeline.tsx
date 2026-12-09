@@ -1,6 +1,6 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.2, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
-import { useEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { narrativePreviews } from "../../lib/agentRunStateWire";
 import { Feather, Loader2 } from "lucide-react";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
@@ -14,10 +14,22 @@ import { Banner, Button, EmptyState } from "../ui";
 import { TranscriptCompactionNotice } from "./TranscriptCompactionNotice";
 import styles from "./ConversationTimeline.module.css";
 
+// Keep the visible message at its viewport-relative position, even if older
+// messages or changes to preceding cards alter the document height.
+function readingAnchor(area: HTMLDivElement) {
+  const top = area.getBoundingClientRect().top;
+  for (const message of area.querySelectorAll<HTMLElement>('[id^="discussion-"]')) {
+    const rect = message.getBoundingClientRect();
+    if (rect.bottom > top) return { id: message.id, offset: rect.top - top };
+  }
+  return null;
+}
+
 export interface ConversationTimelineProps {
   workTitle: string | null;
   sessionId: string | null;
   aroundTurnId: string | null;
+  followLatestRequest: number;
   readOnlySession: boolean;
   factsReady: boolean;
   factsLoading: boolean;
@@ -44,6 +56,7 @@ export function ConversationTimeline({
   workTitle,
   sessionId,
   aroundTurnId,
+  followLatestRequest,
   readOnlySession,
   factsReady,
   factsLoading,
@@ -65,7 +78,12 @@ export function ConversationTimeline({
   onSelectStarterPrompt,
   onAdoption,
 }: ConversationTimelineProps) {
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatAreaRef = useRef<HTMLDivElement | null>(null);
+  // The parent keys this viewport by session and explicit history location.
+  const following = useRef(aroundTurnId === null);
+  const anchor = useRef<ReturnType<typeof readingAnchor>>(null);
+  const searchPositioned = useRef(false);
+  const appliedFollowRequest = useRef(followLatestRequest);
   const previews = useMemo(
     () =>
       readOnlySession
@@ -74,19 +92,56 @@ export function ConversationTimeline({
     [readOnlySession, sessionId, runtimeRunId, isRunning, runtimeEvents, messages],
   );
 
-  const lastMessageId = messages.at(-1)?.interactionId;
   const searchMessageId = aroundTurnId
     ? messages.find((message) => message.turnId === aroundTurnId)?.interactionId
     : undefined;
 
-  useEffect(() => {
-    if (searchMessageId) {
-      document.getElementById(`discussion-${searchMessageId}`)?.scrollIntoView({ block: "center" });
-    } else if (!aroundTurnId) {
-      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [lastMessageId, searchMessageId, aroundTurnId, previews]);
+  const handleScroll = () => {
+    const area = chatAreaRef.current;
+    if (!area) return;
+    following.current =
+      aroundTurnId === null && area.scrollHeight - area.clientHeight - area.scrollTop <= 32;
+    anchor.current = following.current ? null : readingAnchor(area);
+  };
 
+  const handleLoadOlder = () => {
+    const area = chatAreaRef.current;
+    if (area) {
+      following.current = false;
+      anchor.current = readingAnchor(area);
+    }
+    onLoadOlder();
+  };
+
+  // Restore before paint. Data delivery is not a navigation request: prepends,
+  // stream updates and refreshed cards must not pull a reader to the bottom.
+  useLayoutEffect(() => {
+    const area = chatAreaRef.current;
+    if (!area) return;
+    if (appliedFollowRequest.current !== followLatestRequest) {
+      appliedFollowRequest.current = followLatestRequest;
+      following.current = aroundTurnId === null;
+      anchor.current = null;
+    }
+    if (searchMessageId && !searchPositioned.current) {
+      const target = document.getElementById(`discussion-${searchMessageId}`);
+      if (target && area.contains(target)) {
+        target.scrollIntoView({ block: "center" });
+        searchPositioned.current = true;
+      }
+    } else if (following.current) {
+      area.scrollTop = area.scrollHeight;
+    } else if (anchor.current) {
+      const target = document.getElementById(anchor.current.id);
+      if (target && area.contains(target)) {
+        area.scrollTop +=
+          target.getBoundingClientRect().top -
+          area.getBoundingClientRect().top -
+          anchor.current.offset;
+      }
+    }
+    anchor.current = following.current ? null : readingAnchor(area);
+  });
   const showEmptyWelcome =
     Boolean(workTitle && sessionId) &&
     messages.length === 0 &&
@@ -96,7 +151,13 @@ export function ConversationTimeline({
     !factsError;
 
   return (
-    <div className={styles.chatArea} role="region" aria-label={WORKBENCH.discussionRegionLabel}>
+    <div
+      ref={chatAreaRef}
+      className={styles.chatArea}
+      role="region"
+      aria-label={WORKBENCH.discussionRegionLabel}
+      onScroll={handleScroll}
+    >
       <div className={styles.chatTrack}>
         {readOnlySession && (
           <Banner
@@ -116,7 +177,7 @@ export function ConversationTimeline({
 
         {hasOlderPages && (
           <div className={styles.historyLoader}>
-            <Button variant="secondary" size="sm" loading={fetchingOlder} onClick={onLoadOlder}>
+            <Button variant="secondary" size="sm" loading={fetchingOlder} onClick={handleLoadOlder}>
               {fetchingOlder ? WORKBENCH.discussionLoading : WORKBENCH.discussionLoadOlder}
             </Button>
           </div>
@@ -224,8 +285,6 @@ export function ConversationTimeline({
             onToggle={onToggleCompaction}
           />
         )}
-
-        <div ref={chatEndRef} />
       </div>
     </div>
   );

@@ -51,6 +51,7 @@ function render(
       workTitle="合成作品"
       sessionId="session-1"
       aroundTurnId={null}
+      followLatestRequest={0}
       readOnlySession={readOnly}
       factsReady={true}
       factsLoading={false}
