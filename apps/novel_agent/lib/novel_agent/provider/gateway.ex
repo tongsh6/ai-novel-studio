@@ -354,10 +354,6 @@ defmodule NovelAgent.Provider.Gateway do
     %{provider: provider_name, model: model}
   end
 
-  @doc "返回当前已注册的 provider 列表。"
-  @spec registered_providers() :: [atom()]
-  def registered_providers, do: provider_modules() |> Map.keys()
-
   @doc "返回 provider 设置页所需的只读选项；不会返回 secret。"
   @spec provider_options() :: %{current_provider: atom(), providers: [map()]}
   def provider_options do

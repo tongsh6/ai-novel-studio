@@ -160,7 +160,7 @@ novel_agent/test/support → novel_common；application/web 仅测试环境借�
 3. `mix xref graph --format cycles --label compile-connected --fail-above 0` — 无循环
 4. `mix run --no-start scripts/arch_check.exs` — 架构边界正常
 5. `mix test`（需经作者明确授权临时测试库并通过 `NOVEL_DB_PATH` 传入，用完即回收）— 全部通过
-6. 为新模块或改动边界写直接测试
+6. 对新增或改变的真实业务判据及独立风险，优先更新现有直接产品测试；不按模块、函数或修复次数强制新增测试。
 
 **前端**：
 7. `cd frontend && pnpm typecheck && pnpm lint && pnpm test -- --run` — 零错误

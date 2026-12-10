@@ -177,26 +177,6 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  describe "registered_providers/0" do
-    test "returns production and explicitly test-registered providers" do
-      providers = Gateway.registered_providers()
-      assert :capturing in providers
-      assert :lmstudio in providers
-      assert :strata in providers
-      assert :splash in providers
-      assert :anthropic in providers
-      assert :deepseek in providers
-    end
-
-    test "registers the OpenAI-compatible vendor matrix" do
-      providers = Gateway.registered_providers()
-
-      for vendor <- [:openai, :openai_subscription, :minimax, :minimax_cn, :zhipu, :kimi, :gemini] do
-        assert vendor in providers
-      end
-    end
-  end
-
   describe "system identity (VS-00H)" do
     test "投影只产出一条 system 身份前缀，并把引用写进 ProviderRun" do
       old = Application.get_env(:novel_agent, :provider)
@@ -320,6 +300,25 @@ defmodule NovelAgent.Provider.GatewayTest do
       try do
         options = Gateway.provider_options()
         deepseek = Enum.find(options.providers, &(&1.id == :deepseek))
+        selectable_ids = Enum.map(options.providers, & &1.id)
+
+        for vendor <- [
+              :lmstudio,
+              :splash,
+              :strata,
+              :anthropic,
+              :deepseek,
+              :openai,
+              :openai_subscription,
+              :minimax,
+              :minimax_cn,
+              :zhipu,
+              :kimi,
+              :gemini
+            ] do
+          assert vendor in selectable_ids
+        end
+
         anthropic = Enum.find(options.providers, &(&1.id == :anthropic))
 
         assert options.current_provider == :stub

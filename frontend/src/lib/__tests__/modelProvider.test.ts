@@ -84,7 +84,6 @@ import {
   saveAndApplyModelProviderConfig,
   testProviderConnection,
   normalizePurposeModels,
-  PROVIDER_IDS,
 } from "../modelProvider";
 import type { ProviderOption, ProviderOptionsResponse } from "../modelProvider";
 
@@ -294,8 +293,8 @@ describe("model provider API client", () => {
     expect(bodies).toEqual([]);
   });
 
-  it("preserves the OpenAI-compatible vendor matrix from the backend registry", async () => {
-    const matrix = [
+  it("keeps actual backend provider choices and local runtime metadata", async () => {
+    const ids = [
       "openai",
       "openai_subscription",
       "minimax",
@@ -303,76 +302,38 @@ describe("model provider API client", () => {
       "zhipu",
       "kimi",
       "gemini",
-    ] as const;
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() =>
-        Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              current_provider: "openai",
-              providers: matrix.map((id) => ({
-                id,
-                label: id,
-                current: id === "openai",
-                model: null,
-                endpoint: null,
-                requires_api_key: true,
-                supports_api_key: true,
-                supports_endpoint: true,
-                supports_thinking: false,
-                api_key_configured: false,
-              })),
-            }),
-        }),
-      ),
-    );
-
-    const options = await getProviderOptions();
-    expect(options.current_provider).toBe("openai");
-    expect(options.providers.map((option) => option.id)).toEqual([...matrix]);
-  });
-
-  it("keeps the local strata provider from the backend registry", async () => {
+      "splash",
+      "strata",
+    ];
+    const providers = ids.map((id) => ({
+      id,
+      label: id === "strata" ? "Strata" : id,
+      current: id === "strata",
+      model: id === "strata" ? "iq3_s" : null,
+      endpoint: id === "strata" ? "http://127.0.0.1:47831/v1" : null,
+      requires_api_key: id !== "strata" && id !== "splash",
+      supports_api_key: id !== "splash",
+      supports_endpoint: id !== "strata" && id !== "splash",
+      supports_thinking: id === "strata",
+      api_key_configured: false,
+    }));
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: () =>
-          Promise.resolve({
-            current_provider: "strata",
-            providers: [
-              {
-                id: "strata",
-                label: "Strata",
-                current: true,
-                model: "iq3_s",
-                endpoint: "http://127.0.0.1:47831/v1",
-                requires_api_key: false,
-                supports_api_key: true,
-                supports_endpoint: false,
-                supports_thinking: true,
-                api_key_configured: false,
-              },
-            ],
-          }),
+        json: () => Promise.resolve({ current_provider: "strata", providers }),
       }),
     );
 
-    await expect(getProviderOptions()).resolves.toMatchObject({
-      current_provider: "strata",
-      providers: [
-        {
-          id: "strata",
-          label: "Strata",
-          model: "iq3_s",
-          endpoint: "http://127.0.0.1:47831/v1",
-          requires_api_key: false,
-          supports_api_key: true,
-        },
-      ],
+    const options = await getProviderOptions();
+    expect(options.current_provider).toBe("strata");
+    expect(options.providers.map((option) => option.id)).toEqual(ids);
+    expect(options.providers.find((option) => option.id === "strata")).toMatchObject({
+      label: "Strata",
+      model: "iq3_s",
+      endpoint: "http://127.0.0.1:47831/v1",
+      requires_api_key: false,
+      supports_api_key: true,
     });
   });
 
@@ -747,13 +708,5 @@ describe("context window boundaries", () => {
       context_window: { effective_tokens: 0, default_tokens: 32000, source: "runtime_override" },
     });
     expect((await getProviderOptions()).providers[0].context_window).toBeNull();
-  });
-});
-
-describe("PROVIDER_IDS", () => {
-  it("keeps the local splash provider selectable in backend-driven options", () => {
-    // 本机 Splash 供应商由后端 Gateway registry 注册；前端白名单缺项时
-    // normalizeProviderOptions 会把它当未知 id 静默丢弃，模型设置页就选不到它。
-    expect(PROVIDER_IDS).toContain("splash");
   });
 });
