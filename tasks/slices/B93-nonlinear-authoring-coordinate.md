@@ -4,6 +4,12 @@
 ## 两条正式章节操作
 
 大纲的设计态与实际卷章结构操作先沿 [08 §5.1.1](../../docs/design/08-novel-element-model.md#511-大纲作品结构与三态2026-12-09-作者同意承接原设计)、[34 §4.3–4.5](../../docs/design/domain/34-novel-element-field-priority.md#43-main_outline) 和 [VS-00J 现行契约](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#现行卷章写入与纠错) 分责。现役 AgentTools 与 AdoptionRepository 不能把纯叙事设计或非法结构退化成单章；已误建的正式空章则由作者确定性操作，沿 ArchiveDrawer/ReadingScreen 的稳定 chapter_id 经应用与持久化同一事务核归属、关联及授权，再刷新实际目录与档案。历史回执保持指向原身份。分别取证，不要求先完成完整非线性编辑器。
+## 空白作品首场交付核查（2026-12-10）
+
+**todo（P1 当前首场承重阻断；原 B93 有限已验范围保留）**。HEAD `102096ff`，当前新合成《雾渡》无正式卷、章、场；真实普通作者只说先写返乡见灵堂的开头，未指定工具、内部对象或技术语法。Run `run_mxhqc3f0_11k` 实际读取 structure/chapters 后，7次 propose_prose 均未形成候选；起先把未采纳构想 ref 当正式文学材料遭拒，后续空 used_materials，混淆结构层级和 local 对象/槽位，出现 invalid_prose_target 与 invalid_local_structure_ref。实际 `work` 下 reserve 正确产生卷槽位，而模型将其误认作章；真实候选 `art_mxhqe48c_9tp` 标题「第一章位置」实际是第1卷空位置，`art_mxhqe5tw_9uc` 和 `art_mxhqemom_e86` 自称第1章及首场，真实结构效果却是卷《归》+章《灵堂》，未建场。系统预览披露真实效果，正文资格拒绝错误身份，作者代理未采纳。具体输入、7次失败与真实原件见 [P1](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)。
+
+最小核查：沿现 VS-00J、StructureTool/ProseTool、WorkArchiveService、ProseCreationTool/ProseCreation 与 CreativeMaterialBasis，核当前物理请求工具 schema、空结构观察、实际返回的层级/可用身份及模型消费，区分模型语义误用、契约表达/反馈欠清、产品缺少现役可达首场路径。现 `ProseTool.spec` 已要求同候选新建章场用 local:key、已有空场用真实 scene:ref；`ProseCreation.resolve` 仅章/场对象，真实校验不是本次应删除的障碍。不预设固定章节编排、隐式结构写入或额外兼容/新实体。独立判据：普通作者在空白书上只表达写作意图即可看到符合目标的一份正文候选，实际卷章场路径正确且明确披露，正式写入仍待真实作者裁决；不须知道层级/ref，不错建卷章、不借未采纳构想冒充正式事实；允许必要自然沟通，保留现作品结构和材料权威。用原反例及可独立重现的最小正例核证后选最小责任层修复，现仅登记实证不实施或声称根因已全部定位。
+
 ## 1. 来源、目标与决策
 
 来源：B87 R08 S4（第01、03、05章已有已采纳正文，第07章已规划待写，02/04/06章不存在），以及作者提出「真实创作是否会跳章」「模型以及作者是否能感知到在进行跳章创作」。2026-11-30 作者基本同意整体结构、创作顺序和实现状态解耦，随后确认共同位置感知原则。
