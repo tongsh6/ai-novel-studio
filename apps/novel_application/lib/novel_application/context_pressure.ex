@@ -67,15 +67,6 @@ defmodule NovelApplication.ContextPressure do
     end
   end
 
-  @doc "应用维护窗口（token）；provider 未知时返回保守策略默认。"
-  @spec window(String.t() | nil) :: pos_integer()
-  def window(provider) do
-    case window_info(provider) do
-      %{effective_tokens: tokens} -> tokens
-      nil -> raise ArgumentError, "invalid runtime context window configuration"
-    end
-  end
-
   @doc "同一运行窗口解析的只读事实；非法内部配置返回 nil，不伪造默认生效。"
   @spec window_info(String.t() | nil) :: map() | nil
   def window_info(provider) do
@@ -114,26 +105,6 @@ defmodule NovelApplication.ContextPressure do
 
       _ ->
         {:error, :request_capacity_identity_mismatch}
-    end
-  end
-
-  @doc """
-  AgentRun 物理准入消费同次准备事实；记录政策而不改变实际 usage。
-  请求前维护与准入共享本次事实；未知按契约保留，已知超界不取得执行权。
-  """
-  def admit_prepared(%ProviderRun{} = run) do
-    case prepared(run) do
-      :unavailable ->
-        {:ok, run}
-
-      {:ok, %{hard_status: :exceeded}} ->
-        {:error, :context_capacity_exceeded}
-
-      {:ok, policy} ->
-        {:ok, %{run | metadata: Map.put(run.metadata, :context_pressure, policy)}}
-
-      {:error, _reason} = error ->
-        error
     end
   end
 

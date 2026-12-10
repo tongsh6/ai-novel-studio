@@ -27,30 +27,17 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
   alias NovelAgent.Provider.OpenAISubscription
   alias NovelAgent.Provider.Zhipu
 
-  describe "vendor identity and defaults" do
-    test "each vendor reports its own name and OpenAI-compatible defaults" do
-      assert OpenAI.name() == "openai"
-      assert OpenAI.from_config().endpoint == "https://api.openai.com/v1"
-
-      assert OpenAISubscription.name() == "openai_subscription"
-      assert OpenAISubscription.from_config().endpoint == "https://api.openai.com/v1"
-
-      assert Minimax.name() == "minimax"
-      assert Minimax.from_config().endpoint == "https://api.minimax.io/v1"
-
-      assert MinimaxCN.name() == "minimax_cn"
-      assert MinimaxCN.from_config().endpoint == "https://api.minimaxi.com/v1"
-
-      assert Zhipu.name() == "zhipu"
-      assert Zhipu.from_config().endpoint == "https://open.bigmodel.cn/api/paas/v4"
-
-      assert Kimi.name() == "kimi"
-      assert Kimi.from_config().endpoint == "https://api.moonshot.cn/v1"
-
-      assert Gemini.name() == "gemini"
-
-      assert Gemini.from_config().endpoint ==
-               "https://generativelanguage.googleapis.com/v1beta/openai"
+  test "unconfigured adapters retain their actual vendor and regional endpoints" do
+    for {adapter, endpoint} <- [
+          {OpenAI, "https://api.openai.com/v1"},
+          {OpenAISubscription, "https://api.openai.com/v1"},
+          {Minimax, "https://api.minimax.io/v1"},
+          {MinimaxCN, "https://api.minimaxi.com/v1"},
+          {Zhipu, "https://open.bigmodel.cn/api/paas/v4"},
+          {Kimi, "https://api.moonshot.cn/v1"},
+          {Gemini, "https://generativelanguage.googleapis.com/v1beta/openai"}
+        ] do
+      assert adapter.from_config([]).endpoint == endpoint
     end
   end
 

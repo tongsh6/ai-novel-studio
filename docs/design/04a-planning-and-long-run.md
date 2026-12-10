@@ -73,7 +73,7 @@ RUNNING/CHECKPOINT/RESUMING → COMPLETED | CANCELLED | FAILED | BRANCHED
 | `FAILED` | 执行失败（带 `failure_ref`） |
 | `BRANCHED` | 派生新任务（带 `branch_parent_ref`） |
 
-`phase` 与运行 `status` 的映射由 `ADR-0002 §4` 收束；`status` 取 `NovelFoundation.Enums.Status`。
+上述 phase/status 映射为历史 ADR-0002 §4 设计。2026-12-10 退役无现役消费者的通用 Status 枚举；当前运行事实由主 Agent owner 及 UA-01/B91 的现役运行契约表达，不新增历史状态兼容。
 
 ---
 

@@ -14,8 +14,6 @@ for {mod, values} <- [
       {NovelFoundation.Enums.RetentionTier, ~w(hot warm cold)},
       {NovelFoundation.Enums.SourceType,
        ~w(turn task_event artifact object_snapshot object_summary registry audit_event external_import)},
-      {NovelFoundation.Enums.Status,
-       ~w(READY WAITING_USER WAITING_SYSTEM RUNNING PAUSED DONE ERROR CANCELLED)},
       {NovelFoundation.Enums.StructureStatus, ~w(PLANNED DRAFTING COMPLETED ARCHIVED)}
     ] do
   defmodule mod do

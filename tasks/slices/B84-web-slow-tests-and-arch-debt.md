@@ -99,6 +99,14 @@
 
 无现役摘要生产者/有效存量消费者，删除 DiscussionSummary 整模块、discussion 构造/读取/投影、assistant 摘要覆盖资格、独占工作单元组装及专属测试；保留旧 Scope 的独立精确选择/资格约束、作者及模型回复原文、现役工具完整交换、真实覆盖与原文回查。当前 checkpoint_created 由活跃 owner 内存广播，去除恒零 discussion_messages 计数及前端对应消费、文案/旧场景测试，不迁就退役事件协议；原历史证据不改。实际 Job wc_job_uXVGiQwnKhrtq8U2 exit0：Common61/61、Agent132/132、Telemetry38/38、Application无库24/24（seed396449），前端13文件96/96，类型/格式/Lint/build、严格编译、xref/arch通过，既有构建体积和Tauri导入提示非阻断。测试源码与产品净减689行（修改产品及测试13路径，文档同步另计），不以数量作为目标；相关独立风险判据保留。完整事务与真实桌面仍缺当前治理候选验证，尚未取得本次新库明确授权，不提前签收全仓治理。
 
+### 第十二批：有界收尾与本次专项退出（2026-12-10）
+
+作者确认最后一批只处理已核定冗余；组件化、组合优先和生产代码可验证性的进一步改善随真实业务任务完成，不再独立扩大本次治理。以实际干净 HEAD f39da3c9 开工，核全仓跟踪生产代码、配置、脚本与现役设计：ContextPressure.admit_prepared 和 window 仅有测试消费者，前者重复现役 SessionHistory.preflight/use_current 与 prepared 政策消费，后者重复 window_info。退役两包装及专属断言，保留实际 prepared 的已知超界、未知、身份不符、维护线与配置来源判据；Provider RequestCapacity.check 仍承担物理发送前独立容量约束。测试恢复原 context_window_overrides，不删除未由该测试拥有的环境项。Foundation 通用 Enums.Status 无现役消费者，退役定义及断言，实际 AdoptionStatus/StructureStatus 等持久状态合同保留。OpenAI-compatible 供应商身份常量断言已由实际 Gateway 可选供应商契约承担，不再重复；真实供应商默认/地区 endpoint 是实际传输配置，保留直接 from_config([]) 验证，避免依赖外部运行时覆盖值。现役文档同步；未触及 B91 范围、未新增抽象或测试框架。
+
+统一实测（Job wc_job_3CBDpzXZqGv4Q5pF exit0）：Foundation 14/14、Domain 25/25、Common 61/61、Agent 132/132、Telemetry 38/38、Application 无库 26/26（context_pressure、presenter、session_history，seed0，Repo 未启动）。前端实际 vitest 13文件96/96、tsc -b --noEmit exit0；生产及测试环境严格编译、改动格式、xref 无环、arch_check、git diff --check 通过。退役接口和 Status 已无现役源码引用。现库 SHA256 b9237e32e2930813f8de697ad8dcddef7610a979a82af9c9ad4335bd6527460a 不变、无 WAL/SHM；未建库、工作树、调用真实模型，未变更作者数据。
+
+**专项收口裁决**：本次已知失效/套娃测试、退役协议和测试专属机制的专项减法结束，主要有效业务与独立风险判据保留；不是宣称所有测试无冗余或全仓业务验收完成。保留的 Agent 生命周期、材料资格、作者内容、采纳原子性、并发、持久回放、前端真实交互等测试随其生产职责推进和优化，不因行数、测试数量或夹具体量再次开设全局治理。完整有库 Application/Persistence/Web 集成、Rust 原生检查及真实桌面/模型验收未在本候选重验；需要新库的验证须另获明确授权，相关独立业务义务由现有任务承担，不用纯测试冒签，不以本轮专项结束取消这些义务。恢复 NEXT 中 B91 主线；不新建治理任务或变更队列，不设规模基线。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

@@ -8,23 +8,16 @@ defmodule NovelApplication.ContextPressureTest do
   alias NovelApplication.ContextPressure
 
   setup do
+    previous = Application.fetch_env(:novel_application, :context_window_overrides)
+
     on_exit(fn ->
-      Application.delete_env(:novel_application, :context_window_overrides)
-      Application.delete_env(:novel_application, :context_pressure)
+      case previous do
+        {:ok, value} -> Application.put_env(:novel_application, :context_window_overrides, value)
+        :error -> Application.delete_env(:novel_application, :context_window_overrides)
+      end
     end)
 
     :ok
-  end
-
-  test "window：默认保守值、未知 provider 兜底、应用配置可覆盖且不改变压力策略" do
-    assert ContextPressure.window("deepseek") == 64_000
-    assert ContextPressure.window("anthropic") == 200_000
-    assert ContextPressure.window("splash") == 32_000
-    assert ContextPressure.window("unknown-provider") == 32_000
-    assert ContextPressure.window(nil) == 32_000
-
-    Application.put_env(:novel_application, :context_window_overrides, %{"deepseek" => 40_000})
-    assert ContextPressure.window("deepseek") == 40_000
   end
 
   test "window_info：运行来源与保守默认分离，未知 provider 不扩大可配置集合" do
@@ -32,6 +25,9 @@ defmodule NovelApplication.ContextPressureTest do
 
     assert ContextPressure.window_info("deepseek") ==
              %{effective_tokens: 64_000, default_tokens: 64_000, source: :conservative_default}
+
+    assert ContextPressure.window_info("anthropic") ==
+             %{effective_tokens: 200_000, default_tokens: 200_000, source: :conservative_default}
 
     for provider <- ["splash", "unknown-provider", nil] do
       assert ContextPressure.window_info(provider) ==
@@ -43,12 +39,9 @@ defmodule NovelApplication.ContextPressureTest do
     assert ContextPressure.window_info("deepseek") ==
              %{effective_tokens: 40_000, default_tokens: 64_000, source: :runtime_override}
 
-    assert ContextPressure.window("deepseek") == 40_000
-
     for invalid <- [0, -1, 1.5, "64000", nil, false] do
       Application.put_env(:novel_application, :context_window_overrides, %{"deepseek" => invalid})
       assert ContextPressure.window_info("deepseek") == nil
-      assert_raise ArgumentError, fn -> ContextPressure.window("deepseek") end
     end
 
     Application.put_env(:novel_application, :context_window_overrides, :invalid)
@@ -126,7 +119,7 @@ defmodule NovelApplication.ContextPressureTest do
       assert policy.decision == :admit
     end
 
-    test "known overflow into safety margin and exhausted input capacity reject admission" do
+    test "known overflow into safety margin and exhausted input capacity produce a blocked policy" do
       for capacity <- [
             %{context_window: 1_000, output_reserve: 100, input_tokens: 895},
             %{context_window: 1_000, output_reserve: 1_000, input_tokens: 0}
@@ -135,8 +128,6 @@ defmodule NovelApplication.ContextPressureTest do
 
         assert {:ok, %{hard_status: :exceeded, decision: :blocked}} =
                  ContextPressure.prepared(initialized)
-
-        assert {:error, :context_capacity_exceeded} = ContextPressure.admit_prepared(initialized)
       end
     end
 
@@ -154,8 +145,6 @@ defmodule NovelApplication.ContextPressureTest do
         assert {:ok, policy} = ContextPressure.prepared(run)
         assert policy.hard_status == :unknown
         assert policy.decision == :maintenance_due
-        assert {:ok, admitted} = ContextPressure.admit_prepared(run)
-        assert admitted.metadata.context_pressure == policy
       end
 
       run =
@@ -172,15 +161,13 @@ defmodule NovelApplication.ContextPressureTest do
       assert policy.maintenance_trigger == 22_400
       assert policy.maintenance_due? == nil
       assert policy.decision == :unverified
-      assert {:ok, _} = ContextPressure.admit_prepared(run)
     end
 
     test "identity mismatch fails closed and missing facts are not invented" do
       run = prepared_run(%{model: "other-model"})
-      assert {:error, :request_capacity_identity_mismatch} = ContextPressure.admit_prepared(run)
+      assert {:error, :request_capacity_identity_mismatch} = ContextPressure.prepared(run)
       no_facts = %{run | metadata: %{}}
       assert :unavailable = ContextPressure.prepared(no_facts)
-      assert {:ok, ^no_facts} = ContextPressure.admit_prepared(no_facts)
     end
 
     test "invalid W is not silently replaced; hard proof remains independent" do
