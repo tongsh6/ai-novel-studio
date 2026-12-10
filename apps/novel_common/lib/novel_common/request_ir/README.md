@@ -5,12 +5,12 @@
 - [observation.ex](observation.ex)：原生观察块、状态与材料资格、Compaction 后实际可见材料；关联引用不生成材料。旧计划聚合协议已退役，Base 仅由当前实际主动供给取得资格。
 - [scope.ex](scope.ex)：Scope 纯结构、事实来源和版本绑定，追加当前范围。
 - [system_envelope.ex](system_envelope.ex)：产品身份与角色规则的稳定 system 信封。
-- [operation.ex](operation.ex)：计划、使命、创作、评审共用的阶段请求构造。
+- [operation.ex](operation.ex)：实际章节摘要维护使用的独立应用文本请求构造。
 - [tools.ex](tools.ex)：目录和当前工具选择的唯一查询视图。
 - [tool_calls.ex](tool_calls.ex)：真实 adapter 调用的一次 canonical 构造、完整源历史身份占用、实际工具版本及原始参数保真；同一块由 Application 执行并持久化。
 - [compaction.ex](compaction.ex)：精确覆盖、压缩准入和消息可见视图。
 - [message_coverage.ex](message_coverage.ex)：run/message 坐标、当前回合保护和来源核验。
-- [discussion_summary.ex](discussion_summary.ex)：真实摘要响应格式、精确引用和义务投影。
+- [discussion_summary.ex](discussion_summary.ex)：已存在的有效 v3 摘要响应、原文片段校验和读取投影；无独立摘要生成入口。
 - [projection.ex](projection.ex)：三种 Provider wire 的共同投影入口及文本语义。
 - [projection/chat_completions.ex](projection/chat_completions.ex)：Chat Completions 请求投影。
 - [projection/responses_api.ex](projection/responses_api.ex)：Responses 请求投影。

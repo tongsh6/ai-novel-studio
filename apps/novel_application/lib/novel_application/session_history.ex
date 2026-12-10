@@ -93,7 +93,7 @@ defmodule NovelApplication.SessionHistory do
         ),
       messages: messages,
       tools: tools,
-      refs: %{base_refs: base_refs, observation_refs: [], used_refs: []},
+      refs: %{base_refs: base_refs, observation_refs: []},
       projection: %{tool_choice: tool_choice}
     })
   end

@@ -3,7 +3,7 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
   run 执行段头（ADR-0035 / B81 CP1）。
 
   AgentRun 是会话 canonical 历史中的一个执行段：段头只承载该段的派生配置与
-  refs 快照（run/system/tools/projection/base_refs/observation_refs/used_refs），
+  refs 快照（run/system/tools/projection/base_refs/observation_refs），
   以及该段消息在会话流中的范围；canonical 消息永远在
   `authoring_session_messages`，本表不复制消息。
 

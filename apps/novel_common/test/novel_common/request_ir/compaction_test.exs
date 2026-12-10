@@ -237,7 +237,11 @@ defmodule NovelCommon.RequestIR.CompactionTest do
              [%{run_id: "old", run_sequence: 6}]
            ]
 
-    assert Enum.map(Compaction.discussion_source_records(units), & &1.source_index) == [0, 1, 2]
+    assert Enum.flat_map(units, fn unit -> Enum.map(unit.messages, & &1.source_index) end) == [
+             0,
+             1,
+             2
+           ]
   end
 
   test "历史工作单元按真实作者坐标聚合交互，连续性摘要不重复逐回复说明" do
@@ -257,15 +261,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert Enum.map(unit.messages, & &1.source.run_sequence) == [4, 5, 6, 7]
     assert Enum.map(unit.messages, & &1.role) == ["assistant", "assistant", "tool", "assistant"]
 
-    assert {:ok, material} = Compaction.discussion_material([unit])
-
-    assert %{"material_kind" => "quoted_work_units", "units" => [encoded]} =
-             Jason.decode!(material)
-
-    assert encoded["author"]["text"] == @author
-    assert Enum.count(encoded["messages"], &Map.has_key?(&1, "source_index")) == 2
-    assert Enum.any?(encoded["messages"], &(&1["role"] == "tool"))
-
     raw =
       Jason.encode!(%{
         version: "authoring-discussion-summary/v3",
@@ -276,7 +271,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         ]
       })
 
-    assert :ok = Compaction.validate_discussion(discussion(raw), [unit])
+    assert :ok = DiscussionSummary.validate(discussion(raw), [unit])
 
     assert %{summary: summary, retained_sources: [retained], authority: "none"} =
              DiscussionSummary.projection(discussion(raw), [unit])
@@ -325,30 +320,17 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         })
 
       assert {:error, :checkpoint_invalid_discussion} =
-               Compaction.validate_discussion(discussion(invalid), [unit])
+               DiscussionSummary.validate(discussion(invalid), [unit])
     end
   end
 
-  test "工作单元输入与片段校验保留完整行字节" do
+  test "读取有效摘要的原文片段保留完整行字节" do
     source = %{
       source_index: 0,
       source: %{run_id: "old", run_sequence: 4},
       text: "甲\r\n乙\r丙\n丁",
       author_text: "作者"
     }
-
-    assert {:ok, material} = Compaction.discussion_material([unit_fixture(source)])
-    [unit] = Jason.decode!(material)["units"]
-    [input] = unit["messages"]
-    refute Map.has_key?(input, "text")
-    refute Map.has_key?(input, "blocks")
-
-    assert input["fragments"] == [
-             %{"fragment_index" => 0, "text" => "甲\r\n"},
-             %{"fragment_index" => 1, "text" => "乙\r"},
-             %{"fragment_index" => 2, "text" => "丙\n"},
-             %{"fragment_index" => 3, "text" => "丁"}
-           ]
 
     make = fn indices ->
       text =
@@ -368,7 +350,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     units = [unit_fixture(source)]
     discussion = make.([0, 2])
-    assert :ok = Compaction.validate_discussion(discussion, units)
+    assert :ok = DiscussionSummary.validate(discussion, units)
 
     assert %{retained_sources: [%{retained_source_fragments: ["甲\r\n", "丙\n"]}]} =
              DiscussionSummary.projection(discussion, units)
@@ -378,7 +360,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     for invalid <- [[-1], [4], [1.0], ["0"], [0, 0], [2, 0]] do
       assert {:error, :checkpoint_invalid_discussion} =
-               Compaction.validate_discussion(make.(invalid), units)
+               DiscussionSummary.validate(make.(invalid), units)
     end
   end
 
@@ -507,65 +489,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     assert Enum.at(messages, 3).blocks == [RequestIR.text_block(original_text)]
     assert hd(current.blocks).discussion.response_text == raw
-  end
-
-  test "工作单元编号保留空行和尾换行且预算包含完整材料" do
-    source = %{
-      source_index: 0,
-      source: %{run_id: "source", run_sequence: 3},
-      author_text: "",
-      text: "\r\n\n末\r"
-    }
-
-    assert {:ok, material} = Compaction.discussion_material([unit_fixture(source)])
-
-    assert get_in(Jason.decode!(material), [
-             "units",
-             Access.at(0),
-             "messages",
-             Access.at(0),
-             "fragments"
-           ]) == [
-             %{"fragment_index" => 0, "text" => "\r\n"},
-             %{"fragment_index" => 1, "text" => "\n"},
-             %{"fragment_index" => 2, "text" => "末\r"}
-           ]
-
-    # 原文本小于预算，但完整片段 JSON 超限；不可截断原文迁就预算。
-    assert {:error, :discussion_summary_input_budget_exceeded} =
-             Compaction.discussion_material([
-               unit_fixture(%{source | text: String.duplicate("x\n", 5000)})
-             ])
-  end
-
-  test "来源身份由真实坐标确定；正文、作者上下文和分组序号不得创造新来源" do
-    source = %{
-      source_index: 0,
-      source: %{run_id: "source-run", run_sequence: 4},
-      text: "原始模型原文",
-      author_text: "原始作者原文"
-    }
-
-    identity = Compaction.discussion_source_key(source, run())
-    assert identity == ~s(authoring-session-source/v1:["ws","work","session","source-run",4])
-    assert Compaction.valid_discussion_source_key?(identity, run())
-    refute Compaction.valid_discussion_source_key?(String.replace(identity, ",", ", "), run())
-    refute Compaction.valid_discussion_source_key?(String.duplicate("a", 64), run())
-    refute Compaction.valid_discussion_source_key?(identity, %{run() | work_id: "wrong-work"})
-
-    for changed <- [
-          Map.put(source, :text, "被篡改的模型原文"),
-          Map.put(source, :author_text, "被错绑的作者原文"),
-          Map.put(source, :source_index, 9)
-        ] do
-      assert Compaction.discussion_source_key(changed, run()) == identity
-    end
-
-    refute Compaction.discussion_source_key(put_in(source.source.run_sequence, 5), run()) ==
-             identity
-
-    refute Compaction.discussion_source_key(source, %{run() | session_id: "other-session"}) ==
-             identity
   end
 
   test "没有 checkpoint 时，全部原文、旧 Scope 与当前范围按原序保留" do
@@ -709,7 +632,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         end)
 
       assert {:error, :checkpoint_turn_range_unavailable} =
-               Compaction.turn_range(messages, covers(), & &1.canonical_ref.run_id)
+               Compaction.validate(messages ++ [checkpoint()])
     end
   end
 
@@ -739,16 +662,12 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert {:ok, [unit] = sources} = Compaction.discussion_sources(history(), covers())
     assert unit.author.text == @author
 
-    assert Compaction.discussion_source_records(sources) == [
-             %{source_index: 0, source: %{run_id: "old", run_sequence: 4}, text: @old_text}
-           ]
-
-    assert :ok = Compaction.validate_discussion(discussion(), sources)
-    assert {:error, _} = Compaction.validate_discussion(nil, sources)
-    assert {:error, _} = Compaction.validate_discussion(discussion(), [])
+    assert :ok = DiscussionSummary.validate(discussion(), sources)
+    assert {:error, _} = DiscussionSummary.validate(nil, sources)
+    assert {:error, _} = DiscussionSummary.validate(discussion(), [])
 
     assert {:error, _} =
-             Compaction.validate_discussion(
+             DiscussionSummary.validate(
                Map.put(discussion(), :response_sha256, "wrong"),
                sources
              )
@@ -760,7 +679,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
           ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[{"source_index":0,"retained_fragment_indices":[99]}]}),
           ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[{"source_index":0,"retained_fragment_indices":[],"authority":"canon"}]})
         ] do
-      assert {:error, _} = Compaction.validate_discussion(discussion(raw), sources)
+      assert {:error, _} = DiscussionSummary.validate(discussion(raw), sources)
     end
   end
 
@@ -908,12 +827,12 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     compacted = prefix ++ [turn_checkpoint([], [selector], 7)]
 
     make_ir = fn messages ->
-      %{ir(messages) | refs: %{base_refs: [], observation_refs: [native], used_refs: []}}
+      %{ir(messages) | refs: %{base_refs: [], observation_refs: [native]}}
     end
 
     before = make_ir.(Enum.take(prefix, 3))
     assert RequestIR.usable_base_refs(before) == []
-    assert RequestIR.usable_observation_refs(before) == [native]
+    assert RequestIR.Observation.usable_refs(before) == [native]
     assert :ok = RequestIR.validate(make_ir.(prefix))
     assert :ok = RequestIR.validate(make_ir.(compacted))
     assert :ok = Compaction.validate(compacted)
@@ -926,7 +845,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
       assert RequestIR.usable_observations(request) == []
       assert RequestIR.usable_base_refs(request) == []
-      assert RequestIR.usable_observation_refs(request) == []
+      assert RequestIR.Observation.usable_refs(request) == []
       assert Enum.at(request.messages, 2).blocks == [original]
 
       assert {:ok, selected} = RequestIR.select_supply(request)
@@ -935,7 +854,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
       assert RequestIR.usable_observations(selected) == []
       assert RequestIR.usable_base_refs(selected) == []
-      assert RequestIR.usable_observation_refs(selected) == []
+      assert RequestIR.Observation.usable_refs(selected) == []
       assert {:error, :selected_request_not_history} = RequestIR.validate(selected)
       if messages == compacted, do: refute(revoke in selected.messages)
     end
@@ -994,7 +913,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert [%{content: %{"observation_ref" => "observation:fresh"}}] =
              RequestIR.usable_observations(fresh_ir)
 
-    assert RequestIR.usable_observation_refs(fresh_ir) == [native]
+    assert RequestIR.Observation.usable_refs(fresh_ir) == [native]
 
     # G7: appending ordinary feedback/reads must not move the qualification
     # material already emitted at a completed checkpoint or scope.
@@ -1102,7 +1021,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     make_ir = fn messages ->
       %{
         ir(messages)
-        | refs: %{base_refs: [old_ref, latest_ref], observation_refs: [], used_refs: []}
+        | refs: %{base_refs: [old_ref, latest_ref], observation_refs: []}
       }
     end
 
@@ -1251,7 +1170,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       system: RequestIR.system_envelope(instructions: "基于真实历史继续作者目标。", run_role: "creation_run"),
       messages: messages,
       tools: [],
-      refs: %{base_refs: [], observation_refs: [], used_refs: []}
+      refs: %{base_refs: [], observation_refs: []}
     })
   end
 

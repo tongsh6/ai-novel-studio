@@ -585,37 +585,6 @@ defmodule NovelCommon.RequestIR.Scope do
       else: {:error, :scope_work_version_mismatch}
   end
 
-  @doc "按最近一次 scope 计算下一个 revision，与消息数量无关。"
-  @spec next_revision(map()) :: pos_integer()
-  def next_revision(ir) when is_map(ir) do
-    ir.messages
-    |> Enum.reverse()
-    |> Enum.find_value(1, fn message ->
-      if message.role == "scope_update" do
-        versions = Map.get(message, :versions, %{})
-        Map.get(versions, "scope_revision", Map.get(versions, :scope_revision, 0)) + 1
-      end
-    end)
-  end
-
-  @doc "追加当前运行事实并绑定实际供应的 Base；旧 Scope 与累计目录只保留为历史证据。"
-  @spec append_update(map(), map(), map(), [map()], [map()]) :: map()
-  def append_update(ir, content, versions, source_refs, base_refs)
-      when is_map(ir) and is_map(content) and is_list(base_refs) do
-    message =
-      RequestIR.message(:scope_update, :application, [block(content)], %{
-        versions: versions,
-        source_refs: source_refs,
-        base_refs: base_refs
-      })
-
-    %{
-      ir
-      | messages: ir.messages ++ [message],
-        refs: Map.update(ir.refs, :base_refs, base_refs, &Enum.uniq(&1 ++ base_refs))
-    }
-  end
-
   defp valid_source_id?(id) when is_binary(id), do: String.valid?(id) and String.trim(id) != ""
   defp valid_source_id?(_id), do: false
 

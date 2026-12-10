@@ -12,17 +12,6 @@ defmodule NovelCommon.RequestIR.Compaction do
   alias NovelCommon.RequestIR.Projection
   alias NovelCommon.RequestIR.Scope
 
-  defdelegate discussion_version(), to: DiscussionSummary, as: :version
-  defdelegate discussion_material(sources), to: DiscussionSummary, as: :material
-  defdelegate discussion_source_records(sources), to: DiscussionSummary, as: :source_records
-  defdelegate discussion_source_key(source, scope), to: DiscussionSummary, as: :source_key
-
-  defdelegate valid_discussion_source_key?(key, scope),
-    to: DiscussionSummary,
-    as: :valid_source_key?
-
-  defdelegate validate_discussion(discussion, sources), to: DiscussionSummary, as: :validate
-
   @readonly_tools ~w(read_archive read_chapter search_prose session_message_read)
 
   @doc """
@@ -293,64 +282,12 @@ defmodule NovelCommon.RequestIR.Compaction do
 
   defp unique_strings?(_ids), do: false
 
-  @doc "由真实选中源生成单次摘要输入；不读取存储，也不运行模型。"
+  @doc "定位已有摘要的实际覆盖来源；用于当前合法校验与读取。"
   def discussion_sources(messages, covers) do
     with {:ok, selected} <- MessageCoverage.resolve(messages, Map.get(covers, :message_refs, [])) do
       MessageCoverage.work_unit_sources(messages, selected)
     end
   end
-
-  @doc "从选中来源的作者回合派生范围；归属分别绑定，不混用交错 run 的最后作者。"
-  def turn_range(messages, covers, attribution) when is_function(attribution, 1) do
-    ids = MapSet.new(Map.get(covers, :call_ids, []))
-
-    {_owners, call_turns} =
-      messages
-      |> Enum.with_index()
-      |> Enum.reduce({%{}, []}, fn {message, index}, {owners, turns} ->
-        accumulate_turn(message, index, attribution.(message), ids, owners, turns)
-      end)
-
-    with {:ok, selected} <- MessageCoverage.resolve(messages, Map.get(covers, :message_refs, [])),
-         {:ok, message_turns} <- MessageCoverage.turn_positions(messages, selected) do
-      turns = call_turns ++ message_turns
-
-      if turns == [] or Enum.any?(turns, &match?({_index, nil}, &1)) do
-        {:error, :checkpoint_turn_range_unavailable}
-      else
-        first = turns |> Enum.min_by(&elem(&1, 0)) |> elem(1)
-        last = turns |> Enum.max_by(&elem(&1, 0)) |> elem(1)
-        {:ok, if(first == last, do: first, else: first <> ".." <> last)}
-      end
-    end
-  end
-
-  defp accumulate_turn(
-         %{role: "user", provenance: "author"} = message,
-         index,
-         owner,
-         _selected,
-         owners,
-         turns
-       ),
-       do: {Map.put(owners, owner, {index, author_turn_ref(message)}), turns}
-
-  defp accumulate_turn(%{role: "assistant"} = message, _index, owner, selected, owners, turns) do
-    if Enum.any?(block_ids([message], ["tool_call"]), &MapSet.member?(selected, &1)),
-      do: {owners, [Map.get(owners, owner, {nil, nil}) | turns]},
-      else: {owners, turns}
-  end
-
-  defp accumulate_turn(_message, _index, _owner, _selected, owners, turns), do: {owners, turns}
-
-  defp author_turn_ref(%{source_refs: [ref]}) do
-    case reference_identity(ref) do
-      {id, _} when is_binary(id) -> if String.trim(id) != "", do: id
-      _ -> nil
-    end
-  end
-
-  defp author_turn_ref(_message), do: nil
 
   defp validate_message(message, {history, covered_calls, covered_messages}) do
     owner = Map.get(message, :canonical_ref)

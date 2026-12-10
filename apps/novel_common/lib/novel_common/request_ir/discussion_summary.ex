@@ -6,76 +6,10 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
   alias NovelCommon.RequestIR.MessageCoverage
 
   @version "authoring-discussion-summary/v3"
-  @source_key_prefix "authoring-session-source/v1:"
   @discussion_keys ~w(response_text response_sha256 provider_call_ref provider_run_ref)a
   @max_response_bytes 131_072
-  @max_input_bytes 131_072
-
-  def version, do: @version
-
-  @doc "来源身份只绑定已有会话坐标；正文和摘要协议属于请求完整性，不参与分配身份。"
-  @spec source_key(map(), map()) :: String.t()
-  def source_key(%{source: %{run_id: run_id, run_sequence: sequence}}, scope) do
-    @source_key_prefix <>
-      Jason.encode!([
-        field(scope, :workspace_id),
-        field(scope, :work_id),
-        field(scope, :session_id),
-        run_id,
-        sequence
-      ])
-  end
-
-  @doc "来源归属编码必须可辨识；旧内容指纹不作为新坐标身份读取。"
-  def valid_source_key?(@source_key_prefix <> encoded = key, scope) do
-    expected_scope = Enum.map([:workspace_id, :work_id, :session_id], &field(scope, &1))
-
-    case Jason.decode(encoded) do
-      {:ok, [workspace, work, session, run_id, sequence]}
-      when is_binary(run_id) and is_integer(sequence) and sequence > 0 ->
-        [workspace, work, session] == expected_scope and nonblank?(run_id) and
-          key == source_key(%{source: %{run_id: run_id, run_sequence: sequence}}, scope)
-
-      _ ->
-        false
-    end
-  end
-
-  def valid_source_key?(_key, _scope), do: false
-
-  @doc "规划与执行共用完整来源的实际 JSON 字节边界；绝不截原文以满足预算。"
-  def material(units) when is_list(units) do
-    if Enum.all?(units, &match?(%{author: %{}, messages: [_ | _]}, &1)) do
-      inputs =
-        Enum.map(units, fn unit ->
-          %{unit | messages: Enum.map(unit.messages, &encode_message/1)}
-        end)
-
-      case Jason.encode(%{material_kind: "quoted_work_units", units: inputs}) do
-        {:ok, text} when byte_size(text) <= @max_input_bytes -> {:ok, text}
-        {:ok, _text} -> {:error, :discussion_summary_input_budget_exceeded}
-        {:error, _reason} -> {:error, :discussion_summary_input_invalid}
-      end
-    else
-      {:error, :discussion_summary_input_invalid}
-    end
-  end
-
-  defp encode_message(%{source_index: _} = message) do
-    numbered =
-      message.blocks
-      |> Enum.map_join("", & &1.text)
-      |> fragments()
-      |> Enum.with_index()
-      |> Enum.map(fn {text, index} -> %{fragment_index: index, text: text} end)
-
-    message |> Map.delete(:blocks) |> Map.put(:fragments, numbered)
-  end
-
-  defp encode_message(message), do: message
-
-  @doc "The same exact original message claims survive grouping; no claim is acquired for context."
-  def source_records(units) when is_list(units) do
+  # The same exact original message claims survive grouping; no claim is acquired for context.
+  defp source_records(units) when is_list(units) do
     units
     |> Enum.flat_map(fn %{messages: messages} ->
       for %{source_index: index, source: source, blocks: blocks} <- messages do
@@ -203,6 +137,5 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
     do: String.valid?(value) and String.trim(value) != ""
 
   defp nonblank?(_value), do: false
-  defp field(map, key), do: Map.get(map, key) || Map.get(map, to_string(key))
   defp sha256(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
 end

@@ -558,8 +558,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
         projection: %{usage_streaming: false, tool_choice: "auto"},
         refs: %{
           base_refs: [],
-          observation_refs: [%{ref: "character:1", version: 2}],
-          used_refs: []
+          observation_refs: [%{ref: "character:1", version: 2}]
         }
       })
     end

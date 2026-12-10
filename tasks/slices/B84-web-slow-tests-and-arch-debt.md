@@ -83,6 +83,14 @@
 
 产品契约：移除旧 validation_result、R08 无工具拒收绑定、历史 hydration、旧 wire 投影及15项独占测试整文件，移除无生产者的 judgment_decision action-only 矩阵。真实工具回执统一 observation，application_notice 仅选窗派生文本，不作为合法 canonical 来源；原生调用身份、原参数保真、真实错误、材料资格与压缩覆盖保护保留。首次 Common 因 eligible? 遗漏 Scope 三参分支10项失败，修复接口一致性，不删失败用例，Common73/73。Agent 首次日志脱敏回归发现旧测试写 novel_telemetry 却恢复 novel_common 且进程内目录命名可碰撞；修复真实环境归还、独占随机目录，保留日志脱敏断言，未盲删未知历史临时目录。Job wc_job_Gokh0FmI_9XE3y4p exit0：Agent132/132、Application24/24（seed789541）；编译/格式/xref/arch 与 Common73/73已通过。完整后端事务及真实桌面仍未重验，不将局部绿代签，不擅自建库。
 
+### 第十批：旧阶段准备、空材料声明与无消费者摘要入口退役（2026-12-10）
+
+以干净 07ee4db2 实际源码起步。生产全仓唯一 Operation 消费者为 ChapterSummaryMaintenance.summary_request -> text_operation；旧 Operation.prepare、continue_run_envelope、add_tools、append_scope_update/next_scope_revision 及 Scope 对应写入 helper 无真实生产消费者，整组退役。used_refs 在所有实际生产请求恒空，现库段头无该字段，退役旧校验及仅为它存在的测试；保留真实 Base 绑定、Observation 与候选材料资格、当前请求引用审计。测试通过真实 RequestIR.message/scope_block/Observation 及当前 Compaction.validate，不借退役构造。讨论摘要物化的 material、来源编码/验证、重复 range helper 和仅为测试暴露的代理接口无实际生产消费者，删除生成入口及专属测试；保留现行有效 v3 读取及原文片段、覆盖保护的直接判据，不新增兼容层。
+
+首次严格编译因私有函数遗留 @doc 警告失败，改为注释；实际 Job wc_job_JNlLfZzVAC0rxq9D exit0：Common70/70、Agent132/132、Telemetry38/38、Application24/24（seed210228），严格编译、格式、xref、arch通过。数据库无新建、无模型调用/工作树、现库SHA256 3f6c9530d164ab50ab6796375bb36be1fee4e93d2d93a1d4529b83eb87227cfe 未变。
+
+实库只读核查：21个 checkpoint 中20个原生只读交换，唯一带 discussion 记录位于已退出合成会话 d8786842-5248-4dd9-81c7-d4dbba57f2f2（B94 C8），10条消息、3个运行段、3个 provider run、0交互/子会话。实际 SessionHistory.history_page 以只读查询取得的真实存储行完整回查：原记录逐值一致，covered_sources=1；但 v3 response_sha256 2e13a905a219988300161d7f6af9ac6273e1da60c1d4591108cb5fa9a452aa03 与实际字节哈希 23b912d2cd8409f386a1ab41ef0a953c0ebff9dfead4b2c47430c85743ca521b 不符，全部10条 run_status=nil。首次复核断言失败，后诊断分别定位实际条件，不能以版本名或原报告冒称当前有效重放。仅只读原文成功，不签真实当前投影/继续执行；按作者裁决另核旧会话及专属 reader 退役，不为旧数据加兼容或补造状态。原始证据不改。完整事务及实际桌面仍未在当前治理候选重验。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

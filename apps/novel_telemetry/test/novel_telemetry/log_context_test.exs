@@ -148,7 +148,7 @@ defmodule NovelTelemetry.LogContextTest do
   end
 
   test "private request evidence never enters generic Logger metadata or snapshots" do
-    refs = %{base_refs: ["work:private-evidence"], observation_refs: [], used_refs: []}
+    refs = %{base_refs: ["work:private-evidence"], observation_refs: []}
 
     LogContext.with_provider_call("pcall-private", "prun-private", refs, fn ->
       refute Keyword.has_key?(Logger.metadata(), :provider_request_refs)
@@ -209,7 +209,7 @@ defmodule NovelTelemetry.LogContextTest do
 
   describe "with_provider_call/4" do
     test "binds both allocated refs and private request evidence only inside the scope" do
-      refs = %{base_refs: ["work:1"], observation_refs: [], used_refs: []}
+      refs = %{base_refs: ["work:1"], observation_refs: []}
 
       assert :ok =
                LogContext.with_provider_call("pcall-1", "prun-1", refs, fn ->
@@ -229,7 +229,7 @@ defmodule NovelTelemetry.LogContextTest do
     end
 
     test "restores the previous binding after normal, raise, throw, and exit" do
-      previous_refs = %{base_refs: ["work:previous"], observation_refs: [], used_refs: []}
+      previous_refs = %{base_refs: ["work:previous"], observation_refs: []}
 
       LogContext.with_provider_call("pcall-prev", "prun-prev", previous_refs, fn ->
         assert :done =
@@ -277,14 +277,14 @@ defmodule NovelTelemetry.LogContextTest do
       LogContext.with_provider_call(
         "pcall-outer",
         "prun-outer",
-        %{base_refs: ["work:outer"], observation_refs: [], used_refs: []},
+        %{base_refs: ["work:outer"], observation_refs: []},
         fn ->
           LogContext.put_step("outer-step")
 
           LogContext.with_provider_call(
             "pcall-inner",
             "prun-inner",
-            %{base_refs: ["work:inner"], observation_refs: [], used_refs: []},
+            %{base_refs: ["work:inner"], observation_refs: []},
             fn ->
               meta = Logger.metadata()
               assert Keyword.fetch!(meta, :provider_call_ref) == "pcall-inner"
@@ -313,7 +313,7 @@ defmodule NovelTelemetry.LogContextTest do
               LogContext.with_provider_call(
                 "pcall-#{index}",
                 "prun-#{index}",
-                %{base_refs: ["work:#{index}"], observation_refs: [], used_refs: []},
+                %{base_refs: ["work:#{index}"], observation_refs: []},
                 fn ->
                   send(
                     parent,

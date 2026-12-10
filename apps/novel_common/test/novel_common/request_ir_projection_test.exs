@@ -34,8 +34,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       tools: Keyword.get(opts, :tools, tools()),
       projection:
         %{usage_streaming: false} |> maybe_put(:finite_mode, Keyword.get(opts, :finite_mode)),
-      refs:
-        Keyword.get(opts, :refs, %{base_refs: base_refs(), observation_refs: [], used_refs: []})
+      refs: Keyword.get(opts, :refs, %{base_refs: base_refs(), observation_refs: []})
     })
   end
 
@@ -132,8 +131,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
   defp observed_refs do
     %{
       base_refs: base_refs(),
-      observation_refs: [%{ref: "character:1", version: 2}],
-      used_refs: ["character:1"]
+      observation_refs: [%{ref: "character:1", version: 2}]
     }
   end
 

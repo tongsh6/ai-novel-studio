@@ -136,8 +136,7 @@ defmodule NovelCommon.RequestIR do
           },
           refs: %{
             base_refs: registered_bases,
-            observation_refs: Map.get(source.refs, :observation_refs, []),
-            used_refs: []
+            observation_refs: Map.get(source.refs, :observation_refs, [])
           }
       }
 
@@ -197,34 +196,6 @@ defmodule NovelCommon.RequestIR do
   end
 
   def run_envelope(_run), do: %{}
-
-  @doc "Refresh the current run envelope without changing the owning run or its history."
-  @spec continue_run_envelope(map(), map() | nil) :: {:ok, map()} | {:error, atom()}
-  def continue_run_envelope(previous, nil), do: {:ok, previous}
-
-  def continue_run_envelope(previous, run) do
-    envelope = run |> run_envelope() |> Map.reject(fn {_key, value} -> is_nil(value) end)
-
-    cond do
-      envelope == %{} ->
-        {:error, :missing_run_envelope}
-
-      Enum.any?(
-        ~w(run_id work_id workspace_id session_id parent_turn_ref)a,
-        &identity_changed?(previous, envelope, &1)
-      ) ->
-        {:error, :authoring_run_mismatch}
-
-      true ->
-        {:ok, Map.merge(previous, envelope)}
-    end
-  end
-
-  defp identity_changed?(previous, current, key) do
-    old = Map.get(previous, key)
-    new = Map.get(current, key)
-    not is_nil(old) and not is_nil(new) and old != new
-  end
 
   defp goal_envelope(goal) when is_map(goal),
     do: goal |> envelope_fields(@goal_fields) |> json_value()
@@ -320,10 +291,6 @@ defmodule NovelCommon.RequestIR do
   @spec usable_observations(t()) :: [map()]
   defdelegate usable_observations(request), to: Observation
 
-  @doc "读取本次已登记、可见且成功供应的观察引用，不提升来源关联或已压缩历史。"
-  @spec usable_observation_refs(t()) :: [map() | String.t()]
-  defdelegate usable_observation_refs(request), to: Observation, as: :usable_refs
-
   @doc "规范化观察的实际内容资格；应用读取与原生观察复用同一判据。"
   @spec usable_observation?(map()) :: boolean()
   defdelegate usable_observation?(observation), to: Observation, as: :usable?
@@ -351,7 +318,7 @@ defmodule NovelCommon.RequestIR do
   数据边界校验（进入投影前一次）。返回 :ok | {:error, reason}。
 
   覆盖 VS-00L 中可机械检查的部分：envelope、消息顺序/provenance、作者字节、
-  call_id 唯一与关联、禁止工具、checkpoint 覆盖字段、used_refs ⊆ base∪观察。
+  call_id 唯一与关联、禁止工具、真实 Base 绑定和 checkpoint 覆盖字段。
   """
   @spec validate(t()) :: :ok | {:error, term()}
   def validate(%__MODULE__{supply: nil} = ir) do
@@ -376,9 +343,8 @@ defmodule NovelCommon.RequestIR do
              :ok <- validate_messages(ir.messages),
              :ok <- Scope.validate_bindings(ir),
              :ok <- validate_tools(ir.tools),
-             :ok <- validate_call_bindings(ir.messages),
-             :ok <- Compaction.validate(ir.messages) do
-          validate_refs(ir.refs, ir.messages)
+             :ok <- validate_call_bindings(ir.messages) do
+          Compaction.validate(ir.messages)
         end
     end
   end
@@ -554,74 +520,5 @@ defmodule NovelCommon.RequestIR do
         block <- Map.get(message, :blocks, []),
         Map.get(block, :type) == "observation",
         do: Map.get(block, :call_id)
-  end
-
-  defp validate_refs(refs, messages) when is_map(refs) do
-    base = refs |> Map.get(:base_refs, []) |> Enum.map(&ref_key/1) |> MapSet.new()
-    observed = refs |> Map.get(:observation_refs, []) |> Enum.map(&ref_key/1) |> MapSet.new()
-    used = refs |> Map.get(:used_refs, []) |> Enum.map(&ref_key/1)
-    observation_used = Enum.reject(used, &MapSet.member?(base, &1))
-
-    unknown = Enum.reject(used, &(MapSet.member?(base, &1) or MapSet.member?(observed, &1)))
-
-    cond do
-      used_requires_observation?(observation_used, messages) and MapSet.size(observed) == 0 ->
-        {:error, :used_refs_without_observation}
-
-      unknown != [] ->
-        {:error, {:used_refs_out_of_scope, unknown}}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp validate_refs(_refs, _messages), do: {:error, :invalid_refs}
-
-  # 仅当 used_refs 非空时要求有一致观察来源（G2/G4 黄金请求的机械守卫）。
-  defp used_requires_observation?([], _messages), do: false
-
-  defp used_requires_observation?(_used, messages),
-    do: has_observation?(messages) or has_observation_checkpoint?(messages)
-
-  defp has_observation_checkpoint?(messages) do
-    Enum.any?(messages, fn message ->
-      message.role == "checkpoint" and
-        Enum.any?(message.blocks, &(Map.get(&1, :source_refs, []) != []))
-    end)
-  end
-
-  defp has_observation?(messages) do
-    Enum.any?(messages, fn message ->
-      Enum.any?(Map.get(message, :blocks, []), &(Map.get(&1, :type) == "observation"))
-    end)
-  end
-
-  defp ref_key(ref) when is_binary(ref), do: ref
-  defp ref_key(ref) when is_map(ref), do: Map.get(ref, :ref) || Map.get(ref, "ref")
-  defp ref_key(_ref), do: nil
-
-  @doc "按最近一次 scope 计算下一个 revision，与消息数量无关。"
-  @spec next_scope_revision(t()) :: pos_integer()
-  def next_scope_revision(%__MODULE__{} = ir), do: Scope.next_revision(ir)
-
-  @doc "追加当前运行事实；旧 scope 只保留为证据。"
-  @spec append_scope_update(t(), map(), map(), [map()], [map()]) :: t()
-  def append_scope_update(
-        %__MODULE__{} = ir,
-        content,
-        versions \\ %{},
-        source_refs \\ [],
-        base_refs \\ []
-      )
-      when is_map(content) and is_list(base_refs),
-      do: Scope.append_update(ir, content, versions, source_refs, base_refs)
-
-  @doc "扩展当前工具目录；既有工具定义不被替换。"
-  @spec add_tools(t(), [map()]) :: t()
-  def add_tools(%__MODULE__{} = ir, tools) do
-    existing = Enum.map(ir.tools, &Tools.name/1)
-    additions = Enum.reject(tools, fn tool -> Tools.name(tool) in existing end)
-    %{ir | tools: ir.tools ++ additions}
   end
 end

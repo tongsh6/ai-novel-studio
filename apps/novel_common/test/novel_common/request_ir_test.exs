@@ -31,8 +31,7 @@ defmodule NovelCommon.RequestIRTest do
       tools: Keyword.get(opts, :tools, tools()),
       projection:
         %{usage_streaming: false} |> maybe_put(:finite_mode, Keyword.get(opts, :finite_mode)),
-      refs:
-        Keyword.get(opts, :refs, %{base_refs: base_refs(), observation_refs: [], used_refs: []})
+      refs: Keyword.get(opts, :refs, %{base_refs: base_refs(), observation_refs: []})
     })
   end
 
@@ -221,8 +220,7 @@ defmodule NovelCommon.RequestIRTest do
             ],
           refs: %{
             base_refs: base_refs(),
-            observation_refs: [%{ref: "character:actual"}, %{ref: "character:not-supplied"}],
-            used_refs: []
+            observation_refs: [%{ref: "character:actual"}, %{ref: "character:not-supplied"}]
           }
         )
 
@@ -242,7 +240,7 @@ defmodule NovelCommon.RequestIRTest do
                content: %{"summary" => "逐字材料前六字"}
              } = page
 
-      assert RequestIR.usable_observation_refs(request) == [%{ref: "character:actual"}]
+      assert RequestIR.Observation.usable_refs(request) == [%{ref: "character:actual"}]
     end
 
     test "actual tool definition versions are read from the supplied request" do
@@ -383,13 +381,6 @@ defmodule NovelCommon.RequestIRTest do
 
       assert {:error, :duplicate_call_id} = RequestIR.validate(ir(messages))
     end
-
-    test "used_refs 不得越出 Base ∪ 实际观察（I-ART-9）" do
-      refs = %{base_refs: base_refs(), observation_refs: [], used_refs: ["character:1"]}
-
-      assert {:error, {:used_refs_out_of_scope, ["character:1"]}} =
-               RequestIR.validate(ir(g1_messages(), refs: refs))
-    end
   end
 
   defp scope_message(content \\ %{}, extra \\ %{}) do
@@ -415,11 +406,18 @@ defmodule NovelCommon.RequestIRTest do
       goal = %{text: @author_text, source_ref: "author_turn:turn-1", version: 2}
 
       request =
-        RequestIR.append_scope_update(
-          ir(g1_messages()),
-          %{work_id: "work-1", goal: goal},
-          %{"scope_revision" => 1},
-          []
+        ir(
+          g1_messages() ++
+            [
+              message(
+                :scope_update,
+                :application,
+                [
+                  RequestIR.scope_block(%{work_id: "work-1", goal: goal})
+                ],
+                %{versions: %{"scope_revision" => 1}}
+              )
+            ]
         )
 
       assert :ok = RequestIR.validate(request)
@@ -504,7 +502,7 @@ defmodule NovelCommon.RequestIRTest do
       assert {:error, :scope_source_not_supplied} =
                RequestIR.validate(
                  ir([scope_message()],
-                   refs: %{base_refs: [], observation_refs: [], used_refs: []}
+                   refs: %{base_refs: [], observation_refs: []}
                  )
                )
 
@@ -617,13 +615,11 @@ defmodule NovelCommon.RequestIRTest do
       end
     end
 
-    test "真实历史文本保留为原证据，新生产 API 只追加结构化 Scope" do
+    test "结构化 Scope 不改写已有原始证据" do
       text = "  历史应用材料\n不从这段字里推定版本或权限。 "
       historical = message(:scope_update, :application, [RequestIR.text_block(text)])
-      original = ir([historical])
       current = hd(scope_message().blocks).content
-
-      appended = RequestIR.append_scope_update(original, current, %{"work" => 3}, base_refs())
+      appended = ir([historical, scope_message()])
 
       assert :ok = RequestIR.validate(appended)
       assert hd(appended.messages) == historical
