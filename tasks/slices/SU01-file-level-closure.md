@@ -1,6 +1,6 @@
 # SU01 File Level Closure
 
-- 状态：**doing（2026-12-10，现役保存/恢复实现已落地，真实 Tauri 保存及连接测试/取消已通过；同 profile 重启与原生失败/密钥补证待完成）**。P1，原二轮证据保留。以[现役实施与验证](#现役实施与验证2026-12-10)及[原生验收进展](#原生验收进展2026-12-10)为准。
+- 状态：**doing（2026-12-10，真实 Tauri 保存、重启恢复、失败连接测试/取消及只读文件失败反馈通过；原生非法端点及合成密钥补证待完成）**。P1，原二轮证据保留。以[现役实施与验证](#现役实施与验证2026-12-10)及[原生重启与文件失败补证](#原生重启与文件失败补证2026-12-10)为准。
 - 类型：Acceptance Slice / System Slice / Quality Slice
 - 启动日期：2026-06-19
 
@@ -43,6 +43,16 @@
 基线 `1f0aaaba`。本轮真实 Mac Tauri 及独占 BEAM，profile `su01-native-20261210`（起始目录不存在），启动默认 `strata`，使用唯一原 dev 库；共享 Splash `/models` 实际提供 `local/Q5-PLE8`。在真实设置 Dialog 从 Strata 选择 Splash，端点 `http://127.0.0.1:8000/v1`，输入实际模型，原生点击测试连接显示「连接测试通过」；独立 GET options 仍为 strata，preferences.json / provider-secrets.json 均不存在。实际点击保存后 Dialog 关闭，后端 current=splash/model=local/Q5-PLE8/endpoint=http://127.0.0.1:8000/v1/api_key_configured=false，实际同 profile preferences.json 写入相同三项，文件196 bytes，0600，SHA256 `3164508d44da9ba263a51f825ba8b179deb9abca55a34ee985ddc6be2d46557f`，无密钥文件。重新打开原生设置，实际显示 Splash、已保存模型与端点。切换 Strata，点击测试连接显示「无法连接 Strata」，点击关闭取消；独立核后端仍 Splash、上述保存文件 SHA256 完全一致、无密钥文件，证明失败测试/取消不改变现行选择或保存。无生成请求，未动作品。验证标签 SU01-native-test-no-mutation / SU01-native-save-runtime-disk-agree / SU01-native-failed-probe-cancel-no-mutation 均通过。
 
 尚未签收：密码框 AX 关联证据不足，未输入合成 key；设置本次独占 preferences 只读准备原生失败反例时，桌面切到钉钉会议，AX 菜单失效（stale_element），未执行失败保存，不抢占会议窗口。已恢复文件权限0600，核相同 hash 且运行时仍 Splash，停止本批独占 launcher/BEAM/Tauri 37547/37557/37589，端口4657/5768及临时 override 回收，原 Splash89914/8000保留，原 dev WAL/SHM 自然回收、唯一主工作树。仅刻意保留 `~/Library/Application Support/com.ai-novel-studio.app/profiles/su01-native-20261210/preferences.json`（上述非密196字节）作为下一次同 profile 重启的真实保存前置证据；不是运行中任务，无其它本批文件。下一次先核 hash、权限及无残留进程，以相同 profile、启动默认 strata 重开并核实际恢复 Splash；再核原生写入失败、非法端点及合成密钥所需的实际可操作能力。验收结束删除该独占 profile 文件及空目录。B85 release sidecar 启动窗口不代签。未改生产实现，未触碰真实密钥或默认用户偏好，SU01 仍 doing。
+
+## 原生重启与文件失败补证（2026-12-10）
+
+基线 `919d2122`，未改生产代码。上轮原生保存的独占 profile `su01-native-20261210`（preferences 196 bytes / 0600 / SHA256 `3164508d44da9ba263a51f825ba8b179deb9abca55a34ee985ddc6be2d46557f`，无密钥文件）经确认未变。上轮 app/BEAM 已停止且端口、WAL/SHM 已释放；本轮同 profile 以 `NOVEL_PROVIDER_DEFAULT=strata` 启动真实 Tauri 和新 BEAM，独立 GET `/api/provider/options` 实测 current=splash、model=local/Q5-PLE8、endpoint=http://127.0.0.1:8000/v1、api_key_configured=false，偏好 SHA256 仍相同。实际原生重新打开模型设置亦显示 Splash、同模型与端点。`SU01-native-restart-restore-saved-configuration` 通过；这是 dev Tauri + 新 BEAM 的实际恢复证据，不代签 release sidecar 窗口解析。
+
+本轮仅将独占 preferences chmod 0400，真实原生切换 Strata 并点击保存；Dialog 保持打开，AX 实测显示「保存失败：当前运行配置已应用，但未能确认本地保存完成。请重试；重启后的配置以本地实际保存结果为准。」关闭按钮恢复可用。独立 GET options 确认 runtime current=strata，但保存文件 SHA256 完全不变、仍为上次有效 Splash，未产生 secret 文件。`SU01-native-file-failure-no-false-success` 通过。该反例证明现役约定的部分成功提示和旧保存保护，并非两文件/后端事务，也没有验证进程崩溃原子性；密钥暂写后回滚此前 Mac 真实文件替换失败直接测试已覆盖，不冒充本轮原生密钥测试。
+
+仍待原生非法端点与合成 key 保存/保留/重启。密码字段在真实 AX 中返回无 label/value 的 AXTextField，element_state 再次拒绝（缺少正向关联），后续 find_elements 因 stale_surface 未完成；桌面切为作者正在使用的 Code，不再抢占或绕过受保护的输入能力。非法端点非空输入亦未实际编辑提交。已存在的真实后端非法端点422及直接 Rust/TS 密钥权限、写入失败恢复测试不等同原生闭环。下一次只需在可操作桌面上补这两个场景，优先明确人工输入合成 key 与非法 endpoint（不得用真实凭证），不重跑已通过保存、重启、取消及文件失败；按现役判据签收，不擅自扩大任务。
+
+资源已全部回收：恢复独占文件0600并核原 hash，停止本轮专属 launcher/BEAM/Tauri 38882/38895/38925；4657/5768、临时 override、常驻 dev WAL/SHM 均释放，原 Splash89914/8000保留；确认独占 profile 只剩原196字节非密偏好后删除该文件和空目录，上轮保留物也已收回。无新库、工作树、模型推理或真实用户偏好/密钥/作者数据改动。`SU01-restart-and-native-failure-safe-closeout` 通过。SU01 仍 doing。
 
 以下 §2–§9 原验收步骤及记录为历史证据；现役实施、状态和本轮关闭判据以本节及当前契约为准。
 
