@@ -1035,8 +1035,9 @@ defmodule NovelAgent.Provider.GatewayTest do
       old_enabled = Application.get_env(:novel_telemetry, :log_jsonl_enabled)
       old_dir = Application.get_env(:novel_telemetry, :log_jsonl_dir)
 
-      log_dir =
-        Path.join(System.tmp_dir!(), "novel-provider-log-#{System.unique_integer([:positive])}")
+      suffix = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+      log_dir = Path.join(System.tmp_dir!(), "novel-provider-log-#{suffix}")
+      File.mkdir!(log_dir)
 
       Application.put_env(:novel_telemetry, :log_jsonl_enabled, true)
       Application.put_env(:novel_telemetry, :log_jsonl_dir, log_dir)
@@ -1066,8 +1067,8 @@ defmodule NovelAgent.Provider.GatewayTest do
         refute encoded =~ prompt
         refute encoded =~ "secret-marker"
       after
-        restore_common_env(:log_jsonl_enabled, old_enabled)
-        restore_common_env(:log_jsonl_dir, old_dir)
+        restore_telemetry_env(:log_jsonl_enabled, old_enabled)
+        restore_telemetry_env(:log_jsonl_dir, old_dir)
         File.rm_rf(log_dir)
       end
     end
@@ -1184,8 +1185,8 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  defp restore_common_env(key, nil), do: Application.delete_env(:novel_common, key)
-  defp restore_common_env(key, value), do: Application.put_env(:novel_common, key, value)
+  defp restore_telemetry_env(key, nil), do: Application.delete_env(:novel_telemetry, key)
+  defp restore_telemetry_env(key, value), do: Application.put_env(:novel_telemetry, key, value)
 
   # B71 R2：工具调用也走 SSE 流式传输；路由测试在 eventsource mock 中捕获真实
   # body（body.model 由 route 派发决定），并返回最小合法 Chat SSE 帧。
