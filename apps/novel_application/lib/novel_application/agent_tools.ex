@@ -920,6 +920,9 @@ defmodule NovelApplication.AgentTools do
       {:error, {:structure_read_required, target}} ->
         error_result(call_id, "请先完整读取实际结构目标 #{target}，再提交组合候选。", :structure_read_required)
 
+      {:error, {:structure_kind_mismatch, _} = reason} ->
+        error_result(call_id, StructureTool.kind_error_message(reason), :structure_kind_mismatch)
+
       {:error, {code, path}} ->
         detail =
           case code do
@@ -936,7 +939,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_propose_structure(args, call_id, context) do
-    if declared_version?(context, "propose_structure", "propose_structure/v1") do
+    if declared_version?(context, "propose_structure", StructureTool.spec().schema_version) do
       case StructureTool.prepare(context.work_id, args, context[:actual_request]) do
         {:ok, :no_change} ->
           %{
@@ -971,6 +974,13 @@ defmodule NovelApplication.AgentTools do
 
         {:error, {:structure_read_required, target}} ->
           error_result(call_id, "请先完整读取实际结构目标 #{target}，再提出候选。", :structure_read_required)
+
+        {:error, {:structure_kind_mismatch, _} = reason} ->
+          error_result(
+            call_id,
+            StructureTool.kind_error_message(reason),
+            :structure_kind_mismatch
+          )
 
         {:error, reason} when is_atom(reason) ->
           error_result(call_id, "结构操作无法执行：#{reason}。请核对真实位置和操作契约。", reason)

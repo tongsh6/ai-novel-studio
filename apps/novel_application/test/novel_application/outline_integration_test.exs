@@ -91,11 +91,18 @@ defmodule NovelApplication.OutlineIntegrationTest do
     work.id |> ReadingProjectionRepo.toc() |> Map.fetch!(:volumes) |> Enum.flat_map(& &1.chapters)
   end
 
-  defp create_ops(owner, key, title, position \\ %{"kind" => "last"}) do
+  defp create_ops(kind, owner, key, title, position \\ %{"kind" => "last"}) do
     [
-      %{"op" => "reserve", "owner_ref" => owner, "position" => position, "as" => key <> "-slot"},
+      %{
+        "op" => "reserve",
+        "kind" => kind,
+        "owner_ref" => owner,
+        "position" => position,
+        "as" => key <> "-slot"
+      },
       %{
         "op" => "create_attach",
+        "kind" => kind,
         "slot_ref" => "local:" <> key <> "-slot",
         "as" => key,
         "object" => %{"title" => title}
@@ -112,7 +119,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
         chapter_ops =
           Enum.flat_map(chapter_specs, fn {name, n} ->
-            create_ops("local:" <> volume, "#{volume}-c#{n}", name)
+            create_ops("chapter", "local:" <> volume, "#{volume}-c#{n}", name)
           end)
 
         chapter_designs =
@@ -120,7 +127,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
             %{"target_ref" => "local:#{volume}-c#{n}", "summary" => "章纲" <> name}
           end)
 
-        {ops ++ create_ops("work:" <> work.id, volume, title) ++ chapter_ops,
+        {ops ++ create_ops("volume", "work:" <> work.id, volume, title) ++ chapter_ops,
          designs ++
            [
              %{
@@ -157,11 +164,12 @@ defmodule NovelApplication.OutlineIntegrationTest do
         "operations" => [
           %{
             "op" => "create_attach",
+            "kind" => "chapter",
             "slot_ref" => slot_ref,
             "as" => "chapter",
             "object" => %{"title" => title}
           }
-          | create_ops("local:chapter", "scene", "开场")
+          | create_ops("scene", "local:chapter", "scene", "开场")
         ]
       }
     }
@@ -195,7 +203,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "base_hash" => chapter.content["base_hash"],
       "body" => body,
       "used_materials" => [],
-      "structure" => %{"operations" => create_ops(ref, "scene", "开场")}
+      "structure" => %{"operations" => create_ops("scene", ref, "scene", "开场")}
     }
 
     result = propose(work, session, "propose_prose", args, request)
@@ -533,10 +541,20 @@ defmodule NovelApplication.OutlineIntegrationTest do
     reserve = %{
       "structure" => %{
         "operations" =>
-          create_ops("work:" <> work.id, "v2", "第二卷") ++
+          create_ops("volume", "work:" <> work.id, "v2", "第二卷") ++
             [
-              %{"op" => "reserve", "owner_ref" => "local:v2", "position" => %{"kind" => "last"}},
-              %{"op" => "reserve", "owner_ref" => "local:v2", "position" => %{"kind" => "last"}}
+              %{
+                "op" => "reserve",
+                "kind" => "chapter",
+                "owner_ref" => "local:v2",
+                "position" => %{"kind" => "last"}
+              },
+              %{
+                "op" => "reserve",
+                "kind" => "chapter",
+                "owner_ref" => "local:v2",
+                "position" => %{"kind" => "last"}
+              }
             ]
       },
       "designs" => [%{"target_ref" => "local:v2", "blueprint" => %{"goal_conflict" => "查清账册"}}]
@@ -607,7 +625,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
 
     operations =
-      create_ops("volume:" <> v1.id, "new", "群像", %{
+      create_ops("chapter", "volume:" <> v1.id, "new", "群像", %{
         "kind" => "after",
         "anchor_slot_ref" => b.slot_ref
       }) ++
@@ -858,7 +876,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           "position" => %{"kind" => "first"}
         }
       ] ++
-        create_ops("volume:" <> vid, "new", "新章", %{
+        create_ops("chapter", "volume:" <> vid, "new", "新章", %{
           "kind" => "after",
           "anchor_slot_ref" => a.slot_ref
         })
@@ -927,8 +945,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "main_outline" => %{"target_ref" => ref, "synopsis" => "组合事务设计"},
       "structure" => %{
         "operations" =>
-          create_ops("work:" <> work.id, "volume", "第一卷") ++
-            Enum.flat_map(1..3, &create_ops("local:volume", "c#{&1}", "事务章#{&1}"))
+          create_ops("volume", "work:" <> work.id, "volume", "第一卷") ++
+            Enum.flat_map(1..3, &create_ops("chapter", "local:volume", "c#{&1}", "事务章#{&1}"))
       }
     }
 

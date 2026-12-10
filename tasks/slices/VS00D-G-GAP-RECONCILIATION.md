@@ -190,6 +190,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 停机只读核账：同书共3 Run（旧 awaiting_author、新 completed、正文 cancelled），正式 volumes/chapters/characters/memory_items/drafts 均0，27份 TENTATIVE（1概况、13设定、8人物、2大纲、3结构），无正文候选及采纳。实际作者代理未选错误结构或冲突人物；保留旧构想及真实失败。完整合成作用域证据 `artifacts/slice-verify/p1-scenes-20261210/opening-delivery-blocked.json`（592106 bytes，SHA256 `a87e8557af3718e94104a8e308f03c57689a683536fafd0fc7a88fa741d32cfc`），含三 Run canonical、Interaction、正文尝试哈希及正式事实，原首轮证据保持不变。已停本轮独占 launcher/BEAM/Tauri 52527/52537/52571，端口4657/5768、profile/override、WAL/SHM均回收，共享 Splash89914/8000保留，唯一主工作树。未改生产、不建DB/worktree，不代签文学质量。P1 当前仍 doing；下一步先核首场实际交付阻断的最小完整方案并沿责任层修复/验收，保留原同书自然输入反例和有效场景目标，解决实际阻断后继续创作，不在作者话语里暗示工具用法、不继续盲目重试同一正文。等待生命周期问题及对话引导各有原责任，不以本次登记当已修复。
 
+**2026-12-11 首场交付阻断修复检查点**：沿 [B93 空白作品首场交付核查](B93-nonlinear-authoring-coordinate.md#空白作品首场交付核查2026-12-10) 核物理工具契约与实际材料。第一层显式拟建类型/父级匹配及对象、位置 alias 分责实施后，以同书真实原生普通作者「刚才的开头没写出来，咱们还是先写沈砚回到雾渡、走进父亲的灵堂那一段。父子之间的感情从细节里慢慢写出来，先别揭开父亲当年改口的原因。」复验。Run `run_mxhqzhf9_3` completed/41 canonical，实际两份正确卷章场结构候选，10次正文请求仍被不合格输入/错误位置回执拒绝，最终对话直接展示开篇、如实说明未挂稿。真实证据 `artifacts/slice-verify/p1-scenes-20261210/typed-first-scene-real-run.json` SHA256 `6d7df404a53156cd814b3e0d0fb7c388eeec767d94618f5ea3d6381910ecdc62`，不是首场交付 PASS；全书29份暂定候选、正式正文0。第二层核同一 owner 后退役冗余模型 position_observation_ref，复用真实当前目标/实际观察自动绑定，原写入/材料资格保持；最终36项无库直接验证、编译及架构检查通过，未执行第二层后真实 Tauri（桌面已切回 IntelliJ IDEA），未执行需额外数据库的集成。两层修改同一真实首场阻断，不新建结构/坐标系统、未改真实作者作品、无新增DB/worktree；本轮资源全回收。保持 P1 doing，下一步仅对当前实现以普通作者自然表达补首场真实交付/实际裁决证据，成功才继续有效场景，不能用旧失败或机械直测代签。详见 B93 当前记录，B91/AU11 独立问题不声称已解决。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。

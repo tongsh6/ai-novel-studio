@@ -27,21 +27,23 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     operations =
       [
-        {"work:" <> work.id, "v", "启航"},
-        {"local:v", "first", "失压舱"},
-        {"local:v", "second", "暗流"},
-        {"local:first", "scene", "警报"}
+        {"volume", "work:" <> work.id, "v", "启航"},
+        {"chapter", "local:v", "first", "失压舱"},
+        {"chapter", "local:v", "second", "暗流"},
+        {"scene", "local:first", "scene", "警报"}
       ]
-      |> Enum.flat_map(fn {owner, key, title} ->
+      |> Enum.flat_map(fn {kind, owner, key, title} ->
         [
           %{
             "op" => "reserve",
+            "kind" => kind,
             "owner_ref" => owner,
             "position" => %{"kind" => "last"},
             "as" => key <> "-slot"
           },
           %{
             "op" => "create_attach",
+            "kind" => kind,
             "slot_ref" => "local:" <> key <> "-slot",
             "object" => %{"title" => title},
             "as" => key

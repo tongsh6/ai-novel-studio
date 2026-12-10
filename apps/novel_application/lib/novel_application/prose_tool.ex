@@ -22,7 +22,6 @@ defmodule NovelApplication.ProseTool do
   # admission. A position label or a revision-only field is never a creation
   # coordinate.
   @common_required ~w(mode used_materials)
-  @common_optional ~w(position_observation_ref)
   @mode_fields [
     {"create", ~w(chapter_ref scene_ref body), ~w(base_hash structure reservation_ref)},
     {"append", ~w(chapter_id base_hash body), []},
@@ -38,7 +37,6 @@ defmodule NovelApplication.ProseTool do
       "reservation_ref" => string("仅当填充实际未采纳的共同空章位置提案时，复制 artifact:ref。"),
       "structure" => creation_structure_schema(),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
-      "position_observation_ref" => string("实际定点创作位置读取回执的 observation:ref；位置不是文学材料。"),
       "used_materials" => %{
         "type" => "array",
         "items" =>
@@ -73,7 +71,7 @@ defmodule NovelApplication.ProseTool do
     modes =
       Enum.map(@mode_fields, fn {mode, required, optional} ->
         required = @common_required ++ required
-        allowed = required ++ @common_optional ++ optional
+        allowed = required ++ optional
 
         object(
           Map.new(allowed, &{&1, %{}})
@@ -84,9 +82,9 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v4",
+      schema_version: "propose_prose/v5",
       description:
-        "提交正文候选，不直接写入。每次只选一个 mode，严格按其字段提交。create 写一个明确场的首份正文；已有章先 read_chapter，使用 chapter_ref 和实际 base_hash。若目标章没有场，在同一个 structure.operations 中 reserve（owner_ref 为目标 chapter_ref，position.kind 为 last，as 为新场位置别名）及 create_attach（slot_ref 为 local:位置别名，object.title 为场名，as 为新场对象别名），scene_ref 为 local:场对象别名，不单独提交场结构候选。先读取所需实际 structure 目标。已有空场使用其真实 scene:ref。同候选新建章/场使用对应 local:key。明确连续创作范围且尚无章位置时，才使用共同空章位置预留提案；create 的 reservation_ref 绑定实际待采纳结构候选，structure 填充其一个拟建空章并明确新场；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正文，使用 chapter_id 与实际 base_hash，局部替换只提交 items。used_materials 声明实际采用的正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制对应观察 observation_ref 及实际 source_refs.ref（定点大纲用 target_ref）；不包含目录、位置、历史摘要、未采纳候选或自造片段 ref。未采用文学材料时为空数组。位置观察仅放 position_observation_ref，不放 used_materials。实际目标存在前序未写缺口、已有后文或未知位置范围时，先用 read_archive 的 chapters 定点读取并提供 for_operation=propose_prose，取得当前拟写目标与真实前后关系后再生成正文；依据相关性读取已写前后文。普通顺序创作和尚未建立的独立新位置不新增固定步骤。章号不是身份。",
+        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组，不因引用失败丢弃实际采用的正式依据。已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据，无须模型再提交位置回执。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
     }
   end
@@ -119,7 +117,7 @@ defmodule NovelApplication.ProseTool do
     case Enum.find(@mode_fields, &(elem(&1, 0) == args["mode"])) do
       {_mode, required, optional} ->
         required = @common_required ++ required
-        allowed = required ++ @common_optional ++ optional
+        allowed = required ++ optional
         missing = Enum.sort(required -- Map.keys(args))
         unexpected = Enum.sort(Map.keys(args) -- allowed)
 
@@ -140,10 +138,8 @@ defmodule NovelApplication.ProseTool do
              context[:actual_request],
              args["used_materials"]
            ),
-         {:ok, plan} <-
-           prepare_prose(Map.drop(args, ["position_observation_ref", "used_materials"]), context),
-         {:ok, plan} <-
-           bind_prose_position(plan, context[:actual_request], args["position_observation_ref"]),
+         {:ok, plan} <- prepare_prose(Map.delete(args, "used_materials"), context),
+         {:ok, plan} <- bind_prose_position(plan, context[:actual_request]),
          :ok <-
            verify_position_context(context.work_id, plan, context[:actual_request], author_source),
          :ok <- CreativeMaterialRepo.verify(context.work_id, basis),
@@ -227,59 +223,45 @@ defmodule NovelApplication.ProseTool do
 
   defp require_current_position({:error, reason}, _basis, _request, _ref), do: {:error, reason}
 
-  @doc "Bind only a complete, actually supplied target position for this candidate."
-  def bind_prose_position(payload, %RequestIR{} = request, requested_ref) do
+  @doc "The application binds the actual supplied position; the model supplies only the target."
+  def bind_prose_position(payload, %RequestIR{} = request) do
     {chapter_ref, slot_ref} = position_target(payload)
+    target = SessionHistory.supplied_creation_target(request, request)
 
-    goal = request.run[:goal] || %{}
-
-    candidates =
-      request
-      |> RequestIR.usable_observations()
-      |> Enum.reverse()
-      |> Enum.flat_map(fn obs ->
-        ref = RequestIR.Observation.identity(obs)
-
-        case obs do
+    basis =
+      if is_map(target) and position_matches?(target["basis"], chapter_ref, slot_ref) do
+        Map.put(target["basis"], "observation_ref", target["observation_ref"])
+      else
+        request
+        |> RequestIR.usable_observations()
+        |> Enum.reverse()
+        |> Enum.find_value(fn
           %{
             status: "ok",
-            content:
-              %{"tool" => "read_archive", "facet" => "chapters", "target_ref" => target} = content,
+            content: %{"tool" => "read_archive", "facet" => "chapters", "target_ref" => ref},
             source_refs: [source]
-          }
-          when is_binary(target) ->
-            source = RequestIR.json_value(source)
-            explicit = content["creation_target"]
+          } = observation
+          when is_binary(ref) ->
+            basis = RequestIR.json_value(source)["position_basis"]
 
-            current_goal? =
-              explicit && explicit["goal_version"] == goal["version"] &&
-                explicit["goal_source_ref"] == goal["source_ref"]
-
-            basis = if current_goal?, do: explicit["basis"], else: source["position_basis"]
-
-            if is_map(basis) and
-                 (basis["object_ref"] == chapter_ref or
-                    (is_binary(slot_ref) and basis["slot_ref"] == slot_ref)) and
-                 (is_nil(requested_ref) or (requested_ref == ref and current_goal?)) do
-              [Map.put(basis, "observation_ref", ref)]
-            else
-              []
-            end
+            if position_matches?(basis, chapter_ref, slot_ref),
+              do: Map.put(basis, "observation_ref", RequestIR.Observation.identity(observation))
 
           _ ->
-            []
-        end
-      end)
+            nil
+        end)
+      end
 
-    case {List.first(candidates), requested_ref} do
-      {%{} = basis, _} -> {:ok, Map.put(payload, "position_basis", basis)}
-      {nil, nil} -> {:ok, payload}
-      _ -> {:error, :prose_position_stale}
-    end
+    {:ok, if(is_map(basis), do: Map.put(payload, "position_basis", basis), else: payload)}
   end
 
-  def bind_prose_position(payload, _, nil), do: {:ok, payload}
-  def bind_prose_position(_, _, _), do: {:error, :prose_position_stale}
+  def bind_prose_position(payload, _), do: {:ok, payload}
+
+  defp position_matches?(basis, chapter_ref, slot_ref) do
+    is_map(basis) and
+      (basis["object_ref"] == chapter_ref or
+         (is_binary(slot_ref) and basis["slot_ref"] == slot_ref))
+  end
 
   defp prose_target(%{"chapter_id" => id}, work_id) when is_binary(id),
     do: ReadingProjectionService.chapter_content(id, work_id)
@@ -413,6 +395,9 @@ defmodule NovelApplication.ProseTool do
     "文学材料资格不满足：#{details}。仅修正实际采用的来源，不丢弃已采用材料的依赖。"
   end
 
+  def error_message({:structure_kind_mismatch, _} = reason),
+    do: StructureTool.kind_error_message(reason)
+
   def error_message({:structure_read_required, target}),
     do: "请先完整读取实际结构目标 #{target}，再组合正文候选的结构操作。"
 
@@ -430,7 +415,11 @@ defmodule NovelApplication.ProseTool do
 
   def error_message(:invalid_prose_target),
     do:
-      "未找到同一目标章内的明确场对象；scene_ref 使用实际 scene:ref 或同一 structure.create_attach 定义的 local:key，不使用槽位 ref。"
+      "chapter_ref 必须是章对象，scene_ref 必须是该章内的场对象；同候选用对应 create_attach.as 的 local:key，而非 reserve 的位置别名。实际层级 work→volume→chapter→scene，work 下不是章。核对 kind 与父级，不要只改别名。"
+
+  def error_message(:invalid_local_structure_ref),
+    do:
+      "local:key 必须先由同一候选此前操作声明；reserve.as 是 slot 位置，create_attach.as 是对象，owner_ref 必须用父对象。不要互换位置和对象别名。"
 
   def error_message(:invalid_prose_structure_operation),
     do: "正文创建只组合 reserve 和 create_attach；不要移动、删除或重排其他结构。"

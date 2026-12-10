@@ -99,12 +99,14 @@ defmodule NovelPersistence.DataCase do
         [
           %{
             "op" => "reserve",
+            "kind" => key,
             "owner_ref" => owner,
             "position" => %{"kind" => "last"},
             "as" => key <> "-slot"
           },
           %{
             "op" => "create_attach",
+            "kind" => key,
             "slot_ref" => "local:" <> key <> "-slot",
             "object" => %{"title" => name},
             "as" => key

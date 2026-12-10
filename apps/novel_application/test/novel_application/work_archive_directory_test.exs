@@ -225,12 +225,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       ]
     }
 
-    assert {:ok, bound} =
-             NovelApplication.ProseTool.bind_prose_position(
-               payload,
-               selected,
-               "observation:position-read"
-             )
+    assert {:ok, bound} = NovelApplication.ProseTool.bind_prose_position(payload, selected)
 
     assert bound["position_basis"]["slot_ref"] == target.slot_ref
     assert :ok = ReadingProjectionRepo.verify_position_basis(snapshot, bound["position_basis"])
@@ -239,11 +234,18 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert {:error, {:prose_position_required, _}} =
              NovelApplication.ProseTool.qualify_position_context(snapshot, payload, selected)
 
-    assert {:error, :prose_position_stale} =
-             NovelApplication.ProseTool.bind_prose_position(
-               Map.put(payload, "target_path", []),
-               selected,
-               "observation:position-read"
+    different_target = Map.put(payload, "target_path", [])
+
+    assert {:ok, ^different_target} =
+             NovelApplication.ProseTool.bind_prose_position(different_target, selected)
+
+    refute Map.has_key?(different_target, "position_basis")
+
+    assert :ok =
+             NovelApplication.ProseTool.qualify_position_context(
+               %{volumes: [], known_chapter_positions: 0},
+               different_target,
+               selected
              )
 
     # Passive ordinal changes far from the actual neighborhood are not a new
@@ -287,12 +289,10 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     revoked = put_in(selected.supply.observation_coverage["observation:position-read"], "stale")
     assert SessionHistory.supplied_creation_target(source, revoked) == nil
 
-    assert {:error, :prose_position_stale} =
-             NovelApplication.ProseTool.bind_prose_position(
-               payload,
-               revoked,
-               "observation:position-read"
-             )
+    assert {:ok, ^payload} = NovelApplication.ProseTool.bind_prose_position(payload, revoked)
+
+    assert {:error, {:prose_position_required, _}} =
+             NovelApplication.ProseTool.qualify_position_context(snapshot, payload, revoked)
 
     steered = put_in(selected.run.goal["version"], 2)
     assert SessionHistory.supplied_creation_target(source, steered) == nil
@@ -300,12 +300,15 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert {:error, {:prose_position_required, _}} =
              NovelApplication.ProseTool.qualify_position_context(snapshot, bound, steered)
 
-    assert {:error, :prose_position_stale} =
-             NovelApplication.ProseTool.bind_prose_position(
-               payload,
-               steered,
-               "observation:position-read"
-             )
+    assert {:ok, rebound} = NovelApplication.ProseTool.bind_prose_position(payload, steered)
+
+    assert {:error, {:prose_position_required, _}} =
+             NovelApplication.ProseTool.qualify_position_context(snapshot, rebound, steered)
+
+    refute Map.has_key?(
+             NovelApplication.ProseTool.spec().input_schema["properties"],
+             "position_observation_ref"
+           )
   end
 
   test "explicit chapter selectors cannot silently resolve conflicting identities and ordinals" do

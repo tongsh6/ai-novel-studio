@@ -11,7 +11,7 @@ defmodule NovelApplication.OutlineTool do
   def spec do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v4",
+      schema_version: "propose_outline/v5",
       description:
         "提交创作设计候选。main_outline 修改整书大纲；designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。",
       input_schema: schema()

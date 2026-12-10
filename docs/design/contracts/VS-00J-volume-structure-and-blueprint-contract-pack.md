@@ -324,10 +324,12 @@ scene_slots    id, work_id, chapter_id,seq, scene_id   (nullable), binding_revis
 
 **操作入口建议（CP0 待定稿，不先造通用 DSL）**：现 AgentTools.propose_outline 已消费结构与设计，propose_prose 的 create/append/replace_* 已有独立正文语义，AuthoringAgent.build_adoption_actions 从 artifact_id 构造通用采纳动作，ArtifactAdoptionEntrySchema.artifact_type 为字符串，AdoptionRepository.adopt_effect 为实际类型分派，前端 AdoptionCards 消费 payload/预览。由此推荐一个独立语义的 propose_structure（候选类型 structure），不是另建 agent 或第二套裁决；大纲和正文在明确组合创作意图时复用同一受限结构操作组件，不再各自定义建卷/章/场/重排规则。实际模型工具/候选/结构前后效果的版本、adoption 分派及预览在同一纵切迁移。作者直接操作可调用同一确定性业务组件而无需模型；Q3C register_author_content 的原文字节资格仍独立。
 
+**2026-12-10 空白作品首场真实消费纠偏（P1/B93）**：实际普通作者要求写开篇时，模型将 work 下的卷位置误作章位，连续七次正文请求未交付。保留固定 work→volume→chapter→scene 及现有结构计划、身份分配、正式采纳事务。模型提出 reserve/create_attach 时必须用 `kind` 明确希望建立的位置/对象类型（volume/chapter/scene），与实际 owner 或 slot 类型核对，不允许将明确的章意图默默变成卷。`reserve.as` 是位置别名，`create_attach.as` 才是对象别名；目标章场只能绑定对应类型的对象。新提案归一化后，实际持久化的 typed slot_ref/object_ref 已表达类型，不再冗余存 kind；存储契约与模型输入有不同职责，不建立新状态或历史兼容分支。现有结构/大纲/正文复用同一准入，返回具体类型不匹配的实际依据；不由标题或关键词猜意图。真正空白作品可在同一候选明确组合三层 reserve/create_attach 与首场正文，不能要求作者掌握结构语法或先采纳不合格结构。未采纳构想并非正式文学材料，仍允许基于作者当前意图创作；实际采用的正式材料应绑定真实观察，不靠清空引用绕过。有效性以真实自然输入复验为准，不能仅以 schema 或错误次数代签。
+
 结构 proposal 的最小输入为按明确顺序排列的 operations，op 为封闭业务集合，而不是任意 JSON patch 或通用树。reserve 指明真实 owner_ref 与 first/last/before/after（后两者需实际 anchor_slot_ref），建立所需显式空位；attach 指明空 slot_ref 与同作未挂接 object_ref；create_attach 由 APP 创建真实对象及挂接，模型仅给合法内容属性；detach 明确当前占用；move_slot 指明目标 owner/相对位置；move_attachment、swap_attachments 明确来源/目标 slot；remove_slot 仅明确空位。批量 reserve/create+attach 的同候选内局部引用仅用于已经明确拟建的结构/对象（可用局部 as key，由 APP 归一并在候选持久前分配真实 UUID），不得作为正式事实或绕过前置，不建独立候选依赖调度器。新建父对象及子位置组合沿相同操作语义；没有真实位置/父级不能按数字生成隐式结构。示例：
 
 ```json
-{"operations":[{"op":"reserve","owner_ref":"volume:V1","position":{"kind":"after","anchor_slot_ref":"slot:chapter:S5"},"as":"next"},{"op":"create_attach","slot_ref":"local:next","object":{"title":"终局前夜"}}]}
+{"operations":[{"op":"reserve","kind":"chapter","owner_ref":"volume:V1","position":{"kind":"after","anchor_slot_ref":"slot:chapter:S5"},"as":"next"},{"op":"create_attach","kind":"chapter","slot_ref":"local:next","object":{"title":"终局前夜"}}]}
 ```
 
 ```json

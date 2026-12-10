@@ -101,7 +101,8 @@ defmodule NovelApplication.CreativeMaterialBasis do
     do: "请使用完整定点大纲的 target_ref，不使用目录或其它设计对象的 ref"
 
   def selection_error_message(:not_literary_material),
-    do: "该观察不是文学材料；位置单独用 position_observation_ref，结构读取只用于结构依据"
+    do:
+      "该观察不是已采纳的文学材料；提案回执/未采纳候选、目录和位置不能当正式材料。可依据作者实际对话创作；确实采用正式材料时须读取并引用其真实文学版本，不能靠清空依赖绕过。位置依据由应用按实际目标自动绑定。"
 
   def selection_error_message(:source_ref_unavailable),
     do: "source_ref 不是该观察实际供应的带文学版本的 source_refs.ref；不要构造片段或其它对象 ref"

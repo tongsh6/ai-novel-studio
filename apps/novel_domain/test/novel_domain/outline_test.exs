@@ -62,11 +62,18 @@ defmodule NovelDomain.OutlineTest do
              Outline.material(deleted.next, "plot_point:" <> b_id)
   end
 
-  defp create_ops(owner, key, title, position \\ %{"kind" => "last"}) do
+  defp create_ops(kind, owner, key, title, position \\ %{"kind" => "last"}) do
     [
-      %{"op" => "reserve", "owner_ref" => owner, "position" => position, "as" => key <> "-slot"},
+      %{
+        "op" => "reserve",
+        "kind" => kind,
+        "owner_ref" => owner,
+        "position" => position,
+        "as" => key <> "-slot"
+      },
       %{
         "op" => "create_attach",
+        "kind" => kind,
         "slot_ref" => "local:" <> key <> "-slot",
         "as" => key,
         "object" => %{"title" => title}
@@ -76,8 +83,8 @@ defmodule NovelDomain.OutlineTest do
 
   defp create_twelve(s) do
     ops =
-      create_ops("work:" <> s.work_id, "v", "第一卷") ++
-        Enum.flat_map(1..12, &create_ops("local:v", "c#{&1}", "章#{&1}"))
+      create_ops("volume", "work:" <> s.work_id, "v", "第一卷") ++
+        Enum.flat_map(1..12, &create_ops("chapter", "local:v", "c#{&1}", "章#{&1}"))
 
     designs = [
       %{"target_ref" => "local:v", "blueprint" => %{"goal_conflict" => "查清真相"}}
@@ -154,7 +161,7 @@ defmodule NovelDomain.OutlineTest do
     owner = "volume:" <> v.id
 
     ops =
-      create_ops(owner, "new", "群像", %{
+      create_ops("chapter", owner, "new", "群像", %{
         "kind" => "after",
         "anchor_slot_ref" => StructureProposal.wire(b.slot_ref)
       }) ++

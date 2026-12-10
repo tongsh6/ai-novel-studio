@@ -7,7 +7,7 @@ defmodule NovelDomain.AuthorLiteral do
   @contracts %{
     "prose_fragment" =>
       {~w(body items),
-       ~w(mode chapter_id chapter_ref scene_ref reservation_ref structure base_hash position_observation_ref items)},
+       ~w(mode chapter_id chapter_ref scene_ref reservation_ref structure base_hash items)},
     "character_seed" => {~w(name role summary aliases), ~w(revision narrative_role)},
     "world_setting" => {~w(title content tags), ~w(category replacement)},
     "work_profile" =>
@@ -153,7 +153,8 @@ defmodule NovelDomain.AuthorLiteral do
 
   defp required_fields("character_seed", %{
          "revision" => %{"observation_ref" => _, "source_ref" => _}
-       }), do: :ok
+       }),
+       do: :ok
 
   defp required_fields("world_setting", %{"content" => _}), do: :ok
 

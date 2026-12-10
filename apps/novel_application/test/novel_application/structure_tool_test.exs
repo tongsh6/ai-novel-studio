@@ -38,7 +38,12 @@ defmodule NovelApplication.StructureToolTest do
   defp fill(ref, title),
     do: %{
       "operations" => [
-        %{"op" => "create_attach", "slot_ref" => wire(ref), "object" => %{"title" => title}}
+        %{
+          "op" => "create_attach",
+          "kind" => "chapter",
+          "slot_ref" => wire(ref),
+          "object" => %{"title" => title}
+        }
       ]
     }
 
@@ -47,18 +52,21 @@ defmodule NovelApplication.StructureToolTest do
       "operations" => [
         %{
           "op" => "create_attach",
+          "kind" => "chapter",
           "slot_ref" => wire(chapter_slot),
           "object" => %{"title" => title},
           "as" => "ch"
         },
         %{
           "op" => "reserve",
+          "kind" => "scene",
           "owner_ref" => "local:ch",
           "position" => %{"kind" => "first"},
           "as" => "ss"
         },
         %{
           "op" => "create_attach",
+          "kind" => "scene",
           "slot_ref" => "local:ss",
           "object" => %{"title" => "开场"},
           "as" => "scene"
@@ -220,6 +228,7 @@ defmodule NovelApplication.StructureToolTest do
         Enum.map(3..12, fn _ ->
           %{
             "op" => "reserve",
+            "kind" => "chapter",
             "owner_ref" => wire({:volume, x.v.id}),
             "position" => %{"kind" => "last"}
           }
@@ -268,7 +277,7 @@ defmodule NovelApplication.StructureToolTest do
               "propose_structure",
               parent_args,
               "reserve-call",
-              "propose_structure/v1"
+              "propose_structure/v2"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [receipt])
@@ -298,18 +307,21 @@ defmodule NovelApplication.StructureToolTest do
           "operations" => [
             %{
               "op" => "create_attach",
+              "kind" => "chapter",
               "slot_ref" => slot_ref,
               "object" => %{"title" => title},
               "as" => "chapter"
             },
             %{
               "op" => "reserve",
+              "kind" => "scene",
               "owner_ref" => "local:chapter",
               "position" => %{"kind" => "first"},
               "as" => "scene-slot"
             },
             %{
               "op" => "create_attach",
+              "kind" => "scene",
               "slot_ref" => "local:scene-slot",
               "object" => %{"title" => "场"},
               "as" => "scene"
@@ -404,35 +416,46 @@ defmodule NovelApplication.StructureToolTest do
       "operations" => [
         %{
           "op" => "reserve",
+          "kind" => "volume",
           "owner_ref" => wire({:work, s.work_id}),
           "position" => %{"kind" => "first"},
           "as" => "vslot"
         },
         %{
           "op" => "create_attach",
+          "kind" => "volume",
           "slot_ref" => "local:vslot",
           "object" => %{"title" => "新卷"},
           "as" => "vol"
         },
         %{
           "op" => "reserve",
+          "kind" => "chapter",
           "owner_ref" => "local:vol",
           "position" => %{"kind" => "first"},
           "as" => "cslot"
         },
         %{
           "op" => "create_attach",
+          "kind" => "chapter",
           "slot_ref" => "local:cslot",
           "object" => %{"title" => "新章"},
           "as" => "ch"
         },
         %{
           "op" => "reserve",
+          "kind" => "scene",
           "owner_ref" => "local:ch",
           "position" => %{"kind" => "first"},
           "as" => "sslot"
         },
-        %{"op" => "create_attach", "slot_ref" => "local:sslot", "object" => %{"title" => "新场"}}
+        %{
+          "op" => "create_attach",
+          "kind" => "scene",
+          "slot_ref" => "local:sslot",
+          "object" => %{"title" => "新场"},
+          "as" => "sc"
+        }
       ]
     }
 
@@ -441,6 +464,38 @@ defmodule NovelApplication.StructureToolTest do
     assert StructureProposal.qualified_candidate?(plan.payload)
     assert length(plan.payload["created_objects"]) == 3
     assert length(plan.payload["structure_changes"]) == 3
+
+    # A genuinely empty work can deliver its first scene atomically using
+    # the same typed proposal; no preliminary adopted volume or chapter.
+    prose = %{
+      "mode" => "create",
+      "chapter_ref" => "local:ch",
+      "scene_ref" => "local:sc",
+      "structure" => args,
+      "body" => "他扶住那块凸砖。"
+    }
+
+    assert {:ok, first} = NovelDomain.ProseCreation.prepare(s, prose, plan, nil)
+    assert first["chapter_title"] == "新章"
+    assert first["scene_title"] == "新场"
+    assert :ok = NovelDomain.ProseCreation.verify_target(plan.next, first)
+
+    # The actual failure shape: request a chapter directly beneath the work.
+    wrong_owner = put_in(args, ["operations", Access.at(0), "kind"], "chapter")
+
+    assert {:error, {:structure_kind_mismatch, %{requested: "chapter", actual: "volume"}}} =
+             StructureProposal.prepare(s, wrong_owner)
+
+    wrong_object = put_in(args, ["operations", Access.at(1), "kind"], "chapter")
+
+    assert {:error, {:structure_kind_mismatch, %{requested: "chapter", actual: "volume"}}} =
+             StructureProposal.prepare(s, wrong_object)
+
+    untyped = update_in(args, ["operations", Access.at(0)], &Map.delete(&1, "kind"))
+    assert {:error, :invalid_structure_input} = StructureProposal.prepare(s, untyped)
+
+    # No silent rewrite of the intent and no duplicate type in persisted facts.
+    assert Enum.all?(plan.payload["operations"], &(not Map.has_key?(&1, "kind")))
 
     assert Enum.all?(
              plan.payload["basis"],
@@ -549,6 +604,7 @@ defmodule NovelApplication.StructureToolTest do
       "operations" => [
         %{
           "op" => "reserve",
+          "kind" => "chapter",
           "owner_ref" => target,
           "position" => %{"kind" => "after", "anchor_slot_ref" => wire(x.a)}
         }
@@ -567,6 +623,7 @@ defmodule NovelApplication.StructureToolTest do
                "operations" => [
                  %{
                    "op" => "reserve",
+                   "kind" => "chapter",
                    "owner_ref" => target,
                    "position" => %{"kind" => "first"},
                    "seq" => 7

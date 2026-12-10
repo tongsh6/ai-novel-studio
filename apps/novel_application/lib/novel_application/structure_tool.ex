@@ -9,14 +9,35 @@ defmodule NovelApplication.StructureTool do
 
   def spec do
     fields = %{
-      "owner_ref" => string(),
-      "slot_ref" => string(),
+      "kind" =>
+        Map.put(
+          enum(~w(volume chapter scene)),
+          "description",
+          "明确拟建的卷/章/场类型；reserve 与父对象匹配，create_attach 与目标位置匹配。"
+        ),
+      "owner_ref" =>
+        Map.put(
+          string(),
+          "description",
+          "父对象引用，不是槽位。work 只容纳卷位置，volume 只容纳章位置，chapter 只容纳场位置。新建父对象使用其 create_attach.as 的 local:key。"
+        ),
+      "slot_ref" =>
+        Map.put(
+          string(),
+          "description",
+          "实际 slot:kind:uuid 或本候选 reserve.as 声明的 local:key；不是对象引用。"
+        ),
       "object_ref" => string(),
       "source_slot_ref" => string(),
       "target_slot_ref" => string(),
       "first_slot_ref" => string(),
       "second_slot_ref" => string(),
-      "as" => string(),
+      "as" =>
+        Map.put(
+          string(),
+          "description",
+          "候选内局部别名。reserve 声明位置；create_attach 声明已拟建对象。必须先声明再引用，不同位置和对象使用不同别名。"
+        ),
       "title" => string(),
       "position" => %{
         "anyOf" => [
@@ -41,9 +62,9 @@ defmodule NovelApplication.StructureTool do
 
     %{
       name: "propose_structure",
-      schema_version: "propose_structure/v1",
+      schema_version: "propose_structure/v2",
       description:
-        "提交明确的卷、章、场结构候选，不写正文、不采纳。先 read_archive facet=structure 读取实际位置或父对象。reserve 建空位置；create_attach 在空位置创建并挂接实际对象；attach 挂接已有未挂接对象；detach 保留对象与子结构；move_slot 移动位置及占用对象；move_attachment 移动对象到空位；swap_attachments 交换两个占用对象；remove_slot 仅移除空位。使用真实 slot:kind:uuid 和对象 ref，当前号不是身份。reserve/create_attach 可用 as 声明本候选内新对象的 local:key 引用，不能猜新持久ID。应用分配身份、版本并计算实际效果。",
+        "提交明确的卷、章、场结构候选，不写正文、不采纳。实际层级 work→volume→chapter→scene；work 下只能建卷，不能直接建章。先 read_archive facet=structure 读取实际父对象或位置。reserve 指明 kind 并建空位置，as 是位置别名；create_attach 指明相同 kind，在该空位置创建并挂接对象，as 是对象别名。新父对象后续用 create_attach 的 local:key，不用 reserve 的位置别名。attach 挂接已有未挂接对象；detach 保留对象与子结构；move_slot 移动位置及占用对象；move_attachment 移动对象到空位；swap_attachments 交换两个占用对象；remove_slot 仅移除空位。真实 slot:kind:uuid、对象 ref 或已声明 local:key 才是身份，章号和标题不是类型。应用分配身份、版本并计算实际效果。",
       input_schema:
         object(
           %{
@@ -57,6 +78,11 @@ defmodule NovelApplication.StructureTool do
           ["operations"]
         )
     }
+  end
+
+  @doc "Shared correction feedback for structure, outline and prose consumers."
+  def kind_error_message({:structure_kind_mismatch, detail}) do
+    "#{detail.operation} 请求 #{detail.requested}，但实际目标 #{detail.ref} 仅支持 #{detail.actual}。核对 work→volume→chapter→scene：缺少父对象时先在同一候选建立对应类型的父级；reserve.as 是位置，create_attach.as 是对象。不要仅改 kind 来迁就错误目标。"
   end
 
   def prepare(work_id, args, request) do

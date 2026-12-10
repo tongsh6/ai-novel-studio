@@ -39,9 +39,9 @@ defmodule NovelDomain.StructureProposal do
   @doc "The same closed input contract drives normalization and the provider schema."
   def operation_fields do
     %{
-      "reserve" => {~w(owner_ref position), ~w(as)},
+      "reserve" => {~w(kind owner_ref position), ~w(as)},
       "attach" => {~w(slot_ref object_ref), []},
-      "create_attach" => {~w(slot_ref object), ~w(as)},
+      "create_attach" => {~w(kind slot_ref object), ~w(as)},
       "detach" => {~w(slot_ref), []},
       "move_slot" => {~w(slot_ref owner_ref position), []},
       "move_attachment" => {~w(source_slot_ref target_slot_ref), []},
@@ -125,8 +125,8 @@ defmodule NovelDomain.StructureProposal do
 
     {required, optional} =
       case {allocator, name} do
-        {:stored, "reserve"} -> {required ++ ["slot_ref"], []}
-        {:stored, "create_attach"} -> {required ++ ["object_ref"], []}
+        {:stored, "reserve"} -> {List.delete(required, "kind") ++ ["slot_ref"], []}
+        {:stored, "create_attach"} -> {List.delete(required, "kind") ++ ["object_ref"], []}
         {:stored, _} -> {required, []}
         _ -> {required, optional}
       end
@@ -137,6 +137,7 @@ defmodule NovelDomain.StructureProposal do
       "reserve" ->
         owner = resolve!(raw["owner_ref"], locals, :object)
         kind = child_kind!(owner)
+        require_intended_kind!(allocator, raw["kind"], kind, name, owner)
         slot = new_ref!(allocator, raw["slot_ref"], :slot, kind)
         pos = position!(raw["position"], locals)
         locals = bind_local!(locals, raw["as"], slot)
@@ -152,6 +153,7 @@ defmodule NovelDomain.StructureProposal do
       "create_attach" ->
         slot = resolve!(raw["slot_ref"], locals, :slot)
         {:slot, kind, _} = slot
+        require_intended_kind!(allocator, raw["kind"], kind, name, slot)
         require!(keys(raw["object"], ["title"], []))
         ensure!(text?(raw["object"]["title"]), :invalid_structure_title)
         object_ref = new_ref!(allocator, raw["object_ref"], :object, kind)
@@ -300,6 +302,24 @@ defmodule NovelDomain.StructureProposal do
   defp namespace?(_, _), do: false
   defp ref_kind({:slot, kind, _}), do: kind
   defp ref_kind({kind, _}), do: kind
+
+  # Model input states intended type; persisted typed refs already carry it.
+  defp require_intended_kind!(:stored, _requested, _actual, _operation, _ref), do: :ok
+
+  defp require_intended_kind!({:new, _}, requested, actual, operation, ref) do
+    ensure!(requested in Enum.map(@kinds, &Atom.to_string/1), :invalid_structure_kind)
+
+    ensure!(
+      requested == Atom.to_string(actual),
+      {:structure_kind_mismatch,
+       %{
+         operation: operation,
+         requested: requested,
+         actual: Atom.to_string(actual),
+         ref: wire(ref)
+       }}
+    )
+  end
 
   defp child_kind!({:work, _}), do: :volume
   defp child_kind!({:volume, _}), do: :chapter
