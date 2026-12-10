@@ -145,11 +145,16 @@ defmodule NovelApplication.SessionHistory do
 
     case newest do
       {ref, target} ->
-        if Enum.any?(RequestIR.usable_observations(selected), fn obs ->
-             RequestIR.Observation.identity(obs) == ref and
-               obs.content["creation_target"] == target
-           end),
-           do: target
+        with %{source_refs: [position]} <-
+               Enum.find(RequestIR.usable_observations(selected), fn obs ->
+                 RequestIR.Observation.identity(obs) == ref and
+                   obs.content["creation_target"] == target
+               end),
+             %{"relative_position" => %{} = facts} <- RequestIR.json_value(position) do
+          Map.put(target, "relative_position", facts)
+        else
+          _ -> nil
+        end
 
       nil ->
         nil

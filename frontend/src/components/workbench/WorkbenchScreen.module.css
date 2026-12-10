@@ -11,6 +11,7 @@
 }
 
 .mainArea {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -23,4 +24,11 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* Keep the conversation mounted and its geometry intact for the return. */
+@media (max-width: 1024px) {
+  .mainArea[data-archive-open="true"] .leftColumn {
+    visibility: hidden;
+  }
 }

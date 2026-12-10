@@ -1,8 +1,8 @@
 // Design: docs/design/ui/41-workbench-layout.md §6.3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
-import type { RefObject } from "react";
+import { useId, type RefObject } from "react";
 import { Send, Square } from "lucide-react";
-import type { AgentRuntimeState } from "../../lib/schemas";
+import type { AgentRuntimeState, CreationTarget } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
@@ -15,6 +15,7 @@ type QuestionAction = NonNullable<WireTurnResult["available_actions"]>[number];
 export interface ComposerDockProps {
   composerRef: RefObject<HTMLTextAreaElement | null>;
   inputText: string;
+  creationTarget: CreationTarget | null;
   onInputChange: (value: string) => void;
   statusNotice: string | null;
   runtimeNotice: string | null;
@@ -48,6 +49,7 @@ export interface ComposerDockProps {
 export function ComposerDock({
   composerRef,
   inputText,
+  creationTarget,
   onInputChange,
   statusNotice,
   runtimeNotice,
@@ -76,6 +78,10 @@ export function ComposerDock({
       ? WORKBENCH.compactSessionResults[compactionState.operation_result]
       : null;
   const notice = statusNotice ?? compactionNotice ?? runtimeNotice;
+  const positionHint = creationTarget
+    ? WORKBENCH.creationPositionHint(creationTarget.relative_position)
+    : null;
+  const positionHintId = useId();
 
   return (
     <div className={styles.dock}>
@@ -117,8 +123,14 @@ export function ComposerDock({
         )}
 
         <div className={styles.composerCard}>
+          {positionHint && (
+            <p id={positionHintId} className={styles.positionHint}>
+              {positionHint}
+            </p>
+          )}
           <textarea
             ref={composerRef}
+            aria-describedby={positionHint ? positionHintId : undefined}
             className={styles.inputBox}
             rows={2}
             disabled={readOnlySession || !socketConnected || isCancelling}

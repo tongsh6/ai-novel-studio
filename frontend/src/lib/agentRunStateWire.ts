@@ -1,7 +1,7 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.6
 // One channel-owned runtime stream: a mailbox-consistent snapshot, followed by
 // deltas already ordered by the channel's owner and delivery cursors.
-import { AgentRuntimeStateSchema, type AgentRuntimeState } from "./schemas";
+import { AgentRuntimeStateSchema, type AgentRuntimeState, type CreationTarget } from "./schemas";
 import type { AgentEventData } from "./socket";
 import type { ChatMessageFromTranscript } from "./sessions";
 
@@ -13,6 +13,24 @@ export type AgentRuntimeFrame =
 export interface AgentRuntimeView {
   state: AgentRuntimeState | null;
   events: AgentEventData[];
+}
+
+// The top bar and composer consume the same live, session-scoped goal.
+export function currentCreationTarget(
+  state: AgentRuntimeState | null | undefined,
+  workId: string | null,
+  sessionId: string | null,
+): CreationTarget | null {
+  if (
+    !state?.runtime_live ||
+    state.operation_kind === "compaction" ||
+    state.work_id !== workId ||
+    state.session_id !== sessionId
+  ) {
+    return null;
+  }
+  const target = state.goal.target;
+  return target?.goal_version === state.goal.version ? target : null;
 }
 
 interface NarrativePreview {

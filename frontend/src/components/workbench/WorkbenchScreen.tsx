@@ -38,6 +38,7 @@ import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHe
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, WORKBENCH } from "../../lib/copy";
+import { currentCreationTarget } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
@@ -495,22 +496,16 @@ export function WorkbenchScreen() {
     }
   };
 
-  const activeRun = runtime.agentRunState;
   const activeTarget =
-    activeRun?.runtime_live === true &&
-    activeRun.work_id === workId &&
-    activeRun.session_id === sessionId &&
-    activeRun.goal.target?.goal_version === activeRun.goal.version
-      ? activeRun.goal.target
+    socketConnected && !readOnlySession
+      ? currentCreationTarget(runtime.agentRunState, workId, sessionId)
       : null;
   return (
     <div className={styles.workbench}>
       <WorkbenchTopBar
         works={works}
         activeWork={activeWork}
-        creationTarget={
-          activeTarget ? `${activeTarget.position_label} ${activeTarget.title}` : null
-        }
+        creationTarget={activeTarget}
         socketConnected={socketConnected}
         providerHealth={providerHealth}
         drawerOpen={drawerOpen}
@@ -545,7 +540,7 @@ export function WorkbenchScreen() {
         onToggleDrawer={() => setDrawerOpen((open) => !open)}
       />
 
-      <div className={styles.mainArea}>
+      <div className={styles.mainArea} data-archive-open={drawerOpen ? "true" : undefined}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
             key={JSON.stringify([workId, sessionId, aroundTurnId])}
@@ -589,6 +584,7 @@ export function WorkbenchScreen() {
           <ComposerDock
             composerRef={composerRef}
             inputText={inputText}
+            creationTarget={activeTarget}
             onInputChange={setInputText}
             statusNotice={statusNotice}
             runtimeNotice={runtime.runtimeNotice}

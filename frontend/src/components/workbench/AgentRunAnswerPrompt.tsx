@@ -64,6 +64,7 @@ export function AgentRunAnswerPrompt({
               key={action.action_id}
               variant="secondary"
               size="sm"
+              className={styles.choice}
               disabled={disabled || action.enabled === false}
               onClick={() => onAnswer(action, action.label)}
             >

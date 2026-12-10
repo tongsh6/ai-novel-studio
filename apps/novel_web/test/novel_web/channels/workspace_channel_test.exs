@@ -254,17 +254,25 @@ defmodule NovelWeb.WorkspaceChannelTest do
       ids = RequestIR.call_ids(ir.messages)
 
       if call in ids do
-        assert [target] =
+        assert [%{content: %{"creation_target" => target}, source_refs: [position]}] =
                  for(
                    obs <- RequestIR.usable_observations(ir),
                    target = obs.content["creation_target"],
                    is_map(target) and target["goal_version"] == version,
-                   do: target
+                   do: obs
                  )
 
         assert target["basis"]["object_ref"] == "chapter:" <> chapter
         assert target["goal_source_ref"] == goal["source_ref"]
-        send(author, {:actual_target, version, target, self()})
+        facts = RequestIR.json_value(position)["relative_position"]
+        assert facts["following_with_prose"] == if(version == 1, do: 1, else: 0)
+        assert facts["prior_unwritten"] == 0
+        if version == 1, do: assert(facts["nearest_following_prose"]["position_label"] == "第2章")
+
+        send(
+          author,
+          {:actual_target, version, Map.put(target, "relative_position", facts), self()}
+        )
 
         receive do
           :proceed ->

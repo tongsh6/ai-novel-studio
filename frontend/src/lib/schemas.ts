@@ -126,6 +126,15 @@ export const AgentRunStateSchema = z
           position_label: z.string(),
           title: z.string(),
           goal_version: z.number().int().positive(),
+          relative_position: z.object({
+            prior_empty: z.number().int().nonnegative(),
+            prior_unwritten: z.number().int().nonnegative(),
+            following_with_prose: z.number().int().nonnegative(),
+            unknown_volumes_before: z.number().int().nonnegative(),
+            unknown_volumes_after: z.number().int().nonnegative(),
+            nearest_prior_prose: z.object({ position_label: z.string() }).nullable(),
+            nearest_following_prose: z.object({ position_label: z.string() }).nullable(),
+          }),
         })
         .nullable()
         .optional(),
@@ -136,6 +145,7 @@ export const AgentRunStateSchema = z
   })
   .catchall(z.any());
 export type AgentRunState = z.infer<typeof AgentRunStateSchema>;
+export type CreationTarget = NonNullable<AgentRunState["goal"]["target"]>;
 
 export const SessionCompactionStateSchema = z.object({
   run_id: z.string().min(1),

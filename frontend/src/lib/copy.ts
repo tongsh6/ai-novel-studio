@@ -1,4 +1,5 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
+import type { CreationTarget } from "./schemas";
 
 export const COMMON = {
   cancel: "取消",
@@ -72,6 +73,38 @@ export const WORKBENCH = {
   workDiscardFailed: "未能移除作品，请查看最新作品列表。",
 
   creationTargetLabel: (target: string) => `拟写：${target}`,
+  creationPositionHint: (position: CreationTarget["relative_position"]): string | null => {
+    const {
+      prior_empty,
+      prior_unwritten,
+      following_with_prose,
+      unknown_volumes_before,
+      unknown_volumes_after,
+      nearest_prior_prose,
+      nearest_following_prose,
+    } = position;
+    if (
+      prior_empty === 0 &&
+      prior_unwritten === 0 &&
+      following_with_prose === 0 &&
+      unknown_volumes_before === 0 &&
+      unknown_volumes_after === 0
+    ) {
+      return null;
+    }
+    return [
+      prior_empty > 0 ? `前方 ${prior_empty} 个空章位` : null,
+      prior_unwritten > 0 ? `前方 ${prior_unwritten} 章暂无正文` : null,
+      unknown_volumes_before > 0 ? `前方 ${unknown_volumes_before} 个空卷的章数未定` : null,
+      nearest_prior_prose ? `最近前文：${nearest_prior_prose.position_label}` : null,
+      following_with_prose > 0
+        ? `后方 ${following_with_prose} 章已有正文${nearest_following_prose ? `（最近：${nearest_following_prose.position_label}）` : ""}`
+        : null,
+      unknown_volumes_after > 0 ? `后方 ${unknown_volumes_after} 个空卷的章数未定` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  },
   topBarReadingMode: "阅读模式",
   topBarReadingModeTitle: "阅读模式 (⌘⇧R)",
   topBarExport: "导出",
@@ -316,6 +349,7 @@ export const ARCHIVE = {
   tocUnavailable: "暂时无法读取目录。",
   tocNoAcceptedProse: "暂无已采纳正文",
   tocUnknownVolume: "尚未挂接卷对象，章位置数量未知",
+  tocVolumeBlueprint: "卷纲",
   tocEmptyChapterPosition: "尚未挂接章节对象",
   removeEmptyChapter: "移出目录",
   removeEmptyChapterTitle: "移出空章",

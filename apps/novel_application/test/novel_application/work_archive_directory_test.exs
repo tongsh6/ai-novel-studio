@@ -204,8 +204,18 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     source = %{source | messages: MessageCoverage.annotate(messages, run)}
     assert {:ok, selected} = RequestIR.select_supply(source)
 
-    assert SessionHistory.supplied_creation_target(source, selected) ==
+    supplied_target = SessionHistory.supplied_creation_target(source, selected)
+
+    assert Map.delete(supplied_target, "relative_position") ==
              observation.content["creation_target"]
+
+    assert supplied_target["relative_position"]["prior_empty"] == 1
+    assert supplied_target["relative_position"]["prior_unwritten"] == 0
+    assert supplied_target["relative_position"]["following_with_prose"] == 1
+    assert supplied_target["relative_position"]["nearest_prior_prose"]["position_label"] == "第1章"
+
+    assert supplied_target["relative_position"]["nearest_following_prose"]["position_label"] ==
+             "第4章"
 
     payload = %{
       "chapter_id" => "new",

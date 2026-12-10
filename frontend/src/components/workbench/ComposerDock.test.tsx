@@ -8,12 +8,17 @@ import type { WireTurnResult } from "../../lib/turnResultWire";
 
 type Compaction = NonNullable<ComposerDockProps["compactionState"]>;
 
-function render(state: Compaction, readOnlySession = false) {
-  const canCompact = !readOnlySession && !state.runtime_live;
+function render(
+  state: Compaction | null,
+  readOnlySession = false,
+  overrides: Partial<ComposerDockProps> = {},
+) {
+  const canCompact = !readOnlySession && !state?.runtime_live;
   return renderToStaticMarkup(
     <ComposerDock
       composerRef={createRef<HTMLTextAreaElement>()}
       inputText=""
+      creationTarget={null}
       onInputChange={() => {}}
       statusNotice={null}
       runtimeNotice={null}
@@ -32,6 +37,7 @@ function render(state: Compaction, readOnlySession = false) {
       onSend={() => {}}
       onCancel={() => {}}
       onStartNewDiscussion={() => {}}
+      {...overrides}
     />,
   );
 }
@@ -83,6 +89,7 @@ describe("ComposerDock live questions", () => {
       <ComposerDock
         composerRef={createRef<HTMLTextAreaElement>()}
         inputText="补充整体要求"
+        creationTarget={null}
         onInputChange={() => {}}
         statusNotice={null}
         runtimeNotice={null}
@@ -126,6 +133,67 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain('aria-label="停止创作"');
     expect(html).toContain("补充整体要求");
     expect(html).not.toContain(">整理上下文</button>");
+  });
+});
+
+describe("ComposerDock writing position context", () => {
+  const target = {
+    position_label: "第4章",
+    title: "登门警告",
+    goal_version: 1,
+    relative_position: {
+      prior_empty: 0,
+      prior_unwritten: 2,
+      following_with_prose: 1,
+      unknown_volumes_before: 0,
+      unknown_volumes_after: 0,
+      nearest_prior_prose: { position_label: "第3章" },
+      nearest_following_prose: { position_label: "第7章" },
+    },
+  };
+
+  it("places non-linear context inside the existing composer without changing its actions", () => {
+    const html = render(null, false, { creationTarget: target, runLive: true, canCompact: false });
+    expect(html).toContain("前方 2 章暂无正文");
+    expect(html).toContain("最近前文：第3章");
+    expect(html).toContain("后方 1 章已有正文（最近：第7章）");
+    expect(html).toContain("aria-describedby=");
+    expect(html).toContain('aria-label="停止创作"');
+    expect(html).not.toContain(">整理上下文</button>");
+  });
+
+  it("distinguishes unknown chapter counts from known empty positions and omits ordinary context", () => {
+    const unknown = render(null, false, {
+      creationTarget: {
+        ...target,
+        relative_position: {
+          ...target.relative_position,
+          prior_empty: 1,
+          prior_unwritten: 0,
+          unknown_volumes_before: 1,
+        },
+      },
+      runLive: true,
+      canCompact: false,
+    });
+    expect(unknown).toContain("前方 1 个空章位");
+    expect(unknown).toContain("前方 1 个空卷的章数未定");
+    expect(unknown).not.toContain("前方 2 章暂无正文");
+    const sequential = render(null, false, {
+      creationTarget: {
+        ...target,
+        relative_position: {
+          ...target.relative_position,
+          prior_unwritten: 0,
+          following_with_prose: 0,
+          nearest_following_prose: null,
+        },
+      },
+      runLive: true,
+      canCompact: false,
+    });
+    expect(sequential).not.toContain("最近前文：");
+    expect(render(null)).not.toContain("最近前文：");
   });
 });
 

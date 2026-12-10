@@ -4,6 +4,8 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .trigger {
@@ -12,6 +14,7 @@
   justify-content: center;
   gap: var(--space-1-5);
   height: var(--control-md);
+  min-width: 0;
   max-width: 164px;
   padding: 0 var(--space-2-5);
   border-radius: var(--radius-sm);
@@ -35,7 +38,12 @@
   border-color: var(--fg-primary);
 }
 
+.trigger svg {
+  flex-shrink: 0;
+}
+
 .triggerText {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

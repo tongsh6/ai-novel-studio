@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-md);
   background-color: var(--accent-surface);
@@ -27,7 +27,7 @@
 }
 
 .brief {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 500;
   color: var(--fg-primary);
 }
@@ -36,6 +36,20 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.choices .choice {
+  min-height: var(--control-sm);
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  justify-content: flex-start;
+  line-height: var(--leading-snug);
+  padding-block: var(--space-1-5);
 }
 
 .reply {
@@ -47,7 +61,10 @@
 .reply textarea {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  padding-block: var(--space-2);
 }
+
 .hint {
   font-size: var(--text-xs);
   color: var(--fg-secondary);

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { BookOpen, ChevronDown, Download, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProviderHealth } from "../../lib/providerHealth";
+import type { CreationTarget } from "../../lib/schemas";
 import type { SessionSearchHit, WorkSessionDto } from "../../lib/sessions";
 import type { WorkDto } from "../../lib/works";
 import { COMMON, WORKBENCH } from "../../lib/copy";
@@ -23,7 +24,7 @@ import styles from "./WorkbenchTopBar.module.css";
 export interface WorkbenchTopBarProps {
   works: WorkDto[];
   activeWork: WorkDto | null;
-  creationTarget: string | null;
+  creationTarget: Pick<CreationTarget, "position_label" | "title"> | null;
   socketConnected: boolean;
   providerHealth: ProviderHealth | null;
   drawerOpen: boolean;
@@ -139,9 +140,19 @@ export function WorkbenchTopBar({
         <span className={styles.slash} aria-hidden="true">
           /
         </span>
-        <span className={styles.coordinate} title={creationTarget ?? undefined}>
-          {creationTarget ? WORKBENCH.creationTargetLabel(creationTarget) : COMMON.fullBookScope}
-        </span>
+        {creationTarget ? (
+          <div
+            className={styles.coordinate}
+            title={COMMON.positionedTitle(creationTarget.position_label, creationTarget.title)}
+          >
+            <span className={styles.coordinatePosition}>
+              {WORKBENCH.creationTargetLabel(creationTarget.position_label)}
+            </span>
+            <span className={styles.coordinateTitle}>{creationTarget.title}</span>
+          </div>
+        ) : (
+          <span className={styles.coordinate}>{COMMON.fullBookScope}</span>
+        )}
 
         <SessionPopover
           open={sessionPopoverOpen}

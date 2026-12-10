@@ -14,8 +14,11 @@ import {
   exportWork,
 } from "../socket";
 import { WORKBENCH } from "../copy";
-import { applyAgentRuntimeFrame, type AgentRuntimeView } from "../agentRunStateWire";
-
+import {
+  applyAgentRuntimeFrame,
+  currentCreationTarget,
+  type AgentRuntimeView,
+} from "../agentRunStateWire";
 function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unknown = {}) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const pushes: Array<{ event: string; payload: unknown }> = [];
@@ -363,6 +366,48 @@ describe("创作控制的作者反馈", () => {
     const next = { ...state, run_id: "run-2", state_sequence: 1 };
     listeners.get("agent_runtime")?.({ kind: "snapshot", state: next, events: [] });
     expect(view).toEqual({ state: next, events: [] });
+  });
+
+  it("创作位置由当前目标的同源运行快照取得，切换、目标更新和结束立即清除", () => {
+    const target = {
+      goal_version: 1,
+      position_label: "第4章",
+      title: "登门警告",
+      relative_position: {
+        prior_empty: 0,
+        prior_unwritten: 2,
+        following_with_prose: 1,
+        unknown_volumes_before: 0,
+        unknown_volumes_after: 0,
+        nearest_prior_prose: { position_label: "第3章" },
+        nearest_following_prose: { position_label: "第7章" },
+      },
+    };
+    const state = {
+      run_id: "run-position",
+      run_mode: "bounded",
+      state_sequence: 1,
+      work_id: "w1",
+      session_id: "s1",
+      status: "running",
+      phase: "calling_model",
+      runtime_live: true,
+      goal: { text: "补写", version: 1, target },
+    };
+    const view = applyAgentRuntimeFrame(null, { kind: "snapshot", state, events: [] });
+    expect(currentCreationTarget(view?.state ?? null, "w1", "s1")).toEqual(target);
+    expect(currentCreationTarget(view?.state ?? null, "w2", "s1")).toBeNull();
+    expect(currentCreationTarget(view?.state ?? null, "w1", "s2")).toBeNull();
+    const steered = applyAgentRuntimeFrame(view, {
+      kind: "state",
+      state: { ...state, state_sequence: 2, goal: { ...state.goal, version: 2 } },
+    });
+    expect(currentCreationTarget(steered?.state ?? null, "w1", "s1")).toBeNull();
+    const terminal = applyAgentRuntimeFrame(view, {
+      kind: "state",
+      state: { ...state, state_sequence: 3, status: "completed", runtime_live: false },
+    });
+    expect(currentCreationTarget(terminal?.state ?? null, "w1", "s1")).toBeNull();
   });
 
   it("未能确认实时进度时不声称本轮已结束", () => {

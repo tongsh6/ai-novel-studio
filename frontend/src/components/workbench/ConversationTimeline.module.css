@@ -12,7 +12,7 @@
 
 .chatTrack {
   width: 100%;
-  max-width: var(--measure-chat);
+  max-width: var(--measure-action);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -25,22 +25,29 @@
   justify-content: center;
 }
 
+.messageGroup,
 .userMsg,
 .assistantMsg {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
   min-width: 0;
+  width: 100%;
+}
+
+.userMsg,
+.assistantMsg {
+  max-width: var(--measure-chat);
+  margin-inline: auto;
 }
 
 .userMsg {
   align-items: flex-end;
-  padding-left: var(--space-10);
+  padding-left: min(var(--space-10), 8%);
 }
 
 .assistantMsg {
   align-items: flex-start;
-  width: 100%;
 }
 
 .role {
@@ -74,6 +81,8 @@
   background-color: var(--surface-subtle);
   color: var(--fg-secondary);
   font-size: var(--text-sm);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .spinner {

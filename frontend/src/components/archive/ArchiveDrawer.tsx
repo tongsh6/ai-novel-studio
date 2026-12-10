@@ -100,7 +100,7 @@ export function ArchiveDrawer({
   return (
     <aside className={styles.panel} aria-label={ARCHIVE.panelLabel}>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className={styles.tabsList}>
           <TabsTrigger value="overview">{ARCHIVE.tabOverview}</TabsTrigger>
           <TabsTrigger value="toc">{ARCHIVE.tabToc}</TabsTrigger>
           <TabsTrigger value="characters">
@@ -128,15 +128,19 @@ export function ArchiveDrawer({
               tocQuery.data.volumes.map((vol) => (
                 <div key={vol.slot_ref} className={styles.section}>
                   <div className={styles.volumeHeader}>
-                    {COMMON.positionedTitle(vol.position_label, vol.title)}
+                    <span className={styles.positionLabel}>{vol.position_label}</span>
+                    <span className={styles.volumeTitle}>{vol.title}</span>
                   </div>
                   {vol.id === null && (
                     <div className={styles.cardDesc}>{ARCHIVE.tocUnknownVolume}</div>
                   )}
                   {vol.blueprint_text && (
-                    <div className={styles.cardDesc}>
-                      <MarkdownText text={vol.blueprint_text} />
-                    </div>
+                    <details className={styles.volumeBlueprint}>
+                      <summary>{ARCHIVE.tocVolumeBlueprint}</summary>
+                      <div className={styles.blueprintContent}>
+                        <MarkdownText text={vol.blueprint_text} />
+                      </div>
+                    </details>
                   )}
                   {vol.chapters.map((ch) => (
                     <div key={ch.slot_ref} className={styles.chapterRow}>
@@ -148,35 +152,36 @@ export function ArchiveDrawer({
                           if (ch.id !== null) openReading(ch.id);
                         }}
                       >
-                        <div className={styles.cardTitle}>
-                          {COMMON.positionedTitle(ch.position_label, ch.title)}
+                        <div className={styles.chapterTitle}>
+                          <span className={styles.positionLabel}>{ch.position_label}</span>
+                          <span className={styles.cardTitle}>{ch.title}</span>
                         </div>
                         {ch.summary && <div className={styles.cardSummaryClamp}>{ch.summary}</div>}
                         {ch.plan_text && <div className={styles.cardDesc}>{ch.plan_text}</div>}
-                        <div className={styles.cardMeta}>
-                          <span>
-                            {ch.id === null
-                              ? ARCHIVE.tocEmptyChapterPosition
-                              : ch.has_prose
-                                ? ARCHIVE.tocWordsSuffix(ch.word_count)
-                                : ARCHIVE.tocNoAcceptedProse}
-                          </span>
-                        </div>
                       </button>
-                      {canCorrect &&
-                        channel &&
-                        ch.available_actions.map((action) => (
-                          <Button
-                            key={action.action_id}
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              setSelectedCorrection({ channel, actionId: action.action_id })
-                            }
-                          >
-                            {ARCHIVE.removeEmptyChapter}
-                          </Button>
-                        ))}
+                      <div className={styles.chapterFooter}>
+                        <span className={styles.cardMeta}>
+                          {ch.id === null
+                            ? ARCHIVE.tocEmptyChapterPosition
+                            : ch.has_prose
+                              ? ARCHIVE.tocWordsSuffix(ch.word_count)
+                              : ARCHIVE.tocNoAcceptedProse}
+                        </span>
+                        {canCorrect &&
+                          channel &&
+                          ch.available_actions.map((action) => (
+                            <Button
+                              key={action.action_id}
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setSelectedCorrection({ channel, actionId: action.action_id })
+                              }
+                            >
+                              {ARCHIVE.removeEmptyChapter}
+                            </Button>
+                          ))}
+                      </div>
                     </div>
                   ))}
                 </div>
