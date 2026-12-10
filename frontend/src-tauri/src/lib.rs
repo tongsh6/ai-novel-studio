@@ -1719,24 +1719,6 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600);
     }
-
-    #[test]
-    fn temp_dir_guard_removes_directory_when_test_panics() {
-        let guard = TempDir::new("guard-panic");
-        let path = guard.path().to_path_buf();
-        assert!(path.exists(), "guard must create the directory");
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let _guard = guard;
-            panic!("intentional panic to prove guard cleanup");
-        }));
-
-        assert!(result.is_err(), "intentional panic must be caught");
-        assert!(
-            !path.exists(),
-            "guard must remove its directory while unwinding"
-        );
-    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

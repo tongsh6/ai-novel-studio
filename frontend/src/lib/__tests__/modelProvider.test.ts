@@ -36,32 +36,6 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "get_model_provider_secret_storage_status") {
       return Promise.resolve(desktopStore.secretStorage);
     }
-    if (command === "set_model_provider_settings") {
-      const input = (args?.input ?? {}) as Record<string, unknown>;
-      const provider = typeof input.provider === "string" ? input.provider : "";
-      const apiKey =
-        typeof input.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : null;
-      if (input.clearApiKey) {
-        delete desktopStore.apiKeys[provider];
-      } else if (apiKey) {
-        desktopStore.apiKeys[provider] = apiKey;
-      }
-      desktopStore.settings = {
-        selected_provider: provider,
-        providers: {
-          ...desktopStore.settings.providers,
-          [provider]: {
-            model: input.model ?? null,
-            endpoint: input.endpoint ?? null,
-            thinking: input.thinking ?? null,
-            reasoning_effort: input.reasoningEffort ?? null,
-            purpose_models: input.purposeModels ?? null,
-            api_key_configured: Boolean(desktopStore.apiKeys[provider]),
-          },
-        },
-      };
-      return Promise.resolve(desktopStore.settings);
-    }
     if (command === "get_model_provider_api_key") {
       const provider = typeof args?.provider === "string" ? args.provider : "";
       return Promise.resolve(desktopStore.apiKeys[provider] ?? null);
@@ -72,16 +46,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   configureProvider,
-  providerDisplayName,
   getProviderSecretStorageStatus,
   getProviderOptions,
-  isValidProviderEndpoint,
   listProviderModels,
   loadAndSyncModelProviderState,
   localProviderOptions,
   LOCAL_PROVIDER_GROUP,
   providerPickerEntries,
-  saveAndApplyModelProviderConfig,
   testProviderConnection,
   normalizePurposeModels,
 } from "../modelProvider";
@@ -137,17 +108,6 @@ describe("model provider API client", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-  });
-
-  it("validates optional provider endpoints as absolute http(s) URLs", () => {
-    expect(isValidProviderEndpoint("")).toBe(true);
-    expect(isValidProviderEndpoint("   ")).toBe(true);
-    expect(isValidProviderEndpoint("https://api.deepseek.com")).toBe(true);
-    expect(isValidProviderEndpoint("http://127.0.0.1:1234/v1")).toBe(true);
-
-    expect(isValidProviderEndpoint("localhost:1234/v1")).toBe(false);
-    expect(isValidProviderEndpoint("ftp://example.com/v1")).toBe(false);
-    expect(isValidProviderEndpoint("not a url")).toBe(false);
   });
 
   it("normalizes unknown secret storage kinds to unsupported", async () => {
@@ -291,6 +251,51 @@ describe("model provider API client", () => {
     expect(state.selectedProvider).toBeNull();
     // 没有已保存的选择时不得向后端伪造一次 provider 配置。
     expect(bodies).toEqual([]);
+  });
+
+  it("restores an actual stored provider selection and key into the runtime on startup", async () => {
+    desktopStore.settings = {
+      selected_provider: "deepseek",
+      providers: {
+        deepseek: {
+          model: "deepseek-v4-pro",
+          endpoint: "https://api.deepseek.com",
+          thinking: "enabled",
+          api_key_configured: true,
+        },
+      },
+    };
+    desktopStore.apiKeys.deepseek = "fixture-key";
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          bodies.push(parseJsonBody(init));
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true, provider: "deepseek" }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(providerOptionsBody(bodies.length ? "deepseek" : "lmstudio")),
+        });
+      }),
+    );
+
+    const state = await loadAndSyncModelProviderState();
+
+    expect(state.selectedProvider).toBe("deepseek");
+    expect(state.options.current_provider).toBe("deepseek");
+    expect(bodies).toEqual([
+      expect.objectContaining({
+        provider: "deepseek",
+        model: "deepseek-v4-pro",
+        endpoint: "https://api.deepseek.com",
+        api_key: "fixture-key",
+      }),
+    ]);
   });
 
   it("keeps actual backend provider choices and local runtime metadata", async () => {
@@ -535,72 +540,6 @@ describe("model provider API client", () => {
       endpoint: "https://api.deepseek.com",
       api_key: "secret",
     });
-  });
-
-  it("stores non-secret preferences and clears saved desktop api keys", async () => {
-    const bodies: Record<string, unknown>[] = [];
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-        if (init?.method === "PUT") {
-          bodies.push(parseJsonBody(init));
-          return Promise.resolve({
-            ok: true,
-            json: () =>
-              Promise.resolve({ ok: true, provider: "deepseek", model: "deepseek-v4-pro" }),
-          });
-        }
-
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve(providerOptionsBody("deepseek")),
-        });
-      }),
-    );
-
-    await saveAndApplyModelProviderConfig({
-      provider: "deepseek",
-      model: "deepseek-v4-pro",
-      endpoint: "https://api.deepseek.com",
-      apiKey: "secret",
-      thinking: "enabled",
-      reasoningEffort: "medium",
-    });
-
-    expect(desktopStore.settings.providers.deepseek?.api_key_configured).toBe(true);
-    expect(JSON.stringify(desktopStore.settings)).not.toContain("secret");
-    expect(bodies[0]).toMatchObject({ api_key: "secret", clear_api_key: false });
-
-    await saveAndApplyModelProviderConfig({
-      provider: "deepseek",
-      model: "deepseek-v4-pro",
-      endpoint: "https://api.deepseek.com",
-      clearApiKey: true,
-    });
-
-    expect(desktopStore.settings.providers.deepseek?.api_key_configured).toBe(false);
-    expect(bodies[1]).toMatchObject({ api_key: null, clear_api_key: true });
-  });
-});
-
-describe("providerDisplayName", () => {
-  it("uses author-visible display_name only, never internal label/model ids", () => {
-    expect(
-      providerDisplayName({
-        display_name: "本地模型",
-      }),
-    ).toBe("本地模型");
-
-    expect(providerDisplayName({})).toBe("当前模型服务");
-
-    // 只有内部 label/model 时不得回退（作者面不展示 Stub / slice_verify）。
-    expect(
-      providerDisplayName({
-        label: "Stub",
-        model: "slice_verify",
-      } as never),
-    ).toBe("当前模型服务");
   });
 });
 

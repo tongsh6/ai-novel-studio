@@ -50,6 +50,8 @@
 > 2026-12-08 对账结论（本地模型合并为单一服务商入口，作者反馈）：设置页服务商下拉此前并列显示多个同名「本地模型」——`lmstudio` / `splash` / `strata` 的后端 `display_name` 都是「本地模型」，作者无法区分并报告缺陷。现按「本地模型」类别 +「本地推理服务」二级选择收敛：`frontend/src/lib/modelProviderIdentity.ts` 新增本机推理身份集合 `LOCAL_PROVIDER_IDS` 与 `isLocalProviderId/1`；`frontend/src/lib/modelProvider.ts` 新增 `providerPickerEntries/1`（把 registry 中全部本机后端折叠为唯一 `LOCAL_PROVIDER_GROUP` 条目）与 `localProviderOptions/1`；设置弹窗一级选择「本地模型」后，二级以真实服务名（Splash / LM Studio / Strata）选择具体后端，端点、模型、API Key、模型列表随切换重置，保存仍提交具体 provider id。**真实验证**：当前 dev Tauri 窗口（Vite HMR 生效后）服务商下拉只剩一个「本地模型」；二级可选 LM Studio / Splash / Strata；选 Splash 后显示其默认端点 `http://127.0.0.1:8000/v1`；切到 DeepSeek 后二级消失并恢复云端端点/模型；未保存关闭对话框不改变运行时（顶栏仍为 `本地模型 · 未连接`，即运行时仍为 `strata`）。前端全量 96/96、`typecheck`、`eslint` 通过。**边界**：本次只修作者可见分组，不改后端 registry、部署 env 或保存契约；SU-01 既有的各本机后端 live 场景独立验收结论不变，本批不以该 UI 证据代签任何后端真实生成场景。
 
 
+> **2026-12-10 前端必要性治理复核（现役源码，非原生验收）**：当前 `ProviderSettingsDialog.handleSave` 只调用 configureProvider，后端 RuntimeConfig 为内存态；此前 desktop preference/secret 写入包装 saveAndApplyModelProviderConfig 已无实际界面消费者，且先持久化后调用后端配置，不能证明失败不污染偏好。退役该旧前端写入包装、测试专属模拟写入与无消费者显示/URL校验接口。保留 Rust 真实 preferences/secret 命令、文件安全/隔离测试和实际 WorkbenchScreen 启动恢复入口（loadAndSyncModelProviderState），直接客户端测试覆盖已存设置和 key 恢复到 runtime。**B2/C3 当前写入—重启恢复闭环重新标为缺证并有明确接线缺口**，按当前配置准入/成功持久化/失败反馈设计修复并真实 Tauri 验收；不以旧原件或模拟写入代签、不删除现有偏好/密钥。B3 后端 config/models/test URL 校验仍在，旧前端预检已无消费，是否需即时禁用/提示按现役 UI 目标复核。当前 WorkbenchTopBar 直接消费 provider_display_name 与连接状态，不消费旧 providerHealthName；A2 的具体模型显示与当前 UI 设计须核对，旧徽标证据仅为历史。组件化及行为改动随原 SU-01/B91 责任推进，当前专项不扩大为界面改版。
+
 ---
 
 ## 1. 我能做什么
@@ -132,9 +134,9 @@
 | 用户视角 | 我能看到当前使用的是 LM Studio、Anthropic、DeepSeek 等真实供应商，以及具体模型 |
 | 触发 | health check 成功 |
 | 期望结果 | UI 显示 provider + model，例如 `LM Studio · openai/gpt-oss-120b` |
-| 当前证据 | 后端返回 `provider` + `model`；`WorkspaceChat` 徽标消费 `providerHealthName`；`su01-provider-health-model` 原生 Tauri 验证覆盖真实工作台徽标 |
-| 当前状态 | 已验收 |
-| 当前缺口 | DeepSeek/LM Studio 等真实供应商切换矩阵仍待后续（Stub 已移出生产，不再作为可切换项） |
+| 当前证据 | WorkbenchTopBar 直接消费 provider_display_name 和 connected；旧 WorkspaceChat/providerHealthName 原生证据为历史 |
+| 当前状态 | 需按当前 UI 设计复核，未重验 |
+| 当前缺口 | 具体模型名的当前产品显示职责及真实供应商切换矩阵；不以旧徽标证据代签 |
 | 缺口类型 | 补真实页面矩阵 |
 | 优先级 | P1 |
 

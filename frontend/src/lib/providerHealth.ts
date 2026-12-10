@@ -57,11 +57,3 @@ export async function refreshProviderHealth(client: QueryClient): Promise<void> 
     if (!isCancelledError(error)) throw error;
   }
 }
-
-/**
- * 作者面模型名：只消费 display 字段，**不回退内部 provider/model id**。
- * 缺失意味着「模型名不可证」，由调用方显示一次中性的「当前模型」。
- */
-export function providerHealthName(health: Pick<ProviderHealth, "model_display_name">): string {
-  return health.model_display_name ?? "";
-}

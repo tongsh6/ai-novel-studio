@@ -6,6 +6,8 @@
 >
 > 2026-06-22 二轮复核结论：本文件第一轮 file-level deliverable 不回退。已串行复跑 `bash scripts/quality_accept.sh su03-assistant-display-name --surface tauri` 与 `bash scripts/tauri_slice_verify.sh --real-lmstudio su03-assistant-display-name`，默认 Tauri 和真实 LM Studio 均通过；当前 summary 继续证明显示名按作品隔离、`user_message` wire payload 不含显示名、TurnResult 不新增显示名字段、LM Studio request body 不包含“创作助手”。未发现本文件内应关闭的 P0/P1；剩余仅随工作台新增展示面保持 `assistantRoleLabel` 回归、未来若后端 Work profile 接管偏好需另立 ADR/contract 的 P2 后续项。SU-03 满足二轮退出标准，可继续 AU-01。
 
+> **2026-12-10 前端治理现役核查**：assistantDisplayName.ts 与 Rust get/set_assistant_display_name 仍存在，但当前跟踪 React 生产源码无该模块消费入口。此前 WorkspaceChat 原生证据保留为历史，不证明当前工作台已可改名。该能力是否仍符合当前作者体验由本契约核定，若保留应接入实际工作台并验证；本次不机械删除持久偏好能力及已有作者数据，不重建 UI 或测试框架。
+
 ---
 
 ## 1. 我能做什么

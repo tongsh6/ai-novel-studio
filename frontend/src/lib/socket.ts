@@ -373,10 +373,6 @@ export interface TaskStateData {
   updated_at?: string;
 }
 
-export function onTaskState(channel: Channel, callback: (state: TaskStateData) => void): number {
-  return channel.on("task_state", (payload: TaskStateData) => callback(payload));
-}
-
 // Read replies are validated at the wire boundary before entering Query.
 function readFact<T>(
   channel: Channel,

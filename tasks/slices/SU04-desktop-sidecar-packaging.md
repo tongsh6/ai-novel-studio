@@ -3,6 +3,8 @@
 落地 `docs/design/tech-stack/05-desktop.md` 的 Tauri + Mix Release sidecar 方案：让 GitHub
 release 下载的桌面应用**自带并自动拉起 Phoenix 后端**，而不是只打包前端。
 
+**2026-12-10 前端治理核查**：现 desktopSidecar.ts 的 readDesktopSidecarStatus/sidecarFailureGuidance 无当前 React 消费者；Rust 仍注册 get_sidecar_startup_status，并在打包态维护启动结果。真实 sidecar 启停/就绪/进程所有权验证保留，本轮 Rust 24/24 不证明作者可见启动失败恢复提示已接通；随 SU04/B88 真实打包、连接失败反馈任务核定实际消费，不增加历史兼容或假成功界面。
+
 ## 背景 / 触发
 
 下载 0.0.1 release 打开后顶栏显示「模型未连接 / 同步离线」。排查发现 release 产物是

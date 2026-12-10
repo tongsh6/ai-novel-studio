@@ -79,8 +79,3 @@ export const FALLBACKS: Record<DisplayKind, string> = {
   session_status: "会话",
   tool: "处理本轮操作",
 };
-
-export const FORBIDDEN_TOKENS = {
-  protocol_codes: ["TENTATIVE", "ACCEPTED", "EDITED_ACCEPTED", "DISCARDED"],
-  internal_terms: ["RequestIR", "ProviderRun", "DecisionTrace"],
-} as const;

@@ -57,6 +57,8 @@ describe("TranscriptCompactionNotice", () => {
     expect(html).toContain('aria-label="查看已整理的较早创作过程"');
     expect(html).not.toContain("已整理的较早记录");
     expect(html).not.toContain("查看完整记录");
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('<button type="button"');
   });
 
   it("C2：展开态渲染面板五要素与 region 语义", () => {
@@ -74,9 +76,10 @@ describe("TranscriptCompactionNotice", () => {
 
   it("C3：来源为空时不渲染涉及行；非空时渲染显示名", () => {
     expect(render({ expanded: true })).not.toContain("涉及：");
-    expect(
-      render({ expanded: true, value: view({ sources: ["角色档案", "第一章正文"] }) }),
-    ).toContain("涉及：角色档案、第一章正文");
+    const sources = ["角色档案", "作品设定", "第一章正文", "第二章正文", "伏笔清单"];
+    expect(render({ expanded: true, value: view({ sources }) })).toContain(
+      "涉及：角色档案、作品设定、第一章正文、第二章正文、伏笔清单",
+    );
   });
 
   it("C4：作者可见文本不含技术词或百分比", () => {
@@ -111,21 +114,6 @@ describe("TranscriptCompactionNotice", () => {
       }),
     );
     expect(empty).toBe("");
-  });
-
-  it("C6：细条可访问语义完整（展开标签 + 装饰图标隐藏）", () => {
-    const html = render();
-
-    expect(html).toContain('aria-label="查看已整理的较早创作过程"');
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain('<button type="button"');
-  });
-
-  it("C7：长来源列表完整渲染，不截断", () => {
-    const sources = ["角色档案", "作品设定", "第一章正文", "第二章正文", "伏笔清单"];
-    const html = render({ expanded: true, value: view({ sources }) });
-
-    expect(html).toContain("涉及：角色档案、作品设定、第一章正文、第二章正文、伏笔清单");
   });
 
   it("C8：无可打开的完整记录入口时不渲染入口（不伪造）", () => {

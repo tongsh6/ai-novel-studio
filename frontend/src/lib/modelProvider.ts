@@ -182,26 +182,6 @@ export async function getProviderSecretStorageStatus(): Promise<ProviderSecretSt
   );
 }
 
-export async function saveStoredProviderSettings(
-  input: ProviderConfigInput,
-): Promise<StoredProviderSettings> {
-  return normalizeStoredSettings(
-    await invokeTauri<StoredProviderSettings>("set_model_provider_settings", {
-      input: {
-        selectedProvider: input.provider,
-        provider: input.provider,
-        model: normalizeOptionalText(input.model),
-        endpoint: normalizeOptionalText(input.endpoint),
-        thinking: input.thinking ?? null,
-        reasoningEffort: normalizeOptionalText(input.reasoningEffort),
-        purposeModels: normalizePurposeModels(input.purposeModels),
-        apiKey: normalizeOptionalText(input.apiKey),
-        clearApiKey: input.clearApiKey ?? false,
-      },
-    }),
-  );
-}
-
 export async function getStoredProviderApiKey(provider: ProviderId): Promise<string | null> {
   return await invokeTauri<string | null>("get_model_provider_api_key", { provider });
 }
@@ -234,25 +214,6 @@ export async function loadAndSyncModelProviderState(): Promise<ModelProviderRunt
     stored,
     secretStorage,
     selectedProvider,
-  };
-}
-
-export async function saveAndApplyModelProviderConfig(
-  input: ProviderConfigInput,
-): Promise<ModelProviderRuntimeState> {
-  const stored = await saveStoredProviderSettings(input);
-  const apiKey = input.clearApiKey ? null : await getStoredProviderApiKey(input.provider);
-
-  await configureProvider({
-    ...input,
-    apiKey: apiKey ?? input.apiKey ?? null,
-  });
-
-  return {
-    options: await getProviderOptions(),
-    stored,
-    secretStorage: await getProviderSecretStorageStatus(),
-    selectedProvider: input.provider,
   };
 }
 
@@ -299,28 +260,6 @@ export function providerPickerEntries(options: ProviderOptionsResponse): Provide
 /** 本机推理服务选项（二级下拉）；顺序沿用后端 registry。 */
 export function localProviderOptions(options: ProviderOptionsResponse): ProviderOption[] {
   return options.providers.filter((provider) => isLocalProviderId(provider.id));
-}
-
-/** 作者可见的 provider 名：只消费 display_name，不回退 label/model 内部值。 */
-export function providerDisplayName(option: Pick<ProviderOption, "display_name">): string {
-  const displayName = option.display_name?.trim();
-  return displayName ? displayName : "当前模型服务";
-}
-
-export function providerNeedsApiKey(option: Pick<ProviderOption, "requires_api_key">): boolean {
-  return option.requires_api_key;
-}
-
-export function isValidProviderEndpoint(endpoint: string): boolean {
-  const normalized = normalizeOptionalText(endpoint);
-  if (!normalized) return true;
-
-  try {
-    const parsed = new URL(normalized);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
-  } catch {
-    return false;
-  }
 }
 
 function toBackendPayload(input: ProviderConfigInput): Record<string, unknown> {
