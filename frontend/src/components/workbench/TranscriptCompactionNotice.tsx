@@ -8,7 +8,7 @@ export interface TranscriptCompactionCopy {
   summary: (count: number) => string;
   expandLabel: string;
   title: string;
-  reason: (toolExchanges: number, scopeUpdates: number, discussionMessages: number) => string;
+  reason: (toolExchanges: number, scopeUpdates: number) => string;
   kept: string;
   sources: (list: string) => string;
   openHistory: string;
@@ -56,11 +56,7 @@ export function TranscriptCompactionNotice({
         <div className={styles.panel} role="region" aria-label={copy.title}>
           <span className={styles.panelTitle}>{copy.title}</span>
           <span className={styles.panelText}>
-            {copy.reason(
-              view.counts.tool_exchanges,
-              view.counts.scope_updates,
-              view.counts.discussion_messages,
-            )}
+            {copy.reason(view.counts.tool_exchanges, view.counts.scope_updates)}
           </span>
           <span className={styles.panelText}>{copy.kept}</span>
           {sourcesLine !== "" && (

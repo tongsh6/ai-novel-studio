@@ -4,7 +4,7 @@ import type { AgentEventData } from "./socket";
 /**
  * 整理记录的只读视图：只消费已提交的作者可见事件。
  * 数量按真实覆盖类别计数；来源只取显示名；原文入口复用 Interaction 历史定位。
- * 不读取后端自由文本，不猜测缺失计数，也不兼容已经退役的单一工具计数字段。
+ * 不读取后端自由文本，不猜测缺失计数。
  */
 export interface TranscriptCompactionView {
   /** 各覆盖类别的真实数量之和。 */
@@ -12,7 +12,6 @@ export interface TranscriptCompactionView {
   counts: {
     tool_exchanges: number;
     scope_updates: number;
-    discussion_messages: number;
   };
   /** 有效整理记录条数；同一持久事件重复送达只计算一次。 */
   records: number;
@@ -28,7 +27,7 @@ const CHECKPOINT_CREATED = "checkpoint_created";
 const INTERNAL_REF_PATTERN = /(?:^|\s)[a-z][a-z0-9_]*(?::[a-z0-9_:-]+)+/i;
 const INTERNAL_UNDERSCORE_PATTERN = /^[a-z][a-z0-9]*_[a-z0-9_]+$/i;
 
-/** 工具交换数可以为零；只要真实旧范围或讨论覆盖非零，就存在整理记录。 */
+/** 仅消费真实覆盖的工具交换和旧范围记录。 */
 export function transcriptCompactionView(
   events: ReadonlyArray<AgentEventData> | null | undefined,
 ): TranscriptCompactionView | null {
@@ -73,11 +72,10 @@ export function transcriptCompactionView(
     (total, entry) => ({
       tool_exchanges: total.tool_exchanges + entry.counts.tool_exchanges,
       scope_updates: total.scope_updates + entry.counts.scope_updates,
-      discussion_messages: total.discussion_messages + entry.counts.discussion_messages,
     }),
-    { tool_exchanges: 0, scope_updates: 0, discussion_messages: 0 },
+    { tool_exchanges: 0, scope_updates: 0 },
   );
-  const count = counts.tool_exchanges + counts.scope_updates + counts.discussion_messages;
+  const count = counts.tool_exchanges + counts.scope_updates;
   if (!Number.isSafeInteger(count)) return null;
 
   return {
@@ -96,7 +94,7 @@ function coveredCounts(
   const value = payload?.covered_counts;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const counts = value as Record<string, unknown>;
-  const keys = ["tool_exchanges", "scope_updates", "discussion_messages"];
+  const keys = ["tool_exchanges", "scope_updates"];
   if (Object.keys(counts).length !== keys.length) return null;
   if (
     !keys.every(
@@ -108,7 +106,7 @@ function coveredCounts(
   }
 
   const result = counts as TranscriptCompactionView["counts"];
-  const total = result.tool_exchanges + result.scope_updates + result.discussion_messages;
+  const total = result.tool_exchanges + result.scope_updates;
   return Number.isSafeInteger(total) && total > 0 ? result : null;
 }
 

@@ -91,6 +91,14 @@
 
 实库只读核查：21个 checkpoint 中20个原生只读交换，唯一带 discussion 记录位于已退出合成会话 d8786842-5248-4dd9-81c7-d4dbba57f2f2（B94 C8），10条消息、3个运行段、3个 provider run、0交互/子会话。实际 SessionHistory.history_page 以只读查询取得的真实存储行完整回查：原记录逐值一致，covered_sources=1；但 v3 response_sha256 2e13a905a219988300161d7f6af9ac6273e1da60c1d4591108cb5fa9a452aa03 与实际字节哈希 23b912d2cd8409f386a1ab41ef0a953c0ebff9dfead4b2c47430c85743ca521b 不符，全部10条 run_status=nil。首次复核断言失败，后诊断分别定位实际条件，不能以版本名或原报告冒称当前有效重放。仅只读原文成功，不签真实当前投影/继续执行；按作者裁决另核旧会话及专属 reader 退役，不为旧数据加兼容或补造状态。原始证据不改。完整事务及实际桌面仍未在当前治理候选重验。
 
+### 第十一批：C8 过时合成会话及旧讨论摘要完整退役（2026-12-10）
+
+以干净 2bf5e988 开工。先纠正第十批的 hash 判断：首次清理事务在断言阶段发现真实 DB 原字节 hash 与存储 2e13a905a219988300161d7f6af9ac6273e1da60c1d4591108cb5fa9a452aa03 一致，未提交删除；此前跨进程读入后的 23b912... 不可作为损坏证据。回滚辅助文件检查并回收。实际现有 Repo 单连接 query_only=1、无应用启动，经生产 SessionHistory.load_messages 读取 C8 十条真实消息，直接核原字节 hash 相符、全部 canonical run_status=nil，Compaction.validate 实际返回 {:error, :checkpoint_protected_or_repeated_message}。旧段头与现役逻辑不符，非原文损坏；不补造状态或维护兼容。
+
+按作者现行裁决、合成归属与独占身份，精确清理已退出的 B94 C8 会话 d8786842-5248-4dd9-81c7-d4dbba57f2f2，原作品 a13bf30c-6c13-438e-acf6-8cc1b0d3a19f 不动。3个已完成 run、3个 provider run，无交互、采纳候选、子会话与跨 owner 现有引用。原 recovery-transaction-first.json/second.json/.exs 三份证据哈希不变。仅打开现有库 mode=rw、BEGIN IMMEDIATE、foreign_keys=ON，删除独占 provider_events21/provider_outputs3/provider_runs3/agent_events7/agent_runs3/authoring_session_messages10/authoring_run_segments3/work_sessions1；38张表其余保留行逐表数量与排序行哈希一致，quick_check=ok、FK空后 commit；WAL checkpoint truncate=(0,0,0)，无 holder，辅助文件回收。现库7作品/16会话/45章对象/44章槽/44稿/1555 canonical，20个 checkpoint 均为原生工具 call_ids，非空 message_refs 与 discussion 各0。SHA256 b9237e32e2930813f8de697ad8dcddef7610a979a82af9c9ad4335bd6527460a。未创建数据库、备份、工作树或调用模型。
+
+无现役摘要生产者/有效存量消费者，删除 DiscussionSummary 整模块、discussion 构造/读取/投影、assistant 摘要覆盖资格、独占工作单元组装及专属测试；保留旧 Scope 的独立精确选择/资格约束、作者及模型回复原文、现役工具完整交换、真实覆盖与原文回查。当前 checkpoint_created 由活跃 owner 内存广播，去除恒零 discussion_messages 计数及前端对应消费、文案/旧场景测试，不迁就退役事件协议；原历史证据不改。实际 Job wc_job_uXVGiQwnKhrtq8U2 exit0：Common61/61、Agent132/132、Telemetry38/38、Application无库24/24（seed396449），前端13文件96/96，类型/格式/Lint/build、严格编译、xref/arch通过，既有构建体积和Tauri导入提示非阻断。测试源码与产品净减689行（修改产品及测试13路径，文档同步另计），不以数量作为目标；相关独立风险判据保留。完整事务与真实桌面仍缺当前治理候选验证，尚未取得本次新库明确授权，不提前签收全仓治理。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

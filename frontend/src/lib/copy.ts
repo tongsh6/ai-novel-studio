@@ -292,15 +292,10 @@ export const WORKBENCH = {
     `较早的 ${count.toLocaleString("zh-CN")} 项创作过程已整理`,
   transcriptCompactionExpandLabel: "查看已整理的较早创作过程",
   transcriptCompactionTitle: "已整理的较早记录",
-  transcriptCompactionReason: (
-    toolExchanges: number,
-    scopeUpdates: number,
-    discussionMessages: number,
-  ) => {
+  transcriptCompactionReason: (toolExchanges: number, scopeUpdates: number) => {
     const categories = [
       toolExchanges > 0 ? `已完成操作 ${toolExchanges.toLocaleString("zh-CN")} 项` : null,
       scopeUpdates > 0 ? `工作范围记录 ${scopeUpdates.toLocaleString("zh-CN")} 条` : null,
-      discussionMessages > 0 ? `讨论回复 ${discussionMessages.toLocaleString("zh-CN")} 条` : null,
     ].filter((category) => category !== null);
     return `为了保持这次创作始终清晰连贯，系统整理了较早的记录：${categories.join("、")}。`;
   },

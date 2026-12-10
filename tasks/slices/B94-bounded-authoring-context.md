@@ -4,6 +4,8 @@
 
 **2026-12-10 过时会话退出裁决**：原合成验收作品 a13bf30c-6c13-438e-acf6-8cc1b0d3a19f 的已退出会话 b343082e-4cd4-4295-a2d8-d5a4a58d168c 含仅存两条旧 validation_result。按作者最新裁决，该会话及独占旧运行/诊断数据已在现有开发库精确回收；无候选或跨 owner 引用，38张表其余保留行哈希一致，原作品、正式稿件及其他会话不变。原始实测日志、截图及历史 FAIL 保留，B94 原结案状态不变。后续不得以已移除的 DB 行为复跑前置；如确有当前复验义务，沿现有合成作品的现行会话与契约取证，不恢复旧协议或另建库。详 B84 第九批。
 
+**同日 C8 过时合成会话退出**：d8786842-5248-4dd9-81c7-d4dbba57f2f2 原始 v3 响应 hash 经直接 Repo 回查相符；旧段头缺现役 status，实际 Compaction.validate 拒绝其覆盖。按作者裁决精确回收该会话及独占记录，其他保留数据逐表哈希不变，原 C8 验收文件原样保留。现役无模型讨论摘要生产者或有效存量，旧摘要协议全部退役，保留作者/模型原文、真实只读工具整理和独立资格/覆盖保护。不再以该会话复跑；B94 原历史结案不倒签，B95 有效义务不减。详 B84 第十一批。
+
 ## 1. 来源与裁决
 
 作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。

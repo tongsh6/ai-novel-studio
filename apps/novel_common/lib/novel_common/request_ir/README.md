@@ -10,7 +10,6 @@
 - [tool_calls.ex](tool_calls.ex)：真实 adapter 调用的一次 canonical 构造、完整源历史身份占用、实际工具版本及原始参数保真；同一块由 Application 执行并持久化。
 - [compaction.ex](compaction.ex)：精确覆盖、压缩准入和消息可见视图。
 - [message_coverage.ex](message_coverage.ex)：run/message 坐标、当前回合保护和来源核验。
-- [discussion_summary.ex](discussion_summary.ex)：已存在的有效 v3 摘要响应、原文片段校验和读取投影；无独立摘要生成入口。
 - [projection.ex](projection.ex)：三种 Provider wire 的共同投影入口及文本语义。
 - [projection/chat_completions.ex](projection/chat_completions.ex)：Chat Completions 请求投影。
 - [projection/responses_api.ex](projection/responses_api.ex)：Responses 请求投影。

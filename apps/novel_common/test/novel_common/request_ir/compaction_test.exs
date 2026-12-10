@@ -3,7 +3,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
-  alias NovelCommon.RequestIR.DiscussionSummary
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Projection
 
@@ -162,27 +161,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
              RequestIR.select_supply(%{source | messages: messages ++ [fake]})
   end
 
-  test "退役摘要协议不参与合法覆盖或三 wire，原作者及历史字节不变" do
-    for raw <- [
-          ~s({"version":"authoring-discussion-summary/v1","entries":[{"source_index":0,"summary":"旧讨论","retained_obligations":[]}]}),
-          ~s({"version":"authoring-discussion-summary/v2","entries":[{"source_index":0,"summary":"旧讨论","retained_fragment_indices":[0]}]})
-        ] do
-      original = checkpoint()
-      [block] = original.blocks
-      retired = %{original | blocks: [%{block | discussion: discussion(raw)}]}
-      canonical = history() ++ [retired]
-      assert {:error, :unsupported_discussion_protocol} = RequestIR.validate(ir(canonical))
-
-      for target <- @targets do
-        assert {:error, :unsupported_discussion_protocol} =
-                 Projection.project(ir(canonical), target)
-      end
-
-      assert Enum.drop(canonical, -1) == history()
-      assert hd(List.last(canonical).blocks).discussion.response_text == raw
-    end
-  end
-
   test "普通未整理会话跨 Run 保留每条真实作者原话，不以终态或历史位置裁剪" do
     source = ir(history())
     assert {:ok, selected} = RequestIR.select_supply(source)
@@ -203,294 +181,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
   end
 
-  test "交错历史工作单元按各自真实作者位置绑定，不借其它 run 或后续作者输入" do
-    second_author =
-      text_message("other", 2, "user", "author", "另一作者输入。", "completed", [%{ref: "turn-other"}])
-
-    second_reply = text_message("other", 3, "assistant", "model", "另一回复。", "completed")
-
-    next_author =
-      text_message("old", 5, "user", "author", "后续补充。", "completed", [%{ref: "turn-old-2"}])
-
-    next_reply = text_message("old", 6, "assistant", "model", "后续回复。", "completed")
-
-    messages =
-      history()
-      |> List.insert_at(3, second_author)
-      |> List.insert_at(5, next_author)
-      |> List.insert_at(6, second_reply)
-      |> List.insert_at(7, next_reply)
-
-    selectors = [
-      List.last(references()),
-      MessageCoverage.selector(second_reply),
-      MessageCoverage.selector(next_reply)
-    ]
-
-    assert {:ok, units} = Compaction.discussion_sources(messages, covers(selectors))
-
-    assert Enum.map(units, & &1.author.ref) == ["turn-old", "turn-other", "turn-old-2"]
-
-    assert Enum.map(units, fn unit -> Enum.map(unit.messages, & &1.source) end) == [
-             [%{run_id: "old", run_sequence: 4}],
-             [%{run_id: "other", run_sequence: 3}],
-             [%{run_id: "old", run_sequence: 6}]
-           ]
-
-    assert Enum.flat_map(units, fn unit -> Enum.map(unit.messages, & &1.source_index) end) == [
-             0,
-             1,
-             2
-           ]
-  end
-
-  test "历史工作单元按真实作者坐标聚合交互，连续性摘要不重复逐回复说明" do
-    extra = text_message("old", 7, "assistant", "model", "已经给出证据；还需确认视角。", "completed")
-
-    messages =
-      history()
-      |> List.insert_at(4, Enum.at(tool_messages("old", 5, ["work-unit-read"], "completed"), 0))
-      |> List.insert_at(5, Enum.at(tool_messages("old", 5, ["work-unit-read"], "completed"), 1))
-      |> List.insert_at(6, extra)
-
-    selectors = [List.last(references()), MessageCoverage.selector(extra)]
-    selection = covers(selectors)
-    assert {:ok, [unit]} = Compaction.discussion_sources(messages, selection)
-    assert unit.author.source == %{run_id: "old", run_sequence: 3}
-    assert unit.author.text == @author
-    assert Enum.map(unit.messages, & &1.source.run_sequence) == [4, 5, 6, 7]
-    assert Enum.map(unit.messages, & &1.role) == ["assistant", "assistant", "tool", "assistant"]
-
-    raw =
-      Jason.encode!(%{
-        version: "authoring-discussion-summary/v3",
-        summary: "早期曾讨论方案并读取材料；视角确定后的比较仍需处理。",
-        entries: [
-          %{source_index: 0, retained_fragment_indices: [1]},
-          %{source_index: 1, retained_fragment_indices: []}
-        ]
-      })
-
-    assert :ok = DiscussionSummary.validate(discussion(raw), [unit])
-
-    assert %{summary: summary, retained_sources: [retained], authority: "none"} =
-             DiscussionSummary.projection(discussion(raw), [unit])
-
-    assert summary =~ "视角"
-    assert retained.locator == %{run_id: "old", run_sequence: 4}
-    assert retained.retained_source_fragments == [@promise]
-
-    original = checkpoint(selectors)
-    [block] = original.blocks
-    saved = %{original | blocks: [%{block | discussion: discussion(raw)}]}
-    canonical = messages ++ [saved]
-    assert :ok = RequestIR.validate(ir(canonical))
-
-    for target <- @targets do
-      assert {:ok, body} = Projection.project(ir(canonical), target)
-      texts = wire_texts(body)
-      assert @author in texts
-      refute @old_text in texts
-      assert Enum.any?(texts, &String.contains?(&1, @promise))
-      assert Jason.encode!(body) =~ "work-unit-read"
-      assert "我还在等作者回答，不能用整理关闭这个问题。" in texts
-    end
-
-    for entries <- [
-          [],
-          [%{source_index: 0, retained_fragment_indices: [1]}],
-          [
-            %{source_index: 0.0, retained_fragment_indices: [1]},
-            %{source_index: 1, retained_fragment_indices: []}
-          ],
-          [
-            %{source_index: 1, retained_fragment_indices: []},
-            %{source_index: 0, retained_fragment_indices: [1]}
-          ],
-          [
-            %{source_index: 0, retained_fragment_indices: [99]},
-            %{source_index: 1, retained_fragment_indices: []}
-          ]
-        ] do
-      invalid =
-        Jason.encode!(%{
-          version: "authoring-discussion-summary/v3",
-          summary: "摘要",
-          entries: entries
-        })
-
-      assert {:error, :checkpoint_invalid_discussion} =
-               DiscussionSummary.validate(discussion(invalid), [unit])
-    end
-  end
-
-  test "读取有效摘要的原文片段保留完整行字节" do
-    source = %{
-      source_index: 0,
-      source: %{run_id: "old", run_sequence: 4},
-      text: "甲\r\n乙\r丙\n丁",
-      author_text: "作者"
-    }
-
-    make = fn indices ->
-      text =
-        Jason.encode!(%{
-          version: "authoring-discussion-summary/v3",
-          summary: "待回答",
-          entries: [%{source_index: 0, retained_fragment_indices: indices}]
-        })
-
-      %{
-        response_text: text,
-        response_sha256: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower),
-        provider_call_ref: "call",
-        provider_run_ref: "run"
-      }
-    end
-
-    units = [unit_fixture(source)]
-    discussion = make.([0, 2])
-    assert :ok = DiscussionSummary.validate(discussion, units)
-
-    assert %{retained_sources: [%{retained_source_fragments: ["甲\r\n", "丙\n"]}]} =
-             DiscussionSummary.projection(discussion, units)
-
-    assert %{retained_sources: [%{retained_source_fragments: ["甲\r\n乙\r丙\n丁"]}]} =
-             DiscussionSummary.projection(make.([0, 1, 2, 3]), units)
-
-    for invalid <- [[-1], [4], [1.0], ["0"], [0, 0], [2, 0]] do
-      assert {:error, :checkpoint_invalid_discussion} =
-               DiscussionSummary.validate(make.(invalid), units)
-    end
-  end
-
-  test "历史四类原文在现役三 wire 只作中性片段，不变成义务分类" do
-    # 四类性质由字面 fixture 给定；预期只证明来源保真，不判断是否履行。
-    fragments = [
-      "已给出两种路线的逐项比较。\r\n",
-      "也可以考虑先写短篇。",
-      "第二视角暂未选择。\r",
-      "我会再补充风险表。\n"
-    ]
-
-    for text <- fragments do
-      messages =
-        Enum.map(history(), fn
-          %{canonical_ref: %{run_id: "old", run_sequence: 4}} = message ->
-            %{message | blocks: [RequestIR.text_block(text)]}
-
-          message ->
-            message
-        end)
-
-      raw =
-        Jason.encode!(%{
-          version: "authoring-discussion-summary/v3",
-          summary: "原讨论材料",
-          entries: [%{source_index: 0, retained_fragment_indices: [0]}]
-        }) <> "\r\n"
-
-      original = checkpoint()
-      [block] = original.blocks
-      saved = discussion(raw)
-      current = %{original | blocks: [%{block | discussion: saved}]}
-      canonical = messages ++ [current]
-      assert :ok = RequestIR.validate(ir(canonical))
-
-      expected = %{
-        "provenance" => "model_derived_history",
-        "authority" => "none",
-        "summary" => "原讨论材料",
-        "retained_sources" => [
-          %{
-            "source" => %{"ref" => "session_message:old:4", "version" => 1},
-            "locator" => %{"run_id" => "old", "run_sequence" => 4},
-            "retained_source_fragments" => [text]
-          }
-        ]
-      }
-
-      for target <- @targets do
-        assert {:ok, body} = Projection.project(ir(canonical), target)
-
-        checkpoint_text =
-          Enum.find(wire_texts(body), &String.contains?(&1, "模型派生的历史讨论摘要"))
-
-        projected = checkpoint_text |> String.split("\n") |> List.last() |> Jason.decode!()
-        assert projected == expected
-        refute Map.has_key?(hd(projected["retained_sources"]), "retained_obligations")
-
-        # 重放同一历史原响应只作纯投影，不产生 Provider 调用或改写其原字节。
-        assert {:ok, ^body} = Projection.project(ir(canonical), target)
-      end
-
-      assert hd(List.last(canonical).blocks).discussion == saved
-      assert saved.response_text == raw
-
-      assert saved.response_sha256 ==
-               :crypto.hash(:sha256, raw) |> Base.encode16(case: :lower)
-
-      assert Jason.decode!(saved.response_text)["version"] == "authoring-discussion-summary/v3"
-    end
-  end
-
-  test "三 wire 从 checkpoint 之前的原历史取片段，不改变 canonical" do
-    raw =
-      ~s({"version":"authoring-discussion-summary/v3","summary":"比较未完成","entries":[{"source_index":0,"retained_fragment_indices":[1]}]})
-
-    original = checkpoint()
-    [block] = original.blocks
-    current = %{original | blocks: [%{block | discussion: discussion(raw)}]}
-    messages = history() ++ [current]
-    assert :ok = RequestIR.validate(ir(messages))
-
-    for target <- @targets do
-      assert {:ok, body} = Projection.project(ir(messages), target)
-      assert Enum.any?(wire_texts(body), &String.contains?(&1, @promise))
-      refute @old_text in wire_texts(body)
-    end
-
-    assert hd(List.last(messages).blocks).discussion.response_text == raw
-    assert Enum.drop(messages, -1) == history()
-
-    assert {:error, :invalid_checkpoint_message} =
-             RequestIR.validate(ir(Compaction.project(messages)))
-  end
-
-  test "节选省略已给材料时，三 wire 固定告知非穷尽并保留原文定位，不改写源" do
-    original_text = "方案甲：降低延迟，代价是维护复杂。\n方案乙：维护简单，代价是等待更久。\n部署成本尚未比较。"
-
-    messages =
-      Enum.map(history(), fn
-        %{canonical_ref: %{run_id: "old", run_sequence: 4}} = message ->
-          %{message | blocks: [RequestIR.text_block(original_text)]}
-
-        message ->
-          message
-      end)
-
-    raw =
-      ~s({"version":"authoring-discussion-summary/v3","summary":"早期讨论提供两方案取舍，部署成本仍待比较。","entries":[{"source_index":0,"retained_fragment_indices":[2]}]})
-
-    original = checkpoint()
-    [block] = original.blocks
-    current = %{original | blocks: [%{block | discussion: discussion(raw)}]}
-
-    for target <- @targets do
-      assert {:ok, body} = Projection.project(ir(messages ++ [current]), target)
-      text = Enum.join(wire_texts(body), "\n")
-      assert text =~ "摘要与保留片段不是穷尽清单"
-      assert text =~ "未提及不证明原文不存在"
-      assert text =~ "session_message_read"
-      assert text =~ ~s("locator":{"run_id":"old","run_sequence":4})
-      assert text =~ "部署成本尚未比较"
-      refute text =~ "方案乙：维护简单"
-    end
-
-    assert Enum.at(messages, 3).blocks == [RequestIR.text_block(original_text)]
-    assert hd(current.blocks).discussion.response_text == raw
-  end
-
   test "没有 checkpoint 时，全部原文、旧 Scope 与当前范围按原序保留" do
     messages = history()
     assert Compaction.project(messages) == messages
@@ -503,7 +193,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
   end
 
-  test "零工具调用的合法覆盖只替代精确旧源，三 wire 保留作者、当前范围及逐字未履行承诺" do
+  test "旧 Scope 的合法覆盖只替代精确旧源，三 wire 保留作者、讨论原文和当前范围" do
     originals = history()
     messages = originals ++ [checkpoint()]
     assert :ok = RequestIR.validate(ir(messages))
@@ -513,6 +203,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     expected = [
       {"current", 1},
       {"old", 3},
+      {"old", 4},
       {"active", 2},
       {"active", 3},
       {"active", 4},
@@ -532,41 +223,25 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       assert {:ok, body} = Projection.project(ir(messages), target)
       text = wire_texts(body)
       assert @author in text
-      refute @old_text in text
+      assert @old_text in text
       assert "我还在等作者回答，不能用整理关闭这个问题。" in text
       assert "当前回复保持原文。" in text
       assert Enum.any?(text, &String.contains?(&1, @promise))
       assert Enum.any?(text, &String.contains?(&1, "当前范围事实"))
-      assert Enum.any?(text, &String.contains?(&1, "model_derived_history"))
-      assert Enum.any?(text, &String.contains?(&1, ~s("authority":"none")))
       refute Enum.any?(text, &String.contains?(&1, "旧范围完整正文"))
     end
   end
 
-  test "相同文字不同身份仍是不同原文；只选一个坐标不会吞掉另一个" do
-    twin = text_message("twin", 4, "assistant", "model", @old_text, "completed")
-    messages = List.insert_at(history(), 4, twin) ++ [checkpoint()]
-    assert :ok = Compaction.validate(messages)
-    projected = Compaction.project(messages)
-
-    assert Enum.count(
-             projected,
-             &(&1.role == "assistant" and Projection.text_of(&1.blocks) == @old_text)
-           ) == 1
-
-    assert Enum.any?(projected, &(&1.canonical_ref.run_id == "twin"))
-  end
-
   test "未知、未来、重复、错版本、错角色与错来源坐标拒绝" do
-    [scope, discussion] = references()
+    [scope] = references()
 
     invalid = [
-      [Map.put(scope, :run_id, "unknown"), discussion],
-      [Map.put(scope, :run_sequence, 99), discussion],
-      [scope, scope, discussion],
-      [Map.put(scope, :versions, %{"scope_revision" => 9}), discussion],
-      [Map.put(scope, :role, "assistant"), discussion],
-      [Map.put(scope, :source_refs, [%{ref: "scope:another", version: 1}]), discussion]
+      [Map.put(scope, :run_id, "unknown")],
+      [Map.put(scope, :run_sequence, 99)],
+      [scope, scope],
+      [Map.put(scope, :versions, %{"scope_revision" => 9})],
+      [Map.put(scope, :role, "assistant")],
+      [Map.put(scope, :source_refs, [%{ref: "scope:another", version: 1}])]
     ]
 
     for refs <- invalid do
@@ -574,11 +249,12 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
   end
 
-  test "当前 Scope、当前讨论、活动外 run 讨论、作者原文和混合工具消息不是可覆盖旧消息" do
+  test "当前 Scope、模型讨论和作者原文不是可覆盖的旧 Scope" do
     for {id, sequence, role, refs, versions} <- [
           {"current", 2, "scope_update", [%{ref: "scope:current", version: 1}],
            %{"scope_revision" => 1}},
           {"current", 4, "assistant", [], %{}},
+          {"old", 4, "assistant", [], %{}},
           {"active", 4, "assistant", [], %{}},
           {"old", 3, "user", [%{ref: "turn-old"}], %{}}
         ] do
@@ -592,31 +268,17 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
       expected =
         cond do
-          role == "user" -> :checkpoint_invalid_message_refs
+          role != "scope_update" -> :checkpoint_invalid_message_refs
           id == "current" -> :checkpoint_current_turn_protected
           true -> :checkpoint_protected_or_repeated_message
         end
 
       assert {:error, ^expected} = Compaction.validate(history() ++ [checkpoint([selector])])
     end
-
-    mixed = RequestIR.tool_call_block("read_character", %{}, "unclosed")
-
-    messages =
-      Enum.map(history(), fn
-        %{canonical_ref: %{run_id: "old", run_sequence: 4}} = message ->
-          %{message | blocks: message.blocks ++ [mixed]}
-
-        message ->
-          message
-      end)
-
-    assert {:error, :checkpoint_protected_or_repeated_message} =
-             Compaction.validate(messages ++ [checkpoint()])
   end
 
   test "重复实际来源坐标不能被Map覆盖；坏作者来源返回明确拒绝而非异常" do
-    duplicate = text_message("old", 4, "assistant", "model", "同坐标不同内容", "completed")
+    duplicate = scope("old", 2, "completed", 1, "同坐标不同内容")
 
     assert {:error, :checkpoint_ambiguous_message} =
              Compaction.validate(List.insert_at(history(), 4, duplicate) ++ [checkpoint()])
@@ -658,36 +320,11 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
   end
 
-  test "摘要必须绑定源、精确响应 hash、严格版本及逐字引用；结构正确不代签语义完整" do
-    assert {:ok, [unit] = sources} = Compaction.discussion_sources(history(), covers())
-    assert unit.author.text == @author
-
-    assert :ok = DiscussionSummary.validate(discussion(), sources)
-    assert {:error, _} = DiscussionSummary.validate(nil, sources)
-    assert {:error, _} = DiscussionSummary.validate(discussion(), [])
-
-    assert {:error, _} =
-             DiscussionSummary.validate(
-               Map.put(discussion(), :response_sha256, "wrong"),
-               sources
-             )
-
-    for raw <- [
-          ~s({"version":"unknown","summary":"讨论","entries":[{"source_index":0,"retained_fragment_indices":[]}]}),
-          ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[]}),
-          ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[{"source_index":1,"retained_fragment_indices":[]}]}),
-          ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[{"source_index":0,"retained_fragment_indices":[99]}]}),
-          ~s({"version":"authoring-discussion-summary/v3","summary":"讨论","entries":[{"source_index":0,"retained_fragment_indices":[],"authority":"canon"}]})
-        ] do
-      assert {:error, _} = DiscussionSummary.validate(discussion(raw), sources)
-    end
-  end
-
   test "旧 Scope 每个消息保持自己的版本，不能被最后一个 revision 覆写" do
     extra = scope("old", 5, "completed", 2, "另一份旧范围")
     author = text_message("old", 6, "user", "author", "补充约束", "completed", [%{ref: "turn-old-2"}])
     messages = history() |> List.insert_at(4, extra) |> List.insert_at(5, author)
-    [first, last] = references()
+    [first] = references()
 
     refs = [
       first,
@@ -697,15 +334,14 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         role: "scope_update",
         source_refs: [%{ref: "scope:old", version: 2}],
         versions: %{"scope_revision" => 2}
-      },
-      last
+      }
     ]
 
     checkpoint = checkpoint(refs)
     assert :ok = Compaction.validate(messages ++ [checkpoint])
 
     assert Enum.map(checkpoint.blocks |> hd() |> get_in([:covers, :message_refs]), & &1.versions) ==
-             [%{"scope_revision" => 1}, %{"scope_revision" => 2}, %{}]
+             [%{"scope_revision" => 1}, %{"scope_revision" => 2}]
   end
 
   test "真实坐标注解保留跨 run 原序号，当前新增尾部递增；持久层可移除派生字段" do
@@ -1133,27 +769,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert {:error, :invalid_checkpoint_block} = RequestIR.validate(ir(prefix ++ [checkpoint]))
   end
 
-  defp unit_fixture(source) do
-    %{
-      author: %{
-        source: %{run_id: source.source.run_id, run_sequence: 2},
-        ref: "turn-fixture",
-        text: source.author_text
-      },
-      messages: [
-        %{
-          source: source.source,
-          source_index: source.source_index,
-          role: "assistant",
-          provenance: "model",
-          blocks: [RequestIR.text_block(source.text)],
-          source_refs: [],
-          versions: %{}
-        }
-      ]
-    }
-  end
-
   defp run do
     %{
       run_id: "current",
@@ -1233,8 +848,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         role: "scope_update",
         source_refs: [%{ref: "scope:old", version: 1}],
         versions: %{"scope_revision" => 1}
-      },
-      %{run_id: "old", run_sequence: 4, role: "assistant", source_refs: [], versions: %{}}
+      }
     ]
   end
 
@@ -1254,31 +868,13 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         covers(refs),
         source_refs,
         %{},
-        ["旧 Scope 与讨论正文可从原文回查，义务不因摘要解除。"],
-        "整理了旧资料。",
-        discussion()
+        ["旧 Scope 可从原文回查，作者与模型讨论保留。"],
+        "整理了旧资料。"
       )
 
     RequestIR.message(:checkpoint, :application, [block], %{
       canonical_ref: coordinate("current", 5, "running")
     })
-  end
-
-  defp discussion(raw \\ nil) do
-    raw =
-      raw ||
-        Jason.encode!(%{
-          version: "authoring-discussion-summary/v3",
-          summary: "讨论两种方案；比较尚未履行。",
-          entries: [%{source_index: 0, retained_fragment_indices: [1]}]
-        })
-
-    %{
-      response_text: raw,
-      response_sha256: :crypto.hash(:sha256, raw) |> Base.encode16(case: :lower),
-      provider_call_ref: "pcall-summary",
-      provider_run_ref: "prun-summary"
-    }
   end
 
   defp turn_author(sequence, turn, status \\ "running"),

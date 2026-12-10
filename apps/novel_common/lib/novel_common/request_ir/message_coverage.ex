@@ -2,8 +2,8 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   @moduledoc """
   R03 以现有 run/message 坐标解析消息覆盖；只消费可信会话视图，不读库。
 
-  canonical_ref 是派生定位事实，持久化前移除。选择器只引用旧 Scope 或已结束
-  run 的纯模型讨论；作者、当前范围、活动 run 和工具组由各自契约保护。
+  canonical_ref 是派生定位事实，持久化前移除。消息选择器只引用适格旧 Scope；
+  作者、原始模型回复、当前范围、活动 run 和工具组由各自契约保护。
   """
   alias NovelCommon.RequestIR
 
@@ -109,7 +109,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
     Enum.sort(Map.keys(reference)) == Enum.sort(@selector_keys) and
       is_binary(reference.run_id) and String.trim(reference.run_id) != "" and
       is_integer(reference.run_sequence) and reference.run_sequence > 0 and
-      reference.role in ["scope_update", "assistant"] and
+      reference.role == "scope_update" and
       is_list(reference.source_refs) and is_map(reference.versions)
   end
 
@@ -187,16 +187,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
       end)
   end
 
-  def eligible?(%{message: message}, _messages, owner) do
-    discussion?(message) and
-      get_in(message, [:canonical_ref, :run_status]) == "completed" and
-      get_in(message, [:canonical_ref, :run_id]) != owner
-  end
-
-  def discussion?(%{role: "assistant", provenance: "model", blocks: [_ | _] = blocks}),
-    do: Enum.all?(blocks, &match?(%{type: "text", text: text} when is_binary(text), &1))
-
-  def discussion?(_message), do: false
+  def eligible?(_source, _messages, _owner), do: false
 
   @doc "收集现有执行引用；保持缺失未知及原字段错误，不修剪或制造身份。"
   def execution_refs(map) when is_map(map) do
@@ -215,80 +206,6 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
     do: String.valid?(value) and String.trim(value) != ""
 
   defp valid_identity?(_value), do: false
-
-  @doc "Group selected discussion sources by their real author turn; other interaction facts are context, not additional coverage."
-  def work_unit_sources(messages, selected) do
-    discussions = Enum.filter(selected, &discussion?(&1.message))
-
-    with {:ok, positions} <- turn_positions(messages, discussions) do
-      discussions
-      |> Enum.zip(positions)
-      |> Enum.with_index()
-      |> Enum.group_by(fn {{_source, {author_index, _ref}}, _index} -> author_index end)
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.reduce_while({:ok, []}, fn {author_index, entries}, {:ok, units} ->
-        indices = Map.new(entries, fn {{source, _turn}, index} -> {source.index, index} end)
-
-        case work_unit(messages, author_index, indices) do
-          {:ok, unit} -> {:cont, {:ok, [unit | units]}}
-          error -> {:halt, error}
-        end
-      end)
-      |> case do
-        {:ok, units} -> {:ok, Enum.reverse(units)}
-        error -> error
-      end
-    end
-  end
-
-  defp work_unit(messages, author_index, selected) do
-    author = Enum.at(messages, author_index)
-    owner = Map.take(author.canonical_ref, @identity_keys)
-
-    same_owner? = fn message ->
-      Map.take(Map.get(message, :canonical_ref, %{}), @identity_keys) == owner
-    end
-
-    records =
-      messages
-      |> Enum.with_index()
-      |> Enum.drop(author_index + 1)
-      |> Enum.take_while(fn {message, _} ->
-        not (same_owner?.(message) and message.role == "user" and message.provenance == "author")
-      end)
-      |> Enum.filter(fn {message, _} -> same_owner?.(message) and work_material?(message) end)
-      |> Enum.map(fn {message, index} ->
-        record =
-          message
-          |> Map.take([:role, :provenance, :blocks, :source_refs, :versions])
-          |> Map.put(:source, identity(message))
-
-        case Map.fetch(selected, index) do
-          {:ok, source_index} -> Map.put(record, :source_index, source_index)
-          :error -> record
-        end
-      end)
-
-    with %{ref: ref, text: text} <- author_source(author, author.canonical_ref),
-         true <- Enum.all?(records, &is_map(&1.source)),
-         true <- Enum.count(records, &Map.has_key?(&1, :source_index)) == map_size(selected) do
-      {:ok, %{author: %{source: identity(author), ref: ref, text: text}, messages: records}}
-    else
-      _ -> {:error, :discussion_work_unit_source_unavailable}
-    end
-  end
-
-  defp work_material?(%{role: role})
-       when role in ["assistant", "tool"],
-       do: true
-
-  defp work_material?(%{
-         role: "scope_update",
-         blocks: [%{content: %{"operation_materials" => materials}}]
-       })
-       when is_map(materials) and map_size(materials) > 0, do: true
-
-  defp work_material?(_message), do: false
 
   @doc "在调用方给定历史时点定位本 run 当前作者回合；不能借后续消息追溯授权。"
   def current_turn_position(messages, %{operation_kind: "compaction", parent_turn_ref: nil}) do

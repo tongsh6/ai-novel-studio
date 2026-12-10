@@ -300,7 +300,7 @@ defmodule NovelCommon.RequestIR do
   defdelegate usable_base_refs(request), to: Scope, as: :usable_refs
 
   @doc "显式压缩 checkpoint 块（I-ART-7）。"
-  def checkpoint_block(covers, source_refs, versions, omissions, summary, discussion \\ nil) do
+  def checkpoint_block(covers, source_refs, versions, omissions, summary) do
     %{
       type: "checkpoint",
       covers: covers,
@@ -309,9 +309,6 @@ defmodule NovelCommon.RequestIR do
       omissions: omissions,
       summary: summary
     }
-    |> then(fn block ->
-      if is_nil(discussion), do: block, else: Map.put(block, :discussion, discussion)
-    end)
   end
 
   @doc """

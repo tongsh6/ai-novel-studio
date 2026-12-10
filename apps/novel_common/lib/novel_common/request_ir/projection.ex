@@ -9,7 +9,6 @@ defmodule NovelCommon.RequestIR.Projection do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.DiscussionSummary
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.SystemEnvelope
 
@@ -112,9 +111,9 @@ defmodule NovelCommon.RequestIR.Projection do
   压缩 checkpoint 投影文本：显式携带覆盖范围与省略声明（I-ART-7），
   不把不可见截断当成正常历史。
   """
-  def checkpoint_text(blocks, sources \\ [], locator \\ nil)
+  def checkpoint_text(blocks, locator \\ nil)
 
-  def checkpoint_text(blocks, sources, locator) when is_list(blocks) do
+  def checkpoint_text(blocks, locator) when is_list(blocks) do
     case Enum.find(blocks, &(Map.get(&1, :type) == "checkpoint")) do
       nil ->
         text_of(blocks)
@@ -127,11 +126,11 @@ defmodule NovelCommon.RequestIR.Projection do
           end
 
         checkpoint_coverage_text(block, locator) <>
-          omissions <> Map.get(block, :summary, "") <> discussion_text(block, sources)
+          omissions <> Map.get(block, :summary, "")
     end
   end
 
-  def checkpoint_text(_blocks, _sources, _locator), do: ""
+  def checkpoint_text(_blocks, _locator), do: ""
 
   # Coverage and evidence remain in the canonical checkpoint. A trusted
   # session coordinate makes the exact record independently retrievable.
@@ -162,23 +161,6 @@ defmodule NovelCommon.RequestIR.Projection do
       Jason.encode!(json_value(Map.get(block, :source_refs, []))) <>
       "\n版本：" <>
       Jason.encode!(json_value(Map.get(block, :versions, %{}))) <> "\n"
-  end
-
-  defp discussion_text(block, sources) do
-    case DiscussionSummary.projection(
-           Map.get(block, :discussion),
-           sources
-         ) do
-      nil ->
-        ""
-
-      value ->
-        "\n【模型派生的历史讨论摘要 · 非当前事实、非执行结果、非授权】\n" <>
-          "摘要与保留片段不是穷尽清单，未提及不证明原文不存在；" <>
-          "需要核对历史材料时，沿整理记录 read_request 或实际 source/locator 用 session_message_read 按需回查，" <>
-          "以实际原文及 coverage/omissions 限定结论。\n" <>
-          Jason.encode!(json_value(value))
-    end
   end
 
   @doc "原生工具结果统一七字段视图；typed 事实与当时恢复快照仍由 canonical 块持有。"

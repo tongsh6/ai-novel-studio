@@ -2,11 +2,10 @@ defmodule NovelCommon.RequestIR.Compaction do
   @moduledoc """
   从追加式 canonical 历史派生显式压缩视图（VS-00L §16.2.1）。
 
-  call_ids 选择完整工具交换；message_refs 选择有真实坐标、来源与版本的旧 Scope
-  或纯讨论。原文永久保留，turn_range 只作说明，不能作为省略选择器。
+  call_ids 选择完整工具交换；message_refs 选择有真实坐标、来源与版本的旧 Scope。
+  作者原文及模型讨论保留；turn_range 只作说明，不能作为省略选择器。
   """
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.DiscussionSummary
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Observation
   alias NovelCommon.RequestIR.Projection
@@ -181,13 +180,12 @@ defmodule NovelCommon.RequestIR.Compaction do
       Enum.map(message.blocks, fn
         %{type: "checkpoint"} = block ->
           history = Enum.reverse(previous)
-          {:ok, sources} = discussion_sources(history, block.covers)
 
           locator =
             if RequestIR.session_scope(Map.get(message, :canonical_ref, %{})) == :session,
               do: MessageCoverage.identity(message)
 
-          text = Projection.checkpoint_text([block], sources, locator)
+          text = Projection.checkpoint_text([block], locator)
           # This checkpoint's qualification is derived strictly as of its own
           # prefix, not from future scopes or future tool responses.
           qualification = checkpoint_qualification(history ++ [message], effective)
@@ -282,13 +280,6 @@ defmodule NovelCommon.RequestIR.Compaction do
 
   defp unique_strings?(_ids), do: false
 
-  @doc "定位已有摘要的实际覆盖来源；用于当前合法校验与读取。"
-  def discussion_sources(messages, covers) do
-    with {:ok, selected} <- MessageCoverage.resolve(messages, Map.get(covers, :message_refs, [])) do
-      MessageCoverage.work_unit_sources(messages, selected)
-    end
-  end
-
   defp validate_message(message, {history, covered_calls, covered_messages}) do
     owner = Map.get(message, :canonical_ref)
 
@@ -329,9 +320,7 @@ defmodule NovelCommon.RequestIR.Compaction do
            ),
          true <- Enum.all?(selected, &MessageCoverage.eligible?(&1, messages, owner)),
          :ok <- validate_omissions(block),
-         :ok <- validate_evidence(block, messages),
-         {:ok, sources} <- MessageCoverage.work_unit_sources(messages, selected),
-         :ok <- DiscussionSummary.validate(Map.get(block, :discussion), sources) do
+         :ok <- validate_evidence(block, messages) do
       {:ok, MapSet.union(covered_calls, MapSet.new(ids)), MapSet.union(covered_messages, keys)}
     else
       false -> {:error, :checkpoint_protected_or_repeated_message}

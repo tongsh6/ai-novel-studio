@@ -22,7 +22,7 @@ const copy: TranscriptCompactionCopy = {
 function view(overrides: Partial<TranscriptCompactionView> = {}): TranscriptCompactionView {
   return {
     count: 12,
-    counts: { tool_exchanges: 12, scope_updates: 0, discussion_messages: 0 },
+    counts: { tool_exchanges: 12, scope_updates: 0 },
     historyTarget: { session_id: "session-original", turn_id: "turn-original" },
     records: 1,
     sources: [],
@@ -126,22 +126,6 @@ describe("TranscriptCompactionNotice", () => {
     const html = render({ expanded: true, value: view({ sources }) });
 
     expect(html).toContain("涉及：角色档案、作品设定、第一章正文、第二章正文、伏笔清单");
-  });
-
-  it("仅范围或讨论的整理展示真实类别，不虚称已完成操作或暴露导航身份", () => {
-    const html = render({
-      expanded: true,
-      value: view({
-        count: 5,
-        counts: { tool_exchanges: 0, scope_updates: 2, discussion_messages: 3 },
-      }),
-    });
-
-    expect(html).toContain("较早的 5 项创作过程已整理");
-    expect(html).toContain("工作范围记录 2 条、讨论回复 3 条。");
-    expect(html).not.toContain("已完成操作");
-    expect(html).not.toContain("session-original");
-    expect(html).not.toContain("turn-original");
   });
 
   it("C8：无可打开的完整记录入口时不渲染入口（不伪造）", () => {

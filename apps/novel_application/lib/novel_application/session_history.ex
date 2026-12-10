@@ -557,7 +557,7 @@ defmodule NovelApplication.SessionHistory do
 
   defp hydrate_block(%{"type" => "checkpoint"} = block) do
     block
-    |> stored_fields(~w(type covers source_refs versions omissions summary discussion)a)
+    |> stored_fields(~w(type covers source_refs versions omissions summary)a)
     |> Map.update!(:covers, fn covers ->
       covers
       |> stored_fields(~w(call_ids message_refs turn_range)a)
