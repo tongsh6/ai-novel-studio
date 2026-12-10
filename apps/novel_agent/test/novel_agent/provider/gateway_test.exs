@@ -616,8 +616,8 @@ defmodule NovelAgent.Provider.GatewayTest do
 
         assert Gateway.provider_metadata() == %{provider: :deepseek, model: "deepseek-v4-pro"}
 
-        assert {:ok, %{content: "runtime deepseek"}} =
-                 Gateway.complete(TestRequestIR.selected(op_ir("hello")))
+        assert {:ok, %{result: %{content: "runtime deepseek"}}} =
+                 Gateway.execute(TestRequestIR.selected(op_ir("hello")))
 
         assert_receive {:body, body}
         assert body.model == "deepseek-v4-pro"
@@ -907,7 +907,7 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  describe "complete/2 with test env (stub default)" do
+  describe "execute/4 with test env (stub default)" do
     test "execute materializes the unified provider execution stream" do
       assert {:ok,
               %{
@@ -1044,8 +1044,8 @@ defmodule NovelAgent.Provider.GatewayTest do
       try do
         prompt = "hello novel secret-marker"
 
-        assert {:ok, %{content: content}} =
-                 Gateway.complete(TestRequestIR.selected(op_ir(prompt)))
+        assert {:ok, %{result: %{content: content}}} =
+                 Gateway.execute(TestRequestIR.selected(op_ir(prompt)))
 
         assert content =~ prompt
         refute content =~ "[stub]"
@@ -1079,7 +1079,7 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  describe "complete/2 with deepseek provider" do
+  describe "execute/4 with deepseek provider" do
     test "routes through the configured DeepSeek adapter" do
       old_provider = Application.get_env(:novel_agent, :provider)
       old_deepseek = Application.get_env(:novel_agent, NovelAgent.Provider.DeepSeek)
@@ -1108,8 +1108,8 @@ defmodule NovelAgent.Provider.GatewayTest do
       )
 
       try do
-        assert {:ok, %{content: "deepseek ok"}} =
-                 Gateway.complete(TestRequestIR.selected(op_ir("hello")))
+        assert {:ok, %{result: %{content: "deepseek ok"}}} =
+                 Gateway.execute(TestRequestIR.selected(op_ir("hello")))
 
         assert_receive {:deepseek_body, body}
         assert body.model == "deepseek-v4-flash"
@@ -1129,15 +1129,15 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  describe "complete error handling" do
+  describe "execute error handling" do
     test "returns error map for unknown providers" do
       # Temporarily override provider config to trigger unknown provider path.
       # Restore after test to not affect other tests.
       old = Application.get_env(:novel_agent, :provider)
       Application.put_env(:novel_agent, :provider, default: :nonexistent)
 
-      result = Gateway.complete(TestRequestIR.selected(op_ir("test")))
-      assert {:error, error} = result
+      result = Gateway.execute(TestRequestIR.selected(op_ir("test")))
+      assert {:error, %{error: error}} = result
       assert is_map(error)
       assert error.type == :provider_internal
 

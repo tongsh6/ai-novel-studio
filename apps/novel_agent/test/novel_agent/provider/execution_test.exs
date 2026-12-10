@@ -2,6 +2,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
   use ExUnit.Case, async: false
 
   alias NovelAgent.Provider.AdapterExecution
+  alias NovelAgent.Provider.CancellationToken
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.Result
   alias NovelAgent.Provider.RuntimeConfig
@@ -31,14 +32,14 @@ defmodule NovelAgent.Provider.ExecutionTest do
 
     assert {nil, true} = AdapterExecution.author_reasoning_delta(%{purpose: :planner}, text, true)
 
-    dependency =
-      Execution.dependency(provider: :stub, purpose: :planner)
-      |> Execution.with_content_visibility(:author)
+    assert {:ok, %{events: events}} =
+             Execution.execute(ir("只是测试公开内容，不含私有推理"),
+               provider: :stub,
+               purpose: :planner,
+               content_visibility: :author
+             )
 
-    assert dependency.purpose == :planner
-    assert dependency.gateway_opts[:content_visibility] == :author
-    assert {:ok, result} = Execution.result_fn(dependency).(ir("只是测试公开内容，不含私有推理"))
-    assert Enum.any?(result.provider_events, &is_binary(&1.payload[:author_narrative_delta]))
+    assert Enum.any?(events, &is_binary(&1.payload[:author_narrative_delta]))
   end
 
   test "text_chunk_events extracts prose body deltas as author_content_delta" do
@@ -68,95 +69,6 @@ defmodule NovelAgent.Provider.ExecutionTest do
     refute Enum.join(deltas) =~ "rationale"
   end
 
-  test "dependency completion delegates through the unified provider execution gateway" do
-    dependency = Execution.dependency(purpose: :writer, provider_call_ref: "pcall_execution_test")
-    complete = Execution.result_fn(dependency)
-
-    assert {:ok, result} = complete.(ir("hello from execution"))
-    assert %Result{} = result
-    assert result.content != ""
-    refute result.content =~ "[stub]"
-    assert result.provider_call_ref == "pcall_execution_test"
-    assert result.provider_run_ref =~ "prun_"
-    assert result.provider_output.status == :ok
-
-    event_types = Enum.map(result.provider_events, & &1.event_type)
-    assert Enum.take(event_types, 3) == [:started, :progress, :progress]
-    assert :chunk in event_types
-    assert List.last(event_types) == :final_output
-
-    assert result.provider_events
-           |> Enum.filter(&(&1.event_type == :progress))
-           |> Enum.map(& &1.payload[:phase]) == [
-             :request_prepared,
-             :request_dispatched,
-             :response_received
-           ]
-
-    chunk_event = Enum.find(result.provider_events, &(&1.event_type == :chunk))
-    assert chunk_event.payload[:chunk_index] == 1
-    assert is_integer(chunk_event.payload[:content_length])
-    refute Map.has_key?(chunk_event.payload, :text_delta)
-  end
-
-  test "dependency exposes the same unified provider execution completion" do
-    dependency = Execution.dependency(purpose: :tool, provider_call_ref: "pcall_dependency_test")
-    complete = Execution.result_fn(dependency)
-
-    assert %Execution{purpose: :tool} = dependency
-    assert is_function(complete, 1)
-    assert {:ok, result} = complete.(ir("hello from execution dependency"))
-    assert result.provider_call_ref == "pcall_dependency_test"
-    assert result.provider_run_ref =~ "prun_"
-    assert result.provider_output.status == :ok
-  end
-
-  test "with_purpose updates gateway execution purpose" do
-    dependency =
-      Execution.dependency(
-        provider: :stub,
-        purpose: :conversation,
-        provider_call_ref: "pcall_with_purpose_test"
-      )
-
-    updated = Execution.with_purpose(dependency, :author_reasoning)
-
-    assert updated.purpose == :author_reasoning
-    assert Keyword.fetch!(updated.gateway_opts, :purpose) == :author_reasoning
-
-    complete = Execution.result_fn(updated)
-
-    assert {:ok, result} = complete.(ir("请说明当前创作推进状态"))
-
-    chunk_event = Enum.find(result.provider_events, &(&1.event_type == :chunk))
-    assert is_binary(chunk_event.payload[:author_narrative_delta])
-    refute chunk_event.payload[:author_narrative_delta] =~ "[stub]"
-  end
-
-  test "with_route_hint rebuilds gateway execution carrying the routing key (D6)" do
-    dependency =
-      Execution.dependency(
-        provider: :stub,
-        purpose: :tool,
-        provider_call_ref: "pcall_with_route_hint_test"
-      )
-
-    updated = Execution.with_route_hint(dependency, :fact_inventory)
-
-    assert updated.route_hint == :fact_inventory
-    assert Keyword.fetch!(updated.gateway_opts, :route_hint) == :fact_inventory
-    assert updated.purpose == :tool
-
-    complete = Execution.result_fn(updated)
-    assert {:ok, _result} = complete.(ir("route hint smoke prompt"))
-  end
-
-  test "raw completion functions are not provider execution dependencies" do
-    raw_result_fn = fn _prompt -> {:ok, %{content: "legacy"}} end
-
-    assert Execution.result_fn(raw_result_fn) == nil
-  end
-
   test "execute exposes the unified provider execution result" do
     assert {:ok, %{provider_run: run, output: output, result: result, events: events}} =
              Execution.execute(ir("hello execution stream"),
@@ -167,6 +79,9 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert run.execution_mode == :event_stream
     assert run.provider_call_ref == "pcall_execution_stream_test"
     assert output.provider_call_ref == "pcall_execution_stream_test"
+    assert output.provider_run_ref == run.provider_run_id
+    assert output.status == :ok
+    assert %Result{} = result
     assert result.content != ""
     refute result.content =~ "[stub]"
 
@@ -174,6 +89,19 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert Enum.take(event_types, 3) == [:started, :progress, :progress]
     assert :chunk in event_types
     assert List.last(event_types) == :final_output
+
+    assert events
+           |> Enum.filter(&(&1.event_type == :progress))
+           |> Enum.map(& &1.payload[:phase]) == [
+             :request_prepared,
+             :request_dispatched,
+             :response_received
+           ]
+
+    chunk = Enum.find(events, &(&1.event_type == :chunk))
+    assert chunk.payload[:chunk_index] == 1
+    assert is_integer(chunk.payload[:content_length])
+    refute Map.has_key?(chunk.payload, :text_delta)
   end
 
   test "author reasoning chunks expose only JSON-prefix narrative deltas" do
@@ -201,8 +129,8 @@ defmodule NovelAgent.Provider.ExecutionTest do
   end
 
   test "cancelled token materializes provider cancellation facts" do
-    {:ok, token} = Execution.start_cancellation_token(%{run_id: "run_execution_cancel_test"})
-    assert :ok = Execution.cancel(token, :author_cancelled)
+    {:ok, token} = CancellationToken.start_link(%{run_id: "run_execution_cancel_test"})
+    assert :ok = CancellationToken.cancel(token, :author_cancelled)
 
     assert {:error, %{provider_run: run, output: output, error: error, events: events}} =
              Execution.execute(ir("hello cancelled execution"),
@@ -226,24 +154,19 @@ defmodule NovelAgent.Provider.ExecutionTest do
            ]
   end
 
-  test "complete returns provider errors from gateway execution" do
-    assert {:error, error} =
-             Execution.complete(ir("hello"), provider: :missing_provider, purpose: :conversation)
-
-    assert error.type == :provider_internal
-  end
-
   test "route rejection after admission records a known local non-dispatch on the same identity" do
     parent = self()
-    dependency = Execution.dependency(provider: :missing_provider, purpose: :conversation)
 
-    assert {:ok, prepared} =
-             Execution.with_admission(dependency, fn initialized ->
-               send(parent, {:admitted, initialized})
-               :ok
-             end)
+    assert {:error, facts} =
+             Execution.execute(ir("route rejection"),
+               provider: :missing_provider,
+               purpose: :conversation,
+               execution_admission: fn initialized ->
+                 send(parent, {:admitted, initialized})
+                 :ok
+               end
+             )
 
-    assert {:error, facts} = Execution.execute(prepared, ir("route rejection"))
     assert_received {:admitted, initialized}
     assert facts.provider_run.provider_run_id == initialized.provider_run_id
     assert facts.provider_run.provider_call_ref == initialized.provider_call_ref
@@ -255,20 +178,18 @@ defmodule NovelAgent.Provider.ExecutionTest do
   test "execution admission sees the actual route and preserves the same refs after dispatch" do
     parent = self()
 
-    dependency =
-      Execution.dependency(provider: :stub, model: "admission-model", purpose: :other)
-      |> Execution.with_owner_refs(%{
-        operation: "transcript_compaction",
-        coverage_key: "coverage"
-      })
+    assert {:ok, facts} =
+             Execution.execute(ir("one admitted execution"),
+               provider: :stub,
+               model: "admission-model",
+               purpose: :other,
+               owner_refs: %{operation: "transcript_compaction", coverage_key: "coverage"},
+               execution_admission: fn initialized ->
+                 send(parent, {:admitted, initialized})
+                 :ok
+               end
+             )
 
-    assert {:ok, prepared} =
-             Execution.with_admission(dependency, fn initialized ->
-               send(parent, {:admitted, initialized})
-               :ok
-             end)
-
-    assert {:ok, facts} = Execution.execute(prepared, ir("one admitted execution"))
     assert_received {:admitted, initialized}
     assert initialized.status == :initialized
     assert initialized.provider_id == "stub"
@@ -283,27 +204,17 @@ defmodule NovelAgent.Provider.ExecutionTest do
   test "rejected admission has no dispatched events or output and cannot synthesize a completion" do
     parent = self()
 
-    dependency =
-      Execution.dependency(provider: :stub, purpose: :other)
-      |> Execution.with_event_sink(fn facts -> send(parent, {:unexpected_dispatch, facts}) end)
-
-    assert {:ok, prepared} =
-             Execution.with_admission(dependency, fn _initialized ->
-               {:error, :already_attempted}
-             end)
-
     assert {:error, %{provider_run: initialized, events: [], output: nil, error: error}} =
-             Execution.execute(prepared, ir("must not dispatch"))
+             Execution.execute(ir("must not dispatch"),
+               provider: :stub,
+               purpose: :other,
+               event_sink: fn facts -> send(parent, {:unexpected_dispatch, facts}) end,
+               execution_admission: fn _initialized -> {:error, :already_attempted} end
+             )
 
     assert initialized.status == :initialized
     assert error == %{type: :provider_execution_not_admitted, reason: :already_attempted}
     refute_received {:unexpected_dispatch, _}
-
-    assert {:error, :provider_admission_unavailable} =
-             Execution.with_admission(
-               %Execution{result_fn: fn _ -> {:ok, %{content: "fake"}} end},
-               fn _ -> :ok end
-             )
   end
 
   defp provider_ctx(purpose) do

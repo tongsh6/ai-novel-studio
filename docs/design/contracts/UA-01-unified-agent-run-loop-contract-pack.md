@@ -750,7 +750,9 @@ Steer：递增 `goal.version`，旧 plan superseded，已完成 Observation 保�
 
 provider streaming 不再作为 `complete` 之外的可选支路登记。后续 provider 体感提升必须按 `tasks/slices/UA01-provider-execution-stream-unification.md` 推进完整统一架构。
 
-当前已落地的 CP：
+**2026-12-10 前向裁决（测试资产必要性治理）**：当前创作运行唯一使用 `Execution.execute/2`（canonical source + opts），准备回调及真实 route 进入 `Gateway.execute/4`，调用者直接消费完整执行事实。以下 CP 为历史交付记录；旧 complete 入口、dependency 对象/注入结果包装和将执行身份附回 Result 的迁移层均已退役，不复活为兼容接口或测试支撑。
+
+历史已落地的 CP：
 
 - CP1：`NovelCommon.Contracts.ProviderRun` / `ProviderEvent` / `ProviderOutput`。`ProviderRun.execution_mode` 只接受 `:event_stream`；author-visible `ProviderEvent` 拒绝 raw prompt / chain-of-thought / secret / raw generated text delta payload；`ProviderOutput` 是 provider execution stream 的终态事实。
 - CP2：`NovelAgent.Provider.Gateway.execute/4` 成为统一 provider execution 入口；`Gateway.complete/3` 只作为 final-result consumer 读取同一 execution stream 的 final `Result`，不构成第二套 provider 执行路径。
@@ -767,7 +769,7 @@ provider streaming 不再作为 `complete` 之外的可选支路登记。后续 
 后续必须保持：
 
 1. Provider 执行对 application 暴露同一个 provider execution stream，事件包括 started / chunk-or-progress / final-output / error / usage / trace refs。
-2. `Gateway.complete` 只能作为同一 execution stream 的兼容消费者或迁移 wrapper，不得继续作为独立 provider 执行体系扩散。
+2. 使用现役完整执行入口与事实；不保留 final-only 包装、依赖对象或合成执行事实的兼容路径。
 3. 底层 provider 若只有 final response，也必须由 adapter 物化为同一 provider execution event stream；application 不按 provider capability 切回旧路径。
 4. writer / evaluator / revision / conversation / tool provider 调用必须消费同一 execution output，同时保留各自独立 provider_call_ref、usage、budget 和 trace。
 5. Channel/UI 只消费 author-safe provider events；不展示 raw prompt、chain-of-thought 或 provider 私有 payload；最终聊天出口仍是一个 `TurnResult`。

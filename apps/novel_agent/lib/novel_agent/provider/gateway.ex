@@ -7,7 +7,7 @@ defmodule NovelAgent.Provider.Gateway do
 
   1. 按配置选择 adapter
   2. 调用失败时直接返回错误——不切换到替代执行路径（产品不应在 LLM 不可用时冒充可用）
-  3. 将旧版 `{:ok, content_string}` 自动包装为 `{:ok, %Result{}}`
+  3. 返回同一 ProviderRun / ProviderEvent / ProviderOutput 与实际结果
 
   ## 配置
 
@@ -19,7 +19,6 @@ defmodule NovelAgent.Provider.Gateway do
         model: "qwen/qwen3.8-27b"
   """
 
-  require Logger
   require NovelTelemetry.LogEmit, as: LogEmit
 
   alias NovelAgent.Provider
@@ -173,7 +172,6 @@ defmodule NovelAgent.Provider.Gateway do
     }
   }
 
-  @type result :: {:ok, Result.t()} | {:error, map()}
   @type execution_success :: %{
           optional(:actual_request) => RequestIR.t(),
           optional(:committed_messages) => [map()],
@@ -209,11 +207,7 @@ defmodule NovelAgent.Provider.Gateway do
   结果由 adapter execution boundary 物化为同一套 ProviderRun / ProviderEvent /
   ProviderOutput 事实。应用层不得在这里之外再新增 complete-vs-stream 分支。
   """
-  # 缺陷九（2026-07-20）：默认值必须走 InferenceParams.new/1（带 max_tokens 止血阀），
-  # 不能是裸 %InferenceParams{}（defstruct 字段全 nil=无界）。全仓 3 处默认值funnel
-  # 之一——Execution.execute/2、Gateway.complete/3 同类，三处必须同步，否则任一处漏改
-  # 就有调用路径绕过止血阀（实测：正文起草 purpose: :writer 走的正是 execution.ex 那处，
-  # 曾经真实跑到 36000+ token 未停）。
+  # 默认参数必须经 InferenceParams.new/1 保留输出预算；不使用裸 struct。
   @spec execute(Provider.request_ir(), String.t() | nil, InferenceParams.t(), keyword()) ::
           execution_result()
   def execute(
@@ -287,29 +281,6 @@ defmodule NovelAgent.Provider.Gateway do
       system_identity_ref: SystemIdentity.identity_ref(),
       finite_mode: Map.get(ir.projection, :finite_mode)
     }
-  end
-
-  @doc """
-  便捷入口：执行已选定的 RequestIR，只返回 final `%Result{}`。
-
-  这是 `execute/4` 的便利投影——仍走同一 provider execution stream、同一实际 route
-  能力门与同一 `CallRef/RunRef` 绑定，不是第二条执行路径。需要 ProviderRun / 事件
-  事实的调用方应直接消费 `execute/4`。`prompt` 必须是已选定的 `%RequestIR{}`。
-  LLM 不可用时返回 `{:error, error}`——不切换到替代执行路径，让上层告知用户。
-  """
-  @spec complete(Provider.request_ir(), String.t() | nil, InferenceParams.t()) :: result()
-  def complete(prompt, model \\ nil, params \\ InferenceParams.new()) do
-    case execute(prompt, model, params) do
-      {:ok, %{result: %Result{} = result}} ->
-        {:ok, result}
-
-      {:error, %{error: error}} ->
-        Logger.warning(
-          "[提供者网关] #{default_provider()} 调用失败：#{get_in(error, [:message]) || inspect(error)}"
-        )
-
-        {:error, error}
-    end
   end
 
   @doc """

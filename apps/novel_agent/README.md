@@ -22,10 +22,11 @@ be found at <https://hexdocs.pm/novel_agent>.
 
 ## Provider adapter 索引（本机 + 云端）
 
-统一执行入口是 `Gateway.execute/5`（`Provider.execute/5` 为 adapter 唯一回调，
-`complete/4` 已退役）；adapter 只消费 canonical Request IR 投影，不自行拼 prompt。
+应用侧实际入口是 `Execution.execute/2`，经 canonical source 准备后调用 `Gateway.execute/4`；
+`Provider.execute/5` 为 adapter 唯一回调。旧 complete、dependency 与结果包装已退役；adapter 只消费 canonical Request IR 投影，不自行拼 prompt。
 配置来源：`config/config.exs` + 各环境配置，运行时选择由 `RuntimeConfig` 持有。
 
+- [execution.ex](lib/novel_agent/provider/execution.ex)：canonical source 准备、真实 Gateway 执行、同源事实回传。
 - [gateway.ex](lib/novel_agent/provider/gateway.ex)：provider registry、descriptor（label/endpoint/api_key/thinking/streaming）、按实际 route 单次解析配置并派生能力事实、执行边界。
 - [provider.ex](lib/novel_agent/provider/provider.ex)：adapter behaviour（唯一 `execute/5`）。
 - [openai_compatible.ex](lib/novel_agent/provider/openai_compatible.ex)：OpenAI 兼容共享基类（Chat wire 投影、tools、流式、usage、reasoning_effort/thinking 策略）。

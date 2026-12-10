@@ -17,7 +17,7 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
 
   defp canonical_message(%{role: "user", content: content}), do: TestRequestIR.author(content)
 
-  alias NovelAgent.Provider.Execution
+  alias NovelAgent.Provider.CancellationToken
   alias NovelAgent.Provider.Gemini
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.Kimi
@@ -182,12 +182,12 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
 
     test "halts stream consumption when provider execution token is cancelled" do
       test_pid = self()
-      {:ok, token} = Execution.start_cancellation_token(%{run_id: "run_openai_cancel_test"})
+      {:ok, token} = CancellationToken.start_link(%{run_id: "run_openai_cancel_test"})
 
       eventsource = fn _url, _body, _opts, on_data ->
         assert :cont == on_data.(sse_delta("先", "gpt-4o-mini"))
         send(test_pid, :first_chunk_consumed)
-        assert :ok = Execution.cancel(token, :author_cancelled)
+        assert :ok = CancellationToken.cancel(token, :author_cancelled)
         assert :halt == on_data.(sse_delta("后", "gpt-4o-mini"))
         {:ok, 200, ""}
       end

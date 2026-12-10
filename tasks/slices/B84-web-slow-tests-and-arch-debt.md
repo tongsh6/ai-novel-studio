@@ -45,6 +45,14 @@
 
 局部执行（Job wc_job_ltsleOZEXoRq-u01，exit 0）：Agent 138项零失败；前端13文件97项零失败；严格编译、改动文件格式检查、xref无环、arch_check、前端全量typecheck及改动文件Lint、git diff --check通过。仅运行无持久化依赖的Agent和前端测试；未创建数据库、未建工作树、未调用真实模型、未运行全量有库测试或桌面验收。后续优先核Application/Common/Agent承重测试的独立义务和当前可达历史协议，删除整组重复或退役机制，不为删减规模而削弱真实风险判据；不改变B91排期。
 
+### 第五批：退役无消费者的 Provider 依赖对象和 final-only 执行分支（2026-12-10）
+
+依据当前愿景与 VS-00L/UA-01 的统一执行职责，从全仓已跟踪生产源码、配置、脚本与测试核对调用：创作主链实际直接由 AuthoringAgent 调 Execution.execute/2（canonical source + opts），保留请求准备、真实路由、准入/执行回执、取消及实际采用请求与已提交消息。旧 Execution dependency/complete/result_fn 及多组 with_* 包装、合成 ProviderRun/Event/Output 的 result-only 注入分支，无当前生产消费者；Gateway.complete 同样无现役调用者。整套退役，而非拆文件或增加替代抽象。Result 只留实际 adapter 输出，不重复挂载执行身份与事件；这些事实继续由同一完整 execution result 承担。历史 UA-01 迁移交付与真实验收原件保留，现役契约前向收敛，不保留旧调用接口。
+
+测试删除旧依赖构造、结果投影、配置包装及重复 smoke；已有真实执行测试合并独立事件顺序、调用/运行/输出同源、拒绝不 dispatch、实际流可见性、取消、DeepSeek 配置/路由、日志脱敏等判据。取消直接调用 CancellationToken，不通过测试专属 wrapper；Gateway 测试改用实际 execute 入口。未新建测试框架、fixture 或平行职责。此批只处理 Provider 旧包装路径，未宣称 Common/Application 等其他测试资产已治理完。
+
+实测 Job wc_job_tLxzrTop3jALUHKs exit 0：生产及测试环境严格编译、xref 无环、arch_check 通过，Agent 全量 132/132，改动文件格式及 git diff --check 通过。生产与测试源码差分仅用于事实观察，不设规模目标。不启动持久化、不建库、不建工作树、不调用真实模型；完整数据库集成与真实桌面仍未在本批重验。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

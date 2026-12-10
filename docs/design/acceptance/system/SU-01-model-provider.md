@@ -206,7 +206,7 @@
 |---|---|
 | 用户视角 | 我切换 provider 后，新发送的一轮消息用新模型回复 |
 | 期望结果 | Gateway 用新 provider 发起 complete；trace/log 可看出 provider |
-| 当前证据 | `RuntimeConfig` 覆盖默认 provider；`Gateway.complete/3` 已按 runtime provider 路由；测试覆盖切换到 DeepSeek 后 complete 走 DeepSeek adapter |
+| 当前证据 | `RuntimeConfig` 覆盖默认 provider；`Gateway.execute/4` 按 runtime provider 路由；测试直接核切换到 DeepSeek 后真实 adapter 请求（2026-12-10 退役 complete 包装） |
 | 当前状态 | 已验收 |
 | 缺口类型 | 补真实页面验收 + 补 provider/model trace |
 | 优先级 | P0 |
@@ -248,7 +248,7 @@
 | SC-SU01-B2 配置 API Key | Key 默认隐藏，可测试连接，保存后不进项目仓库 | SU-I3；Tauri desktop local secret storage | `modelProvider.ts`；`frontend/src-tauri/src/lib.rs` local file secret command；ProviderController options filtering | frontend secret fallback 测试；Rust payload/profile/local-file 测试；Phoenix filter 参数；native verifier secret redaction 测试 | `su01-api-key-secret-redaction`；`su01-local-secret-file-roundtrip` | 已验收 | 当前 local-file 路径已闭环；live vendor 错误矩阵归入 B3 | 后续回归矩阵 | P1 | `SU01-provider-failure-matrix` |
 | SC-SU01-B3 配置 endpoint 并从实时模型列表选择 model | endpoint 独立配置；模型列表来自 provider 实时 API；非法 URL 阻断 | SU-I2/SU-I3；`POST /api/provider/models` | `Gateway.provider_models/1`；DeepSeek/Anthropic/LM Studio adapters；`WorkspaceChat` model select | Gateway/Web/frontend client 测试 | `su01-provider-endpoint-validation`；`su01-provider-model-list-success` | 部分实现 | 云端 provider 由外部 HTTP boundary harness，不证明 live vendor 账号；失败矩阵不足 | live vendor / 云端本地失败矩阵 | P1 | `SU01-provider-failure-matrix` |
 | SC-SU01-B4 手动测试连接 | 成功/失败都有即时反馈，失败保留配置 | SU-I2；`POST /api/provider/test` | `Gateway.test_provider/1`；`ProviderController.test/2`；`WorkspaceChat` test button | Gateway/Web/frontend client 测试 | `su01-model-provider-switching` 覆盖成功；`su01-provider-endpoint-validation` 覆盖非法输入阻断；`su01-provider-test-failure-ui` 覆盖失败反馈、草稿保留、无 turn/runtime 副作用和恢复成功 | 已验收 | live vendor 错误矩阵归入 B3 后续，不影响 B4 合同 | 后续回归矩阵 | P1 | `SU01-provider-failure-matrix` |
-| SC-SU01-C1 切换后下一轮用新 provider | 新 turn 经新 provider complete | SU-I2；provider runtime routing；provider/model audit log | `RuntimeConfig`；`Gateway.complete/3`；business JSONL | Gateway runtime routing 测试 | `su01-model-provider-switching` 的 `provider_gateway.complete.done provider=stub`（历史离线验证；Stub 已移出生产） | 已验收 | 无 | 真实供应商矩阵待补 | P1 | `SU01-provider-failure-matrix` |
+| SC-SU01-C1 切换后下一轮用新 provider | 新 turn 经新 provider complete | SU-I2；provider runtime routing；provider/model audit log | `RuntimeConfig`；`Gateway.execute/4`；business JSONL | Gateway runtime routing 测试 | `su01-model-provider-switching` 的 `provider_gateway.complete.done provider=stub`（历史离线验证；Stub 已移出生产） | 已验收 | 无 | 真实供应商矩阵待补 | P1 | `SU01-provider-failure-matrix` |
 | SC-SU01-C2 切换 provider 不丢对话 | 当前作品、历史消息和 Channel 不丢 | SU-I4 | `WorkspaceChat` Dialog 状态；Channel 连接；message state | frontend contract 间接覆盖 | `su01-model-provider-switching` 断言切换后消息仍可见 | 已验收 | 无 | 长会话/历史恢复矩阵待补 | P2 | 后续回归矩阵 |
 | SC-SU01-C3 配置安全存储 | API Key 和 provider 偏好落安全位置，不进仓库/日志/UI | SU-I3；desktop profile isolation | Tauri preferences；profile-scoped `provider-secrets.json`；secret storage capability command；backend runtime in-memory | Rust profile/local-file/0600 测试；Rust secret storage capability 测试；frontend no-localStorage secret 测试；frontend `local_file` capability helper 测试；native verifier local-file roundtrip 测试 | `su01-api-key-secret-redaction`；`su01-local-secret-file-roundtrip` | 已验收 | 当前产品决策已从 OS Keychain/unsupported 分支改为所有桌面平台同一 local-file 机制；Windows/Linux 页面矩阵降为后续平台回归，不再是 SU-01 C3 blocker | 后续平台回归矩阵 / 安全策略强化 | P2 | 后续平台回归 |
 
@@ -274,7 +274,7 @@
 | SU01-GAP-01 | health 响应不返回 model | 已补：health 响应返回 provider/model，前端徽标消费同一契约 | 保持 `su01-provider-health-model` 作为回归验证；后续设置页复用该契约 | P1 |
 | SU01-GAP-02 | disconnected health 无测试 | 已补：controller/application 测试覆盖 disconnected 时仍保留 provider/model metadata；`su01-lmstudio-disconnected-health` 覆盖真实工作台 LM Studio 未启动断开态 | 后续补 endpoint 错误、真实启动/关闭、返回异常等矩阵 | P0 |
 | SU01-GAP-03 | provider registry 未暴露 | 已补：`GET /api/provider/options` 返回可选 provider 且不含 secret | 保持 Web/controller/client 测试；补真实页面验收 | P1 |
-| SU01-GAP-04 | 运行时 provider 选择缺失 | 已补：`RuntimeConfig` + `configure_provider` + `Gateway.complete` runtime routing | 补真实页面下一轮 provider 证据 | P0 |
+| SU01-GAP-04 | 运行时 provider 选择缺失 | 已补：`RuntimeConfig` + `configure_provider` + `Gateway.execute` runtime routing | 补真实页面下一轮 provider 证据 | P0 |
 | SU01-GAP-05 | API Key 安全存储缺设计 | 已补：Tauri app config 保存非 secret 偏好，API Key 写入同 profile 的 `provider-secrets.json`（unix 0600）；后端进程内 runtime；`get_model_provider_secret_storage_status` 返回 `available=true/kind=local_file`；`su01-api-key-secret-redaction` 已证明 fake Key 不进入 options/browser fallback/UI/业务日志/backend log；`su01-local-secret-file-roundtrip` 已证明真实 Tauri WebView 保存后重启读回本地 secret 文件，且 fake Key 不进入偏好文件、options、业务日志或 backend log | 后续只做平台回归矩阵或更强 secret backend 策略强化 | P2 |
 | SU01-GAP-06 | endpoint/model UI 缺失 | 已补：模型设置 Dialog 支持 endpoint，并通过供应商实时模型列表选择 model；保存失败的 Tauri payload 命名根因已修；非法 endpoint 校验已由 `su01-provider-endpoint-validation` 证明；模型列表成功矩阵已由 `su01-provider-model-list-success` 证明；测试连接失败反馈和恢复已由 `su01-provider-test-failure-ui` 证明 | 补 live vendor / 云端供应商真实错误矩阵 | P1 |
 | SU01-GAP-07 | 切换后 trace/log 不标 provider | 已补：`provider_gateway.complete.start/done/error` 记录 provider/model/duration/error，不含 prompt/secret | 保持 Gateway 日志测试和 `su01-model-provider-switching` 验收 | P1 |

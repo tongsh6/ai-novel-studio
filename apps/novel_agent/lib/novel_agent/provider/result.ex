@@ -2,26 +2,18 @@ defmodule NovelAgent.Provider.Result do
   @moduledoc """
   Provider 调用统一结果。
 
-  所有 adapter 必须返回此 struct。Provider execution boundary 会把终态
-  ProviderRun / ProviderOutput / ProviderEvent refs 附回本结果，供仍在迁移期的
-  final-result caller 关联同一 execution stream。
+  只承载 adapter 的实际输出内容、用量、终止与工具事实；
+  ProviderRun / ProviderOutput / ProviderEvent 由同一执行结果独立承载。
   """
 
   alias NovelAgent.Provider.Usage
-  alias NovelCommon.Contracts.ProviderEvent
-  alias NovelCommon.Contracts.ProviderOutput
-  alias NovelCommon.Contracts.ProviderRun
 
   defstruct [
     :content,
     :usage,
     :termination,
     tool_calls: [],
-    provider_state: %{},
-    provider_call_ref: nil,
-    provider_run_ref: nil,
-    provider_output: nil,
-    provider_events: []
+    provider_state: %{}
   ]
 
   @type t :: %__MODULE__{
@@ -29,11 +21,7 @@ defmodule NovelAgent.Provider.Result do
           usage: Usage.t() | nil,
           termination: map() | nil,
           tool_calls: [map()],
-          provider_state: map(),
-          provider_call_ref: String.t() | nil,
-          provider_run_ref: String.t() | nil,
-          provider_output: ProviderOutput.t() | nil,
-          provider_events: [ProviderEvent.t()]
+          provider_state: map()
         }
 
   @doc "创建一个 Result。"
@@ -47,28 +35,6 @@ defmodule NovelAgent.Provider.Result do
       provider_state: Keyword.get(opts, :provider_state, %{})
     }
   end
-
-  @doc """
-  Attach unified provider execution facts to a final result.
-
-  This keeps compatibility callers on the same provider execution stream while
-  CP4 migrates them away from ad-hoc completion-only shapes.
-  """
-  @spec with_execution(t(), map()) :: t()
-  def with_execution(
-        %__MODULE__{} = result,
-        %{provider_run: %ProviderRun{} = run, output: %ProviderOutput{} = output} = execution
-      ) do
-    %{
-      result
-      | provider_call_ref: output.provider_call_ref || run.provider_call_ref,
-        provider_run_ref: output.provider_run_ref || run.provider_run_id,
-        provider_output: output,
-        provider_events: Map.get(execution, :events, [])
-    }
-  end
-
-  def with_execution(%__MODULE__{} = result, _execution), do: result
 
   defp normalize_tool_calls(calls) when is_list(calls) do
     Enum.filter(calls, &is_map/1)

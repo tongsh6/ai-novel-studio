@@ -247,7 +247,7 @@ def review(state, draft) do
   } do
     # 调用 Provider
     Tracer.with_span "provider.complete" do
-      Provider.Gateway.complete(messages, params)
+      Provider.Gateway.execute(selected_request, model, params, opts)
     end
     
     # 写 tentative artifact

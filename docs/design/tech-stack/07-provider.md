@@ -390,7 +390,7 @@ end
 
 ## 10. 与 Authority / Budget 横切的关系
 
-每次 `Gateway.complete/3` 调用前：
+每次实际 `Gateway.execute/4` 调用前（2026-12-10：旧 complete 包装已退役）：
 
 1. `Authority.Gate.check/3` 验证 Agent 有权调此 provider + model
 2. `Budget.Meter.allocate/3` 预分配 token / cost 配额

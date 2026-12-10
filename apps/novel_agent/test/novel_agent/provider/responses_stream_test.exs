@@ -9,7 +9,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
 
   use ExUnit.Case, async: true
 
-  alias NovelAgent.Provider.Execution
+  alias NovelAgent.Provider.CancellationToken
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.OpenAI
   alias NovelAgent.Test.RequestIRFixture, as: TestRequestIR
@@ -243,7 +243,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
   end
 
   test "provider execution token 取消时停止消费流并以 cancelled 终态结束" do
-    {:ok, token} = Execution.start_cancellation_token(%{run_id: "run_responses_cancel_test"})
+    {:ok, token} = CancellationToken.start_link(%{run_id: "run_responses_cancel_test"})
     test_pid = self()
 
     eventsource = fn _url, _body, _opts, on_data ->
@@ -258,7 +258,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
                )
 
       send(test_pid, :first_chunk_consumed)
-      assert :ok = Execution.cancel(token, :author_cancelled)
+      assert :ok = CancellationToken.cancel(token, :author_cancelled)
 
       assert :halt ==
                on_data.(
