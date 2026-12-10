@@ -91,6 +91,7 @@
 | [B97-author-creative-assets.md](B97-author-creative-assets.md) | 作者个人素材的跨作品授权、只读求证与采纳边界。Issue #3 的设计入口，与 B55 风格治理、B79 书稿迁入分别承接。 |
 | [B98-work-reference-library.md](B98-work-reference-library.md) | Issue #1 的本书资料分类、来源与按需引用。 |
 | [B99-character-and-faction-views.md](B99-character-and-faction-views.md) | Issue #2 的人物关系图、势力快照、关键变动与作者纠正。 |
+| [B100-multimodal-authoring.md](B100-multimodal-authoring.md) | 多模态创作能力设计入口；以小说封面核定现有 Agent、图像能力及与 B97/B98 的素材职责，设计评审后再规划实施。 |
 | [bidirectional-gaps-optimization.md](bidirectional-gaps-optimization.md) | 双向沟通历史计划（2026-11-04 审核）；E2 双 Channel 重复已源头重构（05340350），剩余验收与状态以原计划为准。 |
 | [B30-chapter-structure-maintenance.md](B30-chapter-structure-maintenance.md) | **done（2026-10-27，CP0–CP5 + 完成审计后原生补验收口）**：既有章节重编号/结构维护与卷章类型边界；`maintain_chapter_structure`、old→new 变更计划、两阶段原子 seq 事务、采纳 renumber effect、蓝图 object_kind 防护、ref-first 消费者迁移；原生确定性矩阵（场景1 36/36、场景2 12/12）+ strata/iq3_s scoped 真实模型原生 26/26（T1 采纳全链/T2 越界澄清零写入，不冒充全矩阵）；档案类型边界缺陷修复（`e83c06c5`）+ 原生 T8 6/6；失败批次只读保留；stage 存量清理需授权。 |
 | [B31-author-reply-run-binding.md](B31-author-reply-run-binding.md) | 作者补充输入与待回复任务的稳定绑定；包含原生五场景、问题源动作、目标版本、持久化与三次恢复证据，以及历史失败批次和已登记限制。执行状态见原任务。 |

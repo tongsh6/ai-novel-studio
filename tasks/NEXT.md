@@ -48,6 +48,7 @@
 | 24 | [B97 · 作者个人素材](slices/B97-author-creative-assets.md) | CP0 设计。跨作品复用一份独立原件，需要作者指定使用范围。 |
 | 25 | [B98 · 本书资料库](slices/B98-work-reference-library.md) | CP0 设计。参考史料、外部出处和本书正式设定有不同权威性。 |
 | 26 | [B99 · 人物与势力关系](slices/B99-character-and-faction-views.md) | CP0 设计。依据本书关系显示、查看出处、纠正与刷新，有势力题材再呈现事件。 |
+| 27 | [B100 · 多模态创作能力设计](slices/B100-multimodal-authoring.md) | 仅 CP0。以封面为真实消费者，核定现有能力、素材职责及设计；评审后再拆实施任务，不打断主线。 |
 
 ## 阻塞与条件项
 
