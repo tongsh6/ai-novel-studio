@@ -1,6 +1,6 @@
 # VS-00G 设定盘点运行链
 
-- 状态：**todo（2026-12-09，恢复从正文整理设定与处理暂定内容的产品任务）**。作者可以先写书，在需要时让同一创作伙伴整理档案。未确认的想法要与作品事实区分。当前入口见[从书稿整理设定](#从书稿整理设定)。独立盘点服务与工作假定管理子系统按 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 退役。
+- 状态：**doing（2026-12-11，实际《雾渡》盘点已启动、部分作者裁决与后继档案读取通过；原文来源绑定缺口待收口；2026-12-09 恢复从正文整理设定与处理暂定内容的产品任务）**。作者可以先写书，在需要时让同一创作伙伴整理档案。未确认的想法要与作品事实区分。当前入口见[从书稿整理设定](#从书稿整理设定)。独立盘点服务与工作假定管理子系统按 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 退役。
 - 所属完整闭环：VS-00G 承重事实完备性与补全回路 CP4/CP5
 - 历史 checkpoint：CP5a-d done（字段位+生命周期/盘点暂定候选/【暂定】注入/暂定设定区）。
   CP5e（SC-AU14-A2/A3）已有历史 Tauri 证据，是否当前 HEAD 复跑通过需另行核对；余项=触发 C、works 级假定、记忆类注入富化
@@ -14,6 +14,12 @@
 首例取同一书稿中一条明确写出的设定和一个正文未交代的动机。作者说“整理一下这几章的人物和设定”，创作伙伴按需读原文，列出处和未覆盖范围，供作者逐项采纳、编辑或舍弃。作者要带着暂定动机继续试写时，应能看到其暂定性质和依据。否决后，下一轮写作不能把它当成既定事实或自动重提，已确认的其他设定继续有效。保留作者主动盘点、因审读发现缺口而整理、对话内适时提议且可关闭的需求。分级暂用及三类产出的原裁决见契约 §8。先用一个作者动作核效果，专用运行角色、固定全量材料包、按章数催办的必要性另以作者负担和漏项判断。[AU-14 作者场景](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#1-我能做什么) · [暂定设定与作者裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#8-裁决记录2026-07-22-用户拍板--建议默认)
 
 当前工具分工和待核的读写边界见 [VS-00G 的统一主 Agent 盘点路径](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#统一主-agent-下的盘点路径)。本轮首例同时对照模型实际读到的原文与作者处理后的档案。
+
+**2026-12-11 真实盘点首例（基线 `a40888f5`）**。作者代理在实际 Tauri 同一《雾渡》前三章已经采纳、人物/记忆均为空的情况下，以自然语言要求整理「目前写出来的人物、他们之间的关系，还有雾渡的规矩和留下的疑问……主要以已经写好的这三章为准，没交代清楚的事情先留着，别替我把谜底定下来」。独立先读正式原文：沈砚离乡十八年、寄信送钱；柳三娘自述在其离家后半年嫁入；义庄棺木钱账上收讫付讫、施主身份未明；第三章旧稿的父亲自己施棺、四两八钱、前妻北坡均未采纳，不能成为正式事实。实际 `run_mxhwgj68_3` completed/21 canonical，read_archive(characters/rules)2、propose_character6、propose_world_setting6，全部12份仅 TENTATIVE；未 read_chapter 即声称依据正式三章，实际沈怀舟误标 ANTAGONIST 并混入已舍弃墓地信息、柳三娘年龄推定等。作者自然纠正「沈怀舟不是反派，北坡埋着前妻是我们已经删掉的想法，柳三娘的年龄也没定……先把沈砚和柳三娘的基本身份、关系，还有义庄棺木钱这条未解的线索整理清楚……告诉我正文里的哪些话能说明这些」。`run_mxhwj6u0_3kv` completed/13 canonical，read_chapter2（实际仅第一、二章，未读第三章却声称重读三章）、propose_character3（首次误用 revision 与章来源，character_revision_source_required1）、propose_world_setting1；实际生成3份新候选。引述仍有不符（例如「把信原样推回」不在当前正式原文，第三章引述不能仅凭自报认定实际重读）。不将候选文本自报出处当作程序证据。作者代理核准柳三娘中心身份关系与具体原文，将新候选 `art_mxhwjusa_3ly` 实际采纳为可继续修订的人物档案（含作者代理认可的解释性描述，不宣称全部自动提炼准确），生成 `5aeb5257-9449-40eb-ae34-71abf5744d94` ACCEPTED；真实舍弃错误 `art_mxhwgy55_v` 沈怀舟反派候选。其余13份本次候选待定，不批量采纳，不把待定等同事实。正式人物1、记忆0、三章原文及哈希不变。
+
+后继真实自然讨论 `run_mxhwo950_6dh` completed/9 canonical：作者说「刚才的整理我先确认了一部分，其他先不定……你看看现在已经确定的人物档案，和我聊聊柳三娘在这场丧事里应该怎么做才符合她这个人吧」。模型实际 read_archive(characters)1，返回唯一已采纳柳三娘及 material_version `52c9d90b328146380279cef0fd401846d8901b4a6397a73ed068ae46973496be`，其实际 tool observation 在后继物理 `pcall_mxhwqhx3_6du` 请求供应；回复准确说明唯一正式人物，讨论她作为实际操持丧事者的行动、情绪，不直接落档/生成候选，不再称沈怀舟反派。本次只证已确认档案读取与讨论消费，未证新正文使用、正式规则/伏笔采纳、暂用假定/否决后完整续写或全部 AU14。原文 `artifacts/slice-verify/p1-scenes-20261210/fact-inventory-first-acceptance.json`（350901 bytes，SHA256 `5df9d673ab9c9afc0b6cb74282c6757d21c117af2eb79c9fcd558494995e1ab2`），含三个实际 Run、15份新候选及裁决、正式人物/原稿、真实后继物理 observation；本轮资源全部回收，未改生产、不新库/worktree、不启动 B95。
+
+**当前实际应用缺口：提炼事实的来源资格与作者复核**。统一主 Agent 的现役契约要求「能绑定原文的提炼才可作为有出处的候选」。当前 `AgentTools.propose_character` 新建字段仅 Character.profile_keys，`propose_world_setting` 新建字段 title/content/category/tags；已有 revision/replacement 使用 CreativeMaterialBasis 绑定实际目标，但新建提案 `exec_propose` 只记录 source_turn_ref/source_tool_result_ref（生成回执），无具体原文来源绑定；adopt_character/adopt_world_setting 落正式对象时亦没有本次提炼的具体正文依据。可从历史重查生成行为，不等于证明该提炼依据真实当前正文。第一轮没有读原文也能提交号称从正文提炼的候选，第二轮自由文本引述仍无法机械核证。此为实际契约能力缺口，不等同应用应该保证模型理解力或所有提案语义准确。下一步在现役 VS-00G、CreativeMaterialBasis/真实观察、已有候选采纳和来源展示责任中核定最小完整方案；明确有据提炼、自由创作建议、作者明确确认的独立事实三者区别，保留真实版本/范围与实际供应，作者可查阅来源；未读取、被舍弃候选、失效版本不能被冒充为原文证据。不得要求所有自由创作提案都有旧正文依据，不以固定调用顺序、强制角色链、另建存储/盘点服务或 prompt 补偿解决；不得把作者采纳等同于文本来源证明。先核全部现有消费者和设计判据，复用而非新增平行机制；实际正文提炼和正式设定/未解线索裁决及后续写作消费仍待证。本轮不修改生产，不代签模型语义或文学质量。
 
 以下为原独立盘点运行链的分期及历史记录。B79 仍负责书稿迁入及作者明确授权的批次分析。
 
