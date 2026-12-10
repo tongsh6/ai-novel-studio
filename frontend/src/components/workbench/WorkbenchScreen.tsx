@@ -38,7 +38,7 @@ import { submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
-import { COMMON, WORKBENCH } from "../../lib/copy";
+import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
@@ -232,8 +232,11 @@ export function WorkbenchScreen() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      await restoreModelProviderPreferences().catch(() => undefined);
-      await refreshHealth();
+      let restoreFailed = false;
+      await restoreModelProviderPreferences().catch(() => {
+        restoreFailed = true;
+      });
+      await refreshHealth().catch(() => undefined);
       try {
         let all = await queryClient.fetchQuery(worksQuery());
         if (cancelled) return;
@@ -242,6 +245,7 @@ export function WorkbenchScreen() {
           all = await reloadWorks(queryClient);
         }
         if (!cancelled && all[0]) await loadWork(all[0].id);
+        if (!cancelled && restoreFailed) setStatusNotice(SETTINGS.restoreFailed);
       } catch {
         if (!cancelled) setStatusNotice(WORKBENCH.workOpenFailed);
       }
@@ -665,7 +669,10 @@ export function WorkbenchScreen() {
       {providerDialogOpen && (
         <ProviderSettingsDialog
           onClose={() => setProviderDialogOpen(false)}
-          onSaved={refreshHealth}
+          onSaveResult={async (saved) => {
+            if (saved) setStatusNotice(SETTINGS.savedNotice);
+            await refreshHealth();
+          }}
         />
       )}
 

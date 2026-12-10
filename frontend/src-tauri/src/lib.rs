@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 mod process_owner;
 use process_owner::OwnedProcess;
 
@@ -51,23 +54,18 @@ struct ModelProviderPreference {
 /// 几乎不增加安全收益（真实风险是泄进 git/日志/备份，靠 .gitignore + 不打日志解决），
 /// 却带来手写 FFI、仅 macOS、依赖稳定代码签名、每次启动弹密码等沉重成本。
 /// 决策与威胁模型见 docs/design/acceptance/system/SU-01-model-provider.md。
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct ProviderSecrets {
     #[serde(default)]
     api_keys: HashMap<String, String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SetModelProviderSettingsInput {
-    selected_provider: String,
     provider: String,
     model: Option<String>,
     endpoint: Option<String>,
-    thinking: Option<String>,
-    reasoning_effort: Option<String>,
-    #[serde(default)]
-    purpose_models: Option<HashMap<String, String>>,
     api_key: Option<String>,
     #[serde(default)]
     clear_api_key: bool,
@@ -90,7 +88,6 @@ struct ModelProviderPreferenceStatus {
 }
 
 const MAX_ASSISTANT_DISPLAY_NAME_LENGTH: usize = 20;
-const MAX_PROVIDER_FIELD_LENGTH: usize = 200;
 const MAX_DESKTOP_PROFILE_LENGTH: usize = 40;
 const MODEL_PROVIDER_IDS: [&str; 13] = [
     "stub",
@@ -192,16 +189,21 @@ fn read_preferences(app: &tauri::AppHandle) -> Result<Preferences, String> {
 }
 
 // Atomic visibility of a complete file, not a power-loss transaction or external-editor coordination.
-fn write_preference_value(path: &Path, value: &serde_json::Value) -> Result<(), String> {
-    use std::io::Write;
+fn writable_settings_file(path: &Path) -> Result<Option<std::fs::Metadata>, String> {
     let metadata = preference_metadata(path)?;
     if metadata
         .as_ref()
-        .is_some_and(|metadata| metadata.permissions().readonly())
+        .is_some_and(|m| m.permissions().readonly())
     {
-        return Err("preferences file is read-only".into());
+        return Err("settings file is read-only".into());
     }
-    let parent = path.parent().ok_or("preferences parent missing")?;
+    Ok(metadata)
+}
+
+fn write_settings_bytes(path: &Path, bytes: &[u8], secret: bool) -> Result<(), String> {
+    use std::io::Write;
+    let metadata = writable_settings_file(path)?;
+    let parent = path.parent().ok_or("settings parent missing")?;
     let id = PREFERENCE_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp = parent.join(format!(".preferences-{}-{id}.tmp", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
@@ -213,25 +215,31 @@ fn write_preference_value(path: &Path, value: &serde_json::Value) -> Result<(), 
     }
     let mut file = options
         .open(&temp)
-        .map_err(|e| format!("failed to stage preferences: {e}"))?;
+        .map_err(|e| format!("failed to stage settings: {e}"))?;
     let result = (|| {
-        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        file.write_all(&bytes)
-            .map_err(|e| format!("failed to write preferences: {e}"))?;
-        if let Some(metadata) = metadata {
+        file.write_all(bytes)
+            .map_err(|e| format!("failed to write settings: {e}"))?;
+        if secret {
+            restrict_secret_file_permissions(&temp)?;
+        } else if let Some(metadata) = metadata {
             file.set_permissions(metadata.permissions())
-                .map_err(|e| format!("failed to preserve preferences permissions: {e}"))?;
+                .map_err(|e| format!("failed to preserve settings permissions: {e}"))?;
         }
         file.sync_all()
-            .map_err(|e| format!("failed to sync preferences: {e}"))?;
+            .map_err(|e| format!("failed to sync settings: {e}"))?;
         drop(file);
-        preference_metadata(path)?;
-        std::fs::rename(&temp, path).map_err(|e| format!("failed to replace preferences: {e}"))
+        writable_settings_file(path)?;
+        std::fs::rename(&temp, path).map_err(|e| format!("failed to replace settings: {e}"))
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+fn write_preference_value(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    write_settings_bytes(path, &bytes, false)
 }
 
 fn update_preferences_at(
@@ -490,66 +498,101 @@ fn set_assistant_display_name(
 
 #[tauri::command]
 fn get_model_provider_settings(app: tauri::AppHandle) -> Result<ModelProviderSettings, String> {
-    let preferences = read_preferences(&app)?;
-    settings_with_key_state(&app, &preferences.model_provider)
+    let _guard = PREFERENCES_LOCK.lock().map_err(|e| e.to_string())?;
+    let preferences: Preferences =
+        serde_json::from_value(read_preference_value(&preferences_path(&app)?)?)
+            .map_err(|e| e.to_string())?;
+    let secrets = read_provider_secrets_at(&provider_secrets_path(&app)?)?;
+    Ok(settings_with_key_state(
+        &preferences.model_provider,
+        &secrets,
+    ))
 }
 
 #[tauri::command]
 fn set_model_provider_settings(
     app: tauri::AppHandle,
     input: SetModelProviderSettingsInput,
-) -> Result<ModelProviderSettings, String> {
-    let selected_provider = normalize_provider_id(input.selected_provider)?;
-    let provider = normalize_provider_id(input.provider)?;
-    let api_key = normalize_optional_text(input.api_key, usize::MAX);
-
-    if input.clear_api_key {
-        delete_provider_api_key(&app, &provider)?;
-    } else if let Some(key) = api_key {
-        set_provider_api_key(&app, &provider, &key)?;
-    }
-
-    let updated = ModelProviderPreference {
-        model: normalize_optional_text(input.model, MAX_PROVIDER_FIELD_LENGTH),
-        endpoint: normalize_optional_text(input.endpoint, MAX_PROVIDER_FIELD_LENGTH),
-        thinking: normalize_provider_thinking(input.thinking),
-        reasoning_effort: normalize_optional_text(
-            input.reasoning_effort,
-            MAX_PROVIDER_FIELD_LENGTH,
-        ),
-        purpose_models: normalize_purpose_models(input.purpose_models),
-    };
-    let preferences = set_provider_preferences_at(
-        &preferences_path(&app)?,
-        &selected_provider,
-        &provider,
-        &updated,
-    )?;
-    settings_with_key_state(&app, &preferences.model_provider)
+) -> Result<(), String> {
+    set_provider_preferences_at(&preferences_path(&app)?, input)
 }
 
+// Only the visible editor's admitted fields are written. Other provider
+// preferences and B85 windows remain in the original shared document.
+// This is one in-process update, not a power-loss transaction over two files.
 fn set_provider_preferences_at(
     path: &Path,
-    selected_provider: &str,
-    provider: &str,
-    updated: &ModelProviderPreference,
-) -> Result<Preferences, String> {
-    update_preferences_at(path, |value| {
-        let settings = preference_object(value, "model_provider")?;
-        settings.insert(
-            "selected_provider".into(),
-            serde_json::json!(selected_provider),
-        );
-        let providers = settings
-            .entry("providers")
-            .or_insert_with(|| serde_json::json!({}));
-        let current = preference_object(providers, provider)?;
-        let fields = serde_json::to_value(updated).map_err(|e| e.to_string())?;
-        for (key, value) in fields.as_object().ok_or("invalid provider update")? {
-            current.insert(key.clone(), value.clone());
+    input: SetModelProviderSettingsInput,
+) -> Result<(), String> {
+    let provider = normalize_provider_id(input.provider)?;
+    let api_key = normalize_optional_text(input.api_key);
+    if input.clear_api_key && api_key.is_some() {
+        return Err("cannot set and clear the same provider key".into());
+    }
+
+    let _guard = PREFERENCES_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut value = read_preference_value(path)?;
+    writable_settings_file(path)?;
+    let settings = preference_object(&mut value, "model_provider")?;
+    settings.insert("selected_provider".into(), serde_json::json!(provider));
+    let providers = settings
+        .entry("providers")
+        .or_insert_with(|| serde_json::json!({}));
+    let current = preference_object(providers, &provider)?;
+    current.insert(
+        "model".into(),
+        serde_json::json!(normalize_optional_text(input.model)),
+    );
+    current.insert(
+        "endpoint".into(),
+        serde_json::json!(normalize_optional_text(input.endpoint)),
+    );
+    serde_json::from_value::<Preferences>(value.clone())
+        .map_err(|e| format!("invalid preferences update: {e}"))?;
+
+    if !input.clear_api_key && api_key.is_none() {
+        return write_preference_value(path, &value);
+    }
+
+    let secret_path = path.with_file_name(PROVIDER_SECRETS_FILE);
+    let original = if writable_settings_file(&secret_path)?.is_some() {
+        Some(std::fs::read(&secret_path).map_err(|_| "failed to read provider secrets")?)
+    } else {
+        None
+    };
+    let mut secrets = decode_provider_secrets(original.as_deref())?;
+    let changed = if input.clear_api_key {
+        secrets.api_keys.remove(&provider).is_some()
+    } else if let Some(key) = api_key {
+        if secrets.api_keys.get(&provider) == Some(&key) {
+            false
+        } else {
+            secrets.api_keys.insert(provider, key);
+            true
         }
-        Ok(())
-    })
+    } else {
+        false
+    };
+
+    if changed {
+        write_provider_secrets_at(&secret_path, &secrets)?;
+    }
+    if let Err(error) = write_preference_value(path, &value) {
+        if changed {
+            let rollback = match original {
+                Some(bytes) => write_settings_bytes(&secret_path, &bytes, true),
+                None => std::fs::remove_file(&secret_path).map_err(|e| e.to_string()),
+            };
+            if rollback.is_err() {
+                return Err(
+                    "preferences save failed; provider secret restoration could not be confirmed"
+                        .into(),
+                );
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -558,7 +601,13 @@ fn get_model_provider_api_key(
     provider: String,
 ) -> Result<Option<String>, String> {
     let provider = normalize_provider_id(provider)?;
-    get_provider_api_key(&app, &provider)
+    let _guard = PREFERENCES_LOCK.lock().map_err(|e| e.to_string())?;
+    let secrets = read_provider_secrets_at(&provider_secrets_path(&app)?)?;
+    Ok(secrets
+        .api_keys
+        .get(&provider)
+        .filter(|key| !key.is_empty())
+        .cloned())
 }
 
 fn normalize_work_id(work_id: String) -> Result<String, String> {
@@ -627,46 +676,19 @@ fn normalize_desktop_profile(value: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn normalize_optional_text(value: Option<String>, max_len: usize) -> Option<String> {
+fn normalize_optional_text(value: Option<String>) -> Option<String> {
     let trimmed = value?.trim().to_string();
     if trimmed.is_empty() {
-        return None;
-    }
-
-    Some(trimmed.chars().take(max_len).collect())
-}
-
-/// D6 按用途分模型（tasks/slices/D6-purpose-model-routing.md）：只收白名单用途键与
-/// 非空模型名，未知键/空值一律丢弃（跟随全局）。
-const PURPOSE_ROUTE_KEYS: [&str; 4] = ["writer", "planner", "evaluator", "fact_inventory"];
-
-fn normalize_purpose_models(value: Option<HashMap<String, String>>) -> HashMap<String, String> {
-    let mut result = HashMap::new();
-    if let Some(map) = value {
-        for key in PURPOSE_ROUTE_KEYS {
-            if let Some(model) =
-                normalize_optional_text(map.get(key).cloned(), MAX_PROVIDER_FIELD_LENGTH)
-            {
-                result.insert(key.to_string(), model);
-            }
-        }
-    }
-    result
-}
-
-fn normalize_provider_thinking(value: Option<String>) -> Option<String> {
-    match value.as_deref() {
-        Some("enabled") => Some("enabled".into()),
-        Some("disabled") => Some("disabled".into()),
-        _ => None,
+        None
+    } else {
+        Some(trimmed)
     }
 }
 
 fn settings_with_key_state(
-    app: &tauri::AppHandle,
     preferences: &ModelProviderPreferences,
-) -> Result<ModelProviderSettings, String> {
-    let secrets = read_provider_secrets(app)?;
+    secrets: &ProviderSecrets,
+) -> ModelProviderSettings {
     let mut providers = HashMap::new();
 
     for provider in MODEL_PROVIDER_IDS {
@@ -683,15 +705,15 @@ fn settings_with_key_state(
                 thinking: stored.thinking,
                 reasoning_effort: stored.reasoning_effort,
                 purpose_models: stored.purpose_models,
-                api_key_configured: provider_secret_present(&secrets, provider),
+                api_key_configured: provider_secret_present(secrets, provider),
             },
         );
     }
 
-    Ok(ModelProviderSettings {
+    ModelProviderSettings {
         selected_provider: preferences.model_provider_selected(),
         providers,
-    })
+    }
 }
 
 trait ModelProviderSelection {
@@ -713,63 +735,30 @@ fn provider_secrets_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(profiled_config_dir(app)?.join(PROVIDER_SECRETS_FILE))
 }
 
-fn read_provider_secrets(app: &tauri::AppHandle) -> Result<ProviderSecrets, String> {
-    read_provider_secrets_at(&provider_secrets_path(app)?)
-}
-
-fn write_provider_secrets(app: &tauri::AppHandle, secrets: &ProviderSecrets) -> Result<(), String> {
-    write_provider_secrets_at(&provider_secrets_path(app)?, secrets)
-}
-
-fn get_provider_api_key(app: &tauri::AppHandle, provider: &str) -> Result<Option<String>, String> {
-    let secrets = read_provider_secrets(app)?;
-    Ok(secrets
-        .api_keys
-        .get(provider)
-        .filter(|value| !value.is_empty())
-        .cloned())
-}
-
-fn set_provider_api_key(
-    app: &tauri::AppHandle,
-    provider: &str,
-    api_key: &str,
-) -> Result<(), String> {
-    let mut secrets = read_provider_secrets(app)?;
-    secrets
-        .api_keys
-        .insert(provider.to_string(), api_key.to_string());
-    write_provider_secrets(app, &secrets)
-}
-
-fn delete_provider_api_key(app: &tauri::AppHandle, provider: &str) -> Result<(), String> {
-    let mut secrets = read_provider_secrets(app)?;
-    if secrets.api_keys.remove(provider).is_some() {
-        write_provider_secrets(app, &secrets)?;
+fn decode_provider_secrets(bytes: Option<&[u8]>) -> Result<ProviderSecrets, String> {
+    match bytes {
+        None => Ok(ProviderSecrets::default()),
+        Some(bytes) if bytes.iter().all(|byte| byte.is_ascii_whitespace()) => {
+            Ok(ProviderSecrets::default())
+        }
+        Some(bytes) => {
+            serde_json::from_slice(bytes).map_err(|_| "failed to parse provider secrets".into())
+        }
     }
-    Ok(())
 }
 
 fn read_provider_secrets_at(path: &Path) -> Result<ProviderSecrets, String> {
-    match std::fs::read_to_string(path) {
-        Ok(contents) if contents.trim().is_empty() => Ok(ProviderSecrets::default()),
-        Ok(contents) => serde_json::from_str(&contents)
-            .map_err(|error| format!("failed to parse provider secrets: {error}")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(ProviderSecrets::default())
-        }
-        Err(error) => Err(format!("failed to read provider secrets: {error}")),
+    if preference_metadata(path)?.is_none() {
+        return decode_provider_secrets(None);
     }
+    let bytes = std::fs::read(path).map_err(|_| "failed to read provider secrets")?;
+    decode_provider_secrets(Some(&bytes))
 }
 
 fn write_provider_secrets_at(path: &Path, secrets: &ProviderSecrets) -> Result<(), String> {
-    let contents = serde_json::to_string_pretty(secrets)
-        .map_err(|error| format!("failed to encode provider secrets: {error}"))?;
-
-    std::fs::write(path, contents)
-        .map_err(|error| format!("failed to write provider secrets: {error}"))?;
-
-    restrict_secret_file_permissions(path)
+    let bytes =
+        serde_json::to_vec_pretty(secrets).map_err(|_| "failed to encode provider secrets")?;
+    write_settings_bytes(path, &bytes, true)
 }
 
 fn provider_secret_present(secrets: &ProviderSecrets, provider: &str) -> bool {
@@ -931,7 +920,10 @@ fn validate_local_database_path(db: &Path) -> Result<(), String> {
     let physical = db
         .to_str()
         .ok_or_else(|| "database path must be valid UTF-8".to_string())?;
-    if physical.chars().any(|c| matches!(c, '?' | '#' | '%' | '\0')) {
+    if physical
+        .chars()
+        .any(|c| matches!(c, '?' | '#' | '%' | '\0'))
+    {
         return Err("database path contains unsupported URI delimiters".into());
     }
     if !db.is_absolute() {
@@ -940,7 +932,8 @@ fn validate_local_database_path(db: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
-        if !matches!(db.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))) {
+        if !matches!(db.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        {
             return Err("database requires a local Windows drive; UNC is not supported".into());
         }
     }
@@ -964,8 +957,12 @@ fn ensure_user_database(app: &tauri::AppHandle, data_dir: &Path) -> Result<(), S
     }
 
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-    let approved = app.dialog()
-        .message(format!("首次使用需要创建本地作品数据库：\n{}\n是否初始化工作区？", db.display()))
+    let approved = app
+        .dialog()
+        .message(format!(
+            "首次使用需要创建本地作品数据库：\n{}\n是否初始化工作区？",
+            db.display()
+        ))
         .title("创建本地工作区")
         .buttons(MessageDialogButtons::OkCancel)
         .blocking_show();
@@ -999,7 +996,6 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         .try_clone()
         .map_err(|error| format!("failed to clone sidecar log handle: {error}"))?;
 
-
     // 用户系统配置的模型上下文窗口：从 preferences.json 读取（profile 隔离），
     // 渲染成 provider:window,... 注入 sidecar。坏偏好/缺省时保持代码默认表。
     let context_windows = read_preferences(app)
@@ -1024,28 +1020,34 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         if state.closing.load(Ordering::Acquire) || slot.is_some() {
             return Err("sidecar owner is closed or already occupied".into());
         }
-        let child = OwnedProcess::spawn_parent_watched(bin.as_os_str(), &["start".into()], |command| {
-            command
-                .current_dir(&data_dir)
-                .env("NOVEL_DATA_DIR", &data_dir)
-                .env("PHOENIX_PORT", SIDECAR_PORT)
-                .env("RELEASE_DISTRIBUTION", "none")
-                .stdin(Stdio::null())
-                .stdout(Stdio::from(stdout))
-                .stderr(Stdio::from(stderr));
-            // Windows inherits its native PATH. Unix GUI launchers may omit
-            // system utilities required by the Mix release shell script.
-            #[cfg(unix)]
-            {
-                let inherited = std::env::var_os("PATH").unwrap_or_default();
-                let paths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-                    .into_iter().map(PathBuf::from).chain(std::env::split_paths(&inherited));
-                if let Ok(path) = std::env::join_paths(paths) { command.env("PATH", path); }
-            }
-            if let Some(value) = window_overrides.as_deref() {
-                command.env("NOVEL_CONTEXT_WINDOW_OVERRIDES", value);
-            }
-        }).map_err(|error| format!("failed to spawn owned sidecar: {error}"))?;
+        let child =
+            OwnedProcess::spawn_parent_watched(bin.as_os_str(), &["start".into()], |command| {
+                command
+                    .current_dir(&data_dir)
+                    .env("NOVEL_DATA_DIR", &data_dir)
+                    .env("PHOENIX_PORT", SIDECAR_PORT)
+                    .env("RELEASE_DISTRIBUTION", "none")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::from(stdout))
+                    .stderr(Stdio::from(stderr));
+                // Windows inherits its native PATH. Unix GUI launchers may omit
+                // system utilities required by the Mix release shell script.
+                #[cfg(unix)]
+                {
+                    let inherited = std::env::var_os("PATH").unwrap_or_default();
+                    let paths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                        .into_iter()
+                        .map(PathBuf::from)
+                        .chain(std::env::split_paths(&inherited));
+                    if let Ok(path) = std::env::join_paths(paths) {
+                        command.env("PATH", path);
+                    }
+                }
+                if let Some(value) = window_overrides.as_deref() {
+                    command.env("NOVEL_CONTEXT_WINDOW_OVERRIDES", value);
+                }
+            })
+            .map_err(|error| format!("failed to spawn owned sidecar: {error}"))?;
         *slot = Some(child);
     }
 
@@ -1054,8 +1056,13 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
     if state.closing.load(Ordering::Acquire) {
         return Err("sidecar startup cancelled".into());
     }
-    let child = slot.as_mut().ok_or_else(|| "sidecar owner disappeared".to_string())?;
-    let exited = child.try_wait().map_err(|error| error.to_string())?.is_some();
+    let child = slot
+        .as_mut()
+        .ok_or_else(|| "sidecar owner disappeared".to_string())?;
+    let exited = child
+        .try_wait()
+        .map_err(|error| error.to_string())?
+        .is_some();
     if ready.is_ok() && !exited {
         return Ok(());
     }
@@ -1065,8 +1072,13 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         ready.unwrap_err()
     };
     match child.stop() {
-        Ok(()) => { slot.take(); Err(failure) }
-        Err(error) => Err(format!("{failure}; process tree cleanup not confirmed: {error}")),
+        Ok(()) => {
+            slot.take();
+            Err(failure)
+        }
+        Err(error) => Err(format!(
+            "{failure}; process tree cleanup not confirmed: {error}"
+        )),
     }
 }
 
@@ -1098,8 +1110,12 @@ fn shutdown_sidecar(app: &tauri::AppHandle) {
         if let Ok(mut guard) = state.owner.lock() {
             if let Some(child) = guard.as_mut() {
                 match child.stop() {
-                    Ok(()) => { guard.take(); }
-                    Err(error) => eprintln!("[sidecar] process tree cleanup not confirmed: {error}"),
+                    Ok(()) => {
+                        guard.take();
+                    }
+                    Err(error) => {
+                        eprintln!("[sidecar] process tree cleanup not confirmed: {error}")
+                    }
                 }
             }
         }
@@ -1131,7 +1147,6 @@ mod tests {
             assert!(validate_local_database_path(Path::new("/home/A#B/novel.db")).is_err());
         }
     }
-
 
     /// 测试拥有的系统临时目录：作用域结束（含断言失败/panic 展开）时删除。
     /// 用 RAII 而非在断言后手动清理，避免失败路径越过清理语句。
@@ -1183,9 +1198,8 @@ mod tests {
         assert_eq!(actual["model_provider"], original["model_provider"]);
         set_provider_preferences_at(
             &path,
-            "splash",
-            "splash",
-            &ModelProviderPreference {
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
                 endpoint: Some("http://new.invalid".into()),
                 ..Default::default()
             },
@@ -1319,7 +1333,8 @@ mod tests {
             let mut patch_ran = false;
             let result = update_preferences_at(&path, |value| {
                 patch_ran = true;
-                value["context_windows"] = serde_json::json!({"splash": 64000});                Ok(())
+                value["context_windows"] = serde_json::json!({"splash": 64000});
+                Ok(())
             });
             assert!(result.is_err(), "updated non-object root: {invalid}");
             assert!(!patch_ran, "ran patch for non-object root: {invalid}");
@@ -1328,10 +1343,12 @@ mod tests {
 
         std::fs::write(&path, b"{}").unwrap();
         let updated = update_preferences_at(&path, |value| {
-            value["context_windows"] = serde_json::json!({"splash": 64000});            Ok(())
+            value["context_windows"] = serde_json::json!({"splash": 64000});
+            Ok(())
         })
         .unwrap();
-        assert_eq!(updated.context_windows["splash"], 64000);    }
+        assert_eq!(updated.context_windows["splash"], 64000);
+    }
 
     #[test]
     fn preferences_concurrent_writers_merge_latest_and_profiles_are_isolated() {
@@ -1349,12 +1366,12 @@ mod tests {
                         .unwrap();
                 } else if index == 1 {
                     set_context_window_at(&path, "lmstudio".into(), serde_json::json!(8192))
-                        .unwrap();                } else {
+                        .unwrap();
+                } else {
                     set_provider_preferences_at(
                         &path,
-                        "splash",
-                        "splash",
-                        &ModelProviderPreference {
+                        SetModelProviderSettingsInput {
+                            provider: "splash".into(),
                             endpoint: Some("http://local.invalid".into()),
                             ..Default::default()
                         },
@@ -1368,7 +1385,8 @@ mod tests {
         }
         let saved = read_preferences_at(&path).unwrap();
         assert_eq!(saved.context_windows["splash"], 64000);
-        assert_eq!(saved.context_windows["lmstudio"], 8192);        assert_eq!(
+        assert_eq!(saved.context_windows["lmstudio"], 8192);
+        assert_eq!(
             saved.model_provider.providers["splash"].endpoint.as_deref(),
             Some("http://local.invalid")
         );
@@ -1505,19 +1523,152 @@ mod tests {
     }
 
     #[test]
-    fn normalize_purpose_models_keeps_whitelisted_non_empty_entries() {
-        let mut input = std::collections::HashMap::new();
-        input.insert("writer".to_string(), " m-writer ".to_string());
-        input.insert("planner".to_string(), "".to_string());
-        input.insert("bogus".to_string(), "m-x".to_string());
+    fn provider_save_retains_hidden_fields_other_providers_and_window_preferences() {
+        let guard = TempDir::new("provider-save");
+        let path = guard.path().join("preferences.json");
+        let original = serde_json::json!({
+            "model_provider": {
+                "selected_provider": "strata",
+                "providers": {
+                    "strata": {"model": "old-model"},
+                    "splash": {"thinking": "enabled", "reasoning_effort": "high",
+                        "purpose_models": {"writer": "writer-model"}}
+                }
+            },
+            "context_windows": {"splash": 64000}
+        });
+        std::fs::write(&path, original.to_string()).unwrap();
+        let secret_path = path.with_file_name(PROVIDER_SECRETS_FILE);
+        set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("new-model".into()),
+                endpoint: Some("http://localhost:8000/v1".into()),
+                api_key: Some("synthetic-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let value = read_preference_value(&path).unwrap();
+        assert_eq!(value["model_provider"]["selected_provider"], "splash");
+        assert_eq!(
+            value["model_provider"]["providers"]["strata"],
+            original["model_provider"]["providers"]["strata"]
+        );
+        assert_eq!(value["context_windows"], original["context_windows"]);
+        assert_eq!(
+            value["model_provider"]["providers"]["splash"]["thinking"],
+            "enabled"
+        );
+        assert_eq!(
+            value["model_provider"]["providers"]["splash"]["reasoning_effort"],
+            "high"
+        );
+        assert_eq!(
+            value["model_provider"]["providers"]["splash"]["purpose_models"],
+            original["model_provider"]["providers"]["splash"]["purpose_models"]
+        );
+        assert_eq!(
+            value["model_provider"]["providers"]["splash"]["model"],
+            "new-model"
+        );
+        let previous_key_bytes = std::fs::read(&secret_path).unwrap();
+        set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("another-model".into()),
+                endpoint: Some("http://localhost:8000/v1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(std::fs::read(&secret_path).unwrap() == previous_key_bytes);
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("synthetic-key"));
+    }
 
-        let result = super::normalize_purpose_models(Some(input));
+    #[cfg(unix)]
+    #[test]
+    fn provider_save_readonly_preferences_do_not_change_existing_secret() {
+        use std::os::unix::fs::PermissionsExt;
+        let guard = TempDir::new("provider-save-readonly");
+        let path = guard.path().join("preferences.json");
+        let secret_path = path.with_file_name(PROVIDER_SECRETS_FILE);
+        set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("old-model".into()),
+                api_key: Some("synthetic-old".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let old_secret = std::fs::read(&secret_path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let result = set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("new-model".into()),
+                api_key: Some("synthetic-new".into()),
+                ..Default::default()
+            },
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(result.is_err());
+        assert!(std::fs::read(&path).unwrap() == before);
+        assert!(std::fs::read(&secret_path).unwrap() == old_secret);
+    }
 
-        assert_eq!(result.get("writer"), Some(&"m-writer".to_string()));
-        assert!(!result.contains_key("planner"));
-        assert!(!result.contains_key("bogus"));
-
-        assert!(super::normalize_purpose_models(None).is_empty());
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn provider_save_failed_preference_replace_restores_original_secret() {
+        let guard = TempDir::new("provider-save-immutable");
+        let path = guard.path().join("preferences.json");
+        let secret_path = path.with_file_name(PROVIDER_SECRETS_FILE);
+        set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("old-model".into()),
+                api_key: Some("synthetic-old".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let old_secret = std::fs::read(&secret_path).unwrap();
+        // A real macOS rename rejection after the file passes readonly preflight.
+        assert!(Command::new("/usr/bin/chflags")
+            .arg("uchg")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        let result = set_provider_preferences_at(
+            &path,
+            SetModelProviderSettingsInput {
+                provider: "splash".into(),
+                model: Some("new-model".into()),
+                api_key: Some("synthetic-new".into()),
+                ..Default::default()
+            },
+        );
+        assert!(Command::new("/usr/bin/chflags")
+            .arg("nouchg")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert!(result.unwrap_err().contains("failed to replace settings"));
+        assert!(std::fs::read(&path).unwrap() == before);
+        assert!(std::fs::read(&secret_path).unwrap() == old_secret);
+        assert_eq!(std::fs::read_dir(guard.path()).unwrap().count(), 2);
     }
 
     fn temp_secrets_dir(tag: &str) -> TempDir {
@@ -1533,19 +1684,17 @@ mod tests {
     #[test]
     fn decodes_model_provider_settings_from_frontend_camel_case_payload() {
         let input: SetModelProviderSettingsInput = serde_json::from_value(serde_json::json!({
-          "selectedProvider": "deepseek",
           "provider": "deepseek",
           "model": "deepseek-chat",
           "endpoint": "https://api.deepseek.com",
-          "thinking": "enabled",
-          "reasoningEffort": "medium",
           "apiKey": "secret",
           "clearApiKey": false
         }))
         .expect("frontend payload should decode");
 
-        assert_eq!(input.selected_provider, "deepseek");
-        assert_eq!(input.reasoning_effort.as_deref(), Some("medium"));
+        assert_eq!(input.provider, "deepseek");
+        assert_eq!(input.model.as_deref(), Some("deepseek-chat"));
+        assert_eq!(input.endpoint.as_deref(), Some("https://api.deepseek.com"));
         assert_eq!(input.api_key.as_deref(), Some("secret"));
         assert!(!input.clear_api_key);
     }
@@ -1722,7 +1871,10 @@ pub fn run() {
                 // 打包态：拉起自包含的 Phoenix sidecar 后端。启动/就绪等待放到后台线程，
                 // 不让窗口被 15s 探测阻塞；状态供前端在失败后给出恢复文案。
                 app.manage(SidecarStatus(Mutex::new("starting".to_string())));
-                app.manage(SidecarChild { closing: AtomicBool::new(false), owner: Mutex::new(None) });
+                app.manage(SidecarChild {
+                    closing: AtomicBool::new(false),
+                    owner: Mutex::new(None),
+                });
 
                 let handle = app.handle().clone();
 

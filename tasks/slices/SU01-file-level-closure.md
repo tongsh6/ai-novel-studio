@@ -1,6 +1,6 @@
 # SU01 File Level Closure
 
-- 状态：todo（2026-12-10 恢复现役配置保存与重启回归；P1；原二轮验收证据保留）
+- 状态：**doing（2026-12-10，现役保存与恢复实现已落地；直接产品与真实文件失败验证通过，待真实 Tauri 保存/重启闭环）**。P1，原二轮证据保留。以[现役前置场景与范围核查](#现役前置场景与范围核查2026-12-10)及[现役实施与验证](#现役实施与验证2026-12-10)为准。
 - 类型：Acceptance Slice / System Slice / Quality Slice
 - 启动日期：2026-06-19
 
@@ -17,6 +17,26 @@
 - 下一步：B91 收口后，在真实连续创作前核现役模型设置设计、保存与重启恢复的唯一责任及失败边界；复用现有 ProviderSettingsDialog、配置准入、Rust Preferences/secret 与启动恢复，不恢复旧 saveAndApply 包装、固定 capability 命令或历史兼容，不另建设置系统。修复实际作者操作，同时核 B2/C3 的持久化、B3 的端点拒绝与失败反馈、A2 的模型身份显示；A2 是否须显示具体模型按现行 UI 目标裁决，不机械复原旧布局。
 - 独立验收：在作者授权的隔离配置与现有合适后端上，由真实 Tauri 操作保存、关闭、重开，确认具体 provider、模型、端点和适用的 key 按 profile 恢复，实际 runtime 与偏好一致；配置失败、取消或本地写入失败不得静默污染上次有效配置或谎报成功；密钥不进入普通偏好、响应、日志与证据，真实文件权限、隔离及读取保留。旧历史证据不改写；无库纯测试仅证明各自责任。真实模型生成/厂商凭据、额外平台验证按 B82/B83 与本任务原条件，不阻塞先处理本机配置回归。
 - 与 [B85](B85-model-context-window-settings.md#设置值与实际运行值) 分工：SU01 对完整模型配置保存/恢复负责，B85 对窗口覆盖、当前生效事实和重启传递负责，可共享一次合适的真实桌面取证，不重复签收。与 B91 区分：当前运行连接状态刷新仍归 B91，不以本回归延期 B91 的必需验收。任何新库/工作树必须另获明确许可，不使用已退役验收驱动。
+
+## 现役前置场景与范围核查（2026-12-10）
+
+**业务前置。** 单用户桌面工作台，作者从真实模型设置入口选择一个具体 provider（本地模型分组内选择实际服务）、按支持能力填写模型/端点/密钥，点击保存，期望当前生效且在同一 profile 下重启恢复。打开设置、切换下拉、刷新列表、测试连接或取消不是保存；配置语法准入、实际网络可用性、当前运行生效及持久偏好是不同事实，不能把一次 HTTP 200 说成所有事实已成立。模型服务暂时离线不必然使合法保存的偏好作废，不擅自要求每次保存必须先发生成请求或连接测试。已保存其他 provider 后再切回也是正常场景；不可把运行时默认值冒充其已存偏好。B85 的 context window 保存与新 sidecar 启动解析有不同生效时点，不合并成 SU01 的运行态配置。
+
+**当前 owner 与确定缺口（HEAD `5f1b549b`）。** ProviderSettingsDialog.handleSave（135ff.）只调 modelProvider.configureProvider → PUT /api/provider/config；Gateway.configure_provider（345ff.）校验并写 RuntimeConfig 进程内配置/选择，不持久化。现 WorkbenchScreen（235ff.）启动调用 restoreModelProviderPreferences 读取 Rust get_model_provider_settings / get_model_provider_api_key，仅还原已存 selected_provider，但错误被 catch 后静默忽略。Rust set_model_provider_settings 仍是真实持久写口，无当前前端消费者，且先改 provider-secrets.json、再写 preferences.json，后者失败时可能留下部分更新；现 PREFERENCES_LOCK 与 write_preference_value 已提供同进程 preferences RMW/原子文件替换，并非两文件或跨运行时事务。现 secret 写入使用 std::fs::write 后 restrict permissions，不以旧 C3 证据冒称当前保存完整/失败安全。保存时另需注意：Gateway 对空/缺省配置丢弃 nil 后合并当前配置，Rust setter 却整体写模型/端点/思考/用途模型字段；简单复活旧 wrapper 会产生清空未编辑字段、API key/偏好部分成功和运行与持久配置不一致的风险。对非当前已存 provider，Dialog 当前选项取后端 options，启动只恢复 selected_provider，因此旧 profile 的其他服务偏好/密钥尚未核回切一致性。以上后几项为可达源码推断，不冒称已实测失败。旧用户真实配置、密钥和项目数据不做迁移/兼容写入。
+
+**本轮实际接口证据（非原生页面验收）。** Mac 真实 Tauri/BEAM 启动于独占临时 profile `su01-repro-20261210`，唯一原 dev 库，4657/5768，`NOVEL_PROVIDER_DEFAULT=strata`；实际启动配置 strata，隔离目录为空。现共享 Splash 8000 实际 /models 提供 `local/Q5-PLE8`。只在本次独占后端调用现产品 API：POST /test Splash 返回 HTTP200/connected=true，前后仍 strata；PUT /config 非法端点 `not-an-endpoint` 返回422「端点必须是完整的 http(s) URL。」且 runtime 不变；PUT /config 合法 Splash 模型/端点返回200/ok=true，options 真实 current=splash/model=local/Q5-PLE8/endpoint=http://127.0.0.1:8000/v1，隔离 profile 仍无 preferences.json/provider-secrets.json。另以未监听的本机47831作真实连接失败对照，POST /test 返回 HTTP200/ok=false/connection_refused，当前 Splash 配置仍完全不变。未发送模型推理请求、未填写/读取真实密钥。真实 app 进程存在但桌面当前为作者使用 Chrome、该 app 不在可操作窗口列表，未抢占/切换桌面，故没有实际点击保存或重启复验；接口实证结合现 handleSave 无持久写调用证明接线缺口，不能冒充完整原生实测或文件写失败实证。已实际停止本轮独占 PID/PGID 23272/23282/23313，4657/5768释放，原 Splash89914/8000 保留，空 profile/临时 override 回收，dev WAL/SHM 自然回收，唯一主工作树。
+
+**最小现役建议范围（待实施核定）。** 复用现 UI、Gateway 准入、RuntimeConfig、Rust 同 profile 偏好与密钥文件、启动恢复。一次作者保存动作必须明确成功的含义：当前配置获准且已持久化，不能仅运行成功就关闭 Dialog，不能先持久化非法配置，部分失败应保留原有效保存事实或明确区分实际状态与失败，不谎报全部成功；先核现有提交顺序/恢复能力再选最小协调方式，不预设分布式事务、独立账本、新配置库或旧 saveAndApply 包装。保持没改的字段和其他 provider、B85 context_windows/其它偏好；空 key 不应清除已有密钥，输入新 key 才更新，若现实际明确清除动作需要实现则复用既有 clear_api_key，不把显示占位符当真实 key。配置对象按现 registry 支持能力归一，实际非当前 provider 读取所存非密及必要 key 再应用；仅真实用户请求需要的秘密进入后端，文件权限与独占 profile、原子写/失败反馈沿现 shell owner，不能向日志/options/证据泄露。启动失败不得静默伪装为恢复成功，保留可重新配置的入口。测试/刷新不改运行或文件、非法 URL 沿现后端合同明确反馈；若旧前端即时预检无现役必要性则不恢复重复校验。A2 顶栏保持现「本地模型/连接状态」设计，具体后端及模型已在设置 Dialog/实际 options，除非另有作者目标，不为历史徽标扩展界面。B85 的真实 release sidecar window 覆盖另验，不以 debug app 代签；厂商账号/订阅、完整云端错误矩阵、通用设置中心/应用架构重做不在本轮。
+
+**验收判据。** (1) 独占 profile 实际桌面选择具体 provider/model/endpoint 保存，实际 runtime + 非密偏好一致，同 profile 关闭应用/后端重开后读回真实配置，测试/刷新无需生成 token；(2) 未保存/取消、非法配置、连接测试失败不写入/不切换；(3) 在独占 profile 使用明确合成 key 做保存、保留/按实际动作替换及重启恢复，对文件只核必要权限/布尔/相等性、不显示秘密；(4) 现有保存文件写失败时核未污染上次有效保存及当前事实、UI 诚实反馈，明确处理先写 secret 的部分失败，不给真实用户配置制造故障；(5) 合适的其他 provider/profile 隔离及未改字段/窗口偏好保留，不扩大为厂商矩阵。当前没有生产代码修改；先记录实际接口证据与场景，保持 doing，不签 B2/C3 原生结案。
+
+## 现役实施与验证（2026-12-10）
+
+**实现及取舍。** 基线 `5f1b549b`。`ProviderSettingsDialog` 的真实保存入口接通 `saveModelProviderSettings`：复用现 Gateway 配置准入/应用，核实际 current provider、model、endpoint 后才写现 Rust `set_model_provider_settings`；后端拒绝不写盘，两项成功才显示保存并关闭。已应用但本地失败留弹窗、提示实际运行与持久化分别核对，并刷新真实健康事实，不假称两文件/运行时为 ACID，也不自动反向覆盖当前合法运行配置。设置读取对非当前 provider 恢复其独立已存值，使用其实际本地 key 测试/刷新/保存，未输入新 key 不改密钥文件。启动恢复失败有作者可见提示，成功保存清理原提示；不将网络连通性当保存准入。仅写现 UI 可编辑的模型/端点/密钥/选择，思考、用途模型、其它 provider、B85 窗口及其它字段保持，不复活无人消费的 Rust 用途路由归一化（现 TS/Gateway 读取与校验仍在）。Rust 沿现 Preferences 同进程锁及原子文件替换共用写入实现；密钥暂存创建即 owner-only，普通偏好提交失败恢复密钥原字节或撤销新建密钥文件，恢复失败有明确错误，不承诺进程崩溃/断电的双文件事务。保留原文件/密钥存储边界，未新增配置库、DB、表、兼容机制或新命令体系；后台 Gateway 无生产修改。
+
+**直接验证。** `pnpm typecheck`、`pnpm lint`、14文件99/99（新增3项直接 API/client 产品测试，覆盖非当前已存值及实际 key 消费/无写入、合法 runtime 准入及真实生效字段后持久化、拒绝及部分失败反馈）；`cargo test --lib` 25/25（含现命令载荷、原子权限/隔离、原隐藏字段与窗口保留、只读偏好零污染，Mac 真实 uchg 禁止替换偏好后密钥原字节恢复、旧偏好字节不变、临时文件仅剩两份合法存储）。最后一次执行 job exit0；此前 Rust 首次编译发现已退役 setter 字段仍在测试引用，按现生产契约更新该测试，未弱化独立判据。`git diff --check` 通过。文件反例是实际系统调用/隔离文件，不是 UI 实证；没有运行需额外库的后端集成，也没有扩大厂商矩阵。
+
+**尚未签收及资源。** 当前 Mac 活动窗口为 Code，避免抢占作者桌面，本轮未启动新的 Tauri/BEAM 或真实模型调用，未在真实设置页面执行保存、测试/取消、重启、合成 key 及写入失败；保留这些原生验收义务，先前接口实证不代签。下一步用独占 profile 从真实 UI 走正常保存、关闭/重开，核实际 runtime 与文件（合成 key 仅布尔/相等性和权限），再以取消/非法端点/隔离文件失败做必要反例。B85 release sidecar 的窗口解析另验。现仅主工作树，原 dev DB 无 WAL/SHM、4657/5768未监听、原 Splash 89914/8000 保留；Rust 文件测试由现 TempDir 管理收尾。未触碰真实用户偏好、真实密钥或作者数据。SU01 保持 doing，NEXT 不换题。
 
 以下 §2–§9 原验收步骤及记录为历史证据；现役实施、状态和本轮关闭判据以本节及当前契约为准。
 

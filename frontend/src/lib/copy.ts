@@ -445,6 +445,10 @@ export const SETTINGS = {
   connectionOk: "连接测试通过",
   connectionFailed: "连接失败",
   savedNotice: "配置已保存",
+  runtimeAppliedSaveFailed:
+    "当前运行配置已应用，但未能确认本地保存完成。请重试；重启后的配置以本地实际保存结果为准。",
+  invalidKeyChange: "不能同时更新和清除 API Key。",
+  restoreFailed: "未能恢复已保存的模型配置，请打开模型服务设置重新核对。",
   saveFailed: (reason: string) => `保存失败：${reason}`,
 } as const;
 

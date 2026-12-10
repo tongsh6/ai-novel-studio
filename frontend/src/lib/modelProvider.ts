@@ -8,6 +8,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { apiBaseUrl } from "./env";
+import { SETTINGS } from "./copy";
 
 import { isLocalProviderId, PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
 import { normalizeContextWindow, type ContextWindowRuntime } from "./modelContextWindow";
@@ -122,7 +123,8 @@ export async function configureProvider(
   });
 
   const body = (await res.json()) as ProviderConnectionResult;
-  if (!res.ok) throw new Error(body.message || `configureProvider failed: HTTP ${res.status}`);
+  if (!res.ok || !body.ok || body.provider !== input.provider)
+    throw new Error(body.message || `configureProvider failed: HTTP ${res.status}`);
   return body;
 }
 
@@ -132,7 +134,7 @@ export async function listProviderModels(
   const res = await fetch(url(PROVIDER_MODELS_PATH), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(toBackendPayload(input)),
+    body: JSON.stringify(toBackendPayload(await withStoredProviderKey(input))),
   });
 
   const body = normalizeProviderModels((await res.json()) as ProviderModelsResponse);
@@ -146,7 +148,7 @@ export async function testProviderConnection(
   const res = await fetch(url(PROVIDER_TEST_PATH), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(toBackendPayload(input)),
+    body: JSON.stringify(toBackendPayload(await withStoredProviderKey(input))),
   });
 
   const body = (await res.json()) as ProviderConnectionResult;
@@ -162,6 +164,75 @@ async function getStoredProviderSettings(): Promise<StoredProviderSettings> {
 
 async function getStoredProviderApiKey(provider: ProviderId): Promise<string | null> {
   return await invokeTauri<string | null>("get_model_provider_api_key", { provider });
+}
+
+// The settings dialog needs saved values for providers which have not been
+// restored into this backend process. Do not turn them into runtime facts.
+export async function getProviderSettingsOptions(): Promise<ProviderOptionsResponse> {
+  const [options, stored] = await Promise.all([getProviderOptions(), getStoredProviderSettings()]);
+  return {
+    ...options,
+    providers: options.providers.map((option) => {
+      const saved = stored.providers[option.id];
+      return {
+        ...option,
+        model: option.current ? option.model : (saved?.model ?? option.model),
+        endpoint:
+          !option.current && option.supports_endpoint
+            ? (saved?.endpoint ?? option.endpoint)
+            : option.endpoint,
+        api_key_configured: option.api_key_configured || Boolean(saved?.api_key_configured),
+      };
+    }),
+  };
+}
+
+async function withStoredProviderKey(input: ProviderConfigInput): Promise<ProviderConfigInput> {
+  if (input.clearApiKey || normalizeOptionalText(input.apiKey)) return input;
+  return { ...input, apiKey: await getStoredProviderApiKey(input.provider) };
+}
+
+type EditableProviderSettings = Pick<
+  ProviderConfigInput,
+  "provider" | "model" | "endpoint" | "apiKey" | "clearApiKey"
+>;
+
+// One actual author save: validate/apply first, then persist the admitted values.
+// A successful runtime call is not a successful desktop save.
+export async function saveModelProviderSettings(input: EditableProviderSettings): Promise<void> {
+  if (input.clearApiKey && normalizeOptionalText(input.apiKey))
+    throw new Error(SETTINGS.invalidKeyChange);
+  const stored = await getStoredProviderSettings();
+  const saved = stored.providers[input.provider] ?? {};
+  await configureProvider(
+    await withStoredProviderKey({
+      ...input,
+      thinking: saved.thinking,
+      reasoningEffort: saved.reasoning_effort,
+      purposeModels: saved.purpose_models,
+    }),
+  );
+
+  try {
+    const options = await getProviderOptions();
+    const applied = providerOption(options, input.provider);
+    if (options.current_provider !== input.provider || !applied)
+      throw new Error("current provider not confirmed");
+
+    await invokeTauri<void>("set_model_provider_settings", {
+      input: {
+        provider: input.provider,
+        model: applied.model,
+        endpoint: applied.supports_endpoint ? applied.endpoint : null,
+        apiKey: applied.supports_api_key ? normalizeOptionalText(input.apiKey) : null,
+        clearApiKey: applied.supports_api_key && (input.clearApiKey ?? false),
+      },
+    });
+  } catch {
+    // Do not expose secret-bearing exception data. The author can retry from
+    // the current dialog; the previous disk state is not called "saved".
+    throw new Error(SETTINGS.runtimeAppliedSaveFailed);
+  }
 }
 
 // Startup restores only the saved configuration. Health and settings reads have their own consumers.

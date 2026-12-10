@@ -10,6 +10,8 @@ interface DesktopStoreMock {
     providers: Record<string, Record<string, unknown>>;
   };
   apiKeys: Record<string, string>;
+  writes: Record<string, unknown>[];
+  writeFailure: boolean;
 }
 
 const desktopStore = vi.hoisted(
@@ -19,6 +21,8 @@ const desktopStore = vi.hoisted(
       providers: {},
     },
     apiKeys: {},
+    writes: [],
+    writeFailure: false,
   }),
 );
 
@@ -31,6 +35,12 @@ vi.mock("@tauri-apps/api/core", () => ({
       const provider = typeof args?.provider === "string" ? args.provider : "";
       return Promise.resolve(desktopStore.apiKeys[provider] ?? null);
     }
+    if (command === "set_model_provider_settings") {
+      desktopStore.writes.push(args ?? {});
+      return desktopStore.writeFailure
+        ? Promise.reject(new Error("readonly fixture"))
+        : Promise.resolve();
+    }
     return Promise.reject(new Error(`unexpected command: ${command}`));
   },
 }));
@@ -38,6 +48,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 import {
   configureProvider,
   getProviderOptions,
+  getProviderSettingsOptions,
+  saveModelProviderSettings,
   listProviderModels,
   restoreModelProviderPreferences,
   localProviderOptions,
@@ -91,6 +103,8 @@ describe("model provider API client", () => {
   beforeEach(() => {
     desktopStore.settings = { selected_provider: null, providers: {} };
     desktopStore.apiKeys = {};
+    desktopStore.writes = [];
+    desktopStore.writeFailure = false;
   });
 
   afterEach(() => {
@@ -189,6 +203,136 @@ describe("model provider API client", () => {
     await expect(listProviderModels({ provider: "deepseek" })).resolves.toMatchObject({
       provider: null,
     });
+  });
+
+  it("uses saved non-current choices and keys for the selected provider without writing", async () => {
+    desktopStore.settings = {
+      selected_provider: "lmstudio",
+      providers: {
+        deepseek: {
+          model: "saved-model",
+          endpoint: "https://example.invalid",
+          api_key_configured: true,
+        },
+      },
+    };
+    desktopStore.apiKeys.deepseek = "synthetic-saved-key";
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          bodies.push(parseJsonBody(init));
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true, provider: "deepseek", models: [] }),
+          });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(providerOptionsBody()) });
+      }),
+    );
+    const options = await getProviderSettingsOptions();
+    expect(options.current_provider).toBe("lmstudio");
+    expect(options.providers.find((p) => p.id === "deepseek")).toMatchObject({
+      model: "saved-model",
+      endpoint: "https://example.invalid",
+      current: false,
+      api_key_configured: true,
+    });
+    await listProviderModels({ provider: "deepseek", endpoint: "https://example.invalid" });
+    await testProviderConnection({ provider: "deepseek", endpoint: "https://example.invalid" });
+    expect(bodies).toHaveLength(2);
+    expect(bodies.every((body) => body.api_key === "synthetic-saved-key")).toBe(true);
+    expect(desktopStore.writes).toHaveLength(0);
+  });
+
+  it("persists actual applied fields only after runtime admission, preserving hidden settings and blank key", async () => {
+    desktopStore.settings = {
+      selected_provider: "lmstudio",
+      providers: {
+        deepseek: {
+          thinking: "enabled",
+          reasoning_effort: "high",
+          purpose_models: { writer: "writer-model" },
+        },
+      },
+    };
+    desktopStore.apiKeys.deepseek = "synthetic-key";
+    const events: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(desktopStore.writes).toHaveLength(0);
+        if (init?.method === "PUT") {
+          events.push("apply");
+          expect(parseJsonBody(init)).toMatchObject({
+            provider: "deepseek",
+            model: "requested",
+            api_key: "synthetic-key",
+            thinking: "enabled",
+            reasoning_effort: "high",
+            purpose_models: { writer: "writer-model" },
+          });
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true, provider: "deepseek" }),
+          });
+        }
+        events.push("read-applied");
+        const body = providerOptionsBody("deepseek");
+        const selected = body.providers.find((p) => p.id === "deepseek")!;
+        selected.model = "actual-model";
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+      }),
+    );
+    await saveModelProviderSettings({ provider: "deepseek", model: "requested" });
+    expect(events).toEqual(["apply", "read-applied"]);
+    expect(desktopStore.writes).toEqual([
+      {
+        input: {
+          provider: "deepseek",
+          model: "actual-model",
+          endpoint: "https://api.deepseek.com",
+          apiKey: null,
+          clearApiKey: false,
+        },
+      },
+    ]);
+  });
+
+  it("never persists rejected runtime configuration and reports partial save failure honestly", async () => {
+    const rejected = vi
+      .fn()
+      .mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: () => Promise.resolve({ ok: false, message: "非法端点" }),
+      });
+    vi.stubGlobal("fetch", rejected);
+    await expect(
+      saveModelProviderSettings({ provider: "deepseek", endpoint: "invalid" }),
+    ).rejects.toThrow("非法端点");
+    expect(desktopStore.writes).toHaveLength(0);
+    desktopStore.writeFailure = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve(
+              init?.method === "PUT"
+                ? { ok: true, provider: "deepseek" }
+                : providerOptionsBody("deepseek"),
+            ),
+        }),
+      ),
+    );
+    await expect(
+      saveModelProviderSettings({ provider: "deepseek", apiKey: "synthetic-new" }),
+    ).rejects.toThrow("当前运行配置已应用，但未能确认本地保存完成");
+    expect(desktopStore.writes).toHaveLength(1);
+    expect(desktopStore.writes[0]).toMatchObject({ input: { apiKey: "synthetic-new" } });
   });
 
   it("leaves the runtime unchanged when no provider preference was saved", async () => {

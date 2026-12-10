@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, RefreshCw, X } from "lucide-react";
 import {
-  configureProvider,
-  getProviderOptions,
+  saveModelProviderSettings,
+  getProviderSettingsOptions,
   isLocalProviderId,
   listProviderModels,
   localProviderOptions,
@@ -31,10 +31,10 @@ import styles from "./ProviderSettingsDialog.module.css";
 
 export interface ProviderSettingsDialogProps {
   onClose: () => void;
-  onSaved: () => Promise<void> | void;
+  onSaveResult: (saved: boolean) => Promise<void> | void;
 }
 
-export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDialogProps) {
+export function ProviderSettingsDialog({ onClose, onSaveResult }: ProviderSettingsDialogProps) {
   const [options, setOptions] = useState<ProviderOptionsResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>("lmstudio");
   const [localBackend, setLocalBackend] = useState<ProviderId | null>(null);
@@ -47,7 +47,7 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
 
   useEffect(() => {
     let active = true;
-    void getProviderOptions()
+    void getProviderSettingsOptions()
       .then((opts) => {
         if (!active) return;
         setOptions(opts);
@@ -86,6 +86,7 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
     setEndpoint(opt?.endpoint ?? "");
     setApiKey("");
     setModels([]);
+    setStatusMessage(null);
   };
 
   const handleLocalBackendChange = (id: ProviderId) => {
@@ -105,6 +106,8 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
       });
       setModels(res.models);
       if (!res.ok) setStatusMessage(res.message ?? SETTINGS.fetchModelsFailed);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : SETTINGS.fetchModelsFailed);
     } finally {
       setBusy(false);
     }
@@ -122,6 +125,8 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
         apiKey: apiKey || undefined,
       });
       setStatusMessage(res.ok ? SETTINGS.connectionOk : (res.message ?? SETTINGS.connectionFailed));
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : SETTINGS.connectionFailed);
     } finally {
       setBusy(false);
     }
@@ -132,17 +137,19 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
     setBusy(true);
     setStatusMessage(null);
     try {
-      await configureProvider({
+      await saveModelProviderSettings({
         provider: selectedProvider,
         model: model || undefined,
         endpoint: endpoint || undefined,
         apiKey: apiKey || undefined,
       });
       setApiKey("");
-      await onSaved();
-      setStatusMessage(SETTINGS.savedNotice);
+      await Promise.resolve(onSaveResult(true)).catch(() => undefined);
       onClose();
     } catch (err) {
+      // The runtime may already have applied a valid configuration; refresh
+      // its actual health independently of desktop persistence success.
+      await Promise.resolve(onSaveResult(false)).catch(() => undefined);
       setStatusMessage(SETTINGS.saveFailed(err instanceof Error ? err.message : String(err)));
     } finally {
       setBusy(false);
