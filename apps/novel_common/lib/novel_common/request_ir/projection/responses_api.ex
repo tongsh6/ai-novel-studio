@@ -115,7 +115,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
 
   defp project_message(%{role: "tool"} = message) do
     message.blocks
-    |> Enum.filter(&(Map.get(&1, :type) in ["observation", "validation_result"]))
+    |> Enum.filter(&(Map.get(&1, :type) == "observation"))
     |> Enum.map(fn block ->
       %{
         type: "function_call_output",
@@ -128,10 +128,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   defp project_message(_message), do: []
 
   defp message_item(role, blocks, provenance) do
-    text =
-      if provenance == "application_notice",
-        do: Projection.content_of(blocks),
-        else: Projection.text_of(blocks)
+    text = Projection.text_of(blocks)
 
     case text do
       "" ->

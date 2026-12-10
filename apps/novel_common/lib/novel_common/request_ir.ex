@@ -21,9 +21,9 @@ defmodule NovelCommon.RequestIR do
   alias NovelCommon.RequestIR.ToolCalls
   alias NovelCommon.RequestIR.Tools
 
-  @roles ~w(system application_base scope_update application_notice user assistant tool checkpoint)
+  @roles ~w(system application_base scope_update user assistant tool checkpoint)
   @provenances ~w(product application author model tool_result)
-  @block_types ~w(text scope tool_call observation validation_result checkpoint)
+  @block_types ~w(text scope tool_call observation checkpoint)
   @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)
   @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
@@ -108,7 +108,6 @@ defmodule NovelCommon.RequestIR do
 
   def select_supply(%__MODULE__{supply: nil} = source) do
     with :ok <- validate(source),
-         :ok <- MessageCoverage.validate_execution_history(source.messages),
          :ok <- validate_request_ready(source.messages) do
       selected = supplied_messages(source)
       active = Scope.current_base_supply(source.messages, source.run[:run_id])
@@ -333,19 +332,6 @@ defmodule NovelCommon.RequestIR do
   @spec usable_base_refs(t()) :: [map() | String.t()]
   defdelegate usable_base_refs(request), to: Scope, as: :usable_refs
 
-  @doc "校验结果块（I-ART-5：作为 tool 原生结果回流，不追加 user 纠错）。"
-  def validation_result_block(call_id, status, reason_code, detail \\ %{}, receipt_context \\ %{}) do
-    %{
-      type: "validation_result",
-      call_id: call_id,
-      status: status,
-      reason_code: reason_code,
-      detail: json_value(detail),
-      retryable: Map.get(receipt_context, :retryable),
-      budget_after: json_value(Map.get(receipt_context, :budget_after))
-    }
-  end
-
   @doc "显式压缩 checkpoint 块（I-ART-7）。"
   def checkpoint_block(covers, source_refs, versions, omissions, summary, discussion \\ nil) do
     %{
@@ -388,7 +374,6 @@ defmodule NovelCommon.RequestIR do
       true ->
         with :ok <- SystemEnvelope.validate(ir.system),
              :ok <- validate_messages(ir.messages),
-             :ok <- MessageCoverage.validate_response_validations(ir.messages, ir.run),
              :ok <- Scope.validate_bindings(ir),
              :ok <- validate_tools(ir.tools),
              :ok <- validate_call_bindings(ir.messages),
@@ -456,7 +441,6 @@ defmodule NovelCommon.RequestIR do
         "scope" -> Scope.validate_block(block)
         "tool_call" -> ToolCalls.validate_block(block)
         "observation" -> Observation.validate(block)
-        "validation_result" -> validate_validation_block(block)
         "checkpoint" -> validate_checkpoint_block(block)
       end
     end
@@ -466,8 +450,7 @@ defmodule NovelCommon.RequestIR do
   defp validate_block(_block), do: {:error, :malformed_block}
 
   # 当时的恢复事实由执行 owner 供应；缺失保持未知，不从当前 Scope 补算。
-  defp validate_result_context(%{type: type} = block)
-       when type in ["observation", "validation_result"] do
+  defp validate_result_context(%{type: "observation"} = block) do
     retryable = Map.get(block, :retryable)
     budget_after = Map.get(block, :budget_after)
 
@@ -481,21 +464,6 @@ defmodule NovelCommon.RequestIR do
 
   defp validate_text_block(%{text: text}) when is_binary(text) and text != "", do: :ok
   defp validate_text_block(_block), do: {:error, :invalid_text_block}
-
-  defp validate_validation_block(%{call_id: call_id, status: status, reason_code: reason})
-       when is_binary(call_id) and call_id != "" and is_binary(reason) and
-              status in ["passed", "failed"] do
-    :ok
-  end
-
-  defp validate_validation_block(%{status: "failed", reason_code: reason} = block)
-       when is_binary(reason) and reason != "" do
-    if Map.has_key?(block, :call_id),
-      do: {:error, :invalid_validation_result_block},
-      else: :ok
-  end
-
-  defp validate_validation_block(_block), do: {:error, :invalid_validation_result_block}
 
   defp validate_checkpoint_block(%{covers: covers, summary: summary} = block)
        when is_binary(summary) and summary != "" do
@@ -584,7 +552,7 @@ defmodule NovelCommon.RequestIR do
   defp result_call_ids(messages) do
     for %{role: "tool"} = message <- messages,
         block <- Map.get(message, :blocks, []),
-        Map.get(block, :type) in ["observation", "validation_result"],
+        Map.get(block, :type) == "observation",
         do: Map.get(block, :call_id)
   end
 

@@ -582,9 +582,6 @@ defmodule NovelApplication.SessionHistory do
         "observation" ->
           ~w(call_id status source_refs versions coverage omissions next_offset content retryable budget_after)a
 
-        "validation_result" ->
-          ~w(call_id status reason_code detail retryable budget_after)a
-
         _ ->
           []
       end

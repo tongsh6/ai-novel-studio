@@ -175,7 +175,6 @@ defmodule NovelCommon.RequestIRTest do
             {:assistant, :model},
             {:tool, :tool_result},
             {:checkpoint, :application},
-            {:application_notice, :application},
             {:application_base, :model},
             {:scope_update, :model}
           ] do
@@ -289,7 +288,10 @@ defmodule NovelCommon.RequestIRTest do
           g1_messages() ++
             [
               message(:tool, :tool_result, [
-                RequestIR.validation_result_block("late", "failed", "invalid")
+                RequestIR.observation_block("late", %{
+                  status: "unavailable",
+                  content: %{"error_code" => "invalid"}
+                })
               ]),
               message(:assistant, :model, [
                 RequestIR.tool_call_block("read_character", %{}, "late")

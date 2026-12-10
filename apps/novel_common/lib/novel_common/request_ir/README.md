@@ -16,4 +16,4 @@
 - [projection/responses_api.ex](projection/responses_api.ex)：Responses 请求投影。
 - [projection/anthropic_messages.ex](projection/anthropic_messages.ex)：Anthropic Messages 请求投影。
 
-现役验证通过 RequestIR.validate/select_supply 与实际三 wire 入口：`request_ir_test.exs`、`request_ir/compaction_test.exs`、`request_ir/response_validation_test.exs` 和 `request_ir_projection_test.exs`（均位于 apps/novel_common/test/novel_common）。历史拒收数据仍可读；退役独立写入与二次请求选择接口，不再为旧入口保留专属测试。
+现役验证通过 RequestIR.validate/select_supply 与实际三 wire 入口：`request_ir_test.exs`、`request_ir/compaction_test.exs` 和 `request_ir_projection_test.exs`（均位于 apps/novel_common/test/novel_common）。当前 canonical 只接收实际 observation、已提交作用域和其他现役消息；旧拒收回执及其写入、读取、独立校验已退役，不再维护历史兼容。投影派生的应用提示仅在本次请求工作集使用。

@@ -63,10 +63,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
 
   defp project_message(%{role: role} = message)
        when role in ["application_base", "application_notice"] do
-    text =
-      if role == "application_notice",
-        do: Projection.content_of(message.blocks),
-        else: Projection.text_of(message.blocks)
+    text = Projection.text_of(message.blocks)
 
     case text do
       "" -> []
@@ -109,7 +106,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
 
   defp project_message(%{role: "tool"} = message) do
     message.blocks
-    |> Enum.filter(&(Map.get(&1, :type) in ["observation", "validation_result"]))
+    |> Enum.filter(&(Map.get(&1, :type) == "observation"))
     |> Enum.map(fn block ->
       %{
         role: "tool",

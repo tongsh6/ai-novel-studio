@@ -793,7 +793,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     [base | rest] = history()
     current = Enum.filter(rest, &(&1.canonical_ref.run_id == "current"))
     foreign = Enum.reject(rest, &(&1.canonical_ref.run_id == "current"))
-    tail = RequestIR.message(:application_notice, :application, [RequestIR.text_block("新增")])
+    tail = RequestIR.message(:assistant, :model, [RequestIR.text_block("新增")])
     annotated = MessageCoverage.annotate([base] ++ foreign ++ current ++ [tail], run())
     assert List.last(annotated).canonical_ref.run_sequence == 5
 

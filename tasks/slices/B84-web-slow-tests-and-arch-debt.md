@@ -75,6 +75,14 @@
 
 进一步只读核定：现库仍有2个真实 `validation_result` 块，分别为 application_notice 的未接收回复及 tool_result 的历史判断通过回执；不能按无存量旧类型整体退役。保留这两类原作者历史的读取、来源和投影义务，仅继续裁决无实际消费者的构造入口及重复/假想组合，不将读取历史等同于需要完整维护旧写入体系。未检查不可访问的其它外部库，不承诺旧协议兼容。开发库 SHA256 `465bf297d0d167a52a9be8f8a6ba0300eecff7228c372cce473385949adc8496` 未变，quick_check=ok；无新增库或工作树、无真实模型调用。未取得当前治理批次明确单库授权，完整后端集成仍待统一执行。
 
+### 第九批：过时会话退出，退役旧拒收兼容层（2026-12-10）
+
+第八批干净候选 a41ea30e，Job wc_job_TJAIRgk1wEghxhKZ exit0：Common89/89、Agent132/132、Application24/24、编译/格式/xref/架构通过。作者随后明确「会话记录不符合最新版本逻辑的可以移除，而不是兼容代码」。按该裁决同步现役 AGENTS、VS-00L/VS-00M、B94，不扩大为删除真实作者资产的授权。
+
+实际数据清理：固定 dev 中唯一含旧 validation_result 的会话 b343082e-4cd4-4295-a2d8-d5a4a58d168c，work a13bf30c-6c13-438e-acf6-8cc1b0d3a19f（B94 验收：天龙长章），状态 EXITED，两条旧回执 author_visible_narrative_invalid/judgment_validated；无 pending/resolved 候选、无子会话、无跨 owner 存量引用、无连接持有者。原始 B94 文件日志/AX/截图存在，保持不变。首次只读扫描遇二进制UUID解码失败，未写入；按 surrogateescape 修正。仅打开现有库 mode=rw、BEGIN IMMEDIATE、foreign_keys=ON，按精确会话/Run/Provider身份删除 provider_events4485、provider_outputs18、provider_runs18、agent_events115、agent_run_steps22、agent_runs8、decision_traces7、author_action_receipts1、authoring_session_messages82、authoring_run_segments8、interactions16、work_sessions1。提交前38张表所有保留行数量及排序逐行哈希一致，quick_check=ok/FK空，实际 commit。首次关闭后辅助文件断言失败但事务已提交，未重试删除；独立复核旧会话0/旧block0、canonical1565，WAL0字节且无holder，现库checkpoint truncate=(0,0,0)后回收辅助文件。最终库7作品/17会话/45章对象/44章槽/44稿，SHA256 3f6c9530d164ab50ab6796375bb36be1fee4e93d2d93a1d4529b83eb87227cfe。未创建库/备份/工作树、未调用模型；B94原结案和历史证据不改变，原会话不能再复跑。
+
+产品契约：移除旧 validation_result、R08 无工具拒收绑定、历史 hydration、旧 wire 投影及15项独占测试整文件，移除无生产者的 judgment_decision action-only 矩阵。真实工具回执统一 observation，application_notice 仅选窗派生文本，不作为合法 canonical 来源；原生调用身份、原参数保真、真实错误、材料资格与压缩覆盖保护保留。首次 Common 因 eligible? 遗漏 Scope 三参分支10项失败，修复接口一致性，不删失败用例，Common73/73。Agent 首次日志脱敏回归发现旧测试写 novel_telemetry 却恢复 novel_common 且进程内目录命名可碰撞；修复真实环境归还、独占随机目录，保留日志脱敏断言，未盲删未知历史临时目录。Job wc_job_Gokh0FmI_9XE3y4p exit0：Agent132/132、Application24/24（seed789541）；编译/格式/xref/arch 与 Common73/73已通过。完整后端事务及真实桌面仍未重验，不将局部绿代签，不擅自建库。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

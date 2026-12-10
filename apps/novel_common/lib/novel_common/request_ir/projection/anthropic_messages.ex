@@ -159,7 +159,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   defp project_message(%{role: "tool"} = message) do
     blocks =
       message.blocks
-      |> Enum.filter(&(Map.get(&1, :type) in ["observation", "validation_result"]))
+      |> Enum.filter(&(Map.get(&1, :type) == "observation"))
       |> Enum.map(fn block ->
         %{
           type: "tool_result",
@@ -177,10 +177,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   defp project_message(_message), do: []
 
   defp user_text(blocks, provenance) do
-    text =
-      if provenance == "application_notice",
-        do: Projection.content_of(blocks),
-        else: Projection.text_of(blocks)
+    text = Projection.text_of(blocks)
 
     case text do
       "" ->

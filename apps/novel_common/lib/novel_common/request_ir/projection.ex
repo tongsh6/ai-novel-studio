@@ -198,17 +198,6 @@ defmodule NovelCommon.RequestIR.Projection do
             RequestIR.Observation.identity(block)
           )
 
-        %{"type" => "validation_result", "status" => status} ->
-          ok? = status == "passed"
-
-          result_envelope(
-            block,
-            ok?,
-            if(ok?, do: nil, else: block["reason_code"]),
-            result_text(block["detail"], "message"),
-            nil
-          )
-
         _ ->
           block
       end

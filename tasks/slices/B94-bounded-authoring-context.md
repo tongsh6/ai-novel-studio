@@ -1,6 +1,9 @@
 # B94 · 有界会话工作上下文与压缩治理
 
 **状态**：**done（2026-12-07，B94 最新责任范围结案；全仓集成门禁保留至 R19）**。现役功能已完成、真实本地模型/桌面场景及当前提交基线受影响直接回归签收（后端414/414、前端284/284，严格编译/架构/循环通过）；长历史合法退出及100/500有界目标独立由 [B95](B95-long-history-bounded-supply.md) 承接，云端实模不属于本任务退出前置。未执行本基线全量后端测试，不宣称全仓 PASS；按作者反复要求收尾及此前讨论的任务级直接回归/主线集成分工，保留全仓验证义务至 [R19](B87-model-interaction-request-projection/R19.md)，不修改全局工程规则、不签 B87。最终收尾与证据见 §5，历史 FAIL/未测能力原样保留。排期见 [NEXT](../NEXT.md)。
+
+**2026-12-10 过时会话退出裁决**：原合成验收作品 a13bf30c-6c13-438e-acf6-8cc1b0d3a19f 的已退出会话 b343082e-4cd4-4295-a2d8-d5a4a58d168c 含仅存两条旧 validation_result。按作者最新裁决，该会话及独占旧运行/诊断数据已在现有开发库精确回收；无候选或跨 owner 引用，38张表其余保留行哈希一致，原作品、正式稿件及其他会话不变。原始实测日志、截图及历史 FAIL 保留，B94 原结案状态不变。后续不得以已移除的 DB 行为复跑前置；如确有当前复验义务，沿现有合成作品的现行会话与契约取证，不恢复旧协议或另建库。详 B84 第九批。
+
 ## 1. 来源与裁决
 
 作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。

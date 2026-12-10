@@ -144,7 +144,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
           RequestIR.tool_call_block("read_character", arguments, "call-1")
         ]),
         message(:tool, :tool_result, [
-          RequestIR.validation_result_block("call-1", "failed", "missing_argument")
+          RequestIR.observation_block("call-1", %{
+            status: "unavailable",
+            retryable: false,
+            content: %{"error_code" => "missing_argument", "summary" => "缺少读取参数"}
+          })
         ])
       ]
   end
@@ -160,7 +164,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
           [
             message(:assistant, :model, [call]),
             message(:tool, :tool_result, [
-              RequestIR.validation_result_block("invalid-json", "failed", "invalid_arguments")
+              RequestIR.observation_block("invalid-json", %{
+                status: "unavailable",
+                retryable: false,
+                content: %{"error_code" => "invalid_arguments", "summary" => "工具参数不是对象"}
+              })
             ])
           ]
 
@@ -188,7 +196,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
     end
   end
 
-  describe "六类黄金请求 G1–G6 投影" do
+  describe "原生请求、工具回执与整理投影" do
     test "G1 首轮：作者原话独立 user 消息、Base 带 provenance、tools 完整" do
       {:ok, body} = Projection.project(ir(g1_messages()), "chat_completions")
 
@@ -221,83 +229,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert tool.parameters == RequestIR.json_value(schema)
       assert tool.parameters["required"] == ["query"]
       assert Map.has_key?(tool.parameters["properties"], "offset")
-    end
-
-    test "三种 wire 保留 action-only 共用约束及无作者说明的实际探索调用" do
-      arguments = %{
-        "action" => "explore",
-        "explore_request" => %{"tool" => "chapter_read", "query" => "chapter:wire"}
-      }
-
-      schema = %{
-        type: "object",
-        properties: %{
-          action: %{type: "string", enum: ["execute", "explore"]},
-          dialogue_goal: %{type: "string", minLength: 1},
-          author_reasoning: %{type: "string", minLength: 1},
-          capability: %{type: "string", minLength: 1},
-          explore_request: %{
-            type: "object",
-            properties: %{tool: %{type: "string"}, query: %{type: "string"}},
-            required: ["tool", "query"],
-            additionalProperties: false
-          }
-        },
-        required: ["action"],
-        additionalProperties: false
-      }
-
-      history =
-        g1_messages() ++
-          [
-            message(:assistant, :model, [
-              RequestIR.tool_call_block("judgment_decision", arguments, "call-explore")
-            ]),
-            message(:tool, :tool_result, [
-              RequestIR.validation_result_block("call-explore", "passed", "accepted")
-            ])
-          ]
-
-      request =
-        ir(history,
-          tools: [%{name: "judgment_decision", description: "读取或执行", input_schema: schema}]
-        )
-
-      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, body} = Projection.project(request, target)
-        assert [tool] = body.tools
-
-        parameters =
-          get_in(tool, [:function, :parameters]) || tool[:parameters] || tool[:input_schema]
-
-        assert parameters == RequestIR.json_value(schema)
-        assert parameters["required"] == ["action"]
-        assert parameters["properties"]["author_reasoning"]["type"] == "string"
-
-        projected_arguments =
-          case target do
-            "chat_completions" ->
-              assistant = Enum.find(body.messages, &(&1.role == "assistant"))
-              assert [%{function: %{arguments: raw}}] = assistant.tool_calls
-              Jason.decode!(raw)
-
-            "anthropic_messages" ->
-              call =
-                body.messages
-                |> Enum.flat_map(& &1.content)
-                |> Enum.find(&(&1[:type] == "tool_use"))
-
-              call.input
-
-            "responses_api" ->
-              assert Map.fetch(tool, :strict) == {:ok, false}
-              call = Enum.find(body.input, &(&1[:type] == "function_call"))
-              Jason.decode!(call.arguments)
-          end
-
-        assert projected_arguments == arguments
-        refute Map.has_key?(projected_arguments, "author_reasoning")
-      end
     end
 
     test "G2 观察后：tool call 与 observation 按 call_id 关联进入下一请求" do
@@ -387,14 +318,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert RequestIR.tool_call_block("read", %{query: "q", nested: %{role: "作者"}}, "call").arguments ==
                %{"query" => "q", "nested" => %{"role" => "作者"}}
 
-      assert RequestIR.validation_result_block("call", "failed", "bad", %{
-               role: "作者",
-               nested: [%{type: "x"}]
-             }).detail == %{
-               "role" => "作者",
-               "nested" => [%{"type" => "x"}]
-             }
-
       mixed = %{"a" => "开头", z: "末尾", nested: %{role: "作者"}}
       canonical = %{"z" => "末尾", "a" => "开头", "nested" => %{"role" => "作者"}}
 
@@ -412,8 +335,14 @@ defmodule NovelCommon.RequestIRProjectionTest do
               RequestIR.tool_call_block("read_character", %{"character_ref" => ""}, "call-1")
             ]),
             message(:tool, :tool_result, [
-              RequestIR.validation_result_block("call-1", "failed", "missing_argument", %{
-                field: "character_ref"
+              RequestIR.observation_block("call-1", %{
+                status: "unavailable",
+                retryable: false,
+                content: %{
+                  "error_code" => "missing_argument",
+                  "summary" => "缺少 character_ref",
+                  "field" => "character_ref"
+                }
               })
             ])
           ]
@@ -421,8 +350,12 @@ defmodule NovelCommon.RequestIRProjectionTest do
       {:ok, body} = Projection.project(ir(messages), "chat_completions")
       tool = Enum.find(body.messages, &(&1.role == "tool"))
       assert tool.tool_call_id == "call-1"
-      assert tool.content =~ "failed"
-      assert tool.content =~ "missing_argument"
+
+      assert %{
+               "ok" => false,
+               "retryable" => false,
+               "data" => %{"content" => %{"error_code" => "missing_argument"}}
+             } = Jason.decode!(tool.content)
 
       user_messages = Enum.filter(body.messages, &(&1.role == "user"))
       assert length(user_messages) == 2

@@ -12,8 +12,6 @@ defmodule NovelCommon.RequestIR.Compaction do
   alias NovelCommon.RequestIR.Projection
   alias NovelCommon.RequestIR.Scope
 
-  @result_types ~w(observation validation_result)
-
   defdelegate discussion_version(), to: DiscussionSummary, as: :version
   defdelegate discussion_material(sources), to: DiscussionSummary, as: :material
   defdelegate discussion_source_records(sources), to: DiscussionSummary, as: :source_records
@@ -407,7 +405,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   defp validate_calls(ids, messages, covered, owner) do
     selected = MapSet.new(ids)
     calls = block_ids(messages, ["tool_call"])
-    results = block_ids(messages, @result_types)
+    results = block_ids(messages, ["observation"])
 
     cond do
       not MapSet.disjoint?(selected, covered) ->
@@ -524,7 +522,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   defp checkpoint_blocks(_message), do: []
 
   defp exchange_ids(%{role: role} = message) when role in ["assistant", "tool"],
-    do: block_ids([message], ["tool_call" | @result_types])
+    do: block_ids([message], ["tool_call", "observation"])
 
   defp exchange_ids(_message), do: []
 
