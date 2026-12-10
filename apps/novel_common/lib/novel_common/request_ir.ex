@@ -453,16 +453,6 @@ defmodule NovelCommon.RequestIR do
 
   defp validate_message(_message), do: {:error, :malformed_message}
 
-  defp execution_refs(result) do
-    case MessageCoverage.execution_refs(result) do
-      {:ok, refs} ->
-        refs
-
-      {:error, {:invalid_execution_ref, key}} ->
-        raise ArgumentError, "invalid execution ref field: #{key}"
-    end
-  end
-
   defp validate_blocks([]), do: :ok
 
   defp validate_blocks(blocks) do
@@ -677,31 +667,6 @@ defmodule NovelCommon.RequestIR do
   defp ref_key(ref) when is_binary(ref), do: ref
   defp ref_key(ref) when is_map(ref), do: Map.get(ref, :ref) || Map.get(ref, "ref")
   defp ref_key(_ref), do: nil
-
-  @doc "把真实模型响应追加为 assistant，保留原始参数和私有推理引用。"
-  @spec append_assistant_result(t(), map()) :: {t(), map()}
-  def append_assistant_result(%__MODULE__{} = ir, result) do
-    result = ToolCalls.normalize_provider_result(call_ids(ir.messages), result)
-
-    blocks =
-      Enum.map(ToolCalls.blocks(result), fn block ->
-        Map.put(block, :schema_version, Tools.schema_version(ir, block.name))
-      end)
-
-    blocks =
-      case Map.get(result, :content, Map.get(result, "content")) do
-        text when is_binary(text) and text != "" -> [text_block(text) | blocks]
-        _ -> blocks
-      end
-
-    provider_state = Map.get(result, :provider_state, Map.get(result, "provider_state")) || %{}
-    refs = execution_refs(result)
-
-    message =
-      message(:assistant, :model, blocks, Map.put(refs, :provider_state, provider_state))
-
-    {%{ir | messages: ir.messages ++ [message]}, result}
-  end
 
   @doc "按最近一次 scope 计算下一个 revision，与消息数量无关。"
   @spec next_scope_revision(t()) :: pos_integer()

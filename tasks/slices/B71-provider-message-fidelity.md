@@ -13,6 +13,8 @@ SessionHistory → RequestIR → Gateway/三类协议投影 → AuthoringAgent �
 
 **2026-12-10 治理关联发现（静态证据，未做真实运行复现）**：现 AuthoringAgent.handle_model_result 从实际 Result.tool_calls 另行构造 call block，未显式转交 adapter 已给出的 raw_arguments/provider_call_id；旧 RequestIR.append_assistant_result 的参数保真及身份归一仅由测试调用，不足以证明真实主链持久化。现开发库只读统计有14个带 raw_arguments 的历史工具块，不能删除历史读取契约。承接本卡原始参数、调用关联及后续请求保真义务；核现役传输生产者、真实可达的重复/缺失原生ID、参数拒绝与持久回放后，裁定复用还是退役旧构造机制。暂不据静态差异宣称复现失败，不新增数据库或测试框架。
 
+**2026-12-10 关联治理实施（局部验证通过，真实事务仍待验）**：AuthoringAgent 实际响应复用 ToolCalls.blocks/3，完整历史保证调用身份唯一，实际供应定义决定工具版本；执行与持久化共用同一块，保留原始参数、原生 ID 映射、pcall/prun 和 provider_state。SessionHistory hydrate 保留 provider_call_id。非法 JSON 解析为 nil 后直接返回 invalid_tool_arguments，不进入工具业务；不同错误原文不冒充相同拒绝。现役 SSE 拒绝缺失/非法及同响应重复 ID，退役旧 append_assistant_result 和独立结果归一。Job wc_job_MPK06mSKSBOmmCdC：Common 91/91、Agent 132/132；Application SessionHistory 12/12、直接拒绝 nil 参数通过。另实际组合 native_tool_call → ToolCalls.blocks → AgentTools.execute → select_supply → Chat 投影，核原始错误参数、对应拒绝与 call_id，Repo 未启动，exit 0。已有 AuthoringAgent 纠正场景更新为复用原生 ID 与持久回查，仅编译，未获建库批准不执行。未调用真实模型或重验桌面；B71/B82/R19 原取证义务不冒签。
+
 ## 1. 重新对照后的核心问题
 
 当前请求把角色规则、作品状态、会话摘要、能力目录和作者输入压进一个大型 `user` 文档，`normalize_messages/1` 又只保留 `role + string content`。这能支撑单次结构化调用，却不能优秀地表达项目已经定义的 AgentRun、求证观察、工具结果、tentative artifact、作者裁决和恢复回放。

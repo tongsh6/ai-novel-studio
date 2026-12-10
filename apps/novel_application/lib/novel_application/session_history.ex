@@ -577,7 +577,7 @@ defmodule NovelApplication.SessionHistory do
           ~w(content)a
 
         "tool_call" ->
-          ~w(call_id name arguments raw_arguments schema_version)a
+          ~w(call_id name arguments raw_arguments provider_call_id schema_version)a
 
         "observation" ->
           ~w(call_id status source_refs versions coverage omissions next_offset content retryable budget_after)a

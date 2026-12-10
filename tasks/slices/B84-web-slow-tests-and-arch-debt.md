@@ -61,6 +61,14 @@
 
 实测 Job wc_job_yhKWadJep9_vtdqf exit 0：Common 91/91、Agent 132/132，生产及测试环境严格编译、xref 无环、arch_check、改动格式、git diff --check 通过；源码变化仅作事实观察，不设规模基线。未创建数据库、worktree 或调用真实模型；完整事务/桌面仍未重验。
 
+### 第七批：真实调用事实唯一化与可验证组件组合（2026-12-10）
+
+作者明确减少行数只是附带效果；组件化、组合优先应减少测试依赖与重复。以真实产品价值、唯一职责、有效业务保障和维护成本裁决；不以测试数量或净减行数评价成果。已在现有 AGENTS、模块边界 §3.2.6、quality-gates 中落实：真实组件可直接调用和必要组合验证，不造测试专用包装或逐组件测试指标；跨事务、生命周期、真实传输和桌面体验仍核独立义务。
+
+实际 adapter 已保留原始参数，旧 AuthoringAgent 却将无效参数转为空对象并自行构造调用块。改用现役 ToolCalls.blocks/3 一次构造，真实执行、观察、持久化与回查共享；完整历史保证唯一调用身份，实际工具定义决定版本。原始参数、原生 ID、执行身份与历史读取不丢失，非法参数直接拒绝，不进入工具业务；旧结果追加路径退役。现有测试改用真实组件，不新增框架或平行路径，原独有业务义务承接 B71，不改变 B91 排期。
+
+实测：Common 91/91、Agent 132/132（Job wc_job_MPK06mSKSBOmmCdC），Application SessionHistory 12/12；生产与测试环境严格编译、xref、arch_check 通过。直接调用真实组件验证 nil 拒绝，并组合实际 native_tool_call、ToolCalls.blocks、AgentTools.execute、RequestIR.select_supply 与 Chat 投影验证错误参数原字节、拒收回执与调用身份，exit 0、Repo 未启动。AuthoringAgent 集成场景仅编译，未获数据库批准不运行；真实模型及桌面未重验。未创建库或工作树，不以代码规模变化作为交付证明。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

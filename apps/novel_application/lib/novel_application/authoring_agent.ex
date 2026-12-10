@@ -19,6 +19,7 @@ defmodule NovelApplication.AuthoringAgent do
   alias NovelApplication.{AgentTools, SessionHistory, WorkSessionService}
   alias NovelCommon.Contracts.AgentEvent
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.ToolCalls
   alias NovelFoundation.ID
   alias NovelPersistence.InteractionRepo
 
@@ -655,8 +656,8 @@ defmodule NovelApplication.AuthoringAgent do
      |> broadcast_run_state()}
   end
 
-  defp consume_execution(state, {:ok, %{result: result, provider_run: provider_run} = execution}),
-    do: handle_model_result(state, result, provider_run, Map.get(execution, :actual_request))
+  defp consume_execution(state, {:ok, execution}),
+    do: handle_model_result(state, execution)
 
   defp consume_execution(state, {:error, %{provider_run: %{status: :cancelled}}}),
     do: {:done, finalize_cancelled(state, :cancelled)}
@@ -692,64 +693,72 @@ defmodule NovelApplication.AuthoringAgent do
       GenServer.call(owner, {:commit_preparation_message, tail, message}, :infinity)
     end
 
-    Execution.execute(
-      ir,
-      params: InferenceParams.new(),
-      request_preparation: fn source, prepared ->
-        with {:ok, selected, preflight} <-
-               SessionHistory.prepare_execution(source, prepared, adopt),
-             target <- SessionHistory.supplied_creation_target(source, selected),
-             :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity) do
-          {:ok, selected, preflight}
-        end
-      end,
-      purpose: :conversation,
-      content_visibility: :author,
-      owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
-      event_sink: event_sink,
-      cancellation_token: token
-    )
-  end
+    with {:ok, %{result: result, actual_request: actual_request} = execution} <-
+           Execution.execute(
+             ir,
+             params: InferenceParams.new(),
+             request_preparation: fn source, prepared ->
+               with {:ok, selected, preflight} <-
+                      SessionHistory.prepare_execution(source, prepared, adopt),
+                    target <- SessionHistory.supplied_creation_target(source, selected),
+                    :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity) do
+                 {:ok, selected, preflight}
+               end
+             end,
+             purpose: :conversation,
+             content_visibility: :author,
+             owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
+             event_sink: event_sink,
+             cancellation_token: token
+           ) do
+      call_blocks =
+        ToolCalls.blocks(actual_request, RequestIR.call_ids(ir.messages), result.tool_calls)
 
-  defp handle_model_result(state, result, provider_run, actual_request) do
-    content = to_string(result.content || "")
-    tool_calls = List.wrap(result.tool_calls)
-
-    if tool_calls == [] do
-      {:done,
-       finalize_model_response(state, content, result.termination, provider_run.provider_call_ref)}
-    else
-      execute_tool_calls(state, content, tool_calls, provider_run, actual_request)
+      {:ok, Map.put(execution, :call_blocks, call_blocks)}
     end
   end
 
-  defp execute_tool_calls(state, content, tool_calls, provider_run, actual_request) do
-    normalized_calls =
-      Enum.map(tool_calls, fn tc ->
-        %{
-          call_id: to_string(field(tc, :id) || field(tc, :call_id) || ID.unique("call")),
-          name: to_string(field(tc, :name) || ""),
-          arguments: field(tc, :arguments) || %{}
-        }
-      end)
-
+  defp handle_model_result(state, %{
+         result: result,
+         provider_run: provider_run,
+         actual_request: actual_request,
+         call_blocks: call_blocks
+       }) do
+    content = result.content || ""
     text_blocks = if content == "", do: [], else: [RequestIR.text_block(content)]
 
-    call_blocks =
-      Enum.map(normalized_calls, fn tc ->
-        RequestIR.tool_call_block(
-          tc.name,
-          tc.arguments,
-          tc.call_id,
-          RequestIR.Tools.schema_version(actual_request, tc.name)
-        )
-      end)
+    assistant_msg =
+      RequestIR.message(:assistant, :model, text_blocks ++ call_blocks, %{
+        provider_call_ref: provider_run.provider_call_ref,
+        provider_run_ref: provider_run.provider_run_id,
+        provider_state: result.provider_state
+      })
 
-    assistant_msg = RequestIR.message(:assistant, :model, text_blocks ++ call_blocks)
+    if call_blocks == [] do
+      {:done,
+       finalize_model_response(
+         state,
+         content,
+         result.termination,
+         provider_run.provider_call_ref,
+         assistant_msg
+       )}
+    else
+      execute_tool_calls(state, content, call_blocks, provider_run, actual_request, assistant_msg)
+    end
+  end
 
+  defp execute_tool_calls(
+         state,
+         content,
+         call_blocks,
+         provider_run,
+         actual_request,
+         assistant_msg
+       ) do
     {state, obs_blocks, artifacts, questions, wait} =
-      Enum.reduce(normalized_calls, {state, [], [], [], nil}, fn tc,
-                                                                 {acc_state, obs, arts, qs, wait} ->
+      Enum.reduce(call_blocks, {state, [], [], [], nil}, fn tc,
+                                                            {acc_state, obs, arts, qs, wait} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
@@ -869,12 +878,10 @@ defmodule NovelApplication.AuthoringAgent do
     )
   end
 
-  defp finalize_model_response(state, content, termination, provider_call_ref) do
+  defp finalize_model_response(state, content, termination, provider_call_ref, message) do
     if String.trim(content) == "" do
       finalize_failed(state, :invalid_response)
     else
-      message = RequestIR.message(:assistant, :model, [RequestIR.text_block(content)])
-
       if field(termination, :completion) == "incomplete" do
         # Keep the actual partial model text, but the execution did not finish normally.
         narration =

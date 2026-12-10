@@ -7,6 +7,7 @@
 - [system_envelope.ex](system_envelope.ex)：产品身份与角色规则的稳定 system 信封。
 - [operation.ex](operation.ex)：计划、使命、创作、评审共用的阶段请求构造。
 - [tools.ex](tools.ex)：目录和当前工具选择的唯一查询视图。
+- [tool_calls.ex](tool_calls.ex)：真实 adapter 调用的一次 canonical 构造、完整源历史身份占用、实际工具版本及原始参数保真；同一块由 Application 执行并持久化。
 - [compaction.ex](compaction.ex)：精确覆盖、压缩准入和消息可见视图。
 - [message_coverage.ex](message_coverage.ex)：run/message 坐标、当前回合保护和来源核验。
 - [discussion_summary.ex](discussion_summary.ex)：真实摘要响应格式、精确引用和义务投影。

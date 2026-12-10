@@ -254,14 +254,15 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "repair-empty-#{step}", name: "search_prose", arguments: %{"query" => ""}}
+               NovelAgent.Provider.native_tool_call("repair", "search_prose", ~s({"query":}))
              ]
            }}
 
         3 ->
           assert Enum.any?(
                    NovelCommon.RequestIR.Observation.visible_observations(ir),
-                   &(&1.call_id == "repair-empty-2" and
+                   &(&1.call_id == "repair:2" and
+                       &1.content["error_code"] == "invalid_tool_arguments" and
                        &1.content["progress_feedback"]["kind"] == "unchanged_rejection")
                  )
 
@@ -269,14 +270,14 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "repair-valid", name: "search_prose", arguments: %{"query" => "沈砚"}}
+               NovelAgent.Provider.native_tool_call("repair", "search_prose", ~s({"query":"沈砚"}))
              ]
            }}
 
         4 ->
           assert Enum.any?(
                    NovelCommon.RequestIR.Observation.visible_observations(ir),
-                   &(&1.call_id == "repair-valid" and &1.status == "ok" and
+                   &(&1.call_id == "repair:3" and &1.status == "ok" and
                        is_nil(&1.content["progress_feedback"]))
                  )
 
@@ -290,6 +291,31 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert repaired.turn_result["status"] == "completed"
     assert Agent.get(calls, & &1) == 4
     await_idle({work.id, repaired.session_id})
+
+    exchanges =
+      for %{role: "assistant"} = message <-
+            SessionHistory.load_messages(work.id, repaired.session_id),
+          %{type: "tool_call"} = call <- message.blocks do
+        assert is_binary(message.provider_call_ref)
+        assert is_binary(message.provider_run_ref)
+        call
+      end
+
+    assert [
+             %{call_id: "repair", arguments: nil, raw_arguments: ~s({"query":})},
+             %{
+               call_id: "repair:2",
+               provider_call_id: "repair",
+               arguments: nil,
+               raw_arguments: ~s({"query":})
+             },
+             %{
+               call_id: "repair:3",
+               provider_call_id: "repair",
+               arguments: %{"query" => "沈砚"},
+               raw_arguments: ~s({"query":"沈砚"})
+             }
+           ] = exchanges
   end
 
   test "executes native read_archive & propose_prose loop while enforcing tentative-first gate",

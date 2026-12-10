@@ -216,8 +216,9 @@ defmodule NovelApplication.AgentTools do
   执行单个原生工具调用。
   返回 `%{observation: map(), artifact: map() | nil, question: map() | nil}`，等待动作额外返回 `wait`。
   """
-  @spec execute(String.t(), map(), String.t(), map()) :: map()
-  def execute(name, args, call_id, context) when is_binary(name) and is_map(context) do
+  @spec execute(String.t(), map() | nil, String.t(), map()) :: map()
+  def execute(name, args, call_id, context)
+      when is_binary(name) and is_map(args) and is_map(context) do
     args = normalize_args(args)
     work_id = context.work_id
 
@@ -237,6 +238,11 @@ defmodule NovelApplication.AgentTools do
       "wait_for_author" -> exec_wait_for_author(args, call_id, context)
       other -> error_result(call_id, "未知工具：#{other}", :unknown_tool)
     end
+  end
+
+  def execute(name, _invalid_args, call_id, context)
+      when is_binary(name) and is_map(context) do
+    error_result(call_id, "工具参数必须是 JSON 对象，请纠正参数。", :invalid_tool_arguments)
   end
 
   defp exec_history_read(context, args, call_id) do
@@ -627,6 +633,9 @@ defmodule NovelApplication.AgentTools do
   end
 
   def repeat_feedback(_request, _calls, observations), do: {observations, nil}
+
+  defp same_operation?(%{arguments: nil} = a, %{arguments: nil} = b),
+    do: a.name == b.name and Map.get(a, :raw_arguments) == Map.get(b, :raw_arguments)
 
   defp same_operation?(a, b), do: a.name == b.name and a.arguments == b.arguments
 
@@ -1067,15 +1076,6 @@ defmodule NovelApplication.AgentTools do
 
   defp normalize_args(args) when is_map(args),
     do: Map.new(args, fn {k, v} -> {to_string(k), v} end)
-
-  defp normalize_args(args) when is_binary(args) do
-    case Jason.decode(args) do
-      {:ok, map} when is_map(map) -> map
-      _ -> %{}
-    end
-  end
-
-  defp normalize_args(_), do: %{}
 
   defp parse_non_neg_int(v, _default) when is_integer(v) and v >= 0, do: v
   defp parse_non_neg_int(_, default), do: default

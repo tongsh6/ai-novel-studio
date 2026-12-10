@@ -4,7 +4,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
   alias NovelAgent.Provider.Anthropic
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.OpenAI
-  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.ToolCalls
   alias NovelAgent.Test.RequestIRFixture, as: TestRequestIR
 
   # tools 存在但模型未被强制调用：真实 adapter 走流式路径，SSE 中仍可能返回
@@ -37,15 +37,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
 
   defp anthropic_sse(event, payload) do
     "event: #{event}\ndata: #{Jason.encode!(payload)}\n\n"
-  end
-
-  defp ir_with_author_message do
-    RequestIR.new(%{
-      run: %{run_id: "run-stream-tool", work_id: "work-stream-tool"},
-      system: RequestIR.system_envelope(),
-      messages: [RequestIR.message(:user, :author, [RequestIR.text_block("读取角色事实")])],
-      projection: %{}
-    })
   end
 
   test "OpenAI 兼容 SSE 的 tool_call 分片无损累积到 Result.tool_calls" do
@@ -161,15 +152,25 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     assert result.usage.input_tokens == 9
     assert result.usage.output_tokens == 4
 
-    # Result.tool_calls 与 canonical IR 必须同源：原参数字节不得被改写。
-    {ir, _result} = RequestIR.append_assistant_result(ir_with_author_message(), result)
-    assistant = Enum.find(ir.messages, &(&1.role == "assistant"))
-
+    # The actual product constructor receives the adapter result directly.
     assert [%{type: "tool_call", call_id: "call-read-1", name: "read_character"} = call] =
-             Enum.filter(assistant.blocks, &(&1.type == "tool_call"))
+             ToolCalls.blocks(prompt_ir(), [], result.tool_calls)
 
     assert call.raw_arguments == raw_arguments
     assert call.arguments == %{"query" => "沈砚", "offset" => 0}
+    assert call.schema_version == "tools/v1"
+    assert :ok = ToolCalls.validate_block(call)
+
+    # A provider may reuse an id in a later response, even when its earlier
+    # exchange is no longer in the supplied window.
+    assert [
+             %{
+               call_id: "call-read-1:2",
+               provider_call_id: "call-read-1",
+               raw_arguments: ^raw_arguments
+             }
+           ] =
+             ToolCalls.blocks(prompt_ir(), ["call-read-1"], result.tool_calls)
   end
 
   test "Anthropic SSE 的 tool_use input_json_delta 无损累积到 Result.tool_calls" do
@@ -286,11 +287,8 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     assert %{wire: "anthropic_messages", event: "message_stop", completion: "unknown"} =
              result.termination
 
-    {ir, _result} = RequestIR.append_assistant_result(ir_with_author_message(), result)
-    assistant = Enum.find(ir.messages, &(&1.role == "assistant"))
-
     assert [%{type: "tool_call", call_id: "toolu-read-1"} = call] =
-             Enum.filter(assistant.blocks, &(&1.type == "tool_call"))
+             ToolCalls.blocks(prompt_ir(), [], result.tool_calls)
 
     assert call.raw_arguments == raw_arguments
   end
