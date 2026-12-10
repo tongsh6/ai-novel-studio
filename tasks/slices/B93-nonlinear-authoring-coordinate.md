@@ -1,6 +1,6 @@
 # B93 · 章节结构与非线性创作位置感知
 
-**状态**：**doing（核心结构及真实跳写7/补写4已交付 afee6abb；CP3位置同源、真实原生显示与清除、常规/窄窗档案、卷纲展开、真实长选项换行均已取证；设计规范 0d1e0f3a 与协调实现候选 b93193b 已提交；上轮111/111前端、25/25直接后端证据保留；最后多问题短窗控制区修正待真实活动态复验，当前候选完整DB集成因具体单库授权待执行；不重复实模、已证原生、迁移或纠错，不提前结案）**。作者已同意章节纠错、作者与模型共同感知创作位置，以及承接原大纲领域设计、区分设计与实际结构。作者已确认最新卷章场位置设计并授权开始，按下文最新实施顺序完成统一持久关系和实际消费切换及非线性创作；继承[大纲候选准入](#大纲候选准入)和[正式空章纠错](#正式空章纠错)原有效义务。字段及实现未冻结；执行顺序见 [NEXT](../NEXT.md)。
+**状态**：**doing（核心结构及真实跳写7/补写4已交付 afee6abb；CP3位置同源、真实原生显示与清除、常规/窄窗档案、卷纲展开、真实长选项换行均已取证；设计规范 0d1e0f3a 与协调实现 b93193b1 已提交；当前干净候选完整后端524/524、前端111/111及全部适用工程门禁通过，获批单份合成临时库已回收；仅剩最后多问题短窗控制区修正的真实活动态原生复验与最终签收；不重复实模、已证原生、迁移或纠错，不提前结案）**。作者已同意章节纠错、作者与模型共同感知创作位置，以及承接原大纲领域设计、区分设计与实际结构。作者已确认最新卷章场位置设计并授权开始，按下文最新实施顺序完成统一持久关系和实际消费切换及非线性创作；继承[大纲候选准入](#大纲候选准入)和[正式空章纠错](#正式空章纠错)原有效义务。字段及实现未冻结；执行顺序见 [NEXT](../NEXT.md)。
 ## 两条正式章节操作
 
 大纲的设计态与实际卷章结构操作先沿 [08 §5.1.1](../../docs/design/08-novel-element-model.md#511-大纲作品结构与三态2026-12-09-作者同意承接原设计)、[34 §4.3–4.5](../../docs/design/domain/34-novel-element-field-priority.md#43-main_outline) 和 [VS-00J 现行契约](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#现行卷章写入与纠错) 分责。现役 AgentTools 与 AdoptionRepository 不能把纯叙事设计或非法结构退化成单章；已误建的正式空章则由作者确定性操作，沿 ArchiveDrawer/ReadingScreen 的稳定 chapter_id 经应用与持久化同一事务核归属、关联及授权，再刷新实际目录与档案。历史回执保持指向原身份。分别取证，不要求先完成完整非线性编辑器。
@@ -519,6 +519,12 @@ REV-04：WorkStructureRepo.adopt_structure 返回同一裁决事务内实际已�
 本轮核现行quality-gates §2.3.1正式实测须干净候选，补齐48设计系统与41/43现役布局契约的一致性。按Review粒度分别建立 `0d1e0f3a`（41/43/48设计规范）、`b93193b19877641b6ccc7ee3a22c4ec6cc015202`（相互依赖的CP3同源投影和前端布局，22路径），正常pre-commit staged-diff，未更改全局hooks配置，未push。前序WIP通过/真实原生截图如实保留为原时点事实；本轮候选提交不等于签收，不提前标B93 done。已取得的核心文学/位置及常规、窄窗档案、卷纲、长选项换行不重做；只剩最后多问题空间修正的真实活动态原生复验和当前候选完整后端DB集成（需另明确批准唯一 `tmp/b93-cutover-validation.sqlite3`，46条正式迁移初始化合成库，同批必要修复复跑，关闭并回收）。在实际源码候选完成后以干净HEAD执行适用检查；最后回填真实证据及任务状态。无新库/工作树，不用作者开发库执行泛化测试，不用新建测试驱动或历史问题伪造实时状态。
 
 干净候选正式无库门禁（2026-12-10）：实际受测HEAD `a02351520f265f91929ade46001b11917a3d8ffd`，执行前后工作区干净且HEAD一致，Job `wc_job_rFNSOqyS9uDaNewO` exit0。`mix compile --warnings-as-errors`、全仓格式检查、xref零环、arch_check通过；实际 WorkArchiveDirectory/SessionHistory/ProseMaterialBasis 无库25/25（seed867355），前端 `pnpm check`（14文件111/111）及 `pnpm build` 通过，既有构建体积和Tauri动静态导入警告保留。开发库SHA256 `55e11afd0d4213cb756da84d16006a8deb3b88f147a541340830ad3101159c7a` 未变，临时测试库及开发库辅助文件均不存在，未启动模型/桌面或另建资源。当前正式无库门禁已过；仅追加此文档证据，不再重复无库验证。活动问答修正后的原生截图与明确批准的完整DB测试仍未取得，不提前签收。
+
+### 2026-12-10 当前候选完整后端门禁
+
+作者明确批准仅一份 `tmp/b93-cutover-validation.sqlite3`，用于当前候选全部后端集成及同批必要复跑。本次实际以干净 HEAD `8bb605205899ca2e34817c06f14a9605be142241` 执行，产品源码与已通过无库门禁的 `a0235152` 同源。验证前确认唯一工作树、常驻库存在且无持有者、目标合成库及同源辅助文件不存在；创建 inode133990089，进程内使用普通初始化连接池运行当前正式 Ecto 迁移46/46（最大版本20261210000001），核空作品及 quick_check=ok；关闭初始化 Repo 后沿原 test Sandbox 执行 `mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test --seed 0 --no-color`。Job `wc_job_R366MT5ciz1sH-V2` exit0，原始日志 `tmp/b93-cp3-final-integration.vs2BMv`；foundation14、common100、telemetry38、agent149、domain25、persistence53、application106、web39，合计524/524、0失败。含现役 WorkspaceChannel 实际位置观察重连、steer 后目标替换及 relative_position 同源比对用例。未发生需修复复跑的回归，执行前后 HEAD 一致且工作区干净。
+
+成功后当次回收唯一获批合成库及同源 WAL/SHM/journal，独立复核均不存在；常驻开发库无持有者和辅助文件，SHA256=55e11afd0d4213cb756da84d16006a8deb3b88f147a541340830ad3101159c7a 未变，模型调用日志仍126条，唯一原工作树。无新桌面或模型调用，不重复已证场景。前端111/111与无库25/25、严格编译/格式/xref/架构/build 沿前节当前同源候选证据保留，不重复执行。工程门禁已全部通过，但不代签最后多问题短窗修正后的真实活动态原生视觉证据；此为唯一尚待的验收点，B93保留doing，不再申请数据库或重跑已证场景。此前真实多问题 Run 已失去 bounded owner，不能把历史问题伪作活动控件；后续仅在真实可操作桌面完成该项并按实际结果结案。此处文档回填不改变受测产品源码，不推送。
 
 ### 正式空章纠错
 
