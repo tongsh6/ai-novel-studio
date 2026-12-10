@@ -8,6 +8,8 @@
 
 **2026-12-11 P1 真实创作供给观察（仅登记，不启动）**：同一合成《雾渡》刚采纳首场后自然局部修订（HEAD `150d3bd5`，Run `run_mxhsp1eq_51`，实际 read_chapter/propose_prose 各1且成功），物理 `pcall_mxhsp1gc_53`/`pcall_mxhsqaf6_5e`/`pcall_mxhsqeq8_5r` HTTP200，provider 分别报告 input_tokens 124885/130378/130961、cached_tokens 10208/124864/130368、首个 ttft_ms 57927。仅一正式章、一场、此前多轮重复失败/候选，当前29份其它暂定；这是实测供给规模和时延，不等于已证明所有 token 来自旧历史、达到容量硬界或需要新截断。证据见 [P1](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) 的 `first-scene-adopted-local-revision.json`；后续按实际物理请求分解 system/tool schema/历史作者与模型消息/正文、候选回执、scope 等各项，核当前合法退出和按需回查资格，再以同源反例验收。保留原排期和边界，不以本次观察授权启动 B95 或牺牲作者原意。
 
+**2026-12-11 P1 第二场实际请求分解（继续取样，非 CP0 启动）**：同一《雾渡》HEAD `cbec234b`，已有一章一持久场；自然局部修订第一物理 `pcall_mxhuregk_5` HTTP200，127582 input tokens、TTFT59897ms、cache10208。序列化请求 messages 按角色实际 UTF-8 JSON 字节计：system2388、user20466（41条，含应用投影不全是作者原话）、assistant346565（74条）、tool81864（87条），tools schema33304；与前次 `pcall_mxhsp1gc_53` 分别2388/17120/343545/79936/33304对照。第二场 `pcall_mxhuv5g5_15i`、`pcall_mxhuv8xs_15t`、`pcall_mxhuvzfj_2os` HTTP200，input130672/136168/138585，cached122112/130720/136160；最后一条 assistant360323 bytes、tool103465 bytes、user23850、system2388、tools33304。字节不是 token 分摊，assistant 包含重复正文工具参数、模型回答与实际历史，需进一步按 canonical 与消费责任定位可合法退出项，不能笼统删除所有旧 assistant 或作者原话。存在实际前章错摘要、未采纳稿修订误指正式末段等质量现象，不能直接归因于容量，亦不能只看高缓存命中率忽略真实冷启动延迟。完整选取物理记录及正文裁决见 P1 `guard-night-continuation.json` SHA256 `9a3cbe725be7a4cf71c62326baa3b2c441db0952bd7acf658375bdfe379fff17`。按真实创作返工和资源代价复核排期，不擅自启动新机制、提高/降低窗口阈值或裁剪有效历史。
+
 ## 1. 来源、目标与边界
 
 来源：B94 §3.1 的 100/500 作者输入规模实测及 2026-12-06 作者裁决「单独立一个 slice 任务吧」。一个会话长期创作时，历史作者原话持续进入模型请求，即使旧 Scope、工具交换、讨论已合法整理，实际供给仍随历史增长。对当前轮适格且能完成创作的请求，不将超过软维护目标误判为运行故障。
