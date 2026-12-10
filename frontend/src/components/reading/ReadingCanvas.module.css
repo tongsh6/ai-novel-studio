@@ -51,14 +51,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sceneTitle {
-  margin: var(--space-4) 0 var(--space-2);
-  color: var(--fg-secondary);
-  font-family: var(--font-serif);
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-
 .paragraph {
   color: var(--fg-primary);
   font-family: var(--font-sans);

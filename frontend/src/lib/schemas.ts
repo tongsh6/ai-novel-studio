@@ -482,15 +482,7 @@ export const ChapterContentSchema = z.object({
   position_label: z.string(),
   word_count: FactCountSchema,
   has_prose: z.boolean(),
-  scenes: z.array(
-    z.object({
-      id: z.string().min(1),
-      title: z.string(),
-      draft_id: z.string().min(1).nullable(),
-      content: z.string(),
-      has_prose: z.boolean(),
-    }),
-  ),
+  content: z.string(),
 });
 export type ChapterContent = z.infer<typeof ChapterContentSchema>;
 

@@ -14,7 +14,7 @@
 |---|---|
 | 在工作台点击“阅读模式” | 切换到只读阅读视图，保留当前作品上下文 |
 | 查看目录 | 看到当前作品已采纳的卷、章结构，不看到其他作品或 mock 内容 |
-| 阅读章节正文 | 看到已采纳正文按章节、场景、自然段排版 |
+| 阅读章节正文 | 看到已采纳章正文及自然段；场名、空场占位和场级规划不进入成品阅读，保留作者正文中的真实小标题 |
 | 看到空作品或空章节状态 | 新作品、未采纳内容或未写章节明确提示暂无已采纳正文 |
 | 看到投影过期 | 采纳后 `projection_refs.refresh_status=STALE` 会在阅读模式显示过期 banner |
 | 刷新 / 重试投影 | 目标语义是触发 read model 刷新且不写作品事实；专用 refresh job/status machine 仍是 P1 后续 |
@@ -71,7 +71,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | SC-AU08-A1 采纳章节后阅读模式看到真实目录 | TOC 展示当前作品已采纳卷/章 | AU08-I1/I4 | `WorkspaceChannel.get_toc` → `ReadingProjectionService.toc/1` | `reading_projection_repo_test.exs`、`workspace_channel_v3_test.exs` | `p1-chapter-adoption-reading-tauri` | 已验收 | 无 | 无 | - | 保持 quality regression |
 | SC-AU08-A2 未采纳草稿不进入阅读模式 | pending 草稿不进 TOC/正文 | AU08-I2/I8 | `ReadingProjectionRepo.toc/1` 只统计 accepted draft | repo/channel tests | `p1-chapter-draft-generation-tauri`、`au02-unadopted-candidate-no-reading-fact-tauri`；2026-06-22 二轮均复跑通过 | 已验收 | 无 | 无 | - | 保持 quality regression |
-| SC-AU08-A3 采纳正文后章节正文可读 | 正文显示章节标题、有效场景标题和自然段 | AU08-I1/I7 | `get_chapter_content` → `ReadingProjectionRepo.chapter_content/2` | repo/channel/service tests | `p1-chapter-adoption-reading-tauri`、`p1-chapter-edit-then-accept-tauri` | 已验收 | 无 | 无 | - | 保持 quality regression |
+| SC-AU08-A3 采纳正文后章节正文可读 | 真实章标题、已拼合章正文与导出同源；多场不显示场名/空场提示，原文小标题保留，未写章诚实空态 | AU08-I1/I7；[44 §3](../../ui/44-reading-mode.md#3-核心原则阅读独立于创作) | `get_chapter_content` → `ReadingProjectionRepo.chapter_content/2` → `ReadingCanvas` | 现役阅读投影/渲染/导出直接测试通过 | 历史 `p1-chapter-adoption-reading-tauri`、`p1-chapter-edit-then-accept-tauri` 保留；2026-12-11 《雾渡》真实单场阅读无额外场标题、原文及结构不变 | 当前场信息展示专项已验；多场真实原生随 P1 补证 | 无（已纠偏） | - | P1 | [AU08 成品正文展示](../../../../tasks/slices/AU08-file-level-closure.md#成品正文展示2026-12-11) |
 | SC-AU08-A4 不把 mock 目录当真实作品 | 空作品/无采纳内容显示空态 | AU08-I2/I8 | `ReadingProjectionRepo.toc/1` invalid/empty work 返回空 TOC | `get_toc returns an empty real projection...`、repo empty tests | `au02-unadopted-candidate-no-reading-fact-tauri` | 已验收 | 无 | 无 | - | 保持 quality regression |
 | SC-AU08-B1 点击目录切换章节 | 点击 TOC 章节后正文加载对应章节 | AU08-I4/I7 | `ReadingMode.activeChapterId` + `getChapterContent` | frontend runtime tests 间接覆盖状态派生 | `p1-chapter-expansion-multichapter-tauri` 点击第 2/3 章 | 已验收 | 无 | 无 | - | 本轮补强 driver |
 | SC-AU08-B2 章节内容缺失时诚实显示 | TOC 有章节但无已采纳正文时显示空章 | AU08-I7/I8 | `ReadingMode` `READING.emptyChapterBody`；repo 返回空 scenes | repo structural chapter tests | `p1-chapter-expansion-multichapter-tauri` 点击第 4 章空态 | 已验收 | 无 | 无 | - | 本轮补强 driver |

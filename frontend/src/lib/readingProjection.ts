@@ -1,5 +1,5 @@
 // Design: docs/design/ui/44-reading-mode.md §3 (accepted projection display)
-import type { TocData, ChapterContent } from "./schemas";
+import type { TocData } from "./schemas";
 import { COMMON, READING } from "./copy";
 
 export interface ReadingChapterView {
@@ -59,16 +59,4 @@ export function normalizeReadingToc(toc: TocData | null): ReadingTocView | null 
 
 export function formatWordCount(value: number): string {
   return `${value.toLocaleString()} ${READING.wordsUnit}`;
-}
-
-// Reading is a view of accepted drafts, not a text-based title classifier.
-export function readingChapterContent(
-  content: ChapterContent,
-  chapter: ReadingChapterView,
-): ChapterContent {
-  return {
-    ...content,
-    title: chapter.title,
-    scenes: content.scenes.filter((scene) => scene.has_prose),
-  };
 }

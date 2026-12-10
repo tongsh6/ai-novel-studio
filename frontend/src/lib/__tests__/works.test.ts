@@ -166,15 +166,7 @@ describe("shared work facts", () => {
                 reachable: true,
                 word_count: 10,
                 has_prose: true,
-                scenes: [
-                  {
-                    id: "s1",
-                    title: "开场",
-                    draft_id: "d1",
-                    content: "已采纳正文",
-                    has_prose: true,
-                  },
-                ],
+                content: "已采纳正文",
               };
         const chain = {
           receive: (status: string, callback: (value: unknown) => void) => {

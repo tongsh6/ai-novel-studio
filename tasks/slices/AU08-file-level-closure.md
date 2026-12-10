@@ -8,6 +8,12 @@
 
 原批次 done，现行独立核对项 todo。ReadingScreen 从 readingProjectionQuery 取本书目录和选定章，WorkspaceChannel 作用域限定实际读取。连接中断或查询失败时要呈现真实失败，重新连接后能读回同一章节，不能让旧请求覆盖另一作品。成功采纳后的阅读刷新可复用 R19，错误、空正文和未连接的差异仍需当前原生窗口分别核。
 
+## 成品正文展示（2026-12-11）
+
+**done（2026-12-11，仅成品场信息展示专项；单场真实原生复验及多场/空场直接验证通过，历史 AU08 done 不改写）**。真实《雾渡》阅读模式曾显示章《归》与额外 AXHeading「灵堂」。查 `ReadingCanvas.tsx` 直接渲染 scene.title；现后端 `ReadingProjectionRepo.chapter_projection` 已提供 `ProseText.join(scenes)` 的章 content，导出 `ExportDocument.chapter_prose` 同规则，前端 schema 却丢掉章 content 并重按场展示。现按 [27 §9](../../docs/design/domain/27-reading-projection.md#9-reading_projection_chapter) / [44 §3](../../docs/design/ui/44-reading-mode.md#3-核心原则阅读独立于创作) 纠偏：前端直接消费现有章 content/has_prose，移除无消费者的阅读场显示、对应文案/CSS 与重复投影；不修改场/位置/稿件数据、服务端创作读口、导出格式、模型或数据库。正例：真实章题与正文同源，任意真实场名不插入；多场按后端正文顺序与分隔符呈现，未写场不出现，作者正文实际小标题、符号及自然段保留；无正文只显示章级空态，缺失/失败按原请求边界。反例：不得通过过滤命名或删除场实体达成，不允许候选内容、空场占位混入，不能按字数判正文存在。历史 B21 的计划场名/身份义务仍有效，其旧阅读标题可见断言由本现役产品裁决覆盖，不恢复历史 driver 或改写签收。
+
+**本次实际验证（基线 `c6cb65e5`，当前修改）**：`pnpm typecheck`、`pnpm lint`、14文件100/100前端测试、CoreDomain/ReadingSlotProjection 无库10/10、arch_check、diff check 全通过。新的直接渲染测试证明已有完整章 content 保持实际顺序与场间双换行、不插入场名或空场提示、作者正文小标题与实际符号（U+FEFF）保留、零有效字标点正文仍展示、缺 content 不能用旧 scenes 回退、无正文仅章级空态；导出测试核真实多场拼合和标题隔离。真实 Mac Tauri dev（独占 profile p1-clean-reading、既有 dev 库）进入同一《雾渡》阅读模式；未发作者输入。完整 AX 观察176节点（上限256），AXHeading 仅「第1章 归」，卷目录仍「第1卷 第一卷」，全书及本章2579有效字；真实开头「船在雁回泗外停了半个时辰，雾才让开一条缝。」及两处上次修订段落（本想等你回来、窗是开着的）均可见。场标题「灵堂」不再作为阅读标题；原文实际提及灵堂仍保留。独立只读核验：正式稿341414a9-ab28-4df4-b9fe-6eaf847dcd91 ACCEPTED，正文3170字符 SHA256 `228ca5462765b97d5276f64a63965ac9ea40f0f5643604ae0b02e5cc5c20c64d` 与启动前一致，场 e63e2611-fb3c-4938-8501-e7e23945914c 名称仍「灵堂」，1卷1章1场、2历史稿、0记忆、7 Run 数量不变。无生成请求、新库、工作树或作品修改。停止本轮独占 launcher/BEAM/Tauri 79336/79347/79379，4657/5768、独占 profile、临时 override、WAL/SHM 全释放，共享 Splash89914/8000 保留。未执行多场真实原生、真实文件导出或全量有库测试，不能将直接测试代签这些独立场景；P1 后续多场自然创作再实证，不为本专项新建书稿/测试库。仅本展示问题关闭，阅读异常重读、全书导出等其它义务不代签。
+
 ## 1. 用户 / 系统目标
 
 把 `docs/design/acceptance/author/AU-08-reading-mode.md` 从 2026-05 的 mock/缺 handler 旧结论推进到当前 checkout 的文件级可交付状态：逐场景对账真实 Reading Projection 链路、补 quality manifest 入口、把未闭合的 projection refresh 状态机登记为 P1 后续，而不是把单个历史 checkpoint 当成 AU-08 全量完成。

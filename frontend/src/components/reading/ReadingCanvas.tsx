@@ -2,11 +2,7 @@
 import type { RefObject } from "react";
 import { BookOpen } from "lucide-react";
 import type { ChapterContent } from "../../lib/socket";
-import {
-  formatWordCount,
-  readingChapterContent,
-  type ReadingChapterView,
-} from "../../lib/readingProjection";
+import { formatWordCount, type ReadingChapterView } from "../../lib/readingProjection";
 import { COMMON, READING } from "../../lib/copy";
 import { EmptyState } from "../ui";
 import styles from "./ReadingCanvas.module.css";
@@ -50,7 +46,6 @@ export function ReadingCanvas({
         <div className={styles.column}>
           {chapters.map((ch) => {
             const content = chaptersContent[ch.id];
-            const readable = content ? readingChapterContent(content, ch) : null;
 
             return (
               <article
@@ -60,7 +55,7 @@ export function ReadingCanvas({
                 className={styles.chapterSection}
               >
                 <header className={styles.chapterHeader}>
-                  <h1 className={styles.chapterTitle}>{readable?.title || ch.title}</h1>
+                  <h1 className={styles.chapterTitle}>{ch.title}</h1>
                   {ch.wordCount > 0 ? (
                     <div className={styles.chapterMeta}>
                       {READING.chapterWordsLabel} {formatWordCount(ch.wordCount)}
@@ -68,29 +63,22 @@ export function ReadingCanvas({
                   ) : null}
                 </header>
 
-                {!readable ? (
+                {!content ? (
                   <div className={styles.statusText}>{COMMON.loading}</div>
-                ) : readable.scenes.length === 0 ? (
+                ) : !content.has_prose ? (
                   <div className={styles.statusText}>{READING.emptyChapterBody}</div>
                 ) : (
-                  readable.scenes.map((scene) => (
-                    <div key={scene.id}>
-                      {scene.title && <h3 className={styles.sceneTitle}>{scene.title}</h3>}
-                      {scene.content ? (
-                        scene.content.split("\n").map((para, pi) =>
-                          para.trim() ? (
-                            <div key={pi} className={styles.paragraph}>
-                              {para}
-                            </div>
-                          ) : (
-                            <br key={pi} />
-                          ),
-                        )
+                  <div>
+                    {content.content.split("\n").map((para, pi) =>
+                      para !== "" ? (
+                        <div key={pi} className={styles.paragraph}>
+                          {para}
+                        </div>
                       ) : (
-                        <div className={styles.statusText}>{READING.sceneEmptyBody}</div>
-                      )}
-                    </div>
-                  ))
+                        <br key={pi} />
+                      ),
+                    )}
+                  </div>
                 )}
 
                 <div className={styles.chapterDivider} />

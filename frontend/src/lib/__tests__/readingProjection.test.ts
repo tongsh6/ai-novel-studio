@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  formatWordCount,
-  normalizeReadingToc,
-  readingChapterContent,
-  readingWorkTitle,
-} from "../readingProjection";
-import { TocDataSchema, type ChapterContent, type TocChapter, type TocData } from "../schemas";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ReadingCanvas } from "../../components/reading/ReadingCanvas";
+import { formatWordCount, normalizeReadingToc, readingWorkTitle } from "../readingProjection";
+import { ChapterContentSchema, TocDataSchema, type TocChapter, type TocData } from "../schemas";
 
 const chapter = {
   id: "c1",
@@ -121,8 +119,10 @@ describe("current reading projection", () => {
     });
   });
 
-  it("reads only actual accepted prose and does not infer placeholder status from an author's title", () => {
-    const content: ChapterContent = {
+  it("renders the accepted chapter body, not scene metadata or empty-scene placeholders", () => {
+    // This body is already composed by the server, including its scene separator.
+    const body = "雨落渡口。\n\n【作者正文小标题】\n打开旧账。\n\n\uFEFF";
+    const wire = {
       id: "c1",
       work_id: "w1",
       title: "as_42",
@@ -130,18 +130,81 @@ describe("current reading projection", () => {
       position_label: chapter.position_label,
       word_count: 100,
       has_prose: true,
+      content: body,
       scenes: [
-        { id: "s1", title: "场景 1", draft_id: "d1", content: "雨落渡口。", has_prose: true },
-        { id: "s2", title: "as_42", draft_id: "d2", content: "打开旧账。", has_prose: true },
-        { id: "s3", title: "作者保留的符号", draft_id: "d3", content: "\uFEFF", has_prose: true },
-        { id: "s4", title: "空白稿", draft_id: "d4", content: "\u0085", has_prose: false },
-        { id: "s5", title: "夜巡", draft_id: null, content: "", has_prose: false },
+        { id: "s1", title: "内部场名甲", draft_id: "d1", content: "雨落渡口。", has_prose: true },
+        { id: "s2", title: "空白稿", draft_id: null, content: "", has_prose: false },
+        {
+          id: "s3",
+          title: "内部场名乙",
+          draft_id: "d2",
+          content: "【作者正文小标题】\n打开旧账。",
+          has_prose: true,
+        },
+        { id: "s4", title: "作者保留的符号", draft_id: "d3", content: "\uFEFF", has_prose: true },
       ],
     };
+    const content = ChapterContentSchema.parse(wire);
     const view = normalizeReadingToc(toc)!.chapters[0];
-    const result = readingChapterContent(content, view);
-    expect(result.title).toBe(view.title);
-    expect(result.scenes).toEqual(content.scenes.slice(0, 3));
+    expect(content.content).toBe(body);
+    expect(content).not.toHaveProperty("scenes");
+    const html = renderToStaticMarkup(
+      createElement(ReadingCanvas, {
+        containerRef: { current: null },
+        onScroll: () => {},
+        chapters: [view],
+        chaptersContent: { c1: content },
+        contentLoading: false,
+        unavailable: false,
+        empty: false,
+      }),
+    );
+    expect(html).toContain(view.title);
+    expect(html).toContain("雨落渡口。");
+    expect(html).toContain("【作者正文小标题】");
+    expect(html).toContain("打开旧账。");
+    expect(html).toContain("\uFEFF");
+    expect(html.indexOf("雨落渡口。")).toBeLessThan(html.indexOf("打开旧账。"));
+    expect(html).toMatch(/雨落渡口。<\/div><br\/>/);
+    expect(html).not.toContain("<h3");
+    expect(html).not.toContain("内部场名甲");
+    expect(html).not.toContain("内部场名乙");
+    expect(html).not.toContain("空白稿");
+    expect(html).not.toContain("该场景暂无");
+    expect(ChapterContentSchema.safeParse({ ...wire, content: undefined }).success).toBe(false);
+  });
+
+  it("shows only the chapter empty state and preserves accepted zero-count prose", () => {
+    const view = { ...normalizeReadingToc(toc)!.chapters[0], wordCount: 0, hasProse: false };
+    const base = {
+      id: "c1",
+      work_id: "w1",
+      title: "as_42",
+      reachable: true,
+      position_label: chapter.position_label,
+      word_count: 0,
+      has_prose: false,
+      content: "",
+      scenes: [{ id: "s1", title: "未写场名", draft_id: null, content: "", has_prose: false }],
+    };
+    const render = (wire: typeof base) =>
+      renderToStaticMarkup(
+        createElement(ReadingCanvas, {
+          containerRef: { current: null },
+          onScroll: () => {},
+          chapters: [view],
+          chaptersContent: { c1: ChapterContentSchema.parse(wire) },
+          contentLoading: false,
+          unavailable: false,
+          empty: false,
+        }),
+      );
+    const empty = render(base);
+    expect(empty).toContain("本章尚无已采纳正文");
+    expect(empty).not.toContain("未写场名");
+    const punctuation = render({ ...base, has_prose: true, content: "……" });
+    expect(punctuation).toContain("……");
+    expect(punctuation).not.toContain("本章尚无已采纳正文");
   });
 
   it("formats counts without fabricating the count itself", () => {
