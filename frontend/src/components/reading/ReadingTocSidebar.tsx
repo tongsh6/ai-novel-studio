@@ -46,12 +46,7 @@ export function ReadingTocSidebar({
                 >
                   <span className={styles.chapterTitle}>{ch.title}</span>
                   <span className={styles.chapterMeta}>
-                    {ch.status === "empty" && (
-                      <Badge tone="warning">{READING.emptyChapterBadge}</Badge>
-                    )}
-                    {ch.status === "short" && (
-                      <Badge tone="tentative">{READING.shortChapterBadge}</Badge>
-                    )}
+                    {!ch.hasProse && <Badge tone="warning">{READING.emptyChapterBadge}</Badge>}
                     {ch.wordCount > 0 && (
                       <span className={styles.wordCount}>{formatWordCount(ch.wordCount)}</span>
                     )}

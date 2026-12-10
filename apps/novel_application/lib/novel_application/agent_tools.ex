@@ -9,12 +9,22 @@ defmodule NovelApplication.AgentTools do
   - 绝不向模型暴露任何采纳或直接写 canon 的工具。
   """
 
-  alias NovelApplication.{ReadingProjectionService, SessionHistory, WorkArchiveService}
+  alias NovelApplication.{
+    AuthorContentTool,
+    OutlineTool,
+    ProseTool,
+    ReadingProjectionService,
+    SessionHistory,
+    StructureTool,
+    WorkArchiveService
+  }
+
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.ID
-  alias NovelPersistence.ProseSearchRepo
+  alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
 
-  alias NovelDomain.ProseRevision
+  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal}
+  alias NovelCommon.RequestIR
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
@@ -22,9 +32,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        schema_version: "read_archive/v2",
+        schema_version: "read_archive/v4",
         description:
-          "按需读取当前作品的已采纳档案面。chapters 提供实际卷章身份、全书章序、卷归属与章纲/正文状态。按 next_offset 续读；版本相同的实际覆盖区间才可合并，最后一页不代表整份档案。",
+          "按需读取当前作品档案。structure 是实际卷章场位置与挂接关系，target_ref 可选择实际 slot 或内容对象；chapters 是同源章位置及正文覆盖，带真实章 slot/chapter ref 读取目标前方缺口和已有后文；outline 为独立设计材料，可按实际 owner 或规划节点 ref 读取。普通位置读取不改变创作目标。为当前创作明确选择真实章位置时，chapters 定点读取可带 for_operation=propose_prose；作者明确要求章号时带 expected_chapter_seq 核定实际章号。取得本次真实创作目标回执后再生成对应正文，不把拟写位置当作作者采纳。按 next_offset 续读同目标同版本的完整实际材料；不要按标题或未知编号创建对象。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -32,6 +42,21 @@ defmodule NovelApplication.AgentTools do
               "type" => "string",
               "enum" => WorkArchiveService.facets(),
               "description" => "要查阅的档案类别"
+            },
+            "target_ref" => %{
+              "type" => "string",
+              "description" =>
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref"
+            },
+            "for_operation" => %{
+              "type" => "string",
+              "enum" => ["propose_prose"],
+              "description" => "仅在定点读取真实章位置服务于本轮拟写目标时提供；普通查询不提供"
+            },
+            "expected_chapter_seq" => %{
+              "type" => "integer",
+              "minimum" => 1,
+              "description" => "作者明确以全书章号指定目标时提供"
             },
             "offset" => %{
               "type" => "integer",
@@ -45,7 +70,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "read_chapter",
         description:
-          "读取当前作品指定章节的已采纳正文与章摘要；segments 按原文顺序供应精确片段，ref 仅在同一章节 base_hash 下可用于修订，ref 为空的片段只读。按 next_offset 续读；最后一页不代表整章，只有同版本的实际覆盖区间可合并。",
+          "读取当前作品指定章节的已采纳正文与章摘要。已有 chapter_id 时只传真实 UUID；按位置读取时才用整数 chapter_seq。两者同时给出必须指向同一真实章节。segments 按原文顺序供应精确片段，ref 仅在同一章节 base_hash 下可用于修订，ref 为空的片段只读。按 next_offset 续读；最后一页不代表整章，只有同版本的实际覆盖区间可合并。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -53,7 +78,11 @@ defmodule NovelApplication.AgentTools do
               "type" => "string",
               "description" => "章节 UUID；档案或检索的 source_refs 中 chapter:<uuid> 的 UUID 部分"
             },
-            "chapter_seq" => %{"type" => "integer", "minimum" => 1, "description" => "章节序号"},
+            "chapter_seq" => %{
+              "type" => "integer",
+              "minimum" => 1,
+              "description" => "当前全书章节序号；与 chapter_id 同时提供时必须指向同一真实章节"
+            },
             "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"}
           }
         }
@@ -84,61 +113,9 @@ defmodule NovelApplication.AgentTools do
           }
         }
       },
-      %{
-        name: "propose_prose",
-        description:
-          "提交正文候选而非直接写入。create 创建新章或为空章写正文，append 追加到已有正文末尾，replace_scope 明确替换整章，replace_segments 只替换实际读取的原文区间。已有正文操作须复制 read_chapter 的 chapter_id 与 base_hash；局部操作用 items，每项选择同一场景中连续的 target_segment_refs，其他原文由应用保留。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "chapter_id" => %{"type" => "string"},
-            "chapter_seq" => %{"type" => "integer", "minimum" => 1},
-            "chapter_title" => %{"type" => "string"},
-            "base_hash" => %{"type" => "string"},
-            "body" => %{"type" => "string", "description" => "创建、追加或明确整章替换时的正文；局部替换使用 items"},
-            "mode" => %{
-              "type" => "string",
-              "enum" => ["create", "append", "replace_scope", "replace_segments"]
-            },
-            "items" => %{
-              "type" => "array",
-              "items" => %{
-                "type" => "object",
-                "properties" => %{
-                  "target_segment_refs" => %{"type" => "array", "items" => %{"type" => "string"}},
-                  "body" => %{"type" => "string", "description" => "仅生成这些连续源区间的替换正文，保留需要的换行"}
-                },
-                "required" => ["target_segment_refs", "body"]
-              }
-            }
-          },
-          "required" => ["mode"]
-        }
-      },
-      %{
-        name: "propose_outline",
-        description: "提交章节大纲或细纲候选供作者审阅与采纳。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "title" => %{"type" => "string"},
-            "volume_title" => %{"type" => "string"},
-            "chapters" => %{
-              "type" => "array",
-              "items" => %{
-                "type" => "object",
-                "properties" => %{
-                  "seq" => %{"type" => "integer", "minimum" => 1},
-                  "title" => %{"type" => "string"},
-                  "summary" => %{"type" => "string"}
-                },
-                "required" => ["title"]
-              }
-            }
-          },
-          "required" => ["chapters"]
-        }
-      },
+      ProseTool.spec(),
+      OutlineTool.spec(),
+      StructureTool.spec(),
       %{
         name: "propose_character",
         description: "提交新建或更新人物档案的候选供作者审阅与采纳。",
@@ -192,28 +169,7 @@ defmodule NovelApplication.AgentTools do
           }
         }
       },
-      %{
-        name: "register_author_content",
-        description: "将作者直接提供的原文正文/大纲/人物/设定原样登记为待确认候选（不擅自改写）。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "artifact_type" => %{
-              "type" => "string",
-              "enum" => [
-                "prose_fragment",
-                "outline",
-                "character_seed",
-                "world_setting",
-                "work_profile"
-              ]
-            },
-            "title" => %{"type" => "string"},
-            "payload" => %{"type" => "object"}
-          },
-          "required" => ["artifact_type", "payload"]
-        }
-      },
+      AuthorContentTool.spec(),
       %{
         name: "ask_author",
         description: "向作者提出真实问题并交付可选答案，不暂停执行。可在同一工具组提出多个问题；仍有独立工作时继续执行。回执返回 question_ref。",
@@ -266,12 +222,13 @@ defmodule NovelApplication.AgentTools do
     work_id = context.work_id
 
     case name do
-      "read_archive" -> exec_read_archive(work_id, args, call_id)
+      "read_archive" -> exec_declared_archive(work_id, args, call_id, context)
       "read_chapter" -> exec_read_chapter(work_id, args, call_id)
       "search_prose" -> exec_search_prose(work_id, args, call_id)
       "session_message_read" -> exec_history_read(context, args, call_id)
       "propose_prose" -> exec_propose_prose(args, call_id, context)
-      "propose_outline" -> exec_propose("outline", args, call_id, context)
+      "propose_outline" -> exec_propose_outline(args, call_id, context)
+      "propose_structure" -> exec_propose_structure(args, call_id, context)
       "propose_character" -> exec_propose("character_seed", args, call_id, context)
       "propose_world_setting" -> exec_propose("world_setting", args, call_id, context)
       "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
@@ -293,34 +250,38 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_read_archive(work_id, args, call_id) do
+  # New structure/targeted position reads use the actual supplied tool contract.
+  defp exec_declared_archive(work_id, %{"facet" => facet} = args, call_id, context)
+       when facet in ["structure", "chapters"] do
+    if declared_version?(context, "read_archive", "read_archive/v4") do
+      exec_read_archive(work_id, args, call_id, context)
+    else
+      error_result(call_id, "本次实际工具契约尚未提供结构位置读取。", :unknown_tool)
+    end
+  end
+
+  defp exec_declared_archive(work_id, args, call_id, context),
+    do: exec_read_archive(work_id, args, call_id, context)
+
+  defp declared_version?(
+         %{actual_request: %RequestIR{} = request, work_id: work_id},
+         name,
+         version
+       ),
+       do:
+         request.run[:work_id] == work_id and
+           RequestIR.Tools.schema_version(request, name) == version
+
+  defp declared_version?(_, _, _), do: false
+
+  defp exec_read_archive(work_id, args, call_id, context) do
     facet = to_string(args["facet"] || "")
     offset = parse_non_neg_int(args["offset"], 0)
 
-    case WorkArchiveService.read(work_id, facet, offset) do
-      {:ok, page} ->
-        %{
-          observation: %{
-            call_id: call_id,
-            status: page.status,
-            source_refs: page.refs,
-            versions:
-              NovelCommon.RequestIR.Observation.version_binding(call_id, page.source_version),
-            coverage: page_coverage(page.offset, page.returned_chars, page.total_chars),
-            next_offset: page.next_offset,
-            content: %{
-              "tool" => "read_archive",
-              "facet" => page.facet,
-              "summary" => page.text,
-              "offset" => page.offset,
-              "returned_chars" => page.returned_chars,
-              "total_chars" => page.total_chars
-            }
-          },
-          artifact: nil,
-          question: nil
-        }
-
+    with {:ok, page} <- WorkArchiveService.read(work_id, facet, offset, args["target_ref"]),
+         {:ok, observation} <- archive_observation(page, args, context[:actual_request], call_id) do
+      %{observation: observation, artifact: nil, question: nil}
+    else
       {:error, {:unknown_facet, _, _} = reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}", :unknown_facet)
 
@@ -329,14 +290,94 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
+  @doc "Project actual archive material and an optional explicit creative target, never a hidden target inference."
+  def archive_observation(page, args, request, call_id) do
+    with {:ok, target} <- creation_target(page, args, request, call_id) do
+      content =
+        %{
+          "tool" => "read_archive",
+          "facet" => page.facet,
+          "summary" => page.text,
+          "offset" => page.offset,
+          "returned_chars" => page.returned_chars,
+          "total_chars" => page.total_chars
+        }
+        |> Map.merge(archive_material_metadata(page))
+
+      content = if target, do: Map.put(content, "creation_target", target), else: content
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: page.status,
+         source_refs: page.refs,
+         versions: RequestIR.Observation.version_binding(call_id, page.source_version),
+         coverage: page_coverage(page.offset, page.returned_chars, page.total_chars),
+         next_offset: page.next_offset,
+         content: content
+       }}
+    end
+  end
+
+  defp creation_target(_page, %{"for_operation" => nil}, _request, _call_id), do: {:ok, nil}
+
+  defp creation_target(_page, args, _request, _call_id)
+       when not is_map_key(args, "for_operation"), do: {:ok, nil}
+
+  defp creation_target(
+         %{facet: "chapters", target_ref: ref, status: "ok", refs: [position]} = page,
+         %{"for_operation" => "propose_prose"} = args,
+         %RequestIR{} = request,
+         call_id
+       )
+       when is_binary(ref) do
+    goal = request.run[:goal] || %{}
+    expected = args["expected_chapter_seq"]
+
+    if page.work_id == request.run[:work_id] and is_integer(goal["version"]) and
+         is_binary(goal["source_ref"]) and is_map(position[:position_basis]) and
+         (is_nil(expected) or (position.chapter_seq_complete and position.chapter_seq == expected)) do
+      {:ok,
+       %{
+         "observation_ref" => "observation:" <> call_id,
+         "goal_version" => goal["version"],
+         "goal_source_ref" => goal["source_ref"],
+         "position_label" => position.position_label,
+         "title" => position.label,
+         "basis" => Map.put(position.position_basis, "expected_chapter_seq", expected)
+       }}
+    else
+      {:error, :prose_position_stale}
+    end
+  end
+
+  defp creation_target(_, _, _, _), do: {:error, :structure_target_unavailable}
+
+  defp archive_material_metadata(%{facet: "outline"} = page),
+    do: %{
+      "target_ref" => page[:target_ref],
+      "owner_ref" => page[:owner_ref],
+      "design_state" => page[:design_state],
+      "material_kind" => if(page[:target_ref], do: "design", else: "design_directory")
+    }
+
+  defp archive_material_metadata(%{facet: facet} = page) when facet in ["structure", "chapters"],
+    do: %{
+      "target_ref" => page[:target_ref],
+      "material_kind" => if(facet == "structure", do: "structure", else: "position_progress")
+    }
+
+  defp archive_material_metadata(_), do: %{}
+
   defp exec_read_chapter(work_id, args, call_id) do
     offset = Map.get(args, "offset", 0)
     chapter_id = resolve_chapter_id(work_id, args)
 
     with {:ok, ch} <- chapter_id && ReadingProjectionService.chapter_content(chapter_id, work_id),
+         :ok <- validate_read_chapter_selector(ch, args),
          {:ok, page} <- ProseRevision.page(ch, offset) do
       header =
-        "《第#{ch.seq}章 #{ch.title}》" <>
+        "《#{ch.position_label} #{ch.title}》" <>
           if(ch.chapter_summary, do: "\n【章摘要】#{ch.chapter_summary}", else: "") <>
           if(ch.summary, do: "\n【大纲】#{ch.summary}", else: "")
 
@@ -349,7 +390,17 @@ defmodule NovelApplication.AgentTools do
         observation: %{
           call_id: call_id,
           status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
-          source_refs: [%{ref: "chapter:#{ch.id}", label: ch.title, chapter_seq: ch.seq}],
+          source_refs: [
+            %{
+              ref: "chapter:#{ch.id}",
+              label: ch.title,
+              chapter_seq: ch.seq,
+              chapter_seq_complete: ch.chapter_seq_complete,
+              slot_ref: ch.slot_ref,
+              reachable: ch.reachable,
+              material_version: CreativeMaterialRepo.version("chapter", ch)
+            }
+          ],
           versions:
             NovelCommon.RequestIR.Observation.version_binding(
               call_id,
@@ -366,6 +417,10 @@ defmodule NovelApplication.AgentTools do
             "tool" => "read_chapter",
             "chapter_id" => ch.id,
             "chapter_seq" => ch.seq,
+            "chapter_seq_complete" => ch.chapter_seq_complete,
+            "slot_ref" => ch.slot_ref,
+            "reachable" => ch.reachable,
+            "scene_positions" => RequestIR.json_value(ch.scene_positions),
             "source_hash" => ch.source_hash,
             "base_hash" => ch.base_hash,
             "segments" =>
@@ -380,6 +435,20 @@ defmodule NovelApplication.AgentTools do
         question: nil
       }
     else
+      {:error, :invalid_chapter_seq} ->
+        error_result(
+          call_id,
+          "chapter_seq 必须是正整数；已提供准确 chapter_id 时可省略 chapter_seq。",
+          :invalid_chapter_seq
+        )
+
+      {:error, {:chapter_selector_conflict, label}} ->
+        error_result(
+          call_id,
+          "chapter_id 当前指向「#{label}」，与提供的 chapter_seq 不一致或全书章号未确定。请先核对实际章节位置，不能按其中一项静默读取。",
+          :chapter_selector_conflict
+        )
+
       {:error, :invalid_prose_offset} ->
         error_result(call_id, "正文分页坐标无效，请从实际已返回的 next_offset 继续读取。")
 
@@ -422,7 +491,15 @@ defmodule NovelApplication.AgentTools do
       status: if(more?, do: "partial", else: "ok"),
       source_refs:
         Enum.map(hits, fn h ->
-          %{ref: "chapter:#{h.chapter_id}", label: h.chapter_title, chapter_seq: h.chapter_seq}
+          %{
+            ref: "chapter:#{h.chapter_id}",
+            label: h.chapter_title,
+            chapter_seq: h.chapter_seq,
+            chapter_seq_complete: Map.get(h, :chapter_seq_complete),
+            position_label: Map.get(h, :position_label),
+            slot_ref: Map.get(h, :slot_ref),
+            material_version: CreativeMaterialRepo.version("search_excerpt", h)
+          }
         end),
       versions: NovelCommon.RequestIR.Observation.version_binding(call_id, version),
       coverage: %{
@@ -440,6 +517,7 @@ defmodule NovelApplication.AgentTools do
             %{
               "ref" => "chapter:#{h.chapter_id}",
               "literal_match_count" => h.literal_match_count,
+              "position_label" => Map.get(h, :position_label),
               "snippet" => h.snippet
             }
           end)
@@ -450,6 +528,10 @@ defmodule NovelApplication.AgentTools do
   # Current source qualification uses the same owners as the actual read,
   # never model-supplied refs or a second version registry.
   @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
+  def mutable_source(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
+      when facet in ["outline", "structure", "chapters"],
+      do: {:archive, facet, content["target_ref"]}
+
   def mutable_source(%{content: %{"tool" => "read_archive", "facet" => facet}}),
     do: {:archive, facet}
 
@@ -583,6 +665,10 @@ defmodule NovelApplication.AgentTools do
   end
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
+  def source_version(work_id, {:archive, facet, target_ref})
+      when facet in ["outline", "structure", "chapters"],
+      do: WorkArchiveService.source_version(work_id, facet, target_ref)
+
   def source_version(work_id, {:archive, facet}),
     do: WorkArchiveService.source_version(work_id, facet)
 
@@ -594,19 +680,9 @@ defmodule NovelApplication.AgentTools do
   def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
 
   @doc "正文观察版本覆盖实际供应的正文、场序、标题、大纲及章摘要。"
-  def chapter_material_version(chapter) do
-    material = {
-      chapter.base_hash,
-      chapter.seq,
-      chapter.title,
-      chapter.summary,
-      chapter.chapter_summary,
-      Enum.map(chapter.scenes, &{&1.id, &1.seq})
-    }
-
-    :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
-    |> Base.encode16(case: :lower)
-  end
+  defdelegate chapter_material_version(chapter),
+    to: ReadingProjectionService,
+    as: :material_version
 
   defp page_coverage(offset, returned, total),
     do: %{
@@ -616,143 +692,39 @@ defmodule NovelApplication.AgentTools do
       "total" => total
     }
 
-  defp exec_propose_prose(args, call_id, context, origin \\ nil) do
-    with {:ok, chapter} <- prose_target(args, context.work_id),
-         {:ok, payload} <- prose_payload(args, chapter, Map.get(context, :actual_request)) do
-      payload = if origin, do: Map.put(payload, "origin", origin), else: payload
-      exec_propose("prose_fragment", payload, call_id, context)
-    else
+  defp exec_propose_prose(args, call_id, context, source \\ nil) do
+    case ProseTool.prepare(args, context, source) do
+      {:ok, payload} ->
+        result = exec_propose("prose_fragment", payload, call_id, context, source)
+
+        if payload["mode"] == "create" do
+          update_in(result, [:observation, :content], fn content ->
+            content
+            |> Map.put("proposed_chapter_ref", "chapter:" <> payload["chapter_id"])
+            |> Map.put("proposed_scene_ref", "scene:" <> payload["scene_id"])
+            |> Map.put(
+              "structure_changes",
+              get_in(payload, ["structure", "structure_changes"]) || []
+            )
+          end)
+        else
+          result
+        end
+
       {:error, reason} ->
-        error_result(call_id, prose_error(reason))
+        {message, code} = ProseTool.error_feedback(reason)
+        error_result(call_id, message, code)
     end
   end
 
-  defp prose_target(args, work_id) do
-    case resolve_chapter_id(work_id, args) do
-      id when is_binary(id) ->
-        ReadingProjectionService.chapter_content(id, work_id)
+  defp exec_propose(artifact_type, args, call_id, context, source \\ nil) do
+    args = Map.drop(args, ["origin", "author_source"])
 
-      nil ->
-        if args["mode"] == "create" and is_nil(args["chapter_id"]) and
-             is_integer(args["chapter_seq"]) and args["chapter_seq"] > 0,
-           do: {:ok, nil},
-           else: {:error, :chapter_not_found}
-    end
-  end
+    args =
+      if source,
+        do: Map.merge(args, %{"origin" => "author_verbatim", "author_source" => source}),
+        else: args
 
-  defp prose_payload(%{"mode" => "create"} = args, chapter, _request) do
-    if valid_body?(args["body"]) and is_nil(args["items"]) and
-         (is_nil(chapter) or Enum.all?(chapter.scenes, &is_nil(&1.draft_id))) do
-      {:ok,
-       Map.merge(prose_identity(args, chapter), %{"mode" => "create", "body" => args["body"]})}
-    else
-      {:error, :invalid_prose_create}
-    end
-  end
-
-  defp prose_payload(%{"mode" => mode} = args, %{base_hash: hash} = chapter, request)
-       when mode in ["append", "replace_scope", "replace_segments"] do
-    with true <- args["base_hash"] == hash || {:error, :stale_prose_base},
-         true <- args["chapter_id"] == chapter.id || {:error, :chapter_not_found},
-         seen = supplied_prose_refs(request, chapter),
-         refs = ProseRevision.references(chapter),
-         true <- refs != [] || {:error, :prose_read_required},
-         {:ok, material} <- revision_material(mode, args, chapter, seen, refs) do
-      {:ok, Map.merge(prose_identity(args, chapter), Map.put(material, "mode", mode))}
-    end
-  end
-
-  defp prose_payload(_args, _chapter, _request), do: {:error, :invalid_prose_mode}
-
-  defp prose_identity(args, nil) do
-    %{
-      "chapter_seq" => args["chapter_seq"],
-      "chapter_title" => args["chapter_title"],
-      "chapter_id" => nil,
-      "base_hash" => nil
-    }
-  end
-
-  defp prose_identity(_args, chapter) do
-    %{
-      "chapter_id" => chapter.id,
-      "chapter_seq" => chapter.seq,
-      "chapter_title" => chapter.title,
-      "base_hash" => chapter.base_hash
-    }
-  end
-
-  defp revision_material("replace_segments", args, chapter, seen, _refs) do
-    with true <- is_nil(args["body"]) || {:error, :invalid_prose_segments},
-         {:ok, items} <- ProseRevision.prepare(chapter, args["items"]),
-         true <-
-           Enum.all?(items, fn item ->
-             Enum.all?(item.target_segment_refs, &MapSet.member?(seen, &1))
-           end) || {:error, :prose_read_required} do
-      normalized =
-        Enum.with_index(items, 1)
-        |> Enum.map(fn {item, index} ->
-          item
-          |> Map.take([:target_segment_refs, :body, :before, :scene_seq])
-          |> Map.put(:item_id, "item-#{index}")
-          |> NovelCommon.RequestIR.json_value()
-        end)
-
-      {:ok, %{"items" => normalized}}
-    end
-  end
-
-  defp revision_material(mode, args, _chapter, seen, refs) do
-    required = if mode == "append", do: [List.last(refs)], else: refs
-
-    cond do
-      not valid_body?(args["body"]) or not is_nil(args["items"]) ->
-        {:error, :empty_prose}
-
-      not Enum.all?(required, &MapSet.member?(seen, &1)) ->
-        {:error, :prose_read_required}
-
-      true ->
-        {:ok, %{"body" => args["body"]}}
-    end
-  end
-
-  defp supplied_prose_refs(%NovelCommon.RequestIR{} = request, chapter) do
-    request
-    |> NovelCommon.RequestIR.Observation.current_turn_observations()
-    |> Enum.flat_map(fn
-      %{
-        status: status,
-        content: %{
-          "tool" => "read_chapter",
-          "chapter_id" => id,
-          "base_hash" => hash,
-          "segments" => parts
-        }
-      }
-      when status in ["ok", "partial"] and id == chapter.id and hash == chapter.base_hash ->
-        for %{"ref" => ref} <- parts, is_binary(ref), do: ref
-
-      _ ->
-        []
-    end)
-    |> MapSet.new()
-  end
-
-  defp supplied_prose_refs(_request, _chapter), do: MapSet.new()
-
-  defp valid_body?(body), do: is_binary(body) and String.trim(body) != ""
-
-  defp prose_error(:stale_prose_base), do: "正文版本已变化，请重新读取目标章节后再提出修订。"
-  defp prose_error(:prose_read_required), do: "尚未读取完整目标区间，请通过 read_chapter 取得实际原文及引用。"
-  defp prose_error(:invalid_prose_segments), do: "修订项必须绑定同一场景内连续、非重复的原文区间；不同区域分别提供 items。"
-  defp prose_error(:invalid_prose_create), do: "创建正文只能用于新章或尚无已采纳正文的章节，已有正文请明确选择追加或修订。"
-  defp prose_error(:empty_prose), do: "正文候选不能为空，且须使用与操作类型一致的内容字段。"
-  defp prose_error(:chapter_not_found), do: "未找到指定章节，请先核对当前作品的章节目录。"
-  defp prose_error(:not_found), do: prose_error(:chapter_not_found)
-  defp prose_error(_), do: "请明确正文候选的操作类型、章节与必要的原文基线。"
-
-  defp exec_propose(artifact_type, args, call_id, context) do
     artifact_id = ID.unique("art")
     title = artifact_title(artifact_type, args)
 
@@ -785,22 +757,172 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
-  defp exec_register_author_content(args, call_id, context) do
-    artifact_type = to_string(args["artifact_type"] || "prose_fragment")
-    payload = if is_map(args["payload"]), do: args["payload"], else: %{}
+  defp exec_propose_outline(args, call_id, context) do
+    case OutlineTool.prepare(context.work_id, args, context[:actual_request]) do
+      {:ok, :no_change} ->
+        %{
+          artifact: nil,
+          question: nil,
+          observation: %{
+            call_id: call_id,
+            status: "ok",
+            source_refs: [],
+            content: %{
+              "material_kind" => "proposal_receipt",
+              "status" => "no_change",
+              "summary" => "当前规划已包含该设计，没有产生候选。"
+            }
+          }
+        }
 
-    merged =
-      if is_binary(args["title"]), do: Map.put_new(payload, "title", args["title"]), else: payload
+      {:ok, %{payload: payload, changes: changes}} ->
+        result = exec_propose("outline", payload, call_id, context)
 
-    if artifact_type == "prose_fragment",
-      do: exec_propose_prose(merged, call_id, context, "author_verbatim"),
-      else:
-        exec_propose(
-          artifact_type,
-          Map.put(merged, "origin", "author_verbatim"),
+        update_in(result, [:observation, :content], fn content ->
+          content
+          |> Map.put("summary", "已形成待采纳的大纲候选；尚未写入正式作品。")
+          |> Map.put("proposed_effects", RequestIR.json_value(OutlineProposal.effects(changes)))
+          |> Map.put("structure_changes", payload["structure_changes"])
+        end)
+
+      {:error, {:outline_read_required, ref}} ->
+        target = ref
+
+        error_result(
           call_id,
-          context
+          "请先使用 read_archive 的 outline 完整读取当前目标：#{target}，再提交候选。",
+          :outline_read_required
         )
+
+      {:error, {:structure_read_required, target}} ->
+        error_result(call_id, "请先完整读取实际结构目标 #{target}，再提交组合候选。", :structure_read_required)
+
+      {:error, {code, path}} ->
+        detail =
+          case code do
+            :invalid_outline_position -> "使用合法的卷内首尾或真实同卷章节前后位置，不使用章号或虚构锚点"
+            _ -> "请按工具契约仅提交本次实际需要修改的字段"
+          end
+
+        result = error_result(call_id, "大纲操作无法执行，请修正 #{path}：#{detail}（#{code}）。", code)
+        put_in(result, [:observation, :content, "path"], path)
+
+      {:error, reason} ->
+        error_result(call_id, "无法核定当前大纲：#{inspect(reason)}", :outline_target_unavailable)
+    end
+  end
+
+  defp exec_propose_structure(args, call_id, context) do
+    if declared_version?(context, "propose_structure", "propose_structure/v1") do
+      case StructureTool.prepare(context.work_id, args, context[:actual_request]) do
+        {:ok, :no_change} ->
+          %{
+            artifact: nil,
+            question: nil,
+            observation: %{
+              call_id: call_id,
+              status: "ok",
+              source_refs: [],
+              content: %{
+                "material_kind" => "proposal_receipt",
+                "status" => "no_change",
+                "summary" => "没有实际结构变化，未创建候选。"
+              }
+            }
+          }
+
+        {:ok, %{payload: payload} = plan} ->
+          result = exec_propose("structure", payload, call_id, context)
+          # The candidate receipt describes a prospective effect, not canon.
+          update_in(result, [:observation, :content], fn content ->
+            content
+            |> Map.put("summary", "已形成待采纳的结构候选；尚未建立或改变正式位置。")
+            |> Map.put(
+              "proposed_slot_refs",
+              Enum.map(plan.slot_changes, &StructureProposal.wire(&1.slot_ref))
+            )
+            |> Map.put("proposed_objects", payload["created_objects"])
+            |> Map.put("structure_changes", payload["structure_changes"])
+            |> Map.put("preview", payload["preview"])
+          end)
+
+        {:error, {:structure_read_required, target}} ->
+          error_result(call_id, "请先完整读取实际结构目标 #{target}，再提出候选。", :structure_read_required)
+
+        {:error, reason} when is_atom(reason) ->
+          error_result(call_id, "结构操作无法执行：#{reason}。请核对真实位置和操作契约。", reason)
+
+        {:error, _} ->
+          error_result(call_id, "无法核定当前结构。", :structure_target_unavailable)
+      end
+    else
+      error_result(call_id, "本次实际工具契约尚未提供结构提案。", :unknown_tool)
+    end
+  end
+
+  defp exec_register_author_content(args, call_id, context) do
+    type = args["artifact_type"]
+
+    cond do
+      type == "structure" ->
+        error_result(call_id, "结构变更不能登记为作者原文，请使用明确结构提案。", :structure_source_required)
+
+      type in ["outline", "chapter_plan"] ->
+        error_result(call_id, "大纲的结构化提炼请使用 propose_outline，并保留原作者消息。", :outline_source_required)
+
+      true ->
+        case AuthorContentTool.prepare(args, context) do
+          {:ok, payload, source} ->
+            key = source["registration_key"]
+
+            existing =
+              Enum.find(context[:new_artifacts] || [], fn artifact ->
+                get_in(artifact, ["payload", "author_source", "registration_key"]) == key
+              end) ||
+                NovelPersistence.AdoptionRepository.author_registration(context.work_id, key)
+
+            cond do
+              existing != nil ->
+                existing_registration(existing, call_id)
+
+              type == "prose_fragment" ->
+                exec_propose_prose(
+                  Map.put(payload, "used_materials", []),
+                  call_id,
+                  context,
+                  source
+                )
+
+              true ->
+                exec_propose(type, payload, call_id, context, source)
+            end
+
+          {:error, reason} ->
+            error_result(call_id, "原文登记未完成：请提供本次实际供应的作者消息来源及明确的原文范围，不能以模型生成内容代替原文。", reason)
+        end
+    end
+  end
+
+  defp existing_registration(entry, call_id) do
+    id = entry["artifact_id"]
+    status = entry["adoption_status"]
+
+    %{
+      artifact: nil,
+      question: nil,
+      observation: %{
+        call_id: call_id,
+        status: "ok",
+        source_refs: [%{ref: "artifact:#{id}", label: entry["title"]}],
+        content: %{
+          "material_kind" => "proposal_receipt",
+          "status" => "already_registered",
+          "artifact_id" => id,
+          "adoption_status" => status,
+          "summary" => "此原文与目标已经登记，保留现有候选及实际裁决，不重复生成。"
+        }
+      }
+    }
   end
 
   defp exec_ask_author(args, call_id) do
@@ -900,6 +1022,19 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
+  @doc "An explicit identity and explicit ordinal must describe the same actual read target."
+  def validate_read_chapter_selector(chapter, %{"chapter_seq" => seq})
+      when is_integer(seq) and seq > 0 do
+    if chapter.chapter_seq_complete and seq == chapter.seq,
+      do: :ok,
+      else: {:error, {:chapter_selector_conflict, "#{chapter.position_label} #{chapter.title}"}}
+  end
+
+  def validate_read_chapter_selector(_chapter, %{"chapter_seq" => _}),
+    do: {:error, :invalid_chapter_seq}
+
+  def validate_read_chapter_selector(_chapter, _args), do: :ok
+
   defp resolve_chapter_id(work_id, args) do
     cond do
       is_binary(args["chapter_id"]) and args["chapter_id"] != "" ->
@@ -908,7 +1043,7 @@ defmodule NovelApplication.AgentTools do
       seq = parse_pos_int(args["chapter_seq"], nil) ->
         work_id
         |> ReadingProjectionService.chapter_directory()
-        |> Enum.find(&(&1.seq == seq))
+        |> Enum.find(&(&1.seq == seq and &1.chapter_seq_complete and is_binary(&1.id)))
         |> case do
           %{id: id} -> id
           _ -> nil
@@ -924,6 +1059,7 @@ defmodule NovelApplication.AgentTools do
       args["chapter_title"] || (args["chapter_seq"] && "第#{args["chapter_seq"]}章 正文候选") || "正文候选"
 
   defp artifact_title("outline", args), do: args["title"] || "大纲规划候选"
+  defp artifact_title("structure", args), do: args["title"] || "作品结构候选"
   defp artifact_title("character_seed", args), do: args["name"] || "人物档案候选"
   defp artifact_title("world_setting", args), do: args["title"] || "世界观与设定候选"
   defp artifact_title("work_profile", args), do: args["title"] || "作品概况候选"

@@ -83,6 +83,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "wait_for_author" => "等待作者答复",
       "propose_character" => "角色设定候选",
       "propose_outline" => "大纲规划候选",
+      "propose_structure" => "作品结构候选",
       "propose_prose" => "正文草稿候选",
       "propose_work_profile" => "作品概况候选",
       "propose_world_setting" => "世界观设定候选",

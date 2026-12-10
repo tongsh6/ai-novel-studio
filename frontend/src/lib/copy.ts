@@ -9,6 +9,8 @@ export const COMMON = {
   dismissNotice: "关闭提示",
   untitledWork: "未命名作品",
   fullBookScope: "全书",
+  positionedTitle: (position: string | null | undefined, title: string) =>
+    [position, title].filter(Boolean).join(" "),
 } as const;
 
 export const WORKBENCH = {
@@ -69,6 +71,7 @@ export const WORKBENCH = {
   workOperationFailed: "未能完成作品操作，请查看最新作品列表。",
   workDiscardFailed: "未能移除作品，请查看最新作品列表。",
 
+  creationTargetLabel: (target: string) => `拟写：${target}`,
   topBarReadingMode: "阅读模式",
   topBarReadingModeTitle: "阅读模式 (⌘⇧R)",
   topBarExport: "导出",
@@ -121,14 +124,56 @@ export const WORKBENCH = {
     replace_segments: "只替换下列原文区间，其他正文保持不变。",
   } as Record<string, string>,
   adoptionInvalidProse: "该正文候选缺少有效修改范围，请舍弃后重新生成。",
+  adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
+  adoptionNoDisplayableContent: "暂无可展示的候选正文或预览。",
+  adoptionHistoricalPositionUnknown: "章号未确定",
+  adoptionHistoricalChapterNumber: (seq: number) => `第${seq}章`,
+  adoptionStructureChange: "结构变更",
+  adoptionSharedStructure: "采纳前须确认共同结构规划已采纳；无需等待其他正文候选。",
   adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
   adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
+  adoptionStaleMaterial: "创作时采用的材料已变化，本次未采纳。请重新核对材料并生成候选。",
   adoptionEditRejected: "无法核定修改内容，本次未采纳。请核对候选后重试。",
+  structureCorrectionSucceeded: "已将所选空章移出当前目录，原章节资产与历史仍保留。",
+  structureCorrectionUnknown: "暂时无法确认目录操作是否已完成，请查看最新目录。",
+  structureCorrectionFailureNotice: (reason: string): string => {
+    switch (reason.replace(/^:/, "")) {
+      case "slot_binding_stale":
+      case "chapter_correction_unavailable":
+      case "not_found":
+        return "章节位置或正文已变化，本次未移除。请核对最新目录。";
+      case "session_read_only":
+        return "当前会话不可修改作品结构，请返回活跃会话。";
+      case "submission_conflict":
+        return "本次操作与已提交记录不一致，请查看最新目录。";
+      default:
+        return WORKBENCH.structureCorrectionUnknown;
+    }
+  },
+  adoptionStalePosition: "实际创作位置或相关前后关系已变化，请重新读取并生成候选。",
+  adoptionReservationRequired: "请先采纳共同结构规划；若规划已舍弃，请重新提出正文候选。",
+  adoptionFailureNotice: (reason: string): string => {
+    switch (reason.replace(/^:/, "")) {
+      case "prose_position_stale":
+        return WORKBENCH.adoptionStalePosition;
+      case "creative_material_stale":
+        return WORKBENCH.adoptionStaleMaterial;
+      case "stale_prose_base":
+        return WORKBENCH.adoptionStaleProse;
+      case "structure_reservation_not_accepted":
+        return WORKBENCH.adoptionReservationRequired;
+      case "adoption_edit_unavailable":
+        return WORKBENCH.adoptionEditRejected;
+      default:
+        return WORKBENCH.adoptionUnknownNotice;
+    }
+  },
   adoptionTypeLabels: {
     prose_fragment: "正文候选",
     outline: "大纲规划候选",
+    structure: "作品结构候选",
     chapter_plan: "章节计划候选",
     character_seed: "人物档案候选",
     world_setting: "世界观与设定候选",
@@ -270,6 +315,14 @@ export const ARCHIVE = {
   tocLoading: "正在读取目录…",
   tocUnavailable: "暂时无法读取目录。",
   tocNoAcceptedProse: "暂无已采纳正文",
+  tocUnknownVolume: "尚未挂接卷对象，章位置数量未知",
+  tocEmptyChapterPosition: "尚未挂接章节对象",
+  removeEmptyChapter: "移出目录",
+  removeEmptyChapterTitle: "移出空章",
+  removeEmptyChapterDescription: (title: string) =>
+    `将「${title}」移出当前目录，并重新排列后续章节位置。章对象、章纲、场景、稿件及历史记录仍保留。`,
+  removeEmptyChapterConfirm: "确认移出",
+  removeEmptyChapterChanged: "所选章节的当前操作已变化，请关闭后重新选择。",
   tocWordsSuffix: (count: number) => `${count.toLocaleString()} 字`,
   tocEmptyTitle: "暂无已采纳目录",
   tocEmptyDesc: "在对话中规划大纲或撰写正文并采纳后，将显示在这里。",
@@ -306,6 +359,7 @@ export const ARCHIVE = {
   profilePremise: "前提",
   profileTheme: "主题",
   profileMainGoal: "主线目标",
+  profileMainOutline: "全书大纲",
   profileTone: "基调",
 
   pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
@@ -357,15 +411,7 @@ export const READING = {
   totalWordsLabel: "全书有效字数",
   chapterWordsLabel: "本章有效字数",
   wordsUnit: "字",
-  shortChapterBadge: "短章",
   emptyChapterBadge: "待补足",
-  milestoneProgressLabel: "P1 进度",
-  milestoneMetLabel: "已达 P1 目标",
-  chaptersBelowMinSuffix: "章待补足",
-  auditMissingChapters: (missing: number, planned: number) => `缺章 ${missing}/${planned}`,
-  auditDuplicateParagraphs: (count: number) => `重复段落 ${count}`,
-  auditDuplicateChapters: (count: number) => `重复章 ${count}`,
-  auditClean: "缺章与重复结构未检出",
   emptyChapterBody: "本章尚无已采纳正文，待补足。",
   sceneEmptyBody: "（该场景暂无已采纳正文）",
   exportLabel: "导出全书",

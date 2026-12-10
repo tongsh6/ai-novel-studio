@@ -13,7 +13,7 @@ const candidate: AdoptionInboxEntry = {
   source_interaction_id: "row-1",
   source_session_id: "session-1",
   source_turn_ref: "turn-1",
-  payload: { mode: "create", body: "雪落无声。" },
+  payload: { schema_version: "prose-candidate/v3", mode: "create", body: "雪落无声。" },
   available_actions: [
     {
       action_id: "real-accept",
@@ -47,10 +47,157 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("renders server-provided actions without interpreting candidate implementation versions", () => {
+    const next = {
+      ...candidate,
+      payload: { ...candidate.payload, schema_version: "server-owned-future-version" },
+    };
+    expect(markup([next])).toContain("<button");
+    expect(markup([next])).not.toContain("请重新提出或舍弃");
+    const unavailable = { ...candidate, available_actions: [] };
+    expect(markup([unavailable])).toContain("请重新提出或舍弃");
+    expect(markup([unavailable])).not.toContain("<button");
+    expect(markup([next], true)).not.toContain("请重新提出或舍弃");
+  });
+
+  it("renders the authoritative outline preview and does not invent old chapter numbers", () => {
+    const outline: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "outline",
+      payload: {
+        schema_version: "outline-candidate/v4",
+        preview: "仅修改规划，不创建章节。",
+        basis: [{ target_ref: "hidden-owner" }],
+      },
+    };
+    const html = markup([outline]);
+    expect(html).toContain("仅修改规划，不创建章节。");
+    expect(html).not.toContain("hidden-owner");
+    const committed = markup([
+      {
+        ...outline,
+        adoption_status: "ACCEPTED",
+        available_actions: [],
+        adopted_effect: { preview: "实际采纳时的位置与设计" },
+      },
+    ]);
+    expect(committed).toContain("实际采纳时的位置与设计");
+    expect(committed).not.toContain("仅修改规划，不创建章节。");
+    const history = markup([
+      {
+        ...outline,
+        adoption_status: "ACCEPTED",
+        available_actions: [],
+        payload: { schema_version: "outline-candidate/v2", preview: "原采纳大纲预览" },
+      },
+    ]);
+    expect(history).toContain("原采纳大纲预览");
+    expect(history).not.toContain("请重新提出或舍弃");
+    const legacy = markup([
+      {
+        ...outline,
+        title: "历史大纲",
+        available_actions: [],
+        payload: { chapters: [{ title: "旧章" }] },
+      },
+    ]);
+    expect(legacy).toContain("章号未确定");
+    expect(legacy).toContain("请重新提出或舍弃");
+    expect(legacy).not.toContain("第1章");
+    expect(legacy).not.toContain("<button");
+  });
+
+  it("shows structure proposal preview and actual accepted effect without machine coordinates", () => {
+    const entry: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "structure",
+      title: "调整结构",
+      payload: {
+        schema_version: "structure-candidate/v1",
+        preview: "拟填空位置",
+        operations: [{ slot_ref: "slot:chapter:machine-id" }],
+      },
+    };
+    const pending = markup([entry]);
+    expect(pending).toContain("拟填空位置");
+    expect(pending).not.toContain("machine-id");
+    const accepted = markup([
+      {
+        ...entry,
+        adoption_status: "ACCEPTED",
+        available_actions: [],
+        adopted_effect: { preview: "实际已填第3章" },
+      },
+    ]);
+    expect(accepted).toContain("实际已填第3章");
+    expect(accepted).not.toContain("拟填空位置");
+  });
+
+  it("keeps composed structure preview separate from the author prose and preserves history", () => {
+    const composed: AdoptionInboxEntry = {
+      ...candidate,
+      payload: {
+        ...candidate.payload,
+        structure: { preview: "拟填空章与场位置" },
+      },
+    };
+    const pending = markup([composed]);
+    expect(pending).toContain("拟填空章与场位置");
+    expect(pending).toContain("雪落无声。");
+    const accepted = markup([
+      {
+        ...composed,
+        adoption_status: "EDITED_ACCEPTED",
+        edited_content: "作者正文。",
+        adopted_effect: { structure_effect: { preview: "实际已填位置" } },
+        available_actions: [],
+      },
+    ]);
+    expect(accepted).toContain("实际已填位置");
+    expect(accepted).toContain("作者正文。");
+    expect(accepted).not.toContain("拟填空章与场位置");
+    const legacy = markup([
+      {
+        ...candidate,
+        payload: { mode: "create", body: "旧正文保留。" },
+        available_actions: [],
+      },
+    ]);
+    expect(legacy).toContain("请重新提出或舍弃");
+    expect(legacy).toContain("旧正文保留。");
+    expect(legacy).not.toContain("<button");
+    for (const mode of ["append", "replace_scope", "replace_segments"]) {
+      const old = markup([
+        {
+          ...candidate,
+          payload: { mode, body: "历史修订正文。" },
+          available_actions: [],
+        },
+      ]);
+      expect(old).toContain("请重新提出或舍弃");
+      expect(old).not.toContain("<button");
+    }
+  });
+
+  it("explains a shared structure prerequisite without hiding independent author actions", () => {
+    const pending = markup([
+      {
+        ...candidate,
+        payload: { ...candidate.payload, reservation_ref: "artifact:shared-private-id" },
+      },
+    ]);
+    expect(pending).toContain("采纳前须确认共同结构规划已采纳");
+    expect(pending).toContain("无需等待其他正文候选");
+    expect(pending).toContain("雪落无声。");
+    expect(pending).toContain("<button");
+    expect(pending).not.toContain("shared-private-id");
+  });
+
   it("discloses exact local changes without exposing machine coordinates", () => {
     const local: AdoptionInboxEntry = {
       ...candidate,
       payload: {
+        schema_version: "prose-candidate/v3",
         mode: "replace_segments",
         base_hash: "internal-base",
         items: [

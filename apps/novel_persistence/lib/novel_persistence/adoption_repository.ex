@@ -12,21 +12,30 @@ defmodule NovelPersistence.AdoptionRepository do
     MemorySourceType,
     MemoryStatus,
     MemoryType,
-    NarrativeRole,
-    StructureStatus
+    NarrativeRole
   }
 
-  alias NovelDomain.ProseRevision
-  alias NovelPersistence.{InteractionRepo, ReadingProjectionRepo, Repo}
+  alias NovelDomain.{
+    AuthorActionInput,
+    AuthorLiteral,
+    OutlineProposal,
+    ProseCandidate,
+    StructureProposal
+  }
+
+  alias NovelPersistence.{
+    InteractionRepo,
+    OutlineRepository,
+    ProseRepository,
+    ReadingProjectionRepo,
+    Repo,
+    WorkStructureRepo
+  }
 
   alias NovelPersistence.Schemas.{
-    Chapter,
     Character,
-    Draft,
     Interaction,
     MemoryItem,
-    Scene,
-    Volume,
     Work
   }
 
@@ -51,6 +60,35 @@ defmodule NovelPersistence.AdoptionRepository do
     %{pending_adoptions: pending, resolved_adoptions: resolved}
   end
 
+  @doc "Reuse an actual current literal registration for the same source selection and target."
+  def author_registration(work_id, key) do
+    adoption_records(work_id)
+    |> Enum.find_value(fn {_row, entry} ->
+      if entry["adoption_status"] in ["TENTATIVE", "ACCEPTED", "EDITED_ACCEPTED"] and
+           get_in(entry, ["payload", "author_source", "registration_key"]) == key,
+         do: entry
+    end)
+  end
+
+  @doc "Read the authoritative current structure proposal record."
+  def structure_candidate(work_id, artifact_id) do
+    case candidate_record(work_id, artifact_id) do
+      {_, %{"artifact_type" => "structure", "payload" => payload} = entry} ->
+        if StructureProposal.qualified_candidate?(payload),
+          do: {:ok, entry},
+          else: {:error, :invalid_structure_candidate}
+
+      _ ->
+        {:error, :structure_reservation_unavailable}
+    end
+  end
+
+  defp candidate_record(work_id, artifact_id) do
+    Enum.find(adoption_records(work_id), fn {_row, entry} ->
+      entry["artifact_id"] == artifact_id
+    end)
+  end
+
   @doc "Supply actual committed actions and known resolutions for visible, exactly bound proposals."
   def decision_materials(work_id, session_id, proposals, delivered_refs) do
     # One read snapshot: do not read a resolution after a newly committed
@@ -72,7 +110,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
       remaining = Enum.reject(proposals, &MapSet.member?(supplied, &1.artifact_ref))
 
-      actions ++ recorded_resolutions(work_id, remaining)
+      direct =
+        InteractionRepo.committed_structure_corrections(work_id, session_id, delivered_refs)
+
+      Enum.sort_by(actions ++ direct, &{&1["occurred_at"], &1["decision_id"]}) ++
+        recorded_resolutions(work_id, remaining)
     end)
   end
 
@@ -119,24 +161,92 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp decide_current(work_id, session_id, action) do
+    with {:ok, session} <- author_session(work_id, session_id) do
+      if field(action, :action_type) == AuthorActionInput.remove_empty_chapter_type() do
+        correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
+      else
+        decide_artifact(work_id, session_id, action)
+      end
+    end
+  end
+
+  defp author_session(work_id, session_id) do
+    with {:ok, work_uuid} <- cast_uuid(work_id),
+         {:ok, session_uuid} <- cast_uuid(session_id),
+         %NovelPersistence.Schemas.WorkSession{work_id: ^work_uuid} = session <-
+           Repo.get(NovelPersistence.Schemas.WorkSession, session_uuid) ||
+             {:error, :session_not_found} do
+      {:ok, session}
+    else
+      %NovelPersistence.Schemas.WorkSession{} -> {:error, :session_scope_mismatch}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Deterministic author commands enter the same immediate transaction as
+  # candidate decisions, without fabricating an assistant candidate.
+  defp correct_empty_chapter(session, %{"action_id" => id, "target_ref" => target} = action)
+       when is_binary(id) and is_binary(target) do
+    case InteractionRepo.structure_correction(session.work_id, session.id, id) do
+      nil ->
+        with true <- session.status == "ACTIVE" || {:error, :session_read_only},
+             {:ok, {:chapter, chapter_id}} <- StructureProposal.parse_ref(target),
+             {:ok, chapter} <- ReadingProjectionRepo.chapter_content(chapter_id, session.work_id),
+             {:ok, plan} <- AuthorActionInput.empty_chapter_plan(chapter, action),
+             {:ok, committed} <-
+               WorkStructureRepo.apply_slots(
+                 session.work_id,
+                 plan.operations,
+                 plan.expected_bindings
+               ),
+             effect = ReadingProjectionRepo.structure_effect(committed),
+             {:ok, decision} <-
+               InteractionRepo.record_structure_correction(
+                 session.work_id,
+                 session.id,
+                 action,
+                 effect
+               ) do
+          {:ok, correction_receipt(decision, false)}
+        else
+          {:ok, _} -> {:error, :invalid_structure_ref}
+          {:error, _} = error -> error
+        end
+
+      %{content: %{"author_decision" => %{"action" => ^action}}} = decision ->
+        {:ok, correction_receipt(decision, true)}
+
+      _ ->
+        {:error, :submission_conflict}
+    end
+  end
+
+  defp correct_empty_chapter(_, _), do: {:error, :adoption_source_required}
+
+  defp correction_receipt(decision, duplicate) do
+    fact = decision.content["author_decision"]
+
+    %{
+      action_status: "corrected",
+      duplicate: duplicate,
+      decision_ref: "interaction:#{decision.id}",
+      receipt_id: "interaction:#{decision.id}",
+      effect: fact["adopted_effect"]
+    }
+  end
+
+  defp decide_artifact(work_id, session_id, action) do
     artifact_id = field(action, :target_ref)
     source_turn_ref = field(action, :source_turn_ref)
     action_id = field(action, :action_id)
     action_type = field(action, :action_type)
 
-    with {:ok, work_uuid} <- cast_uuid(work_id),
-         {:ok, session_uuid} <- cast_uuid(session_id),
-         %NovelPersistence.Schemas.WorkSession{work_id: ^work_uuid} <-
-           Repo.get(NovelPersistence.Schemas.WorkSession, session_uuid) ||
-             {:error, :session_not_found},
-         true <- action_type in @decision_actions || {:error, :unsupported_action_type},
+    with true <- action_type in @decision_actions || {:error, :unsupported_action_type},
          true <-
            (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
              {:error, :adoption_source_required},
          {%Interaction{} = row, %{} = entry} <-
-           Enum.find(adoption_records(work_id), fn {_row, entry} ->
-             entry["artifact_id"] == artifact_id
-           end) || {:error, :artifact_not_found},
+           candidate_record(work_id, artifact_id) || {:error, :artifact_not_found},
          true <- row.turn_id == source_turn_ref || {:error, :adoption_source_changed} do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
@@ -163,7 +273,8 @@ defmodule NovelPersistence.AdoptionRepository do
           )
 
         true ->
-          with {:ok, effective, status, extra} <- adoption_input(entry, action),
+          with :ok <- verify_author_source(work_id, entry),
+               {:ok, effective, status, extra} <- adoption_input(entry, action),
                {:ok, effect} <- adopt_effect(work_id, effective, status) do
             commit_decision(
               work_id,
@@ -179,7 +290,6 @@ defmodule NovelPersistence.AdoptionRepository do
           end
       end
     else
-      %NovelPersistence.Schemas.WorkSession{} -> {:error, :session_scope_mismatch}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -213,6 +323,23 @@ defmodule NovelPersistence.AdoptionRepository do
       {:ok, Map.put(receipt, :decision_ref, "interaction:#{decision.id}")}
     end
   end
+
+  defp verify_author_source(
+         work_id,
+         %{"payload" => %{"origin" => "author_verbatim"} = payload} = entry
+       ) do
+    with %{"ref" => "author_input:" <> turn, "work_id" => ^work_id, "session_id" => session} =
+           proof <- payload["author_source"],
+         true <- session == entry["source_session_id"],
+         %{content: %{"text" => text}} <-
+           InteractionRepo.author_submission({work_id, session}, turn) do
+      AuthorLiteral.verify(payload, text, proof)
+    else
+      _ -> {:error, :author_source_required}
+    end
+  end
+
+  defp verify_author_source(_, _), do: :ok
 
   defp adoption_input(
          %{
@@ -313,12 +440,16 @@ defmodule NovelPersistence.AdoptionRepository do
         action["target_ref"] == entry["artifact_id"] and
         action["action_type"] in @decision_actions and
         (action["action_type"] == "discard" or entry["artifact_type"] != "prose_fragment" or
-           get_in(entry, ["payload", "mode"]) in [
-             "create",
-             "append",
-             "replace_scope",
-             "replace_segments"
-           ]) and
+           ProseCandidate.qualified?(entry["payload"])) and
+        (action["action_type"] == "discard" or
+           (entry["artifact_type"] != "chapter_plan" and
+              (entry["artifact_type"] != "outline" or
+                 OutlineProposal.qualified_candidate?(entry["payload"])))) and
+        (action["action_type"] == "discard" or entry["artifact_type"] != "structure" or
+           StructureProposal.qualified_candidate?(entry["payload"])) and
+        (action["action_type"] == "discard" or
+           get_in(entry, ["payload", "origin"]) != "author_verbatim" or
+           get_in(entry, ["payload", "author_source", "version"]) == 1) and
         (action["action_type"] != "edit_then_accept" or
            editable_field(entry["artifact_type"]) != nil)
     end)
@@ -332,178 +463,32 @@ defmodule NovelPersistence.AdoptionRepository do
       payload = field(artifact, :payload) || %{}
 
       case field(artifact, :artifact_type) do
-        "prose_fragment" -> adopt_prose(work, payload, status)
-        "outline" -> adopt_outline(work, payload)
-        "chapter_plan" -> adopt_outline(work, payload)
-        "character_seed" -> adopt_character(work, payload, status)
-        "world_setting" -> adopt_world_setting(work, payload)
-        "work_profile" -> adopt_work_profile(work, payload)
-        other -> {:error, {:unsupported_artifact_type, other}}
+        "prose_fragment" ->
+          with :ok <- require_reservation(work.id, payload["reservation_ref"]) do
+            ProseRepository.adopt(work.id, payload, status)
+          end
+
+        "outline" ->
+          OutlineRepository.adopt(work, payload, field(artifact, :artifact_id))
+
+        "structure" ->
+          apply_structure(work.id, payload)
+
+        "character_seed" ->
+          adopt_character(work, payload, status)
+
+        "world_setting" ->
+          adopt_world_setting(work, payload)
+
+        "work_profile" ->
+          adopt_work_profile(work, payload)
+
+        other ->
+          {:error, {:unsupported_artifact_type, other}}
       end
     else
       nil -> {:error, :work_not_found}
       error -> error
-    end
-  end
-
-  defp adopt_prose(%Work{} = work, payload, status) do
-    mode = field(payload, :mode)
-
-    with true <-
-           mode in ["create", "append", "replace_scope", "replace_segments"] ||
-             {:error, :invalid_prose_mode},
-         {:ok, chapter} <- resolve_prose_chapter(work.id, payload, mode),
-         {:ok, before} <- ReadingProjectionRepo.chapter_content(chapter.id, work.id),
-         :ok <- validate_prose_base(payload, before, mode),
-         {:ok, drafts} <- commit_prose(work.id, chapter, before, payload, status, mode),
-         {:ok, _} <-
-           chapter |> Ecto.Changeset.change(status: StructureStatus.drafting()) |> Repo.update(),
-         {:ok, after_commit} <- ReadingProjectionRepo.chapter_content(chapter.id, work.id) do
-      {:ok,
-       %{
-         kind: :prose,
-         mode: mode,
-         chapter_id: chapter.id,
-         chapter_title: chapter.title,
-         draft_ids: Enum.map(drafts, & &1.id),
-         prose_text: after_commit.content,
-         source_hash: after_commit.source_hash
-       }}
-    end
-  end
-
-  defp validate_prose_base(payload, before, "create") do
-    cond do
-      Enum.any?(before.scenes, & &1.draft_id) -> {:error, :stale_prose_base}
-      is_nil(field(payload, :chapter_id)) -> :ok
-      field(payload, :base_hash) == before.base_hash -> :ok
-      true -> {:error, :stale_prose_base}
-    end
-  end
-
-  defp validate_prose_base(payload, before, _mode) do
-    if field(payload, :base_hash) == before.base_hash and before.content != "",
-      do: :ok,
-      else: {:error, :stale_prose_base}
-  end
-
-  defp commit_prose(work_id, _chapter, before, payload, status, "replace_segments") do
-    with {:ok, changes} <- ProseRevision.apply(before, field(payload, :items)) do
-      before.scenes
-      |> Enum.filter(&Map.has_key?(changes, &1.draft_id))
-      |> Enum.reduce_while({:ok, []}, fn scene, {:ok, drafts} ->
-        revised = Map.fetch!(changes, scene.draft_id)
-
-        if revised == scene.content do
-          {:cont, {:ok, drafts}}
-        else
-          case replace_current_draft(work_id, scene, revised, status) do
-            {:ok, draft} -> {:cont, {:ok, drafts ++ [draft]}}
-            error -> {:halt, error}
-          end
-        end
-      end)
-    end
-  end
-
-  defp commit_prose(work_id, chapter, before, payload, status, mode) do
-    body = field(payload, :body)
-
-    if is_binary(body) and String.trim(body) != "" and is_nil(field(payload, :items)) do
-      case mode do
-        "create" ->
-          scene = ensure_default_scene(work_id, chapter)
-
-          with {:ok, draft} <- insert_prose(work_id, scene.id, body, status, 1),
-               do: {:ok, [draft]}
-
-        "append" ->
-          scene = before.scenes |> Enum.filter(&(String.trim(&1.content) != "")) |> List.last()
-
-          with {:ok, draft} <-
-                 replace_current_draft(work_id, scene, scene.content <> "\n\n" <> body, status),
-               do: {:ok, [draft]}
-
-        "replace_scope" ->
-          scene = ensure_default_scene(work_id, chapter)
-          scene_ids = Enum.map(before.scenes, & &1.id)
-
-          current =
-            Draft
-            |> where(
-              [d],
-              d.work_id == ^work_id and d.scene_id in ^scene_ids and
-                d.status in ^@accepted_statuses
-            )
-            |> Repo.all()
-
-          with :ok <- supersede_drafts(current),
-               {:ok, draft} <- insert_prose(work_id, scene.id, body, status, 1),
-               do: {:ok, [draft]}
-      end
-    else
-      {:error, :empty_prose}
-    end
-  end
-
-  defp replace_current_draft(work_id, scene, body, status) do
-    draft = Repo.get!(Draft, scene.draft_id)
-
-    with :ok <- supersede_drafts([draft]),
-         {:ok, replacement} <-
-           insert_prose(work_id, scene.id, body, status, scene.revision + 1) do
-      {:ok, replacement}
-    end
-  end
-
-  defp supersede_drafts(drafts) do
-    Enum.reduce_while(drafts, :ok, fn draft, :ok ->
-      case draft |> Draft.supersede_changeset() |> Repo.update() do
-        {:ok, _} -> {:cont, :ok}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp insert_prose(work_id, scene_id, body, status, revision) do
-    %Draft{}
-    |> Draft.changeset(%{
-      work_id: work_id,
-      scene_id: scene_id,
-      content: body,
-      status: status,
-      revision: revision
-    })
-    |> Repo.insert()
-  end
-
-  defp adopt_outline(%Work{} = work, payload) do
-    chapters =
-      case field(payload, :chapters) do
-        list when is_list(list) and list != [] -> list
-        _ -> [payload]
-      end
-
-    volume = ensure_default_volume(work.id, field(payload, :volume_title))
-
-    results =
-      Enum.reduce_while(chapters, {:ok, []}, fn entry, {:ok, acc} ->
-        seq = parse_pos_int(field(entry, :seq)) || next_chapter_seq(work.id)
-        title = to_string(field(entry, :title) || "第#{seq}章") |> String.trim()
-        summary = field(entry, :summary) || field(entry, :body) || field(entry, :plan)
-
-        case upsert_chapter(work.id, volume.id, seq, title, summary) do
-          {:ok, ch} -> {:cont, {:ok, acc ++ [ch.id]}}
-          {:error, reason} -> {:halt, {:error, reason}}
-        end
-      end)
-
-    case results do
-      {:ok, chapter_ids} ->
-        {:ok, %{kind: :outline, chapter_ids: chapter_ids, volume_id: volume.id}}
-
-      error ->
-        error
     end
   end
 
@@ -563,9 +548,9 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp adopt_world_setting(%Work{} = work, payload) do
-    content = to_string(field(payload, :content) || field(payload, :body) || "") |> String.trim()
+    content = to_string(field(payload, :content) || field(payload, :body) || "")
 
-    if content == "" do
+    if String.trim(content) == "" do
       {:error, :empty_setting_content}
     else
       type = normalize_memory_type(field(payload, :category) || field(payload, :type))
@@ -619,115 +604,21 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp resolve_prose_chapter(work_id, payload, mode) do
-    chapter_id = field(payload, :chapter_id)
-    seq = parse_pos_int(field(payload, :chapter_seq))
-    title = field(payload, :chapter_title)
+  defp require_reservation(_, nil), do: :ok
 
-    cond do
-      is_binary(chapter_id) ->
-        with {:ok, uuid} <- cast_uuid(chapter_id),
-             %Chapter{} = chapter <-
-               Repo.one(from(c in Chapter, where: c.work_id == ^work_id and c.id == ^uuid)) do
-          {:ok, chapter}
-        else
-          _ -> {:error, :chapter_not_found}
-        end
-
-      mode == "create" and is_nil(chapter_id) and is_integer(seq) and
-          is_nil(field(payload, :base_hash)) ->
-        case Repo.one(
-               from(c in Chapter, where: c.work_id == ^work_id and c.seq == ^seq, limit: 1)
-             ) do
-          nil ->
-            volume = ensure_default_volume(work_id, nil)
-            upsert_chapter(work_id, volume.id, seq, title || "第#{seq}章", nil)
-
-          _ ->
-            {:error, :stale_prose_base}
-        end
-
-      true ->
-        {:error, :chapter_not_found}
+  defp require_reservation(work_id, "artifact:" <> id) do
+    with {:ok, entry} <- structure_candidate(work_id, id),
+         true <-
+           entry["adoption_status"] == "ACCEPTED" || {:error, :structure_reservation_not_accepted} do
+      :ok
     end
   end
 
-  defp upsert_chapter(work_id, volume_id, seq, title, summary) do
-    case Repo.one(from(c in Chapter, where: c.work_id == ^work_id and c.seq == ^seq, limit: 1)) do
-      nil ->
-        %Chapter{}
-        |> Chapter.changeset(%{
-          work_id: work_id,
-          volume_id: volume_id,
-          seq: seq,
-          title: title,
-          summary: summary,
-          status: StructureStatus.planned()
-        })
-        |> Repo.insert()
+  defp require_reservation(_, _), do: {:error, :structure_reservation_unavailable}
 
-      %Chapter{} = existing ->
-        attrs =
-          %{title: title, summary: summary}
-          |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-          |> Map.new()
-
-        existing |> Chapter.changeset(attrs) |> Repo.update()
-    end
-  end
-
-  defp ensure_default_volume(work_id, preferred_title) do
-    case Volume
-         |> where([v], v.work_id == ^work_id)
-         |> order_by([v], asc: v.seq)
-         |> limit(1)
-         |> Repo.one() do
-      %Volume{} = vol ->
-        vol
-
-      nil ->
-        {:ok, vol} =
-          %Volume{}
-          |> Volume.changeset(%{
-            work_id: work_id,
-            title: preferred_title || "第一卷",
-            seq: 1,
-            status: StructureStatus.planned()
-          })
-          |> Repo.insert()
-
-        vol
-    end
-  end
-
-  defp ensure_default_scene(work_id, %Chapter{} = chapter) do
-    case Scene
-         |> where([s], s.work_id == ^work_id and s.chapter_id == ^chapter.id)
-         |> order_by([s], asc: s.seq)
-         |> limit(1)
-         |> Repo.one() do
-      %Scene{} = scene ->
-        scene
-
-      nil ->
-        {:ok, scene} =
-          %Scene{}
-          |> Scene.changeset(%{
-            work_id: work_id,
-            chapter_id: chapter.id,
-            title: chapter.title,
-            seq: 1,
-            status: StructureStatus.drafting()
-          })
-          |> Repo.insert()
-
-        scene
-    end
-  end
-
-  defp next_chapter_seq(work_id) do
-    (Chapter |> where([c], c.work_id == ^work_id) |> select([c], max(c.seq)) |> Repo.one() || 0) +
-      1
+  defp apply_structure(work_id, payload) do
+    with {:ok, committed} <- WorkStructureRepo.adopt_structure(work_id, payload),
+         do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
   end
 
   defp normalize_narrative_role(val) when is_binary(val) do
@@ -768,17 +659,6 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp normalize_string_list(_), do: []
-
-  defp parse_pos_int(v) when is_integer(v) and v > 0, do: v
-
-  defp parse_pos_int(v) when is_binary(v) do
-    case Integer.parse(String.trim(v)) do
-      {n, ""} when n > 0 -> n
-      _ -> nil
-    end
-  end
-
-  defp parse_pos_int(_), do: nil
 
   defp field(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

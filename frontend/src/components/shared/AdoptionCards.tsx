@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Check, Pencil, X } from "lucide-react";
 import {
+  AdoptionPreviewSchema,
+  HistoricalOutlineChapterSchema,
   ProseRevisionItemsSchema,
   type AdoptionAction,
   type AdoptionEdit,
@@ -44,36 +46,63 @@ export function AdoptionCards({
   );
 }
 
+function previewText(value: unknown): string | null {
+  const parsed = AdoptionPreviewSchema.safeParse(value);
+  return parsed.success ? parsed.data.preview : null;
+}
+
+function historicalOutlineText(chapters: unknown): string {
+  if (!Array.isArray(chapters)) return "";
+  return chapters
+    .flatMap((item) => {
+      const parsed = HistoricalOutlineChapterSchema.safeParse(item);
+      if (!parsed.success) return [];
+      const chapter = parsed.data;
+      if (typeof chapter === "string") return [chapter];
+      return [
+        [
+          chapter.seq === undefined
+            ? WORKBENCH.adoptionHistoricalPositionUnknown
+            : WORKBENCH.adoptionHistoricalChapterNumber(chapter.seq),
+          chapter.title,
+          chapter.summary,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ];
+    })
+    .join("\n");
+}
+
 function candidateBody(entry: AdoptionInboxEntry): string {
   if (entry.adoption_status === "EDITED_ACCEPTED" && entry.edited_content !== undefined)
     return entry.edited_content;
+
   const payload = entry.payload ?? {};
+  if (entry.adoption_status === "ACCEPTED") {
+    const actual = previewText(entry.adopted_effect);
+    if (actual !== null) return actual;
+  }
+
+  const preview = previewText(payload);
+  if (preview !== null && entry.artifact_type !== "prose_fragment") return preview;
   if (typeof payload.body === "string") return payload.body;
   if (entry.artifact_type === "prose_fragment") return "";
   if (typeof payload.content === "string") return payload.content;
   if (typeof payload.summary === "string") return payload.summary;
-  if (Array.isArray(payload.chapters)) {
-    return payload.chapters
-      .map((ch: Record<string, unknown>, idx: number) => {
-        const seq = typeof ch.seq === "number" ? ch.seq : idx + 1;
-        const title = typeof ch.title === "string" ? ch.title : `第${seq}章`;
-        const summary = typeof ch.summary === "string" && ch.summary ? `：${ch.summary}` : "";
-        return `第${seq}章 ${title}${summary}`;
-      })
-      .join("\n");
+  if (entry.artifact_type === "outline" || entry.artifact_type === "chapter_plan") {
+    return historicalOutlineText(payload.chapters) || WORKBENCH.adoptionNoDisplayableContent;
   }
   if (entry.artifact_type === "work_profile") {
     const lines = WORKBENCH.workProfileFields.flatMap(([key, label]) => {
-      const value: unknown = payload[key];
+      const value = payload[key];
       return typeof value === "string" && value.trim() !== ""
         ? [`**${label}**：${value.trim()}`]
         : [];
     });
     if (lines.length > 0) return lines.join("\n\n");
   }
-  return Object.values(payload)
-    .filter((value): value is string => typeof value === "string")
-    .join("\n");
+  return WORKBENCH.adoptionNoDisplayableContent;
 }
 
 function cardTone(status: string): "tentative" | "accepted" | "muted" {
@@ -125,6 +154,16 @@ function AdoptionCard({
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
   const statusLabel =
     WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
+  const structurePreview =
+    previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
+  // Only the authoritative action projection decides execution eligibility.
+  // Local read-only mode can hide buttons but cannot invalidate a candidate.
+  const executionUnavailable =
+    entry.adoption_status === "TENTATIVE" &&
+    entry.requires_adoption &&
+    !entry.available_actions.some(
+      (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
+    );
   const tone = cardTone(entry.adoption_status);
 
   return (
@@ -140,6 +179,20 @@ function AdoptionCard({
       </div>
       {entry.artifact_type === "prose_fragment" && (
         <div className={styles.effect}>{effect ?? WORKBENCH.adoptionInvalidProse}</div>
+      )}
+      {entry.artifact_type === "prose_fragment" &&
+        entry.adoption_status === "TENTATIVE" &&
+        typeof entry.payload?.reservation_ref === "string" && (
+          <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>
+        )}
+      {executionUnavailable && (
+        <div className={styles.effect}>{WORKBENCH.adoptionNotExecutable}</div>
+      )}
+      {entry.artifact_type === "prose_fragment" && structurePreview && (
+        <div className={styles.body}>
+          <div className={styles.revisionLabel}>{WORKBENCH.adoptionStructureChange}</div>
+          <MarkdownText text={structurePreview} />
+        </div>
       )}
       {draft !== null && edit ? (
         <div className={styles.body}>

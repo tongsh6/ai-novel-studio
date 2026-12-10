@@ -5,7 +5,7 @@ defmodule NovelApplication.SessionHistory do
   """
 
   alias NovelAgent.Provider.Gateway
-  alias NovelApplication.{ContextPressure, ReadingProjectionService, WorkArchiveService}
+  alias NovelApplication.{ContextPressure, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
   alias NovelPersistence.AuthoringSessionLog
@@ -14,9 +14,9 @@ defmodule NovelApplication.SessionHistory do
   你是 AI Novel Studio 的统一主创作 Agent，直接与作者在长篇小说工作台中协同创作。
 
   工作准则：
-  1. 信息按需探索：初始只提供作品基本资料与当前写作坐标；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
+  1. 信息按需探索：初始只提供作品基本资料及已确认的目标事实；没有明确目标时不得把最后一卷或已读位置当作写作目标。需要定位、跳写或补写时，先读取真实 structure/chapters 及目标相关材料；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
   2. 先暂定后采纳：你产出的所有正文、大纲、人物、世界观设定与作品概况都必须通过 propose_* 或 register_author_content 工具以 TENTATIVE 候选交付作者裁决；你没有任何直接写入正式作品事实的工具。
-  3. 尊重作者原文：作者直接给出希望登记的正文、人物或设定时，优先保留作者原文语义，不要擅自改写。
+  3. 尊重作者原文：明确要求原文登记时使用 register_author_content，选择实际作者输入来源和精确范围，由应用复制原字节；不要改写、重新生成或以已采纳正文、历史摘要代替缺失的作者原话。结构化提炼使用普通提案。
   4. 清晰直截了当：只在存在真实分歧或必要信息缺失时使用 ask_author；问题交付后仍可独立工作。只有剩余工作依赖答复时才使用 wait_for_author（可在同组提问之后调用）；需要继续推理或创作选 resume，仅收集答复且无需后续工作才选 finish。不要重复提出已有问题，不把未回答或未采纳当成目标达成。
   5. 面向作者协作：普通创作讨论使用真实人物名称、作品名称、章节及候选的业务称谓；机器身份用于准确调用工具。技术讨论或作者明确需要标识时如实保留。区分当前事实、历史记录和未核实信息，不推测未提供的系统参数，不改写作者原文。
   """
@@ -37,12 +37,10 @@ defmodule NovelApplication.SessionHistory do
     AuthoringSessionLog.append_messages(scope, stripped, header, interaction)
   end
 
-  @doc "构造最小可信底座的 scope_update 消息（仅作品标识、书名、章节数与当前坐标）。"
+  @doc "最小可信底座：实际作品基本身份，其他创作材料按需读取。"
   @spec minimal_base_messages(String.t(), String.t()) :: [map()]
   def minimal_base_messages(work_id, turn_id) when is_binary(work_id) do
     profile = WorkArchiveService.profile(work_id)
-    stats = WorkArchiveService.stats(work_id)
-    coord = ReadingProjectionService.current_writing_coordinate(work_id)
 
     work_ref = "work:#{work_id}"
 
@@ -51,11 +49,8 @@ defmodule NovelApplication.SessionHistory do
         "ref" => work_ref,
         "work_id" => work_id,
         "title" => profile[:title] || "未命名作品",
-        "genre" => profile[:genre],
-        "chapter_count" => stats.chapters,
-        "accepted_words" => stats.words_total
-      },
-      "writing_coordinate" => coord
+        "genre" => profile[:genre]
+      }
     }
 
     [
@@ -126,37 +121,86 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  defp supply_decisions(source, prepared, selected, commit, read) do
-    # Only real native proposal observations in the actual supplied window.
-    proposals =
-      for %{
-            role: "tool",
-            provenance: "tool_result",
-            canonical_ref: %{session_id: session_id, parent_turn_ref: turn_ref},
-            blocks: blocks
-          } <- selected.messages,
-          %{
-            type: "observation",
-            call_id: call_id,
-            content: %{"status" => "tentative_created", "artifact_id" => id}
-          } <- blocks,
-          is_binary(id),
-          is_binary(session_id),
-          is_binary(turn_ref),
-          is_binary(call_id) do
+  @doc "The latest explicit proposed writing target for this actual author goal, only while its observation is supplied and qualified."
+  def supplied_creation_target(%RequestIR{} = source, %RequestIR{} = selected) do
+    goal = selected.run[:goal] || %{}
+
+    newest =
+      source.messages
+      |> Enum.reverse()
+      |> Enum.find_value(fn message ->
+        if message.role == "tool" and message.provenance == "tool_result" and
+             get_in(message, [:canonical_ref, :run_id]) == selected.run[:run_id] do
+          Enum.find_value(Enum.reverse(message.blocks), fn
+            %{type: "observation", content: %{"creation_target" => target}} = obs ->
+              if target["goal_version"] == goal["version"] and
+                   target["goal_source_ref"] == goal["source_ref"],
+                 do: {RequestIR.Observation.identity(obs), target}
+
+            _ ->
+              nil
+          end)
+        end
+      end)
+
+    case newest do
+      {ref, target} ->
+        if Enum.any?(RequestIR.usable_observations(selected), fn obs ->
+             RequestIR.Observation.identity(obs) == ref and
+               obs.content["creation_target"] == target
+           end),
+           do: target
+
+      nil ->
+        nil
+    end
+  end
+
+  @doc "Actual supplied native proposal receipts, bound to their canonical source."
+  def proposal_receipts(request) do
+    for %{
+          role: "tool",
+          provenance: "tool_result",
+          canonical_ref: %{session_id: session_id, parent_turn_ref: turn_ref},
+          blocks: blocks
+        } <- RequestIR.supplied_messages(request),
         %{
-          artifact_ref: "artifact:#{id}",
-          source_session_id: session_id,
-          source_turn_ref: turn_ref,
-          source_tool_result_ref: call_id
-        }
-      end
+          type: "observation",
+          status: "ok",
+          call_id: call_id,
+          content:
+            %{
+              "material_kind" => "proposal_receipt",
+              "status" => "tentative_created",
+              "artifact_id" => id
+            } = content
+        } = observation <- blocks,
+        is_binary(id),
+        is_binary(session_id),
+        is_binary(turn_ref),
+        is_binary(call_id) do
+      %{
+        artifact_ref: "artifact:#{id}",
+        source_session_id: session_id,
+        source_turn_ref: turn_ref,
+        source_tool_result_ref: call_id,
+        observation: observation,
+        content: content
+      }
+    end
+  end
+
+  defp supply_decisions(source, prepared, selected, commit, read) do
+    proposals =
+      selected
+      |> proposal_receipts()
+      |> Enum.map(&Map.drop(&1, [:observation, :content]))
 
     delivered =
       for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} <-
             source.messages,
           fact <- facts,
-          do: fact["artifact_ref"]
+          do: fact["artifact_ref"] || fact["decision_ref"]
 
     with {:ok, facts} <-
            read.(

@@ -11,7 +11,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     WorkService
   }
 
-  alias NovelPersistence.{ChapterSummaryRepo, Repo}
+  alias NovelPersistence.Repo
 
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
@@ -48,19 +48,23 @@ defmodule NovelApplication.AdoptionServiceTest do
              content: "",
              tool_calls: [
                %{
-                 id: "call-prose-1",
-                 name: "propose_prose",
-                 arguments: %{
-                   "mode" => "create",
-                   "chapter_seq" => 1,
-                   "chapter_title" => "初入雾港",
-                   "body" => "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
-                 }
+                 id: "read-empty-structure",
+                 name: "read_archive",
+                 arguments: %{"facet" => "structure"}
                }
              ]
            }}
 
         2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               first_prose_call(work.id, "call-prose-1", "初入雾港", "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。")
+             ]
+           }}
+
+        3 ->
           {:ok, %{content: "请审阅第一章正文候选。", tool_calls: []}}
 
         _ ->
@@ -110,12 +114,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert receipt.duplicate == false
     chapter_id = receipt.effect.chapter_id
 
-    assert {:ok, %{content: "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"}} =
+    assert {:ok, %{content: "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。", chapter_summary: summary}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)
 
-    summary = ChapterSummaryRepo.current_accepted(work.id, chapter_id)
-    assert summary != nil
-    assert summary.summary_text =~ "陆沉"
+    assert is_binary(summary) and summary =~ "陆沉"
 
     # 幂等重放
     assert {:ok, replay} =
@@ -146,15 +148,19 @@ defmodule NovelApplication.AdoptionServiceTest do
              content: "",
              tool_calls: [
                %{
-                 id: "call-p1",
-                 name: "propose_prose",
-                 arguments: %{
-                   "mode" => "create",
-                   "chapter_seq" => 1,
-                   "chapter_title" => "雨夜",
-                   "body" => "AI 原稿。"
-                 }
-               },
+                 id: "read-empty-structure",
+                 name: "read_archive",
+                 arguments: %{"facet" => "structure"}
+               }
+             ]
+           }}
+
+        2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               first_prose_call(work.id, "call-p1", "雨夜", "AI 原稿。"),
                %{
                  id: "call-c1",
                  name: "propose_character",
@@ -163,7 +169,7 @@ defmodule NovelApplication.AdoptionServiceTest do
              ]
            }}
 
-        2 ->
+        3 ->
           {:ok, %{content: "已生成两项候选。", tool_calls: []}}
 
         _ ->
@@ -395,6 +401,14 @@ defmodule NovelApplication.AdoptionServiceTest do
           do: entry["artifact_id"]
 
     assert Enum.sort(delivered) == Enum.sort([a["artifact_id"], b["artifact_id"]])
+  end
+
+  defp first_prose_call(work_id, call, title, body) do
+    %{
+      id: call,
+      name: "propose_prose",
+      arguments: NovelPersistence.DataCase.initial_prose_args(work_id, title, body)
+    }
   end
 
   defp run_turn(params) do

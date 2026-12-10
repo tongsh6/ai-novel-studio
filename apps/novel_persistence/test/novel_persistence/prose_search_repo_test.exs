@@ -1,17 +1,17 @@
 defmodule NovelPersistence.ProseSearchRepoTest do
   use NovelPersistence.DataCase, async: false
 
-  alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.ProseSearchRepo
-  alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume}
+  alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
+  alias NovelPersistence.{ProseSearchRepo, ReadingProjectionRepo, WorkRepo, WorkStructureRepo}
+  alias NovelPersistence.Schemas.Draft
 
   @prose_01 "陈九斤蹲在矿区的出气口边上，把今天的灵气账单摊开在膝盖上。宗门的抽成又涨到了七成。"
   @prose_02 "夜里的矿区没有灯。他想起账单背面记下的那条旧巷——巷子尽头有一处废弃的出气口。"
 
   describe "search/3 查询整形" do
     test "≥3 字走 MATCH：命中带章出处与引用片段" do
-      work_id = Ecto.UUID.generate()
-      %{chapter: chapter} = seed_chapter(work_id, "第01章：底层灵气账单", @prose_01, 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      %{chapter: chapter} = seed_chapter(work_id, volume_id, "第01章：底层灵气账单", @prose_01)
 
       assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert hit.chapter_id == chapter.id
@@ -21,9 +21,9 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "2 字回退 LIKE：仍按作品命中并给出片段" do
-      work_id = Ecto.UUID.generate()
-      seed_chapter(work_id, "第01章", @prose_01, 1)
-      seed_chapter(work_id, "第02章", @prose_02, 2)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      seed_chapter(work_id, volume_id, "第01章", @prose_01)
+      seed_chapter(work_id, volume_id, "第02章", @prose_02)
 
       assert {:ok, %{hits: hits}} = ProseSearchRepo.search(work_id, "矿区")
       assert length(hits) == 2
@@ -31,8 +31,8 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "无命中与空查询诚实返回" do
-      work_id = Ecto.UUID.generate()
-      seed_chapter(work_id, "第01章", @prose_01, 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      seed_chapter(work_id, volume_id, "第01章", @prose_01)
 
       assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "剑冢秘藏")
       assert {:error, :empty_query} = ProseSearchRepo.search(work_id, "  ")
@@ -41,10 +41,10 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "tentative 草稿绝不进索引；跨作品隔离" do
-      work_id = Ecto.UUID.generate()
-      other_work = Ecto.UUID.generate()
-      seed_chapter(work_id, "第01章", @prose_01, 1, AdoptionStatus.tentative())
-      seed_chapter(other_work, "串线章", @prose_01, 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      %{id: other_work, volume_id: other_volume} = seed_work()
+      seed_chapter(work_id, volume_id, "第01章", @prose_01, AdoptionStatus.tentative())
+      seed_chapter(other_work, other_volume, "串线章", @prose_01)
 
       assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
     end
@@ -52,15 +52,12 @@ defmodule NovelPersistence.ProseSearchRepoTest do
 
   describe "搜索导航与结果集合" do
     test "同章多处命中按阅读 canonical 字节定位，包含后置匹配而不是首片段代替全文" do
-      work_id = Ecto.UUID.generate()
+      %{id: work_id, volume_id: volume_id} = seed_work()
       first = "竹叶🍃\r\n灯油尚有余量。"
       last = "灯油配方：两份菜籽油兑一份芝麻油，搅匀后静置。"
-      %{chapter: chapter} = seed_chapter(work_id, "谷中初醒", first, 1)
+      %{chapter: chapter} = seed_chapter(work_id, volume_id, "谷中初醒", first)
 
-      scene =
-        %Scene{}
-        |> Scene.changeset(%{work_id: work_id, chapter_id: chapter.id, title: "场2", seq: 2})
-        |> Repo.insert!()
+      {scene, _slot} = attach(work_id, :scene, {:chapter, chapter.id}, "场2")
 
       insert_draft(work_id, scene.id, last, AdoptionStatus.edited_accepted(), 2)
       body = first <> "\n\n" <> last
@@ -95,9 +92,9 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "UTF-8 预览切边保持原字节，省略号只用于展示" do
-      work_id = Ecto.UUID.generate()
+      %{id: work_id, volume_id: volume_id} = seed_work()
       body = String.duplicate("竹🍃", 20) <> "配方" <> String.duplicate("叶🍂", 70)
-      seed_chapter(work_id, "长章", body, 1)
+      seed_chapter(work_id, volume_id, "长章", body)
 
       assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "配方")
 
@@ -113,10 +110,10 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "章集合与章内匹配独立受限，不把返回数量伪装成完整结果" do
-      work_id = Ecto.UUID.generate()
+      %{id: work_id, volume_id: volume_id} = seed_work()
 
       for seq <- 1..3 do
-        seed_chapter(work_id, "章#{seq}", String.duplicate("资料。", 9), seq)
+        seed_chapter(work_id, volume_id, "章#{seq}", String.duplicate("资料。", 9))
       end
 
       assert {:ok, %{hits: hits, more_chapters: true}} =
@@ -134,8 +131,8 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "索引大小写折叠命中不伪造精确字面坐标" do
-      work_id = Ecto.UUID.generate()
-      seed_chapter(work_id, "字母记录", "abc", 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      seed_chapter(work_id, volume_id, "字母记录", "abc")
 
       assert {:ok, %{hits: [hit], more_chapters: false}} =
                ProseSearchRepo.search(work_id, "ABC")
@@ -148,22 +145,25 @@ defmodule NovelPersistence.ProseSearchRepoTest do
 
   describe "水位惰性重建" do
     test "新采纳的正文在下次检索时可见（无需采纳路径耦合）" do
-      work_id = Ecto.UUID.generate()
-      seed_chapter(work_id, "第01章", @prose_01, 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      seed_chapter(work_id, volume_id, "第01章", @prose_01)
 
       assert {:ok, %{hits: [_]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "旧巷尽头")
 
-      seed_chapter(work_id, "第02章", @prose_02, 2)
+      seed_chapter(work_id, volume_id, "第02章", @prose_02)
 
       assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "废弃的出气口")
       assert hit.chapter_title == "第02章"
     end
 
-    test "资格检查只读；改名、相同正文新版本及旧稿变化均不能借最大更新时间授信" do
-      work_id = Ecto.UUID.generate()
-      %{chapter: chapter, draft: draft, scene: scene} = seed_chapter(work_id, "旧章名", @prose_01, 1)
-      seed_chapter(work_id, "第二章", @prose_02, 2)
+    test "资格检查只读；结构变化与当前正文版本变化使旧索引失去资格" do
+      %{id: work_id, volume_id: volume_id} = seed_work()
+
+      %{chapter: chapter, chapter_slot: chapter_slot, draft: draft, scene: scene} =
+        seed_chapter(work_id, volume_id, "旧章名", @prose_01)
+
+      seed_chapter(work_id, volume_id, "第二章", @prose_02)
 
       assert {:ok, %{hits: [old], source_version: old_version}} =
                ProseSearchRepo.search(work_id, "灵气账单")
@@ -187,7 +187,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
 
       original = watermark.()
 
-      chapter |> Ecto.Changeset.change(title: "新章名") |> Repo.update!()
+      apply_structure(work_id, [{:rename_object, {:chapter, chapter.id}, "新章名"}])
 
       assert {:ok, current_version} = ProseSearchRepo.source_version(work_id)
       refute current_version == old_version
@@ -208,7 +208,13 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert renamed.chapter_seq == 1
 
       before_reorder = watermark.()
-      chapter |> Ecto.Changeset.change(seq: 3) |> Repo.update!()
+      empty_slot = {:slot, :chapter, Ecto.UUID.generate()}
+
+      apply_structure(work_id, [
+        {:reserve, empty_slot, {:volume, volume_id}, :last},
+        {:move_slot, chapter_slot, {:volume, volume_id}, :last}
+      ])
+
       assert {:ok, reorder_version} = ProseSearchRepo.source_version(work_id)
       assert [[_, indexed_version]] = before_reorder
       refute reorder_version == indexed_version
@@ -237,17 +243,16 @@ defmodule NovelPersistence.ProseSearchRepoTest do
 
       assert {:ok, %{hits: [versioned]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert versioned.snippet == renamed.snippet
-      refute versioned.version == renamed.version
+      refute versioned.version == reordered.version
 
-      # Simulate an old selected draft changing while max(updated_at) stays fixed.
-      assert {1, _} =
-               Repo.update_all(from(d in Draft, where: d.id == ^current.id),
-                 set: [content: "同场改文：账单变成一张通行证。"]
-               )
+      insert_draft(
+        work_id,
+        scene.id,
+        "同场改文：账单变成一张通行证。",
+        AdoptionStatus.accepted(),
+        3
+      )
 
-      changed = Repo.get!(Draft, current.id)
-      assert changed.content == "同场改文：账单变成一张通行证。"
-      assert changed.updated_at == current.updated_at
       original = watermark.()
 
       assert {:error, :stale_search_index} =
@@ -260,8 +265,8 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
 
     test "同 scene 多 revision 只索引最高 accepted revision" do
-      work_id = Ecto.UUID.generate()
-      %{scene: scene} = seed_chapter(work_id, "第01章", @prose_01, 1)
+      %{id: work_id, volume_id: volume_id} = seed_work()
+      %{scene: scene} = seed_chapter(work_id, volume_id, "第01章", @prose_01)
       insert_draft(work_id, scene.id, "重写后的正文：他把账单折成了纸船。", AdoptionStatus.accepted(), 2)
 
       assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
@@ -270,32 +275,65 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     end
   end
 
-  defp seed_chapter(work_id, chapter_title, content, seq, status \\ nil) do
+  test "detached chapter keeps its content but only reachable chapters are searchable" do
+    %{id: work_id, volume_id: volume_id} = seed_work()
+
+    %{chapter: chapter, chapter_slot: slot} =
+      seed_chapter(work_id, volume_id, "可脱挂章", @prose_01)
+
+    assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "灵气账单")
+    assert hit.chapter_id == chapter.id
+
+    apply_structure(work_id, [{:detach, slot}])
+
+    assert {:error, :stale_search_index} =
+             ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+    assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
+    assert {:ok, detached} = ReadingProjectionRepo.chapter_content(chapter.id, work_id)
+    assert detached.content == @prose_01
+    refute detached.reachable
+
+    apply_structure(work_id, [{:attach, slot, {:chapter, chapter.id}}])
+
+    assert {:ok, %{hits: [reattached]}} = ProseSearchRepo.search(work_id, "灵气账单")
+    assert reattached.chapter_id == chapter.id
+    assert reattached.source_hash == hit.source_hash
+  end
+
+  defp seed_work do
+    {:ok, work} = WorkRepo.create(%{title: "检索测试作品"})
+    {volume, _slot} = attach(work.id, :volume, {:work, work.id}, "卷")
+    %{id: work.id, volume_id: volume.id}
+  end
+
+  defp seed_chapter(work_id, volume_id, chapter_title, content, status \\ nil) do
     status = status || AdoptionStatus.accepted()
 
-    volume =
-      %Volume{}
-      |> Volume.changeset(%{work_id: work_id, title: "卷#{seq}", seq: seq})
-      |> Repo.insert!()
-
-    chapter =
-      %Chapter{}
-      |> Chapter.changeset(%{
-        work_id: work_id,
-        volume_id: volume.id,
-        title: chapter_title,
-        seq: seq
-      })
-      |> Repo.insert!()
-
-    scene =
-      %Scene{}
-      |> Scene.changeset(%{work_id: work_id, chapter_id: chapter.id, title: "场1", seq: 1})
-      |> Repo.insert!()
-
+    {chapter, chapter_slot} = attach(work_id, :chapter, {:volume, volume_id}, chapter_title)
+    {scene, _slot} = attach(work_id, :scene, {:chapter, chapter.id}, "场1")
     draft = insert_draft(work_id, scene.id, content, status, 1)
 
-    %{volume: volume, chapter: chapter, scene: scene, draft: draft}
+    %{chapter: chapter, chapter_slot: chapter_slot, scene: scene, draft: draft}
+  end
+
+  defp attach(work_id, kind, owner, title) do
+    slot = {:slot, kind, Ecto.UUID.generate()}
+
+    object = %{
+      id: Ecto.UUID.generate(),
+      work_id: work_id,
+      title: title,
+      status: StructureStatus.planned()
+    }
+
+    apply_structure(work_id, [{:reserve, slot, owner, :last}, {:create_attach, slot, object}])
+    {object, slot}
+  end
+
+  defp apply_structure(work_id, operations) do
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn -> WorkStructureRepo.apply_slots(work_id, operations, []) end)
   end
 
   defp insert_draft(work_id, scene_id, content, status, revision) do

@@ -19,7 +19,6 @@ defmodule NovelApplication.ExportService do
   require NovelTelemetry.LogEmit, as: LogEmit
 
   alias NovelApplication.ReadingProjectionService
-  alias NovelApplication.WorkService
   alias NovelDomain.ExportDocument
 
   @type export_result :: %{
@@ -35,25 +34,24 @@ defmodule NovelApplication.ExportService do
 
   @spec export(String.t(), keyword()) :: {:ok, export_result()} | {:error, term()}
   def export(work_id, opts \\ []) when is_binary(work_id) and is_list(opts) do
-    toc = ReadingProjectionService.toc(work_id)
-    chapters = Enum.flat_map(toc.volumes, & &1.chapters)
-
-    if chapters == [] do
-      {:error, :nothing_to_export}
-    else
-      {:ok, do_export(work_id, toc, chapters, opts)}
+    with {:ok, %{toc: toc, chapters: materials}} <- ReadingProjectionService.snapshot(work_id) do
+      if materials == [] do
+        {:error, :nothing_to_export}
+      else
+        {:ok, do_export(toc, materials, opts)}
+      end
     end
   end
 
-  defp do_export(work_id, toc, chapters, opts) do
+  defp do_export(toc, chapters, opts) do
     export_dir = Keyword.get(opts, :export_dir)
     on_progress = Keyword.get(opts, :on_progress, fn _progress, _step -> :ok end)
 
-    work_title = work_title(work_id)
+    work_title = toc.work_title
     exported_at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 
     on_progress.(25, "正在读取章节内容")
-    scenes_by_chapter = scenes_by_chapter(work_id, chapters)
+    scenes_by_chapter = Map.new(chapters, &{&1.id, &1.scenes})
 
     on_progress.(60, "正在渲染全书 Markdown")
 
@@ -74,22 +72,6 @@ defmodule NovelApplication.ExportService do
       total_word_count: toc.total_word_count,
       exported_at: exported_at
     }
-  end
-
-  defp scenes_by_chapter(work_id, chapters) do
-    Map.new(chapters, fn chapter ->
-      case ReadingProjectionService.chapter_content(chapter.id, work_id) do
-        {:ok, content} -> {chapter.id, content.scenes}
-        {:error, _} -> {chapter.id, []}
-      end
-    end)
-  end
-
-  defp work_title(work_id) do
-    case WorkService.get(work_id) do
-      %{title: title} when is_binary(title) and title != "" -> title
-      _ -> "未命名作品"
-    end
   end
 
   defp write_export!(work_title, markdown, export_dir) do

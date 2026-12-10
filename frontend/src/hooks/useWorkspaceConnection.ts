@@ -79,9 +79,6 @@ export function useWorkspaceConnection({
       void refreshSessionFacts(queryClient, workId);
       if (change.kind === "adoption") {
         void refreshWorkFacts(queryClient, workId);
-      } else if (change.kind === "result" && change.session_id === sessionId) {
-        const filter = { queryKey: ["work-facts", workId, "writing-coordinate", sessionId] };
-        void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
       }
     });
 

@@ -30,6 +30,8 @@ defmodule NovelApplication.AuthoringAgent do
     :session_id,
     :turn_id,
     :goal_text,
+    :goal_source_ref,
+    :creation_target,
     :execution,
     :waiting,
     :wait_timer,
@@ -213,6 +215,22 @@ defmodule NovelApplication.AuthoringAgent do
   def handle_call({:commit_preparation_message, _tail, _message}, _from, state),
     do: {:reply, {:error, :cancelled}, state}
 
+  # Live author display consumes the same actually selected material.
+  def handle_call(
+        {:supplied_creation_target, target},
+        {pid, _},
+        %{phase: "calling_model", execution: %{task: %Task{pid: pid}}} = state
+      ) do
+    if state.creation_target == target do
+      {:reply, :ok, state}
+    else
+      {:reply, :ok, broadcast_run_state(%{state | creation_target: target})}
+    end
+  end
+
+  def handle_call({:supplied_creation_target, _}, _, state),
+    do: {:reply, {:error, :cancelled}, state}
+
   def handle_call(:cancel, _from, %{phase: "cancelling"} = state),
     do: {:reply, {:ok, run_state_dto(state)}, state}
 
@@ -256,6 +274,8 @@ defmodule NovelApplication.AuthoringAgent do
         next = %{
           state
           | goal_text: text,
+            goal_source_ref: "author_input:#{turn_id}",
+            creation_target: nil,
             goal_version: state.goal_version + 1,
             status: "running",
             open_questions: []
@@ -534,7 +554,8 @@ defmodule NovelApplication.AuthoringAgent do
       work_id: args.work_id,
       session_id: args.session_id,
       turn_id: args.turn_id,
-      goal_text: args.text
+      goal_text: args.text,
+      goal_source_ref: "author_input:#{args.turn_id}"
     }
 
     messages =
@@ -675,7 +696,12 @@ defmodule NovelApplication.AuthoringAgent do
       ir,
       params: InferenceParams.new(),
       request_preparation: fn source, prepared ->
-        SessionHistory.prepare_execution(source, prepared, adopt)
+        with {:ok, selected, preflight} <-
+               SessionHistory.prepare_execution(source, prepared, adopt),
+             target <- SessionHistory.supplied_creation_target(source, selected),
+             :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity) do
+          {:ok, selected, preflight}
+        end
       end,
       purpose: :conversation,
       content_visibility: :author,
@@ -732,6 +758,7 @@ defmodule NovelApplication.AuthoringAgent do
             work_id: acc_state.work_id,
             session_id: acc_state.session_id,
             actual_request: actual_request,
+            new_artifacts: arts,
             turn_id: acc_state.turn_id,
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
             wait_requested: not is_nil(wait)
@@ -955,7 +982,12 @@ defmodule NovelApplication.AuthoringAgent do
       workspace_id: state.work_id,
       session_id: state.session_id,
       run_id: state.run_id,
-      parent_turn_ref: state.turn_id
+      parent_turn_ref: state.turn_id,
+      goal: %{
+        text: state.goal_text,
+        version: state.goal_version,
+        source_ref: state.goal_source_ref
+      }
     }
   end
 
@@ -1432,7 +1464,11 @@ defmodule NovelApplication.AuthoringAgent do
       "work_id" => state.work_id,
       "session_id" => state.session_id,
       "parent_turn_ref" => state.turn_id,
-      "goal" => %{"text" => state.goal_text, "version" => state.goal_version},
+      "goal" => %{
+        "text" => state.goal_text,
+        "version" => state.goal_version,
+        "target" => state.creation_target
+      },
       "open_question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
       "waiting_question_refs" => pending_wait_refs(state),
       "runtime_live" => state.status in ["running", "awaiting_author"]

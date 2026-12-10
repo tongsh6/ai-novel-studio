@@ -23,7 +23,7 @@ import styles from "./WorkbenchTopBar.module.css";
 export interface WorkbenchTopBarProps {
   works: WorkDto[];
   activeWork: WorkDto | null;
-  volumeTitle: string | null;
+  creationTarget: string | null;
   socketConnected: boolean;
   providerHealth: ProviderHealth | null;
   drawerOpen: boolean;
@@ -54,7 +54,7 @@ export interface WorkbenchTopBarProps {
 export function WorkbenchTopBar({
   works,
   activeWork,
-  volumeTitle,
+  creationTarget,
   socketConnected,
   providerHealth,
   drawerOpen,
@@ -139,7 +139,9 @@ export function WorkbenchTopBar({
         <span className={styles.slash} aria-hidden="true">
           /
         </span>
-        <span className={styles.coordinate}>{volumeTitle ?? COMMON.fullBookScope}</span>
+        <span className={styles.coordinate} title={creationTarget ?? undefined}>
+          {creationTarget ? WORKBENCH.creationTargetLabel(creationTarget) : COMMON.fullBookScope}
+        </span>
 
         <SessionPopover
           open={sessionPopoverOpen}

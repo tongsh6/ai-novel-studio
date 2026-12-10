@@ -10,11 +10,7 @@ defmodule NovelPersistence.ProseSearchRepo do
     排序 + snippet 引用片段）；<3 字回退 LIKE（2 字仍走 trigram 索引）。
   """
 
-  import Ecto.Query
-
-  alias NovelDomain.AdoptionStatus
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
-  alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
 
   @default_limit 5
   @snippet_tokens 24
@@ -27,6 +23,9 @@ defmodule NovelPersistence.ProseSearchRepo do
           chapter_id: String.t(),
           chapter_title: String.t(),
           chapter_seq: pos_integer(),
+          chapter_seq_complete: boolean(),
+          position_label: String.t(),
+          slot_ref: String.t(),
           snippet: String.t(),
           version: String.t(),
           source_hash: String.t(),
@@ -59,7 +58,9 @@ defmodule NovelPersistence.ProseSearchRepo do
     with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
          {:ok, hits} <- indexed_search(work_uuid, query, limit + 1) do
       sources =
-        Map.new(rows, fn {id, _title, seq, body, version} -> {id, {seq, body, version}} end)
+        Map.new(rows, fn {id, _title, position, body, version} ->
+          {id, {position, body, version}}
+        end)
 
       selected = Enum.take(hits, limit)
 
@@ -76,7 +77,8 @@ defmodule NovelPersistence.ProseSearchRepo do
   @doc "正文检索的权威来源版本；包含零命中的情况，不读取或刷新派生索引。"
   def source_version(work_id) do
     with {:ok, work_uuid} <- cast_work_id(work_id),
-         do: {:ok, work_uuid |> chapter_rows() |> fingerprint()}
+         {:ok, %{chapters: chapters}} <- ReadingProjectionRepo.snapshot(work_uuid),
+         do: {:ok, chapters |> projection_rows() |> fingerprint()}
   end
 
   defp cast_work_id(work_id) when is_binary(work_id) do
@@ -147,38 +149,34 @@ defmodule NovelPersistence.ProseSearchRepo do
     end
   end
 
-  # 与 ReadingProjectionRepo 同一选取语义：每 scene 最高 revision 的 accepted
-  # draft；按章聚合（chapter seq / scene seq 顺序拼接）。
+  # Search consumes exactly the same reachable chapter materials as reading.
+  # Detached scenes/chapters and empty positions cannot enter the FTS index.
   defp chapter_rows(work_uuid) do
-    canon_statuses = AdoptionStatus.canon_statuses()
+    case ReadingProjectionRepo.snapshot(work_uuid) do
+      {:ok, %{chapters: chapters}} -> projection_rows(chapters)
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
 
-    Draft
-    |> join(:inner, [d], s in Scene, on: s.id == d.scene_id and s.work_id == d.work_id)
-    |> join(:inner, [d, s], c in Chapter, on: c.id == s.chapter_id and c.work_id == d.work_id)
-    |> where([d], d.work_id == ^work_uuid and d.status in ^canon_statuses)
-    |> order_by([d, s, c],
-      asc: c.seq,
-      asc: s.seq,
-      desc: d.revision,
-      desc: d.updated_at,
-      desc: d.id
-    )
-    |> select([d, s, c], %{
-      chapter_id: c.id,
-      chapter_title: c.title,
-      chapter_seq: c.seq,
-      scene_id: s.id,
-      draft_id: d.id,
-      revision: d.revision,
-      content: d.content
-    })
-    |> Repo.all()
-    |> Enum.uniq_by(& &1.scene_id)
-    |> Enum.group_by(&{&1.chapter_id, &1.chapter_title, &1.chapter_seq})
-    |> Enum.map(fn {{chapter_id, chapter_title, chapter_seq}, scene_rows} ->
-      body = ReadingProjectionRepo.chapter_prose_text(scene_rows)
-      version = fingerprint({chapter_id, chapter_title, chapter_seq, body, scene_rows})
-      {chapter_id, chapter_title, chapter_seq, body, version}
+  @doc "Derive index rows and actual source versions from canonical reading materials."
+  def projection_rows(chapters) do
+    chapters
+    |> Enum.filter(& &1.has_prose)
+    |> Enum.map(fn chapter ->
+      version =
+        fingerprint(
+          {chapter.id, chapter.title, chapter.seq, chapter.chapter_seq_complete,
+           chapter.volume_ref, chapter.slot_ref, chapter.base_hash, chapter.scenes}
+        )
+
+      position = %{
+        chapter_seq: chapter.seq,
+        chapter_seq_complete: chapter.chapter_seq_complete,
+        position_label: chapter.position_label,
+        slot_ref: chapter.slot_ref
+      }
+
+      {chapter.id, chapter.title, position, chapter.content, version}
     end)
     |> Enum.sort_by(&elem(&1, 0))
   end
@@ -187,11 +185,12 @@ defmodule NovelPersistence.ProseSearchRepo do
   # come only from its actual canonical body in the same snapshot. Count is
   # literal, case-sensitive, non-overlapping; a case-folded hit may have zero.
   defp with_navigation(hit, sources, query) do
-    {chapter_seq, body, version} = Map.fetch!(sources, hit.chapter_id)
+    {position, body, version} = Map.fetch!(sources, hit.chapter_id)
     matches = :binary.matches(body, query)
 
-    Map.merge(hit, %{
-      chapter_seq: chapter_seq,
+    hit
+    |> Map.merge(position)
+    |> Map.merge(%{
       version: version,
       source_hash: :crypto.hash(:sha256, body) |> Base.encode16(case: :lower),
       prose_total_chars: String.length(body),

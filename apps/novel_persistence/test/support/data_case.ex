@@ -77,6 +77,65 @@ defmodule NovelPersistence.DataCase do
     {row, action}
   end
 
+  # Persistence tests exercise the real domain plan and decision transaction.
+  # These source references are synthetic upstream qualifications, not a
+  # claim that the test invoked a provider or performed actual tool reads.
+  def qualify_structure_fixture(payload) do
+    Map.update!(payload, "basis", fn basis ->
+      Enum.map(basis, &Map.put(&1, "observation_refs", ["observation:fixture-structure"]))
+    end)
+  end
+
+  # A model fixture still has to read the real empty structure before using
+  # this wire input. No synthetic observations or writes are generated here.
+  def initial_prose_args(work_id, title, body) do
+    operations =
+      [
+        {"work:" <> work_id, "volume", "卷"},
+        {"local:volume", "chapter", title},
+        {"local:chapter", "scene", "开场"}
+      ]
+      |> Enum.flat_map(fn {owner, key, name} ->
+        [
+          %{
+            "op" => "reserve",
+            "owner_ref" => owner,
+            "position" => %{"kind" => "last"},
+            "as" => key <> "-slot"
+          },
+          %{
+            "op" => "create_attach",
+            "slot_ref" => "local:" <> key <> "-slot",
+            "object" => %{"title" => name},
+            "as" => key
+          }
+        ]
+      end)
+
+    %{
+      "mode" => "create",
+      "chapter_ref" => "local:chapter",
+      "scene_ref" => "local:scene",
+      "structure" => %{"operations" => operations},
+      "body" => body,
+      "used_materials" => []
+    }
+  end
+
+  def initial_prose_fixture(work_id, title, body) do
+    alias NovelDomain.{ProseCandidate, ProseCreation, StructureProposal}
+    alias NovelPersistence.WorkStructureRepo
+
+    {:ok, state} = WorkStructureRepo.slot_snapshot(work_id)
+    args = initial_prose_args(work_id, title, body)
+    {:ok, structure} = StructureProposal.prepare(state, args["structure"])
+    structure = %{structure | payload: qualify_structure_fixture(structure.payload)}
+
+    {:ok, plan} = ProseCreation.prepare(state, Map.delete(args, "used_materials"), structure, nil)
+    {:ok, candidate} = ProseCandidate.build(Map.put(plan, "observation_refs", []), [])
+    %{artifact_type: "prose_fragment", payload: candidate}
+  end
+
   def setup_sandbox(tags) do
     pid = Sandbox.start_owner!(NovelPersistence.Repo, shared: not tags[:async])
     on_exit(fn -> Sandbox.stop_owner(pid) end)

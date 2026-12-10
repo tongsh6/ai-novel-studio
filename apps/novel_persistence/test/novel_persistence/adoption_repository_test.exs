@@ -1,7 +1,8 @@
 defmodule NovelPersistence.AdoptionRepositoryTest do
   use NovelPersistence.DataCase, async: false
 
-  alias NovelFoundation.Enums.AdoptionStatus
+  alias NovelDomain.{OutlineProposal, ProseCandidate, ProseCreation}
+  alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
 
   alias NovelPersistence.{
     AdoptionRepository,
@@ -22,45 +23,102 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert WorkArchiveRepo.profile(work.id).title == "星海孤舟"
 
-    assert {:ok, %{kind: :outline, chapter_ids: [ch1_id, _ch2_id]}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "outline",
-               payload: %{
-                 "volume_title" => "第一卷·启航",
-                 "chapters" => [
-                   %{"seq" => 1, "title" => "失压舱", "summary" => "警报拉响"},
-                   %{"seq" => 2, "title" => "暗流", "summary" => "发现内鬼"}
-                 ]
-               }
-             })
+    {:ok, snapshot} = WorkArchiveRepo.outline_snapshot(work.id)
 
-    assert {:ok, %{base_hash: empty_hash}} =
+    operations =
+      [
+        {"work:" <> work.id, "v", "启航"},
+        {"local:v", "first", "失压舱"},
+        {"local:v", "second", "暗流"},
+        {"local:first", "scene", "警报"}
+      ]
+      |> Enum.flat_map(fn {owner, key, title} ->
+        [
+          %{
+            "op" => "reserve",
+            "owner_ref" => owner,
+            "position" => %{"kind" => "last"},
+            "as" => key <> "-slot"
+          },
+          %{
+            "op" => "create_attach",
+            "slot_ref" => "local:" <> key <> "-slot",
+            "object" => %{"title" => title},
+            "as" => key
+          }
+        ]
+      end)
+
+    {:ok, plan} =
+      OutlineProposal.prepare(snapshot, %{
+        "structure" => %{"operations" => operations},
+        "designs" => [
+          %{"target_ref" => "local:first", "summary" => "警报拉响"},
+          %{"target_ref" => "local:second", "summary" => "发现内鬼"}
+        ]
+      })
+
+    first = Enum.find(plan.next.chapters, &(&1.title == "失压舱"))
+    second = Enum.find(plan.next.chapters, &(&1.title == "暗流"))
+    ch1_id = first.id
+    [scene] = plan.next.scenes
+
+    outline = Map.update!(plan.payload, "structure", &qualify_structure_fixture/1)
+
+    assert {:ok, %{kind: :outline, changes: changes}} =
+             adopt_fixture(work.id, %{artifact_type: "outline", payload: outline})
+
+    assert Enum.any?(changes, &(&1.target_ref == "chapter:" <> ch1_id))
+    assert Enum.any?(changes, &(&1.target_ref == "chapter:" <> second.id))
+
+    assert {:ok, %{summary: "警报拉响", content: ""} = empty} =
              ReadingProjectionRepo.chapter_content(ch1_id, work.id)
 
-    assert {:ok, %{kind: :prose, chapter_id: ^ch1_id}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "prose_fragment",
-               payload: %{
-                 "chapter_id" => ch1_id,
-                 "body" => "第一版正文。",
+    assert {:ok, %{summary: "发现内鬼"}} =
+             ReadingProjectionRepo.chapter_content(second.id, work.id)
+
+    assert {:ok, state} = NovelPersistence.WorkStructureRepo.slot_snapshot(work.id)
+
+    assert {:ok, creation} =
+             ProseCreation.prepare(
+               state,
+               %{
+                 "chapter_ref" => "chapter:" <> ch1_id,
+                 "scene_ref" => "scene:" <> scene.id,
                  "mode" => "create",
-                 "base_hash" => empty_hash
-               }
-             })
+                 "base_hash" => empty.base_hash,
+                 "body" => "第一版正文。"
+               },
+               nil,
+               empty
+             )
+
+    assert {:ok, candidate} =
+             ProseCandidate.build(
+               Map.put(creation, "observation_refs", ["observation:fixture-empty-chapter"]),
+               []
+             )
+
+    assert {:ok, %{kind: :prose, chapter_id: ^ch1_id}} =
+             adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: candidate})
 
     assert {:ok, %{content: "第一版正文。", base_hash: original_hash}} =
              ReadingProjectionRepo.chapter_content(ch1_id, work.id)
 
-    assert {:ok, %{kind: :prose}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "prose_fragment",
-               payload: %{
+    assert {:ok, replacement} =
+             ProseCandidate.build(
+               %{
                  "chapter_id" => ch1_id,
                  "body" => "修订后正文。",
                  "mode" => "replace_scope",
-                 "base_hash" => original_hash
-               }
-             })
+                 "base_hash" => original_hash,
+                 "observation_refs" => ["observation:fixture-original"]
+               },
+               []
+             )
+
+    assert {:ok, %{kind: :prose}} =
+             adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: replacement})
 
     assert {:ok, %{content: "修订后正文。"}} = ReadingProjectionRepo.chapter_content(ch1_id, work.id)
 
@@ -93,7 +151,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              artifact_type: "prose_fragment",
              payload: %{"chapter_seq" => 3, "mode" => "create", "body" => "  "}
            }) ==
-             {:error, :empty_prose}
+             {:error, :adoption_action_unavailable}
 
     inbox = AdoptionRepository.inbox(work.id)
     assert length(inbox.resolved_adoptions) == 6
@@ -269,22 +327,35 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
   test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
     alias NovelPersistence.{ChapterSummaryRepo, Repo}
-    alias NovelPersistence.Schemas.{Draft, Scene}
+    alias NovelPersistence.Schemas.Draft
 
     {:ok, work} = WorkRepo.create(%{title: "区间修订"})
     original = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
     other = "另一个场景。\n重复。"
 
     assert {:ok, %{chapter_id: chapter_id}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "prose_fragment",
-               payload: %{"mode" => "create", "chapter_seq" => 1, "body" => original}
-             })
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
 
-    {:ok, scene} =
-      %Scene{}
-      |> Scene.changeset(%{work_id: work.id, chapter_id: chapter_id, seq: 2, title: "第二场"})
-      |> Repo.insert()
+    scene = %{
+      id: Ecto.UUID.generate(),
+      work_id: work.id,
+      title: "第二场",
+      status: StructureStatus.planned()
+    }
+
+    slot = {:slot, :scene, Ecto.UUID.generate()}
+
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn ->
+               NovelPersistence.WorkStructureRepo.apply_slots(
+                 work.id,
+                 [
+                   {:reserve, slot, {:chapter, chapter_id}, :last},
+                   {:create_attach, slot, scene}
+                 ],
+                 []
+               )
+             end)
 
     {:ok, other_draft} =
       %Draft{}
@@ -309,25 +380,31 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                "旧摘要"
              )
 
-    candidate = %{
-      artifact_type: "prose_fragment",
-      payload: %{
-        "mode" => "replace_segments",
-        "chapter_id" => chapter_id,
-        "base_hash" => base.base_hash,
-        "items" => [
-          %{"item_id" => "item-1", "target_segment_refs" => ["s3"], "body" => "新动作。\r\n"}
-        ]
-      }
-    }
+    assert {:ok, local} =
+             ProseCandidate.build(
+               %{
+                 "mode" => "replace_segments",
+                 "chapter_id" => chapter_id,
+                 "base_hash" => base.base_hash,
+                 "observation_refs" => ["observation:fixture-local-source"],
+                 "items" => [
+                   %{"item_id" => "item-1", "target_segment_refs" => ["s3"], "body" => "新动作。\r\n"}
+                 ]
+               },
+               []
+             )
+
+    candidate = %{artifact_type: "prose_fragment", payload: local}
 
     {row, action} = propose_fixture(work.id, candidate)
     assert {:ok, %{content: content}} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert content == base.content
     expected = "开篇。\r\n重复。\r\n新动作。\r\n末尾。\n\n" <> other
 
-    assert {:ok, %{action_status: "adopted", effect: %{prose_text: ^expected, draft_ids: [_]}}} =
+    assert {:ok, %{action_status: "adopted", effect: %{draft_ids: [_]} = effect}} =
              AdoptionRepository.decide(work.id, row.session_id, action)
+
+    refute Map.has_key?(effect, :prose_text)
 
     assert {:ok, revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert revised.content == expected
@@ -361,18 +438,22 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, %{content: ^expected, chapter_summary: "新摘要"}} =
              ReadingProjectionRepo.chapter_content(chapter_id, work.id)
 
-    assert {:ok, %{prose_text: appended}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "prose_fragment",
-               payload: %{
+    assert {:ok, append} =
+             ProseCandidate.build(
+               %{
                  "mode" => "append",
                  "chapter_id" => chapter_id,
                  "base_hash" => revised.base_hash,
-                 "body" => "后续。"
-               }
-             })
+                 "body" => "后续。",
+                 "observation_refs" => ["observation:fixture-revised-tail"]
+               },
+               []
+             )
 
-    assert appended == expected <> "\n\n后续。"
+    assert {:ok, %{kind: :prose, chapter_id: ^chapter_id}} =
+             adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: append})
+
+    appended = expected <> "\n\n后续。"
 
     assert {:ok, %{content: ^appended, chapter_summary: nil}} =
              ReadingProjectionRepo.chapter_content(chapter_id, work.id)
@@ -418,11 +499,22 @@ defmodule NovelPersistence.AdoptionTransactionTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import NovelPersistence.DataCase, only: [propose_fixture: 2]
+  import NovelPersistence.DataCase, only: [propose_fixture: 2, initial_prose_fixture: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelPersistence.{AdoptionRepository, Repo, WorkRepo}
-  alias NovelPersistence.Schemas.{Chapter, Draft, Interaction, Scene, Volume, WorkSession}
+
+  alias NovelPersistence.Schemas.{
+    Chapter,
+    ChapterSlot,
+    Draft,
+    Interaction,
+    Scene,
+    SceneSlot,
+    Volume,
+    VolumeSlot,
+    WorkSession
+  }
 
   test "a failed decision rolls back the already written prose; competing decisions commit it only once" do
     owner = Sandbox.start_owner!(Repo, shared: true, sandbox: false)
@@ -434,15 +526,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
 
     try do
       {row, action} =
-        propose_fixture(work_id, %{
-          artifact_type: "prose_fragment",
-          payload: %{
-            "chapter_seq" => 1,
-            "chapter_title" => "雨夜",
-            "body" => body,
-            "mode" => "create"
-          }
-        })
+        propose_fixture(work_id, initial_prose_fixture(work_id, "雨夜", body))
 
       # Real SQLite rejects the interaction update only after verifying the
       # draft is present in that very transaction. No replacement Repo or
@@ -466,7 +550,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
 
       # The surrounding test does not own a rollback transaction: these are
       # actual subsequent database reads after the failed transaction ended.
-      for schema <- [Draft, Scene, Chapter, Volume] do
+      for schema <- [Draft, SceneSlot, ChapterSlot, VolumeSlot, Scene, Chapter, Volume] do
         assert Repo.aggregate(from(x in schema, where: x.work_id == ^work_id), :count) == 0
       end
 
@@ -532,7 +616,16 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
       Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))
 
-      for schema <- [Draft, Scene, Chapter, Volume, WorkSession] do
+      for schema <- [
+            Draft,
+            SceneSlot,
+            ChapterSlot,
+            VolumeSlot,
+            Scene,
+            Chapter,
+            Volume,
+            WorkSession
+          ] do
         Repo.delete_all(from(x in schema, where: x.work_id == ^work_id))
       end
 

@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { ArchiveDrawer } from "../../components/archive/ArchiveDrawer";
+import type { Channel } from "phoenix";
+import type { TocData, TocChapter, StructureCorrectionAction } from "../schemas";
+import { workTocQuery } from "../readingProjectionQuery";
 
 describe("ArchiveDrawer", () => {
   it("renders archive tabs and pending adoption count badge", () => {
@@ -32,6 +35,7 @@ describe("ArchiveDrawer", () => {
             },
           ],
           adoptionReady: true,
+          structureActionsReady: false,
           pendingActionKey: null,
           onAdoption: vi.fn(),
         }),
@@ -43,5 +47,87 @@ describe("ArchiveDrawer", () => {
     expect(html).toContain("人物");
     expect(html).toContain("设定与伏笔");
     expect(html).toContain("待采纳 (1)");
+  });
+
+  it("offers only the actual directory action and does not infer permission from an empty body", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const channel = {} as Channel;
+    const action: StructureCorrectionAction = {
+      action_id: "actual-correction",
+      action_type: "remove_empty_chapter",
+      target_ref: "chapter:c1",
+      work_id: "w1",
+      payload: { slot_ref: "slot:chapter:p1", owner_ref: "volume:v1", binding_revision: 1 },
+    };
+    const chapter: TocChapter = {
+      id: "c1",
+      slot_ref: "slot:chapter:p1",
+      volume_ref: "volume:v1",
+      occupancy: "occupied",
+      title: "空章",
+      position_label: "第1章",
+      seq: 1,
+      local_seq: 1,
+      chapter_seq_complete: true,
+      word_count: 0,
+      has_prose: false,
+      summary: null,
+      plan_text: "",
+      available_actions: [action],
+    };
+    const toc: TocData = {
+      work_id: "w1",
+      work_title: "作品",
+      total_word_count: 0,
+      known_chapter_positions: 2,
+      unknown_volume_positions: 0,
+      volumes: [
+        {
+          id: "v1",
+          slot_ref: "slot:volume:v1",
+          occupancy: "occupied",
+          children_known: true,
+          title: "卷",
+          position_label: "第1卷",
+          seq: 1,
+          blueprint_text: "",
+          chapters: [
+            chapter,
+            {
+              ...chapter,
+              id: "c2",
+              slot_ref: "slot:chapter:p2",
+              title: "另一空章",
+              seq: 2,
+              local_seq: 2,
+              position_label: "第2章",
+              available_actions: [],
+            },
+          ],
+        },
+      ],
+    };
+    client.setQueryData(workTocQuery(channel, "w1").queryKey, toc);
+    const markup = (ready: boolean) =>
+      renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(ArchiveDrawer, {
+            channel,
+            workId: "w1",
+            pendingAdoptions: [],
+            adoptionReady: true,
+            structureActionsReady: ready,
+            pendingActionKey: null,
+            onCorrectChapter: vi.fn(),
+          }),
+        ),
+      );
+    const live = markup(true);
+    expect(live).toContain("另一空章");
+    expect(live.match(/移出目录/g)).toHaveLength(1);
+    expect(markup(false)).not.toContain("移出目录");
+    client.clear();
   });
 });

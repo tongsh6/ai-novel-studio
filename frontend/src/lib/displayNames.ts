@@ -58,6 +58,7 @@ export const DISPLAY_NAMES = {
     search_prose: "检索已采纳正文",
     propose_prose: "起草正文候选",
     propose_outline: "规划章节大纲",
+    propose_structure: "调整作品结构",
     propose_character: "拟定人物档案",
     propose_world_setting: "拟定世界观与伏笔",
     propose_work_profile: "更新作品概况",

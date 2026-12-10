@@ -5,10 +5,10 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
   import Ecto.Query
 
-  alias NovelDomain.ProseWordCount
+  alias NovelDomain.{Outline, ProseWordCount}
   alias NovelFoundation.Enums.{AdoptionStatus, MemoryStatus, MemoryType}
-  alias NovelPersistence.Repo
-  alias NovelPersistence.Schemas.{Chapter, Character, Draft, MemoryItem, Volume, Work}
+  alias NovelPersistence.{ReadingProjectionRepo, Repo}
+  alias NovelPersistence.Schemas.{Character, Draft, MemoryItem, Work}
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
   @confirmed_memory_statuses [MemoryStatus.confirmed(), MemoryStatus.stabilized()]
@@ -28,6 +28,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
         premise: w.premise,
         theme: w.theme,
         main_goal: w.main_goal,
+        planning_direction: w.planning_direction,
         target_reader: w.target_reader,
         tone_preference: w.tone_preference,
         status: w.status,
@@ -36,48 +37,56 @@ defmodule NovelPersistence.WorkArchiveRepo do
       })
       |> Repo.one()
       |> case do
-        nil -> %{}
-        row -> row
+        nil ->
+          %{}
+
+        row ->
+          {direction, profile} = Map.pop(row, :planning_direction)
+          design = get_in(direction || %{}, ["main_outline"]) || %{}
+
+          Map.put(
+            profile,
+            :main_outline_text,
+            Outline.render_design(Outline.design_content(design, :main))
+          )
       end
     end)
   end
 
   @doc "同一真实作品的设计与目录快照；不读取正文、不写入数据。"
   def outline_snapshot(work_id) do
-    with {:ok, uuid} <- Ecto.UUID.cast(work_id) do
-      Repo.transaction(fn ->
-        case Repo.get(Work, uuid) do
-          nil ->
-            Repo.rollback(:work_not_found)
-
-          work ->
-            volumes =
-              from(v in Volume, where: v.work_id == ^uuid, order_by: [asc: v.seq, asc: v.id],
-                select: %{id: v.id, seq: v.seq, title: v.title, status: v.status, blueprint: v.blueprint})
-              |> Repo.all()
-              |> Enum.map(&Map.update!(&1, :blueprint, fn value -> value || %{} end))
-
-            chapters =
-              from(c in Chapter, where: c.work_id == ^uuid, order_by: [asc: c.seq, asc: c.id],
-                select: %{id: c.id, volume_id: c.volume_id, seq: c.seq, title: c.title,
-                  status: c.status, summary: c.summary, plan_direction: c.plan_direction})
-              |> Repo.all()
-              |> Enum.map(&Map.update!(&1, :plan_direction, fn value -> value || %{} end))
-
-            %{work_id: uuid, main_outline: get_in(work.planning_direction || %{}, ["main_outline"]) || %{},
-              volumes: volumes, chapters: chapters}
-        end
-      end)
-    else
-      _ -> {:error, :work_not_found}
+    read = fn ->
+      with {:ok, state} <- NovelPersistence.WorkStructureRepo.slot_snapshot(work_id),
+           %Work{} = work <- Repo.get(Work, state.work_id) do
+        {:ok,
+         Map.put(
+           state,
+           :main_outline,
+           get_in(work.planning_direction || %{}, ["main_outline"]) || %{}
+         )}
+      else
+        nil -> {:error, :work_not_found}
+        {:error, _} = error -> error
+      end
     end
+
+    if Repo.in_transaction?(),
+      do: read.(),
+      else:
+        Repo.transaction(fn ->
+          case read.() do
+            {:ok, state} -> state
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
   end
 
-  @spec characters(String.t()) :: [map()]
-  def characters(work_id) when is_binary(work_id) do
+  @spec characters(String.t(), String.t() | nil) :: [map()]
+  def characters(work_id, id \\ nil) when is_binary(work_id) do
     with_uuid(work_id, [], fn uuid ->
       Character
       |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
+      |> filter_id(id)
       |> order_by([c], asc: c.name, asc: c.inserted_at)
       |> select([c], %{
         id: c.id,
@@ -94,54 +103,86 @@ defmodule NovelPersistence.WorkArchiveRepo do
     end)
   end
 
-  @spec foreshadowing(String.t()) :: [map()]
-  def foreshadowing(work_id) when is_binary(work_id),
-    do: memory_items(work_id, @foreshadowing_types)
+  @spec foreshadowing(String.t(), String.t() | nil) :: [map()]
+  def foreshadowing(work_id, id \\ nil) when is_binary(work_id),
+    do: memory_items(work_id, @foreshadowing_types, id)
 
-  @spec rules(String.t()) :: [map()]
-  def rules(work_id) when is_binary(work_id),
-    do: memory_items(work_id, @rule_types)
+  @spec rules(String.t(), String.t() | nil) :: [map()]
+  def rules(work_id, id \\ nil) when is_binary(work_id),
+    do: memory_items(work_id, @rule_types, id)
 
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id) do
-    with_uuid(work_id, empty_stats(), fn uuid ->
-      accepted_drafts =
-        Draft
-        |> where([d], d.work_id == ^uuid and d.status in ^@accepted_statuses)
-        |> select([d], %{content: d.content, inserted_at: d.inserted_at})
-        |> Repo.all()
+    read = fn ->
+      with {:ok, uuid} <- Ecto.UUID.cast(work_id),
+           {:ok, projection} <- ReadingProjectionRepo.snapshot(uuid) do
+        reading = reading_stats(projection, Date.utc_today())
 
-      today = Date.utc_today()
+        {:ok,
+         Map.merge(reading, %{
+           characters:
+             Character
+             |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
+             |> Repo.aggregate(:count),
+           memory_items:
+             MemoryItem
+             |> where(
+               [m],
+               m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and
+                 m.recallable == true
+             )
+             |> Repo.aggregate(:count),
+           drafts_total: count_for(Draft, uuid)
+         })}
+      else
+        :error -> {:error, :work_not_found}
+        {:error, _} = error -> error
+      end
+    end
 
-      %{
-        words_total:
-          accepted_drafts |> Enum.map(&ProseWordCount.count(&1.content || "")) |> Enum.sum(),
-        words_today:
-          accepted_drafts
-          |> Enum.filter(fn d -> d.inserted_at && DateTime.to_date(d.inserted_at) == today end)
-          |> Enum.map(&ProseWordCount.count(&1.content || ""))
-          |> Enum.sum(),
-        volumes: count_for(Volume, uuid),
-        chapters: count_for(Chapter, uuid),
-        characters:
-          Character
-          |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
-          |> Repo.aggregate(:count),
-        memory_items:
-          MemoryItem
-          |> where(
-            [m],
-            m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and
-              m.recallable == true
-          )
-          |> Repo.aggregate(:count),
-        drafts_total: count_for(Draft, uuid),
-        drafts_accepted: length(accepted_drafts)
-      }
-    end)
+    result =
+      if Repo.in_transaction?() do
+        read.()
+      else
+        Repo.transaction(fn ->
+          case read.() do
+            {:ok, facts} -> facts
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+      end
+
+    case result do
+      {:ok, facts} -> facts
+      {:error, reason} -> raise "cannot read authoritative work statistics: #{inspect(reason)}"
+    end
   end
 
-  defp memory_items(work_id, types) do
+  @doc "Current reading-tree statistics; historical/detached assets do not inflate current prose."
+  def reading_stats(%{toc: toc, chapters: chapters}, today) do
+    drafts = chapters |> Enum.flat_map(& &1.scenes) |> Enum.filter(&is_binary(&1.draft_id))
+
+    %{
+      words_total: toc.total_word_count,
+      words_today:
+        drafts
+        |> Enum.filter(fn d ->
+          match?(%DateTime{}, d.inserted_at) and DateTime.to_date(d.inserted_at) == today
+        end)
+        |> Enum.map(& &1.content)
+        |> ProseWordCount.sum(),
+      volumes: Enum.count(toc.volumes, &is_binary(&1.id)),
+      chapters: length(chapters),
+      volume_positions: length(toc.volumes),
+      chapter_positions: toc.known_chapter_positions,
+      empty_chapter_positions: toc.known_chapter_positions - length(chapters),
+      unknown_volume_positions: toc.unknown_volume_positions,
+      chapters_with_prose: Enum.count(chapters, & &1.has_prose),
+      drafts_accepted: length(drafts)
+    }
+  end
+
+  defp memory_items(work_id, types, id) do
     with_uuid(work_id, [], fn uuid ->
       MemoryItem
       |> where(
@@ -149,6 +190,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
         m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and m.recallable == true and
           m.type in ^types
       )
+      |> filter_id(id)
       |> order_by([m], desc: m.updated_at, desc: m.inserted_at)
       |> select([m], %{
         id: m.id,
@@ -166,21 +208,17 @@ defmodule NovelPersistence.WorkArchiveRepo do
     end)
   end
 
+  defp filter_id(query, nil), do: query
+
+  defp filter_id(query, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> where(query, [row], row.id == ^uuid)
+      :error -> where(query, [row], false)
+    end
+  end
+
   defp count_for(schema, work_id),
     do: schema |> where([row], row.work_id == ^work_id) |> Repo.aggregate(:count)
-
-  defp empty_stats do
-    %{
-      words_total: 0,
-      words_today: 0,
-      volumes: 0,
-      chapters: 0,
-      characters: 0,
-      memory_items: 0,
-      drafts_total: 0,
-      drafts_accepted: 0
-    }
-  end
 
   defp with_uuid(work_id, default, fun) do
     case Ecto.UUID.cast(work_id) do

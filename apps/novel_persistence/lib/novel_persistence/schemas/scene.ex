@@ -16,9 +16,7 @@ defmodule NovelPersistence.Schemas.Scene do
 
   schema "scenes" do
     field(:work_id, :binary_id)
-    field(:chapter_id, :binary_id)
     field(:title, :string)
-    field(:seq, :integer)
     field(:status, :string, default: StructureStatus.planned())
 
     timestamps(type: :utc_datetime_usec)
@@ -26,9 +24,8 @@ defmodule NovelPersistence.Schemas.Scene do
 
   def changeset(scene, attrs) do
     scene
-    |> cast(attrs, [:work_id, :chapter_id, :title, :seq, :status])
-    |> validate_required([:work_id, :chapter_id, :title, :seq, :status])
+    |> cast(attrs, [:work_id, :title, :status])
+    |> validate_required([:work_id, :title, :status])
     |> validate_inclusion(:status, StructureStatus.values())
-    |> validate_number(:seq, greater_than: 0)
   end
 end

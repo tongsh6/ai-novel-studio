@@ -3,7 +3,9 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelApplication.{WorkArchiveService, WorkService}
-  alias NovelPersistence.Repo
+  alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
+  alias NovelPersistence.{Repo, WorkStructureRepo}
+  alias NovelPersistence.Schemas.Draft
   import NovelPersistence.DataCase, only: [adopt_fixture: 2]
 
   setup do
@@ -40,17 +42,21 @@ defmodule NovelApplication.WorkArchiveServiceTest do
         payload: %{"title" => "叙事约束", "content" => "保持冷峻克制", "category" => "style_rule"}
       })
 
+    volume = attach(work.id, :volume, {:work, work.id}, "卷")
+
     for seq <- [1, 2] do
-      assert {:ok, _} =
-               adopt_fixture(work.id, %{
-                 artifact_type: "prose_fragment",
-                 payload: %{
-                   "mode" => "create",
-                   "chapter_seq" => seq,
-                   "chapter_title" => "渡口",
-                   "body" => "沈砚读信。第#{seq}段保留 [id=作者原文]。"
-                 }
-               })
+      chapter = attach(work.id, :chapter, {:volume, volume}, "渡口")
+      scene = attach(work.id, :scene, {:chapter, chapter}, "读信")
+
+      %Draft{}
+      |> Draft.changeset(%{
+        work_id: work.id,
+        scene_id: scene,
+        content: "沈砚读信。第#{seq}段保留 [id=作者原文]。",
+        status: AdoptionStatus.accepted(),
+        revision: 1
+      })
+      |> Repo.insert!()
     end
 
     assert {:ok, chapter_page} = WorkArchiveService.read(work.id, "chapters")
@@ -118,5 +124,25 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert stats_text =~ "已采纳人物：1"
 
     assert {:error, {:unknown_facet, "ledgers", _}} = WorkArchiveService.read(work.id, "ledgers")
+  end
+
+  defp attach(work_id, kind, owner, title) do
+    slot = {:slot, kind, Ecto.UUID.generate()}
+    id = Ecto.UUID.generate()
+    object = %{id: id, work_id: work_id, title: title, status: StructureStatus.planned()}
+
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn ->
+               WorkStructureRepo.apply_slots(
+                 work_id,
+                 [
+                   {:reserve, slot, owner, :last},
+                   {:create_attach, slot, object}
+                 ],
+                 []
+               )
+             end)
+
+    id
   end
 end

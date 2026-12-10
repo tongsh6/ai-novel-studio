@@ -1,0 +1,58 @@
+defmodule NovelDomain.ProseCandidate do
+  @moduledoc """
+  A single persisted prose candidate contract for all current operations.
+  The creation and revision components own their respective domain rules;
+  this boundary identifies current, qualified plans that may be offered
+  for an author decision. Historical payloads remain readable, not executable.
+  """
+
+  alias NovelDomain.{ProseCreation, ProseText}
+
+  @version "prose-candidate/v3"
+
+  def build(plan, material_basis) when is_map(plan) and is_list(material_basis) do
+    candidate =
+      plan
+      |> Map.put("schema_version", @version)
+      |> Map.put("material_basis", material_basis)
+
+    if qualified?(candidate), do: {:ok, candidate}, else: {:error, :invalid_prose_candidate}
+  end
+
+  def qualified?(
+        %{"schema_version" => @version, "material_basis" => basis, "mode" => mode} = candidate
+      )
+      when is_list(basis) do
+    case mode do
+      "create" ->
+        ProseCreation.qualified_plan?(candidate)
+
+      mode when mode in ["append", "replace_scope", "replace_segments"] ->
+        revision_plan?(candidate)
+
+      _ ->
+        false
+    end
+  end
+
+  def qualified?(_), do: false
+
+  defp revision_plan?(
+         %{"chapter_id" => id, "base_hash" => hash, "observation_refs" => refs, "mode" => mode} =
+           candidate
+       )
+       when is_binary(id) and is_binary(hash) and is_list(refs) and refs != [] do
+    is_nil(candidate["structure"]) and
+      Enum.all?(refs, &(is_binary(&1) and String.starts_with?(&1, "observation:"))) and
+      case mode do
+        "replace_segments" ->
+          is_list(candidate["items"]) and candidate["items"] != [] and is_nil(candidate["body"])
+
+        _ ->
+          ProseText.present?(candidate["body"]) and
+            is_nil(candidate["items"])
+      end
+  end
+
+  defp revision_plan?(_), do: false
+end

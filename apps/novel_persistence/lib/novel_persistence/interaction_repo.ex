@@ -146,14 +146,81 @@ defmodule NovelPersistence.InteractionRepo do
         "action_type" => action_type
       })
 
+    record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
+  end
+
+  @doc "The exact committed deterministic action, for idempotent resubmission."
+  def structure_correction(work_id, session_id, action_id) do
+    from(i in structure_corrections(work_id, session_id), where: i.turn_id == ^action_id)
+    |> Repo.one()
+  end
+
+  @doc "Commit a direct author action without inventing an artifact or source turn."
+  def record_structure_correction(work_id, session_id, action, effect) do
+    fact = %{
+      "material_kind" => "committed_structure_correction",
+      "action_id" => action["action_id"],
+      "action_type" => action["action_type"],
+      "target_ref" => action["target_ref"],
+      "action" => action,
+      "adopted_effect" => stringify_keys(effect)
+    }
+
+    record_author_decision(
+      work_id,
+      session_id,
+      action["action_id"],
+      "audit_event",
+      action["payload"]["slot_ref"],
+      fact
+    )
+  end
+
+  defp structure_corrections(work_id, session_id) do
+    from(i in Interaction,
+      where:
+        i.workspace_id == ^work_id and i.session_id == ^session_id and
+          i.role == "system" and i.source_type == "audit_event",
+      where:
+        fragment("json_extract(?, '$.author_decision.material_kind')", i.content) ==
+          "committed_structure_correction"
+    )
+  end
+
+  def committed_structure_corrections(work_id, session_id, delivered_refs) do
+    structure_corrections(work_id, session_id)
+    |> order_by([i], asc: i.inserted_at, asc: i.id)
+    |> Repo.all()
+    |> Enum.flat_map(fn row ->
+      ref = "interaction:#{row.id}"
+
+      if ref in delivered_refs do
+        []
+      else
+        fact = row.content["author_decision"] |> Map.delete("action")
+
+        [
+          Map.merge(fact, %{
+            "decision_ref" => ref,
+            "decision_id" => row.id,
+            "work_id" => row.workspace_id,
+            "session_id" => row.session_id,
+            "occurred_at" => DateTime.to_iso8601(row.inserted_at)
+          })
+        ]
+      end
+    end)
+  end
+
+  defp record_author_decision(work_id, session_id, action_id, source_type, source_ref, fact) do
     %Interaction{}
     |> Interaction.changeset(%{
       workspace_id: work_id,
       session_id: session_id,
       turn_id: action_id,
       role: "system",
-      source_type: "artifact",
-      source_ref: fact["artifact_ref"],
+      source_type: source_type,
+      source_ref: source_ref,
       content: %{"author_decision" => fact}
     })
     |> Repo.insert()

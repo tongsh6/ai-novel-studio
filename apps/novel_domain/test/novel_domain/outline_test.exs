@@ -1,0 +1,284 @@
+defmodule NovelDomain.OutlineTest do
+  use ExUnit.Case, async: true
+  alias NovelDomain.{Outline, OutlineProposal, StructureProposal, WorkStructure}
+  alias NovelFoundation.ID
+
+  defp empty,
+    do: %{work_id: ID.uuid(), main_outline: %{}, volumes: [], chapters: [], scenes: [], slots: []}
+
+  defp main(s, fields),
+    do: %{"main_outline" => Map.put(fields, "target_ref", Outline.main_ref(s))}
+
+  defp point(content), do: %{"mode" => "create", "content" => content}
+
+  test "pure design creates durable independent identities without creating chapters" do
+    s = empty()
+
+    assert {:ok, p} =
+             OutlineProposal.prepare(
+               s,
+               main(s, %{"synopsis" => "调查线索", "plot_points" => [point("同文"), point("同文")]})
+             )
+
+    assert p.next.volumes == []
+    assert p.next.chapters == []
+    [a, b] = p.next.main_outline["plot_points"]
+    refute a["id"] == b["id"]
+    assert [%{"target_ref" => ref}] = p.payload["basis"]
+    assert ref == Outline.main_ref(s)
+    assert {:ok, replay} = OutlineProposal.replay(s, p.payload)
+    assert replay.next == p.next
+
+    assert {:ok, %{owner_ref: ^ref, design_state: "present"}} =
+             Outline.material(p.next, "plot_point:" <> a["id"])
+
+    edit =
+      main(p.next, %{
+        "plot_points" => [
+          %{
+            "mode" => "update",
+            "target_ref" => "plot_point:" <> b["id"],
+            "content" => "新内容",
+            "after_ref" => nil
+          }
+        ]
+      })
+
+    assert {:ok, changed} = OutlineProposal.prepare(p.next, edit)
+    assert [%{"id" => b_id, "content" => "新内容"}, ^a] = changed.next.main_outline["plot_points"]
+    assert b_id == b["id"]
+    assert changed.next.chapters == []
+    assert {:error, :outline_basis_stale} = OutlineProposal.replay(changed.next, p.payload)
+
+    remove =
+      main(changed.next, %{
+        "plot_points" => [%{"mode" => "delete", "target_ref" => "plot_point:" <> b_id}]
+      })
+
+    assert {:ok, deleted} = OutlineProposal.prepare(changed.next, remove)
+    assert deleted.next.main_outline["plot_points"] == [a]
+
+    assert {:error, :outline_target_unavailable} =
+             Outline.material(deleted.next, "plot_point:" <> b_id)
+  end
+
+  defp create_ops(owner, key, title, position \\ %{"kind" => "last"}) do
+    [
+      %{"op" => "reserve", "owner_ref" => owner, "position" => position, "as" => key <> "-slot"},
+      %{
+        "op" => "create_attach",
+        "slot_ref" => "local:" <> key <> "-slot",
+        "as" => key,
+        "object" => %{"title" => title}
+      }
+    ]
+  end
+
+  defp create_twelve(s) do
+    ops =
+      create_ops("work:" <> s.work_id, "v", "第一卷") ++
+        Enum.flat_map(1..12, &create_ops("local:v", "c#{&1}", "章#{&1}"))
+
+    designs = [
+      %{"target_ref" => "local:v", "blueprint" => %{"goal_conflict" => "查清真相"}}
+      | Enum.map(1..12, &%{"target_ref" => "local:c#{&1}", "summary" => "计划#{&1}"})
+    ]
+
+    OutlineProposal.prepare(s, %{"structure" => %{"operations" => ops}, "designs" => designs})
+  end
+
+  test "explicit twelve chapter proposal composes one structure mechanism and durable design owners" do
+    s = empty()
+    assert {:ok, p} = create_twelve(s)
+    assert length(p.next.volumes) == 1
+    assert length(p.next.chapters) == 12
+    assert length(p.next.slots) == 13
+    assert {:ok, %{volumes: [%{children: chapters}]}} = WorkStructure.slot_directory(p.next)
+    assert Enum.map(chapters, &{&1.chapter_seq, &1.title}) == Enum.map(1..12, &{&1, "章#{&1}"})
+    assert p.payload["basis"] == []
+    assert length(p.payload["designs"]) == 13
+    assert {:ok, replay} = OutlineProposal.replay(s, p.payload)
+    assert replay.next == p.next
+
+    c = Enum.at(p.next.chapters, 1)
+
+    edit = %{
+      "designs" => [
+        %{"target_ref" => "chapter:" <> c.id, "plan_direction" => %{"emotion" => "紧张"}}
+      ]
+    }
+
+    assert {:ok, revised} = OutlineProposal.prepare(p.next, edit)
+    assert revised.next.volumes == p.next.volumes
+    assert revised.next.slots == p.next.slots
+    assert Enum.at(revised.next.chapters, 1).summary == c.summary
+    assert Enum.at(revised.next.chapters, 1).plan_direction["emotion"] == "紧张"
+    assert length(revised.changes) == 1
+  end
+
+  test "invalid old shapes, unknown fields, forged IDs and invalid anchors do not plan any effect" do
+    s = empty()
+
+    for input <- [
+          %{"chapters" => "错误"},
+          %{"title" => "无操作"},
+          main(s, %{"plot_points" => []}),
+          main(s, %{
+            "plot_points" => [
+              %{"mode" => "create", "content" => "伪造", "target_ref" => "plot_point:" <> ID.uuid()}
+            ]
+          }),
+          main(s, %{
+            "plot_points" => [
+              %{"mode" => "create", "content" => "锚点", "after_ref" => "plot_point:" <> ID.uuid()}
+            ]
+          }),
+          main(s, %{"source_ref" => "artifact:假的"}),
+          main(s, %{"synopsis" => "  "})
+        ] do
+      assert {:error, {_, _}} = OutlineProposal.prepare(s, input)
+    end
+
+    assert {:error, :invalid_outline_candidate} =
+             OutlineProposal.replay(s, %{"chapters" => "旧格式"})
+
+    assert {:ok, :no_change} = OutlineProposal.prepare(s, main(s, %{"ending" => nil}))
+  end
+
+  test "moving and inserting slots preserves existing content design and actual identity" do
+    s = empty()
+    {:ok, p} = create_twelve(s)
+    s = p.next
+    [v] = s.volumes
+    {:ok, %{volumes: [%{children: [a, b, c, d | _]}]}} = WorkStructure.slot_directory(s)
+    owner = "volume:" <> v.id
+
+    ops =
+      create_ops(owner, "new", "群像", %{
+        "kind" => "after",
+        "anchor_slot_ref" => StructureProposal.wire(b.slot_ref)
+      }) ++
+        [
+          %{
+            "op" => "move_slot",
+            "slot_ref" => StructureProposal.wire(d.slot_ref),
+            "owner_ref" => owner,
+            "position" => %{
+              "kind" => "before",
+              "anchor_slot_ref" => StructureProposal.wire(a.slot_ref)
+            }
+          }
+        ]
+
+    assert {:ok, plan} = OutlineProposal.prepare(s, %{"structure" => %{"operations" => ops}})
+    assert plan.changes == []
+
+    assert {:ok, %{volumes: [%{children: [moved, a2, b2, new, c2 | _]}]}} =
+             WorkStructure.slot_directory(plan.next)
+
+    assert [moved.object_ref, a2.object_ref, b2.object_ref, c2.object_ref] == [
+             d.object_ref,
+             a.object_ref,
+             b.object_ref,
+             c.object_ref
+           ]
+
+    assert new.title == "群像"
+
+    for old <- s.chapters do
+      assert Enum.find(plan.next.chapters, &(&1.id == old.id)) == old
+    end
+
+    assert {:ok, replay} = OutlineProposal.replay(s, plan.payload)
+    assert replay.next == plan.next
+    assert {:error, _} = OutlineProposal.replay(plan.next, plan.payload)
+  end
+
+  test "rename is an object property operation and never changes binding or design source" do
+    s = empty()
+    {:ok, p} = create_twelve(s)
+    s = p.next
+    c = hd(s.chapters)
+    op = %{"op" => "rename_object", "object_ref" => "chapter:" <> c.id, "title" => "第2章 新标题"}
+    assert {:ok, rename} = OutlineProposal.prepare(s, %{"structure" => %{"operations" => [op]}})
+    assert rename.changes == []
+    assert rename.next.slots == s.slots
+    assert WorkStructure.version(rename.next) == WorkStructure.version(s)
+
+    assert [%{"object_ref" => ref, "after" => "第2章 新标题"}] =
+             rename.payload["structure"]["updated_objects"]
+
+    assert ref == "chapter:" <> c.id
+    assert hd(rename.next.chapters) == %{c | title: "第2章 新标题"}
+
+    assert {:ok, :no_change} =
+             OutlineProposal.prepare(s, %{
+               "structure" => %{"operations" => [Map.put(op, "title", c.title)]}
+             })
+
+    assert {:error, _} =
+             OutlineProposal.prepare(s, %{
+               "structure" => %{"operations" => [Map.put(op, "title", " ")]}
+             })
+
+    assert {:error, _} = OutlineProposal.replay(rename.next, rename.payload)
+  end
+
+  test "design follows the actual object even after moving or detaching its slot" do
+    s = empty()
+    {:ok, p} = create_twelve(s)
+    s = p.next
+    c = hd(s.chapters)
+    ref = "chapter:" <> c.id
+
+    {:ok, plan} =
+      OutlineProposal.prepare(s, %{"designs" => [%{"target_ref" => ref, "summary" => "调整剧情"}]})
+
+    slot = Enum.find(s.slots, &(&1.kind == :chapter and &1.object_id == c.id))
+
+    assert {:ok, %{next: detached}} =
+             WorkStructure.apply_slots(s, [{:detach, {:slot, :chapter, slot.id}}])
+
+    assert Outline.owner_version(s, ref) == Outline.owner_version(detached, ref)
+    assert {:ok, replay} = OutlineProposal.replay(detached, plan.payload)
+    assert Enum.find(replay.next.chapters, &(&1.id == c.id)).summary == "调整剧情"
+    assert replay.next.slots == detached.slots
+
+    assert {:error, _} =
+             OutlineProposal.prepare(s, %{
+               "volumes" => [%{"mode" => "create", "seq" => 1, "title" => "旧入口"}]
+             })
+  end
+
+  test "real source version distinguishes A-B-A and ignores unrelated chapter mission/prose state" do
+    s = empty()
+    a = %{s | main_outline: %{"synopsis" => "A", "source_ref" => "artifact:a"}}
+    assert {:ok, pending} = OutlineProposal.prepare(a, main(a, %{"synopsis" => "C"}))
+    restored = %{a | main_outline: %{"synopsis" => "A", "source_ref" => "artifact:new-a"}}
+    assert {:error, :outline_basis_stale} = OutlineProposal.replay(restored, pending.payload)
+
+    {:ok, p} = create_twelve(s)
+    s = p.next
+    c = hd(s.chapters)
+    cid = c.id
+    c = %{c | plan_direction: %{"emotion" => "紧张"}}
+    s = %{s | chapters: [c | tl(s.chapters)]}
+
+    next = %{
+      s
+      | chapters: [
+          %{
+            c
+            | status: "COMPLETED",
+              plan_direction: Map.put(c.plan_direction, "chapter_mission", %{"x" => 1})
+          }
+          | tl(s.chapters)
+        ]
+    }
+
+    assert WorkStructure.version(s) == WorkStructure.version(next)
+
+    assert Outline.owner_version(s, "chapter:" <> cid) ==
+             Outline.owner_version(next, "chapter:" <> cid)
+  end
+end

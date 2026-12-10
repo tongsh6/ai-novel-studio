@@ -38,6 +38,131 @@ defmodule NovelWeb.WorkspaceChannelTest do
     %{socket: socket, work: work, session_id: session_id}
   end
 
+  test "author removes the actual erroneous thirteenth chapter without deleting assets or calling the model",
+       %{
+         socket: socket,
+         work: work,
+         session_id: sid
+       } do
+    alias NovelFoundation.{ID, Enums}
+    alias NovelPersistence.{AdoptionRepository, ReadingProjectionRepo, WorkStructureRepo}
+    alias NovelPersistence.Schemas.Draft
+
+    volume = %{
+      id: ID.uuid(),
+      work_id: work.id,
+      title: "卷",
+      status: Enums.StructureStatus.planned()
+    }
+
+    volume_slot = {:slot, :volume, ID.uuid()}
+
+    entries =
+      Enum.map(1..13, fn n ->
+        chapter = %{
+          id: ID.uuid(),
+          work_id: work.id,
+          title: "章#{n}",
+          status: Enums.StructureStatus.planned()
+        }
+
+        scene = %{
+          id: ID.uuid(),
+          work_id: work.id,
+          title: "场#{n}",
+          status: Enums.StructureStatus.planned()
+        }
+
+        %{
+          chapter: chapter,
+          scene: scene,
+          cs: {:slot, :chapter, ID.uuid()},
+          ss: {:slot, :scene, ID.uuid()},
+          n: n
+        }
+      end)
+
+    ops =
+      [{:reserve, volume_slot, {:work, work.id}, :last}, {:create_attach, volume_slot, volume}] ++
+        Enum.flat_map(entries, fn e ->
+          [
+            {:reserve, e.cs, {:volume, volume.id}, :last},
+            {:create_attach, e.cs, e.chapter},
+            {:reserve, e.ss, {:chapter, e.chapter.id}, :last},
+            {:create_attach, e.ss, e.scene}
+          ]
+        end)
+
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn -> WorkStructureRepo.apply_slots(work.id, ops, []) end)
+
+    for e <- Enum.take(entries, 12) do
+      %Draft{}
+      |> Draft.changeset(%{
+        work_id: work.id,
+        scene_id: e.scene.id,
+        content: "已采纳正文#{e.n}。",
+        status: Enums.AdoptionStatus.accepted(),
+        revision: 1
+      })
+      |> Repo.insert!()
+    end
+
+    Stub.set_handler(fn _ -> flunk("deterministic correction must not invoke a model") end)
+    assert {:ok, before} = ReadingProjectionRepo.snapshot(work.id)
+    before_chapters = Enum.take(before.chapters, 12)
+    removed = List.last(entries)
+
+    toc_ref = push(socket, "get_toc", %{})
+    assert_reply(toc_ref, :ok, %{volumes: [%{chapters: rows}]})
+    assert length(rows) == 13
+    assert Enum.all?(Enum.take(rows, 12), &(&1.available_actions == []))
+    assert [action] = List.last(rows).available_actions
+
+    act = push(socket, "author_action", %{"action" => action})
+
+    assert_reply(act, :ok, %{
+      received: true,
+      action_status: "corrected",
+      duplicate: false,
+      decision_ref: decision_ref
+    })
+
+    assert_broadcast("session_facts_changed", %{kind: "adoption"})
+
+    assert {:ok, after_correction} = ReadingProjectionRepo.snapshot(work.id)
+    assert after_correction.chapters == before_chapters
+    assert after_correction.toc.known_chapter_positions == 12
+    assert {:ok, detached} = ReadingProjectionRepo.chapter_content(removed.chapter.id, work.id)
+    assert detached.reachable == false and detached.content == ""
+    assert [%{id: kept_scene}] = detached.scenes
+    assert kept_scene == removed.scene.id
+
+    replay = push(socket, "author_action", %{"action" => action})
+
+    assert_reply(replay, :ok, %{
+      action_status: "corrected",
+      duplicate: true,
+      decision_ref: ^decision_ref
+    })
+
+    forged =
+      push(socket, "author_action", %{
+        "action" => Map.put(action, "target_ref", "chapter:" <> hd(entries).chapter.id)
+      })
+
+    assert_reply(forged, :error, %{reason: "submission_conflict"})
+
+    assert {:ok, [fact]} = AdoptionRepository.decision_materials(work.id, sid, [], [])
+    assert fact["decision_ref"] == decision_ref
+    assert fact["material_kind"] == "committed_structure_correction"
+    refute Map.has_key?(fact, "artifact_ref")
+    assert {:ok, []} = AdoptionRepository.decision_materials(work.id, sid, [], [decision_ref])
+
+    assert {:ok, %{transcript: [], inbox_pending_adoptions: [], inbox_resolved_adoptions: []}} =
+             WorkSessionService.show(work.id, sid)
+  end
+
   test "ping echoes payload", %{socket: socket} do
     assert_push("agent_runtime", %{kind: "snapshot", state: nil, events: []})
     ref = push(socket, "ping", %{"hello" => "world"})
@@ -102,6 +227,163 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert {:ok, %{transcript: []}} = WorkSessionService.show(work.id, sid)
   end
 
+  test "reattaching the active session receives the actual writing target; steering replaces it before the next provider request",
+       %{
+         socket: socket,
+         work: work,
+         session_id: session_id
+       } do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.DataCase
+
+    {:ok, %{chapter_id: first}} =
+      DataCase.adopt_fixture(work.id, DataCase.initial_prose_fixture(work.id, "旧渡口", "旧渡口正文。"))
+
+    {:ok, %{chapter_id: second}} =
+      DataCase.adopt_fixture(work.id, DataCase.initial_prose_fixture(work.id, "新山道", "新山道正文。"))
+
+    author = self()
+
+    Stub.set_handler(fn ir ->
+      goal = ir.run[:goal]
+      version = goal["version"]
+
+      {chapter, call} =
+        if version == 1, do: {first, "read-old-position"}, else: {second, "read-new-position"}
+
+      ids = RequestIR.call_ids(ir.messages)
+
+      if call in ids do
+        assert [target] =
+                 for(
+                   obs <- RequestIR.usable_observations(ir),
+                   target = obs.content["creation_target"],
+                   is_map(target) and target["goal_version"] == version,
+                   do: target
+                 )
+
+        assert target["basis"]["object_ref"] == "chapter:" <> chapter
+        assert target["goal_source_ref"] == goal["source_ref"]
+        send(author, {:actual_target, version, target, self()})
+
+        receive do
+          :proceed ->
+            if version == 1 do
+              {:ok,
+               %{
+                 content: "",
+                 tool_calls: [
+                   %{
+                     id: "obsolete-proposal",
+                     name: "propose_character",
+                     arguments: %{"name" => "过期人物", "summary" => "不应被执行"}
+                   }
+                 ]
+               }}
+            else
+              {:ok, %{content: "已按新的写作位置继续。", tool_calls: []}}
+            end
+        after
+          5_000 -> flunk("provider was not released")
+        end
+      else
+        if version == 2, do: send(author, {:new_goal_unbound, goal})
+
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: call,
+               name: "read_archive",
+               arguments: %{
+                 "facet" => "chapters",
+                 "target_ref" => "chapter:" <> chapter,
+                 "for_operation" => "propose_prose",
+                 "expected_chapter_seq" => version
+               }
+             }
+           ]
+         }}
+      end
+    end)
+
+    ref = push(socket, "user_message", %{"text" => "续写旧渡口", "turn_id" => "target-first"})
+    assert_reply(ref, :ok, %{received: true})
+    assert_receive {:actual_target, 1, first_target, old_worker}, 5_000
+
+    assert_push(
+      "agent_runtime",
+      %{
+        kind: "state",
+        state: %{"run_id" => run_id, "goal" => %{"version" => 1, "target" => ^first_target}}
+      },
+      2_000
+    )
+
+    {:ok, _, restored} =
+      subscribe_and_join(
+        socket(NovelWeb.UserSocket, "restored-user", %{}),
+        NovelWeb.WorkspaceChannel,
+        "workspace:#{work.id}",
+        %{"work_id" => work.id, "session_id" => session_id}
+      )
+
+    assert_push(
+      "agent_runtime",
+      %{
+        kind: "snapshot",
+        state: %{"run_id" => ^run_id, "goal" => %{"version" => 1, "target" => ^first_target}}
+      },
+      2_000
+    )
+
+    steer =
+      push(restored, "agent_command", %{
+        "command" => "steer",
+        "run_id" => run_id,
+        "turn_id" => "target-steered",
+        "expected_goal_version" => 1,
+        "text" => "改为续写新山道"
+      })
+
+    assert_reply(steer, :ok, %{
+      goal_version: 2,
+      agent_run_state: %{"goal" => %{"version" => 2, "target" => nil}}
+    })
+
+    send(old_worker, :proceed)
+
+    assert_receive {:new_goal_unbound,
+                    %{"version" => 2, "source_ref" => "author_input:target-steered"}},
+                   5_000
+
+    assert_receive {:actual_target, 2, new_target, new_worker}, 5_000
+    refute new_worker == old_worker
+    refute new_target == first_target
+
+    assert_push(
+      "agent_runtime",
+      %{
+        kind: "state",
+        state: %{"run_id" => ^run_id, "goal" => %{"version" => 2, "target" => ^new_target}}
+      },
+      2_000
+    )
+
+    send(new_worker, :proceed)
+
+    assert_push(
+      "agent_runtime",
+      %{kind: "state", state: %{"run_id" => ^run_id, "status" => "completed"}},
+      5_000
+    )
+
+    assert {:ok, snapshot} = WorkSessionService.show(work.id, session_id)
+    assert snapshot.inbox_pending_adoptions == []
+    assert NovelApplication.WorkArchiveService.characters(work.id) == []
+  end
+
   test "full dialogue -> tentative prose -> accept -> toc/chapter/export flow", %{
     socket: socket,
     work: work,
@@ -110,7 +392,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
     author = self()
 
-    Stub.set_handler(fn _ir ->
+    Stub.set_handler(fn ir ->
       step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
 
       case step do
@@ -120,19 +402,37 @@ defmodule NovelWeb.WorkspaceChannelTest do
              content: "",
              tool_calls: [
                %{
-                 id: "call-ch-1",
-                 name: "propose_prose",
-                 arguments: %{
-                   "mode" => "create",
-                   "chapter_seq" => 1,
-                   "chapter_title" => "风起北境",
-                   "body" => "雪幕压低，哨塔上的铜铃发出一声闷响。"
-                 }
+                 id: "read-empty-structure",
+                 name: "read_archive",
+                 arguments: %{"facet" => "structure"}
                }
              ]
            }}
 
         2 ->
+          assert Enum.any?(
+                   NovelCommon.RequestIR.usable_observations(ir),
+                   &(&1.content["facet"] == "structure")
+                 )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "call-ch-1",
+                 name: "propose_prose",
+                 arguments:
+                   NovelPersistence.DataCase.initial_prose_args(
+                     work.id,
+                     "风起北境",
+                     "雪幕压低，哨塔上的铜铃发出一声闷响。"
+                   )
+               }
+             ]
+           }}
+
+        3 ->
           send(author, {:next_model_request, self()})
 
           receive do
@@ -167,6 +467,10 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert [%{"artifact_id" => art_id}] = snapshot.inbox_pending_adoptions
     assert art["artifact_id"] == art_id
+    assert art["payload"]["schema_version"] == "prose-candidate/v3"
+
+    assert %{"chapter_id" => proposed_chapter_id, "scene_id" => proposed_scene_id} =
+             art["payload"]
 
     # 未采纳前目录为空
     toc_ref = push(socket, "get_toc", %{"work_id" => work.id})
@@ -188,6 +492,13 @@ defmodule NovelWeb.WorkspaceChannelTest do
       action_status: "adopted",
       effect: %{chapter_id: ch_id}
     })
+
+    assert ch_id == proposed_chapter_id
+
+    assert {:ok, actual} =
+             NovelApplication.ReadingProjectionService.chapter_content(ch_id, work.id)
+
+    assert [%{id: ^proposed_scene_id}] = actual.scenes
 
     assert_broadcast("session_facts_changed", %{kind: "adoption"})
     assert {:ok, adopted} = WorkSessionService.show(work.id, session_id)
@@ -226,10 +537,10 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_reply(stats_ref, :ok, %{chapters: 1, drafts_accepted: 1})
 
     export_dir = Path.join(System.tmp_dir!(), "ws_export_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(export_dir) end)
     exp_ref = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => export_dir})
     assert_reply(exp_ref, :ok, %{chapter_count: 1, path: export_path})
     assert File.exists?(export_path)
-    File.rm_rf!(export_dir)
     Agent.stop(step_counter)
   end
 end

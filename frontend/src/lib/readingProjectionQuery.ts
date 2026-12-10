@@ -25,10 +25,10 @@ export function readingContentQuery(
       const entries = await Promise.all(
         chapterIds.map(async (chapterId) => {
           const content = await getChapterContent(channel, chapterId);
-          return [
-            chapterId,
-            { ...content, scenes: content.scenes.filter((scene) => scene.content.trim()) },
-          ] as const;
+          if (content.work_id !== workId || !content.reachable) {
+            throw new Error(READING.projectionUnavailable);
+          }
+          return [chapterId, content] as const;
         }),
       );
       signal.throwIfAborted();

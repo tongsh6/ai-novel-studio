@@ -64,15 +64,6 @@
   flex-shrink: 0;
 }
 
-.milestoneMet {
-  color: var(--fg-accent);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .mainArea {
   display: flex;
   flex: 1;

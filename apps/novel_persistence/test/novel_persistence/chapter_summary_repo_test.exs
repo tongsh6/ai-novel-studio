@@ -18,10 +18,19 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
     })
   end
 
+  # Query actual persisted status independently; no test-only production reader.
+  defp accepted_summary(work_id, chapter_id) do
+    Repo.one(
+      from(s in NovelPersistence.Schemas.ChapterSummary,
+        where: s.work_id == ^work_id and s.chapter_id == ^chapter_id and s.status == "ACCEPTED"
+      )
+    )
+  end
+
   test "insert tentative 后 current_accepted 为 nil", %{work_id: w, chapter_id: c} do
     assert {:ok, row} = insert_tentative(w, c)
     assert row.status == "TENTATIVE"
-    assert ChapterSummaryRepo.current_accepted(w, c) == nil
+    assert accepted_summary(w, c) == nil
   end
 
   test "update_status 到 ACCEPTED 后 current_accepted 命中", %{work_id: w, chapter_id: c} do
@@ -29,7 +38,7 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
     assert {:ok, accepted} = ChapterSummaryRepo.update_status(row, AdoptionStatus.accepted())
     assert accepted.status == "ACCEPTED"
 
-    current = ChapterSummaryRepo.current_accepted(w, c)
+    current = accepted_summary(w, c)
     assert current.id == accepted.id
     assert current.status == "ACCEPTED"
   end
@@ -39,7 +48,7 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
     {:ok, _} = ChapterSummaryRepo.update_status(row, AdoptionStatus.accepted())
 
     assert {:ok, 1} = ChapterSummaryRepo.supersede_prior_accepted(w, c)
-    assert ChapterSummaryRepo.current_accepted(w, c) == nil
+    assert accepted_summary(w, c) == nil
     assert Repo.get!(NovelPersistence.Schemas.ChapterSummary, row.id).status == "SUPERSEDED"
   end
 
@@ -64,7 +73,7 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
 
       # 事务/写入未落地：库内仍是 ACCEPTED
       assert Repo.get!(NovelPersistence.Schemas.ChapterSummary, row.id).status == "ACCEPTED"
-      assert ChapterSummaryRepo.current_accepted(w, c).id == row.id
+      assert accepted_summary(w, c).id == row.id
     end
 
     test "update_status 非法 TENTATIVE→SUPERSEDED 被拒（不可跳过采纳直达退场）", %{
@@ -123,7 +132,7 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
       assert Repo.get!(NovelPersistence.Schemas.ChapterSummary, b.id).status == "SUPERSEDED"
       # 非 ACCEPTED 的 TENTATIVE 不被触碰
       assert Repo.get!(NovelPersistence.Schemas.ChapterSummary, pending.id).status == "TENTATIVE"
-      assert ChapterSummaryRepo.current_accepted(w, c) == nil
+      assert accepted_summary(w, c) == nil
     end
 
     test "合法维护序列：旧 ACCEPTED 退场 → 新摘要自动采纳 → current 指向新摘要", %{
@@ -142,25 +151,7 @@ defmodule NovelPersistence.ChapterSummaryRepoTest do
 
       assert accepted.id == new.id
       assert Repo.get!(NovelPersistence.Schemas.ChapterSummary, old.id).status == "SUPERSEDED"
-      assert ChapterSummaryRepo.current_accepted(w, c).id == new.id
-      assert [current] = ChapterSummaryRepo.list_recent_accepted(w, 10)
-      assert current.id == new.id
+      assert accepted_summary(w, c).id == new.id
     end
-  end
-
-  test "list_recent_accepted 只取本作品 ACCEPTED", %{work_id: w} do
-    c1 = ID.uuid()
-    c2 = ID.uuid()
-    {:ok, r1} = insert_tentative(w, c1, "第一章")
-    {:ok, _} = ChapterSummaryRepo.update_status(r1, AdoptionStatus.accepted())
-    {:ok, r2} = insert_tentative(w, c2, "第二章")
-    {:ok, _} = ChapterSummaryRepo.update_status(r2, AdoptionStatus.accepted())
-    # 另一章仍 tentative，不应出现
-    {:ok, _} = insert_tentative(w, ID.uuid(), "未采纳")
-
-    rows = ChapterSummaryRepo.list_recent_accepted(w, 10)
-    assert length(rows) == 2
-    assert Enum.all?(rows, &(&1.status == "ACCEPTED"))
-    assert Enum.all?(rows, &(&1.work_id == w))
   end
 end

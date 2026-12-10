@@ -3,11 +3,11 @@ defmodule NovelApplication.WorkArchiveService do
   作品档案只读边界：供档案面板与主 Agent 的 `read_archive` 工具共用，严格按 `work_id` 隔离。
   """
 
-  alias NovelApplication.ReadingProjectionService
+  alias NovelApplication.{ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
-  alias NovelPersistence.WorkArchiveRepo
+  alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo, WorkStructureRepo}
 
-  @facets ~w(profile chapters characters foreshadowing rules stats outline)
+  @facets ~w(profile structure chapters characters foreshadowing rules stats outline)
   @page_chars 6_000
 
   @spec facets() :: [String.t()]
@@ -32,6 +32,8 @@ defmodule NovelApplication.WorkArchiveService do
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
   def read(work_id, facet, offset \\ 0)
   def read(work_id, "outline", offset), do: read(work_id, "outline", offset, nil)
+  def read(work_id, "structure", offset), do: read(work_id, "structure", offset, nil)
+  def read(work_id, "chapters", offset), do: read(work_id, "chapters", offset, nil)
 
   def read(work_id, facet, offset)
       when is_binary(work_id) and is_binary(facet) and is_integer(offset) and offset >= 0 do
@@ -49,8 +51,97 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
+  # Structure qualification and progress qualification are separate views
+  # of the same authoritative positions, not independent directories.
+  def read(work_id, "structure", offset, target_ref) do
+    with {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work_id),
+         {:ok, page} <- structure_page(snapshot, target_ref, offset) do
+      {:ok, Map.merge(page, %{facet: "structure", work_id: work_id, target_ref: target_ref})}
+    end
+  end
+
+  def read(work_id, "chapters", offset, target_ref) do
+    with {:ok, snapshot} <- ReadingProjectionService.position_snapshot(work_id),
+         {:ok, page} <- position_page(snapshot, target_ref, offset) do
+      {:ok, Map.merge(page, %{facet: "chapters", work_id: work_id, target_ref: target_ref})}
+    end
+  end
+
   def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
   def read(_, _, _, _), do: {:error, :outline_target_unavailable}
+
+  def position_page(snapshot, nil, offset), do: page(chapter_entries(snapshot), offset)
+
+  def position_page(snapshot, target, offset) do
+    with {:ok, facts} <- ReadingProjectionService.relative_position(snapshot, target) do
+      c = facts.target
+
+      context =
+        [
+          {"前方已知空章位置", facts.prior_empty},
+          {"前方已挂接但无正文的章", facts.prior_unwritten},
+          {"前方有正文的章", facts.prior_with_prose},
+          {"后方已有正文的章", facts.following_with_prose},
+          {"前方章数未知的空卷位置", facts.unknown_volumes_before},
+          {"后方章数未知的空卷位置", facts.unknown_volumes_after}
+        ]
+        |> Enum.map_join("；", fn {label, count} -> "#{label}：#{count}" end)
+
+      describe = fn
+        nil -> "无已知位置"
+        row -> "#{row.position_label} #{row.title} (#{row.ref})"
+      end
+
+      text =
+        "目标位置：#{c.position_label} #{c.title} (#{c.ref})；#{prose_state(c)}。\n" <>
+          "已知章位置总数：#{facts.known_chapter_positions}；#{context}。\n" <>
+          "前一已知章位置：#{describe.(facts.previous)}；后一已知章位置：#{describe.(facts.next)}。\n" <>
+          "最近已有正文前文：#{describe.(facts.nearest_prior_prose)}；最近已有正文后文：#{describe.(facts.nearest_following_prose)}。\n" <>
+          "这些是当前结构及正文存在事实，不表示正文已读或已确认写作目标。"
+
+      refs =
+        Map.take(facts, [
+          :known_chapter_positions,
+          :prior_empty,
+          :prior_unwritten,
+          :prior_with_prose,
+          :following_with_prose,
+          :unknown_volumes_before,
+          :unknown_volumes_after
+        ])
+
+      refs =
+        Enum.reduce(
+          [:previous, :next, :nearest_prior_prose, :nearest_following_prose],
+          refs,
+          fn key, acc ->
+            Map.put(
+              acc,
+              key,
+              if(facts[key],
+                do: Map.take(facts[key], [:ref, :slot_ref, :position_label, :title, :has_prose])
+              )
+            )
+          end
+        )
+
+      {:ok, basis} = ReadingProjectionService.position_basis(facts)
+
+      metadata =
+        Map.merge(chapter_metadata(c), %{
+          relative_position: refs,
+          position_basis: basis,
+          position_label: c.position_label
+        })
+
+      page([entry(c.ref, c.title, text, metadata)], offset)
+    end
+  end
+
+  def structure_page(snapshot, target_ref, offset) do
+    with {:ok, entries} <- StructureMaterial.entries(snapshot, target_ref),
+         do: page(entries, offset)
+  end
 
   def outline_page(snapshot, nil, offset) do
     page(Outline.directory(snapshot), offset)
@@ -59,7 +150,12 @@ defmodule NovelApplication.WorkArchiveService do
   def outline_page(snapshot, target_ref, offset) do
     with {:ok, material} <- Outline.material(snapshot, target_ref),
          {:ok, page} <- page([Map.drop(material, [:version])], offset) do
-      {:ok, Map.merge(page, %{source_version: material.version, design_state: material.design_state, owner_ref: material.owner_ref})}
+      {:ok,
+       Map.merge(page, %{
+         source_version: material.version,
+         design_state: material.design_state,
+         owner_ref: material.owner_ref
+       })}
     end
   end
 
@@ -67,10 +163,20 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, page} <- read(work_id, "outline", 0, target_ref), do: {:ok, page.source_version}
   end
 
+  def source_version(work_id, "structure", target_ref) do
+    with {:ok, page} <- read(work_id, "structure", 0, target_ref), do: {:ok, page.source_version}
+  end
+
+  def source_version(work_id, "chapters", target_ref) do
+    with {:ok, page} <- read(work_id, "chapters", 0, target_ref), do: {:ok, page.source_version}
+  end
+
   def source_version(work_id, facet, nil), do: source_version(work_id, facet)
 
   @doc "只读当前档案快照的确定性版本，与实际读取使用同一来源。"
   def source_version(work_id, "outline"), do: source_version(work_id, "outline", nil)
+  def source_version(work_id, "structure"), do: source_version(work_id, "structure", nil)
+  def source_version(work_id, "chapters"), do: source_version(work_id, "chapters", nil)
 
   def source_version(work_id, facet) do
     with {:ok, entries} <- snapshot(work_id, facet), do: {:ok, version(entries)}
@@ -139,45 +245,53 @@ defmodule NovelApplication.WorkArchiveService do
   defp entry(ref, label, text, metadata \\ %{}),
     do: Map.merge(metadata, %{ref: ref, label: label, text: text})
 
-  @doc "从实际目录快照派生卷章档案条目；身份与实际归属独立于标题及章号。"
+  @doc "Ordered chapter progress material, using actual current draft metadata, not design or prose text."
   def chapter_entries(%{volumes: volumes}) do
-    volume_entries =
-      for volume <- volumes, volume.id != "unassigned" do
-        entry("volume:#{volume.id}", volume.title, "第#{volume.seq}卷 #{volume.title}", %{
-          volume_seq: volume.seq
-        })
-      end
+    entries =
+      Enum.flat_map(volumes, fn volume ->
+        volume_ref = if volume.id, do: "volume:#{volume.id}"
+        ref = volume_ref || volume.slot_ref
+        availability = if volume.children_known, do: "", else: "（尚未挂接卷对象，章位置数未知）"
 
-    chapter_entries =
-      volumes
-      |> Enum.flat_map(fn volume ->
-        volume_ref = if volume.id != "unassigned", do: "volume:#{volume.id}"
-
-        Enum.map(volume.chapters, fn chapter ->
-          plan =
-            if is_binary(chapter.summary) and chapter.summary != "",
-              do: " — 章纲：#{chapter.summary}",
-              else: ""
-
-          prose =
-            if chapter.audit_status == "empty",
-              do: "（暂无正文）",
-              else: "（已采纳正文 #{chapter.word_count} 字）"
-
-          entry(
-            "chapter:#{chapter.id}",
-            chapter.title,
-            "第#{chapter.seq}章 #{chapter.title}（所属卷：#{volume.title}） #{prose}#{plan}",
-            %{chapter_seq: chapter.seq, volume_ref: volume_ref}
-          )
-        end)
+        [
+          entry(ref, volume.title, "#{volume.position_label} #{volume.title}#{availability}", %{
+            volume_seq: volume.seq,
+            slot_ref: volume.slot_ref,
+            object_ref: volume_ref,
+            occupancy: volume.occupancy
+          })
+          | Enum.map(volume.chapters, fn chapter ->
+              entry(
+                chapter.ref,
+                chapter.title,
+                "#{chapter.position_label} #{chapter.title}（所属卷：#{volume.title}） #{prose_state(chapter)}",
+                chapter_metadata(chapter)
+              )
+            end)
+        ]
       end)
-      |> Enum.sort_by(& &1.chapter_seq)
 
-    case volume_entries ++ chapter_entries do
-      [] -> [entry("archive:chapters", "章节目录", "当前尚无章节目录。")]
-      entries -> entries
-    end
+    if entries == [], do: [entry("archive:chapters", "章节目录", "当前尚无章节目录。")], else: entries
+  end
+
+  defp chapter_metadata(c) do
+    %{
+      chapter_seq: c.seq,
+      chapter_seq_complete: c.chapter_seq_complete,
+      volume_ref: c.volume_ref,
+      slot_ref: c.slot_ref,
+      object_ref: if(c.id, do: c.ref),
+      occupancy: c.occupancy,
+      has_prose: c.has_prose,
+      scene_coverage: c.scene_coverage
+    }
+  end
+
+  defp prose_state(%{id: nil}), do: "尚未挂接章节对象"
+
+  defp prose_state(%{has_prose: present, scene_coverage: coverage}) do
+    if(present, do: "有已采纳正文", else: "暂无正文") <>
+      "；已知场位置 #{coverage.known}，已挂接 #{coverage.attached}，有正文 #{coverage.with_prose}；不表示整章完成"
   end
 
   defp render_facet(work_id, "profile") do
@@ -197,11 +311,11 @@ defmodule NovelApplication.WorkArchiveService do
       |> Enum.reject(fn {_, v} -> is_nil(v) or v == "" end)
       |> Enum.map_join("\n", fn {k, v} -> "#{k}：#{v}" end)
 
-    [entry("archive:profile", "作品概况", if(text == "", do: "作品概况尚未填写。", else: text))]
-  end
-
-  defp render_facet(work_id, "chapters") do
-    work_id |> ReadingProjectionService.toc() |> chapter_entries()
+    [
+      entry("archive:profile", "作品概况", if(text == "", do: "作品概况尚未填写。", else: text), %{
+        material_version: CreativeMaterialRepo.version("profile", p)
+      })
+    ]
   end
 
   defp render_facet(work_id, "characters") do
@@ -214,7 +328,10 @@ defmodule NovelApplication.WorkArchiveService do
           aliases = if c.aliases != [], do: "（别名：#{Enum.join(c.aliases, "、")}）", else: ""
           role = if c.role && c.role != "", do: " · #{c.role}", else: ""
           summary = if c.summary && c.summary != "", do: "：#{c.summary}", else: ""
-          entry("character:#{c.id}", c.name, "- #{c.name}#{aliases}#{role}#{summary}")
+
+          entry("character:#{c.id}", c.name, "- #{c.name}#{aliases}#{role}#{summary}", %{
+            material_version: CreativeMaterialRepo.version("character", c)
+          })
         end)
     end
   end
@@ -235,7 +352,9 @@ defmodule NovelApplication.WorkArchiveService do
     s = stats(work_id)
 
     text =
-      "已采纳正文总字数：#{s.words_total}；今日新增：#{s.words_today}；卷数：#{s.volumes}；章节数：#{s.chapters}；" <>
+      "当前正文总字数：#{s.words_total}；当前正文中今日建立的稿件字数：#{s.words_today}；" <>
+        "已挂接卷 #{s.volumes}/卷位置 #{s.volume_positions}；已挂接章 #{s.chapters}/已知章位置 #{s.chapter_positions}；" <>
+        "有正文章 #{s.chapters_with_prose}；空章位置 #{s.empty_chapter_positions}；章数未知的空卷位置 #{s.unknown_volume_positions}；" <>
         "已采纳人物：#{s.characters}；已确认设定条目：#{s.memory_items}。"
 
     [entry("archive:stats", "作品统计", text)]
@@ -252,7 +371,7 @@ defmodule NovelApplication.WorkArchiveService do
         "memory:#{item.id}",
         if(named?, do: item.summary, else: label),
         "- #{prefix}#{item.content}",
-        %{type: item.type}
+        %{type: item.type, material_version: CreativeMaterialRepo.version("memory", item)}
       )
     end)
   end

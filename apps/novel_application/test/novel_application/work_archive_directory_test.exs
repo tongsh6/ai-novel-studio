@@ -3,81 +3,454 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
   alias NovelApplication.WorkArchiveService
 
-  test "actual directory projection preserves stable parents, globally ordered chapter identities and empty volumes" do
-    toc = %{
-      volumes: [
-        %{
-          id: "v1",
-          seq: 1,
-          title: "开篇",
-          chapters: [
-            %{
-              id: "c1",
-              seq: 1,
-              title: "渡口",
-              summary: "计划发现线索",
-              audit_status: "empty",
-              word_count: 0
-            },
-            %{id: "c2", seq: 2, title: "渡口", summary: nil, audit_status: "ok", word_count: 12}
-          ]
-        },
-        %{id: "v2", seq: 2, title: "第二卷", chapters: []},
-        %{
-          id: "v3",
-          seq: 3,
-          title: "终卷",
-          chapters: [
-            %{id: "c3", seq: 3, title: "雨夜", summary: nil, audit_status: "empty", word_count: 0}
-          ]
-        }
-      ]
+  defp chapter(id, slot, volume, seq, present) do
+    %{
+      id: id,
+      ref: if(id, do: "chapter:" <> id, else: slot),
+      slot_ref: slot,
+      volume_ref: "volume:" <> volume,
+      seq: seq,
+      local_seq: seq,
+      chapter_seq_complete: true,
+      position_label: "第#{seq}章",
+      title: if(id, do: "渡口", else: "空章位置"),
+      occupancy: if(id, do: :occupied, else: :empty),
+      has_prose: present,
+      scene_coverage:
+        if(id, do: %{known: 2, attached: 1, with_prose: if(present, do: 1, else: 0)})
     }
+  end
 
-    assert {:ok, page} = toc |> WorkArchiveService.chapter_entries() |> WorkArchiveService.page(0)
+  defp volume(id, seq, chapters) do
+    %{
+      id: id,
+      slot_ref: "slot:volume:v#{seq}",
+      seq: seq,
+      position_label: "第#{seq}卷",
+      title: if(id, do: "卷#{seq}", else: "空卷位置"),
+      children_known: id != nil,
+      occupancy: if(id, do: :occupied, else: :empty),
+      chapters: chapters
+    }
+  end
+
+  test "actual directory projection preserves stable parents, order and empty volumes without presenting prose or designs" do
+    c1 = chapter("c1", "slot:chapter:s1", "v1", 1, false)
+    c2 = chapter("c2", "slot:chapter:s2", "v1", 2, true)
+    c3 = chapter("c3", "slot:chapter:s3", "v3", 3, false)
+    snapshot = %{volumes: [volume("v1", 1, [c1, c2]), volume("v2", 2, []), volume("v3", 3, [c3])]}
+    assert {:ok, page} = WorkArchiveService.position_page(snapshot, nil, 0)
 
     assert Enum.map(page.refs, & &1.ref) == [
              "volume:v1",
-             "volume:v2",
-             "volume:v3",
              "chapter:c1",
              "chapter:c2",
+             "volume:v2",
+             "volume:v3",
              "chapter:c3"
            ]
 
-    assert Enum.map(Enum.drop(page.refs, 3), &{&1.chapter_seq, &1.volume_ref}) ==
+    assert page.refs
+           |> Enum.filter(&Map.has_key?(&1, :chapter_seq))
+           |> Enum.map(&{&1.chapter_seq, &1.volume_ref}) ==
              [{1, "volume:v1"}, {2, "volume:v1"}, {3, "volume:v3"}]
 
-    assert page.text =~ "第2卷 第二卷"
-    assert page.text =~ "章纲：计划发现线索"
+    assert page.text =~ "第2卷 卷2"
     assert page.text =~ "暂无正文"
-    assert page.text =~ "已采纳正文 12 字"
+    assert page.text =~ "有已采纳正文"
+    assert page.text =~ "不表示整章完成"
     refute page.text =~ "chapter:c1"
   end
 
-  test "synthetic unassigned grouping does not grant a non-existent volume identity" do
-    toc = %{
-      volumes: [
-        %{
-          id: "unassigned",
-          seq: 0,
-          title: "未分卷",
-          chapters: [
-            %{id: "c1", seq: 1, title: "渡口", summary: nil, audit_status: "empty", word_count: 0}
-          ]
-        }
+  test "relative position exposes gaps and existing later prose, not invented chapter identity or authorization" do
+    first = chapter("c1", "slot:chapter:s1", "v1", 1, true)
+    gap = chapter(nil, "slot:chapter:gap", "v1", 2, false)
+    unwritten = chapter("c3", "slot:chapter:s3", "v1", 3, false)
+    target = chapter(nil, "slot:chapter:target", "v1", 4, false)
+    later = chapter("c5", "slot:chapter:s5", "v1", 5, true)
+
+    rows =
+      Enum.map([first, gap, unwritten, target, later], fn c ->
+        %{c | chapter_seq_complete: false, position_label: "卷内第#{c.seq}章（全书章号未确定）"}
+      end)
+
+    snapshot = %{
+      volumes: [volume(nil, 1, []), volume("v1", 2, rows), volume(nil, 3, [])],
+      known_chapter_positions: 5,
+      unknown_volume_positions: 2
+    }
+
+    assert {:ok, page} = WorkArchiveService.position_page(snapshot, target.slot_ref, 0)
+
+    assert [
+             %{
+               ref: "slot:chapter:target",
+               object_ref: nil,
+               chapter_seq_complete: false,
+               relative_position: facts
+             }
+           ] = page.refs
+
+    assert facts.prior_empty == 1
+    assert facts.prior_unwritten == 1
+    assert facts.prior_with_prose == 1
+    assert facts.following_with_prose == 1
+    assert facts.unknown_volumes_before == 1 and facts.unknown_volumes_after == 1
+    assert facts.nearest_prior_prose.ref == "chapter:c1"
+    assert facts.nearest_following_prose.ref == "chapter:c5"
+    assert page.text =~ "尚未挂接章节对象"
+    assert page.text =~ "全书章号未确定"
+    assert page.text =~ "不表示正文已读或已确认写作目标"
+
+    assert {:error, :structure_target_unavailable} =
+             WorkArchiveService.position_page(snapshot, "chapter:missing", 0)
+
+    assert {:ok, changed} =
+             WorkArchiveService.position_page(
+               put_in(
+                 snapshot,
+                 [:volumes, Access.at(1), :chapters, Access.at(4), :has_prose],
+                 false
+               ),
+               target.slot_ref,
+               0
+             )
+
+    refute changed.source_version == page.source_version
+  end
+
+  test "explicit writing target is supplied under the real goal and only its actual local context qualifies the proposal" do
+    alias NovelApplication.{AgentTools, SessionHistory}
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.MessageCoverage
+    alias NovelPersistence.ReadingProjectionRepo
+
+    a = chapter("a", "slot:chapter:a", "v1", 1, true)
+    preceding = chapter(nil, "slot:chapter:gap", "v1", 2, false)
+    target = chapter(nil, "slot:chapter:target", "v1", 3, false)
+    b = chapter("b", "slot:chapter:b", "v1", 4, true)
+
+    snapshot = %{
+      volumes: [volume("v1", 1, [a, preceding, target, b])],
+      known_chapter_positions: 4,
+      unknown_volume_positions: 0
+    }
+
+    assert {:ok, page} = WorkArchiveService.position_page(snapshot, target.slot_ref, 0)
+    page = Map.merge(page, %{facet: "chapters", target_ref: target.slot_ref, work_id: "work"})
+    goal = %{text: "补写中间的空位", source_ref: "author_input:t", version: 1}
+
+    run = %{
+      run_id: "run",
+      work_id: "work",
+      workspace_id: "work",
+      session_id: "session",
+      parent_turn_ref: "t",
+      goal: goal
+    }
+
+    source =
+      RequestIR.new(%{
+        run: run,
+        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
+        messages: [],
+        tools: AgentTools.specs()
+      })
+
+    args = %{
+      "facet" => "chapters",
+      "target_ref" => target.slot_ref,
+      "for_operation" => "propose_prose"
+    }
+
+    assert {:ok, observation} =
+             AgentTools.archive_observation(page, args, source, "position-read")
+
+    assert observation.content["creation_target"]["goal_version"] == 1
+    assert observation.content["creation_target"]["goal_source_ref"] == "author_input:t"
+    assert observation.content["creation_target"]["position_label"] == "第3章"
+
+    assert {:ok, ordinary} =
+             AgentTools.archive_observation(
+               page,
+               Map.delete(args, "for_operation"),
+               source,
+               "ordinary"
+             )
+
+    refute Map.has_key?(ordinary.content, "creation_target")
+
+    assert {:error, :prose_position_stale} =
+             AgentTools.archive_observation(
+               page,
+               Map.put(args, "expected_chapter_seq", 4),
+               source,
+               "wrong-number"
+             )
+
+    messages = [
+      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+      RequestIR.message(:user, :author, [RequestIR.text_block(goal.text)], %{
+        source_refs: [%{ref: goal.source_ref}]
+      }),
+      RequestIR.message(:assistant, :model, [
+        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v4")
+      ]),
+      RequestIR.message(:tool, :tool_result, [
+        RequestIR.observation_block("position-read", observation)
+      ])
+    ]
+
+    source = %{source | messages: MessageCoverage.annotate(messages, run)}
+    assert {:ok, selected} = RequestIR.select_supply(source)
+
+    assert SessionHistory.supplied_creation_target(source, selected) ==
+             observation.content["creation_target"]
+
+    payload = %{
+      "chapter_id" => "new",
+      "mode" => "create",
+      "target_path" => [
+        %{"object_ref" => "chapter:new", "binding" => %{"slot_ref" => target.slot_ref}}
       ]
     }
 
-    assert {:ok, page} = toc |> WorkArchiveService.chapter_entries() |> WorkArchiveService.page(0)
-    assert [%{ref: "chapter:c1", volume_ref: nil}] = page.refs
+    assert {:ok, bound} =
+             NovelApplication.ProseTool.bind_prose_position(
+               payload,
+               selected,
+               "observation:position-read"
+             )
+
+    assert bound["position_basis"]["slot_ref"] == target.slot_ref
+    assert :ok = ReadingProjectionRepo.verify_position_basis(snapshot, bound["position_basis"])
+    assert :ok = NovelApplication.ProseTool.qualify_position_context(snapshot, bound, selected)
+
+    assert {:error, {:prose_position_required, _}} =
+             NovelApplication.ProseTool.qualify_position_context(snapshot, payload, selected)
+
+    assert {:error, :prose_position_stale} =
+             NovelApplication.ProseTool.bind_prose_position(
+               Map.put(payload, "target_path", []),
+               selected,
+               "observation:position-read"
+             )
+
+    # Passive ordinal changes far from the actual neighborhood are not a new
+    # creative dependency. Moving the real following chapter before the target is.
+    far_gap = chapter(nil, "slot:chapter:far-gap", "v1", 1, false)
+
+    renumber = fn rows ->
+      Enum.with_index(rows, 1)
+      |> Enum.map(fn {row, seq} ->
+        %{row | seq: seq, local_seq: seq, position_label: "第#{seq}章"}
+      end)
+    end
+
+    shifted = %{
+      snapshot
+      | volumes: [volume("v1", 1, renumber.([far_gap, a, preceding, target, b]))],
+        known_chapter_positions: 5
+    }
+
+    assert :ok = ReadingProjectionRepo.verify_position_basis(shifted, bound["position_basis"])
+
+    assert {:ok, number_observation} =
+             AgentTools.archive_observation(
+               page,
+               Map.put(args, "expected_chapter_seq", 3),
+               source,
+               "number"
+             )
+
+    assert {:error, :prose_position_stale} =
+             ReadingProjectionRepo.verify_position_basis(
+               shifted,
+               number_observation.content["creation_target"]["basis"]
+             )
+
+    moved = %{snapshot | volumes: [volume("v1", 1, renumber.([b, a, preceding, target]))]}
+
+    assert {:error, :prose_position_stale} =
+             ReadingProjectionRepo.verify_position_basis(moved, bound["position_basis"])
+
+    revoked = put_in(selected.supply.observation_coverage["observation:position-read"], "stale")
+    assert SessionHistory.supplied_creation_target(source, revoked) == nil
+
+    assert {:error, :prose_position_stale} =
+             NovelApplication.ProseTool.bind_prose_position(
+               payload,
+               revoked,
+               "observation:position-read"
+             )
+
+    steered = put_in(selected.run.goal["version"], 2)
+    assert SessionHistory.supplied_creation_target(source, steered) == nil
+
+    assert {:error, {:prose_position_required, _}} =
+             NovelApplication.ProseTool.qualify_position_context(snapshot, bound, steered)
+
+    assert {:error, :prose_position_stale} =
+             NovelApplication.ProseTool.bind_prose_position(
+               payload,
+               steered,
+               "observation:position-read"
+             )
+  end
+
+  test "explicit chapter selectors cannot silently resolve conflicting identities and ordinals" do
+    alias NovelApplication.AgentTools
+    current = chapter("c9", "slot:chapter:s9", "v1", 9, true)
+    assert :ok = AgentTools.validate_read_chapter_selector(current, %{"chapter_id" => "c9"})
+
+    assert :ok =
+             AgentTools.validate_read_chapter_selector(current, %{
+               "chapter_id" => "c9",
+               "chapter_seq" => 9
+             })
+
+    assert {:error, {:chapter_selector_conflict, "第9章 渡口"}} =
+             AgentTools.validate_read_chapter_selector(current, %{
+               "chapter_id" => "c9",
+               "chapter_seq" => 4
+             })
+
+    assert {:error, {:chapter_selector_conflict, _}} =
+             AgentTools.validate_read_chapter_selector(
+               %{current | chapter_seq_complete: false},
+               %{"chapter_seq" => 9}
+             )
+
+    assert {:error, :invalid_chapter_seq} =
+             AgentTools.validate_read_chapter_selector(current, %{
+               "chapter_id" => "c9",
+               "chapter_seq" => "9"
+             })
+  end
+
+  test "backfill requires current supplied position while sequential and genuinely new targets remain available" do
+    alias NovelApplication.ProseTool
+    prior = chapter("c1", "slot:chapter:s1", "v1", 1, true)
+    target = chapter("c2", "slot:chapter:s2", "v1", 2, false)
+    later = chapter("c3", "slot:chapter:s3", "v1", 3, true)
+    snapshot = %{volumes: [volume("v1", 1, [prior, target, later])], known_chapter_positions: 3}
+    plan = %{"chapter_id" => "c2", "mode" => "create"}
+
+    assert {:error, {:prose_position_required, "slot:chapter:s2"}} =
+             ProseTool.qualify_position_context(snapshot, plan, nil)
+
+    sequential = %{
+      snapshot
+      | volumes: [volume("v1", 1, [prior, target])],
+        known_chapter_positions: 2
+    }
+
+    assert :ok = ProseTool.qualify_position_context(sequential, plan, nil)
+
+    assert :ok =
+             ProseTool.qualify_position_context(
+               snapshot,
+               %{"chapter_id" => "new", "mode" => "create"},
+               nil
+             )
   end
 
   test "empty directory expresses actual absence rather than creating a volume reference" do
-    assert {:ok, page} =
-             %{volumes: []} |> WorkArchiveService.chapter_entries() |> WorkArchiveService.page(0)
-
+    assert {:ok, page} = WorkArchiveService.position_page(%{volumes: []}, nil, 0)
     assert [%{ref: "archive:chapters"}] = page.refs
     assert page.text == "当前尚无章节目录。"
+  end
+
+  test "outline modification requires actually supplied complete owner material, not a guessed ref" do
+    alias NovelApplication.{AgentTools, OutlineTool}
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+    alias NovelDomain.{Outline, OutlineProposal}
+
+    snapshot = %{
+      work_id: "work-1",
+      main_outline: %{"synopsis" => "原大纲", "source_ref" => "artifact:a"},
+      volumes: [],
+      chapters: [],
+      scenes: [],
+      slots: []
+    }
+
+    target = Outline.main_ref(snapshot)
+
+    {:ok, plan} =
+      OutlineProposal.prepare(snapshot, %{
+        "main_outline" => %{"target_ref" => target, "synopsis" => "修改大纲"}
+      })
+
+    basis = plan.payload["basis"]
+
+    assert {:error, {:outline_read_required, ^target}} =
+             OutlineTool.bind_basis(snapshot, basis, nil)
+
+    {:ok, page} = WorkArchiveService.outline_page(snapshot, target, 0)
+    call = "actual-outline-read"
+
+    result = fn version, returned ->
+      RequestIR.observation_block(call, %{
+        status: if(returned == page.total_chars, do: "ok", else: "partial"),
+        source_refs: page.refs,
+        versions: Observation.version_binding(call, version),
+        coverage: %{
+          "kind" => "character_range",
+          "offset" => 0,
+          "returned" => returned,
+          "total" => page.total_chars
+        },
+        content: %{
+          "tool" => "read_archive",
+          "facet" => "outline",
+          "target_ref" => target,
+          "summary" => String.slice(page.text, 0, returned)
+        }
+      })
+    end
+
+    request = fn observation ->
+      RequestIR.new(%{
+        run: %{run_id: "run-outline", work_id: snapshot.work_id, goal: %{text: "修改大纲"}},
+        system: RequestIR.system_envelope(instructions: "基于实际材料创作", run_role: "creation_run"),
+        messages: [
+          RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+          RequestIR.message(:user, :author, [RequestIR.text_block("修改大纲")]),
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(
+              "read_archive",
+              %{"facet" => "outline", "target_ref" => target},
+              call,
+              "read_archive/v4"
+            )
+          ]),
+          RequestIR.message(:tool, :tool_result, [observation])
+        ],
+        tools: AgentTools.specs()
+      })
+    end
+
+    assert {:ok, [%{"observation_refs" => ["observation:actual-outline-read"]}]} =
+             OutlineTool.bind_basis(
+               snapshot,
+               basis,
+               request.(result.(page.source_version, page.total_chars))
+             )
+
+    assert {:error, {:outline_read_required, ^target}} =
+             OutlineTool.bind_basis(
+               snapshot,
+               basis,
+               request.(result.("stale-version", page.total_chars))
+             )
+
+    assert {:error, {:outline_read_required, ^target}} =
+             OutlineTool.bind_basis(
+               snapshot,
+               basis,
+               request.(result.(page.source_version, 1))
+             )
   end
 end

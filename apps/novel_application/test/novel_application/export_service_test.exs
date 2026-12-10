@@ -2,14 +2,10 @@ defmodule NovelApplication.ExportServiceTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.ExportService
-  alias NovelApplication.WorkService
-  alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.Repo
-  alias NovelPersistence.Schemas.Chapter
+  alias NovelApplication.{ExportService, WorkService}
+  alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
+  alias NovelPersistence.{Repo, WorkStructureRepo}
   alias NovelPersistence.Schemas.Draft
-  alias NovelPersistence.Schemas.Scene
-  alias NovelPersistence.Schemas.Volume
 
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
@@ -17,67 +13,25 @@ defmodule NovelApplication.ExportServiceTest do
     :ok
   end
 
-  test "empty work has nothing to export" do
-    assert {:error, :nothing_to_export} = ExportService.export(Ecto.UUID.generate())
+  test "empty work has nothing to export, not a missing work" do
+    {:ok, work} = WorkService.create(%{"title" => "空作品"})
+    assert {:error, :nothing_to_export} = ExportService.export(work.id)
+    assert {:error, :work_not_found} = ExportService.export(Ecto.UUID.generate())
   end
 
-  test "exports full markdown from accepted work facts with ordered toc and honest placeholders" do
+  test "exports attached chapters in actual position order without inventing content for empty slots" do
     {:ok, work} = WorkService.create(%{"title" => "导出测试作品"})
 
-    volume =
-      %Volume{}
-      |> Volume.changeset(%{work_id: work.id, title: "第一卷", seq: 1})
-      |> Repo.insert!()
+    volume = attach(work.id, :volume, {:work, work.id}, "灵气账册")
+    written = attach(work.id, :chapter, {:volume, volume}, "底层灵气账单")
+    reserve(work.id, :chapter, {:volume, volume})
+    _unwritten = attach(work.id, :chapter, {:volume, volume}, "旧服务器里的残诀")
 
-    written =
-      %Chapter{}
-      |> Chapter.changeset(%{
-        work_id: work.id,
-        volume_id: volume.id,
-        title: "第01章：底层灵气账单",
-        seq: 1
-      })
-      |> Repo.insert!()
+    scene = attach(work.id, :scene, {:chapter, written}, "账单")
+    tentative_scene = attach(work.id, :scene, {:chapter, written}, "未采纳段落")
 
-    %Chapter{}
-    |> Chapter.changeset(%{
-      work_id: work.id,
-      volume_id: volume.id,
-      title: "第02章：旧服务器里的残诀",
-      seq: 2
-    })
-    |> Repo.insert!()
-
-    scene =
-      %Scene{}
-      |> Scene.changeset(%{work_id: work.id, chapter_id: written.id, title: "第一场", seq: 1})
-      |> Repo.insert!()
-
-    %Draft{}
-    |> Draft.changeset(%{
-      work_id: work.id,
-      scene_id: scene.id,
-      content: "夜色压在账单上。",
-      status: AdoptionStatus.accepted(),
-      revision: 1
-    })
-    |> Repo.insert!()
-
-    # 未采纳草稿不得进入导出（阅读投影口径，AU08-I2 同源）。
-    tentative_scene =
-      %Scene{}
-      |> Scene.changeset(%{work_id: work.id, chapter_id: written.id, title: "第二场", seq: 2})
-      |> Repo.insert!()
-
-    %Draft{}
-    |> Draft.changeset(%{
-      work_id: work.id,
-      scene_id: tentative_scene.id,
-      content: "未采纳的内容不能导出",
-      status: AdoptionStatus.tentative(),
-      revision: 1
-    })
-    |> Repo.insert!()
+    draft(work.id, scene, "夜色压在账单上。", AdoptionStatus.accepted())
+    draft(work.id, tentative_scene, "未采纳的内容不能导出", AdoptionStatus.tentative())
 
     assert {:ok, result} = ExportService.export(work.id)
     assert result.format == "markdown"
@@ -87,55 +41,32 @@ defmodule NovelApplication.ExportServiceTest do
 
     doc = File.read!(result.path)
     assert doc =~ "# 导出测试作品"
-    assert doc =~ "1. 第01章：底层灵气账单"
-    assert doc =~ "2. 第02章：旧服务器里的残诀"
+    assert doc =~ "1. 第1章 底层灵气账单"
+    assert doc =~ "2. 第3章 旧服务器里的残诀"
     assert doc =~ "夜色压在账单上。"
     assert doc =~ "> （本章暂无已采纳正文）"
     refute doc =~ "未采纳的内容不能导出"
+    refute doc =~ "第2章"
+    refute doc =~ "空章位置"
 
-    # 目录与正文顺序一致：第01章先于第02章。
-    {p1, _} = :binary.match(doc, "## 第01章：底层灵气账单")
-    {p2, _} = :binary.match(doc, "## 第02章：旧服务器里的残诀")
+    {p1, _} = :binary.match(doc, "## 第1章 底层灵气账单")
+    {p2, _} = :binary.match(doc, "## 第3章 旧服务器里的残诀")
     assert p1 < p2
   end
 
   test "writes to the caller-supplied export_dir and reports progress" do
     {:ok, work} = WorkService.create(%{"title" => "指定目录导出作品"})
 
-    volume =
-      %Volume{}
-      |> Volume.changeset(%{work_id: work.id, title: "第一卷", seq: 1})
-      |> Repo.insert!()
-
-    chapter =
-      %Chapter{}
-      |> Chapter.changeset(%{
-        work_id: work.id,
-        volume_id: volume.id,
-        title: "第01章：指定目录",
-        seq: 1
-      })
-      |> Repo.insert!()
-
-    scene =
-      %Scene{}
-      |> Scene.changeset(%{work_id: work.id, chapter_id: chapter.id, title: "第一场", seq: 1})
-      |> Repo.insert!()
-
-    %Draft{}
-    |> Draft.changeset(%{
-      work_id: work.id,
-      scene_id: scene.id,
-      content: "指定目录测试正文。",
-      status: AdoptionStatus.accepted(),
-      revision: 1
-    })
-    |> Repo.insert!()
+    volume = attach(work.id, :volume, {:work, work.id}, "卷")
+    chapter = attach(work.id, :chapter, {:volume, volume}, "指定目录")
+    scene = attach(work.id, :scene, {:chapter, chapter}, "正文")
+    draft(work.id, scene, "指定目录测试正文。", AdoptionStatus.accepted())
 
     custom_dir =
       Path.join(System.tmp_dir!(), "export_service_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(custom_dir)
+    on_exit(fn -> File.rm_rf!(custom_dir) end)
 
     assert {:ok, result} =
              ExportService.export(work.id,
@@ -151,7 +82,36 @@ defmodule NovelApplication.ExportServiceTest do
     assert_received {:export_progress, 25, "正在读取章节内容"}
     assert_received {:export_progress, 60, "正在渲染全书 Markdown"}
     assert_received {:export_progress, 80, "正在写入文件"}
+  end
 
-    File.rm_rf!(custom_dir)
+  defp attach(work_id, kind, owner, title) do
+    ref = {:slot, kind, Ecto.UUID.generate()}
+    id = Ecto.UUID.generate()
+    object = %{id: id, work_id: work_id, title: title, status: StructureStatus.planned()}
+
+    apply_structure(work_id, [{:reserve, ref, owner, :last}, {:create_attach, ref, object}])
+    id
+  end
+
+  defp reserve(work_id, kind, owner) do
+    ref = {:slot, kind, Ecto.UUID.generate()}
+    apply_structure(work_id, [{:reserve, ref, owner, :last}])
+  end
+
+  defp apply_structure(work_id, operations) do
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn -> WorkStructureRepo.apply_slots(work_id, operations, []) end)
+  end
+
+  defp draft(work_id, scene_id, content, status) do
+    %Draft{}
+    |> Draft.changeset(%{
+      work_id: work_id,
+      scene_id: scene_id,
+      content: content,
+      status: status,
+      revision: 1
+    })
+    |> Repo.insert!()
   end
 end

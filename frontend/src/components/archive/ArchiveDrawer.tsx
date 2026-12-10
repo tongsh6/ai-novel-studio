@@ -13,14 +13,31 @@ import {
   type CharacterData,
   type MemoryItemData,
 } from "../../lib/socket";
-import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
-import { ARCHIVE } from "../../lib/copy";
+import type {
+  AdoptionAction,
+  AdoptionEdit,
+  AdoptionInboxEntry,
+  StructureCorrectionAction,
+} from "../../lib/schemas";
+import { ARCHIVE, COMMON } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery, worksQuery } from "../../lib/works";
 import { AdoptionCards } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
-import { EmptyState, Tabs, TabsContent, TabsList, TabsTrigger } from "../ui";
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  EmptyState,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../ui";
 import styles from "./ArchiveDrawer.module.css";
 
 export interface ArchiveDrawerProps {
@@ -28,6 +45,8 @@ export interface ArchiveDrawerProps {
   workId: string | null;
   pendingAdoptions: AdoptionInboxEntry[];
   adoptionReady: boolean;
+  structureActionsReady: boolean;
+  onCorrectChapter?: (action: StructureCorrectionAction) => void;
   pendingActionKey: string | null;
   onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
@@ -37,10 +56,16 @@ export function ArchiveDrawer({
   workId,
   pendingAdoptions,
   adoptionReady,
+  structureActionsReady,
+  onCorrectChapter,
   pendingActionKey,
   onAdoption,
 }: ArchiveDrawerProps) {
   const [tab, setTab] = useState("toc");
+  const [selectedCorrection, setSelectedCorrection] = useState<{
+    channel: Channel;
+    actionId: string;
+  } | null>(null);
   const { openReading } = useAppStore();
   const work = useQuery(worksQuery()).data?.find((item) => item.id === workId);
   const tocQuery = useQuery(workTocQuery(channel, workId));
@@ -51,6 +76,26 @@ export function ArchiveDrawer({
     workFactQuery(channel, workId, "foreshadowing", getForeshadowing),
   );
   const rulesQuery = useQuery(workFactQuery(channel, workId, "rules", getRules));
+
+  const canCorrect =
+    structureActionsReady &&
+    channel !== null &&
+    !!onCorrectChapter &&
+    tocQuery.isSuccess &&
+    !tocQuery.isStale &&
+    !tocQuery.isFetching &&
+    pendingActionKey === null;
+  const dialogOpen = selectedCorrection !== null && selectedCorrection.channel === channel;
+  const confirmation =
+    dialogOpen && selectedCorrection
+      ? (tocQuery.data?.volumes
+          .flatMap((volume) => volume.chapters)
+          .flatMap((chapter) =>
+            chapter.available_actions
+              .filter((action) => action.action_id === selectedCorrection.actionId)
+              .map((action) => ({ chapter, action })),
+          )[0] ?? null)
+      : null;
 
   return (
     <aside className={styles.panel} aria-label={ARCHIVE.panelLabel}>
@@ -81,25 +126,58 @@ export function ArchiveDrawer({
               </div>
             ) : tocQuery.data.volumes.length > 0 ? (
               tocQuery.data.volumes.map((vol) => (
-                <div key={vol.id} className={styles.section}>
-                  <div className={styles.volumeHeader}>{vol.title}</div>
+                <div key={vol.slot_ref} className={styles.section}>
+                  <div className={styles.volumeHeader}>
+                    {COMMON.positionedTitle(vol.position_label, vol.title)}
+                  </div>
+                  {vol.id === null && (
+                    <div className={styles.cardDesc}>{ARCHIVE.tocUnknownVolume}</div>
+                  )}
+                  {vol.blueprint_text && (
+                    <div className={styles.cardDesc}>
+                      <MarkdownText text={vol.blueprint_text} />
+                    </div>
+                  )}
                   {vol.chapters.map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      className={styles.cardItem}
-                      onClick={() => openReading(ch.id)}
-                    >
-                      <div className={styles.cardTitle}>{ch.title}</div>
-                      {ch.summary && <div className={styles.cardSummaryClamp}>{ch.summary}</div>}
-                      <div className={styles.cardMeta}>
-                        <span>
-                          {ch.word_count
-                            ? ARCHIVE.tocWordsSuffix(ch.word_count)
-                            : ARCHIVE.tocNoAcceptedProse}
-                        </span>
-                      </div>
-                    </button>
+                    <div key={ch.slot_ref} className={styles.chapterRow}>
+                      <button
+                        type="button"
+                        className={styles.cardItem}
+                        disabled={ch.id === null}
+                        onClick={() => {
+                          if (ch.id !== null) openReading(ch.id);
+                        }}
+                      >
+                        <div className={styles.cardTitle}>
+                          {COMMON.positionedTitle(ch.position_label, ch.title)}
+                        </div>
+                        {ch.summary && <div className={styles.cardSummaryClamp}>{ch.summary}</div>}
+                        {ch.plan_text && <div className={styles.cardDesc}>{ch.plan_text}</div>}
+                        <div className={styles.cardMeta}>
+                          <span>
+                            {ch.id === null
+                              ? ARCHIVE.tocEmptyChapterPosition
+                              : ch.has_prose
+                                ? ARCHIVE.tocWordsSuffix(ch.word_count)
+                                : ARCHIVE.tocNoAcceptedProse}
+                          </span>
+                        </div>
+                      </button>
+                      {canCorrect &&
+                        channel &&
+                        ch.available_actions.map((action) => (
+                          <Button
+                            key={action.action_id}
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setSelectedCorrection({ channel, actionId: action.action_id })
+                            }
+                          >
+                            {ARCHIVE.removeEmptyChapter}
+                          </Button>
+                        ))}
+                    </div>
                   ))}
                 </div>
               ))
@@ -257,6 +335,14 @@ export function ArchiveDrawer({
                     <dd>{profileQuery.data.main_goal}</dd>
                   </div>
                 )}
+                {profileQuery.data.main_outline_text && (
+                  <div className={styles.profileRow}>
+                    <dt>{ARCHIVE.profileMainOutline}</dt>
+                    <dd>
+                      <MarkdownText text={profileQuery.data.main_outline_text} />
+                    </dd>
+                  </div>
+                )}
                 {profileQuery.data.tone_preference && (
                   <div className={styles.profileRow}>
                     <dt>{ARCHIVE.profileTone}</dt>
@@ -283,6 +369,40 @@ export function ArchiveDrawer({
           </TabsContent>
         </div>
       </Tabs>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (!open) setSelectedCorrection(null);
+        }}
+      >
+        <DialogHeader title={ARCHIVE.removeEmptyChapterTitle} />
+        <DialogBody>
+          <DialogDescription>
+            {confirmation
+              ? ARCHIVE.removeEmptyChapterDescription(
+                  COMMON.positionedTitle(
+                    confirmation.chapter.position_label,
+                    confirmation.chapter.title,
+                  ),
+                )
+              : ARCHIVE.removeEmptyChapterChanged}
+          </DialogDescription>
+        </DialogBody>
+        <DialogFooter>
+          <Button onClick={() => setSelectedCorrection(null)}>{COMMON.cancel}</Button>
+          <Button
+            variant="danger"
+            disabled={!confirmation || !canCorrect}
+            onClick={() => {
+              if (!confirmation || !canCorrect) return;
+              setSelectedCorrection(null);
+              onCorrectChapter?.(confirmation.action);
+            }}
+          >
+            {ARCHIVE.removeEmptyChapterConfirm}
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </aside>
   );
 }

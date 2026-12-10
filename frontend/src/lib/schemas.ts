@@ -18,7 +18,8 @@ export const ArtifactAdoptionEntrySchema = z
     requires_adoption: z.boolean(),
     revision_base: z.string().nullable().optional(),
     supersedes_artifact_id: z.string().nullable().optional(),
-    payload: z.record(z.string(), z.any()).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
+    adopted_effect: z.record(z.string(), z.unknown()).nullable().optional(),
     source_turn_ref: z.string().nullable().optional(),
     source_tool_result_ref: z.string().nullable().optional(),
   })
@@ -42,6 +43,15 @@ export const EditedProseItemSchema = z.object({
 });
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
+export const AdoptionPreviewSchema = z.object({ preview: z.string() });
+export const HistoricalOutlineChapterSchema = z.union([
+  z.string(),
+  z.object({
+    seq: z.number().int().positive().optional(),
+    title: z.string().optional(),
+    summary: z.string().optional(),
+  }),
+]);
 export const ProseRevisionItemsSchema = z
   .array(
     EditedProseItemSchema.extend({
@@ -108,7 +118,18 @@ export const AgentRunStateSchema = z
     work_id: z.string().min(1),
     session_id: z.string().min(1),
     parent_turn_ref: z.string().nullable().optional(),
-    goal: z.object({ text: z.string(), version: z.number().int().positive() }),
+    goal: z.object({
+      text: z.string(),
+      version: z.number().int().positive(),
+      target: z
+        .object({
+          position_label: z.string(),
+          title: z.string(),
+          goal_version: z.number().int().positive(),
+        })
+        .nullable()
+        .optional(),
+    }),
     open_question_refs: z.array(z.string()).optional(),
     waiting_question_refs: z.array(z.string()).optional(),
     runtime_live: z.boolean(),
@@ -272,16 +293,14 @@ export type TurnResult = z.infer<typeof TurnResultSchema>;
 export const AuthorActionResultSchema = z
   .object({
     received: z.boolean(),
-    action_status: z.string(),
-    duplicate: z.boolean().optional(),
-    receipt_id: z.string().nullable().optional(),
-    run_id: z.string().min(1).optional(),
-    turn_id: z.string().min(1).optional(),
+    action_status: z.enum(["adopted", "discarded", "already_resolved", "corrected"]),
+    duplicate: z.boolean(),
+    receipt_id: z.string().min(1),
+    decision_ref: z.string().optional(),
     source_turn_ref: z.string().min(1).optional(),
     target_artifact_ref: z.string().optional(),
-    agent_run_state: AgentRunStateSchema.nullable().optional(),
   })
-  .catchall(z.any());
+  .catchall(z.unknown());
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
 export const UserMessageSubmissionSchema = z
@@ -320,3 +339,162 @@ export const UserMessageSubmissionSchema = z
   })
   .strict();
 export type UserMessageSubmission = z.infer<typeof UserMessageSubmissionSchema>;
+
+// Current reading and archive wire facts. Position identities and content
+// identities are deliberately distinct. Missing facts are not zero counts.
+const FactCountSchema = z.number().int().nonnegative();
+const PositionSeqSchema = z.number().int().positive();
+
+const StructurePositionSchema = z.object({
+  slot_ref: z.string().min(1),
+  title: z.string(),
+  position_label: z.string(),
+  seq: PositionSeqSchema,
+});
+
+// The directory supplies the actual deterministic author action. It has no
+// fictional source turn or candidate identity.
+export const StructureCorrectionActionSchema = z.object({
+  action_type: z.literal("remove_empty_chapter"),
+  action_id: z.string().min(1),
+  work_id: z.string().min(1),
+  target_ref: z.string().min(1),
+  payload: z.object({
+    slot_ref: z.string().min(1),
+    owner_ref: z.string().min(1),
+    binding_revision: PositionSeqSchema,
+  }),
+});
+export type StructureCorrectionAction = z.infer<typeof StructureCorrectionActionSchema>;
+
+// One outbound author-decision contract, with distinct actual source identities.
+const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
+  enabled: true,
+  action_type: true,
+});
+const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.enum(["accept", "discard"]),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal("edit_then_accept"),
+    payload: z.union([
+      z.object({ edited_content: z.string() }),
+      z.object({ edited_items: z.array(EditedProseItemSchema).min(1) }),
+    ]),
+  }),
+]);
+export const AuthorDecisionCommandSchema = z.union([
+  CandidateDecisionCommandSchema,
+  StructureCorrectionActionSchema,
+]);
+export type AuthorDecisionAction = AdoptionAction | StructureCorrectionAction;
+
+const ChapterPositionSchema = StructurePositionSchema.extend({
+  volume_ref: z.string().min(1),
+  local_seq: PositionSeqSchema,
+  chapter_seq_complete: z.boolean(),
+  word_count: FactCountSchema,
+  summary: z.string().nullable(),
+  plan_text: z.string(),
+  available_actions: z.array(StructureCorrectionActionSchema).max(1),
+});
+
+export const TocChapterSchema = z.discriminatedUnion("occupancy", [
+  ChapterPositionSchema.extend({
+    occupancy: z.literal("empty"),
+    id: z.null(),
+    has_prose: z.null(),
+  }),
+  ChapterPositionSchema.extend({
+    occupancy: z.literal("occupied"),
+    id: z.string().min(1),
+    has_prose: z.boolean(),
+  }),
+]);
+export type TocChapter = z.infer<typeof TocChapterSchema>;
+
+const VolumePositionSchema = StructurePositionSchema.extend({
+  blueprint_text: z.string(),
+});
+
+export const TocVolumeSchema = z.discriminatedUnion("occupancy", [
+  VolumePositionSchema.extend({
+    occupancy: z.literal("empty"),
+    id: z.null(),
+    children_known: z.literal(false),
+    chapters: z.array(TocChapterSchema).max(0),
+  }),
+  VolumePositionSchema.extend({
+    occupancy: z.literal("occupied"),
+    id: z.string().min(1),
+    children_known: z.literal(true),
+    chapters: z.array(TocChapterSchema),
+  }),
+]);
+export type TocVolume = z.infer<typeof TocVolumeSchema>;
+
+export const TocDataSchema = z.object({
+  work_id: z.string().min(1),
+  work_title: z.string(),
+  total_word_count: FactCountSchema,
+  known_chapter_positions: FactCountSchema,
+  unknown_volume_positions: FactCountSchema,
+  volumes: z.array(TocVolumeSchema),
+});
+export type TocData = z.infer<typeof TocDataSchema>;
+
+export const ChapterContentSchema = z.object({
+  id: z.string().min(1),
+  work_id: z.string().min(1),
+  title: z.string(),
+  reachable: z.boolean(),
+  position_label: z.string(),
+  word_count: FactCountSchema,
+  has_prose: z.boolean(),
+  scenes: z.array(
+    z.object({
+      id: z.string().min(1),
+      title: z.string(),
+      draft_id: z.string().min(1).nullable(),
+      content: z.string(),
+      has_prose: z.boolean(),
+    }),
+  ),
+});
+export type ChapterContent = z.infer<typeof ChapterContentSchema>;
+
+export const WorkProfileSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  genre: z.string().nullable(),
+  premise: z.string().nullable(),
+  theme: z.string().nullable(),
+  main_goal: z.string().nullable(),
+  main_outline_text: z.string(),
+  core_selling_point: z.string().nullable(),
+  target_reader: z.string().nullable(),
+  tone_preference: z.string().nullable(),
+  status: z.string(),
+  revision: FactCountSchema,
+  updated_at: z.string(),
+});
+export type WorkProfile = z.infer<typeof WorkProfileSchema>;
+
+export const WorkStatsSchema = z.object({
+  words_total: FactCountSchema,
+  words_today: FactCountSchema,
+  volumes: FactCountSchema,
+  chapters: FactCountSchema,
+  volume_positions: FactCountSchema,
+  chapter_positions: FactCountSchema,
+  empty_chapter_positions: FactCountSchema,
+  unknown_volume_positions: FactCountSchema,
+  chapters_with_prose: FactCountSchema,
+  drafts_total: FactCountSchema,
+  drafts_accepted: FactCountSchema,
+  characters: FactCountSchema,
+  memory_items: FactCountSchema,
+});
+export type WorkStats = z.infer<typeof WorkStatsSchema>;

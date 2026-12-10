@@ -14,20 +14,14 @@ defmodule NovelApplication.AdoptionService do
     with {:ok, receipt} <- AdoptionRepository.decide(work_id, session_id, action) do
       if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
 
-      {:ok, Map.merge(receipt, %{received: true, receipt_id: ID.unique("rcpt")})}
+      {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
     end
   end
 
-  defp maybe_schedule_summary(
-         work_id,
-         %{kind: :prose, chapter_id: ch_id, prose_text: text, draft_ids: [_ | _]} = effect
-       ) do
-    ChapterSummaryMaintenance.schedule(%{
-      work_id: work_id,
-      chapter_id: ch_id,
-      chapter_title: Map.get(effect, :chapter_title),
-      prose_text: text
-    })
+  defp maybe_schedule_summary(work_id, %{summary_targets: targets}) do
+    Enum.each(targets, fn target ->
+      ChapterSummaryMaintenance.schedule(Map.put(target, :work_id, work_id))
+    end)
   end
 
   defp maybe_schedule_summary(_work_id, _effect), do: :ok

@@ -26,9 +26,9 @@ export function ReadingScreen() {
   const title = works?.find((work) => work.id === workId)?.title ?? null;
   const tocQuery = useQuery(workTocQuery(channel, workId));
   const toc = tocQuery.data ?? null;
-  const chapterIds = toc
-    ? toc.volumes.flatMap((volume) => volume.chapters.map((chapter) => chapter.id))
-    : null;
+  const tocView = normalizeReadingToc(toc);
+  const chapters = tocView?.chapters ?? [];
+  const chapterIds = tocView?.chapters.map((chapter) => chapter.id) ?? null;
   const contentQuery = useQuery(readingContentQuery(channel, workId, chapterIds));
   const chaptersContent = contentQuery.data ?? {};
   const failed = tocQuery.isError || contentQuery.isError;
@@ -50,11 +50,7 @@ export function ReadingScreen() {
 
   const exportState = useBookExport(channel, workId);
 
-  const tocView = normalizeReadingToc(toc);
   const totalWordCount = tocView?.totalWordCount ?? 0;
-  const audit = tocView?.audit ?? null;
-  const belowMinCount = audit ? audit.shortChapterCount + audit.emptyChapterCount : 0;
-  const chapters = tocView?.volumes.flatMap((volume) => volume.chapters) ?? [];
   const activeChapterId =
     chapters.find((chapter) => chapter.id === selectedChapterId)?.id ?? chapters[0]?.id ?? null;
   // Only a successfully read projection can establish that a work is empty.
@@ -191,45 +187,9 @@ export function ReadingScreen() {
               </span>
             </>
           )}
-          {hasContent && audit && audit.chapterCount > 0 && (
-            <>
-              <span className={styles.divider} aria-hidden="true">
-                /
-              </span>
-              {audit.meetsThreshold ? (
-                <span className={styles.milestoneMet}>{READING.milestoneMetLabel}</span>
-              ) : (
-                <span className={styles.metaText}>
-                  {READING.milestoneProgressLabel} {audit.totalWordCount.toLocaleString()} /{" "}
-                  {audit.totalTarget.toLocaleString()} {READING.wordsUnit}
-                  {belowMinCount > 0 ? ` · ${belowMinCount} ${READING.chaptersBelowMinSuffix}` : ""}
-                </span>
-              )}
-            </>
-          )}
         </div>
 
         <div className={styles.actionsGroup}>
-          {hasContent && audit && (
-            <span className={styles.metaText}>
-              {audit.missingNotApplicable
-                ? READING.auditClean
-                : [
-                    READING.auditMissingChapters(
-                      audit.missingChapterCount,
-                      audit.plannedChapterCount,
-                    ),
-                    audit.duplicateParagraphCount > 0
-                      ? READING.auditDuplicateParagraphs(audit.duplicateParagraphCount)
-                      : null,
-                    audit.duplicateChapterCount > 0
-                      ? READING.auditDuplicateChapters(audit.duplicateChapterCount)
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-            </span>
-          )}
           <Button
             variant="secondary"
             size="md"

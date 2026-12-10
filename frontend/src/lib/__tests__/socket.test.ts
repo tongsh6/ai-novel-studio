@@ -9,6 +9,7 @@ import {
   sendAgentCommand,
   sendAuthorAction,
   getToc,
+  getChapterContent,
   getWorkStats,
   exportWork,
 } from "../socket";
@@ -100,6 +101,8 @@ describe("socket client", () => {
     const { channel, pushes } = mockChannel("ok", {
       received: true,
       action_status: "adopted",
+      duplicate: false,
+      receipt_id: "receipt:adopted",
     });
 
     const res = await sendAuthorAction(channel, {
@@ -107,13 +110,112 @@ describe("socket client", () => {
       action_id: "accept:art-1",
       action_type: "accept",
       target_ref: "art-1",
+      enabled: true,
     });
     expect(res.action_status).toBe("adopted");
-    expect(pushes[0].event).toBe("author_action");
+    expect(pushes).toEqual([
+      {
+        event: "author_action",
+        payload: {
+          action: {
+            source_turn_ref: "turn-1",
+            action_id: "accept:art-1",
+            action_type: "accept",
+            target_ref: "art-1",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("submits author edits with the same delivered action identity and exact authored content", async () => {
+    const { channel, pushes } = mockChannel("ok", {
+      received: true,
+      action_status: "adopted",
+      duplicate: false,
+      receipt_id: "receipt:edited",
+    });
+    const action = {
+      source_turn_ref: "turn-1",
+      action_id: "edit_then_accept:art-1",
+      action_type: "edit_then_accept" as const,
+      target_ref: "art-1",
+      enabled: true as const,
+    };
+    await sendAuthorAction(channel, action, "原样\r\n保留。");
+    expect(pushes).toEqual([
+      {
+        event: "author_action",
+        payload: {
+          action: {
+            source_turn_ref: "turn-1",
+            action_id: "edit_then_accept:art-1",
+            action_type: "edit_then_accept",
+            target_ref: "art-1",
+            payload: { edited_content: "原样\r\n保留。" },
+          },
+        },
+      },
+    ]);
+    await expect(sendAuthorAction(channel, action)).rejects.toThrow();
+    expect(pushes).toHaveLength(1);
+  });
+
+  it("rejects missing directory facts and a different work or chapter rather than normalizing them into an empty view", async () => {
+    const wrong = mockChannel("ok", {
+      work_id: "other",
+      work_title: "测试",
+      total_word_count: 0,
+      known_chapter_positions: 0,
+      unknown_volume_positions: 0,
+      volumes: [],
+    });
+    await expect(getToc(wrong.channel, "w1")).rejects.toMatchObject({ reason: "scope_mismatch" });
+    const missing = mockChannel("ok", { work_id: "w1", volumes: [] });
+    await expect(getToc(missing.channel, "w1")).rejects.toThrow();
+    const wrongChapter = mockChannel("ok", {
+      id: "c2",
+      work_id: "w1",
+      title: "正文",
+      position_label: "第2章",
+      reachable: true,
+      word_count: 0,
+      has_prose: false,
+      scenes: [],
+    });
+    await expect(getChapterContent(wrongChapter.channel, "c1")).rejects.toMatchObject({
+      reason: "scope_mismatch",
+    });
+  });
+
+  it("submits the exact server-issued direct structure action without inventing a candidate or turn", async () => {
+    const { channel, pushes } = mockChannel("ok", {
+      received: true,
+      action_status: "corrected",
+      duplicate: false,
+      receipt_id: "interaction:decision-1",
+      decision_ref: "interaction:decision-1",
+    });
+    const action = {
+      action_type: "remove_empty_chapter" as const,
+      action_id: "actual-action",
+      work_id: "w1",
+      target_ref: "chapter:c1",
+      payload: { slot_ref: "slot:chapter:p1", owner_ref: "volume:v1", binding_revision: 1 },
+    };
+    expect((await sendAuthorAction(channel, action)).action_status).toBe("corrected");
+    expect(pushes).toEqual([{ event: "author_action", payload: { action } }]);
   });
 
   it("getToc, getWorkStats, and exportWork resolve channel replies", async () => {
-    const tocMock = mockChannel("ok", { work_id: "w1", total_word_count: 100, volumes: [] });
+    const tocMock = mockChannel("ok", {
+      work_id: "w1",
+      work_title: "测试",
+      total_word_count: 100,
+      known_chapter_positions: 0,
+      unknown_volume_positions: 0,
+      volumes: [],
+    });
     expect((await getToc(tocMock.channel, "w1")).total_word_count).toBe(100);
 
     const statsMock = mockChannel("ok", {
@@ -121,6 +223,11 @@ describe("socket client", () => {
       words_today: 100,
       volumes: 1,
       chapters: 1,
+      volume_positions: 1,
+      chapter_positions: 2,
+      empty_chapter_positions: 1,
+      unknown_volume_positions: 0,
+      chapters_with_prose: 1,
       drafts_total: 1,
       drafts_accepted: 1,
       characters: 2,

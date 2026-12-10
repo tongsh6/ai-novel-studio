@@ -18,7 +18,6 @@ defmodule NovelPersistence.Schemas.Volume do
   schema "volumes" do
     field(:work_id, :binary_id)
     field(:title, :string)
-    field(:seq, :integer)
     field(:status, :string, default: StructureStatus.planned())
     # 卷级蓝图设计态（VS-00J §2.1）：string-keyed map，nil=未立蓝图；
     # 键白名单/三态由 NovelDomain.VolumeBlueprint 归一，不在此层做自由 map 透传。
@@ -29,9 +28,8 @@ defmodule NovelPersistence.Schemas.Volume do
 
   def changeset(volume, attrs) do
     volume
-    |> cast(attrs, [:work_id, :title, :seq, :status, :blueprint])
-    |> validate_required([:work_id, :title, :seq, :status])
+    |> cast(attrs, [:work_id, :title, :status, :blueprint])
+    |> validate_required([:work_id, :title, :status])
     |> validate_inclusion(:status, StructureStatus.values())
-    |> validate_number(:seq, greater_than: 0)
   end
 end

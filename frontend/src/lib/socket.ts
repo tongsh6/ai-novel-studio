@@ -1,14 +1,36 @@
 import { Socket, Channel } from "phoenix";
+import { z } from "zod";
 import { isTauri, wsBaseUrl } from "./env";
 import {
   UserMessageSubmissionSchema,
+  AuthorActionResultSchema,
+  AuthorDecisionCommandSchema,
+  type AuthorDecisionAction,
+  type AdoptionEdit,
+  TocDataSchema,
+  ChapterContentSchema,
+  WorkProfileSchema,
+  WorkStatsSchema,
+  type TocData,
+  type ChapterContent,
+  type WorkProfile,
+  type WorkStats,
   type AgentRunState,
   type AuthorActionResult,
   type UserMessageSubmission,
 } from "./schemas";
 import type { AgentRuntimeFrame } from "./agentRunStateWire";
 
-export type { AuthorActionResult, UserMessageSubmission } from "./schemas";
+export type {
+  AuthorActionResult,
+  UserMessageSubmission,
+  TocData,
+  TocChapter,
+  TocVolume,
+  ChapterContent,
+  WorkProfile,
+  WorkStats,
+} from "./schemas";
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
@@ -296,24 +318,32 @@ export function sendAgentCommand(
   });
 }
 
-export interface AuthorActionPayload {
-  source_turn_ref: string;
-  action_id: string;
-  action_type: string;
-  target_ref?: string;
-  candidate_ref?: string;
-  idempotency_key?: string;
-  payload?: Record<string, unknown>;
-}
-
 export function sendAuthorAction(
   channel: Channel,
-  action: AuthorActionPayload,
+  action: AuthorDecisionAction,
+  editedContent?: AdoptionEdit,
 ): Promise<AuthorActionResult> {
+  const command = AuthorDecisionCommandSchema.safeParse(
+    editedContent === undefined
+      ? action
+      : {
+          ...action,
+          payload:
+            typeof editedContent === "string"
+              ? { edited_content: editedContent }
+              : { edited_items: editedContent },
+        },
+  );
+  if (!command.success) return Promise.reject(command.error);
+
   return new Promise((resolve, reject) => {
     channel
-      .push("author_action", { action }, LLM_TURN_TIMEOUT_MS)
-      .receive("ok", (response) => resolve(response as AuthorActionResult))
+      .push("author_action", { action: command.data }, LLM_TURN_TIMEOUT_MS)
+      .receive("ok", (response: unknown) => {
+        const result = AuthorActionResultSchema.safeParse(response);
+        if (result.success) resolve(result.data);
+        else reject(result.error);
+      })
       .receive("error", (error) =>
         reject(new AgentCommandError(commandErrorReasonFromPayload(error))),
       )
@@ -347,78 +377,32 @@ export function onTaskState(channel: Channel, callback: (state: TaskStateData) =
   return channel.on("task_state", (payload: TaskStateData) => callback(payload));
 }
 
-export type ChapterAuditStatus = "empty" | "short" | "ok";
-
-export interface WorkAudit {
-  stage?: string;
-  min_chapter_words?: number;
-  total_target?: number;
-  total_word_count?: number;
-  chapter_count?: number;
-  ok_chapter_count?: number;
-  short_chapter_count?: number;
-  empty_chapter_count?: number;
-  meets_threshold?: boolean;
-  planned_chapter_count?: number;
-  missing_chapter_count?: number;
-  missing_chapter_rate?: number;
-  missing_not_applicable?: boolean;
-  duplicate_paragraph_count?: number;
-  duplicate_chapter_count?: number;
-}
-
-export interface TocChapter {
-  id: string;
-  title: string;
-  seq: number;
-  word_count?: number;
-  audit_status?: ChapterAuditStatus;
-  summary?: string | null;
-}
-
-export interface TocVolume {
-  id: string;
-  title: string;
-  seq: number;
-  chapters: TocChapter[];
-}
-
-export interface TocData {
-  work_id?: string;
-  total_word_count?: number;
-  audit?: WorkAudit | null;
-  volumes: TocVolume[];
-}
-
-export function getToc(channel: Channel, workId: string): Promise<TocData> {
+// Read replies are validated at the wire boundary before entering Query.
+function readFact<T>(
+  channel: Channel,
+  event: string,
+  payload: Record<string, unknown>,
+  schema: z.ZodType<T>,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     channel
-      .push("get_toc", { work_id: workId })
-      .receive("ok", (response) => resolve(response as TocData))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_toc timeout")));
+      .push(event, payload)
+      .receive("ok", (response: unknown) => {
+        const parsed = schema.safeParse(response);
+        if (parsed.success) resolve(parsed.data);
+        else reject(parsed.error);
+      })
+      .receive("error", (error) =>
+        reject(new AgentCommandError(commandErrorReasonFromPayload(error))),
+      )
+      .receive("timeout", () => reject(new AgentCommandError("timeout")));
   });
 }
 
-export interface WritingCoordinate {
-  volume_ref: string | null;
-  volume_title: string | null;
-  chapter_title: string | null;
-  source: string;
-}
-
-export function getWritingCoordinate(
-  channel: Channel,
-  workId: string,
-): Promise<WritingCoordinate | null> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_writing_coordinate", { work_id: workId })
-      .receive("ok", (response: { coordinate?: WritingCoordinate | null }) =>
-        resolve(response?.coordinate ?? null),
-      )
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_writing_coordinate timeout")));
+export function getToc(channel: Channel, workId: string): Promise<TocData> {
+  return readFact(channel, "get_toc", { work_id: workId }, TocDataSchema).then((toc) => {
+    if (toc.work_id !== workId) throw new AgentCommandError("scope_mismatch");
+    return toc;
   });
 }
 
@@ -482,19 +466,15 @@ export function exportWork(
   });
 }
 
-export interface ChapterContent {
-  title: string;
-  word_count?: number;
-  scenes: { title: string; content: string }[];
-}
-
 export function getChapterContent(channel: Channel, chapterId: string): Promise<ChapterContent> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_chapter_content", { chapter_id: chapterId })
-      .receive("ok", (response) => resolve(response as ChapterContent))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_chapter_content timeout")));
+  return readFact(
+    channel,
+    "get_chapter_content",
+    { chapter_id: chapterId },
+    ChapterContentSchema,
+  ).then((chapter) => {
+    if (chapter.id !== chapterId) throw new AgentCommandError("scope_mismatch");
+    return chapter;
   });
 }
 
@@ -551,47 +531,15 @@ export function getRules(channel: Channel, workId: string): Promise<MemoryItemDa
   });
 }
 
-export interface WorkProfile {
-  title?: string;
-  genre?: string;
-  premise?: string | null;
-  theme?: string | null;
-  main_goal?: string | null;
-  core_selling_point?: string;
-  target_reader?: string;
-  tone_preference?: string;
-  status?: string;
-  revision?: number;
-  updated_at?: string | null;
-}
-
 export function getWorkProfile(channel: Channel, workId: string): Promise<WorkProfile> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_work_profile", { work_id: workId })
-      .receive("ok", (response) => resolve(response as WorkProfile))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_work_profile timeout")));
-  });
-}
-
-export interface WorkStats {
-  words_total: number;
-  words_today: number;
-  volumes: number;
-  chapters: number;
-  drafts_total: number;
-  drafts_accepted: number;
-  characters: number;
-  memory_items: number;
+  return readFact(channel, "get_work_profile", { work_id: workId }, WorkProfileSchema).then(
+    (profile) => {
+      if (profile.id !== workId) throw new AgentCommandError("scope_mismatch");
+      return profile;
+    },
+  );
 }
 
 export function getWorkStats(channel: Channel, workId: string): Promise<WorkStats> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_work_stats", { work_id: workId })
-      .receive("ok", (response) => resolve(response as WorkStats))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_work_stats timeout")));
-  });
+  return readFact(channel, "get_work_stats", { work_id: workId }, WorkStatsSchema);
 }

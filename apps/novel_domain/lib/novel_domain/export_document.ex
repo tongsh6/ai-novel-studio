@@ -13,6 +13,8 @@ defmodule NovelDomain.ExportDocument do
   未采纳草稿不在输入里（阅读投影口径），因此天然不会进入导出。
   """
 
+  alias NovelDomain.ProseText
+
   @empty_chapter_placeholder "（本章暂无已采纳正文）"
 
   @type scene :: %{optional(:title) => String.t() | nil, content: String.t() | nil}
@@ -61,18 +63,23 @@ defmodule NovelDomain.ExportDocument do
   end
 
   defp all_chapters(volumes) do
-    Enum.flat_map(volumes, &(Map.get(&1, :chapters) || []))
+    volumes
+    |> Enum.filter(&is_binary(&1.id))
+    |> Enum.flat_map(&(Map.get(&1, :chapters) || []))
+    |> Enum.filter(&is_binary(&1.id))
   end
 
   defp toc_lines(chapters) do
     chapters
     |> Enum.with_index(1)
-    |> Enum.map(fn {chapter, index} -> "#{index}. #{chapter.title}" end)
+    |> Enum.map(fn {chapter, index} -> "#{index}. #{display_name(chapter)}" end)
   end
 
   defp body_sections(volumes, scenes_by_chapter) do
-    Enum.flat_map(volumes, fn volume ->
-      ["# #{volume.title}", ""] ++ chapters_body(volume, scenes_by_chapter)
+    volumes
+    |> Enum.filter(&is_binary(&1.id))
+    |> Enum.flat_map(fn volume ->
+      ["# #{display_name(volume)}", ""] ++ chapters_body(volume, scenes_by_chapter)
     end)
   end
 
@@ -80,21 +87,21 @@ defmodule NovelDomain.ExportDocument do
     volume
     |> Map.get(:chapters)
     |> List.wrap()
+    |> Enum.filter(&is_binary(&1.id))
     |> Enum.flat_map(fn chapter ->
-      ["## #{chapter.title}", ""] ++ chapter_prose(chapter, scenes_by_chapter) ++ [""]
+      ["## #{display_name(chapter)}", ""] ++ chapter_prose(chapter, scenes_by_chapter) ++ [""]
     end)
   end
 
-  defp chapter_prose(chapter, scenes_by_chapter) do
-    prose =
-      scenes_by_chapter
-      |> Map.get(chapter.id, [])
-      |> Enum.map(&(&1[:content] || ""))
-      |> Enum.reject(&(String.trim(&1) == ""))
+  defp display_name(%{position_label: label, title: title}) when is_binary(label),
+    do: "#{label} #{title}"
 
-    case prose do
-      [] -> ["> #{@empty_chapter_placeholder}"]
-      sections -> Enum.intersperse(sections, "")
+  defp display_name(%{title: title}), do: title
+
+  defp chapter_prose(chapter, scenes_by_chapter) do
+    case ProseText.join(Map.get(scenes_by_chapter, chapter.id, [])) do
+      "" -> ["> #{@empty_chapter_placeholder}"]
+      text -> [text]
     end
   end
 end

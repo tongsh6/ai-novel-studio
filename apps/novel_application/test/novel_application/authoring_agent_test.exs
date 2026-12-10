@@ -13,7 +13,9 @@ defmodule NovelApplication.AuthoringAgentTest do
   }
 
   alias NovelPersistence.{AuthoringSessionLog, Repo}
-  import NovelPersistence.DataCase, only: [adopt_fixture: 2]
+
+  import NovelPersistence.DataCase,
+    only: [adopt_fixture: 2, initial_prose_fixture: 3, initial_prose_args: 3]
 
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
@@ -352,7 +354,12 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "call-read-1", name: "read_archive", arguments: %{"facet" => "characters"}}
+               %{id: "call-read-1", name: "read_archive", arguments: %{"facet" => "characters"}},
+               %{
+                 id: "call-read-structure",
+                 name: "read_archive",
+                 arguments: %{"facet" => "structure"}
+               }
              ]
            }}
 
@@ -361,6 +368,25 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert encoded =~ "沈砚"
           refute encoded =~ "他作机密人物"
 
+          assert [character] =
+                   Enum.filter(
+                     NovelCommon.RequestIR.usable_observations(ir),
+                     &(&1.content["facet"] == "characters")
+                   )
+
+          assert [source] = character.source_refs
+          source_ref = NovelCommon.RequestIR.json_value(source)["ref"]
+          assert source_ref =~ "character:"
+          args = initial_prose_args(work.id, "寒夜清账", "沈砚拨开油灯灯芯，在旧账册夹缝里摸到一张残页。")
+
+          args =
+            Map.put(args, "used_materials", [
+              %{
+                "observation_ref" => NovelCommon.RequestIR.Observation.identity(character),
+                "source_ref" => source_ref
+              }
+            ])
+
           {:ok,
            %{
              content: "",
@@ -368,12 +394,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "call-propose-1",
                  name: "propose_prose",
-                 arguments: %{
-                   "mode" => "create",
-                   "chapter_seq" => 1,
-                   "chapter_title" => "寒夜清账",
-                   "body" => "沈砚拨开油灯灯芯，在旧账册夹缝里摸到一张残页。"
-                 }
+                 arguments: args
                }
              ]
            }}
@@ -408,6 +429,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert pending["artifact_type"] == "prose_fragment"
     assert pending["adoption_status"] == "TENTATIVE"
     assert length(actions) == 3
+    assert pending["payload"]["schema_version"] == "prose-candidate/v3"
+
+    assert [%{"kind" => "character", "observation_refs" => ["observation:call-read-1"]}] =
+             pending["payload"]["material_basis"]
 
     # 严格不变量：未采纳前权威章节表为零
     assert ReadingProjectionService.chapter_directory(work.id) == []
@@ -721,8 +746,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  tool_calls: [
                    %{
                      id: "stale-question-proposal",
-                     name: "propose_prose",
-                     arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "过期内容"}
+                     name: "propose_character",
+                     arguments: %{"name" => "过期内容", "summary" => "有效但已过期的提案"}
                    }
                  ]
                }}
@@ -926,8 +951,8 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "late-proposal",
-                 name: "propose_prose",
-                 arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "不能执行的旧候选"}
+                 name: "propose_character",
+                 arguments: %{"name" => "不能执行的旧候选", "summary" => "有效但已过期的提案"}
                }
              ]
            }}
@@ -1024,8 +1049,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                tool_calls: [
                  %{
                    id: "stale-call",
-                   name: "propose_prose",
-                   arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "旧目标"}
+                   name: "propose_character",
+                   arguments: %{"name" => "旧目标", "summary" => "有效但已过期的提案"}
                  }
                ]
              }}
@@ -1441,10 +1466,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     original = "开篇。\n重复。\n末尾。"
 
     assert {:ok, %{chapter_id: chapter_id}} =
-             adopt_fixture(work.id, %{
-               artifact_type: "prose_fragment",
-               payload: %{"mode" => "create", "chapter_seq" => 1, "body" => original}
-             })
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
 
     Stub.set_handler(fn ir ->
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
@@ -1462,6 +1484,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert observation.content["chapter_id"] == chapter_id
           assert Enum.map_join(observation.content["segments"], & &1["text"]) == original
+          assert [_, %{"ref" => segment_ref}, _] = observation.content["segments"]
 
           {:ok,
            %{
@@ -1474,7 +1497,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                    "mode" => "replace_segments",
                    "chapter_id" => chapter_id,
                    "base_hash" => observation.content["base_hash"],
-                   "items" => [%{"target_segment_refs" => ["s2"], "body" => "新句。\n"}]
+                   "items" => [%{"target_segment_refs" => [segment_ref], "body" => "新句。\n"}],
+                   "used_materials" => []
                  }
                }
              ]
@@ -1500,8 +1524,17 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert res.turn_result["adoption_state"]["pending"] == []
 
-    assert [%{"payload" => %{"mode" => "replace_segments", "items" => [item]}}] =
-             NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert [
+             %{
+               "payload" => %{
+                 "schema_version" => "prose-candidate/v3",
+                 "mode" => "replace_segments",
+                 "observation_refs" => ["observation:local-revision-read"],
+                 "material_basis" => [],
+                 "items" => [item]
+               }
+             }
+           ] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
 
     assert item["before"] == "重复。\n"
     assert item["body"] == "新句。\n"

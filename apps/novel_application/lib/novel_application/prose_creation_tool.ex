@@ -1,0 +1,169 @@
+defmodule NovelApplication.ProseCreationTool do
+  @moduledoc "Compose actual first-prose target and existing structure proposal; no default object writer."
+  alias NovelApplication.{ReadingProjectionService, SessionHistory, StructureTool}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
+  alias NovelDomain.{ProseCreation, StructureProposal}
+  alias NovelPersistence.{AdoptionRepository, WorkStructureRepo}
+
+  def prepare(work_id, %{"reservation_ref" => "artifact:" <> id} = args, request) do
+    with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
+         {:ok, entry} <- AdoptionRepository.structure_candidate(work_id, id) do
+      prepare_reserved_snapshot(state, args, entry, request)
+    end
+  end
+
+  def prepare(work_id, args, request) do
+    with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
+         {:ok, structure} <- structure(state, args, request),
+         {:ok, {:chapter, id}} <- ProseCreation.resolve(args["chapter_ref"], locals(structure)),
+         {:ok, prior} <- prior(state, id),
+         {:ok, refs} <- qualify_prior(work_id, prior, request),
+         {:ok, payload} <- ProseCreation.prepare(state, args, structure, prior) do
+      {:ok, Map.put(payload, "observation_refs", refs)}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_prose_target}
+    end
+  end
+
+  @doc "Prepare against an actually supplied pending reservation. The projected plan is not written or returned as canon."
+  def prepare_reserved_snapshot(state, args, entry, %RequestIR{} = request) do
+    ref = args["reservation_ref"]
+
+    with true <- request.run[:work_id] == state.work_id || {:error, :structure_scope_mismatch},
+         true <-
+           entry["adoption_status"] == "TENTATIVE" ||
+             {:error, :structure_reservation_not_pending_read_current},
+         true <-
+           (entry["artifact_type"] == "structure" and
+              StructureProposal.qualified_candidate?(entry["payload"])) ||
+             {:error, :invalid_structure_candidate},
+         %{} = receipt <-
+           reservation_receipt(request, entry, ref) ||
+             {:error, :structure_reservation_read_required},
+         {:ok, proposed} <- StructureProposal.replay(state, entry["payload"]),
+         {:ok, %{payload: _} = child} <-
+           StructureProposal.prepare(proposed.next, args["structure"]),
+         {:ok, binding} <- reserved_binding(entry["payload"], child.payload["basis"]),
+         qualified <-
+           put_in(child.payload["basis"], [
+             Map.put(binding, "observation_refs", [Observation.identity(receipt.observation)])
+           ]),
+         {:ok, payload} <-
+           ProseCreation.prepare(
+             proposed.next,
+             Map.delete(args, "reservation_ref"),
+             qualified,
+             nil
+           ),
+         true <-
+           planned_chapter?(payload, qualified, binding["target_ref"]) ||
+             {:error, :invalid_reserved_prose_target} do
+      {:ok,
+       Map.merge(payload, %{
+         "observation_refs" => [],
+         "reservation_ref" => ref,
+         "reservation_observation_ref" => Observation.identity(receipt.observation)
+       })}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_reserved_prose_target}
+    end
+  end
+
+  def prepare_reserved_snapshot(_, _, _, _), do: {:error, :structure_reservation_read_required}
+
+  defp reservation_receipt(request, entry, ref) do
+    Enum.find(SessionHistory.proposal_receipts(request), fn r ->
+      r.artifact_ref == ref and ref == "artifact:" <> entry["artifact_id"] and
+        r.source_session_id == request.run[:session_id] and
+        r.source_session_id == entry["source_session_id"] and
+        r.source_turn_ref == entry["source_turn_ref"] and
+        r.source_tool_result_ref == entry["source_tool_result_ref"] and
+        r.content["artifact_type"] == "structure" and
+        r.content["structure_changes"] == entry["payload"]["structure_changes"]
+    end)
+  end
+
+  # Only one new empty chapter slot of the supplied reservation can be the
+  # existing target of this child. No other owner/order/material is granted.
+  defp reserved_binding(parent, [
+         %{
+           "kind" => "binding",
+           "target_ref" => "slot:chapter:" <> _ = ref,
+           "value" => %{"object_ref" => nil}
+         } = binding
+       ]) do
+    case Enum.find(parent["structure_changes"], &(&1["slot_ref"] == ref)) do
+      %{"before" => nil, "after" => %{"object_ref" => nil}} ->
+        {:ok, binding}
+
+      _ ->
+        {:error, :invalid_reserved_prose_target}
+    end
+  end
+
+  defp reserved_binding(_, _), do: {:error, :invalid_reserved_prose_target}
+
+  defp planned_chapter?(payload, child, ref) do
+    chapter = "chapter:" <> payload["chapter_id"]
+
+    Enum.count(child.created_objects, &match?(%{object_ref: {:chapter, _}}, &1)) == 1 and
+      Enum.all?(
+        child.created_objects,
+        &match?(%{object_ref: {kind, _}} when kind in [:chapter, :scene], &1)
+      ) and
+      Enum.any?(child.payload["structure_changes"], fn change ->
+        change["slot_ref"] == ref and get_in(change, ["after", "object_ref"]) == chapter
+      end)
+  end
+
+  defp structure(state, args, request) do
+    case Map.fetch(args, "structure") do
+      :error ->
+        {:ok, nil}
+
+      {:ok, input} ->
+        case StructureTool.prepare_snapshot(state, input, request) do
+          {:ok, :no_change} -> {:error, :invalid_prose_structure_operation}
+          result -> result
+        end
+    end
+  end
+
+  defp locals(nil), do: %{}
+  defp locals(plan), do: plan.local_refs
+
+  defp prior(state, id) do
+    if Enum.any?(state.chapters, &(&1.id == id)),
+      do: ReadingProjectionService.chapter_content(id, state.work_id),
+      else: {:ok, nil}
+  end
+
+  defp qualify_prior(_, nil, _), do: {:ok, []}
+
+  defp qualify_prior(work_id, chapter, %RequestIR{} = request) do
+    refs =
+      if request.run[:work_id] == work_id do
+        request
+        |> RequestIR.usable_observations()
+        |> Enum.filter(fn obs ->
+          content = obs.content
+
+          content["tool"] == "read_chapter" and content["chapter_id"] == chapter.id and
+            content["base_hash"] == chapter.base_hash and
+            Observation.source_version(obs) == ReadingProjectionService.material_version(chapter)
+        end)
+        |> Enum.map(&Observation.identity/1)
+        |> Enum.filter(&is_binary/1)
+        |> Enum.uniq()
+      else
+        []
+      end
+
+    if refs == [], do: {:error, :prose_read_required}, else: {:ok, refs}
+  end
+
+  defp qualify_prior(_, _, _), do: {:error, :prose_read_required}
+end

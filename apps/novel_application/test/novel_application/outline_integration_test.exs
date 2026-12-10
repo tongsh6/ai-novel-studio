@@ -1,0 +1,995 @@
+defmodule NovelApplication.OutlineIntegrationTest do
+  use ExUnit.Case, async: false
+
+  import Ecto.Query
+  import NovelPersistence.DataCase, only: [adopt_fixture: 2]
+  alias Ecto.Adapters.SQL.Sandbox
+  alias NovelPersistence.Repo
+
+  alias NovelApplication.{AgentTools, WorkArchiveService}
+  alias NovelCommon.RequestIR
+  alias NovelDomain.Outline
+  alias NovelFoundation.ID
+
+  alias NovelPersistence.{
+    AdoptionRepository,
+    InteractionRepo,
+    ReadingProjectionRepo,
+    WorkArchiveRepo,
+    WorkRepo,
+    WorkSessionRepo
+  }
+
+  alias NovelPersistence.Schemas.{
+    Chapter,
+    ChapterSlot,
+    Draft,
+    Interaction,
+    Scene,
+    SceneSlot,
+    Volume,
+    VolumeSlot,
+    Work,
+    WorkSession
+  }
+
+  setup tags do
+    independent = tags[:independent_transaction] == true
+    owner = Sandbox.start_owner!(Repo, shared: true, sandbox: not independent)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
+    {:ok, work} = WorkRepo.create(%{title: "B93 · 短事务合成验收"})
+
+    # Independent transaction tests need committed fixtures and post-failure
+    # reads, rather than an outer Sandbox transaction masking the rollback.
+    if independent do
+      on_exit(fn ->
+        Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
+        Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work.id))
+
+        for schema <- [
+              SceneSlot,
+              ChapterSlot,
+              VolumeSlot,
+              Draft,
+              Scene,
+              Chapter,
+              Volume,
+              WorkSession
+            ] do
+          Repo.delete_all(from(x in schema, where: x.work_id == ^work.id))
+        end
+
+        Repo.delete_all(from(w in Work, where: w.id == ^work.id))
+      end)
+    end
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    %{work: work, session: session}
+  end
+
+  defp propose(work, session, name, args, request) do
+    AgentTools.execute(name, args, ID.unique("call"), %{
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: if(request, do: request.run[:parent_turn_ref], else: ID.unique("turn")),
+      actual_request: request
+    })
+  end
+
+  defp accept(work, session, result) do
+    assert result.observation.status == "ok"
+    assert is_map(result.artifact)
+    action = persist(work, session, result.artifact)
+
+    assert {:ok, %{action_status: "adopted"} = receipt} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    {receipt, action}
+  end
+
+  defp toc_chapters(work) do
+    work.id |> ReadingProjectionRepo.toc() |> Map.fetch!(:volumes) |> Enum.flat_map(& &1.chapters)
+  end
+
+  defp create_ops(owner, key, title, position \\ %{"kind" => "last"}) do
+    [
+      %{"op" => "reserve", "owner_ref" => owner, "position" => position, "as" => key <> "-slot"},
+      %{
+        "op" => "create_attach",
+        "slot_ref" => "local:" <> key <> "-slot",
+        "as" => key,
+        "object" => %{"title" => title}
+      }
+    ]
+  end
+
+  defp seed_outline(work, session, volumes) do
+    {ops, designs} =
+      Enum.with_index(volumes, 1)
+      |> Enum.reduce({[], []}, fn {{title, chapters}, i}, {ops, designs} ->
+        volume = "v#{i}"
+        chapter_specs = Enum.with_index(chapters, 1)
+
+        chapter_ops =
+          Enum.flat_map(chapter_specs, fn {name, n} ->
+            create_ops("local:" <> volume, "#{volume}-c#{n}", name)
+          end)
+
+        chapter_designs =
+          Enum.map(chapter_specs, fn {name, n} ->
+            %{"target_ref" => "local:#{volume}-c#{n}", "summary" => "章纲" <> name}
+          end)
+
+        {ops ++ create_ops("work:" <> work.id, volume, title) ++ chapter_ops,
+         designs ++
+           [
+             %{
+               "target_ref" => "local:" <> volume,
+               "blueprint" => %{"goal_conflict" => "规划" <> title}
+             }
+             | chapter_designs
+           ]}
+      end)
+
+    args = %{"structure" => %{"operations" => ops}, "designs" => designs}
+
+    result =
+      propose(
+        work,
+        session,
+        "propose_outline",
+        args,
+        read_request(work, session, [{"read_archive", %{"facet" => "structure"}}])
+      )
+
+    {receipt, action} = accept(work, session, result)
+    {result, receipt, action}
+  end
+
+  defp fill_args(slot_ref, title, body) do
+    %{
+      "mode" => "create",
+      "chapter_ref" => "local:chapter",
+      "scene_ref" => "local:scene",
+      "body" => body,
+      "used_materials" => [],
+      "structure" => %{
+        "operations" => [
+          %{
+            "op" => "create_attach",
+            "slot_ref" => slot_ref,
+            "as" => "chapter",
+            "object" => %{"title" => title}
+          }
+          | create_ops("local:chapter", "scene", "开场")
+        ]
+      }
+    }
+  end
+
+  defp write_existing_chapter(work, session, chapter_id, body) do
+    request =
+      read_request(work, session, [
+        {"read_archive", %{"facet" => "structure"}},
+        {"read_chapter", %{"chapter_id" => chapter_id}},
+        {"read_archive",
+         %{
+           "facet" => "chapters",
+           "target_ref" => "chapter:" <> chapter_id,
+           "for_operation" => "propose_prose"
+         }}
+      ])
+
+    assert [chapter] =
+             Enum.filter(
+               RequestIR.usable_observations(request),
+               &(&1.content["tool"] == "read_chapter")
+             )
+
+    ref = "chapter:" <> chapter_id
+
+    args = %{
+      "mode" => "create",
+      "chapter_ref" => ref,
+      "scene_ref" => "local:scene",
+      "base_hash" => chapter.content["base_hash"],
+      "body" => body,
+      "used_materials" => [],
+      "structure" => %{"operations" => create_ops(ref, "scene", "开场")}
+    }
+
+    result = propose(work, session, "propose_prose", args, request)
+    accept(work, session, result)
+  end
+
+  # The persistence boundary receives the exact artifact generated by the real
+  # tool. No substitute writer, replacement identity or fabricated read basis.
+  defp persist(work, session, artifact) do
+    turn = artifact["source_turn_ref"]
+    id = artifact["artifact_id"]
+
+    actions =
+      for kind <- ["accept", "discard"] do
+        %{
+          "action_id" => "#{kind}:#{id}",
+          "action_type" => kind,
+          "source_turn_ref" => turn,
+          "target_ref" => id,
+          "enabled" => true,
+          "idempotency_key" => "#{kind}:#{turn}:#{id}"
+        }
+      end
+
+    {:ok, _} =
+      InteractionRepo.record_turn_result(%{
+        work_id: work.id,
+        session_id: session.id,
+        turn_id: turn,
+        turn_result: %{
+          "turn_id" => turn,
+          "phase" => "completed",
+          "status" => "completed",
+          "assistant_message" => %{"text" => "候选已生成"},
+          "adoption_state" => %{"pending" => [artifact], "resolved" => []},
+          "available_actions" => actions
+        }
+      })
+
+    hd(actions)
+  end
+
+  # These tests use the real tool read results and the selected RequestIR.
+  # No fixture stamps observation qualifications on a proposal.
+  defp read_request(work, session, reads) do
+    turn = ID.unique("turn")
+    goal = %{version: 1, source_ref: "author_input:" <> turn, text: "依据已采纳材料创作"}
+
+    run = %{
+      work_id: work.id,
+      workspace_id: work.id,
+      session_id: session.id,
+      run_id: ID.unique("run"),
+      parent_turn_ref: turn,
+      goal: goal
+    }
+
+    messages = [
+      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+      RequestIR.message(:user, :author, [RequestIR.text_block(goal.text)], %{
+        source_refs: [%{ref: goal.source_ref}]
+      })
+    ]
+
+    build = fn msgs ->
+      source =
+        RequestIR.new(%{
+          context_scope: :session,
+          run: run,
+          system:
+            RequestIR.system_envelope(instructions: "根据实际材料创作", run_role: "authoring_agent"),
+          messages: RequestIR.MessageCoverage.annotate(msgs, run),
+          tools: AgentTools.specs()
+        })
+
+      assert {:ok, selected} = RequestIR.select_supply(source)
+      selected
+    end
+
+    {_, request} =
+      Enum.reduce(reads, {messages, build.(messages)}, fn {name, args}, current ->
+        read_pages(work, session, name, args, current, build)
+      end)
+
+    request
+  end
+
+  defp read_pages(work, session, name, args, {messages, request}, build) do
+    call = ID.unique("call")
+
+    out =
+      AgentTools.execute(name, args, call, %{
+        work_id: work.id,
+        session_id: session.id,
+        turn_id: request.run[:parent_turn_ref],
+        actual_request: request
+      })
+
+    assert out.observation.status in ["ok", "partial"]
+    version = RequestIR.Tools.schema_version(request, name)
+
+    messages =
+      messages ++
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(name, args, call, version)
+          ]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.observation_block(call, out.observation)
+          ])
+        ]
+
+    current = {messages, build.(messages)}
+
+    case Map.get(out.observation, :next_offset) do
+      nil -> current
+      offset -> read_pages(work, session, name, Map.put(args, "offset", offset), current, build)
+    end
+  end
+
+  defp structure_read(work, session),
+    do: read_request(work, session, [{"read_archive", %{"facet" => "structure"}}])
+
+  defp outline_read(work, session, ref),
+    do:
+      read_request(work, session, [{"read_archive", %{"facet" => "outline", "target_ref" => ref}}])
+
+  test "only actual selected literary facts constrain later author adoption", %{
+    work: work,
+    session: session
+  } do
+    alias NovelCommon.RequestIR.MessageCoverage
+    alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
+    alias NovelPersistence.WorkStructureRepo
+
+    [volume, chapter, scene] =
+      Enum.map(["卷", "渡口", "登船"], fn title ->
+        %{id: ID.uuid(), work_id: work.id, title: title, status: StructureStatus.planned()}
+      end)
+
+    [vs, cs, ss] = Enum.map([:volume, :chapter, :scene], &{:slot, &1, ID.uuid()})
+
+    assert {:ok, {:ok, _}} =
+             Repo.transaction(fn ->
+               WorkStructureRepo.apply_slots(
+                 work.id,
+                 [
+                   {:reserve, vs, {:work, work.id}, :last},
+                   {:create_attach, vs, volume},
+                   {:reserve, cs, {:volume, volume.id}, :last},
+                   {:create_attach, cs, chapter},
+                   {:reserve, ss, {:chapter, chapter.id}, :last},
+                   {:create_attach, ss, scene}
+                 ],
+                 []
+               )
+             end)
+
+    %Draft{}
+    |> Draft.changeset(%{
+      work_id: work.id,
+      scene_id: scene.id,
+      content: "他到达渡口。",
+      status: AdoptionStatus.accepted(),
+      revision: 1
+    })
+    |> Repo.insert!()
+
+    character = fn name, summary, id ->
+      payload = %{"name" => name, "summary" => summary}
+      payload = if id, do: Map.put(payload, "character_id", id), else: payload
+
+      assert {:ok, %{character_id: actual}} =
+               adopt_fixture(work.id, %{artifact_type: "character_seed", payload: payload})
+
+      actual
+    end
+
+    a = character.("船夫", "不愿夜航", nil)
+    b = character.("客栈掌柜", "收留旅人", nil)
+
+    propose_prose = fn text ->
+      turn = ID.unique("turn")
+
+      run = %{
+        work_id: work.id,
+        workspace_id: work.id,
+        session_id: session.id,
+        run_id: ID.unique("run"),
+        parent_turn_ref: turn
+      }
+
+      context = %{work_id: work.id, session_id: session.id, turn_id: turn}
+      read_args = %{"chapter_id" => chapter.id}
+      archive_args = %{"facet" => "characters"}
+      read = AgentTools.execute("read_chapter", read_args, ID.unique("call"), context).observation
+
+      archive =
+        AgentTools.execute("read_archive", archive_args, ID.unique("call"), context).observation
+
+      assert read.status == "ok" and archive.status == "ok"
+
+      messages =
+        [
+          RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+          RequestIR.message(:user, :author, [RequestIR.text_block("续写渡口")])
+        ] ++
+          Enum.flat_map(
+            [
+              {"read_chapter", read_args, "tools/v1", read},
+              {"read_archive", archive_args, "read_archive/v4", archive}
+            ],
+            fn {name, args, version, obs} ->
+              [
+                RequestIR.message(:assistant, :model, [
+                  RequestIR.tool_call_block(name, args, obs.call_id, version)
+                ]),
+                RequestIR.message(:tool, :tool_result, [
+                  RequestIR.observation_block(obs.call_id, obs)
+                ])
+              ]
+            end
+          )
+
+      source =
+        RequestIR.new(%{
+          context_scope: :session,
+          run: run,
+          system:
+            RequestIR.system_envelope(instructions: "基于真实材料续写", run_role: "authoring_agent"),
+          messages: MessageCoverage.annotate(messages, run),
+          tools: AgentTools.specs()
+        })
+
+      assert {:ok, selected} = RequestIR.select_supply(source)
+
+      result =
+        AgentTools.execute(
+          "propose_prose",
+          %{
+            "mode" => "append",
+            "chapter_id" => chapter.id,
+            "base_hash" => read.content["base_hash"],
+            "body" => text,
+            "used_materials" => [
+              %{
+                "observation_ref" => "observation:" <> archive.call_id,
+                "source_ref" => "character:" <> a
+              }
+            ]
+          },
+          ID.unique("call"),
+          Map.put(context, :actual_request, selected)
+        )
+
+      assert result.observation.status == "ok"
+
+      assert [%{"kind" => "character", "ref" => "character:" <> ^a}] =
+               result.artifact["payload"]["material_basis"]
+
+      {result.artifact["artifact_id"], persist(work, session, result.artifact)}
+    end
+
+    {_first, action} = propose_prose.("船夫摇头。")
+    assert ^b = character.("客栈掌柜", "决定离开客栈", b)
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert {:ok, %{content: "他到达渡口。\n\n船夫摇头。"} = committed} =
+             ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+
+    {second, action} = propose_prose.("他只好等到天亮。")
+    assert ^a = character.("船夫", "愿意夜航", a)
+
+    assert {:error, :creative_material_stale} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert {:ok, ^committed} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+
+    assert Enum.any?(
+             AdoptionRepository.inbox(work.id).pending_adoptions,
+             &(&1["artifact_id"] == second)
+           )
+  end
+
+  test "outline and prose materialization compose explicit positions and independent late chapter adoption",
+       %{work: work, session: session} do
+    first =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        NovelPersistence.DataCase.initial_prose_args(work.id, "首章", "雨落在旧账册上。"),
+        structure_read(work, session)
+      )
+
+    {receipt, _} = accept(work, session, first)
+    first_id = receipt.effect.chapter_id
+    assert first_id == first.artifact["payload"]["chapter_id"]
+
+    # The old numeric create shape is not a position or an authorization.
+    assert %{artifact: nil, observation: %{status: "unavailable"}} =
+             propose(
+               work,
+               session,
+               "propose_prose",
+               %{"mode" => "create", "chapter_seq" => 3, "body" => "旧格式", "used_materials" => []},
+               structure_read(work, session)
+             )
+
+    reserve = %{
+      "structure" => %{
+        "operations" =>
+          create_ops("work:" <> work.id, "v2", "第二卷") ++
+            [
+              %{"op" => "reserve", "owner_ref" => "local:v2", "position" => %{"kind" => "last"}},
+              %{"op" => "reserve", "owner_ref" => "local:v2", "position" => %{"kind" => "last"}}
+            ]
+      },
+      "designs" => [%{"target_ref" => "local:v2", "blueprint" => %{"goal_conflict" => "查清账册"}}]
+    }
+
+    proposal = propose(work, session, "propose_outline", reserve, structure_read(work, session))
+    accept(work, session, proposal)
+
+    assert [first_row, gap, future] = toc_chapters(work)
+    assert first_row.id == first_id
+    assert gap.id == nil and future.id == nil
+    assert Enum.map([first_row, gap, future], & &1.seq) == [1, 2, 3]
+
+    earlier =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        fill_args(gap.slot_ref, "补写", "他收好旧账。"),
+        structure_read(work, session)
+      )
+
+    later =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        fill_args(future.slot_ref, "后章", "他终于查清真相。"),
+        read_request(work, session, [
+          {"read_archive", %{"facet" => "structure"}},
+          {"read_archive",
+           %{
+             "facet" => "chapters",
+             "target_ref" => future.slot_ref,
+             "for_operation" => "propose_prose"
+           }}
+        ])
+      )
+
+    assert earlier.observation.status == "ok" and later.observation.status == "ok"
+    first_action = persist(work, session, earlier.artifact)
+    last_action = persist(work, session, later.artifact)
+
+    assert {:ok, %{action_status: "adopted", effect: %{chapter_id: late_id}}} =
+             AdoptionRepository.decide(work.id, session.id, last_action)
+
+    assert [_, %{id: nil}, %{id: ^late_id}] = toc_chapters(work)
+
+    assert {:ok, %{action_status: "adopted", effect: %{chapter_id: early_id}}} =
+             AdoptionRepository.decide(work.id, session.id, first_action)
+
+    assert Enum.map(toc_chapters(work), &{&1.seq, &1.id}) ==
+             [{1, first_id}, {2, early_id}, {3, late_id}]
+
+    assert {:ok, %{content: "他终于查清真相。"}} = ReadingProjectionRepo.chapter_content(late_id, work.id)
+
+    assert {:ok, %{content: "雨落在旧账册上。"}} =
+             ReadingProjectionRepo.chapter_content(first_id, work.id)
+  end
+
+  test "actual insertion and cross-volume rename/move preserve existing chapter designs and accepted prose",
+       %{work: work, session: session} do
+    seed_outline(work, session, [{"第一卷", ~w(A B C D)}, {"第二卷", ["E"]}])
+    assert [a, b, c, d, e] = toc_chapters(work)
+    assert [v1, v2] = ReadingProjectionRepo.toc(work.id).volumes
+    write_existing_chapter(work, session, c.id, "账册上的旧印未干。")
+    assert {:ok, before_prose} = ReadingProjectionRepo.chapter_content(c.id, work.id)
+    assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    operations =
+      create_ops("volume:" <> v1.id, "new", "群像", %{
+        "kind" => "after",
+        "anchor_slot_ref" => b.slot_ref
+      }) ++
+        [
+          %{
+            "op" => "move_slot",
+            "slot_ref" => d.slot_ref,
+            "owner_ref" => "volume:" <> v2.id,
+            "position" => %{"kind" => "before", "anchor_slot_ref" => e.slot_ref}
+          },
+          %{"op" => "rename_object", "object_ref" => "chapter:" <> d.id, "title" => "新名"}
+        ]
+
+    input = %{
+      "structure" => %{"operations" => operations},
+      "designs" => [%{"target_ref" => "local:new", "summary" => "众人夜议"}]
+    }
+
+    assert %{artifact: nil, observation: %{status: "unavailable"}} =
+             propose(work, session, "propose_outline", input, nil)
+
+    p = propose(work, session, "propose_outline", input, structure_read(work, session))
+    assert p.observation.status == "ok"
+    assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
+    {receipt, action} = accept(work, session, p)
+    assert receipt.effect.structure_changes == p.artifact["payload"]["structure_changes"]
+    assert p.observation.content["structure_changes"] == receipt.effect.structure_changes
+
+    rows = toc_chapters(work)
+    assert Enum.map(rows, & &1.title) == ["A", "B", "群像", "C", "新名", "E"]
+    assert Enum.map(rows, & &1.seq) == Enum.to_list(1..6)
+    [a2, b2, new, c2, d2, e2] = rows
+    assert [a2.id, b2.id, c2.id, d2.id, e2.id] == [a.id, b.id, c.id, d.id, e.id]
+    assert d2.slot_ref == d.slot_ref
+    assert new.volume_ref == "volume:" <> v1.id
+    assert d2.volume_ref == "volume:" <> v2.id
+
+    assert {:ok, committed} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    for old <- before.chapters do
+      actual = Enum.find(committed.chapters, &(&1.id == old.id))
+      assert actual == if(old.id == d.id, do: %{old | title: "新名"}, else: old)
+    end
+
+    assert {:ok, after_prose} = ReadingProjectionRepo.chapter_content(c.id, work.id)
+
+    assert {after_prose.content, after_prose.base_hash, after_prose.scenes} ==
+             {before_prose.content, before_prose.base_hash, before_prose.scenes}
+
+    assert {:ok, %{action_status: "already_resolved"}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert {:ok, ^committed} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    rename = %{
+      "structure" => %{
+        "operations" => [
+          %{"op" => "rename_object", "object_ref" => "chapter:" <> c.id, "title" => "夜雨疑账"}
+        ]
+      }
+    }
+
+    renamed = propose(work, session, "propose_outline", rename, structure_read(work, session))
+    accept(work, session, renamed)
+    assert {:ok, renamed_prose} = ReadingProjectionRepo.chapter_content(c.id, work.id)
+
+    assert renamed_prose.content == before_prose.content and
+             renamed_prose.base_hash == before_prose.base_hash
+
+    assert Enum.map(toc_chapters(work), & &1.id) == Enum.map(rows, & &1.id)
+  end
+
+  test "actual candidate, decision, persisted outline and later chapter design share identities",
+       %{work: work, session: session} do
+    ref = "main_outline:" <> work.id
+
+    input = %{
+      "main_outline" => %{
+        "target_ref" => ref,
+        "synopsis" => "查账追索真相",
+        "plot_points" => [
+          %{"mode" => "create", "content" => "发现假账"},
+          %{"mode" => "create", "content" => "调查证人"}
+        ]
+      }
+    }
+
+    assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert before.main_outline == %{} and before.chapters == [] and before.volumes == []
+    assert {:ok, initial_version} = Outline.owner_version(before, ref)
+
+    # VS-00J: when the entire design is actually absent, the application may
+    # establish that empty basis without requiring a redundant model read.
+    initial = propose(work, session, "propose_outline", input, read_request(work, session, []))
+    assert %{"artifact_type" => "outline", "artifact_id" => aid} = initial.artifact
+
+    assert [
+             %{
+               "target_ref" => ^ref,
+               "source_version" => ^initial_version,
+               "observation_refs" => []
+             }
+           ] = initial.artifact["payload"]["basis"]
+
+    assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
+    {receipt, action} = accept(work, session, initial)
+    assert {:ok, canon} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert canon.chapters == [] and canon.volumes == []
+    assert canon.main_outline["source_ref"] == "artifact:" <> aid
+
+    # An existing formal design is not covered by the first-design exception.
+    changed = %{"main_outline" => %{"target_ref" => ref, "synopsis" => "擅自替换既有大纲"}}
+
+    assert %{artifact: nil, observation: %{status: "unavailable"}} =
+             propose(work, session, "propose_outline", changed, read_request(work, session, []))
+
+    assert {:ok, ^canon} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    proposed_nodes = initial.artifact["payload"]["main_outline"]["plot_points"]
+
+    assert Enum.map(canon.main_outline["plot_points"], &("plot_point:" <> &1["id"])) ==
+             Enum.map(proposed_nodes, & &1["target_ref"])
+
+    assert [%{target_ref: ^ref, before_version: prior, after_version: after_version}] =
+             receipt.effect.material_versions
+
+    assert {:ok, ^prior} = Outline.owner_version(before, ref)
+    assert {:ok, ^after_version} = Outline.owner_version(canon, ref)
+    assert prior != after_version
+    assert {:ok, %{text: text}} = WorkArchiveService.read(work.id, "outline", 0, ref)
+    assert text =~ "查账追索真相"
+    assert WorkArchiveRepo.profile(work.id).main_outline_text =~ "发现假账"
+    refute WorkArchiveRepo.profile(work.id).main_outline_text =~ "plot_point:"
+
+    assert {:ok, %{action_status: "already_resolved", duplicate: true}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    {structure, _, _} = seed_outline(work, session, [{"第一卷", Enum.map(1..12, &"计划#{&1}")}])
+    rows = toc_chapters(work)
+    assert Enum.map(rows, & &1.seq) == Enum.to_list(1..12)
+    assert [%{id: vid}] = ReadingProjectionRepo.toc(work.id).volumes
+    assert Enum.all?(rows, &(&1.volume_ref == "volume:" <> vid))
+
+    assert Enum.map(structure.artifact["payload"]["designs"] |> Enum.drop(1), & &1["target_ref"]) ==
+             Enum.map(rows, &("chapter:" <> &1.id))
+
+    [chapter | _] = rows
+    write_existing_chapter(work, session, chapter.id, "雨声落在窗沿。")
+    assert {:ok, prose_before} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    chapter_ref = "chapter:" <> chapter.id
+
+    edit = %{
+      "designs" => [
+        %{
+          "target_ref" => chapter_ref,
+          "plan_direction" => %{
+            "emotion" => "紧张",
+            "scene_plans" => [%{"mode" => "create", "title" => "调查计划"}]
+          }
+        }
+      ]
+    }
+
+    assert %{artifact: nil, observation: %{status: "unavailable"}} =
+             propose(work, session, "propose_outline", edit, nil)
+
+    revised =
+      propose(work, session, "propose_outline", edit, outline_read(work, session, chapter_ref))
+
+    accept(work, session, revised)
+
+    assert {:ok, final} = WorkArchiveRepo.outline_snapshot(work.id)
+    actual = Enum.find(final.chapters, &(&1.id == chapter.id))
+    assert actual.plan_direction["emotion"] == "紧张"
+    assert [%{"id" => scene_plan_id}] = actual.plan_direction["scene_plans"]
+
+    assert {:ok, %{text: node_text}} =
+             WorkArchiveService.read(work.id, "outline", 0, "scene_plan:" <> scene_plan_id)
+
+    assert node_text =~ "调查计划"
+    assert Enum.map(toc_chapters(work), & &1.id) == Enum.map(rows, & &1.id)
+    assert {:ok, prose_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    assert prose_before.content == prose_after.content
+    assert prose_before.base_hash == prose_after.base_hash
+    assert Enum.map(prose_before.scenes, & &1.id) == Enum.map(prose_after.scenes, & &1.id)
+    assert Repo.aggregate(from(s in Scene, where: s.work_id == ^work.id), :count) == 1
+  end
+
+  test "two real candidates based on the same owner cannot overwrite the newly adopted design",
+       %{work: work, session: session} do
+    ref = "main_outline:" <> work.id
+    input = fn text -> %{"main_outline" => %{"target_ref" => ref, "synopsis" => text}} end
+
+    seed =
+      propose(work, session, "propose_outline", input.("初始方向"), outline_read(work, session, ref))
+
+    accept(work, session, seed)
+
+    first =
+      propose(
+        work,
+        session,
+        "propose_outline",
+        input.("作者确认的新方向"),
+        outline_read(work, session, ref)
+      )
+
+    second =
+      propose(
+        work,
+        session,
+        "propose_outline",
+        input.("另一旧基线方向"),
+        outline_read(work, session, ref)
+      )
+
+    assert first.observation.status == "ok" and second.observation.status == "ok"
+    first_action = persist(work, session, first.artifact)
+    second_action = persist(work, session, second.artifact)
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, session.id, first_action)
+
+    assert {:error, :outline_basis_stale} =
+             AdoptionRepository.decide(work.id, session.id, second_action)
+
+    assert {:ok, canon} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert canon.main_outline["synopsis"] == "作者确认的新方向"
+    assert canon.main_outline["source_ref"] == "artifact:" <> first.artifact["artifact_id"]
+    assert [%{"artifact_id" => unresolved}] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert unresolved == second.artifact["artifact_id"]
+  end
+
+  @tag independent_transaction: true
+  test "failure after a chapter slot is freed and before final order commits restores the whole directory",
+       %{work: work, session: session} do
+    seed_outline(work, session, [{"卷", ~w(A B C)}])
+    assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert [%{id: vid}] = ReadingProjectionRepo.toc(work.id).volumes
+    assert [a, _b, c] = toc_chapters(work)
+
+    operations =
+      [
+        %{
+          "op" => "move_slot",
+          "slot_ref" => c.slot_ref,
+          "owner_ref" => "volume:" <> vid,
+          "position" => %{"kind" => "first"}
+        }
+      ] ++
+        create_ops("volume:" <> vid, "new", "新章", %{
+          "kind" => "after",
+          "anchor_slot_ref" => a.slot_ref
+        })
+
+    p =
+      propose(
+        work,
+        session,
+        "propose_outline",
+        %{"structure" => %{"operations" => operations}},
+        structure_read(work, session)
+      )
+
+    assert p.observation.status == "ok"
+    action = persist(work, session, p.artifact)
+    aid = p.artifact["artifact_id"]
+
+    # The final group has four positions. The production SlotStore must first
+    # release changed positions to temporary positive sequences above that range.
+    # Abort the second actual release, proving the first write already occurred.
+    Repo.query!("""
+    CREATE TEMP TRIGGER b93_reject_outline_decision
+    BEFORE UPDATE OF seq ON chapter_slots
+    WHEN NEW.work_id = '#{work.id}' AND NEW.seq > 4
+      AND EXISTS(SELECT 1 FROM chapter_slots WHERE work_id = '#{work.id}' AND seq > 4)
+    BEGIN
+      SELECT RAISE(ABORT, 'b93_reorder_rejected_after_slot_move');
+    END;
+    """)
+
+    try do
+      assert_raise Exqlite.Error, ~r/b93_reorder_rejected_after_slot_move/, fn ->
+        AdoptionRepository.decide(work.id, session.id, action)
+      end
+
+      assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
+
+      assert [%{"artifact_id" => ^aid, "adoption_status" => "TENTATIVE"}] =
+               AdoptionRepository.inbox(work.id).pending_adoptions
+
+      refute Enum.any?(
+               InteractionRepo.committed_adoption_decisions(work.id, session.id, [], []),
+               &(&1["artifact_ref"] == "artifact:" <> aid)
+             )
+    after
+      Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
+    end
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert Enum.map(toc_chapters(work), &{&1.seq, &1.title}) == [
+             {1, "C"},
+             {2, "A"},
+             {3, "新章"},
+             {4, "B"}
+           ]
+  end
+
+  @tag independent_transaction: true
+  test "a failure after the combined outline and directory writes rolls back the real decision transaction",
+       %{work: work, session: session} do
+    ref = "main_outline:" <> work.id
+
+    input = %{
+      "main_outline" => %{"target_ref" => ref, "synopsis" => "组合事务设计"},
+      "structure" => %{
+        "operations" =>
+          create_ops("work:" <> work.id, "volume", "第一卷") ++
+            Enum.flat_map(1..3, &create_ops("local:volume", "c#{&1}", "事务章#{&1}"))
+      }
+    }
+
+    request =
+      read_request(work, session, [
+        {"read_archive", %{"facet" => "structure"}},
+        {"read_archive", %{"facet" => "outline", "target_ref" => ref}}
+      ])
+
+    proposed = propose(work, session, "propose_outline", input, request)
+    assert proposed.observation.status == "ok"
+    action = persist(work, session, proposed.artifact)
+    aid = proposed.artifact["artifact_id"]
+    turn = proposed.artifact["source_turn_ref"]
+    assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    Repo.query!("""
+    CREATE TEMP TRIGGER b93_reject_outline_decision
+    BEFORE UPDATE OF content ON interactions
+    WHEN OLD.workspace_id = '#{work.id}' AND OLD.turn_id = '#{turn}'
+    BEGIN
+      SELECT CASE
+        WHEN EXISTS(SELECT 1 FROM works WHERE id = '#{work.id}'
+                    AND json_extract(planning_direction, '$.main_outline.synopsis') = '组合事务设计')
+         AND (SELECT count(*) FROM volumes WHERE work_id = '#{work.id}') = 1
+         AND (SELECT count(*) FROM chapters WHERE work_id = '#{work.id}') = 3
+         AND (SELECT count(*) FROM volume_slots WHERE work_id = '#{work.id}' AND volume_id IS NOT NULL) = 1
+         AND (SELECT count(*) FROM chapter_slots WHERE work_id = '#{work.id}' AND chapter_id IS NOT NULL) = 3
+        THEN RAISE(ABORT, 'b93_decision_rejected_after_combined_effect')
+        ELSE RAISE(ABORT, 'b93_expected_combined_effect_missing')
+      END;
+    END;
+    """)
+
+    try do
+      assert_raise Exqlite.Error, ~r/b93_decision_rejected_after_combined_effect/, fn ->
+        AdoptionRepository.decide(work.id, session.id, action)
+      end
+
+      assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
+
+      assert [%{"artifact_id" => ^aid, "adoption_status" => "TENTATIVE"}] =
+               AdoptionRepository.inbox(work.id).pending_adoptions
+
+      assert AdoptionRepository.inbox(work.id).resolved_adoptions == []
+      assert InteractionRepo.committed_adoption_decisions(work.id, session.id, [], []) == []
+    after
+      Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
+    end
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert {:ok, adopted} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert adopted.main_outline["synopsis"] == "组合事务设计"
+    assert length(adopted.volumes) == 1
+    assert Enum.map(toc_chapters(work), & &1.seq) == [1, 2, 3]
+
+    assert [%{"artifact_ref" => "artifact:" <> ^aid}] =
+             InteractionRepo.committed_adoption_decisions(work.id, session.id, [], [])
+  end
+
+  test "legacy candidate is visible but not executable and creates no chapter", %{
+    work: work,
+    session: session
+  } do
+    artifact = %{
+      "artifact_id" => ID.unique("art"),
+      "artifact_type" => "outline",
+      "source_turn_ref" => ID.unique("turn"),
+      "title" => "旧大纲",
+      "adoption_status" => "TENTATIVE",
+      "requires_adoption" => true,
+      "payload" => %{"chapters" => "非法旧格式"}
+    }
+
+    action = persist(work, session, artifact)
+    assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert Enum.map(entry["available_actions"], & &1["action_type"]) == ["discard"]
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    assert Repo.aggregate(from(c in Chapter, where: c.work_id == ^work.id), :count) == 0
+    assert Repo.aggregate(from(v in Volume, where: v.work_id == ^work.id), :count) == 0
+  end
+end

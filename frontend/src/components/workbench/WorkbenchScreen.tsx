@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   agentCommandErrorReason,
-  getWritingCoordinate,
   newUserMessageId,
   sendAgentCommand,
   sendAuthorAction,
@@ -31,13 +30,12 @@ import {
   refreshWorkFacts,
   reloadWorks,
   renameWork,
-  workFactQuery,
   worksQuery,
   type WorkDto,
 } from "../../lib/works";
 import { loadAndSyncModelProviderState } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
-import type { AdoptionAction, AdoptionEdit } from "../../lib/schemas";
+import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, WORKBENCH } from "../../lib/copy";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
@@ -132,10 +130,6 @@ export function WorkbenchScreen() {
     enabled: Boolean(workId && sessionSearch.trim()),
     retry: false,
   });
-  const coordinate =
-    useQuery(
-      workFactQuery(channel, workId, ["writing-coordinate", sessionId], getWritingCoordinate),
-    ).data ?? null;
 
   const sessions = sessionList.data ?? [];
   const searchHits = sessionSearch.trim() ? (search.data ?? []) : [];
@@ -386,29 +380,28 @@ export function WorkbenchScreen() {
     }
   };
 
-  const handleAdoption = async (action: AdoptionAction, editedContent?: AdoptionEdit) => {
+  const handleAuthorDecision = async (
+    action: AuthorDecisionAction,
+    editedContent?: AdoptionEdit,
+  ) => {
     if (!channel || !workId || !factsReady || pendingActionKey !== null) return;
+    const isCorrection = action.action_type === "remove_empty_chapter";
+    if (isCorrection && (readOnlySession || action.work_id !== workId)) return;
+
     const request = navigation.current;
     setPendingActions((prev) => ({ ...prev, [workId]: action.target_ref }));
     setStatusNotice(null);
     try {
-      const receipt = await sendAuthorAction(channel, {
-        action_id: action.action_id,
-        action_type: action.action_type,
-        source_turn_ref: action.source_turn_ref,
-        target_ref: action.target_ref,
-        idempotency_key: action.idempotency_key,
-        ...(editedContent === undefined
-          ? {}
-          : {
-              payload:
-                typeof editedContent === "string"
-                  ? { edited_content: editedContent }
-                  : { edited_items: editedContent },
-            }),
-      });
+      const receipt = await sendAuthorAction(channel, action, editedContent);
       if (navigation.current !== request) return;
-      if (receipt.action_status === "adopted") setStatusNotice(WORKBENCH.adoptionAdoptedNotice);
+      if (isCorrection) {
+        setStatusNotice(
+          receipt.action_status === "corrected"
+            ? WORKBENCH.structureCorrectionSucceeded
+            : WORKBENCH.structureCorrectionUnknown,
+        );
+      } else if (receipt.action_status === "adopted")
+        setStatusNotice(WORKBENCH.adoptionAdoptedNotice);
       else if (receipt.action_status === "discarded")
         setStatusNotice(WORKBENCH.adoptionDiscardedNotice);
       else if (receipt.action_status === "already_resolved")
@@ -417,12 +410,11 @@ export function WorkbenchScreen() {
       if (navigation.current === request) {
         const reason = agentCommandErrorReason(err);
         setStatusNotice(
-          reason === "stale_prose_base" || reason === ":stale_prose_base"
-            ? WORKBENCH.adoptionStaleProse
-            : reason === "adoption_edit_unavailable" || reason === ":adoption_edit_unavailable"
-              ? WORKBENCH.adoptionEditRejected
-              : WORKBENCH.adoptionUnknownNotice,
+          isCorrection
+            ? WORKBENCH.structureCorrectionFailureNotice(reason)
+            : WORKBENCH.adoptionFailureNotice(reason),
         );
+        if (isCorrection) void refreshWorkFacts(queryClient, workId);
       }
     } finally {
       setPendingActions((prev) => {
@@ -503,12 +495,22 @@ export function WorkbenchScreen() {
     }
   };
 
+  const activeRun = runtime.agentRunState;
+  const activeTarget =
+    activeRun?.runtime_live === true &&
+    activeRun.work_id === workId &&
+    activeRun.session_id === sessionId &&
+    activeRun.goal.target?.goal_version === activeRun.goal.version
+      ? activeRun.goal.target
+      : null;
   return (
     <div className={styles.workbench}>
       <WorkbenchTopBar
         works={works}
         activeWork={activeWork}
-        volumeTitle={coordinate?.volume_title ?? null}
+        creationTarget={
+          activeTarget ? `${activeTarget.position_label} ${activeTarget.title}` : null
+        }
         socketConnected={socketConnected}
         providerHealth={providerHealth}
         drawerOpen={drawerOpen}
@@ -581,7 +583,7 @@ export function WorkbenchScreen() {
               setInputText(prompt);
               composerRef.current?.focus();
             }}
-            onAdoption={(action, body) => void handleAdoption(action, body)}
+            onAdoption={(action, body) => void handleAuthorDecision(action, body)}
           />
 
           <ComposerDock
@@ -619,8 +621,10 @@ export function WorkbenchScreen() {
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
             adoptionReady={factsReady}
+            structureActionsReady={factsReady && !readOnlySession}
             pendingActionKey={pendingActionKey}
-            onAdoption={(action, body) => void handleAdoption(action, body)}
+            onAdoption={(action, body) => void handleAuthorDecision(action, body)}
+            onCorrectChapter={(action) => void handleAuthorDecision(action)}
           />
         )}
       </div>

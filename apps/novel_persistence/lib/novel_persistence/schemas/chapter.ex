@@ -16,12 +16,10 @@ defmodule NovelPersistence.Schemas.Chapter do
 
   schema "chapters" do
     field(:work_id, :binary_id)
-    field(:volume_id, :binary_id)
     field(:title, :string)
-    field(:seq, :integer)
     field(:status, :string, default: StructureStatus.planned())
 
-    # 章的大纲摘要（采纳章节计划时落到结构上）：结构即大纲，目录/面板单一数据源读它。
+    # 章纲属于实际内容对象，与当前位置独立。
     field(:summary, :string)
     # VS-00C CP4：E18-E22 写前方向结构，保持与自由文本 summary 分离。
     field(:plan_direction, :map)
@@ -31,12 +29,8 @@ defmodule NovelPersistence.Schemas.Chapter do
 
   def changeset(chapter, attrs) do
     chapter
-    |> cast(attrs, [:work_id, :volume_id, :title, :seq, :status, :summary, :plan_direction])
-    |> validate_required([:work_id, :volume_id, :title, :seq, :status])
+    |> cast(attrs, [:work_id, :title, :status, :summary, :plan_direction])
+    |> validate_required([:work_id, :title, :status])
     |> validate_inclusion(:status, StructureStatus.values())
-    |> validate_number(:seq, greater_than: 0)
-    # B25 CP3（I-CH-3）：chapters work 内 seq 唯一由 DB 唯一索引兜底（迁移
-    # 20261023000001_add_unique_chapter_seq_index）。
-    |> unique_constraint(:seq, name: :chapters_work_id_seq_index)
   end
 end

@@ -254,22 +254,6 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  def handle_in("get_writing_coordinate", payload, socket) do
-    with {:ok, work_id} <- require_work_id(payload, socket) do
-      session_id = socket.assigns.session_id
-
-      turns =
-        if is_binary(session_id) and session_id != "" do
-          WorkSessionService.restore_channel_turn_results(work_id, session_id)
-        else
-          []
-        end
-
-      coord = ReadingProjectionService.current_writing_coordinate(work_id, turns)
-      {:reply, {:ok, %{coordinate: coord}}, socket}
-    end
-  end
-
   def handle_in("get_work_profile", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
       {:reply, {:ok, WorkArchiveService.profile(work_id)}, socket}

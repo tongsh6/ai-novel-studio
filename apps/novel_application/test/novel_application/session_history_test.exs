@@ -79,15 +79,23 @@ defmodule NovelApplication.SessionHistoryTest do
         chapter_id: "a",
         chapter_title: "渡口",
         chapter_seq: 1,
+        chapter_seq_complete: true,
+        position_label: "第1章",
+        slot_ref: "slot:chapter:a",
         literal_match_count: 2,
-        snippet: "「信」[id=作者原文]"
+        snippet: "「信」[id=作者原文]",
+        source_hash: :crypto.hash(:sha256, "信，作者原文，另一封信") |> Base.encode16(case: :lower)
       },
       %{
         chapter_id: "b",
         chapter_title: "渡口",
         chapter_seq: 2,
+        chapter_seq_complete: true,
+        position_label: "第2章",
+        slot_ref: "slot:chapter:b",
         literal_match_count: 1,
-        snippet: "另一封「信」"
+        snippet: "另一封「信」",
+        source_hash: :crypto.hash(:sha256, "另一封信") |> Base.encode16(case: :lower)
       }
     ]
 
@@ -106,14 +114,41 @@ defmodule NovelApplication.SessionHistoryTest do
              "more_chapters" => true
            }
 
-    assert observation.source_refs == [
-             %{ref: "chapter:a", label: "渡口", chapter_seq: 1},
-             %{ref: "chapter:b", label: "渡口", chapter_seq: 2}
+    assert Enum.map(observation.source_refs, &Map.delete(&1, :material_version)) == [
+             %{
+               ref: "chapter:a",
+               label: "渡口",
+               chapter_seq: 1,
+               chapter_seq_complete: true,
+               position_label: "第1章",
+               slot_ref: "slot:chapter:a"
+             },
+             %{
+               ref: "chapter:b",
+               label: "渡口",
+               chapter_seq: 2,
+               chapter_seq_complete: true,
+               position_label: "第2章",
+               slot_ref: "slot:chapter:b"
+             }
            ]
 
+    assert [first, second] = Enum.map(observation.source_refs, & &1.material_version)
+    assert is_binary(first) and is_binary(second) and first != second
+
     assert observation.content["hits"] == [
-             %{"ref" => "chapter:a", "literal_match_count" => 2, "snippet" => "「信」[id=作者原文]"},
-             %{"ref" => "chapter:b", "literal_match_count" => 1, "snippet" => "另一封「信」"}
+             %{
+               "ref" => "chapter:a",
+               "literal_match_count" => 2,
+               "position_label" => "第1章",
+               "snippet" => "「信」[id=作者原文]"
+             },
+             %{
+               "ref" => "chapter:b",
+               "literal_match_count" => 1,
+               "position_label" => "第2章",
+               "snippet" => "另一封「信」"
+             }
            ]
 
     refute observation.content["summary"] =~ "chapter:"
@@ -335,6 +370,36 @@ defmodule NovelApplication.SessionHistoryTest do
     refute Map.has_key?(result.observation.content, "tool")
     refute result.observation.content["summary"] =~ id
     assert AgentTools.mutable_source(result.observation) == nil
+  end
+
+  test "summary maintenance reads the actual committed version and skips obsolete, empty and already summarized bodies" do
+    alias NovelApplication.ChapterSummaryMaintenance
+
+    chapter = %{
+      id: "actual",
+      title: "渡口",
+      source_hash: "current",
+      content: "  原文。\r\n",
+      chapter_summary: nil
+    }
+
+    assert {:ok, %{prose_text: "  原文。\r\n", source_hash: "current", source_ref: "chapter:actual"}} =
+             ChapterSummaryMaintenance.maintenance_input(chapter, "current")
+
+    assert {:error, :stale_prose_base} =
+             ChapterSummaryMaintenance.maintenance_input(chapter, "old")
+
+    assert {:error, :summary_already_current} =
+             ChapterSummaryMaintenance.maintenance_input(
+               %{chapter | chapter_summary: "已有效"},
+               "current"
+             )
+
+    assert {:error, :empty_prose} =
+             ChapterSummaryMaintenance.maintenance_input(
+               %{chapter | content: "\r\n  "},
+               "current"
+             )
   end
 
   test "automatic chapter summary is an application task, not a fabricated author message" do

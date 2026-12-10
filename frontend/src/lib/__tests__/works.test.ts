@@ -123,16 +123,59 @@ describe("shared work facts", () => {
           event === "get_toc"
             ? {
                 work_id: "w1",
+                work_title: "作品",
+                total_word_count: 10,
+                known_chapter_positions: 1,
+                unknown_volume_positions: 0,
                 volumes: [
                   {
                     id: "v1",
+                    slot_ref: "slot:volume:vp1",
+                    occupancy: "occupied",
+                    children_known: true,
                     title: "卷一",
+                    position_label: "第1卷",
                     seq: 1,
-                    chapters: [{ id: "c1", title, seq: 1, word_count: 10 }],
+                    blueprint_text: "",
+                    chapters: [
+                      {
+                        id: "c1",
+                        slot_ref: "slot:chapter:cp1",
+                        volume_ref: "volume:v1",
+                        occupancy: "occupied",
+                        title,
+                        position_label: "第1章",
+                        seq: 1,
+                        local_seq: 1,
+                        chapter_seq_complete: true,
+                        word_count: 10,
+                        has_prose: true,
+                        available_actions: [],
+                        summary: null,
+                        plan_text: "",
+                      },
+                    ],
                   },
                 ],
               }
-            : { title, content: "已采纳正文", scenes: [{ title: "", content: "已采纳正文" }] };
+            : {
+                id: "c1",
+                work_id: "w1",
+                title,
+                position_label: "第1章",
+                reachable: true,
+                word_count: 10,
+                has_prose: true,
+                scenes: [
+                  {
+                    id: "s1",
+                    title: "开场",
+                    draft_id: "d1",
+                    content: "已采纳正文",
+                    has_prose: true,
+                  },
+                ],
+              };
         const chain = {
           receive: (status: string, callback: (value: unknown) => void) => {
             if (status === "ok") callback(reply);

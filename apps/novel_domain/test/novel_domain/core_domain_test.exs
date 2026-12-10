@@ -5,8 +5,7 @@ defmodule NovelDomain.CoreDomainTest do
     AdoptionStatus,
     ChapterSummary,
     ExportDocument,
-    ProseWordCount,
-    WritingCoordinate
+    ProseWordCount
   }
 
   test "adoption status transitions protect tentative -> accepted/discarded boundary" do
@@ -24,6 +23,7 @@ defmodule NovelDomain.CoreDomainTest do
   test "export document renders markdown with work title and accepted chapters" do
     volumes = [
       %{
+        id: "v1",
         title: "第一卷",
         seq: 1,
         chapters: [%{id: "c1", title: "雪夜", seq: 1}]
@@ -54,18 +54,5 @@ defmodule NovelDomain.CoreDomainTest do
     assert summary.status == "TENTATIVE"
     assert {:ok, accepted} = ChapterSummary.accept(summary)
     assert accepted.status == "ACCEPTED"
-  end
-
-  test "writing coordinate derives authoring mode from capability and intent" do
-    coord =
-      WritingCoordinate.derive(%{
-        work_ref: "w1",
-        capability: "prose_writing",
-        authoring_intent: :continuation
-      })
-
-    assert coord.work_ref == "w1"
-    assert coord.authoring_mode == :continuation
-    assert coord.target_unit == :chapter
   end
 end

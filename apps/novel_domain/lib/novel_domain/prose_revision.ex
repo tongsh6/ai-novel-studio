@@ -4,6 +4,8 @@ defmodule NovelDomain.ProseRevision do
   所有替换按真实 Draft 的原始字节坐标执行，不改变 Scene 归属。
   """
 
+  alias NovelDomain.ProseText
+
   @page_chars 6_000
   @segment_chars 1_200
 
@@ -106,7 +108,7 @@ defmodule NovelDomain.ProseRevision do
     body = field(item, :body)
 
     with true <- is_list(refs) and refs != [] and Enum.all?(refs, &is_binary/1),
-         true <- is_binary(body) and String.trim(body) != "",
+         true <- ProseText.present?(body),
          selected = Enum.map(refs, &Map.get(index, &1)),
          true <- Enum.all?(selected, &is_map/1),
          [first | _] <- selected,
@@ -148,17 +150,17 @@ defmodule NovelDomain.ProseRevision do
 
     {groups, _position} =
       scenes
-      |> Enum.filter(&(is_binary(&1.content) and String.trim(&1.content) != ""))
+      |> ProseText.sections()
       |> Enum.with_index()
       |> Enum.map_reduce(0, fn {scene, index}, position ->
         separator =
           if index == 0 do
             []
           else
-            [part("\n\n", position, nil, nil, nil)]
+            [part(ProseText.separator(), position, nil, nil, nil)]
           end
 
-        start = position + if(index == 0, do: 0, else: 2)
+        start = position + if(index == 0, do: 0, else: byte_size(ProseText.separator()))
 
         {pieces, _} =
           scene.content

@@ -4,7 +4,7 @@ import { BookOpen } from "lucide-react";
 import type { ChapterContent } from "../../lib/socket";
 import {
   formatWordCount,
-  normalizeChapterContentTitle,
+  readingChapterContent,
   type ReadingChapterView,
 } from "../../lib/readingProjection";
 import { COMMON, READING } from "../../lib/copy";
@@ -50,7 +50,7 @@ export function ReadingCanvas({
         <div className={styles.column}>
           {chapters.map((ch) => {
             const content = chaptersContent[ch.id];
-            const readable = content ? normalizeChapterContentTitle(content, ch) : null;
+            const readable = content ? readingChapterContent(content, ch) : null;
 
             return (
               <article
@@ -73,11 +73,9 @@ export function ReadingCanvas({
                 ) : readable.scenes.length === 0 ? (
                   <div className={styles.statusText}>{READING.emptyChapterBody}</div>
                 ) : (
-                  readable.scenes.map((scene, si) => (
-                    <div key={si}>
-                      {scene.title && scene.title !== readable.title && (
-                        <h3 className={styles.sceneTitle}>{scene.title}</h3>
-                      )}
+                  readable.scenes.map((scene) => (
+                    <div key={scene.id}>
+                      {scene.title && <h3 className={styles.sceneTitle}>{scene.title}</h3>}
                       {scene.content ? (
                         scene.content.split("\n").map((para, pi) =>
                           para.trim() ? (
