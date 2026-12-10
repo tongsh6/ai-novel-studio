@@ -16,6 +16,8 @@
 
 **B93 正文候选统一执行契约（2026-12-09）**：create、append、replace_scope、replace_segments 是同一正文候选对象的不同合法操作，使用唯一现役 `prose-candidate/v3`。领域 ProseCandidate 组合 ProseCreation 的结构/场目标计划及修订所需正文版本与实际 read_chapter 来源；ProseTool 按既有工具契约准备候选，绑定实际所用文学材料（material_basis，可明确为空）与相关位置依据，不能把模型提交的来源或历史候选当作已供应事实。原作者裁决使用同一当前候选准入及实际持久事务；旧版本/无版本原件仍可读、可舍弃，不授 accept/edit_then_accept，不为旧候选猜造身份、补写来源或自动迁移执行。正式正文、原作者裁决和历史回执不改写。当前版本名称只表达执行契约，不改变四种产品功能；局部正文精确替换、完整覆盖与尾部追加的源区间规则继续沿原 ProseRevision，结构与文学版本分别见 [VS-00J](VS-00J-volume-structure-and-blueprint-contract-pack.md) 与 [VS-00C](VS-00C-creative-context-assembly-contract-pack.md)。完成度及真实事务/原生验收见 B93，源码门禁不代签。
 
+**2026-12-11 VS-00G 人物/设定候选的材料依据（前向设计）**：按 [VS-00C 创作材料来源收敛](VS-00C-creative-context-assembly-contract-pack.md)，人物与设定提案复用现实际文学材料选择与版本核验，author_source 原文证据、revision/replacement 写目标基线各自保持职责。材料依据由应用产生，候选及原作者裁决记录保存真实依据、实际编辑和正式对象 effect，既有采纳事务中复核必要源版本；无旧依据的自由创作或作者主动设定仍可正常裁决，不要求正文先行。若作者编辑内容，不把原始生成依据误称为编辑后文字的逐字证明，真实作者编辑与原提案的关系保留。舍弃不写正式事实，来源失效不得静默换绑、降级为无依据提案后自动采纳。先沿现有历史记录做来源展示与回查，不新增写事务、来源实体、历史迁移或补造证据；已成立的作品事实不因其历史来源变化自动撤销。此段待实施验证，不改变历史采纳结果。
+
 **B93 确定性作者结构纠错**：现作者动作事务同时承接已明确确认的直接结构操作。此操作不伪造 candidate、source_turn_ref 或 artifact_ref；采用真实目录动作及绑定版本，在同一裁决事务内提交结构效果和 Interaction 中直接作者裁决事实。原候选裁决与直接动作分别保留真实来源，模型请求按既有 author_decisions 供给真实会话裁决，直接动作以实际 interaction 决策 ref 去重，候选仍以原 artifact_ref 绑定。直接动作重复回执指向原记录，不额外生成采纳历史。具体空章资格与保全边界见 VS-00J，未运行数据库验证不代签。
 
 ## 1. Scope
