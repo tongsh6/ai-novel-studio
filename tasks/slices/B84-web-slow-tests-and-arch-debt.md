@@ -53,6 +53,14 @@
 
 实测 Job wc_job_tLxzrTop3jALUHKs exit 0：生产及测试环境严格编译、xref 无环、arch_check 通过，Agent 全量 132/132，改动文件格式及 git diff --check 通过。生产与测试源码差分仅用于事实观察，不设规模目标。不启动持久化、不建库、不建工作树、不调用真实模型；完整数据库集成与真实桌面仍未在本批重验。
 
+### 第六批：RequestIR 历史写入与重复请求准备入口退役（2026-12-10）
+
+按当前 SessionHistory.build_request_ir → prepare_execution → RequestIR.select_supply → Gateway 的真实消费链，退役无生产消费者的 prepare_request/2 与 Tools.select/2 二次工具筛选、append_validation_result 历史写入、validate_used_refs 与 pending_call_ids 测试查询及无调用的 append_committed_messages、ir_version、rejection_message。保留现役 select_supply 的交换闭合、实际材料资格、历史 refs/身份/消息校验、三 wire 投影。真实历史拒收与工具结果不能因废弃写入 API 丢失：已存在开发库 immutable read-only 查询 1647 条会话消息，含 2 个 validation_result 块与 14 个含 raw_arguments 的工具块，无 WAL/SHM；仅统计，不改写内容。未推断其他未知库的事实。
+
+删除旧入口专属5个 Common 用例，并移除重复校验断言；有独立价值的历史拒收、待处理交换与工具版本等改由现役 select_supply 和实际 wire 核定；Anthropic adapter 发送前拒收继续实际测试。未新增测试支撑或统计门禁。旧 append_assistant_result 尚保留，发现其与真实 AuthoringAgent 构造链存在参数保真证明缺口，登记到现有 B71，不用旁路测试冒签真实行为，也不改变 B91 排期。
+
+实测 Job wc_job_yhKWadJep9_vtdqf exit 0：Common 91/91、Agent 132/132，生产及测试环境严格编译、xref 无环、arch_check、改动格式、git diff --check 通过；源码变化仅作事实观察，不设规模基线。未创建数据库、worktree 或调用真实模型；完整事务/桌面仍未重验。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

@@ -15,4 +15,4 @@
 - [projection/responses_api.ex](projection/responses_api.ex)：Responses 请求投影。
 - [projection/anthropic_messages.ex](projection/anthropic_messages.ex)：Anthropic Messages 请求投影。
 
-现有验证仍经公共 RequestIR 边界，见 [request_ir_test.exs](../../../test/novel_common/request_ir_test.exs) 与 [compaction_test.exs](../../../test/novel_common/request_ir/compaction_test.exs)；[历史应用材料恢复测试](../../../../novel_application/test/novel_application/planned_exploration_material_test.exs)验证已存范围、版本与来源；[整章修订请求测试](../../../../novel_application/test/novel_application/chapter_revision_request_test.exs)验证从会话存储恢复的真实章页进入下一次请求。[主 Agent 计划材料测试](../../../../novel_application/test/novel_application/judgment_plan_material_test.exs)覆盖计划提议后的真实工具调用和观察回流。
+现役验证通过 RequestIR.validate/select_supply 与实际三 wire 入口：`request_ir_test.exs`、`request_ir/compaction_test.exs`、`request_ir/response_validation_test.exs` 和 `request_ir_projection_test.exs`（均位于 apps/novel_common/test/novel_common）。历史拒收数据仍可读；退役独立写入与二次请求选择接口，不再为旧入口保留专属测试。

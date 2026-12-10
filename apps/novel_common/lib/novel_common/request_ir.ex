@@ -13,7 +13,6 @@ defmodule NovelCommon.RequestIR do
 
   @ir_version "authoring-request-ir/v1"
 
-  alias NovelCommon.CapabilityProfile
   alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Observation
@@ -28,8 +27,6 @@ defmodule NovelCommon.RequestIR do
   @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)
   @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
-  @response_rejection_fact "本次响应未通过接收，未作为作者回复发布；仍在处理原作者输入。\n"
-  @application_response_rejection_fact "本次响应未通过接收，未作为任务回复发布；仍在处理原任务。\n"
 
   @required_capabilities [
     :native_multi_turn,
@@ -68,7 +65,6 @@ defmodule NovelCommon.RequestIR do
               }
         }
 
-  def ir_version, do: @ir_version
   def required_capabilities, do: @required_capabilities
 
   @doc "构造 IR（只做 envelope；完整校验用 validate/1）。"
@@ -155,13 +151,6 @@ defmodule NovelCommon.RequestIR do
 
   def supplied_messages(%{messages: messages} = source),
     do: messages |> Compaction.project() |> Scope.workset(source)
-
-  @doc "Apply only new canonical messages committed by the execution owner, never its selected request."
-  def append_committed_messages(%__MODULE__{} = source, []), do: source
-
-  def append_committed_messages(%__MODULE__{} = source, messages) when is_list(messages) do
-    %{source | messages: MessageCoverage.annotate(source.messages, source.run) ++ messages}
-  end
 
   @doc """
   canonical system envelope（VS-00L §3.2/§4）。
@@ -344,22 +333,6 @@ defmodule NovelCommon.RequestIR do
   @spec usable_base_refs(t()) :: [map() | String.t()]
   defdelegate usable_base_refs(request), to: Scope, as: :usable_refs
 
-  @doc "校验当前返回的引用声明；历史完整性与本次实际供应资格保持分立。"
-  @spec validate_used_refs(t(), [String.t()]) :: :ok | {:error, term()}
-  def validate_used_refs(%__MODULE__{} = request, used_refs) when is_list(used_refs) do
-    with :ok <- validate_request(request) do
-      current_refs = %{
-        base_refs: usable_base_refs(request),
-        observation_refs: usable_observation_refs(request),
-        used_refs: used_refs
-      }
-
-      validate_refs(current_refs, request.messages)
-    end
-  end
-
-  def validate_used_refs(_request, _used_refs), do: {:error, :invalid_refs}
-
   @doc "校验结果块（I-ART-5：作为 tool 原生结果回流，不追加 user 纠错）。"
   def validation_result_block(call_id, status, reason_code, detail \\ %{}, receipt_context \\ %{}) do
     %{
@@ -444,16 +417,6 @@ defmodule NovelCommon.RequestIR do
   # canonical coverage facts. Never accept it as a history source.
   def validate(%__MODULE__{supply: %{}}), do: {:error, :selected_request_not_history}
   def validate(_other), do: {:error, :invalid_ir}
-
-  defp validate_request(%__MODULE__{supply: nil} = request), do: validate(request)
-
-  defp validate_request(%__MODULE__{supply: %{}} = request) do
-    with :ok <- SystemEnvelope.validate(request.system),
-         :ok <- validate_tools(request.tools),
-         :ok <- validate_call_bindings(request.messages) do
-      validate_refs(request.refs, request.messages)
-    end
-  end
 
   defp validate_messages([]), do: {:error, :missing_messages}
 
@@ -636,12 +599,6 @@ defmodule NovelCommon.RequestIR do
     end)
   end
 
-  @doc "查询 canonical 历史中尚未收到应用结果的调用，供唯一业务组装点闭合。"
-  @spec pending_call_ids(t()) :: {:ok, [String.t()]} | {:error, term()}
-  def pending_call_ids(%__MODULE__{} = ir) do
-    with :ok <- validate_request(ir), do: pending_calls(ir.messages)
-  end
-
   defp advance_exchange(%{role: "tool"} = message, pending) do
     results = result_call_ids([message])
 
@@ -762,58 +719,6 @@ defmodule NovelCommon.RequestIR do
       when is_map(content) and is_list(base_refs),
       do: Scope.append_update(ir, content, versions, source_refs, base_refs)
 
-  @doc "真实校验结果：string 主体关联工具；响应引用 map 只记录发布前拒收。"
-  @spec append_validation_result(t(), String.t() | map(), String.t(), String.t(), map(), map()) ::
-          t()
-  def append_validation_result(
-        %__MODULE__{} = ir,
-        subject,
-        status,
-        reason,
-        detail \\ %{},
-        receipt_context \\ %{}
-      ) do
-    notice =
-      if is_map(subject) do
-        if status != "failed" or map_size(subject) != 2,
-          do: raise(ArgumentError, "invalid response validation subject")
-
-        refs = execution_refs(subject)
-        block = validation_result_block(nil, status, reason, detail, receipt_context)
-
-        fact =
-          if MessageCoverage.author_input_present?(ir.messages),
-            do: @response_rejection_fact,
-            else: @application_response_rejection_fact
-
-        detail =
-          Map.update(
-            block.detail,
-            "message",
-            fact,
-            &(fact <> &1)
-          )
-
-        block = block |> Map.delete(:call_id) |> Map.put(:detail, detail)
-        message(:application_notice, :application, [block], refs)
-      else
-        message(:tool, :tool_result, [
-          validation_result_block(subject, status, reason, detail, receipt_context)
-        ])
-      end
-
-    updated = %{ir | messages: ir.messages ++ [notice]}
-
-    if is_map(subject) do
-      case MessageCoverage.validate_response_validations(updated.messages, ir.run) do
-        :ok -> updated
-        {:error, reason} -> raise ArgumentError, "invalid response validation: #{inspect(reason)}"
-      end
-    else
-      updated
-    end
-  end
-
   @doc "扩展当前工具目录；既有工具定义不被替换。"
   @spec add_tools(t(), [map()]) :: t()
   def add_tools(%__MODULE__{} = ir, tools) do
@@ -821,54 +726,4 @@ defmodule NovelCommon.RequestIR do
     additions = Enum.reject(tools, fn tool -> Tools.name(tool) in existing end)
     %{ir | tools: ir.tools ++ additions}
   end
-
-  @doc """
-  选择一个真实请求的 active tools 与 `projection.tool_choice`（VS-00L §19.1）。
-
-  只做请求构造边界：校验 canonical 数据与当前交换闭合，不查询 Gateway、不猜测
-  provider/model/能力。返回完整 IR；消息、refs、run 与原有 projection 事实保持不变，
-  运行历史中的完整工具目录不被覆盖。
-  """
-  @spec prepare_request(t(), keyword()) :: {:ok, t()} | {:error, term()}
-  def prepare_request(ir, opts \\ [])
-
-  def prepare_request(%__MODULE__{} = ir, opts) do
-    with :ok <- validate(ir),
-         :ok <- MessageCoverage.validate_execution_history(ir.messages),
-         :ok <- validate_request_ready(ir.messages),
-         {:ok, tools} <- Tools.select(ir, Keyword.get(opts, :tool_names)) do
-      tool_choice =
-        case Keyword.fetch(opts, :tool_choice) do
-          {:ok, choice} -> choice
-          :error -> Map.get(ir.projection, :tool_choice)
-        end
-
-      {:ok,
-       %{
-         ir
-         | tools: tools,
-           projection: put_projection_tool_choice(ir.projection, tool_choice)
-       }}
-    end
-  end
-
-  defp put_projection_tool_choice(projection, nil), do: Map.delete(projection, :tool_choice)
-
-  defp put_projection_tool_choice(projection, choice),
-    do: Map.put(projection, :tool_choice, choice)
-
-  @doc """
-  把请求构造失败 reason 转为作者安全的可读文案。
-
-  只输出中文能力名，不回显内部 capability atom、prompt 内容或私有状态；
-  调用方（判断/创作/评审）用它生成作者可见失败原因。
-  """
-  @spec rejection_message(term()) :: String.t()
-  def rejection_message({:unsupported_capability, missing}) when is_list(missing) do
-    "当前模型缺少完整创作运行所需的传输能力（" <>
-      CapabilityProfile.labels(missing) <>
-      "），已拒绝本次请求；没有降级为静默丢弃字段的运行。"
-  end
-
-  def rejection_message(_reason), do: "本次请求无法构造为可用的模型请求，已拒绝。"
 end

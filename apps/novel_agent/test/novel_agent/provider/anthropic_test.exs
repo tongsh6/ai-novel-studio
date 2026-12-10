@@ -425,7 +425,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
             |> Map.put(:raw_arguments, "{\"query\":}")
         })
 
-      assert {:ok, prepared} = RequestIR.prepare_request(ir)
+      assert {:ok, prepared} = RequestIR.select_supply(ir)
 
       assert {:error, %{error: %{type: :invalid_request}}} =
                Anthropic.execute(
@@ -513,8 +513,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
 
     defp ir_provider_prompt do
       ir = ir_provider_ir(%{})
-      assert {:ok, prepared} = RequestIR.prepare_request(ir, tool_choice: "auto")
-      prepared
+      %{ir | projection: Map.put(ir.projection, :tool_choice, "auto")}
     end
 
     defp ir_provider_ir(opts) do

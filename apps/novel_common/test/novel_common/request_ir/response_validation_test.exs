@@ -58,10 +58,9 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
         request = r08_rejected_request(blocks)
         before = request.messages
         assert :ok = RequestIR.validate(request)
-        assert {:ok, []} = RequestIR.pending_call_ids(request)
         assert RequestIR.call_ids(request.messages) == []
-        assert {:ok, prepared} = RequestIR.prepare_request(request)
-        assert prepared.messages == before
+        assert {:ok, prepared} = RequestIR.select_supply(request)
+        assert List.last(prepared.messages) == List.last(before)
         assert List.last(before).role == "application_notice"
         refute Map.has_key?(hd(List.last(before).blocks), :call_id)
       end
@@ -80,59 +79,9 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
       resumed = %{request | messages: [base, first_author, second_author, assistant, notice]}
       assert resumed.run.parent_turn_ref == "author_turn:turn-1"
       assert :ok = RequestIR.validate(resumed)
-      assert {:ok, ready} = RequestIR.prepare_request(resumed)
-      assert ready.messages == resumed.messages
-      assert {:ok, []} = RequestIR.pending_call_ids(ready)
-    end
-
-    @tag :r08_response_rejection
-    test "现 append API 按主体区分响应拒收与原生工具结果，纠错事实只组装一次" do
-      expected = r08_rejected_request()
-      initial = %{expected | messages: Enum.drop(expected.messages, -1)}
-
-      actual =
-        RequestIR.append_validation_result(
-          initial,
-          r08_response_refs(),
-          "failed",
-          "native_tool_call_required",
-          %{message: "请保留原目标并调用实际工具。", reason: "missing_tool"},
-          %{
-            retryable: true,
-            budget_after: %{exchange: %{provider_call_budget: 2, provider_call_count: 1}}
-          }
-        )
-
-      assert actual == expected
-      assert :ok = RequestIR.validate(actual)
-
-      native =
-        ir(
-          g1_messages() ++
-            [
-              message(:assistant, :model, [
-                RequestIR.tool_call_block("read_character", %{}, "native-r08")
-              ])
-            ]
-        )
-        |> RequestIR.append_validation_result(
-          "native-r08",
-          "failed",
-          "invalid_tool_arguments",
-          %{message: "只纠正原参数。"},
-          %{
-            retryable: false,
-            budget_after: %{exchange: %{provider_call_budget: 2, provider_call_count: 2}}
-          }
-        )
-
-      assert :ok = RequestIR.validate(native)
-      assert List.last(native.messages).role == "tool"
-      assert [native_receipt] = List.last(native.messages).blocks
-      assert native_receipt.call_id == "native-r08"
-      assert native_receipt.detail == %{"message" => "只纠正原参数。"}
-      assert RequestIR.call_ids(native.messages) == ["native-r08"]
-      assert {:ok, []} = RequestIR.pending_call_ids(native)
+      assert {:ok, ready} = RequestIR.select_supply(resumed)
+      assert List.last(ready.messages) == notice
+      assert second_author in ready.messages
     end
 
     @tag :r08_response_rejection
@@ -281,7 +230,7 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
 
       request = %{rejected | messages: rejected.messages ++ [pending]}
       assert :ok = RequestIR.validate(request)
-      assert {:error, {:pending_tool_calls, ["pending-r08"]}} = RequestIR.prepare_request(request)
+      assert {:error, {:pending_tool_calls, ["pending-r08"]}} = RequestIR.select_supply(request)
 
       native_result =
         message(:tool, :tool_result, [
@@ -319,15 +268,14 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
           blocks <- [[RequestIR.text_block(@r08_task_raw)], []] do
         request = r08_application_request(run, blocks)
         before = request.messages
-        [base, scope, source, notice] = before
+        [_base, _scope, source, notice] = before
 
         assert :ok = RequestIR.validate(request)
         [block] = notice.blocks
         assert {:ok, ^block} = MessageCoverage.response_validation(before, 2, run)
-        assert {:ok, []} = RequestIR.pending_call_ids(request)
         assert RequestIR.call_ids(before) == []
-        assert {:ok, prepared} = RequestIR.prepare_request(request)
-        assert prepared.messages == [base, scope, source, notice]
+        assert {:ok, prepared} = RequestIR.select_supply(request)
+        assert Enum.take(prepared.messages, -2) == [source, notice]
         assert source.blocks == blocks
         assert source.provider_state == %{"reasoning_content" => "private-application-task"}
         refute Enum.any?(before, &(&1.role == "user" or &1.provenance == "author"))
@@ -361,8 +309,8 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
 
       assert :ok = RequestIR.validate(continued)
       assert {:ok, ^receipt} = MessageCoverage.response_validation(messages, 2, request.run)
-      assert {:ok, prepared} = RequestIR.prepare_request(continued)
-      assert Enum.take(prepared.messages, 4) == before
+      assert {:ok, prepared} = RequestIR.select_supply(continued)
+      assert Enum.find(prepared.messages, &(&1.role == "application_notice")).blocks == [receipt]
       assert receipt.detail["message"] == @r08_task_fact <> @r08_task_correction
       assert List.last(prepared.messages).source_refs == [%{ref: "author-after-task"}]
       refute receipt.detail["message"] =~ "原作者输入"
@@ -381,51 +329,6 @@ defmodule NovelCommon.RequestIR.ResponseValidationTest do
             else: invalid
 
         r08_assert_invalid_application_request(%{request | messages: invalid})
-      end
-    end
-
-    @tag :r08_response_rejection
-    @tag :r08_application_task_rejection
-    test "现 append 对无作者任务只加一次中性事实，应用来源引用不生成作者关系" do
-      for run <- r08_application_runs() do
-        expected = r08_application_request(run)
-
-        expected = %{
-          expected
-          | messages:
-              List.update_at(expected.messages, 1, fn scope ->
-                [block] = scope.blocks
-
-                content =
-                  Map.put(block.content, "goal", %{"source_input_ref" => "task-source-only"})
-
-                %{scope | blocks: [%{block | content: content}]}
-              end)
-        }
-
-        initial = %{expected | messages: Enum.drop(expected.messages, -1)}
-        before = initial.messages
-
-        actual =
-          RequestIR.append_validation_result(
-            initial,
-            r08_application_refs(),
-            "failed",
-            "native_tool_call_required",
-            %{message: @r08_task_correction, reason: "missing_tool"},
-            %{
-              retryable: true,
-              budget_after: %{exchange: %{provider_call_budget: 2, provider_call_count: 1}}
-            }
-          )
-
-        assert actual == expected
-        assert Enum.take(actual.messages, length(before)) == before
-        assert :ok = RequestIR.validate(actual)
-        [receipt] = List.last(actual.messages).blocks
-        assert receipt.detail["message"] == @r08_task_fact <> @r08_task_correction
-        refute receipt.detail["message"] =~ "原作者输入"
-        refute Enum.any?(actual.messages, &(&1.role == "user" or &1.provenance == "author"))
       end
     end
 

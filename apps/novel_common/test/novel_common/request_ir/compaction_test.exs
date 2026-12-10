@@ -927,7 +927,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       assert RequestIR.usable_observations(request) == []
       assert RequestIR.usable_base_refs(request) == []
       assert RequestIR.usable_observation_refs(request) == []
-      assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:native"])
       assert Enum.at(request.messages, 2).blocks == [original]
 
       assert {:ok, selected} = RequestIR.select_supply(request)
@@ -937,7 +936,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       assert RequestIR.usable_observations(selected) == []
       assert RequestIR.usable_base_refs(selected) == []
       assert RequestIR.usable_observation_refs(selected) == []
-      assert {:error, _} = RequestIR.validate_used_refs(selected, ["memory:native"])
       assert {:error, :selected_request_not_history} = RequestIR.validate(selected)
       if messages == compacted, do: refute(revoke in selected.messages)
     end
@@ -1114,7 +1112,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert old in Compaction.project(compacted)
     refute latest in Compaction.project(compacted)
     assert RequestIR.usable_base_refs(make_ir.(compacted)) == []
-    assert {:error, _} = RequestIR.validate_used_refs(make_ir.(compacted), ["scope:old-active"])
 
     for target <- @targets do
       assert {:ok, body} = Projection.project(make_ir.(compacted), target)

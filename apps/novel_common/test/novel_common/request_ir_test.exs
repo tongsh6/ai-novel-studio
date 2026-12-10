@@ -166,10 +166,8 @@ defmodule NovelCommon.RequestIRTest do
       request = ir([source_only | authors])
       assert :ok = RequestIR.validate(request)
       assert RequestIR.usable_base_refs(request) == []
-      assert {:error, _reason} = RequestIR.validate_used_refs(request, ["work:work-1"])
 
       bound = %{request | messages: [Map.put(source_only, :base_refs, base_refs()) | authors]}
-      assert :ok = RequestIR.validate_used_refs(bound, ["work:work-1"])
       assert RequestIR.usable_base_refs(bound) == base_refs()
 
       missing = %{bound | refs: %{bound.refs | base_refs: []}}
@@ -258,7 +256,7 @@ defmodule NovelCommon.RequestIRTest do
       assert RequestIR.usable_observation_refs(request) == [%{ref: "character:actual"}]
     end
 
-    test "actual tool definition versions survive the canonical call and selected request" do
+    test "actual tool definition versions are read from the supplied request" do
       versioned = %{
         name: "read_archive",
         description: "卷章档案",
@@ -266,51 +264,11 @@ defmodule NovelCommon.RequestIRTest do
         input_schema: %{"type" => "object"}
       }
 
-      ir = ir(g1_messages(), tools: tools() ++ [versioned])
+      assert {:ok, supplied} =
+               RequestIR.select_supply(ir(g1_messages(), tools: [versioned]))
 
-      assert {:ok, prepared} =
-               RequestIR.prepare_request(ir,
-                 tool_names: ["read_archive"],
-                 tool_choice: "required"
-               )
-
-      assert RequestIR.Tools.schema_version(prepared, "read_archive") == "read_archive/v2"
-      assert RequestIR.Tools.schema_version(ir, "read_character") == "tools/v1"
-      assert RequestIR.Tools.schema_version(prepared, "read_character") == nil
-      assert RequestIR.Tools.schema_version(prepared, "unknown") == nil
-
-      {updated, _} =
-        RequestIR.append_assistant_result(prepared, %{
-          content: "",
-          tool_calls: [
-            %{id: "versioned-call", name: "read_archive", arguments: %{"facet" => "chapters"}}
-          ]
-        })
-
-      assert [%{schema_version: "read_archive/v2", call_id: "versioned-call"}] =
-               List.last(updated.messages).blocks
-    end
-
-    test "canonical projection 只承载调用政策，prepare_request 不查询 Gateway" do
-      ir = ir(g1_messages())
-      assert ir.projection == %{usage_streaming: false}
-      assert :ok = RequestIR.validate(ir)
-
-      assert {:ok, prepared} =
-               RequestIR.prepare_request(ir,
-                 tool_names: ["read_character"],
-                 tool_choice: "required"
-               )
-
-      assert prepared.tools == tools()
-      assert prepared.projection[:tool_choice] == "required"
-      assert prepared.messages == ir.messages
-      assert prepared.refs == ir.refs
-      assert prepared.run == ir.run
-      assert ir.tools == tools()
-
-      assert {:error, {:unknown_tool_names, ["missing"]}} =
-               RequestIR.prepare_request(ir, tool_names: ["missing"])
+      assert RequestIR.Tools.schema_version(supplied, "read_archive") == "read_archive/v2"
+      assert RequestIR.Tools.schema_version(supplied, "unknown") == nil
     end
 
     test "canonical 可记录待处理调用但不能把未闭合交换发送到下一请求" do
@@ -325,7 +283,7 @@ defmodule NovelCommon.RequestIRTest do
         )
 
       assert :ok = RequestIR.validate(pending)
-      assert {:error, {:pending_tool_calls, ["pending"]}} = RequestIR.prepare_request(pending)
+      assert {:error, {:pending_tool_calls, ["pending"]}} = RequestIR.select_supply(pending)
 
       interleaved = %{
         pending
@@ -390,7 +348,7 @@ defmodule NovelCommon.RequestIRTest do
       assert :ok = RequestIR.validate(ir(messages))
 
       assert {:error, {:pending_tool_calls, ["call-1"]}} =
-               RequestIR.prepare_request(ir(messages))
+               RequestIR.select_supply(ir(messages))
     end
 
     test "观察必须绑定已有 call_id，且 status 如实（I-ART-4）" do

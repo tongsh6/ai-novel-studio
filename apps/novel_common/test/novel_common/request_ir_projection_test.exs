@@ -654,7 +654,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       refute Map.has_key?(revoked.content, "facts")
 
       assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
-      assert {:error, _} = RequestIR.validate_used_refs(selected, ["character:1"])
+      assert RequestIR.usable_observations(selected) == []
 
       assert Enum.map(
                Enum.filter(request.messages, &(&1.role == "scope_update")),
@@ -1045,48 +1045,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
       named = %{ir | projection: %{tool_choice: "agent_plan_revision"}}
       assert RequestIR.Tools.tool_call_prompt?(named)
-    end
-  end
-
-  describe "adapter 原生投影边界（VS-00L §19.1）" do
-    test "Provider 工具事实直接读取 IR 的 active tools 与 projection.tool_choice" do
-      ir = ir(g2_messages(), refs: observed_refs())
-      assert {:ok, prepared} = RequestIR.prepare_request(ir, tool_choice: "required")
-
-      assert RequestIR.Tools.tool_specs(prepared) |> Enum.map(& &1.name) == [
-               "read_character"
-             ]
-
-      assert RequestIR.Tools.tool_choice(prepared) == "required"
-      assert RequestIR.Tools.tool_call_prompt?(prepared)
-    end
-
-    test "CP4a：当前阶段工具投影与 canonical 工具历史分离" do
-      ir =
-        ir(g1_messages(),
-          tools:
-            tools() ++
-              [
-                %{
-                  name: "report_quality_findings",
-                  description: "质量复核",
-                  input_schema: %{type: "object"}
-                }
-              ]
-        )
-
-      assert {:ok, prepared} =
-               RequestIR.prepare_request(ir,
-                 tool_names: ["report_quality_findings"],
-                 tool_choice: "report_quality_findings"
-               )
-
-      assert Enum.map(prepared.tools, & &1.name) == ["report_quality_findings"]
-      assert RequestIR.Tools.tool_choice(prepared) == "report_quality_findings"
-      assert length(ir.tools) == 2
-
-      assert {:error, {:unknown_tool_names, ["missing_tool"]}} =
-               RequestIR.prepare_request(ir, tool_names: ["missing_tool"])
     end
   end
 end

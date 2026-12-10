@@ -464,7 +464,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 ### 16.5 CP4b 边界补全（2026-11-01）
 
 - `Provider.NativeToolExchange` 统一 writer/evaluator 的单工具交换。响应包含多个或未授权工具时整体验证失败，每个原生 call 都保留并获得失败结果；不会挑第一个物化。重试最多一次，末次拒绝也闭合，应用只为仍待处理的成功调用追加业务校验结果。
-- `RequestIR` 校验工具调用和结果时序，canonical 可保存待处理响应，请求发出前必须全部闭合。生产请求经 `RequestIR.prepare_request/2` 选择本次工具与 `tool_choice`；能力门只在 Gateway 按本次实际 route 派生并执行，IR 不携带构造侧 `capability_profile`，也不接受伪造能力声明绕过。JSON 有限模式必须由请求事先声明，不允许因响应缺少 tool call 而自动降级。具体路由模型的真实能力声明与验证仍为 CP4b 后续证据，不由 IR 内声明代签。
+- `RequestIR` 校验工具调用和结果时序，canonical 可保存待处理响应，请求发出前必须全部闭合。生产请求由当前应用 owner 构造真实工具目录与 `tool_choice`，经 `RequestIR.select_supply/1` 校验并物化实际供应窗口（2026-12-10：旧 prepare_request/2 二次选择入口已退役）；能力门只在 Gateway 按本次实际 route 派生并执行，IR 不携带构造侧 `capability_profile`，也不接受伪造能力声明绕过。JSON 有限模式必须由请求事先声明，不允许因响应缺少 tool call 而自动降级。具体路由模型的真实能力声明与验证仍为 CP4b 后续证据，不由 IR 内声明代签。
 - `AuthoringReplay` 以真实父轮次或已持久步骤查找同作品/会话的 durable checkpoint，并核对 checkpoint 的运行归属；缺失、损坏或错绑使 ReplayReport 与 Why 一致为 `partial`。来源只有引用无显示名时不展示内部 ref，历史摘要不输出私有推理或内部协议标识。
 - 失败 flow 沿同一 `AuthoringSession` 返回会话与真实执行计数；工具计数来自实际派发边界，前置任务校验失败为零。失败不能抹去 planner 已消耗预算，也不能用错误文案估算调用次数。
 - 判断成功同样需要原生结果：非求证操作返回“协议有效、未授权执行”的 validation；只读求证由真实 observation 闭合。计划若内联读取，判断调用留到应用分流产生聚合观察，其余计划校验调用先闭合。非法多调用逐一返回失败，不能只关闭第一项。
@@ -747,7 +747,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 
 ### 19.1 R1 请求边界与迁移顺序
 
-- `RequestIR.prepare_request/2` 只选择本次工具与 tool_choice，并确认当前交换已闭合；返回仍是完整 IR。运行历史中的完整工具目录不被本次选择覆盖。调用方不负责选择供应商或查询能力。
+- 当前请求的 tools 与 tool_choice 由实际应用构造者确定，`RequestIR.select_supply/1` 校验交换闭合并选择本次供应；不再维护第二套工具筛选入口。历史不被本次选择覆盖。调用方不负责选择供应商或查询能力。
 - Gateway 对实际路由执行能力门；IR 的 finite_mode 是明确限制声明，不能携带伪造 capability_profile 绕过真实能力。能力不足的错误沿既有 ProviderRun/Event/Output 返回，禁止新增构造侧/执行侧双重身份校验。
 - 各 adapter 直接消费 IR 的原生 projector；产品身份与角色规则由投影形成稳定 system 前缀，不把普通 wire message 插进 canonical messages。**2026-11-06 裁决 A 已落地**：run 角色规则/输出协议进入 `IR.system.instructions`（判断/使命/计划/创作/评审与三文本消费者），`application_base` 只声明应用材料职责；因此 system 前缀 = 身份 + 版本 + 规则。DeepSeek 既有私有状态仍仅按真实 provider/model 回放；原始工具参数保持原字节。Responses SSE 和其私有输出块由 R2 承接，不在 R1 中假报具备。
 - R1 首步迁移判断、使命、计划、writer、evaluator 与测试替身，删除旧 `to_provider_prompt` Chat 中间层及只服务该中间层的公开 helper（2026-11-04 已完成，已提交并通过确定性门禁）。现有章摘要、设定盘点等直接文本调用仍按真实消费者分别迁移；不得为了让它们符合 AgentRun envelope 而伪造 run/session 或作者消息。此分步只降低实施风险，不缩小 CP4b/CP5。

@@ -11,6 +11,8 @@
 
 SessionHistory → RequestIR → Gateway/三类协议投影 → AuthoringAgent 提交 → ConversationTimeline。区分同调用的公开叙事预览接管、真正不同调用的同文内容以及工具候选正文。12 月 9 日同源接管专项另见 R19 末节，原生与 SQLite 事务证据以该节的真实进度为准。B71 保留工具正文预览、观察消费和 CP5 等独有义务，G3/G5 与官方传输由 B82 负责，不能把 UI 文本相同当重复投递。
 
+**2026-12-10 治理关联发现（静态证据，未做真实运行复现）**：现 AuthoringAgent.handle_model_result 从实际 Result.tool_calls 另行构造 call block，未显式转交 adapter 已给出的 raw_arguments/provider_call_id；旧 RequestIR.append_assistant_result 的参数保真及身份归一仅由测试调用，不足以证明真实主链持久化。现开发库只读统计有14个带 raw_arguments 的历史工具块，不能删除历史读取契约。承接本卡原始参数、调用关联及后续请求保真义务；核现役传输生产者、真实可达的重复/缺失原生ID、参数拒绝与持久回放后，裁定复用还是退役旧构造机制。暂不据静态差异宣称复现失败，不新增数据库或测试框架。
+
 ## 1. 重新对照后的核心问题
 
 当前请求把角色规则、作品状态、会话摘要、能力目录和作者输入压进一个大型 `user` 文档，`normalize_messages/1` 又只保留 `role + string content`。这能支撑单次结构化调用，却不能优秀地表达项目已经定义的 AgentRun、求证观察、工具结果、tentative artifact、作者裁决和恢复回放。

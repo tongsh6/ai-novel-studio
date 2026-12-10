@@ -44,8 +44,8 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
 
 - [request_ir.ex](lib/novel_common/request_ir.ex)：Authoring Run Transcript / Request IR v1
   主契约（`NovelCommon.RequestIR`）：envelope、消息/工具/观察/校验/候选/checkpoint 构造、
-  `validate/1` 数据边界校验、`prepare_request/2` 本次工具与 `tool_choice` 选择、执行引用
-  校验、`json_value/1` JSON 边界。VS-00L §3–§5、§19.1。
+  `validate/1` 数据边界校验、`select_supply/1` 实际供应选择与请求闭合校验、执行引用
+  校验、`json_value/1` JSON 边界。当前工具与 tool_choice 由实际请求构造者确定，不再维护旧 prepare_request。VS-00L §3–§5、§19.1。
 - [request_ir/tools.ex](lib/novel_common/request_ir/tools.ex)：工具目录视图与本次选择查询
   （`tool_specs/1`、`tool_choice/1`、`tool_call_prompt?/1`、`active_tool_name/1`）；投影与
   执行边界共用同一视图。
