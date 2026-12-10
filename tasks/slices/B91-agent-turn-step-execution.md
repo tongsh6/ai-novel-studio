@@ -1,6 +1,32 @@
-# B91 · 目标驱动的 Agent 多轮多步执行、反馈纠错与运行生命周期
+# B91 · 统一 Agent 执行语义与运行生命周期闭环
 
-**状态**：**doing**。B87 已按应用范围结案，B91 独立推进作者交互和运行生命周期。CP0/CP1 的既有机制记录见 §12.9–§12.17，CP2 的实现与定向原生证据见 §13，CP3 与完整 DoD 尚待签收。[B87 签收范围](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界) · [执行顺序](../NEXT.md)
+**状态**：**doing（现役统一 Agent 闭环核定）**。2026-12-10 作者确认从大型执行架构研发改为现有能力核验及必要缺口收口，当前执行范围与 DoD 以[现役任务核定](#现役任务核定2026-12-10作者确认)为准。原 CP0–CP3、预算、计划、durable 执行等记录与原验收证据保留为历史，不是当前追加实现或复验清单。[B87 签收范围](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界) · [执行顺序](../NEXT.md)
+
+## 现役任务核定（2026-12-10，作者确认）
+
+**产品目标不变，工程方案重核。** 作者一次真实目标可以在合法范围内持续判断、调用工具并交付，直至模型结束、实际需要作者决定、取消或真实失败/资源边界；不因内部固定次数要求作者反复输入「继续」。作者知道真实已交付、未完成与停止原因，能够控制运行；历史与后继模型知道事实而非猜测。小说语义的判断属于模型及作者，应用仅提供可信能力、事实、授权和资源边界。依据 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[VS-00L §20.8.8](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#2088-目标驱动执行真实终态与资源边界2026-12-09作者确认b91-待实施) 及 00 §2.3–2.4，当前没有独立的 N 轮/N 步框架建设义务。
+
+**结构核定基线：** Mac 主工作树 develop/dialogue-based-novel-workbench，HEAD a52f7274，干净。现 AuthoringAgent 是唯一会话运行 owner，Provider Execution 为真实推理/传输，AgentTools 为原生工具，SessionHistory/AuthoringSessionLog/Interaction 为同源事实，AdoptionRepository 为正式采纳权威；WorkspaceChannel 与真实 Tauri 工作台消费已提交事实及实际 owner。生产路径无旧 AgentRunBudget、AgentRunServer、ExecutionOrchestrator、DialoguePlanningService、NativeToolExchange、JudgmentProtocol 或 max_steps/remaining_steps 引用。历史 CP 中统一多层预算、旧 Plan/Step/Goal 状态、durable 自动续跑、独立 Why/Replay 等已因 ADR-0037 失去现役实现基础，不恢复；真实容量、超时、传输安全、权限、已交付不重放、作者原话、候选、事务及取消等有效义务保持。运行正常结束不是文学目标达成。
+
+| 现役判据（不以历史实现或测试数自证） | 已有证据及当前核查 | 剩余动作 |
+|---|---|---|
+| G1 一次作者目标不受任意固定步数限制；真实反馈可继续、可纠正失败、不同输入不因相同错误码拦截；真实无进展如实终止 | 12-09 阶段1–4应用集成，真实同 Run 11 次调用、10 份章节候选；B93 当前结构实际 18 次调用；当前 AuthoringAgent.start_execution/continue_run、AgentTools.repeat_feedback 及直接产品用例仍在。 | 核后续治理对该真实主链的影响，复用适格证据；不重跑已经证明的长章任务。 |
+| G2 真实结果、退出原因及作者可见/后继模型供给一致；正常结束不等于目标全部完成 | persist_transition 同事务写段头、Interaction/TurnResult 与 run_transition_committed；正常模型回复文案是「本轮模型回复已结束」，输出截断另记失败。 | 核 bounded owner 非正常丢失是否也有准确同源终态（下方实际反例）。 |
+| G3 候选独立交付及唯一正式采纳；等待仅依真实裁决，多个问题与部分回答、steer、取消、迟到响应、重复提交有明确实际归属 | 12-09 阶段2–4及阶段5；12-08 S4/R19 实际采纳/舍弃/停止/补充；B93 12-10 真实多问题等待及当前作者控制。当前工具交换先持久化再广播，Provider Task 实际 DOWN 后才续行。 | 核现役调用与必要反例；B46/Q3C/Q1C/B47 保持各自独立责任。 |
+| G4 会话离开/返回、连接变化与资源释放，失去 bounded owner 时不得伪装活跃或自动重跑；已提交事实仍可查 | 12-09 真实离开期间完成/回到会话、连接失败及恢复；最新 B93 资源收口。当前 channel 按实际 Registry owner/snapshot 订阅，无 owner 不恢复旧运行。 | 对真实失活历史状态和后继供给补证；不做跨进程执行恢复、持久调度或自动复活。 |
+| G5 当前原生桌面可见事实/阅读位置 | 连接健康刷新已在 cc893462，分页锚点已在 8ce912b0，当前代码仍有真实健康查询和 viewport-relative anchor；旧 B91 artifacts 存在截图，单张截图不能证明分页位置稳定。历史真实 HTTP 128 条精确顺序及跨会话游标证据仍有效。 | 只补实际健康显示/多页阅读的真实桌面必要证据，不新建浏览器或专属验收框架。 |
+
+**现役开工七问。** Contract：VS-00L §20.8.7–8 和 ADR-0037；Invariant：唯一 live owner、真实终态/裁决/历史同源、不得复活或重做，候选不越权；Boundary：现 application owner/SessionHistory、persistence 事务及 web/frontend 消费，仅实际缺口才改，domain/agent/common 不因旧 CP 扩张；Consumer：真实 Tauri 工作台与后继实际 Provider 请求；Proof：既有实际请求/原始桌面和当前直接业务测试的同源核对，新增必要反例独立判据；Acceptance Driver：实际 Tauri 外部系统操作，不给生产代码增加验收感知；Exploration：不新增作品要素，沿现实际观察及资格机制，不改变最小供给。
+
+**新发现的实际反例（2026-12-10，a52f7274，只读）**：已停的 B93 合成验收作品中 run_mxh38dls_3（24 canonical，12-10 05:00:33Z）段头仍 awaiting_author，transition_reason=author_decision_required，两个实际问题 q_mxh39cu5_ln / q_mxh39gkg_m0 仍 open。B93 原记录证实旧 bounded owner 已丢失，当前无对应后端进程。当前 WorkspaceChannel.attach_runtime 无 Registry owner 时只返回空 snapshot，实时 DOWN 通知也不提交历史终态；WorkSessionService.show 读取持久化 open question，WorkbenchScreen 仅按实际 live run 过滤操作，SessionHistory.load_messages 仍消费原 canonical 及段头状态，未发现失活收口生产者。因此不是恢复运行的需求，而是「已经无法回答的旧问题与旧等待不能作为仍然活跃的事实供给」的实际缺口。需用唯一 owner 的实际失活证据、原 scope/原问题身份及现短事务核定最小收口方案；禁止推测未发生的 Provider 结果、伪造作者答复、全库历史修补、自动复活、另建事件/状态账。该反例暂未修复、未修改数据库或将旧历史 missing 状态一概当现役缺陷。
+
+**失活收口设计核定（待实现/直接验收）。** 现役 `start` 作者 Interaction 与段头、真实问题身份足以定位旧 Run；B93 实例后面已有另一个 cancelled Run（旧段68–91、后继92–133），证明仅创建新 Run 未收口旧等待。以现 [VS-00L §20.8.8](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#2088-目标驱动执行真实终态与资源边界2026-12-09作者确认b91-待实施) 的失活补充合同为准。先读本会话真实非终态段，再核当前 Registry 是否仍有对应 owner；实际 owner 丢失不靠超时推断。只在作者读取会话事实或新执行首次装配之前按原 Run 收口，复用现终态/问题裁决事务（提交时核原非终态，避免并发重复收口）。不得启动旧 Run/Provider，不新建后台扫描、持久调度、恢复队列、第二个 owner 或独立状态表。历史已完成/已采纳成果原样保留，原问题仅关闭为 runtime_lost，不冒充作者回答。测试须证明真实运行进入等待后 owner 被实际终止，重读/新请求均能得知中断，候选/作者原话和调用数保持；并发/重复观察不重复事实，仍 live 的 run 不被关闭，旧回复不能启动新工作。先核现代码路径与独立期望，再在获授权的隔离资源内直验，不能仅凭读到旧库记录或编译通过关闭 G2/G4。
+
+**执行顺序与结案条件：** 现役任务核定 → 核当前生产责任及上述真实失活缺口 → 对必要缺陷最小设计、实现和直接产品验收 → 复用已通过的原生证据，补适用的实窗缺口并核账。G1–G5 各自需有现役适格证据或明确已移交的独立责任，不以旧 CP 数量、代码量或测试数代签；整体文学质量/篇幅归 B92/P1，材料语义与来源归现 B42/B27，长期历史有界归 B95，作者委托归 B89，不扩大 B91。无建库/worktree 授权时不得创建；需要隔离 DB 的实际集成不能以静态检查代签。
+
+**本轮现状证据：** 前端 typecheck/lint、13 文件 89/89 已实跑通过（a52f7274，既有 PATH 补齐后，首次 pnpm 未找到不算失败产品用例）；前一轮实际启动现 dev 后端/Tauri 构建，作者要求先核定后停止，未完成桌面操作、未发模型请求。已回收自有 launcher79730/backend79739/desktop79773 进程组和临时配置，4657/5768释放、原 Splash89914/8000保留、常驻库无 WAL/SHM，唯一主工作树，无新 DB/worktree。后续验证以当前修改和实际运行证据为准。
+
+以下 §1–§13 等保留原任务形成过程、历史设计、真实证据及引用锚点；其中被上述现役核定和 ADR-0037 覆盖的旧机制、CP 及验收矩阵不再是实施清单。
 
 ## 1. 来源与作者效果
 
