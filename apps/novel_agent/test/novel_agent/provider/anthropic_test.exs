@@ -19,20 +19,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
   defp canonical_message(%{role: "system", content: content}), do: TestRequestIR.system(content)
   defp canonical_message(%{role: "user", content: content}), do: TestRequestIR.author(content)
 
-  describe "name/0" do
-    test "returns anthropic identifier" do
-      assert Anthropic.name() == "anthropic"
-    end
-  end
-
-  describe "from_config/0" do
-    test "returns struct with defaults" do
-      state = Anthropic.from_config()
-      assert state.model == "claude-sonnet-4-6"
-      assert state.timeout == 300_000
-    end
-  end
-
   # complete/4 退役后，仍生产有效的请求投影断言在 execute/5 的流式请求体上验证
   # （system cache_control 断点属于 Anthropic Messages 投影本身）。
   describe "execute/5 request body" do
@@ -392,14 +378,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       assert_receive {:stream_opts, opts}
       assert Keyword.fetch!(opts, :receive_timeout) == 300_000
       assert Keyword.fetch!(opts, :connect_timeout) == 15_000
-    end
-  end
-
-  describe "behaviour conformance" do
-    test "exports required callbacks" do
-      assert function_exported?(Anthropic, :execute, 5)
-      assert function_exported?(Anthropic, :name, 0)
-      assert function_exported?(Anthropic, :from_config, 0)
     end
   end
 

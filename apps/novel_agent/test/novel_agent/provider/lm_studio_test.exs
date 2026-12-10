@@ -20,52 +20,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
 
   defp canonical_message(%{role: "user", content: content}), do: TestRequestIR.author(content)
 
-  describe "name/0" do
-    test "returns lmstudio identifier" do
-      assert LMStudio.name() == "lmstudio"
-    end
-  end
-
-  describe "behaviour conformance" do
-    test "exports required callbacks" do
-      assert function_exported?(LMStudio, :execute, 5)
-      assert function_exported?(LMStudio, :name, 0)
-    end
-  end
-
-  describe "from_config/0" do
-    test "returns struct with configured values" do
-      state = LMStudio.from_config()
-
-      assert %LMStudio{} = state
-      assert state.endpoint =~ "localhost"
-      assert state.endpoint =~ "/v1"
-      assert is_binary(state.model) and byte_size(state.model) > 0
-      assert is_integer(state.timeout) and state.timeout > 0
-    end
-  end
-
-  describe "struct defaults" do
-    test "struct has all required fields" do
-      state = %LMStudio{}
-
-      assert Map.has_key?(state, :endpoint)
-      assert Map.has_key?(state, :model)
-      assert Map.has_key?(state, :timeout)
-      assert Map.has_key?(state, :http_fn)
-      assert Map.has_key?(state, :eventsource_fn)
-      assert Map.has_key?(state, :log_fn)
-      assert Map.has_key?(state, :json_mode)
-    end
-
-    test "http_fn and log_fn default to nil when not set" do
-      state = %LMStudio{}
-      assert state.http_fn == nil
-      assert state.eventsource_fn == nil
-      assert state.log_fn == nil
-    end
-  end
-
   # complete/4 退役后，这些请求整形断言（reasoning_effort / named tool_choice 降级）
   # 在唯一执行入口 execute/5 的流式请求体上继续成立：request_body 是共享边界。
   describe "execute/5 request body" do

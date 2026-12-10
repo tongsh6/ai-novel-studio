@@ -31,6 +31,12 @@
 
 测试源码净减462行（后端150、前端312）；累计两批净减869行，24997→24128，当前backend21149/frontend2979。实际局部验证：Job wc_job_tvYKI0alT5Qf794D exit0，SessionHistory/ProseMaterialBasis/WorkArchiveDirectory 三文件无库24/24（seed29410）；pnpm check 13文件99/99、类型/格式/Lint及build通过；严格编译、format、xref、arch通过，既有构建体积及Tauri import警告保留。真实DB相关AuthoringAgent/OutlineIntegration修订未执行，不用局部绿代签全量；产品lib和前端非测试源码未改。无新库/工作树/模型调用，开发库SHA256 465bf297d0d167a52a9be8f8a6ba0300eecff7228c372cce473385949adc8496 未变。保持当前治理未结案，后续继续外层历史/测试替身、重复层次与大测试场景的独立义务裁决，最后一次合成库明确授权统一事务门禁；不为每次减法重复创建资源。不恢复旧B84测试体系，不将真实验收缺口冒签。
 
+### 第三批：旧计划聚合协议和固定结构测试退役（2026-12-10）
+
+基线 `77d2113e`，保持作者裁决的激进式减法。实际仓内 `planned_exploration` 已无生产者，现常驻库1647条 canonical 消息只读核对（assistant569/tool453/scope_update314/user148/application_base137/checkpoint25/application_notice1），旧聚合工具观察或应用计划读取 Scope 出现0次；未检查不可访问的其他历史外部库，不承诺旧协议兼容，不改写任何实际数据。按当前 VS-00L/VS-00M 裁决同步退役 Observation 聚合叶/计划读取解析及父子资格分支、Scope 独立计划 Base、RequestIR 旧委托及 Compaction 聚合证据路径；真实原生观察继续按其来源、状态、覆盖、版本及当前资格供应，当前主动 Base 显式绑定及压缩原历史保护不变。旧纯测试矩阵收敛为一条原生 partial 读取/引用表不授信判据，混合压缩测试删计划 Base 分支但保留真实原生撤销、后续正向声明不能恢复、fresh 新读以及三 wire 前缀。Agent 的 LMStudio/Anthropic 固定 name、结构体字段、默认配置值与 callback 存在性检查删除8项；保留实际 Provider 执行、原生 wire、取消、超时、故障和 Gateway 路由等独立业务边界，不移除真实供应商能力。尚未扩大到其它历史 block 类型或全量 Provider 矩阵，避免未经核定的整体删减。
+
+实际差分：后端测试21149→20877（净减272行），前端2979不变，测试合计24128→23856，三批累计24997→23856（减1141行）；后端产品29897→29731（减166行）。Job `wc_job_4Fh9VJ4f_xuO0f9u` exit0：Common 96/96（原100）、Agent 140/140（原148）、Application 无库24/24（seed784410），严格编译/格式/xref/arch 通过，当前生产/测试已无旧协议引用。此为实际 WIP 验证，正式候选提交后记录同源工程核对；完整数据库集成及受影响真实桌面/模型行为仍缺本批验证，不代签 B91、B93 或全仓治理。现库 SHA256 `465bf297d0d167a52a9be8f8a6ba0300eecff7228c372cce473385949adc8496` 未变，quick_check=ok，原工作树唯一，无新库或模型调用（原日志144条），4657/5768无监听。未推送本轮治理，统一 DB 回归仍须另获明确单份合成库授权。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。
