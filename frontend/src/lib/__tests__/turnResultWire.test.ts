@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { parseIncomingTurnResult, validateTurnResultPayload } from "../turnResultWire";
+import { describe, it, expect, vi } from "vitest";
+import { parseIncomingTurnResult } from "../turnResultWire";
 
 describe("turnResultWire", () => {
   it("validates a well-formed TurnResult with tentative adoption entry", () => {
@@ -23,13 +23,32 @@ describe("turnResultWire", () => {
       },
     };
 
-    expect(validateTurnResultPayload(payload)).toEqual([]);
-    const parsed = parseIncomingTurnResult(payload);
-    expect(parsed.turn_id).toBe("turn-1");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(parseIncomingTurnResult(payload)).toBe(payload);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("reports validation issues when required turn_id or assistant_message is missing", () => {
-    const issues = validateTurnResultPayload({ status: "completed" });
-    expect(issues.length).toBeGreaterThan(0);
+    const payload = { status: "completed", actual_extension: "保留原始事实" };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(parseIncomingTurnResult(payload)).toBe(payload);
+      expect(parseIncomingTurnResult(payload)).toBe(payload);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const diagnostic = warn.mock.calls[0]?.[1] as {
+        turn_id: string;
+        issues: { path: string }[];
+      };
+      expect(diagnostic.turn_id).toBe("(missing turn_id)");
+      const paths = diagnostic.issues.map((issue) => issue.path);
+      expect(paths).toContain("turn_id");
+      expect(paths).toContain("assistant_message");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

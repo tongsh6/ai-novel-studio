@@ -33,7 +33,7 @@ import {
   worksQuery,
   type WorkDto,
 } from "../../lib/works";
-import { loadAndSyncModelProviderState } from "../../lib/modelProvider";
+import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
@@ -207,7 +207,7 @@ export function WorkbenchScreen() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      await loadAndSyncModelProviderState().catch(() => undefined);
+      await restoreModelProviderPreferences().catch(() => undefined);
       await refreshHealth();
       try {
         let all = await queryClient.fetchQuery(worksQuery());

@@ -89,13 +89,6 @@ struct ModelProviderPreferenceStatus {
     api_key_configured: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct ModelProviderSecretStorageStatus {
-    available: bool,
-    kind: &'static str,
-    platform: &'static str,
-}
-
 const MAX_ASSISTANT_DISPLAY_NAME_LENGTH: usize = 20;
 const MAX_PROVIDER_FIELD_LENGTH: usize = 200;
 const MAX_DESKTOP_PROFILE_LENGTH: usize = 40;
@@ -568,11 +561,6 @@ fn get_model_provider_api_key(
     get_provider_api_key(&app, &provider)
 }
 
-#[tauri::command]
-fn get_model_provider_secret_storage_status() -> ModelProviderSecretStorageStatus {
-    model_provider_secret_storage_status()
-}
-
 fn normalize_work_id(work_id: String) -> Result<String, String> {
     let trimmed = work_id.trim();
     if trimmed.is_empty() || trimmed == "lobby" {
@@ -803,14 +791,6 @@ fn restrict_secret_file_permissions(path: &Path) -> Result<(), String> {
 #[cfg(not(unix))]
 fn restrict_secret_file_permissions(_path: &Path) -> Result<(), String> {
     Ok(())
-}
-
-fn model_provider_secret_storage_status() -> ModelProviderSecretStorageStatus {
-    ModelProviderSecretStorageStatus {
-        available: true,
-        kind: "local_file",
-        platform: std::env::consts::OS,
-    }
 }
 
 // ── Phoenix sidecar 后端进程管理 ───────────────────────────────────────────
@@ -1617,14 +1597,6 @@ mod tests {
     }
 
     #[test]
-    fn reports_local_file_secret_storage_capability() {
-        let status = model_provider_secret_storage_status();
-        assert!(status.available);
-        assert_eq!(status.kind, "local_file");
-        assert!(!status.platform.is_empty());
-    }
-
-    #[test]
     fn provider_secrets_round_trip_through_local_file() {
         let (_guard, path) = temp_secrets_path("round-trip");
 
@@ -1736,8 +1708,7 @@ pub fn run() {
             get_model_context_window,
             set_model_context_window,
             set_model_provider_settings,
-            get_model_provider_api_key,
-            get_model_provider_secret_storage_status
+            get_model_provider_api_key
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

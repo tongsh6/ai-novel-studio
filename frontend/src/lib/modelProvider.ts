@@ -73,14 +73,6 @@ export interface StoredProviderSettings {
   providers: Record<string, StoredProviderPreference>;
 }
 
-export type ProviderSecretStorageKind = "local_file" | "unsupported";
-
-export interface ProviderSecretStorageStatus {
-  available: boolean;
-  kind: ProviderSecretStorageKind;
-  platform: string;
-}
-
 export interface ProviderConfigInput {
   provider: ProviderId;
   model?: string | null;
@@ -99,14 +91,6 @@ export interface ProviderConnectionResult {
   model?: string | null;
   message?: string;
   detail?: string;
-}
-
-export interface ModelProviderRuntimeState {
-  options: ProviderOptionsResponse;
-  stored: StoredProviderSettings;
-  secretStorage: ProviderSecretStorageStatus;
-  /** null = 后端没有可识别的当前 provider（显式未配置态），不预设任何生产 provider。 */
-  selectedProvider: ProviderId | null;
 }
 
 const PROVIDER_OPTIONS_PATH = "/api/provider/options";
@@ -170,51 +154,34 @@ export async function testProviderConnection(
   return body;
 }
 
-export async function getStoredProviderSettings(): Promise<StoredProviderSettings> {
+async function getStoredProviderSettings(): Promise<StoredProviderSettings> {
   return normalizeStoredSettings(
     await invokeTauri<StoredProviderSettings>("get_model_provider_settings"),
   );
 }
 
-export async function getProviderSecretStorageStatus(): Promise<ProviderSecretStorageStatus> {
-  return normalizeSecretStorageStatus(
-    await invokeTauri<ProviderSecretStorageStatus>("get_model_provider_secret_storage_status"),
-  );
-}
-
-export async function getStoredProviderApiKey(provider: ProviderId): Promise<string | null> {
+async function getStoredProviderApiKey(provider: ProviderId): Promise<string | null> {
   return await invokeTauri<string | null>("get_model_provider_api_key", { provider });
 }
 
-export async function loadAndSyncModelProviderState(): Promise<ModelProviderRuntimeState> {
-  const [options, stored, secretStorage] = await Promise.all([
-    getProviderOptions(),
-    getStoredProviderSettings(),
-    getProviderSecretStorageStatus(),
-  ]);
+// Startup restores only the saved configuration. Health and settings reads have their own consumers.
+export async function restoreModelProviderPreferences(): Promise<void> {
+  const stored = await getStoredProviderSettings();
+  const selectedProvider = stored.selected_provider;
+  if (!selectedProvider) return;
 
-  const selectedProvider = stored.selected_provider ?? options.current_provider;
+  const preference = stored.providers[selectedProvider] ?? {};
+  const options = await getProviderOptions();
 
-  if (stored.selected_provider && selectedProvider) {
-    const preference = stored.providers[selectedProvider] ?? {};
-
-    await configureProvider({
-      provider: selectedProvider,
-      model: preference.model ?? providerOption(options, selectedProvider)?.model ?? null,
-      endpoint: preference.endpoint ?? providerOption(options, selectedProvider)?.endpoint ?? null,
-      thinking: preference.thinking ?? null,
-      reasoningEffort: preference.reasoning_effort ?? null,
-      purposeModels: preference.purpose_models ?? null,
-      apiKey: await getStoredProviderApiKey(selectedProvider),
-    });
-  }
-
-  return {
-    options: await getProviderOptions(),
-    stored,
-    secretStorage,
-    selectedProvider,
-  };
+  await configureProvider({
+    provider: selectedProvider,
+    model: preference.model ?? providerOption(options, selectedProvider)?.model ?? null,
+    endpoint: preference.endpoint ?? providerOption(options, selectedProvider)?.endpoint ?? null,
+    thinking: preference.thinking ?? null,
+    reasoningEffort: preference.reasoning_effort ?? null,
+    purposeModels: preference.purpose_models ?? null,
+    apiKey: await getStoredProviderApiKey(selectedProvider),
+  });
 }
 
 export function providerOption(
@@ -344,23 +311,11 @@ function normalizeStoredSettings(raw: StoredProviderSettings): StoredProviderSet
   return { selected_provider: selectedProvider, providers };
 }
 
-function normalizeSecretStorageStatus(
-  raw: ProviderSecretStorageStatus,
-): ProviderSecretStorageStatus {
-  const kind = raw.kind === "local_file" || raw.kind === "unsupported" ? raw.kind : "unsupported";
-
-  return {
-    available: Boolean(raw.available),
-    kind,
-    platform: normalizeOptionalText(raw.platform) ?? "unknown",
-  };
-}
-
 function normalizeProviderId(value: unknown): ProviderId | null {
   return PROVIDER_IDS.includes(value as ProviderId) ? (value as ProviderId) : null;
 }
 
-export function normalizePurposeModels(value: unknown): Record<string, string> | null {
+function normalizePurposeModels(value: unknown): Record<string, string> | null {
   if (typeof value !== "object" || value === null) return null;
 
   const result: Record<string, string> = {};

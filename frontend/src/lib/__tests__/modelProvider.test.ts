@@ -10,7 +10,6 @@ interface DesktopStoreMock {
     providers: Record<string, Record<string, unknown>>;
   };
   apiKeys: Record<string, string>;
-  secretStorage: { available: boolean; kind: string; platform: string };
 }
 
 const desktopStore = vi.hoisted(
@@ -20,11 +19,6 @@ const desktopStore = vi.hoisted(
       providers: {},
     },
     apiKeys: {},
-    secretStorage: {
-      available: true,
-      kind: "local_file",
-      platform: "darwin",
-    },
   }),
 );
 
@@ -32,9 +26,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string, args?: Record<string, unknown>) => {
     if (command === "get_model_provider_settings") {
       return Promise.resolve(desktopStore.settings);
-    }
-    if (command === "get_model_provider_secret_storage_status") {
-      return Promise.resolve(desktopStore.secretStorage);
     }
     if (command === "get_model_provider_api_key") {
       const provider = typeof args?.provider === "string" ? args.provider : "";
@@ -46,15 +37,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   configureProvider,
-  getProviderSecretStorageStatus,
   getProviderOptions,
   listProviderModels,
-  loadAndSyncModelProviderState,
+  restoreModelProviderPreferences,
   localProviderOptions,
   LOCAL_PROVIDER_GROUP,
   providerPickerEntries,
   testProviderConnection,
-  normalizePurposeModels,
 } from "../modelProvider";
 import type { ProviderOption, ProviderOptionsResponse } from "../modelProvider";
 
@@ -102,34 +91,11 @@ describe("model provider API client", () => {
   beforeEach(() => {
     desktopStore.settings = { selected_provider: null, providers: {} };
     desktopStore.apiKeys = {};
-    desktopStore.secretStorage = { available: true, kind: "local_file", platform: "darwin" };
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-  });
-
-  it("normalizes unknown secret storage kinds to unsupported", async () => {
-    desktopStore.secretStorage = {
-      available: false,
-      kind: "browser_memory",
-      platform: "unknown",
-    };
-
-    await expect(getProviderSecretStorageStatus()).resolves.toEqual({
-      available: false,
-      kind: "unsupported",
-      platform: "unknown",
-    });
-  });
-
-  it("normalizes local file secret storage reported by the Tauri shell", async () => {
-    await expect(getProviderSecretStorageStatus()).resolves.toEqual({
-      available: true,
-      kind: "local_file",
-      platform: "darwin",
-    });
   });
 
   it("normalizes provider options and filters duplicate provider ids", async () => {
@@ -225,32 +191,13 @@ describe("model provider API client", () => {
     });
   });
 
-  it("loads runtime state without selecting a provider instead of defaulting to a provider", async () => {
-    const bodies: Record<string, unknown>[] = [];
+  it("leaves the runtime unchanged when no provider preference was saved", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-        if (init?.method === "PUT") {
-          bodies.push(parseJsonBody(init));
-          return Promise.resolve({
-            ok: true,
-            json: () => Promise.resolve({ ok: true, provider: "deepseek" }),
-          });
-        }
+    await restoreModelProviderPreferences();
 
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ current_provider: "removed_vendor", providers: [] }),
-        });
-      }),
-    );
-
-    const state = await loadAndSyncModelProviderState();
-
-    expect(state.selectedProvider).toBeNull();
-    // 没有已保存的选择时不得向后端伪造一次 provider 配置。
-    expect(bodies).toEqual([]);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("restores an actual stored provider selection and key into the runtime on startup", async () => {
@@ -261,6 +208,7 @@ describe("model provider API client", () => {
           model: "deepseek-v4-pro",
           endpoint: "https://api.deepseek.com",
           thinking: "enabled",
+          purpose_models: { writer: " m-writer ", bogus: "x", evaluator: "  " },
           api_key_configured: true,
         },
       },
@@ -284,16 +232,16 @@ describe("model provider API client", () => {
       }),
     );
 
-    const state = await loadAndSyncModelProviderState();
+    await restoreModelProviderPreferences();
 
-    expect(state.selectedProvider).toBe("deepseek");
-    expect(state.options.current_provider).toBe("deepseek");
     expect(bodies).toEqual([
       expect.objectContaining({
         provider: "deepseek",
         model: "deepseek-v4-pro",
         endpoint: "https://api.deepseek.com",
         api_key: "fixture-key",
+        thinking: "enabled",
+        purpose_models: { writer: "m-writer" },
       }),
     ]);
   });
@@ -403,14 +351,6 @@ describe("model provider API client", () => {
     });
 
     expect(bodies[0].purpose_models).toEqual({ writer: "m-writer" });
-  });
-
-  it("normalizes stored purpose overrides against the route-key whitelist", () => {
-    expect(normalizePurposeModels({ writer: "m-w", bogus: "x", evaluator: "  " })).toEqual({
-      writer: "m-w",
-    });
-    expect(normalizePurposeModels(null)).toBeNull();
-    expect(normalizePurposeModels({})).toBeNull();
   });
 
   it("tests provider config without requiring a save first", async () => {

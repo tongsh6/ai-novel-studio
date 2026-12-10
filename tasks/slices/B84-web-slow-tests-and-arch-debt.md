@@ -115,6 +115,14 @@
 
 实测 Job wc_job_Nbc_J-t1RYL6H1A2 exit0：前端13文件92/92、tsc -b --noEmit、受影响文件 eslint、Prettier、Vite build 通过（既有分包体积/动态导入提示）；cargo test --locked --offline --lib 24/24 通过（真实原生文件、并发、权限、进程/端口检查，不启动应用或数据库）。现库 SHA256 b9237e32e2930813f8de697ad8dcddef7610a979a82af9c9ad4335bd6527460a 不变且无 WAL/SHM，未建库/工作树、未调用模型。现役 UI 布局和操作未修改，未执行真实 Tauri 页面/完整事务验收。专项仅完成本次独立前端必要性核查及已确认冗余的清理，非宣称所有 UI 义务通过；B91 主线安排不改，不以规模作为退出判据。
 
+### 第十四批：前端真实入口与跨桌面启动依赖收敛（2026-12-10）
+
+实际干净 HEAD 3576bbf3。静态追踪 main.tsx 的本地导入图（含 type-only 与显式动态 import），全部13个现役测试文件的直接被测模块均与生产入口相连；仅 assistantDisplayName.ts、desktopSidecar.ts 两个孤立运行模块已登记 SU-03/SU04 的真实产品接线/取舍义务，不将缺消费者自动等同废弃业务。核剩余测试目的，主要为真实消息归属、采纳、作者问答、订阅、分页、连接刷新、UI 原语及桌面文件/进程风险，不按规模强拆。
+
+本批处理实际冗余：WorkbenchScreen 启动只消费恢复配置的副作用，旧 loadAndSyncModelProviderState 返回 options/stored/secretStorage 没有生产消费，固定 Rust capability 命令也不提供实际可用性证据，额外读取失败还会阻塞恢复。改 restoreModelProviderPreferences：无已存选择不访问后端、不伪造切换；有选择时读取真实偏好与密钥、从当前 options 取缺省并提交一次配置，健康与设置读取仍由现役各自 owner。退役旧状态包装、固定 capability 命令/类型、专属模拟断言，保留 Rust 真实 local-file 文件安全及保存命令，不触碰已存密钥或修复范围外的保存接线；已存 purpose_models 归一化由真实恢复请求与现有 configureProvider 共同验证，不公开测试专用 helper。会话 URL 构造与内部读入口收回模块私有，已有测试从直接比较拼接字符串改为真实 resolveActiveSession、searchSessionHits、sessionFactsQuery 的 HTTP 边界（含历史定位、实际游标和返回事实）。TurnResultWire 私有化诊断 helper，现有测试验证真实 parseIncomingTurnResult 原样透传、实际错误告警及同轮去重，不替代当前 UI 或后端契约验证。未改变页面布局、作者操作或新建测试框架。
+
+首次验证前端89/89、类型通过，随后全量 ESLint 因新测试 matcher 的 any 赋值失败；修改明确的诊断类型和真实断言后同一范围复验 exit0：前端13文件89/89、tsc -b --noEmit、全量 ESLint、改动 Prettier、Vite build、cargo test --locked --offline --lib 23/23 通过；既有 Vite 分包体积与动态导入提示仍在。当前开发库 SHA256 b9237e32e2930813f8de697ad8dcddef7610a979a82af9c9ad4335bd6527460a 不变且无 WAL/SHM，未建库/工作树/调用真实模型。未重验完整数据库事务、真实 Tauri 页面或 provider 保存—重启链路；保留 SU-01/SU-03/SU04/B91 各自有效义务。剩余主要测试已有实际消费者和独立判据，后续组件化按真实业务任务推进，不再为规模或消除所有内部 helper 扩张专项，不设基线；B91 队列保持。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

@@ -83,25 +83,25 @@ function url(path: string): string {
   return `${apiBaseUrl}${path}`;
 }
 
-export function resumeSessionPath(workId: string): string {
+function resumeSessionPath(workId: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions/resume`;
 }
 
-export function searchSessionHitsPath(workId: string, query: string): string {
+function searchSessionHitsPath(workId: string, query: string): string {
   const params = new URLSearchParams();
   if (query.trim()) params.set("query", query.trim());
   const suffix = params.toString();
   return `/api/works/${encodeURIComponent(workId)}/sessions/search_hits${suffix ? `?${suffix}` : ""}`;
 }
 
-export function searchSessionsPath(workId: string, query: string): string {
+function searchSessionsPath(workId: string, query: string): string {
   const params = new URLSearchParams();
   if (query.trim()) params.set("query", query.trim());
   const suffix = params.toString();
   return `/api/works/${encodeURIComponent(workId)}/sessions${suffix ? `?${suffix}` : ""}`;
 }
 
-export function sessionSnapshotPath(
+function sessionSnapshotPath(
   workId: string,
   sessionId: string,
   aroundTurnId?: string | null,
@@ -110,7 +110,7 @@ export function sessionSnapshotPath(
   return aroundTurnId ? `${path}?around_turn_id=${encodeURIComponent(aroundTurnId)}` : path;
 }
 
-export function sessionTranscriptPagePath(
+function sessionTranscriptPagePath(
   workId: string,
   sessionId: string,
   options: { beforeId?: string | null; limit?: number } = {},
@@ -122,11 +122,11 @@ export function sessionTranscriptPagePath(
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/transcript${suffix ? `?${suffix}` : ""}`;
 }
 
-export function createSessionPath(workId: string): string {
+function createSessionPath(workId: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions`;
 }
 
-export function archiveSessionPath(workId: string, sessionId: string): string {
+function archiveSessionPath(workId: string, sessionId: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/archive`;
 }
 
@@ -136,7 +136,7 @@ export async function resolveActiveSession(workId: string): Promise<WorkSessionD
   return ((await res.json()) as { active_session: WorkSessionDto }).active_session;
 }
 
-export async function getSessionSnapshot(
+async function getSessionSnapshot(
   workId: string,
   sessionId: string,
   aroundTurnId?: string | null,
@@ -156,7 +156,7 @@ export async function getSessionSnapshot(
   };
 }
 
-export async function getSessionTranscriptPage(
+async function getSessionTranscriptPage(
   workId: string,
   sessionId: string,
   options: { beforeId?: string | null; limit?: number } = {},

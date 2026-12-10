@@ -1,10 +1,8 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import {
-  resumeSessionPath,
-  sessionSnapshotPath,
-  sessionTranscriptPagePath,
-  searchSessionHitsPath,
+  resolveActiveSession,
+  searchSessionHits,
   sessionFactsQuery,
   sessionFactsView,
   sessionFactsKey,
@@ -68,18 +66,34 @@ function response(data: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("session facts: authoritative subscribed reads", () => {
-  it("uses the active selection, scoped snapshot, historical cursor and search endpoints", () => {
-    expect(resumeSessionPath("w1")).toBe("/api/works/w1/sessions/resume");
-    expect(sessionSnapshotPath("w1", "s1")).toBe("/api/works/w1/sessions/s1");
-    expect(sessionSnapshotPath("w1", "s1", "t1")).toBe(
-      "/api/works/w1/sessions/s1?around_turn_id=t1",
-    );
-    expect(sessionTranscriptPagePath("w1", "s1", { beforeId: "m1", limit: 20 })).toBe(
-      "/api/works/w1/sessions/s1/transcript?before_id=m1&limit=20",
-    );
-    expect(searchSessionHitsPath("w1", "伏笔")).toBe(
-      "/api/works/w1/sessions/search_hits?query=%E4%BC%8F%E7%AC%94",
-    );
+  it("reads active session, anchored history and search through the actual API consumers", async () => {
+    const client = new QueryClient();
+    const hit = {
+      session_id: "s1",
+      session_title: session.title,
+      turn_id: "t1",
+      role: "assistant",
+      snippet: "伏笔",
+      inserted_at: null,
+    };
+    const fetcher = vi.fn((path: string) => {
+      if (path.endsWith("/api/works/w1/sessions/resume"))
+        return Promise.resolve(response({ active_session: session }));
+      if (path.endsWith("/api/works/w1/sessions/s1?around_turn_id=t1"))
+        return Promise.resolve(response(snapshot([row("1", "伏笔", "assistant")])));
+      if (path.endsWith("/api/works/w1/sessions/search_hits?query=%E4%BC%8F%E7%AC%94"))
+        return Promise.resolve(response({ hits: [hit] }));
+      throw new Error("unexpected session request: " + path);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      expect(await resolveActiveSession("w1")).toEqual(session);
+      const data = await client.fetchInfiniteQuery(sessionFactsQuery("w1", "s1", "t1", true));
+      expect(sessionFactsView(data.pages).messages.map((m) => m.text)).toEqual(["伏笔"]);
+      expect(await searchSessionHits("w1", "伏笔")).toEqual([hit]);
+    } finally {
+      client.clear();
+    }
   });
 
   it("does not read before subscription, and reads newly committed replies on rejoin", async () => {
@@ -180,7 +194,14 @@ describe("session facts: authoritative subscribed reads", () => {
     try {
       await observer.refetch();
       await observer.fetchNextPage();
-      expect(fetcher.mock.calls.some(([path]) => path.includes("before_id=2"))).toBe(true);
+      expect(fetcher.mock.calls.some(([path]) => path.endsWith("/api/works/w1/sessions/s1"))).toBe(
+        true,
+      );
+      expect(
+        fetcher.mock.calls.some(([path]) =>
+          path.endsWith("/api/works/w1/sessions/s1/transcript?before_id=2"),
+        ),
+      ).toBe(true);
       expect(
         sessionFactsView(observer.getCurrentResult().data?.pages).messages.map((m) => m.text),
       ).toEqual(["第一句", "第二句", "第三句"]);
