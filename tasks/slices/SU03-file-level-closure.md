@@ -1,10 +1,20 @@
 # SU03 File-Level Closure
 
-- 状态：file-level deliverable / keep regression
+- 状态：todo（2026-12-10，P2 产品必要性复核；待选择后再实施，不预定恢复或退役）
 - 类型：System Acceptance File Closure
 - 验收文件：`docs/design/acceptance/system/SU-03-model-nickname.md`
-- 当前结论：6/6 已验收；无 P0/P1 未闭环缺口；当前可进入 AU-01。
-- 最近复核：2026-06-22
+- 历史结论（2026-06-22）：6/6 已验收；当时无 P0/P1 未闭环缺口。
+- 最近复核：2026-12-10（现役 UI 无消费者，原验收不能代签）
+
+## 助手昵称的现役产品必要性
+
+**2026-12-10 作者确认排入 P2 候选，先复核、后裁决。** 来源：[B84 前端治理](B84-web-slow-tests-and-arch-debt.md#第十三批前端与原生桌面测试治理补漏2026-12-10)、[SU-03 当前契约](../../docs/design/acceptance/system/SU-03-model-nickname.md)。在 78694661，`assistantDisplayName.ts` 不在 main.tsx 的现役 React 导入链，Rust get/set_assistant_display_name 仍注册；旧 6/6 仅证明当时的 WorkspaceChat，不证明当前作者能够修改或恢复昵称。
+
+- 下一步：对照当前创作伙伴愿景和 UI 设计，核作品级昵称是否有独立作者价值、是否与现行称呼设计冲突、现有偏好是否有真实数据；向作者提出保留或完整退役两种有明确产品效果的选择。未确认前不删偏好数据、不自动恢复旧 UI，也不新增兼容层。
+- 保留方向的关闭判据：当前真实工作台可改名、重置、按作品隔离并重开恢复；显示变化不改变实际 Provider、prompt、canonical role、Channel payload 或 TurnResult。沿现有偏好 owner 与真实界面消费验证，必要行为边界复用 [SU03 原检查点](SU03-assistant-display-name-boundary.md)，不重建历史 driver。
+- 退役方向的关闭判据：作者明确批准后同步处理该能力的设计、无消费者的前端/Rust 入口及专属测试；保护真实作者偏好和必要历史证据，数据处置另核授权，不用删除界面冒充已完成保留方向。
+
+本节是现役任务状态的唯一落点，下文旧完成记录保留历史意义。仅产品必要性复核已获授权，实际取舍与后续实现尚未开始。
 
 ## 1. 文件级目标
 

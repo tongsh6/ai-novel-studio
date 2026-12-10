@@ -1,6 +1,6 @@
 # SU03 Assistant Display Name Boundary
 
-- 状态：done（checkpoint closed）
+- 状态：done（历史 checkpoint closed；现役回归与产品取舍唯一承接见 [SU03 总项](SU03-file-level-closure.md#助手昵称的现役产品必要性)，不作为第二个候选）
 - 类型：UI Contract Slice / Acceptance Slice
 - 启动日期：2026-06-19
 

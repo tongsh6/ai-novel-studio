@@ -1,6 +1,6 @@
 # SU01 File Level Closure
 
-- 状态：file-level deliverable / second-round C3 closed / B3 P1 follow-up
+- 状态：todo（2026-12-10 恢复现役配置保存与重启回归；P1；原二轮验收证据保留）
 - 类型：Acceptance Slice / System Slice / Quality Slice
 - 启动日期：2026-06-19
 
@@ -8,7 +8,17 @@
 
 按 `docs/design/acceptance/system/SU-01-model-provider.md` 的完整文件级口径，把模型供应商管理推进到可交付状态，而不是只完成一个 checkpoint 后跳到 SU-02。
 
-当前结论：SU-01 二轮在当前 checkout 达到文件级可交付状态，可以进入 SU-02。9/10 场景已验收；`SC-SU01-C3` 已按当前 local-file secret 设计由 `su01-local-secret-file-roundtrip` 补真实 Tauri WebView 保存、重启读回和脱敏证据。`SC-SU01-B3` 仍为 P1 部分实现，后续补 live vendor / 云端供应商真实失败矩阵；该矩阵需要真实供应商账号/额度/错误策略和更广平台资源，不在本轮用 harnessed HTTP 证据冒充关闭。
+历史结论（2026-06-22 二轮）：SU-01 在当时 checkout 达到文件级可交付状态，可以进入 SU-02。9/10 场景已验收；`SC-SU01-C3` 已按当前 local-file secret 设计由 `su01-local-secret-file-roundtrip` 补真实 Tauri WebView 保存、重启读回和脱敏证据。`SC-SU01-B3` 仍为 P1 部分实现，后续补 live vendor / 云端供应商真实失败矩阵；该矩阵需要真实供应商账号/额度/错误策略和更广平台资源，不在本轮用 harnessed HTTP 证据冒充关闭。
+
+## 现役模型配置保存与恢复
+
+**2026-12-10 作者确认重新排入候选，P1。** 发现来源：[B84 第十三、十四批](B84-web-slow-tests-and-arch-debt.md#第十三批前端与原生桌面测试治理补漏2026-12-10)、[SU-01 现役契约复核](../../docs/design/acceptance/system/SU-01-model-provider.md)。在 78694661，`ProviderSettingsDialog.handleSave` 只调用 `configureProvider`，`RuntimeConfig` 是内存态；桌面偏好及 secret 写入命令仍存在但未接到实际保存操作，`WorkbenchScreen` 已通过 `restoreModelProviderPreferences` 恢复已有偏好。此为静态确认的接线缺口，尚未真实 Tauri 复现；不得以旧 C3 PASS、Rust 局部测试或模拟写入冒称当前保存—重启闭环。
+
+- 下一步：B91 收口后，在真实连续创作前核现役模型设置设计、保存与重启恢复的唯一责任及失败边界；复用现有 ProviderSettingsDialog、配置准入、Rust Preferences/secret 与启动恢复，不恢复旧 saveAndApply 包装、固定 capability 命令或历史兼容，不另建设置系统。修复实际作者操作，同时核 B2/C3 的持久化、B3 的端点拒绝与失败反馈、A2 的模型身份显示；A2 是否须显示具体模型按现行 UI 目标裁决，不机械复原旧布局。
+- 独立验收：在作者授权的隔离配置与现有合适后端上，由真实 Tauri 操作保存、关闭、重开，确认具体 provider、模型、端点和适用的 key 按 profile 恢复，实际 runtime 与偏好一致；配置失败、取消或本地写入失败不得静默污染上次有效配置或谎报成功；密钥不进入普通偏好、响应、日志与证据，真实文件权限、隔离及读取保留。旧历史证据不改写；无库纯测试仅证明各自责任。真实模型生成/厂商凭据、额外平台验证按 B82/B83 与本任务原条件，不阻塞先处理本机配置回归。
+- 与 [B85](B85-model-context-window-settings.md#设置值与实际运行值) 分工：SU01 对完整模型配置保存/恢复负责，B85 对窗口覆盖、当前生效事实和重启传递负责，可共享一次合适的真实桌面取证，不重复签收。与 B91 区分：当前运行连接状态刷新仍归 B91，不以本回归延期 B91 的必需验收。任何新库/工作树必须另获明确许可，不使用已退役验收驱动。
+
+以下 §2–§9 原验收步骤及记录为历史证据；现役实施、状态和本轮关闭判据以本节及当前契约为准。
 
 ## 2. 开工检查
 

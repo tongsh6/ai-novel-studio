@@ -1787,7 +1787,7 @@ VS00F-TRACE 的业务责任一并恢复。作者重开后应能查明依据哪�
 | 原任务 | 处置与归属 | 当代设计及理由 |
 |---|---|---|
 | [SU01 密钥脱敏](slices/SU01-api-key-secret-redaction.md) | 保持产品约束 | Tauri 原生 secret 存取、Provider 传输和日志脱敏各守边界，证据与备份排除密钥。 |
-| [SU01 供应商管理总项](slices/SU01-file-level-closure.md) | 随 B85/B82 | 模型配置、健康状态与实际能否发起请求分别验证，账号条件独立。 |
+| [SU01 供应商管理总项](slices/SU01-file-level-closure.md#现役模型配置保存与恢复) | 保留，恢复独立配置回归 | 2026-12-10 已核保存按钮只改内存 runtime，实际保存—重启待闭环；SU01 承担配置与 key，B85 承担窗口，B82/B83 独立厂商取证。不用旧签收或模拟保存代签当前能力。 |
 | [SU01 本地服务断连](slices/SU01-lmstudio-disconnected-health.md) | 随 B85/B91 | 设置和创作均显示真实连接结果，断连不丢草稿或谎报成功。 |
 | [SU01 供应商端点校验](slices/SU01-provider-endpoint-validation.md) | 保留直接约束 | 由配置入口和适配器校验实际选定端点，配置成功不能等于模型调用成功。 |
 | [SU01 实际模型列表](slices/SU01-provider-model-list-success.md) | 随 B85 | ProviderController 与设置页的真实响应只属当前服务商，过期请求不得覆盖当前选择。 |
@@ -1801,9 +1801,9 @@ VS00F-TRACE 的业务责任一并恢复。作者重开后应能查明依据哪�
 | [SU02 迟到结果作品隔离](slices/SU02-pending-result-work-isolation.md) | 当前随 B91 | 结果回到原作用域，不能替换当前书的历史/候选或按钮。 |
 | [SU02 作品生命周期](slices/SU02-work-lifecycle-management.md) | 沿用基础 | 通过 WorkService 与作品选择处新建、切换、弃置，真实作者作品操作保护不因重构取消。 |
 | [SU02 作品重开](slices/SU02-work-restart-recovery.md) | 随 P1/B91 | 恢复真实书、会话、正式内容与有效动作；失效最近选择应明确恢复。 |
-| [SU03 助手显示名](slices/SU03-assistant-display-name-boundary.md) | 沿用 UI 约束 | 呈现层使用作者偏好，显示名不能改变实际 Provider 或消息身份。 |
-| [SU03 外壳身份总项](slices/SU03-file-level-closure.md) | 历史结案 | 已核默认显示等历史范围保留，偏好与提示身份继续分别归属。 |
-| [SU04 桌面打包与 sidecar](slices/SU04-desktop-sidecar-packaging.md) | 条件保留 | 真实 Tauri 生命周期、路径、端口与资源释放需打包验证；签名与其他平台等原资源条件。 |
+| [SU03 助手显示名](slices/SU03-assistant-display-name-boundary.md) | 历史独立行为边界 | 显示名不得改变模型身份与行为；现役 UI 无消费者，本次必要性和恢复/退役裁决由 [SU03 总项](slices/SU03-file-level-closure.md#助手昵称的现役产品必要性) 唯一承担，不重复排期。 |
+| [SU03 外壳身份总项](slices/SU03-file-level-closure.md#助手昵称的现役产品必要性) | 保留产品必要性复核 | 2026-12-10 现役界面无昵称消费者；原结案保留为历史。先核作者价值与数据归属，由作者裁决是否恢复 UI 或整体退役。 |
+| [SU04 桌面打包与 sidecar](slices/SU04-desktop-sidecar-packaging.md#现役启动失败反馈) | 保留本机启动反馈与原条件余项 | 2026-12-10 核当前 React 未消费 Rust 启动状态；真实作者恢复反馈与生命周期由 SU04 承担，和 B88 端口边界共享证据。原跨平台/签名等资源条件独立保留。 |
 
 #### Agent 的运行与交付
 

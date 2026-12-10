@@ -123,6 +123,8 @@
 
 首次验证前端89/89、类型通过，随后全量 ESLint 因新测试 matcher 的 any 赋值失败；修改明确的诊断类型和真实断言后同一范围复验 exit0：前端13文件89/89、tsc -b --noEmit、全量 ESLint、改动 Prettier、Vite build、cargo test --locked --offline --lib 23/23 通过；既有 Vite 分包体积与动态导入提示仍在。当前开发库 SHA256 b9237e32e2930813f8de697ad8dcddef7610a979a82af9c9ad4335bd6527460a 不变且无 WAL/SHM，未建库/工作树/调用真实模型。未重验完整数据库事务、真实 Tauri 页面或 provider 保存—重启链路；保留 SU-01/SU-03/SU04/B91 各自有效义务。剩余主要测试已有实际消费者和独立判据，后续组件化按真实业务任务推进，不再为规模或消除所有内部 helper 扩张专项，不设基线；B91 队列保持。
 
+**2026-12-10 任务池转交（作者确认）**：第十三、十四批发现的独立产品问题已有唯一执行落点：[SU01 保存与恢复](SU01-file-level-closure.md#现役模型配置保存与恢复)、[SU03 昵称必要性](SU03-file-level-closure.md#助手昵称的现役产品必要性)、[SU04 启动反馈](SU04-desktop-sidecar-packaging.md#现役启动失败反馈)。已按现有 NEXT 与全任务池索引补位，分别明确 B85/B88 协作边界；原 B91 当前选择保留。后续状态和关闭证据只回对应责任卡，不在 B84 新建实施批次或镜像状态；转交不等于修复。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

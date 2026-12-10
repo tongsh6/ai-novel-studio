@@ -10,7 +10,7 @@
 
 ## 设置值与实际运行值
 
-在 ModelContextWindowSettings 查看、保存并重开设置，经 Rust 的 context_window 命令及 profile 偏好传递至 sidecar。对照 ContextPressure 的实际窗口，区分刚保存、重启后生效以及服务读取失败。只补原打包态剩余证据。
+在 ModelContextWindowSettings 查看、保存并重开设置，经 Rust 的 context_window 命令及 profile 偏好传递至 sidecar。对照 ContextPressure 的实际窗口，区分刚保存、重启后生效以及服务读取失败。只补原打包态剩余证据。2026-12-10：完整模型配置的保存、key 与重启恢复接线缺口由 [SU01 原任务](SU01-file-level-closure.md#现役模型配置保存与恢复) 唯一承担；本任务保留窗口设置和生效事实的独立判据，可复用同次桌面验证，不另行实现模型设置持久化。
 
 ## 1. 作者效果与范围
 
