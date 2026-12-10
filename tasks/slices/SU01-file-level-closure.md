@@ -1,6 +1,6 @@
 # SU01 File Level Closure
 
-- 状态：**doing（2026-12-10，现役保存与恢复实现已落地；直接产品与真实文件失败验证通过，待真实 Tauri 保存/重启闭环）**。P1，原二轮证据保留。以[现役前置场景与范围核查](#现役前置场景与范围核查2026-12-10)及[现役实施与验证](#现役实施与验证2026-12-10)为准。
+- 状态：**doing（2026-12-10，现役保存/恢复实现已落地，真实 Tauri 保存及连接测试/取消已通过；同 profile 重启与原生失败/密钥补证待完成）**。P1，原二轮证据保留。以[现役实施与验证](#现役实施与验证2026-12-10)及[原生验收进展](#原生验收进展2026-12-10)为准。
 - 类型：Acceptance Slice / System Slice / Quality Slice
 - 启动日期：2026-06-19
 
@@ -37,6 +37,12 @@
 **直接验证。** `pnpm typecheck`、`pnpm lint`、14文件99/99（新增3项直接 API/client 产品测试，覆盖非当前已存值及实际 key 消费/无写入、合法 runtime 准入及真实生效字段后持久化、拒绝及部分失败反馈）；`cargo test --lib` 25/25（含现命令载荷、原子权限/隔离、原隐藏字段与窗口保留、只读偏好零污染，Mac 真实 uchg 禁止替换偏好后密钥原字节恢复、旧偏好字节不变、临时文件仅剩两份合法存储）。最后一次执行 job exit0；此前 Rust 首次编译发现已退役 setter 字段仍在测试引用，按现生产契约更新该测试，未弱化独立判据。`git diff --check` 通过。文件反例是实际系统调用/隔离文件，不是 UI 实证；没有运行需额外库的后端集成，也没有扩大厂商矩阵。
 
 **尚未签收及资源。** 当前 Mac 活动窗口为 Code，避免抢占作者桌面，本轮未启动新的 Tauri/BEAM 或真实模型调用，未在真实设置页面执行保存、测试/取消、重启、合成 key 及写入失败；保留这些原生验收义务，先前接口实证不代签。下一步用独占 profile 从真实 UI 走正常保存、关闭/重开，核实际 runtime 与文件（合成 key 仅布尔/相等性和权限），再以取消/非法端点/隔离文件失败做必要反例。B85 release sidecar 的窗口解析另验。现仅主工作树，原 dev DB 无 WAL/SHM、4657/5768未监听、原 Splash 89914/8000 保留；Rust 文件测试由现 TempDir 管理收尾。未触碰真实用户偏好、真实密钥或作者数据。SU01 保持 doing，NEXT 不换题。
+
+## 原生验收进展（2026-12-10）
+
+基线 `1f0aaaba`。本轮真实 Mac Tauri 及独占 BEAM，profile `su01-native-20261210`（起始目录不存在），启动默认 `strata`，使用唯一原 dev 库；共享 Splash `/models` 实际提供 `local/Q5-PLE8`。在真实设置 Dialog 从 Strata 选择 Splash，端点 `http://127.0.0.1:8000/v1`，输入实际模型，原生点击测试连接显示「连接测试通过」；独立 GET options 仍为 strata，preferences.json / provider-secrets.json 均不存在。实际点击保存后 Dialog 关闭，后端 current=splash/model=local/Q5-PLE8/endpoint=http://127.0.0.1:8000/v1/api_key_configured=false，实际同 profile preferences.json 写入相同三项，文件196 bytes，0600，SHA256 `3164508d44da9ba263a51f825ba8b179deb9abca55a34ee985ddc6be2d46557f`，无密钥文件。重新打开原生设置，实际显示 Splash、已保存模型与端点。切换 Strata，点击测试连接显示「无法连接 Strata」，点击关闭取消；独立核后端仍 Splash、上述保存文件 SHA256 完全一致、无密钥文件，证明失败测试/取消不改变现行选择或保存。无生成请求，未动作品。验证标签 SU01-native-test-no-mutation / SU01-native-save-runtime-disk-agree / SU01-native-failed-probe-cancel-no-mutation 均通过。
+
+尚未签收：密码框 AX 关联证据不足，未输入合成 key；设置本次独占 preferences 只读准备原生失败反例时，桌面切到钉钉会议，AX 菜单失效（stale_element），未执行失败保存，不抢占会议窗口。已恢复文件权限0600，核相同 hash 且运行时仍 Splash，停止本批独占 launcher/BEAM/Tauri 37547/37557/37589，端口4657/5768及临时 override 回收，原 Splash89914/8000保留，原 dev WAL/SHM 自然回收、唯一主工作树。仅刻意保留 `~/Library/Application Support/com.ai-novel-studio.app/profiles/su01-native-20261210/preferences.json`（上述非密196字节）作为下一次同 profile 重启的真实保存前置证据；不是运行中任务，无其它本批文件。下一次先核 hash、权限及无残留进程，以相同 profile、启动默认 strata 重开并核实际恢复 Splash；再核原生写入失败、非法端点及合成密钥所需的实际可操作能力。验收结束删除该独占 profile 文件及空目录。B85 release sidecar 启动窗口不代签。未改生产实现，未触碰真实密钥或默认用户偏好，SU01 仍 doing。
 
 以下 §2–§9 原验收步骤及记录为历史证据；现役实施、状态和本轮关闭判据以本节及当前契约为准。
 
