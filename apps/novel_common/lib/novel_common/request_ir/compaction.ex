@@ -158,8 +158,7 @@ defmodule NovelCommon.RequestIR.Compaction do
     Enum.map(covered, fn message ->
       observation_refs =
         for %{type: "observation"} = block <- message.blocks,
-            payload <- RequestIR.observation_payloads(block),
-            ref <- Map.get(payload, :source_refs, []),
+            ref <- Map.get(block, :source_refs, []),
             do: ref
 
       %{
@@ -488,17 +487,16 @@ defmodule NovelCommon.RequestIR.Compaction do
           MapSet.member?(selected, Map.get(block, :call_id)),
           do: block
 
-    payloads = Enum.flat_map(observations, &RequestIR.observation_payloads/1)
     references = Map.get(covers, :message_refs, [])
 
     refs =
-      Enum.flat_map(payloads, &Map.get(&1, :source_refs, [])) ++
+      Enum.flat_map(observations, &Map.get(&1, :source_refs, [])) ++
         Enum.flat_map(
           references,
           &(Map.get(&1, :source_refs, []) ++ [MessageCoverage.source_ref(&1)])
         )
 
-    versions = Enum.reduce(payloads, %{}, &Map.merge(&2, Map.get(&1, :versions, %{})))
+    versions = Enum.reduce(observations, %{}, &Map.merge(&2, Map.get(&1, :versions, %{})))
     {refs, versions}
   end
 

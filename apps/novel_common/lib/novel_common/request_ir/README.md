@@ -2,7 +2,7 @@
 
 本目录只承载已供应 canonical 请求的结构、校验、选择和投影，不执行 Provider 或作品读取。总入口：[NovelCommon](../../../README.md)；契约：[VS-00M](../../../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md)。
 
-- [observation.ex](observation.ex)：观察块、状态校验、计划聚合叶及 Compaction 后实际可见材料；应用计划读取保留 application 来源，关联引用不生成材料。
+- [observation.ex](observation.ex)：原生观察块、状态与材料资格、Compaction 后实际可见材料；关联引用不生成材料。旧计划聚合协议已退役，Base 仅由当前实际主动供给取得资格。
 - [scope.ex](scope.ex)：Scope 纯结构、事实来源和版本绑定，追加当前范围。
 - [system_envelope.ex](system_envelope.ex)：产品身份与角色规则的稳定 system 信封。
 - [operation.ex](operation.ex)：计划、使命、创作、评审共用的阶段请求构造。

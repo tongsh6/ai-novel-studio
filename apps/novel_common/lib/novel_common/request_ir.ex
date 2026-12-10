@@ -360,10 +360,6 @@ defmodule NovelCommon.RequestIR do
 
   def validate_used_refs(_request, _used_refs), do: {:error, :invalid_refs}
 
-  @doc "读取 canonical 观察的直接或计划聚合叶，不补造缺失材料。"
-  @spec observation_payloads(map()) :: [map()]
-  defdelegate observation_payloads(observation), to: Observation
-
   @doc "校验结果块（I-ART-5：作为 tool 原生结果回流，不追加 user 纠错）。"
   def validation_result_block(call_id, status, reason_code, detail \\ %{}, receipt_context \\ %{}) do
     %{

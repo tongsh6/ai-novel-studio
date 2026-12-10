@@ -218,20 +218,13 @@ defmodule NovelCommon.RequestIR.Scope do
 
   def usable_refs(%{messages: messages, refs: refs, run: run}, projected) do
     registered = refs |> Map.get(:base_refs, []) |> MapSet.new(&ref_key/1)
-    qualifications = observation_coverage(messages)
-
-    # Active Base is a complete supply for the current operation, not the union
-    # of every preceding operation. Planned reads retain independent qualification.
+    # Active Base is the complete supply for the current operation,
+    # not the union of every preceding operation.
     active = current_base_supply(messages, field(run, :run_id))
 
     projected
-    |> Enum.flat_map(fn message ->
-      cond do
-        message == active -> Map.get(message, :base_refs, [])
-        planned_read_scope?(message) -> usable_message_base_refs(message, qualifications)
-        true -> []
-      end
-    end)
+    |> Enum.filter(&(&1 == active))
+    |> Enum.flat_map(&Map.get(&1, :base_refs, []))
     |> Enum.filter(&MapSet.member?(registered, ref_key(&1)))
     |> Enum.uniq()
   end
@@ -464,49 +457,15 @@ defmodule NovelCommon.RequestIR.Scope do
   defp active_scope?(
          %{role: "scope_update", provenance: "application", blocks: [%{type: "scope"}]} = message
        ) do
-    not planned_read_scope?(message) and
-      get_in(message, [:versions, "change_reason"]) not in [
-        "observation_qualification_changed",
-        "author_decision_committed",
-        "run_transition_committed",
-        "author_question_resolved"
-      ]
+    get_in(message, [:versions, "change_reason"]) not in [
+      "observation_qualification_changed",
+      "author_decision_committed",
+      "run_transition_committed",
+      "author_question_resolved"
+    ]
   end
 
   defp active_scope?(_message), do: false
-
-  defp planned_read_scope?(%{
-         role: "scope_update",
-         provenance: "application",
-         blocks: [
-           %{type: "scope", content: %{"operation" => %{"role" => "planned_exploration"}}}
-         ]
-       }),
-       do: true
-
-  defp planned_read_scope?(_message), do: false
-
-  # A planned read is application provenance, but its base binding is no more
-  # authoritative than the effective read that supplied it.
-  defp usable_message_base_refs(
-         %{
-           blocks: [
-             %{type: "scope", content: %{"operation" => %{"role" => "planned_exploration"}}}
-           ]
-         } = message,
-         qualifications
-       ) do
-    observation = Observation.planned_read(message, qualifications)
-
-    if Observation.usable?(observation) do
-      sources = MapSet.new(observation.source_refs, &ref_key/1)
-      Enum.filter(Map.get(message, :base_refs, []), &MapSet.member?(sources, ref_key(&1)))
-    else
-      []
-    end
-  end
-
-  defp usable_message_base_refs(message, _qualifications), do: Map.get(message, :base_refs, [])
 
   def validate_bindings(%{refs: refs} = ir) when is_map(refs) do
     with :ok <- validate_base_bindings(ir) do

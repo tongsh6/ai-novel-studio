@@ -212,214 +212,50 @@ defmodule NovelCommon.RequestIRTest do
   end
 
   describe "IR v1 数据边界校验" do
-    test "observation_payloads 只保留计划聚合叶实际存在的字段，不虚构缺省" do
-      block =
-        RequestIR.observation_block("call-plan", %{
-          status: "ok",
-          source_refs: [%{ref: "chapter:1"}],
-          content: %{
-            tool: "planned_exploration",
-            observations: [
-              %{
-                status: nil,
-                versions: %{"draft:page-1" => 1},
-                content: %{"observation_ref" => "observation:obs_1"}
-              }
-            ]
-          }
-        })
-
-      assert [leaf] = RequestIR.observation_payloads(block)
-
-      assert leaf == %{
-               status: nil,
-               versions: %{"draft:page-1" => 1},
-               content: %{"observation_ref" => "observation:obs_1"}
-             }
-
-      refute Map.has_key?(leaf, :source_refs)
-      refute Map.has_key?(leaf, :coverage)
-      refute Map.has_key?(leaf, :omissions)
-      refute Map.has_key?(leaf, :next_offset)
-    end
-
-    test "计划聚合的非对象值不是观察叶，也不从外层来源补造证据" do
-      for value <- [nil, false, 17, "不是观察", []] do
-        block =
-          RequestIR.observation_block("call-non-object", %{
-            status: "ok",
-            source_refs: [%{ref: "chapter:not-read", version: 9}],
-            versions: %{"draft:not-read" => 9},
-            content: %{tool: "planned_exploration", observations: [value]}
-          })
-
-        request =
-          ir(
-            g1_messages() ++
-              [
-                message(:assistant, :model, [
-                  RequestIR.tool_call_block("agent_plan_draft", %{}, "call-non-object")
-                ]),
-                message(:tool, :tool_result, [block])
-              ]
-          )
-
-        assert :ok = RequestIR.validate(request)
-        assert RequestIR.observation_payloads(block) == []
-        assert RequestIR.visible_observations(request) == []
-
-        assert RequestIR.Compaction.evidence(request.messages, %{
-                 call_ids: ["call-non-object"]
-               }) == {[], %{}}
-      end
-    end
-
-    test "应用计划读取的非对象结果不生成默认观察或覆盖真实原生材料" do
-      for value <- [nil, false, 17, "不是观察", []] do
-        scope =
-          message(:scope_update, :application, [
-            RequestIR.scope_block(%{
-              work_id: "work-1",
-              operation: %{role: "planned_exploration"},
-              facts: %{exploration_result: value}
-            })
-          ])
-
-        request = ir(g2_messages() ++ [scope])
-
-        assert :ok = RequestIR.validate(request)
-        assert [read] = RequestIR.visible_observations(request)
-        assert read.status == "ok"
-        assert read.source_refs == [%{ref: "character:1", version: 2}]
-        assert read.content == %{"narrative_role" => "ENSEMBLE_POV"}
-        refute Map.has_key?(read, :provenance)
-      end
-    end
-
-    test "可见观察只来自实际消息，计划叶保留分页与不完整状态而引用表不生成材料" do
+    test "实际观察保留分页和材料身份，独立引用表不能生成已读材料" do
       request =
         ir(
           g2_messages() ++
             [
               message(:assistant, :model, [
-                RequestIR.tool_call_block("agent_plan_draft", %{}, "call-plan")
+                RequestIR.tool_call_block("read_archive", %{"facet" => "characters"}, "read-page")
               ]),
               message(:tool, :tool_result, [
-                RequestIR.observation_block("call-plan", %{
+                RequestIR.observation_block("read-page", %{
                   status: "partial",
-                  source_refs: [%{ref: "memory:actual"}],
-                  content: %{
-                    tool: "planned_exploration",
-                    observations: [
-                      %{
-                        status: "partial",
-                        source_refs: [%{ref: "memory:actual"}],
-                        versions: %{"memory:actual" => 4},
-                        coverage: %{text: %{status: "partial", start: 0, end: 6}},
-                        omissions: ["后半段尚未读取"],
-                        next_offset: 6,
-                        content: %{summary: "逐字材料前六字"}
-                      }
-                    ]
-                  }
+                  source_refs: [%{ref: "character:actual"}],
+                  versions: %{"observation:read-page" => "v4"},
+                  coverage: %{text: %{status: "partial", start: 0, end: 6}},
+                  omissions: ["后半段尚未读取"],
+                  next_offset: 6,
+                  content: %{summary: "逐字材料前六字"}
                 })
               ])
             ],
           refs: %{
             base_refs: base_refs(),
-            observation_refs: [%{ref: "memory:actual"}, %{ref: "memory:not-supplied"}],
+            observation_refs: [%{ref: "character:actual"}, %{ref: "character:not-supplied"}],
             used_refs: []
           }
         )
 
       assert :ok = RequestIR.validate(request)
-      assert [character, memory] = RequestIR.visible_observations(request)
+      assert [character, page] = RequestIR.visible_observations(request)
       assert character.content == %{"narrative_role" => "ENSEMBLE_POV"}
       assert character.source_refs == [%{ref: "character:1", version: 2}]
 
-      assert memory == %{
+      assert %{
+               call_id: "read-page",
                status: "partial",
-               source_refs: [%{"ref" => "memory:actual"}],
-               versions: %{"memory:actual" => 4},
+               source_refs: [%{ref: "character:actual"}],
+               versions: %{"observation:read-page" => "v4"},
                coverage: %{"text" => %{"status" => "partial", "start" => 0, "end" => 6}},
                omissions: ["后半段尚未读取"],
                next_offset: 6,
                content: %{"summary" => "逐字材料前六字"}
-             }
-    end
+             } = page
 
-    test "聚合父失效不向叶授信，部分父不提升叶的完整度" do
-      for {parent, qualification, expected} <- [
-            {"stale", nil, "stale"},
-            {"unavailable", nil, "unavailable"},
-            {"partial", nil, "partial"},
-            {"ok", "stale", "stale"},
-            {"ok", "unavailable", "unavailable"},
-            {"ok", "partial", "partial"}
-          ] do
-        request =
-          ir(
-            g2_messages() ++
-              [
-                message(:assistant, :model, [
-                  RequestIR.tool_call_block("agent_plan_draft", %{}, "call-parent")
-                ]),
-                message(:tool, :tool_result, [
-                  RequestIR.observation_block("call-parent", %{
-                    status: parent,
-                    source_refs: ["memory:actual"],
-                    content: %{
-                      tool: "planned_exploration",
-                      observation_ref: "observation:parent",
-                      observations: [
-                        %{
-                          status: "ok",
-                          source_refs: ["memory:actual"],
-                          versions: %{"memory:actual" => 4},
-                          coverage: %{complete?: true},
-                          content: %{summary: "实际叶正文", observation_ref: "observation:leaf"}
-                        }
-                      ]
-                    }
-                  })
-                ])
-              ],
-            refs: %{
-              base_refs: base_refs(),
-              observation_refs: [%{ref: "memory:actual"}],
-              used_refs: []
-            }
-          )
-
-        request =
-          if qualification do
-            RequestIR.append_scope_update(
-              request,
-              %{
-                work_id: "work-1",
-                coverage: %{"observation:parent" => %{status: qualification}}
-              },
-              %{"scope_revision" => RequestIR.next_scope_revision(request)}
-            )
-          else
-            request
-          end
-
-        assert :ok = RequestIR.validate(request)
-        assert [_, leaf] = RequestIR.visible_observations(request)
-        assert leaf.status == expected
-
-        if expected != "partial" do
-          refute Enum.any?(
-                   RequestIR.usable_observations(request),
-                   &(&1.content["observation_ref"] == "observation:leaf")
-                 )
-
-          assert RequestIR.usable_observation_refs(request) == []
-        else
-          assert RequestIR.usable_observation_refs(request) == [%{ref: "memory:actual"}]
-        end
-      end
+      assert RequestIR.usable_observation_refs(request) == [%{ref: "character:actual"}]
     end
 
     test "actual tool definition versions survive the canonical call and selected request" do

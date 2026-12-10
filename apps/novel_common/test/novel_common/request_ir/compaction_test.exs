@@ -839,9 +839,8 @@ defmodule NovelCommon.RequestIR.CompactionTest do
              Compaction.validate(prefix ++ [turn_checkpoint(["call-2"], [], 7)])
   end
 
-  test "合法压缩只覆盖撤销 Scope，不让仍可见的原生观察或计划 Base 恢复资格" do
+  test "合法压缩只覆盖撤销 Scope，不让仍可见的原生观察 恢复资格" do
     native = %{ref: "memory:native", version: 3}
-    planned = %{ref: "memory:planned", version: 4}
 
     original =
       RequestIR.observation_block("call-old-read", %{
@@ -865,31 +864,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         canonical_ref: coordinate("current", 3, "running")
       })
 
-    plan_read =
-      RequestIR.message(
-        :scope_update,
-        :application,
-        [
-          RequestIR.scope_block(%{
-            work_id: "work",
-            operation: %{role: "planned_exploration"},
-            facts: %{
-              exploration_result: %{
-                status: "ok",
-                source_refs: [planned],
-                content: %{observation_ref: "observation:planned", summary: "计划读取的旧事实"}
-              }
-            }
-          })
-        ],
-        %{
-          source_refs: [planned],
-          base_refs: [planned],
-          versions: %{"scope_revision" => 1},
-          canonical_ref: coordinate("current", 4, "running")
-        }
-      )
-
     revoke =
       RequestIR.message(
         :scope_update,
@@ -899,7 +873,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
             work_id: "work",
             coverage: %{
               "observation:native" => %{status: "stale"},
-              "observation:planned" => %{status: "unavailable"},
               "observation:not-supplied" => %{status: "stale"}
             }
           })
@@ -909,38 +882,37 @@ defmodule NovelCommon.RequestIR.CompactionTest do
             "scope_revision" => 2,
             "change_reason" => "observation_qualification_changed"
           },
-          canonical_ref: coordinate("current", 5, "running")
+          canonical_ref: coordinate("current", 4, "running")
         }
       )
 
-    replacement = scope("current", 7, "running", 3, "新创作范围")
+    replacement = scope("current", 6, "running", 3, "新创作范围")
 
     prefix = [
       turn_author(1, "turn-1"),
       calls,
       result,
-      plan_read,
       revoke,
-      turn_author(6, "turn-2"),
+      turn_author(5, "turn-2"),
       replacement
     ]
 
     selector = %{
       run_id: "current",
-      run_sequence: 5,
+      run_sequence: 4,
       role: "scope_update",
       source_refs: [],
       versions: revoke.versions
     }
 
-    compacted = prefix ++ [turn_checkpoint([], [selector], 8)]
+    compacted = prefix ++ [turn_checkpoint([], [selector], 7)]
 
     make_ir = fn messages ->
-      %{ir(messages) | refs: %{base_refs: [planned], observation_refs: [native], used_refs: []}}
+      %{ir(messages) | refs: %{base_refs: [], observation_refs: [native], used_refs: []}}
     end
 
-    before = make_ir.(Enum.take(prefix, 4))
-    assert RequestIR.usable_base_refs(before) == [planned]
+    before = make_ir.(Enum.take(prefix, 3))
+    assert RequestIR.usable_base_refs(before) == []
     assert RequestIR.usable_observation_refs(before) == [native]
     assert :ok = RequestIR.validate(make_ir.(prefix))
     assert :ok = RequestIR.validate(make_ir.(compacted))
@@ -950,30 +922,22 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     for messages <- [prefix, compacted] do
       request = make_ir.(messages)
 
-      assert Enum.map(RequestIR.visible_observations(request), & &1.status) == [
-               "stale",
-               "unavailable"
-             ]
+      assert Enum.map(RequestIR.visible_observations(request), & &1.status) == ["stale"]
 
       assert RequestIR.usable_observations(request) == []
       assert RequestIR.usable_base_refs(request) == []
       assert RequestIR.usable_observation_refs(request) == []
       assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:native"])
-      assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:planned"])
       assert Enum.at(request.messages, 2).blocks == [original]
 
       assert {:ok, selected} = RequestIR.select_supply(request)
 
-      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == [
-               "stale",
-               "unavailable"
-             ]
+      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
 
       assert RequestIR.usable_observations(selected) == []
       assert RequestIR.usable_base_refs(selected) == []
       assert RequestIR.usable_observation_refs(selected) == []
       assert {:error, _} = RequestIR.validate_used_refs(selected, ["memory:native"])
-      assert {:error, _} = RequestIR.validate_used_refs(selected, ["memory:planned"])
       assert {:error, :selected_request_not_history} = RequestIR.validate(selected)
       if messages == compacted, do: refute(revoke in selected.messages)
     end
@@ -983,11 +947,8 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       wire = Jason.encode!(body)
       refute wire =~ "原始读到的旧事实"
       assert wire =~ "historical_reference"
-      assert wire =~ "计划读取的旧事实"
       assert wire =~ "observation:native"
       assert wire =~ "stale"
-      assert wire =~ "observation:planned"
-      assert wire =~ "unavailable"
       assert wire =~ "当前材料资格"
       refute wire =~ "observation:not-supplied"
     end
@@ -1001,12 +962,11 @@ defmodule NovelCommon.RequestIR.CompactionTest do
           RequestIR.scope_block(%{
             work_id: "work",
             coverage: %{
-              "observation:native" => %{status: "complete"},
-              "observation:planned" => %{status: "complete"}
+              "observation:native" => %{status: "complete"}
             }
           })
         ],
-        %{versions: %{"scope_revision" => 4}, canonical_ref: coordinate("current", 9, "running")}
+        %{versions: %{"scope_revision" => 4}, canonical_ref: coordinate("current", 8, "running")}
       )
 
     assert RequestIR.usable_observations(make_ir.(compacted ++ [positive])) == []
@@ -1023,10 +983,10 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         :assistant,
         :model,
         [RequestIR.tool_call_block("memory_recall", %{}, "call-fresh")],
-        %{canonical_ref: coordinate("current", 10, "running")}
+        %{canonical_ref: coordinate("current", 9, "running")}
       ),
       RequestIR.message(:tool, :tool_result, [fresh], %{
-        canonical_ref: coordinate("current", 11, "running")
+        canonical_ref: coordinate("current", 10, "running")
       })
     ]
 
