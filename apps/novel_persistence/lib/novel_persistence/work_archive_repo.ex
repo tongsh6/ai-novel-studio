@@ -6,7 +6,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
   import Ecto.Query
 
   alias NovelDomain.{Outline, ProseWordCount}
-  alias NovelFoundation.Enums.{AdoptionStatus, MemoryStatus, MemoryType}
+  alias NovelFoundation.Enums.{AdoptionStatus, MemoryScope, MemoryStatus, MemoryType}
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Character, Draft, MemoryItem, Work}
 
@@ -125,12 +125,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
              |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
              |> Repo.aggregate(:count),
            memory_items:
-             MemoryItem
-             |> where(
-               [m],
-               m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and
-                 m.recallable == true
-             )
+             current_memory_query(uuid)
              |> Repo.aggregate(:count),
            drafts_total: count_for(Draft, uuid)
          })}
@@ -182,14 +177,31 @@ defmodule NovelPersistence.WorkArchiveRepo do
     }
   end
 
-  defp memory_items(work_id, types, id) do
-    with_uuid(work_id, [], fn uuid ->
-      MemoryItem
+  @doc "A current, unbounded whole-work rule, eligible as the target of a content replacement."
+  def current_world_rule(work_id, id) when is_binary(id) do
+    with_uuid(work_id, nil, fn uuid ->
+      current_memory_query(uuid)
       |> where(
         [m],
-        m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and m.recallable == true and
-          m.type in ^types
+        m.type == ^MemoryType.world_rule() and m.scope == ^MemoryScope.work() and
+          is_nil(m.valid_from) and is_nil(m.valid_until) and is_nil(m.expire_condition)
       )
+      |> filter_id(id)
+      |> Repo.one()
+    end)
+  end
+
+  defp current_memory_query(work_id) do
+    from(m in MemoryItem,
+      where:
+        m.work_id == ^work_id and m.status in ^@confirmed_memory_statuses and m.recallable == true
+    )
+  end
+
+  defp memory_items(work_id, types, id) do
+    with_uuid(work_id, [], fn uuid ->
+      current_memory_query(uuid)
+      |> where([m], m.type in ^types)
       |> filter_id(id)
       |> order_by([m], desc: m.updated_at, desc: m.inserted_at)
       |> select([m], %{

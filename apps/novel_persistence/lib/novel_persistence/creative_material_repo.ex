@@ -32,6 +32,23 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   def version(_, _), do: nil
 
+  @doc "Resolve the same supplied rule version at proposal time and within the author decision."
+  def world_rule_target(work_id, %{
+        "kind" => "rules",
+        "ref" => "memory:" <> id,
+        "version" => expected
+      })
+      when is_binary(expected) do
+    with %{id: ^id} = rule <- WorkArchiveRepo.current_world_rule(work_id, id),
+         ^expected <- version("memory", rule) do
+      {:ok, rule}
+    else
+      _ -> {:error, :creative_material_stale}
+    end
+  end
+
+  def world_rule_target(_, _), do: {:error, :setting_revision_source_required}
+
   @doc "Recheck only the selected facts, inside the existing adoption transaction when committing."
   def verify(work_id, bases) when is_list(bases) do
     Enum.reduce_while(bases, :ok, fn

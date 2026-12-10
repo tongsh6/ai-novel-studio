@@ -1,7 +1,7 @@
 # Q1c 已采纳内容修订：保留/替代、覆盖确认与后续上下文
 
-- 状态：**todo（现行已采纳设定的修订与后续取材）**。10 月 21 日原批次 CP1–CP5 的签收范围和随后原生失败原样保留。当前从[替代一条正式设定](#替代一条正式设定)进入。
-  - A1 已拍板：`SUPERSEDED` + 双向 revision link；enum/schema/migration/domain/application/UI 已落地。
+- 状态：**doing（2026-12-10，现役世界规则替代已实现并完成当前会话原生闭环；重开应用后独立实模追问尚待补证）**。作者确认复用已有字段、读口、材料资格和唯一采纳事务；以[现役实施与证据](#现役实施与证据2026-12-10)为准，不恢复旧架构或历史兼容。
+  - 历史 A1：`SUPERSEDED` + 双向 revision link。以下旧 CP 与验收结果仅记录形成过程，不作为现役重新实施清单。
   - 正式 browser 场景 `q1c-adopted-content-revision`（`slice_verify`）PASS：来源设定采纳 → 修订命中 accepted 目标 → 覆盖确认 → 旧版 `SUPERSEDED` / 新版 `CONFIRMED` → 追问读新值。
   - 四条拒绝矩阵：歧义（application）、stale / 跨作品（persistence 事务 guard）、放弃（application）；AU-05/09/12 由既有 application/domain 测试覆盖。Tauri 页面回归尝试 AU-05/AU-09 失败（既有场景漂移，未作为 Q1c 证据）。
   - 诚实边界：Q1c-specific 真实页面证据是 browser surface（2026-10-21 收口时）；未跑通 Q1c 原生 Tauri 场景。
@@ -18,6 +18,34 @@
 首例只改一条设定，核对采纳前、采纳后及重开后追问，再核同名或过期目标的实际业务结果。原 scoped 原生失败仍是缺证。已有旧脚本、旧确认卡和历史计数不决定现版本是否完成。[采纳契约](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md) · [B47 对象版本](B47-canon-freshness-and-conflict-detection.md)
 
 ---
+
+## 现役前置场景与条件核查（2026-12-10，实施前）
+
+**真实业务必要性。** 作者有时不是增加素材或续写剧情，而是明确改变已经采纳且仍有效的同一作品设定，例如把全书原有规则「城门亥时关闭」更正为「城门子时关闭」。若新旧均继续作为同范围同时间的现行规则，后续写作会消费相互冲突的作者权威；若仅从故事第20章起因剧情事件改变禁令，则旧规则在旧故事时间仍成立，不属于本次替代。作者说“考虑改掉”、提供另一独立规则/例外、编辑未采纳候选、人物主档案维护、伏笔回收/状态演化或重写已采纳正文均不能仅因词义相近而自动归入替代。沿愿景§2.2/2.3、06§4.4/4.5及VS-04 AC01区分产品义务；本次不预设需要新的全局语义冲突检测、时间轴或人物修订机制。
+
+**必要前置与作用域。** (1) 当前作品已有作者实际采纳、仍具当前权威的设定；(2) 作者确有撤换/纠正同一设定的意图，非时间变化、补充或纯讨论；(3) 已核唯一真实对象身份、原文与实际供给版本，内容/标题相似不等于身份，歧义时先查证/澄清；(4) 新旧指向相同适用范围与叙事时间含义，作者明确核定替换效果，真实候选展示被替代条目、完整新值、未改部分及历史保留，不以点击普通新增卡代授权；(5) 采纳时目标及基线仍有效，未采纳或舍弃不改变原事实，来源/版本变化不能悄悄改成新增；(6) 已提交的旧内容及原作者裁决仍可查，当前档案和后继相关模型取材只认当前版本。首例建议限定 WORK scope 的 WORLD_RULE 完整替代，先不扩张为所有 memory 类型、所有内容对象或故事时间演化；同机制已有实际消费者才纳入风格规则/创作约束。Q1C 不自动改历史书稿、人物/正文或其他材料，不因设定修改全局作废全部候选；真正依赖旧事实的未采纳正文沿既有材料版本校验，独立内容修订与过期目标责任按 B47/B67 现役范围复核。
+
+**源码事实（HEAD `1cd43363`，未改代码/未运行写入实验）。** `AgentTools` 的 propose_world_setting (139ff.) 只有 title/content/category/tags，无新增/替代模式及既有目标绑定；exec_propose (729ff.) 生成通用 tentative；`AdoptionRepository.adopt_world_setting` (550ff.) 对非空内容只构造新 UUID 的 WORK/CONFIRMED/recallable MemoryItem 后 Repo.insert，不执行目标替代。ArchiveDrawer (270–275) 对已确认规则只读展示，现 AdoptionCards (170ff.) 无设定替代的原对象/效果披露。故当前明示替代能力在生产链路中缺失；若模型把新值经普通候选提交且作者采纳，源码可推得旧记录仍有效、两个条目同为当前事实。尚未实测该现役模型场景，不声称已发生真实冲突。旧版本证据与当前写口不可混用。
+
+**查重与可复用能力。** MemoryItem 已有 version、supersedes_ref/superseded_by_ref、状态、scope 等承载，MemoryStatus 有 SUPERSEDED；先论证语义后采用，不因字段存在即签收。WorkArchiveRepo.memory_items (185ff.) 已按 work_id、CONFIRMED/STABILIZED、recallable、type 过滤，并支持内部 id 定点读；WorkArchiveService.render_memories (365ff.) / read_archive 供应 `memory:<id>` 和 CreativeMaterialRepo 真实 material_version，完整页资格沿现机制，模型 rules/foreshadowing 尚不能用 target_ref 定点读取。CreativeMaterialRepo.verify 已能核当前规则版本，ProseRepository/ProseMaterialBasis 已消费；SessionHistory.qualification_message (244ff.) 已按实际观察的 mutable source 版本降级 stale/unavailable；无因不重写召回或全量注入。实际替代若必要，复用唯一作者 immediate 裁决事务、原 Interaction 来源与事实提交、B46 现役通知/刷新；前端仅披露真实替代效果，一次明确采纳授权，原 `register_author_content` 字节保护不破坏。先核现有目标/版本/provenance 是否足够，不先决定物理版本实现或新增实体。旧观察可退出当前可用材料，不抹除历史作者输入/采纳事实。
+
+**历史证据重新核定。** Q1B 2026-10-18 实模第十轮实际提出“保留或替代”，但未执行；2026-11-28 `artifacts/slice-verify/q1c-adopted-content-revision-tauri-native-ac01-single-save-recheck-1128/` 原生确定性样本的 `01-source-pending.text.txt`、`03-revision-pending.ax.txt`、`04-revision-adopted.text.txt`、`05-followup.text.txt` 已直接核对：岑舟25岁更正30岁、其他内容不变、实际披露替代且旧版保留；任务记录当时持久替代证据通过，重开后追问仍回答未读到年龄（旧 fixture 未真实探索）；不能当当前链路签收或召回故障证明，且人物年龄案例容易混淆故事时间、人物主档案和设定。本轮推荐用明确全书硬规则更正作首例，不重复旧浏览器矩阵。独立判据：修订前/待采纳/舍弃时旧设定仍唯一有效；采纳后同项现行唯一为新值、旧值及真实决定可追；后续真实 read_archive 及实际模型请求供应新材料、旧观察不具当前权威；明确新增例外不得退旧，目标歧义或基线已变化不得错误替换。待作者确认实际业务范围，再核最小实现设计。当前 todo；本轮只读源码/历史产物核查及本文登记，未启动数据库写入、模型调用、桌面、额外库或工作树，未修改真实作者作品。
+
+## 现役实施核定（2026-12-10）
+
+字段/消费者已核：现 `memory_items` 共28条，均 WORK/CONFIRMED/version1/recallable，locked=0、有效窗/expire_condition为空、双向替代为空（只读聚合，不读取作者原文）。`status` 为当前事实资格，`recallable` 独立为召回许可；`version` 记修订代次，实际材料 hash 仍核具体内容/对象。双向边虽表达同一关系，沿已有 A1 同一事务写入，不新增第三关系/版本实体。旧 `MemoryRecallRepo`/`MemoryManagementService` 无现生产模块；有效期及锁定不是本任务的生效替代机制。具体字段不因尚无消费者就补齐或破坏性删除，B64/B54 等未到责任不扩大。
+
+实际方案：沿现 `propose_world_setting` 以及同源作者原文登记，以明确 replacement 的 observation_ref/source_ref 从现 `read_archive/rules` 完整条目中绑定真目标及材料版本；共享现文学材料绑定（因新实际消费者收敛其名称，不复制一份）。普通新增不变。仅同作品有效 WORK/WORLD_RULE 无时间窗原条目，替代只改 content、其余原属性不被模型改写。候选保存真实旧内容及版本用于披露，采纳前实际旧目标仍有效；采纳时同一事务核目标版本，旧 SUPERSEDED、新 CONFIRMED 且 version+1，双向关系与已提交作者裁决同一成功；旧观察及待采纳正文沿已有版本检查退出，历史记录保持。不要按标题去重、自动识别冲突或增加确认轮。实际新原生样本用合成规则（已确认合成作品），同时核待采纳、舍弃/旧基线及后继真实读取。源码/测试与原生证据分别记，不建库/worktree，不改历史真实作品。
+
+## 现役实施与证据（2026-12-10）
+
+**实际实现。** 以 `1cd43363` 为基线，现 `propose_world_setting` 增加明确 replacement 来源选择，复用原 ProseMaterialBasis 并收敛为实际双消费者 CreativeMaterialBasis；普通新增不走替代。`WorkArchiveRepo` 原当前有效记忆条件统一供读取、计数和全书无时间窗 WORLD_RULE 替代目标，`CreativeMaterialRepo.world_rule_target` 绑定同作品真实材料版本。作者原文登记沿同一目标准备，保留字节证明；共享 AdoptionCards 对话/档案均完整展示原版与新内容（compact 不截断），一次采纳足够，不新增确认层。现 AdoptionRepository immediate 事务读取当前旧版、核具体版本及原内容，插入同范围/原属性的新版本 version+1、双向关联并使旧版 SUPERSEDED，与真实候选裁决原子提交。无额外 is_active、表、状态机、兼容、全局冲突扫描或时间窗管理。正式旧稿和历史采纳仍保持原样；既有材料资格机制继续核旧材料，不把所有候选全局作废。
+
+**真实桌面与模型实证。** Mac Tauri、唯一现有 dev 库、原 Splash，复用合成 B94 作品 `a13bf30c-6c13-438e-acf6-8cc1b0d3a19f` / 会话 `48f02493-5a24-4ff2-b817-eaf5dec9aeff` 的现有规则「复验甲」。原条目 `bb74d596-fea4-4887-a6ac-a33661acfa11` CONFIRMED v1「钟响一声」，有效记忆13条。作者从原生输入明确两个独立替代备选；真实 Run `run_mxhjxzke_3` completed，实际 `read_archive/rules` 供应原条目及版本后，模型分别调用同一 `propose_world_setting` 的 replacement，A=`art_mxhjyzya_55`「钟响两声」、B=`art_mxhjyzyc_58`「钟响三声」均绑定同一个真实 observation 和 memory ref，候选阶段无正式写入。原生档案待采纳列表实际显示两张卡的旧值、完整新值及第1版替代目标。点击 A 后，原条目为 SUPERSEDED v1，唯一新条目 `21bf527f-48af-45d8-b1d7-cd9f876c9bae` CONFIRMED v2，两条记录的双向关系匹配，原标题/标签/类型/范围保持一致，有效记忆仍13条。点击 B 的实际采纳入口，UI 提示材料已变化、本次未采纳；数据库仍两条版本、B 仍 TENTATIVE、无 B 裁决；随后真实舍弃 B，不生成第三版。新 Run `run_mxhk2cit_za` completed，旧 observation `observation:call_f797563bb6cd8c07f691ded258657c35_0` 实际 scope_update 标为 stale，模型重新 `read_archive/rules` 获得新 memory ref 与「复验甲：钟响两声」，旧 ref 不在新读取，模型最终回答当前规则为钟响两声。此为当前真实同会话后继读取，不以模型历史答复冒充正式事实。模型最终公开回复包含内部 ref、hash 等不必要技术信息，留既有模型表达质量职责，不加 Q1C 特判。关停后以独立只读核账确认上述版本及2条实际裁决仍持久、无活跃 Run。作用域原始证据 `artifacts/slice-verify/q1c-current-20261210/scoped-rule-replacement.json`（13250 bytes，SHA256 `67b4fd48c169a3776e7d47b5165f39cb3a0e7452ca79b33bf6cf2d00ae84a77b`），本地 ignored，不声称已入 Git。
+
+**直接产品验证及限制。** 严格编译通过；无库直接产品测试10/10（CreativeMaterialBasis 与 AuthorContentTool，含本轮作者原文 replacement 路由与精确空格证明）；前端 typecheck/lint、14文件95/95（新增完整新旧规则在对话及 compact 档案披露的测试）、git diff --check 通过。未建库运行后端全量集成。普通新增未改其原入口；本轮未另跑逐字替代/修改后采纳的原生场景，不把直接测试说成实际模型证据。原任务的重开应用后独立实模追问尚未执行，保留为唯一当前收尾补证，不重跑原旧矩阵。普通新增例外与故事时间变化仍为不同意图，不实施全局语义自动判定。
+
+**资源收尾。** 停止本次独占 launcher/backend/Tauri 12070/12080/12110，4657/5768 已释放，原 Splash 89914/8000 保留；临时 profile/空 outbox/override 回收、现有开发库 WAL/SHM 自然回收、仅原主工作树，无新增数据库或工作树。保留合成验收规则的实际版本链和证据，不操作真实作者作品。Q1C 保持 doing，NEXT 仍是本任务的剩余原生恢复补证。
 
 ## 1. 问题不是“没验证”，是“没能力”
 

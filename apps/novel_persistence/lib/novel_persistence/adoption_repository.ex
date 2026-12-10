@@ -24,6 +24,7 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   alias NovelPersistence.{
+    CreativeMaterialRepo,
     InteractionRepo,
     OutlineRepository,
     ProseRepository,
@@ -546,6 +547,55 @@ defmodule NovelPersistence.AdoptionRepository do
       end
     end
   end
+
+  defp adopt_world_setting(
+         %Work{} = work,
+         %{
+           "replacement" => %{"basis" => basis, "before" => before, "version" => version},
+           "content" => content
+         }
+       ) do
+    with {:ok, old} <- CreativeMaterialRepo.world_rule_target(work.id, basis),
+         true <-
+           (old.content == before and old.version == version) ||
+             {:error, :creative_material_stale},
+         true <-
+           (is_binary(content) and String.trim(content) != "") || {:error, :empty_setting_content},
+         true <- content != old.content || {:error, :setting_revision_unchanged},
+         attrs =
+           old
+           |> Map.take(
+             ~w(work_id volume_id arc_id chapter_id summary type scope weight confidence source_confidence locked recallable common_sense valid_from valid_until expire_condition tags)a
+           )
+           |> Map.merge(%{
+             id: Ecto.UUID.generate(),
+             content: content,
+             status: MemoryStatus.confirmed(),
+             source_type: MemorySourceType.author_confirmed(),
+             version: old.version + 1,
+             supersedes_ref: old.id
+           }),
+         {:ok, item} <- %MemoryItem{} |> MemoryItem.changeset(attrs) |> Repo.insert(),
+         {:ok, _} <-
+           old
+           |> MemoryItem.changeset(%{
+             status: MemoryStatus.superseded(),
+             superseded_by_ref: item.id
+           })
+           |> Repo.update() do
+      {:ok,
+       %{
+         kind: :world_setting,
+         memory_id: item.id,
+         type: item.type,
+         supersedes_ref: old.id,
+         version: item.version
+       }}
+    end
+  end
+
+  defp adopt_world_setting(_, %{"replacement" => _}),
+    do: {:error, :setting_revision_source_required}
 
   defp adopt_world_setting(%Work{} = work, payload) do
     content = to_string(field(payload, :content) || field(payload, :body) || "")

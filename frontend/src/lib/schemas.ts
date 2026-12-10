@@ -44,6 +44,10 @@ export const EditedProseItemSchema = z.object({
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
 export const AdoptionPreviewSchema = z.object({ preview: z.string() });
+export const WorldSettingReplacementSchema = z.object({
+  before: z.string(),
+  version: z.number().int().positive(),
+});
 export const HistoricalOutlineChapterSchema = z.union([
   z.string(),
   z.object({

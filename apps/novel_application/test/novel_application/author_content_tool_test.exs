@@ -158,6 +158,26 @@ defmodule NovelApplication.AuthorContentToolTest do
     refute Map.has_key?(generated.artifact["payload"], "author_source")
   end
 
+  test "a rule replacement can select literal new text without treating its target as author prose" do
+    text = "请替代原规则：钟响  两声。"
+    {_, selected} = request([author(text)])
+    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+    target = %{"observation_ref" => "observation:rule", "source_ref" => "memory:rule"}
+
+    input =
+      args("world_setting", %{"content" => %{"quote" => "钟响  两声。"}}, %{
+        "category" => "world_rule",
+        "replacement" => target
+      })
+
+    assert {:ok, payload, proof} =
+             AuthorContentTool.materialize(input, source, text, "work", "session")
+
+    assert payload["content"] == "钟响  两声。"
+    assert payload["replacement"] == target
+    assert :ok = AuthorLiteral.verify(payload, text, proof)
+  end
+
   test "structured original fields and local replacements use the same exact source mechanism" do
     text = "人物沈砚，爱喝茶。\n别名阿砚。\n  雨落无声。 \n新句。"
 

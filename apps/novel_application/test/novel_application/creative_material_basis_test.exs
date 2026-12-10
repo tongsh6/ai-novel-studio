@@ -1,7 +1,7 @@
-defmodule NovelApplication.ProseMaterialBasisTest do
+defmodule NovelApplication.CreativeMaterialBasisTest do
   use ExUnit.Case, async: true
 
-  alias NovelApplication.{AgentTools, ProseMaterialBasis, WorkArchiveService}
+  alias NovelApplication.{AgentTools, CreativeMaterialBasis, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelDomain.Outline
@@ -78,7 +78,7 @@ defmodule NovelApplication.ProseMaterialBasisTest do
     {unsupplied, selected} = request([read])
 
     assert {:ok, [basis]} =
-             ProseMaterialBasis.bind("work", selected, [selection("search", "chapter:a")])
+             CreativeMaterialBasis.bind("work", selected, [selection("search", "chapter:a")])
 
     assert basis["kind"] == "search_excerpt"
     assert basis["ref"] == "chapter:a"
@@ -86,18 +86,18 @@ defmodule NovelApplication.ProseMaterialBasisTest do
     assert basis["version"] == CreativeMaterialRepo.version("search_excerpt", a)
 
     refute basis["version"] == CreativeMaterialRepo.version("search_excerpt", b)
-    assert {:ok, []} = ProseMaterialBasis.bind("work", selected, [])
+    assert {:ok, []} = CreativeMaterialBasis.bind("work", selected, [])
 
     assert {:error, :creative_material_required} =
-             ProseMaterialBasis.bind("work", unsupplied, [selection("search", "chapter:a")])
+             CreativeMaterialBasis.bind("work", unsupplied, [selection("search", "chapter:a")])
 
     assert {:error, :creative_material_required} =
-             ProseMaterialBasis.bind("other", selected, [selection("search", "chapter:a")])
+             CreativeMaterialBasis.bind("other", selected, [selection("search", "chapter:a")])
 
     assert {:error,
             {:creative_material_required,
              [{0, :source_ref_unavailable}, {1, :observation_unavailable}]}} =
-             ProseMaterialBasis.bind("work", selected, [
+             CreativeMaterialBasis.bind("work", selected, [
                selection("search", "chapter:unknown"),
                selection("guessed", "chapter:a")
              ])
@@ -116,7 +116,7 @@ defmodule NovelApplication.ProseMaterialBasisTest do
     {_, stale} = request([read], [revoked])
 
     assert {:error, {:creative_material_required, [{0, :observation_unavailable}]}} =
-             ProseMaterialBasis.bind("work", stale, [selection("search", "chapter:a")])
+             CreativeMaterialBasis.bind("work", stale, [selection("search", "chapter:a")])
   end
 
   test "a long targeted design is qualified by actual continuous pages, not a directory or a partial page" do
@@ -155,7 +155,7 @@ defmodule NovelApplication.ProseMaterialBasisTest do
     {_, partial} = request([r1])
 
     assert {:error, {:creative_material_required, [{0, :outline_incomplete}]}} =
-             ProseMaterialBasis.bind("work", partial, [selection("first", ref)])
+             CreativeMaterialBasis.bind("work", partial, [selection("first", ref)])
 
     rejected =
       AgentTools.execute(
@@ -181,13 +181,13 @@ defmodule NovelApplication.ProseMaterialBasisTest do
     assert rejected.observation.content["summary"] =~ "used_materials[1]：observation_ref 未在本次实际供应"
 
     {_, complete} = request([r1, r2, rd])
-    assert {:ok, [basis]} = ProseMaterialBasis.bind("work", complete, [selection("last", ref)])
+    assert {:ok, [basis]} = CreativeMaterialBasis.bind("work", complete, [selection("last", ref)])
     assert basis["version"] == first.source_version
     assert basis["kind"] == "outline"
     assert basis["observation_refs"] == ["observation:first", "observation:last"]
 
     assert {:error, {:creative_material_required, [{0, :outline_target_required}]}} =
-             ProseMaterialBasis.bind("work", complete, [selection("directory", ref)])
+             CreativeMaterialBasis.bind("work", complete, [selection("directory", ref)])
   end
 
   test "literary versions distinguish actual content from passive numbering and unrelated facts" do

@@ -8,7 +8,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelApplication.{
     ProseCreationTool,
-    ProseMaterialBasis,
+    CreativeMaterialBasis,
     ReadingProjectionService,
     SessionHistory,
     StructureTool
@@ -135,7 +135,7 @@ defmodule NovelApplication.ProseTool do
   def prepare(args, context, author_source \\ nil) do
     with :ok <- validate_input(args),
          {:ok, basis} <-
-           ProseMaterialBasis.bind(
+           CreativeMaterialBasis.bind(
              context.work_id,
              context[:actual_request],
              args["used_materials"]
@@ -407,7 +407,7 @@ defmodule NovelApplication.ProseTool do
   def error_message({:creative_material_required, issues}) do
     details =
       Enum.map_join(issues, "；", fn {index, reason} ->
-        "used_materials[#{index}]：" <> ProseMaterialBasis.selection_error_message(reason)
+        "used_materials[#{index}]：" <> CreativeMaterialBasis.selection_error_message(reason)
       end)
 
     "文学材料资格不满足：#{details}。仅修正实际采用的来源，不丢弃已采用材料的依赖。"

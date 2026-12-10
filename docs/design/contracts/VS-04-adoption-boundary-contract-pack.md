@@ -143,6 +143,8 @@ AdoptionDecision subset:
 
 **AC01 / Q1c 一次充分授权**：仅对已存在的 memory-backed 修订（world_setting / world_rule_seed / style_rule_seed / constraint_seed），作者在现保存入口看到真实被替代设定、当前候选及旧版保留效果后明确保存，已完成该替代授权，无需因替代动作本身再确认。服务端从持久 resolved entry 核对 revision_of、supersedes_ref、artifact 类型和实际 memory/mutation 来源；目标须仍是同作品有效记忆（CONFIRMED/STABILIZED），过期或错绑走现失败裁决、零写入，不把二次确认当作纠错授权。现短事务中旧记忆退为 SUPERSEDED、新记忆生效，与结果/回执/trace 一起提交；保留同名、元泄漏、高风险等独立实际裁决。无真实源绑定的旧覆盖不自动降级为一次授权；不新增记忆版本机制或新动作类型。
 
+**Q1C 现役前向实施（2026-12-10）**：首例限同作品全书无时间窗 WORLD_RULE 的完整内容替代。沿当前 `propose_world_setting` / 作者原文登记的同一目标准备和 `world_setting` 候选，显式 `replacement` 引用本次真实 `read_archive/rules` 已完整供给的 observation_ref + memory source_ref；普通新增没有该参数，目标不明不得猜造。应用从实际材料绑定取得当前材料版本、真实旧条目及原内容，不接受模型自报旧值/版本；候选展示旧内容、新内容和替代效果，沿原 accept/edit_then_accept/discard，一次明确采纳即足够。现作者 immediate 事务再次核对同作品仍有效的同一目标版本，退旧立新、双向替代及裁决 effect 原子提交，保留原条目与历史采纳事实；只改内容，原作用域、名称、标签及其它记忆策略不被替换操作隐式改变。已有材料资格检查和档案有效状态过滤继续生效，旧观察不冒充当前事实。当前仅实现已确认的全书世界规则替代，不恢复旧 `revision_option`/Behavior 确认或历史候选转换，不纳入其它对象及时间有效期管理。
+
 ### 4.1 BIZ-06 已有候选操作补充（2026-10-18）
 
 对话中明确修改/放弃的请求按 ADR-0027 D5 绑定实际 pending_artifact_ref。

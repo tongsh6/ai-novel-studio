@@ -1,4 +1,4 @@
-defmodule NovelApplication.ProseMaterialBasis do
+defmodule NovelApplication.CreativeMaterialBasis do
   @moduledoc """
   Bind explicitly used literary sources to actual observations supplied in
   this request. No inferred dependency on all visible history or the work.

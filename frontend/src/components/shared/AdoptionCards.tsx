@@ -6,6 +6,7 @@ import {
   AdoptionPreviewSchema,
   HistoricalOutlineChapterSchema,
   ProseRevisionItemsSchema,
+  WorldSettingReplacementSchema,
   type AdoptionAction,
   type AdoptionEdit,
   type AdoptionInboxEntry,
@@ -128,6 +129,11 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const body = candidateBody(entry);
+  const parsedReplacement = WorldSettingReplacementSchema.safeParse(entry.payload?.replacement);
+  const replacement =
+    entry.artifact_type === "world_setting" && parsedReplacement.success
+      ? parsedReplacement.data
+      : null;
   const proseMode =
     entry.artifact_type === "prose_fragment" && typeof entry.payload?.mode === "string"
       ? entry.payload.mode
@@ -192,6 +198,16 @@ function AdoptionCard({
         <div className={styles.body}>
           <div className={styles.revisionLabel}>{WORKBENCH.adoptionStructureChange}</div>
           <MarkdownText text={structurePreview} />
+        </div>
+      )}
+      {replacement && (
+        <div className={styles.body}>
+          <div className={styles.effect}>{WORKBENCH.settingReplacementEffect}</div>
+          <div className={styles.revisionLabel}>
+            {WORKBENCH.settingReplacementBefore(replacement.version)}
+          </div>
+          <div className={styles.proseText}>{replacement.before}</div>
+          <div className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</div>
         </div>
       )}
       {draft !== null && edit ? (
@@ -272,7 +288,7 @@ function AdoptionCard({
                   <div className={styles.proseText}>{item.body}</div>
                 </div>
               ))
-            ) : entry.artifact_type === "prose_fragment" ? (
+            ) : entry.artifact_type === "prose_fragment" || replacement ? (
               <div className={styles.proseText}>{body}</div>
             ) : (
               <MarkdownText text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body} />

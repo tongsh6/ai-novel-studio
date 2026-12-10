@@ -11,6 +11,7 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelApplication.{
     AuthorContentTool,
+    CreativeMaterialBasis,
     OutlineTool,
     ProseTool,
     ReadingProjectionService,
@@ -137,7 +138,8 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "propose_world_setting",
-        description: "提交世界观规则、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。",
+        description:
+          "提交世界观规则、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增不带 replacement；明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -147,7 +149,20 @@ defmodule NovelApplication.AgentTools do
               "type" => "string",
               "enum" => ["world_rule", "foreshadowing", "plot_fact", "style_rule", "constraint"]
             },
-            "tags" => %{"type" => "array", "items" => %{"type" => "string"}}
+            "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
+            "replacement" => %{
+              "type" => "object",
+              "description" => "仅用于明确替换同一全书世界规则；标题、标签与适用范围继承原设定。",
+              "properties" => %{
+                "observation_ref" => %{"type" => "string"},
+                "source_ref" => %{
+                  "type" => "string",
+                  "description" => "实际 rules 观察供应的 memory:ref"
+                }
+              },
+              "required" => ["observation_ref", "source_ref"],
+              "additionalProperties" => false
+            }
           },
           "required" => ["content"]
         }
@@ -231,7 +246,7 @@ defmodule NovelApplication.AgentTools do
       "propose_outline" -> exec_propose_outline(args, call_id, context)
       "propose_structure" -> exec_propose_structure(args, call_id, context)
       "propose_character" -> exec_propose("character_seed", args, call_id, context)
-      "propose_world_setting" -> exec_propose("world_setting", args, call_id, context)
+      "propose_world_setting" -> exec_propose_world_setting(args, call_id, context)
       "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
       "register_author_content" -> exec_register_author_content(args, call_id, context)
       "ask_author" -> exec_ask_author(args, call_id)
@@ -766,6 +781,44 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
+  defp exec_propose_world_setting(args, call_id, context, source \\ nil) do
+    if Map.has_key?(args, "replacement") do
+      with {:ok, [basis]} <-
+             CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [
+               args["replacement"]
+             ]),
+           {:ok, old} <- CreativeMaterialRepo.world_rule_target(context.work_id, basis),
+           content when is_binary(content) <- args["content"],
+           true <- String.trim(content) != "" and content != old.content,
+           true <- Map.get(args, "category", "world_rule") == "world_rule",
+           true <- Map.get(args, "title", old.summary) == old.summary,
+           true <- Map.get(args, "tags", old.tags || []) == (old.tags || []) do
+        payload = %{
+          "title" => old.summary,
+          "content" => content,
+          "category" => "world_rule",
+          "tags" => old.tags || [],
+          "replacement" => %{
+            "basis" => basis,
+            "before" => old.content,
+            "version" => old.version
+          }
+        }
+
+        exec_propose("world_setting", payload, call_id, context, source)
+      else
+        _ ->
+          error_result(
+            call_id,
+            "设定替代未形成候选：请读取当前作品完整的有效全书世界规则，使用实际 observation_ref 和 memory:ref，提供不同的完整新内容；原标题、标签和适用范围保持不变。若目标已变化请重新核对。",
+            :setting_revision_source_required
+          )
+      end
+    else
+      exec_propose("world_setting", args, call_id, context, source)
+    end
+  end
+
   defp exec_propose_outline(args, call_id, context) do
     case OutlineTool.prepare(context.work_id, args, context[:actual_request]) do
       {:ok, :no_change} ->
@@ -901,6 +954,9 @@ defmodule NovelApplication.AgentTools do
                   context,
                   source
                 )
+
+              type == "world_setting" ->
+                exec_propose_world_setting(payload, call_id, context, source)
 
               true ->
                 exec_propose(type, payload, call_id, context, source)

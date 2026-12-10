@@ -254,10 +254,10 @@ stateDiagram-v2
 
 #### 4.5.4 更新、废弃与召回过滤
 
-- **更新/修订**：经新的采纳 revision，旧记忆 `supersedes_ref` / `DEPRECATED`；不静默覆盖 `locked` 或高风险事实。
-- **废弃/归档**：作者经记忆管理入口将记忆置 `DEPRECATED` / `ARCHIVED`（终态）。
-- **召回过滤**（`MemoryRecallRepo`，已实现）：普通召回只消费 **当前 work + status∈{`CONFIRMED`,`STABILIZED`} + `recallable=true` + 有效期窗口匹配** 的记忆；`DRAFT`/`CONFLICTED`/`DEPRECATED`/`ARCHIVED` 与窗口外记忆**不进入** context/why。
-- **来源可解释**：每条记忆带 `source_type` / `source_id` / trace；why 面板按记忆类型与来源展示，不把主档案伪装成角色记忆。
+- **更新/修订（2026-12-10 Q1C 现役范围）**：作者明确替换同一已确认全书世界规则，经现候选/作者裁决事务使旧版 `SUPERSEDED`、新版 `CONFIRMED`，复用 `version`（同一修订链递增）和既有 `supersedes_ref` / `superseded_by_ref`（同一事务写双向关系）。不静默覆盖锁定内容；不把剧情时间推进、例外规则或追加素材当替代。不新增当前版本表、`is_active`、历史兼容或通用版本引擎。
+- **废弃/归档**：`DEPRECATED` / `ARCHIVED` 表达撤下与归档，不混作内容修订；具体作者入口与有效期操作由实际消费者核定，不声称当前存在独立记忆管理服务。
+- **现役读取事实**（`WorkArchiveRepo`）：普通规则/伏笔读取及计数消费当前 work、status∈{`CONFIRMED`,`STABILIZED`}、`recallable=true`；`SUPERSEDED` 自然退出正常取材。有效期窗口字段尚未进入该读口的现役判定，沿 B64/B54 核实际位置适用性，不在 Q1C 实现。
+- **来源可解释**：现已提交 Interaction 裁决与实际 memory_id/adopted_effect 承载写入来源，历史作者输入及版本原文不改写；`source_id` 尚无现役记忆消费者，不再为本次替代另建来源账。
 
 ---
 

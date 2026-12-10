@@ -40,7 +40,7 @@ defmodule NovelApplication.AuthorContentTool do
       name: "register_author_content",
       schema_version: "register_author_content/v4",
       description:
-        "登记作者已提供的原文。明确实际供应的 author_input:turn 来源（历史原文须完整读取），source_fields 选择原文内容字段，应用从提交的原消息复制精确字节，不接受模型提供的正文。whole=true 取全文；lines=[首行,末行] 从1起且保留原换行；quote 仅唯一完全匹配；byte_range=[起,止) 按UTF-8字节。正文 body、人物 name/role/summary/aliases、设定 title/content/tags、作品概况字段均由选择取得；aliases/tags 为选择数组，局部正文替换 items 为对应各项的选择数组。payload 只给正文目标/结构/模式等或分类元数据（replace_segments 的 items 只给 target_segment_refs），不放正文或其他创作文本。提炼、推断、改写走普通 propose_*；不要以新生成内容代替缺失原文。只形成待采纳候选。",
+        "登记作者已提供的原文。明确实际供应的 author_input:turn 来源（历史原文须完整读取），source_fields 选择原文内容字段，应用从提交的原消息复制精确字节，不接受模型提供的正文。whole=true 取全文；lines=[首行,末行] 从1起且保留原换行；quote 仅唯一完全匹配；byte_range=[起,止) 按UTF-8字节。正文 body、人物 name/role/summary/aliases、设定 title/content/tags、作品概况字段均由选择取得；aliases/tags 为选择数组，局部正文替换 items 为对应各项的选择数组。payload 只给目标、结构、模式或分类元数据（replace_segments 的 items 只给 target_segment_refs）；明确逐字替代全书世界规则时，source_fields.content 选择完整新规则，payload.replacement 按 propose_world_setting 的实际 observation_ref/source_ref 选择原规则，继承原标题标签。不放正文或其他创作文本。提炼、推断、改写走普通 propose_*；不要以新生成内容代替缺失原文。只形成待采纳候选。",
       input_schema: %{
         "type" => "object",
         "properties" => %{

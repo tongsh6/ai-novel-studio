@@ -167,6 +167,8 @@ export const WORKBENCH = {
   adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
+  settingReplacementEffect: "此候选用于替代同一条设定，旧版保留为历史。",
+  settingReplacementBefore: (version: number) => `替代目标（第${version}版）`,
   adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
   adoptionStaleMaterial: "创作时采用的材料已变化，本次未采纳。请重新核对材料并生成候选。",
   adoptionEditRejected: "无法核定修改内容，本次未采纳。请核对候选后重试。",
@@ -203,6 +205,10 @@ export const WORKBENCH = {
       case "adoption_source_changed":
       case "artifact_not_found":
         return "该候选的原操作已不可用，本次未处理。请查看最新记录。";
+      case "setting_revision_unchanged":
+        return "设定内容未变化，本次没有产生新版本。";
+      case "setting_revision_source_required":
+        return "设定替代目标未核定，本次未采纳。请重新读取原设定。";
       case "adoption_edit_unavailable":
         return WORKBENCH.adoptionEditRejected;
       default:

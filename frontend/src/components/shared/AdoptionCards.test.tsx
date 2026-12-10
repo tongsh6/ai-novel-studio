@@ -47,6 +47,23 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("discloses both complete rule versions in the archive and conversation before adoption", () => {
+    const before = "城门规则：" + "旧规则。".repeat(80);
+    const after = "城门规则：" + "新规则。".repeat(80) + "完整新值末尾";
+    const entry: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "world_setting",
+      payload: { content: after, replacement: { before, version: 1 } },
+    };
+    for (const compact of [false, true]) {
+      const html = markup([entry], false, compact);
+      expect(html).toContain("替代目标（第1版）");
+      expect(html).toContain(before);
+      expect(html).toContain(after);
+      expect(html).toContain("旧版保留为历史");
+    }
+  });
+
   it("renders server-provided actions without interpreting candidate implementation versions", () => {
     const next = {
       ...candidate,
