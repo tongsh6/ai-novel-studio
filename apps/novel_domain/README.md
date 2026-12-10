@@ -34,3 +34,11 @@ be found at <https://hexdocs.pm/novel_domain>.
 
 - [CanonFreshness](lib/novel_domain/canon_freshness.ex)：纯函数 `assess/3`——比较候选声明基线（B28/B36/ADR-0029 章正文版本 + format digest、B29 角色 fingerprint）与当前持久 canon 快照，返回 `fresh|stale|conflict|missing|unavailable` + reason codes + expected/current；不读候选自报 `canon_conflicts`、不读 LLM 文案，未知对象显式 `unsupported_canon_object`。
 - [测试](test/novel_domain/canon_freshness_test.exs)：版本过期/未覆盖片段冲突/内容变化/角色 fingerprint/缺失与不可用/未知对象；契约见 `tasks/slices/B47-canon-freshness-and-conflict-detection.md` §6。
+
+## B93 正文候选与作品结构
+
+- [ProseCandidate](lib/novel_domain/prose_candidate.ex)：现役正文候选统一执行契约，组合各模式实际依据。
+- [ProseCreation](lib/novel_domain/prose_creation.ex)：显式章/场身份、结构组合与首稿目标计划。
+- [ProseRevision](lib/novel_domain/prose_revision.ex)：真实原文分页、连续选区及精确修订。
+- [ProseText](lib/novel_domain/prose_text.ex)：正式正文是否存在、跨场正文拼合及分隔符，由阅读、修订和导出共同消费。
+- [WorkStructure](lib/novel_domain/work_structure.ex)、[StructureProposal](lib/novel_domain/structure_proposal.ex)：真实位置、内容挂接关系及稳定身份提案。

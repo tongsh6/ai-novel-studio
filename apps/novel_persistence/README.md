@@ -79,3 +79,10 @@ be found at <https://hexdocs.pm/novel_persistence>.
 - [provider_fact_projection_test.exs](test/novel_persistence/provider_fact_projection_test.exs)：递归隐私字段移除、atom/string JSON 等价和真实文本 digest 边界，避免把工具参数当模型正文。
 - [provider_operation_admission_test.exs](test/novel_persistence/provider_operation_admission_test.exs)：真实 immediate 事务中的一次来源执行资格、并发/重分组、未知结果保留、写失败回滚及后续事实不能删除或改绑归属。
 - [provider_run_log_test.exs](test/novel_persistence/provider_run_log_test.exs)：乱序终态保护、完全重复幂等、同序/同 id 冲突、run/call/work/session 换绑、失败/取消终态、正常取消推进、整批回滚，以及 atom/string 等价实际 JSON 重放、真冲突回滚、隐私字段不落库和真实 Ecto 连接回调写意图回归。
+
+## B93 作品正文与结构写入
+
+- [AdoptionRepository](lib/novel_persistence/adoption_repository.ex)：作者裁决与候选、操作回执的唯一事务 owner。
+- [ProseRepository](lib/novel_persistence/prose_repository.ex)：在该事务内组合实际正文计划、结构、稿件版本与派生效果，不另开写事务。
+- [WorkStructureRepo](lib/novel_persistence/work_structure_repo.ex)、[OutlineRepository](lib/novel_persistence/outline_repository.ex)：统一结构持久化与设计采纳。
+- [ReadingProjectionRepo](lib/novel_persistence/reading_projection_repo.ex)：实际目录、正文及局部事实投影。

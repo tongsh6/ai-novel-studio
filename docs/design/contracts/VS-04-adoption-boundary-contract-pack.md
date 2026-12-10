@@ -10,6 +10,14 @@
 
 2026-12-09 前向设计，达成度见对应任务。主 Agent 交付带来源的暂定候选，工作台只提交该候选真实可用的动作。应用在采纳持久化边界核作品、目标、来源、动作、必要的源版本和实际编辑内容，作品变更与回执共同提交。相同动作与内容重传只产生原结果，同一动作被换成另一份内容需明确拒绝。已有正式设定被修订时，新提案应绑定旧对象及基线，作者明确确认后才按版本关系替代。旧原文可回查，阅读、档案和模型查询须消费相同的当前事实。实现时先查现有 Interaction 裁决、MemoryItem 版本字段与事务能力，再决定最小增量。[B46](../../../tasks/slices/B46-persistent-adoption-inbox.md) · [Q1C](../../../tasks/slices/Q1C-adopted-content-revision.md#替代一条正式设定)
 
+**2026-12-09 B93 结构位置采纳补充**：真实 slot 与实际内容对象分别有稳定身份，候选中的拟建两类身份不授正式事实资格。reserve、attach/detach、move/swap、空位移除及组合设计/正文写入复用唯一现有作者裁决事务；目标位置已占用、已移除、错作品/层级、实际依赖未成立或必要基线改变均不得误写或自动重绑。只改变派生编号不等于内容改变；真实范围与当前预览仍须符合作者裁决。已正式建立的独立空位置可由各正文候选任意顺序填充，不强制先采纳其他正文；若尚有实际结构依赖则诚实反馈，不自动采纳或补造前置。保留真实候选、原作者决定及历史 before/after；脱挂不等于删除作者内容。具体结构语义只归 [VS-00J 最新位置契约](VS-00J-volume-structure-and-blueprint-contract-pack.md)，B93 核实施，不新增裁决账、平行写口或通用调度器。
+
+**B93 前后端责任收敛补充**：正文正式持久化由 ProseRepository 在 AdoptionRepository 唯一作者裁决事务内组合实际正文计划、结构、稿件版本和派生效果，候选身份/共用结构前置/作者裁决回执仍归原裁决 owner，不另建写事务。前端 `schemas.ts` 的 AuthorDecisionCommandSchema 对真实候选动作（普通采纳/舍弃与携带作者编辑的采纳）和实际目录动作作分支类型校验，socket 统一编码和解析真实结果，业务组件不拼协议、不虚构来源字段。后端继续负责实际裁决资格与写入，前端类型校验不替代服务端验证。
+
+**B93 正文候选统一执行契约（2026-12-09）**：create、append、replace_scope、replace_segments 是同一正文候选对象的不同合法操作，使用唯一现役 `prose-candidate/v3`。领域 ProseCandidate 组合 ProseCreation 的结构/场目标计划及修订所需正文版本与实际 read_chapter 来源；ProseTool 按既有工具契约准备候选，绑定实际所用文学材料（material_basis，可明确为空）与相关位置依据，不能把模型提交的来源或历史候选当作已供应事实。原作者裁决使用同一当前候选准入及实际持久事务；旧版本/无版本原件仍可读、可舍弃，不授 accept/edit_then_accept，不为旧候选猜造身份、补写来源或自动迁移执行。正式正文、原作者裁决和历史回执不改写。当前版本名称只表达执行契约，不改变四种产品功能；局部正文精确替换、完整覆盖与尾部追加的源区间规则继续沿原 ProseRevision，结构与文学版本分别见 [VS-00J](VS-00J-volume-structure-and-blueprint-contract-pack.md) 与 [VS-00C](VS-00C-creative-context-assembly-contract-pack.md)。完成度及真实事务/原生验收见 B93，源码门禁不代签。
+
+**B93 确定性作者结构纠错**：现作者动作事务同时承接已明确确认的直接结构操作。此操作不伪造 candidate、source_turn_ref 或 artifact_ref；采用真实目录动作及绑定版本，在同一裁决事务内提交结构效果和 Interaction 中直接作者裁决事实。原候选裁决与直接动作分别保留真实来源，模型请求按既有 author_decisions 供给真实会话裁决，直接动作以实际 interaction 决策 ref 去重，候选仍以原 artifact_ref 绑定。直接动作重复回执指向原记录，不额外生成采纳历史。具体空章资格与保全边界见 VS-00J，未运行数据库验证不代签。
+
 ## 1. Scope
 
 VS-04 只证明 candidate selection 到 adoption boundary 的最小闭环：

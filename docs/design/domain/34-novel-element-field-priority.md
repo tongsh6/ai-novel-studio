@@ -199,6 +199,8 @@ v2 采用 additive-first。
 - 风格偏好长文说明可保留在 document memory
 - 被多次验证的偏好可由 Experience Engine 提议转成 `writing_preferences`
 
+**位置与设计字段的最新边界（2026-12-09）**：按 [VS-00J《作品结构位置与创作资产》](../contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md)，真实空 slot 是结构位置而非大纲/章纲/scene_plans 条目。原设计字段及独立规划节点 ID 保留在其 owner 上，随实际内容对象移动；规划条目不自动物化位置或场。仅在作者明确需要位置设计约束时真实绑定该 slot/明确顺序，不擅自把已有对象设计迁成位置设计，不预建一套空位置设计字段。
+
 ### 4.3 main_outline
 
 承载整书级主线骨架。

@@ -305,6 +305,9 @@ B26 独立负责上述明确问题的 wire、持久投影、自由文本/选项�
 
 **B. register_author_content：原文登记明确通路（J2）**
 
+**2026-12-09 B93 REV-03 当前实现契约（替代下方旧 tool 参数及已退役的寻源/登记实现）**：唯一现役 register_author_content/v4 采用 `artifact_type / author_content_source_ref / source_fields / payload`。来源为本次真实供应的同作同会话 `author_input:turn`；历史消息须完整实际回查，不以目录、部分历史、助手转述或旧正文代替。应用复用现 RequestIR 与原作者提交记录核同一消息字节，明确选择字段范围（whole、保留换行的连续 lines、唯一精确 quote 或明确 byte_range），同一条作者输入的多个真实章段可独立登记，不自动拆章、trim、归一或摘录指令；模型参数 payload 只提供当前操作/结构/分类等路由信息，实际原文字段由应用复制。普通提炼/创作仍为 propose_*，不允许伪造作者源元数据。持久记录真实来源/hash/字段byte span/登记键，复用同来源范围+明确目标请求的实际待采纳或已采纳候选，旧无证登记只读保留并可舍弃，不继续旧执行协议。采纳前同一现裁决事务核原候选真实来源，作者显式编辑记录独立保全。旧全文限定与旧 author_content_source_ref=current/turn_ref + dialogue_goal 接线不再为现实施指令；原产品原文保全、来源资格、不得自动入canon、避免重复及作者裁决义务保持。代码及96项无库/110项前端定向已证，真实数据库/模型/桌面未验。详B93最新检查点。
+
+
 ~~~yaml
 name: register_author_content
 required: [author_content_source_ref, dialogue_goal]
