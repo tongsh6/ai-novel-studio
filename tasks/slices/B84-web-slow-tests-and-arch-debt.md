@@ -15,6 +15,16 @@
 - 依赖：无外部窗口；可与 B81 设计/实现期并行，但改动只在测试/前置层，不触碰 B81 写域（若需共享文件须协调）。
 - 恢复入口：本任务；证据在 `artifacts/` 与测试报告。
 
+## 2026-12-10 测试资产必要性治理（作者本次明确授权；独立于旧 B84 批次）
+
+以推送后的 B93 结案 47a4ead9 为基线，和 Wave 5 收敛提交 ac17dc74 对比。仅统计已跟踪 Elixir test/support（含原 novel_test App）与前端 src 下测试 TS/TSX/CSS 的物理行数；产品统计为 apps/*/lib Elixir 与前端非测试 src TS/TSX/CSS，排除迁移、Rust、历史报告和生成产物。测试总规模 15059→24997（+9938，+66.0%），产品 32375→40505（+8130，+25.1%）；后端测试13110→21706，前端1949→3291。静态声明数量403+80→518+111，非运行测试数（当前实际524+111，部分后端动态声明）。B93 协调实现 afee6abb 相对原远端47fbc490约新增4882测试行，约占这轮测试净增长49%；不能据此判定冗余。无新增持久扫描器或行数阈值。
+
+增长热点（增量/当前行数）：Application authoring_agent_test +1493/1711、session_history_test +1033/1033、outline_integration_test +995/995、structure_tool_test +632/632、work_archive_directory_test +466/466；Persistence adoption_repository_test +530/635；Web workspace_channel_test +415/554。核真实用例：运行中提问/等待/取消/steer、材料分页/资格撤销、实际候选和结构事务、迁移资产保全均有独立风险，不能按长度或跨层出现就判重复。SessionHistoryTest 内兼有档案分页、搜索观察、摘要和历史材料等职责；增长文件中长场景反复构建 canonical 请求、候选及状态，但部分 setup 是不同责任所需真实输入。后续先按独立行为核重复断言与实际构造，局部复用已有薄 helper，避免拆文件或再造测试框架造成假收敛。现阶段尚未完成逐项删除判定或全部重构。
+
+第一批已实际退役独立 novel_test App：仓内仅 novel_agent 七个 Provider 测试文件使用 TestRequestIR，TestProviderPrompt 294行仅两个 author_text 调用点；原请求夹具133行仅6个方法有实际消费者。将实际6个构造/选择方法归既有 novel_agent/test/support（54行），其余未使用构造、历史文本桥解析、独立 App 及依赖/专属边界退役；使用生产 Projection.text_of 和独立作者消息原文断言，保留跨 App Stub 白名单与生产 lib 禁止测试支撑边界。Gateway 的 Stub 回声单独用例并入真实 Gateway 审计用例（保留原请求回传和脱敏判据）。无产品运行实现改动，无新增 DB/工作树。候选后端测试源码21706→21299（-407行，含 test-only app mix 配置），前端不变；全仓测试24997→24590。实际 Agent 全量148/148（原149，删除一条重复用例），运行命令 cd apps/novel_agent && MIX_ENV=test mix test --seed 0 --no-color，退出0。首次编译/架构检查均通过，但退役目录遗留空 test 子目录产生 Mix warning，已核仅空目录并 rmdir。后续记录最终干净候选门禁。完整后端事务测试仍须明确批准新的一份临时合成库，不能用历史524/524冒充当前结果；不因此重跑已证的实模、桌面或迁移专项。
+
+下一批次优先 Application 的实际业务判据及 fixture 维护成本：先核 authoring_agent/session_history/outline_integration 三文件与 Persistence/Channel 的责任交集；能删除的重复回归与失效路径直接退役，能合并的相同职责在已有测试内保留独立正反例；不能证明可删的真实事务、并发、材料资格和安全保护暂保留。与现役 quality-gates §2.3 同一规则，不建立新的测试治理 App、测试的测试、矩阵/登记表或数量 KPI。此条仅承接当前测试资产必要性问题，不恢复旧 B84 浏览器/质量运行体系及历史 gate；不改变 B91 当前主线，不冒称全仓治理结案。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

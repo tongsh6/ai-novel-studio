@@ -50,7 +50,7 @@ defmodule ArchCheck do
     # novel_common 是跨 app 纯契约/纯规则层（B27 CP3 边界）：只依赖 novel_foundation，
     # 不得引用其他生产 app 或测试辅助 app 的模块。文档/注释也不写具体模块名，
     # 用「Provider 执行边界」这类文字描述。
-    ~r/Novel(?:Agent|Application|Domain|Persistence|Web|Test)\.[A-Z]/,
+    ~r/Novel(?:Agent|Application|Domain|Persistence|Web)\.[A-Z]/,
     # ADR-0034（2026-11-08 作者裁决 C）：日志运行时迁往 novel_telemetry 后，
     # 纯契约层不得再出现文件 I/O / 异步写出 / 进程副作用。
     ~r/\b(?:File\.(?:read|read!|write|write!|mkdir_p|mkdir_p!|exists\?|rm|rm_rf|open)|:file\.|Task\.(?:start|async)|GenServer\.|Supervisor\.start_link)/,
@@ -59,24 +59,17 @@ defmodule ArchCheck do
   @telemetry_forbidden [
     # novel_telemetry 是可观测性运行时 app（ADR-0034）：只做日志 I/O 与关联协议，
     # 不得引用任何业务 app、持久层或 Web 框架，也不引入长驻进程状态。
-    ~r/Novel(?:Agent|Application|Domain|Persistence|Web|Test)\.[A-Z]/,
+    ~r/Novel(?:Agent|Application|Domain|Persistence|Web)\.[A-Z]/,
     ~r/\bEcto\.|Repo\.|Phoenix\.|GenServer\.(?:start_link|call|cast|start)\(|Supervisor\.start_link\(|Registry\./,
   ]
 
-  @test_helper_forbidden [
-    # novel_test 只承载跨 app 测试 helper（NovelTest.TestRequestIR/TestProviderPrompt）：
-    # 不得依赖任何生产运行时 app，避免 helper 反向拉入运行时。
-    ~r/Novel(?:Agent|Application|Domain|Persistence|Web)\.[A-Z]/,
-  ]
-
-  # 生产 lib 不得引用测试 helper app（AGENTS.md「novel_test 不被生产代码依赖」）。
+  # 测试支撑归实际消费者，不进入生产 lib。
   @prod_lib_forbidden [
-    ~r/NovelTest\.[A-Z]/,
+    ~r/NovelAgent\.Test\.[A-Z]/,
+    ~r/NovelAgent\.Provider\.Stub/,
   ]
 
-  # 跨 app 测试引用 novel_agent test/support 行为替身的白名单：替身依赖 agent 运行时
-  # 实现，不能迁 novel_test（会形成 compile 环），只允许已登记的精确模块，禁止扩散。
-  # 依据 AGENTS.md 场景化验收红线：替身只位于 test/support，且只能测试/脚本环境显式注入。
+  # 跨 app 测试仅允许借用已登记的行为替身。
   @cross_app_test_support %{
     "novel_application" => ["NovelAgent.Provider.Stub"],
     "novel_web" => ["NovelAgent.Provider.Stub"]
@@ -93,7 +86,6 @@ defmodule ArchCheck do
     "novel_agent" => @agent_forbidden,
     "novel_common" => @common_forbidden,
     "novel_telemetry" => @telemetry_forbidden,
-    "novel_test" => @test_helper_forbidden,
     "novel_web" => @web_forbidden,
   }
 
@@ -139,10 +131,9 @@ defmodule ArchCheck do
     cycle_errors =
       if cycle_status != 0, do: ["CYCLE DETECTED:\n#{cycle_output}"], else: []
 
-    # ── 生产 lib 不得引用测试 helper app ──
+    # ── 生产 lib 不得引用测试支撑 ──
     prod_test_helper_errors =
       Path.wildcard("apps/*")
-      |> Enum.reject(&(&1 == "apps/novel_test"))
       |> Enum.flat_map(fn app_dir ->
         app = Path.basename(app_dir)
 

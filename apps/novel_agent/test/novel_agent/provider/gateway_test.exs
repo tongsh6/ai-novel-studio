@@ -20,7 +20,13 @@ defmodule NovelAgent.Provider.GatewayTest do
 
     @impl true
     def execute(_state, _model, prompt, _params, ctx) do
-      content = NovelTest.TestProviderPrompt.author_text(prompt)
+      author =
+        Enum.find(
+          Enum.reverse(prompt.messages),
+          &match?(%{role: "user", provenance: "author"}, &1)
+        )
+
+      content = RequestIR.Projection.text_of(author.blocks)
 
       AdapterExecution.materialize_result({:ok, Result.new("adapter execute: #{content}")}, ctx)
     end
@@ -68,8 +74,7 @@ defmodule NovelAgent.Provider.GatewayTest do
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
-  alias NovelTest.TestProviderPrompt
-  alias NovelTest.TestRequestIR
+  alias NovelAgent.Test.RequestIRFixture, as: TestRequestIR
 
   # 先构造 canonical 来源；直接传输测试在调用 Gateway 前显式选择实际请求。
   defp op_ir(text) when is_binary(text), do: TestRequestIR.ir([TestRequestIR.author(text)])
@@ -203,7 +208,12 @@ defmodule NovelAgent.Provider.GatewayTest do
 
         assert_receive {:captured_prompt, %RequestIR{} = captured}
         assert captured.system.identity_ref == SystemIdentity.identity_ref()
-        assert TestProviderPrompt.author_text(captured) == "hello"
+
+        assert [%{blocks: [%{type: "text", text: "hello"}]}] =
+                 Enum.filter(
+                   captured.messages,
+                   &match?(%{role: "user", provenance: "author"}, &1)
+                 )
 
         # 身份文本只由唯一真源在投影时生成一次；请求历史里不存在第二条身份消息。
         assert {:ok, body} = Projection.project(captured, "chat_completions")
@@ -1022,14 +1032,6 @@ defmodule NovelAgent.Provider.GatewayTest do
       assert output.content.text == result.content
     end
 
-    test "returns echo content from stub" do
-      assert {:ok, %{content: content}} =
-               Gateway.complete(TestRequestIR.selected(op_ir("hello novel")))
-
-      assert content =~ "hello novel"
-      refute content =~ "[stub]"
-    end
-
     test "emits provider and model audit logs without prompt or secrets" do
       old_enabled = Application.get_env(:novel_telemetry, :log_jsonl_enabled)
       old_dir = Application.get_env(:novel_telemetry, :log_jsonl_dir)
@@ -1046,7 +1048,7 @@ defmodule NovelAgent.Provider.GatewayTest do
         assert {:ok, %{content: content}} =
                  Gateway.complete(TestRequestIR.selected(op_ir(prompt)))
 
-        assert content != ""
+        assert content =~ prompt
         refute content =~ "[stub]"
 
         records = eventually_read_provider_records(log_dir)

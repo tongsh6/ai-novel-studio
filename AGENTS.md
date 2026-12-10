@@ -114,7 +114,7 @@ novel_telemetry → novel_foundation
 # novel_web 只消费 novel_common 纯契约与 domain/foundation 纯值类型（AgentEvent、
 # AuthorActionInput/BehaviorState/VolumeScope、ID）；不引用 persistence/agent 内部。
 # 测试支撑（仅 :test 环境，不进生产 release）
-novel_agent / novel_application / novel_web ──(only: :test)──> novel_test → novel_common
+novel_agent/test/support → novel_common；application/web 仅测试环境借用已登记的 provider Stub
 ```
 
 - novel_foundation 不能依赖任何其他 umbrella app
@@ -124,8 +124,8 @@ novel_agent / novel_application / novel_web ──(only: :test)──> novel_tes
 - novel_agent 不能依赖 novel_domain / novel_application；它消费 `novel_common` 的 Provider 纯契约族（含三类 wire 投影与能力事实派生），负责实际路由选择、传输执行与运行时监督（VS-00L §19，2026-11-07 裁决 4 C/A1）
 - novel_persistence 不能依赖 novel_agent / novel_application / novel_web
 - novel_web 不能依赖 novel_persistence / novel_agent 内部实现；可直接消费 novel_common 纯契约（`mix.exs` 显式声明）
-- novel_test 只能依赖 novel_common（纯契约），仅 test 环境；生产 lib 不得引用 `NovelTest.*`
-- 跨 app 测试引用 novel_agent test/support 行为替身（`Stub`/`SliceVerify`）只能命中 `scripts/arch_check.exs` 白名单，禁止扩散
+- 测试支撑跟随实际消费者，单一 App 使用的夹具归该 App 的 test/support；生产 lib 不得引用测试支撑。
+- 跨 app 测试仅可借用 scripts/arch_check.exs 白名单中的实际 Provider Stub，禁止扩散。
 
 ### 各 app 职责边界
 
@@ -139,7 +139,6 @@ novel_agent / novel_application / novel_web ──(only: :test)──> novel_tes
 | novel_web | HTTP Router、Controller、Channel、JSON 序列化 | 直接调用 Repo、直接写 Ecto.Query、直接引用 novel_persistence / NovelAgent 内部 |
 | novel_common | 跨 app 纯契约/纯规则/纯函数：DTO、校验、canonical Request IR 契约族（`NovelCommon.RequestIR`，含三类 Provider wire 投影与能力事实派生）、身份事实、规则文本、作者可见文本形状 | GenServer/Supervisor/Registry/Ecto/Phoenix/HTTP/文件 I/O、运行状态、引用其他生产 app（日志运行时在 novel_telemetry） |
 | novel_telemetry | 可观测性运行时：业务日志 JSONL 写出/脱敏、LLM 调用日志、Logger metadata 关联、日志文件日滚动（ADR-0034） | 引用任何业务 app、Ecto/Repo/Phoenix、GenServer/Supervisor/Registry、业务概念 |
-| novel_test | 跨 app 测试 helper（请求材料读取、canonical IR 夹具），只依赖 novel_common，仅 test 环境 | 被生产 lib 引用、依赖生产运行时 app、注册运行时 provider |
 
 ---
 

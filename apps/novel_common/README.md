@@ -20,7 +20,7 @@
 - GenServer / Supervisor / Registry / 任何进程或运行时状态；
 - Ecto / Repo / Phoenix / 文件或网络 I/O；
 - alias 其它生产 app 的模块（`NovelAgent.*`、`NovelApplication.*`、`NovelDomain.*`、
-  `NovelPersistence.*`、`NovelWeb.*`、`NovelTest.*`、`NovelE2E.*`）；本 app 只依赖
+  `NovelPersistence.*`、`NovelWeb.*`）；本 app 只依赖
   `novel_foundation` 与 Jason 等三方库。`scripts/arch_check.exs` 对此有机器门禁；
 - 测试替身、执行函数、实际 provider 路由选择与传输发送（这些属于 `novel_agent` 执行边界）。
 

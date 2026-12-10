@@ -12,7 +12,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.OpenAI
-  alias NovelTest.TestRequestIR
+  alias NovelAgent.Test.RequestIRFixture, as: TestRequestIR
 
   defp ir(text) when is_binary(text), do: TestRequestIR.ir([TestRequestIR.author(text)])
 
