@@ -5,8 +5,7 @@ defmodule NovelCommon.RequestIR.Projection do
   规则（VS-00L §6.4）：
   - 投影无损；能力不足必须显式 `finite_mode` 或 `reject`，不得静默丢字段后宣称完整 AgentRun。
   - Provider 私有回放状态不进入 run 事实或默认 wire；只有来源 adapter 可按来源绑定回投。
-  - `tentative_artifact` / `author_exit` 是应用侧事实，不直接投影为 provider 消息；
-    其 refs 由 application_base 的 base_refs 承载（VS-00L §3.5/G4）。
+  - 候选与作者控制事实沿实际工具回执和已提交的 application Scope 供应，不造额外模型或作者消息。
   """
 
   alias NovelCommon.RequestIR

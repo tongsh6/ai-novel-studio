@@ -119,7 +119,6 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
     end)
   end
 
-  # tentative_artifact / author_exit 是应用侧事实，由 base_refs 承载（VS-00L §3.5）。
   defp project_message(_message), do: []
 
   defp tool_call(block) do

@@ -526,13 +526,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   end
 
   defp work_material?(%{role: role})
-       when role in [
-              "assistant",
-              "tool",
-              "application_notice",
-              "tentative_artifact",
-              "author_exit"
-            ],
+       when role in ["assistant", "tool", "application_notice"],
        do: true
 
   defp work_material?(%{

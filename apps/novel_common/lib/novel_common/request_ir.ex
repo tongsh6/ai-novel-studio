@@ -21,9 +21,9 @@ defmodule NovelCommon.RequestIR do
   alias NovelCommon.RequestIR.ToolCalls
   alias NovelCommon.RequestIR.Tools
 
-  @roles ~w(system application_base scope_update application_notice user assistant tool checkpoint author_exit)
+  @roles ~w(system application_base scope_update application_notice user assistant tool checkpoint)
   @provenances ~w(product application author model tool_result)
-  @block_types ~w(text scope tool_call observation validation_result tentative_artifact author_exit checkpoint)
+  @block_types ~w(text scope tool_call observation validation_result checkpoint)
   @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)
   @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
@@ -346,21 +346,6 @@ defmodule NovelCommon.RequestIR do
     }
   end
 
-  @doc "tentative artifact 块（I-ART-6：模型无 adopt/canon_write）。"
-  def tentative_artifact_block(artifact_type, items) do
-    %{
-      type: "tentative_artifact",
-      artifact_type: to_string(artifact_type),
-      items: json_value(List.wrap(items)),
-      adoption_required: true
-    }
-  end
-
-  @doc "作者出口块。"
-  def author_exit_block(kind, refs \\ %{}) do
-    %{type: "author_exit", kind: to_string(kind), refs: refs}
-  end
-
   @doc "显式压缩 checkpoint 块（I-ART-7）。"
   def checkpoint_block(covers, source_refs, versions, omissions, summary, discussion \\ nil) do
     %{
@@ -472,8 +457,6 @@ defmodule NovelCommon.RequestIR do
         "tool_call" -> ToolCalls.validate_block(block)
         "observation" -> Observation.validate(block)
         "validation_result" -> validate_validation_block(block)
-        "tentative_artifact" -> validate_artifact_block(block)
-        "author_exit" -> validate_author_exit_block(block)
         "checkpoint" -> validate_checkpoint_block(block)
       end
     end
@@ -513,24 +496,6 @@ defmodule NovelCommon.RequestIR do
   end
 
   defp validate_validation_block(_block), do: {:error, :invalid_validation_result_block}
-
-  defp validate_artifact_block(%{artifact_type: type, adoption_required: true})
-       when is_binary(type) and type != "" do
-    :ok
-  end
-
-  defp validate_artifact_block(_block), do: {:error, :invalid_tentative_artifact_block}
-
-  defp validate_author_exit_block(%{kind: kind} = block)
-       when is_binary(kind) and kind != "" do
-    if is_map(Map.get(block, :refs, %{})) do
-      :ok
-    else
-      {:error, :invalid_author_exit_block}
-    end
-  end
-
-  defp validate_author_exit_block(_block), do: {:error, :invalid_author_exit_block}
 
   defp validate_checkpoint_block(%{covers: covers, summary: summary} = block)
        when is_binary(summary) and summary != "" do

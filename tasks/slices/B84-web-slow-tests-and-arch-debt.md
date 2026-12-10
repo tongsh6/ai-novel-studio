@@ -69,6 +69,12 @@
 
 实测：Common 91/91、Agent 132/132（Job wc_job_MPK06mSKSBOmmCdC），Application SessionHistory 12/12；生产与测试环境严格编译、xref、arch_check 通过。直接调用真实组件验证 nil 拒绝，并组合实际 native_tool_call、ToolCalls.blocks、AgentTools.execute、RequestIR.select_supply 与 Chat 投影验证错误参数原字节、拒收回执与调用身份，exit 0、Repo 未启动。AuthoringAgent 集成场景仅编译，未获数据库批准不运行；真实模型及桌面未重验。未创建库或工作树，不以代码规模变化作为交付证明。
 
+### 第八批：旧候选与作者出口消息类型退役（2026-12-10）
+
+实际开工 HEAD `8a5821f8`，沿已完成的第四至第七批变更继续，不以历史规模或用例数量为目标。核现役生产源码、前端、配置及实际常驻库1647条 canonical 消息：`tentative_artifact` 与 `author_exit` 仅剩旧构造/读取/验证/测试分支，无实际生产者及存量消息。候选实际经工具交换与 Interaction 提交，运行终态及等待经实际 Run 和 application Scope 事实提交。依 VS-00L 最新裁决同步退役旧 role/block、构造、校验、历史 hydration、工作材料分类及旧 G4/G5 专属投影用例；空 Base/Scope 不得取得材料资格的独立判据保留。现行候选采纳、权限、等待/取消及三 wire 真实义务不减，不增兼容层或新测试框架。实际 Common 89/89、Application 无库24/24（seed458397），严格编译、格式、xref、arch_check 通过。上述为提交前实际验证，完整事务与真实桌面未在本批重验。
+
+进一步只读核定：现库仍有2个真实 `validation_result` 块，分别为 application_notice 的未接收回复及 tool_result 的历史判断通过回执；不能按无存量旧类型整体退役。保留这两类原作者历史的读取、来源和投影义务，仅继续裁决无实际消费者的构造入口及重复/假想组合，不将读取历史等同于需要完整维护旧写入体系。未检查不可访问的其它外部库，不承诺旧协议兼容。开发库 SHA256 `465bf297d0d167a52a9be8f8a6ba0300eecff7228c372cce473385949adc8496` 未变，quick_check=ok；无新增库或工作树、无真实模型调用。未取得当前治理批次明确单库授权，完整后端集成仍待统一执行。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。

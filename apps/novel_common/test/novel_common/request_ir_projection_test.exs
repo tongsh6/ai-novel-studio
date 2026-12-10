@@ -428,43 +428,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert length(user_messages) == 2
     end
 
-    test "G4 候选后：tentative artifact 不产生 adopt 动作，pending refs 由 Base 承载" do
-      pending_ref = %{ref: "artifact:pending-1", version: 1}
-      refs = %{base_refs: base_refs() ++ [pending_ref], observation_refs: [], used_refs: []}
-
-      messages =
-        g1_messages() ++
-          [
-            message(:assistant, :model, [
-              RequestIR.tentative_artifact_block("character_profile_revision", [
-                %{"item_id" => "item-1", "skeleton_field" => "narrative_role"}
-              ])
-            ])
-          ]
-
-      {:ok, body} = Projection.project(ir(messages, refs: refs), "chat_completions")
-
-      assert Enum.all?(body.tools, fn tool -> tool.function.name != "adopt" end)
-      refute inspect(body.messages) =~ "adopt"
-      assert Enum.any?(refs.base_refs, &(&1.ref == "artifact:pending-1"))
-    end
-
-    test "G5 作者边界后：author_exit 不投影为伪作者消息" do
-      messages =
-        g1_messages() ++
-          [
-            message(:author_exit, :application, [
-              RequestIR.author_exit_block("author_decision_required", %{
-                question_ref: "question:1"
-              })
-            ])
-          ]
-
-      {:ok, body} = Projection.project(ir(messages), "chat_completions")
-      refute inspect(body) =~ "author_exit"
-      assert length(Enum.filter(body.messages, &(&1.role == "user"))) == 2
-    end
-
     test "G6 压缩后：带 call_ids 的 checkpoint 在三种投影中折叠已覆盖交换，turn_range 可选" do
       for covers <- [
             %{call_ids: ["call-1"], message_refs: []},

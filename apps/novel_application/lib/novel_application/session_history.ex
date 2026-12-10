@@ -585,12 +585,6 @@ defmodule NovelApplication.SessionHistory do
         "validation_result" ->
           ~w(call_id status reason_code detail retryable budget_after)a
 
-        "tentative_artifact" ->
-          ~w(artifact_type items adoption_required)a
-
-        "author_exit" ->
-          ~w(kind refs)a
-
         _ ->
           []
       end

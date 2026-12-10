@@ -99,26 +99,16 @@ defmodule NovelCommon.RequestIRTest do
     end
 
     @tag :r05_base_binding_content
-    test "application_base 未投影的非文本块不能为绑定的材料提供正文" do
-      artifact = RequestIR.tentative_artifact_block(:prose_fragment, [%{body: "未投影的材料正文"}])
-
-      for blocks <- [[], [artifact], [RequestIR.text_block("可见文本"), artifact]] do
-        base =
-          message(:application_base, :application, blocks, %{
+    test "空 Base 或 Scope 不得授予材料资格" do
+      for role <- [:application_base, :scope_update] do
+        empty =
+          message(role, :application, [], %{
             source_refs: base_refs(),
             base_refs: base_refs()
           })
 
-        assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([base]))
+        assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([empty]))
       end
-
-      empty_scope =
-        message(:scope_update, :application, [], %{
-          source_refs: base_refs(),
-          base_refs: base_refs()
-        })
-
-      assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([empty_scope]))
     end
 
     @tag :r05_base_binding_content
