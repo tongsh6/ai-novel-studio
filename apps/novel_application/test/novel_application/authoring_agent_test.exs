@@ -241,42 +241,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
   end
 
-  test "unchanged deterministic rejection stops only after feedback, but a corrected operation continues",
+  test "a corrected operation continues after deterministic rejection feedback",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)
-
-    Stub.set_handler(fn ir ->
-      step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
-
-      if step == 3 do
-        assert Enum.any?(
-                 NovelCommon.RequestIR.Observation.visible_observations(ir),
-                 &(&1.call_id == "empty-search-2" and
-                     &1.content["progress_feedback"]["kind"] == "unchanged_rejection")
-               )
-      end
-
-      assert step <= 3
-
-      {:ok,
-       %{
-         content: "",
-         tool_calls: [
-           %{id: "empty-search-#{step}", name: "search_prose", arguments: %{"query" => ""}}
-         ]
-       }}
-    end)
-
-    assert {:ok, stopped} = run_turn(%{work_id: work.id, text: "检索正文"})
-    assert stopped.turn_result["status"] == "failed"
-
-    assert %{"code" => "no_progress", "repeated_calls" => [%{"kind" => "unchanged_rejection"}]} =
-             stopped.turn_result["agent_run"]["transition_reason"]
-
-    assert Agent.get(calls, & &1) == 3
-    await_idle({work.id, stopped.session_id})
-
-    Agent.update(calls, fn _ -> 0 end)
 
     Stub.set_handler(fn ir ->
       step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
@@ -318,11 +285,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, repaired} =
-             run_turn(%{work_id: work.id, session_id: stopped.session_id, text: "调整检索词，继续检索"})
+             run_turn(%{work_id: work.id, text: "检索正文并纠正参数"})
 
     assert repaired.turn_result["status"] == "completed"
     assert Agent.get(calls, & &1) == 4
-    await_idle({work.id, stopped.session_id})
+    await_idle({work.id, repaired.session_id})
   end
 
   test "executes native read_archive & propose_prose loop while enforcing tentative-first gate",

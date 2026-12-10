@@ -23,7 +23,13 @@
 
 第一批已实际退役独立 novel_test App：仓内仅 novel_agent 七个 Provider 测试文件使用 TestRequestIR，TestProviderPrompt 294行仅两个 author_text 调用点；原请求夹具133行仅6个方法有实际消费者。将实际6个构造/选择方法归既有 novel_agent/test/support（54行），其余未使用构造、历史文本桥解析、独立 App 及依赖/专属边界退役；使用生产 Projection.text_of 和独立作者消息原文断言，保留跨 App Stub 白名单与生产 lib 禁止测试支撑边界。Gateway 的 Stub 回声单独用例并入真实 Gateway 审计用例（保留原请求回传和脱敏判据）。无产品运行实现改动，无新增 DB/工作树。候选后端测试源码21706→21299（-407行，含 test-only app mix 配置），前端不变；全仓测试24997→24590。实际 Agent 全量148/148（原149，删除一条重复用例），运行命令 cd apps/novel_agent && MIX_ENV=test mix test --seed 0 --no-color，退出0。首次编译/架构检查均通过，但退役目录遗留空 test 子目录产生 Mix warning，已核仅空目录并 rmdir。后续记录最终干净候选门禁。完整后端事务测试仍须明确批准新的一份临时合成库，不能用历史524/524冒充当前结果；不因此重跑已证的实模、桌面或迁移专项。
 
-下一批次优先 Application 的实际业务判据及 fixture 维护成本：先核 authoring_agent/session_history/outline_integration 三文件与 Persistence/Channel 的责任交集；能删除的重复回归与失效路径直接退役，能合并的相同职责在已有测试内保留独立正反例；不能证明可删的真实事务、并发、材料资格和安全保护暂保留。与现役 quality-gates §2.3 同一规则，不建立新的测试治理 App、测试的测试、矩阵/登记表或数量 KPI。此条仅承接当前测试资产必要性问题，不恢复旧 B84 浏览器/质量运行体系及历史 gate；不改变 B91 当前主线，不冒称全仓治理结案。
+下一批次优先 Application 的实际业务判据及 fixture 维护成本：先核 authoring_agent/session_history/outline_integration 三文件与 Persistence/Channel 的责任交集；能删除的重复回归与失效路径直接退役，能合并的相同职责在已有测试内保留独立正反例；保留方必须举证其独立业务价值及实际可达风险；不能说明必要性的资产默认退役，而非因无法证明绝对无用就保留。真实作者数据、事务、并发、材料资格和安全保护只保留最小有效直接判据，不削弱产品义务。与现役 quality-gates §2.3 同一规则，不建立新的测试治理 App、测试的测试、矩阵/登记表或数量 KPI。此条仅承接当前测试资产必要性问题，不恢复旧 B84 浏览器/质量运行体系及历史 gate；不改变 B91 当前主线，不冒称全仓治理结案。
+
+### 第二批：作者明确保持激进式治理（2026-12-10）
+
+不以保全既有覆盖量为目标；沿12月6日最高约束，从外到内、从大到小，保留方举证，没有独立现役义务的整组退役。禁止以拆文件、微型重构、另造 helper/模拟器替代必要性裁决。当前基线5f69c0c2。实际变化：SessionHistory三套相同Base/Scope/已提交坐标输入共用本文件内薄构造（保留独立事实断言）；outline集成不重复跑非法chapter_seq输入，转至实际工具准入验证；prose非法参数三类输入同一直接测试，通用无进展规则由现SessionHistory真实观察比较及AuthoringAgent运行控制负责，不为每种字段拒绝重复搭建停止链；AuthoringAgent删重复的拒绝后停止运行（保留已有unchanged_read真实停止/已交付候选保全、纯规则unchanged_rejection证明、参数修正继续的真实运行），不是删除取消、晚到事件或事务义务。整块删除ModelContextWindowSettings.test.tsx（312行、12项手写React hook/节点/事件模拟），其证据不代签真实生命周期；保留实际provider options解码、Rust存储边界及B85原生义务，在原B85记录明确剩余，未新建替代测试或改变产品逻辑。
+
+测试源码净减462行（后端150、前端312）；累计两批净减869行，24997→24128，当前backend21149/frontend2979。实际局部验证：Job wc_job_tvYKI0alT5Qf794D exit0，SessionHistory/ProseMaterialBasis/WorkArchiveDirectory 三文件无库24/24（seed29410）；pnpm check 13文件99/99、类型/格式/Lint及build通过；严格编译、format、xref、arch通过，既有构建体积及Tauri import警告保留。真实DB相关AuthoringAgent/OutlineIntegration修订未执行，不用局部绿代签全量；产品lib和前端非测试源码未改。无新库/工作树/模型调用，开发库SHA256 465bf297d0d167a52a9be8f8a6ba0300eecff7228c372cce473385949adc8496 未变。保持当前治理未结案，后续继续外层历史/测试替身、重复层次与大测试场景的独立义务裁决，最后一次合成库明确授权统一事务门禁；不为每次减法重复创建资源。不恢复旧B84测试体系，不将真实验收缺口冒签。
 
 ## 延期部分的资源与证明
 

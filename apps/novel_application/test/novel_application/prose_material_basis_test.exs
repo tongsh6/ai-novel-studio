@@ -232,68 +232,32 @@ defmodule NovelApplication.ProseMaterialBasisTest do
              CreativeMaterialRepo.version("memory", rule)
   end
 
-  test "native prose proposal requires an explicit material selection before any storage work" do
-    result =
-      AgentTools.execute("propose_prose", %{"mode" => "create"}, "missing-material", %{
-        work_id: "work"
-      })
+  test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do
+    cases = [
+      {%{"mode" => "create"}, ["used_materials"]},
+      {%{"mode" => "create", "chapter_seq" => 3, "body" => "旧格式", "used_materials" => []},
+       ["chapter_seq"]},
+      {%{
+         "mode" => "create",
+         "chapter_ref" => "chapter:actual",
+         "chapter_id" => "actual",
+         "chapter_seq" => "7",
+         "body" => "新正文。",
+         "used_materials" => []
+       }, ["scene_ref", "chapter_id, chapter_seq"]}
+    ]
 
-    assert result.artifact == nil
-    assert result.observation.status == "unavailable"
-    assert result.observation.content["summary"] =~ "used_materials"
-    assert result.observation.content["error_code"] == "invalid_prose_input"
-    assert result.observation.retryable == false
-  end
-
-  test "actual first-prose field rejection identifies all offending fields and participates in the existing no-progress proof" do
-    alias NovelApplication.ProseTool
-
-    args = %{
-      "mode" => "create",
-      "chapter_ref" => "chapter:actual",
-      "chapter_id" => "actual",
-      "chapter_seq" => "7",
-      "body" => "新正文。",
-      "used_materials" => []
-    }
-
-    reject = fn call, input ->
-      result = AgentTools.execute("propose_prose", input, call, %{work_id: "work"})
+    for {args, expected_fields} <- cases do
+      result = AgentTools.execute("propose_prose", args, "invalid-prose", %{work_id: "work"})
       assert result.artifact == nil
       assert result.observation.status == "unavailable"
       assert result.observation.retryable == false
       assert result.observation.content["error_code"] == "invalid_prose_input"
 
-      {RequestIR.tool_call_block("propose_prose", input, call, ProseTool.spec().schema_version),
-       RequestIR.observation_block(call, result.observation)}
+      summary = result.observation.content["summary"]
+      assert Enum.all?(expected_fields, &String.contains?(summary, &1))
+      refute summary =~ "已有正文"
     end
-
-    {_, first} = reject.("first-rejection", args)
-    assert first.content["summary"] =~ "scene_ref"
-    assert first.content["summary"] =~ "chapter_id, chapter_seq"
-    refute first.content["summary"] =~ "已有正文"
-
-    {_, actual} = request([{"propose_prose", args, ProseTool.spec().schema_version, first}])
-    {second_call, second} = reject.("second-rejection", args)
-    assert {[marked], nil} = AgentTools.repeat_feedback(actual, [second_call], [second])
-    assert marked.content["progress_feedback"]["kind"] == "unchanged_rejection"
-
-    {_, repeated} =
-      request([
-        {"propose_prose", args, ProseTool.spec().schema_version, first},
-        {"propose_prose", args, ProseTool.spec().schema_version, marked}
-      ])
-
-    {third_call, third} = reject.("third-rejection", args)
-
-    assert {[_], [%{"kind" => "unchanged_rejection"}]} =
-             AgentTools.repeat_feedback(repeated, [third_call], [third])
-
-    changed = Map.delete(args, "chapter_id")
-    {changed_call, changed_obs} = reject.("changed-rejection", changed)
-
-    assert {[^changed_obs], nil} =
-             AgentTools.repeat_feedback(repeated, [changed_call], [changed_obs])
   end
 
   test "all revisions bind actual source coverage and share one executable candidate version" do

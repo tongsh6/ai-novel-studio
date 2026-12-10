@@ -6,6 +6,8 @@
 
 2026-12-05 前向边界：[B94](B94-bounded-authoring-context.md) / [VS-00L §20.2](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#202-容量与同源测量) 区分实际路由模型容量、输出预留、应用维护窗口。B85 现作者配置/当前生效与 release UI 义务保留，不把 context_windows 或默认值冒充真实模型容量；B94 复用并迁移受影响的配置/展示消费者，实施前核字段与运行事实，不另建设置系统。本记录不启动 B85 或改签结果。
 
+2026-12-10 激进测试治理：删除 ModelContextWindowSettings.test.tsx（312行、12项），其手写 React useState/useRef/useEffect、节点遍历及事件调度并非真实 React 生命周期。保留实际 provider options 解码、Rust Preferences 存储/非法参数/并发 patch 等现有直接产品测试；组件交互不新增替代模拟器或浏览器验收。原 B85 原生义务保留：保存/清除及取消、切换 provider 时迟到响应不得串值、真实重开读取、运行值与已保存值区分、读取/写入失败不伪称成功、待写入期间重复操作不产生额外写入。删除模拟证据不等于这些交互已通过；在 B85 真实桌面验证时按实际可达场景核定，不恢复旧测试驱动。本轮不修改产品实现，不启动 B85，不代签其原验收。
+
 ## 设置值与实际运行值
 
 在 ModelContextWindowSettings 查看、保存并重开设置，经 Rust 的 context_window 命令及 profile 偏好传递至 sidecar。对照 ContextPressure 的实际窗口，区分刚保存、重启后生效以及服务读取失败。只补原打包态剩余证据。

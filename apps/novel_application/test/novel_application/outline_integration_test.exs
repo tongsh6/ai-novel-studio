@@ -497,16 +497,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
     first_id = receipt.effect.chapter_id
     assert first_id == first.artifact["payload"]["chapter_id"]
 
-    # The old numeric create shape is not a position or an authorization.
-    assert %{artifact: nil, observation: %{status: "unavailable"}} =
-             propose(
-               work,
-               session,
-               "propose_prose",
-               %{"mode" => "create", "chapter_seq" => 3, "body" => "旧格式", "used_materials" => []},
-               structure_read(work, session)
-             )
-
     reserve = %{
       "structure" => %{
         "operations" =>

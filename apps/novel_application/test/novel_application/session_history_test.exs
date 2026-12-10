@@ -185,45 +185,9 @@ defmodule NovelApplication.SessionHistoryTest do
       parent_turn_ref: "turn-1"
     }
 
-    base = [
-      RequestIR.message(:application_base, :application, [
-        RequestIR.text_block(RequestIR.application_base_text())
-      ]),
-      RequestIR.message(
-        :scope_update,
-        :application,
-        [
-          RequestIR.scope_block(%{
-            work_id: "work-1",
-            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
-            operation_materials: %{},
-            coverage: %{"work:work-1" => %{status: "complete"}}
-          })
-        ],
-        %{source_refs: [%{ref: "work:work-1"}], base_refs: [%{ref: "work:work-1"}]}
-      ),
-      RequestIR.message(:user, :author, [RequestIR.text_block("逐项核查正文线索")], %{
-        source_refs: [%{ref: "author_input:turn-1"}]
-      })
-    ]
-
     select = fn history ->
-      messages =
-        (base ++ history)
-        |> Enum.with_index(1)
-        |> Enum.map(fn {m, seq} ->
-          Map.put(
-            m,
-            :canonical_ref,
-            Map.merge(run, %{run_sequence: seq, sequence: seq, run_status: "running"})
-          )
-        end)
-
-      {:ok, selected} =
-        RequestIR.select_supply(
-          SessionHistory.build_request_ir(run, messages, AgentTools.specs())
-        )
-
+      {source, _} = history_source(run, "逐项核查正文线索", history)
+      {:ok, selected} = RequestIR.select_supply(source)
       selected
     end
 
@@ -481,23 +445,6 @@ defmodule NovelApplication.SessionHistoryTest do
       parent_turn_ref: "turn-a"
     }
 
-    work_ref = %{ref: "work:work-1"}
-
-    base =
-      RequestIR.message(
-        :scope_update,
-        :application,
-        [
-          RequestIR.scope_block(%{
-            work_id: "work-1",
-            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
-            operation_materials: %{},
-            coverage: %{"work:work-1" => %{status: "complete"}}
-          })
-        ],
-        %{source_refs: [work_ref], base_refs: [work_ref]}
-      )
-
     args = %{"name" => "沈砚", "summary" => "35岁"}
 
     proposal =
@@ -509,32 +456,15 @@ defmodule NovelApplication.SessionHistoryTest do
     id = proposal.artifact["artifact_id"]
     ref = "artifact:#{id}"
 
-    messages =
-      [
-        RequestIR.message(:application_base, :application, [
-          RequestIR.text_block(RequestIR.application_base_text())
-        ]),
-        base,
-        RequestIR.message(:user, :author, [RequestIR.text_block("讨论人物")], %{
-          source_refs: [%{ref: "author_input:turn-a"}]
-        }),
+    {source, messages} =
+      history_source(run, "讨论人物", [
         RequestIR.message(:assistant, :model, [
           RequestIR.tool_call_block("propose_character", args, "proposal")
         ]),
         RequestIR.message(:tool, :tool_result, [
           RequestIR.observation_block("proposal", proposal.observation)
         ])
-      ]
-      |> Enum.with_index(1)
-      |> Enum.map(fn {m, n} ->
-        Map.put(
-          m,
-          :canonical_ref,
-          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
-        )
-      end)
-
-    source = SessionHistory.build_request_ir(run, messages, AgentTools.specs())
+      ])
 
     action = %{
       "decision_id" => "decision-1",
@@ -670,28 +600,6 @@ defmodule NovelApplication.SessionHistoryTest do
       parent_turn_ref: "turn-1"
     }
 
-    work_ref = %{ref: "work:work-1"}
-
-    author =
-      RequestIR.message(:user, :author, [RequestIR.text_block("继续讨论")], %{
-        source_refs: [%{ref: "author_input:turn-1"}]
-      })
-
-    base =
-      RequestIR.message(
-        :scope_update,
-        :application,
-        [
-          RequestIR.scope_block(%{
-            work_id: "work-1",
-            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
-            operation_materials: %{},
-            coverage: %{"work:work-1" => %{status: "complete"}}
-          })
-        ],
-        %{source_refs: [work_ref], base_refs: [work_ref]}
-      )
-
     reads = [
       {"old", "read_archive", %{"facet" => "characters"}, "v1", "旧年龄35", "partial"},
       {"fresh", "read_archive", %{"facet" => "characters"}, "v2", "当前年龄42", "ok"},
@@ -716,27 +624,7 @@ defmodule NovelApplication.SessionHistoryTest do
         ]
       end)
 
-    messages =
-      [
-        RequestIR.message(:application_base, :application, [
-          RequestIR.text_block(RequestIR.application_base_text())
-        ]),
-        base,
-        author
-      ] ++ pairs
-
-    messages =
-      messages
-      |> Enum.with_index(1)
-      |> Enum.map(fn {message, n} ->
-        Map.put(
-          message,
-          :canonical_ref,
-          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
-        )
-      end)
-
-    source = SessionHistory.build_request_ir(run, messages, NovelApplication.AgentTools.specs())
+    {source, messages} = history_source(run, "继续讨论", pairs)
 
     {_refs, versions} =
       RequestIR.Compaction.evidence(source.messages, %{
@@ -978,6 +866,47 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:error, :invalid_history_offset} =
              SessionHistory.history_page(rows, locator, first.content["total_chars"])
+  end
+
+  defp history_source(run, author_text, history) do
+    work_ref = %{ref: "work:" <> run.work_id}
+
+    messages =
+      [
+        RequestIR.message(:application_base, :application, [
+          RequestIR.text_block(RequestIR.application_base_text())
+        ]),
+        RequestIR.message(
+          :scope_update,
+          :application,
+          [
+            RequestIR.scope_block(%{
+              work_id: run.work_id,
+              facts: %{work: Map.put(work_ref, :work_id, run.work_id)},
+              operation_materials: %{},
+              coverage: %{work_ref.ref => %{status: "complete"}}
+            })
+          ],
+          %{source_refs: [work_ref], base_refs: [work_ref]}
+        ),
+        RequestIR.message(:user, :author, [RequestIR.text_block(author_text)], %{
+          source_refs: [%{ref: "author_input:" <> run.parent_turn_ref}]
+        })
+      ] ++ history
+
+    messages =
+      messages
+      |> Enum.with_index(1)
+      |> Enum.map(fn {message, n} ->
+        Map.put(
+          message,
+          :canonical_ref,
+          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
+        )
+      end)
+
+    {SessionHistory.build_request_ir(run, messages, NovelApplication.AgentTools.specs()),
+     messages}
   end
 
   defp history do
