@@ -9,7 +9,7 @@
 | 必须保护的作者结果 | 独立责任 |
 |---|---|
 | 普通讨论可以继续。受影响的执行须先确定权限、目标与可用预算。需要作者回答时显示阻断原因及可行的下一步，过期答复不能启动新的创作。停止或重连后可追查实际结果。 | [B91 运行与控制](B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛)。章节目标缺失或歧义由 [B93](B93-nonlinear-authoring-coordinate.md) 核目标绑定。 |
-| 作者点击采纳，同一动作同内容重传只产生一次作品变更。同一动作标识带不同编辑内容必须拒绝，第二份内容不会获得第一份的成功回执。 | [B46 采纳与收件箱](B46-persistent-adoption-inbox.md)。目标已另被修改时由 [B47](B47-canon-freshness-and-conflict-detection.md#现行人物采纳) 核版本冲突。 |
+| 作者对同一候选的有效裁决只产生一次正式变更，不能把未生效的后到内容说成成功；真实裁决完成后操作等待及时结束，断线后能依据权威事实继续。2026-12-10 作者同意 B46 调整现役目标，不因已退役幂等账缺陷预设重传原回执实现。 | [B46 作者裁决生命周期](B46-persistent-adoption-inbox.md#现役范围核定2026-12-10作者同意调整目标)。目标已另被修改时由 [B47](B47-canon-freshness-and-conflict-detection.md#现行人物采纳) 核版本冲突。 |
 | 作者重开后能区分已写、未写及原因。失败和回滚不能留下成功变更。查历史不重复执行。 | 操作端沿上两项验作者可见结果。对持久来源、授权和前后效果的核对见 [VS00F-TRACE](VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)。 |
 
 这些约束的相对顺序属于产品契约。固定十三门、每个回复一份通用裁决对象和独立回放引擎，已由统一主 Agent 的设计取代。[ADR-0037 的决策范围](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)

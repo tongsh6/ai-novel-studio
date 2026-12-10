@@ -140,6 +140,7 @@ export const WORKBENCH = {
 
   // Adoption feedback & card labels
   adoptionAdoptedNotice: "已采纳并写入作品档案。",
+  adoptionEditedNotice: "该候选已修改后采纳，实际内容见最新记录。",
   adoptionDiscardedNotice: "已舍弃该候选。",
   adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
   adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
@@ -170,6 +171,7 @@ export const WORKBENCH = {
   adoptionStaleMaterial: "创作时采用的材料已变化，本次未采纳。请重新核对材料并生成候选。",
   adoptionEditRejected: "无法核定修改内容，本次未采纳。请核对候选后重试。",
   structureCorrectionSucceeded: "已将所选空章移出当前目录，原章节资产与历史仍保留。",
+  structureCorrectionUnavailable: "目录已更新，原操作已不可用，请查看最新目录。",
   structureCorrectionUnknown: "暂时无法确认目录操作是否已完成，请查看最新目录。",
   structureCorrectionFailureNotice: (reason: string): string => {
     switch (reason.replace(/^:/, "")) {
@@ -197,6 +199,10 @@ export const WORKBENCH = {
         return WORKBENCH.adoptionStaleProse;
       case "structure_reservation_not_accepted":
         return WORKBENCH.adoptionReservationRequired;
+      case "adoption_action_unavailable":
+      case "adoption_source_changed":
+      case "artifact_not_found":
+        return "该候选的原操作已不可用，本次未处理。请查看最新记录。";
       case "adoption_edit_unavailable":
         return WORKBENCH.adoptionEditRejected;
       default:

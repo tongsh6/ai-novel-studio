@@ -6,7 +6,6 @@ import {
   agentCommandErrorReason,
   newUserMessageId,
   sendAgentCommand,
-  sendAuthorAction,
   sendMessage,
   sendSteerMessage,
   sendQuestionReply,
@@ -35,6 +34,8 @@ import {
 } from "../../lib/works";
 import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
+import { submitAuthorDecision } from "../../lib/authorDecision";
+import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, WORKBENCH } from "../../lib/copy";
@@ -88,7 +89,13 @@ export function WorkbenchScreen() {
   // Scoped drafts & submission state
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sendingScopes, setSendingScopes] = useState<string[]>([]);
-  const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
+  const [pendingActions, setPendingActions] = useState<Record<string, AuthorDecisionAction>>({});
+  const decisionOwners = useRef(
+    new Map<
+      string,
+      { controller: AbortController; sessionId: string; aroundTurnId: string | null }
+    >(),
+  );
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeWork = works.find((work) => work.id === workId) ?? null;
@@ -146,7 +153,25 @@ export function WorkbenchScreen() {
     [draftKey],
   );
   const sending = sendingScopes.includes(draftKey);
-  const pendingActionKey = workId ? (pendingActions[workId] ?? null) : null;
+  const pendingAction = workId ? pendingActions[workId] : undefined;
+  const pendingActionKey = pendingAction?.target_ref ?? null;
+
+  // A directory correction must reconcile even if the drawer closes. This is
+  // the same authoritative TOC query as the drawer, not another projection.
+  useQuery({
+    ...workTocQuery(channel, workId),
+    enabled: Boolean(channel && workId && pendingAction?.action_type === "remove_empty_chapter"),
+  });
+
+  useEffect(() => {
+    const owners = decisionOwners.current;
+    return () => {
+      if (!workId) return;
+      const owner = owners.get(workId);
+      if (owner?.sessionId === sessionId && owner.aroundTurnId === aroundTurnId)
+        owner.controller.abort();
+    };
+  }, [workId, sessionId, aroundTurnId]);
 
   const openQuestions = useMemo(() => {
     const run = runtime.agentRunState;
@@ -385,44 +410,45 @@ export function WorkbenchScreen() {
     action: AuthorDecisionAction,
     editedContent?: AdoptionEdit,
   ) => {
-    if (!channel || !workId || !factsReady || pendingActionKey !== null) return;
-    const isCorrection = action.action_type === "remove_empty_chapter";
-    if (isCorrection && (readOnlySession || action.work_id !== workId)) return;
+    if (
+      !channel ||
+      !connection?.socket.isConnected() ||
+      !workId ||
+      !sessionId ||
+      !factsReady ||
+      decisionOwners.current.has(workId)
+    )
+      return;
+    if (
+      action.action_type === "remove_empty_chapter" &&
+      (readOnlySession || action.work_id !== workId)
+    )
+      return;
 
     const request = navigation.current;
-    setPendingActions((prev) => ({ ...prev, [workId]: action.target_ref }));
+    const owner = { controller: new AbortController(), sessionId, aroundTurnId };
+    decisionOwners.current.set(workId, owner);
+    setPendingActions((prev) => ({ ...prev, [workId]: action }));
     setStatusNotice(null);
     try {
-      const receipt = await sendAuthorAction(channel, action, editedContent);
-      if (navigation.current !== request) return;
-      if (isCorrection) {
-        setStatusNotice(
-          receipt.action_status === "corrected"
-            ? WORKBENCH.structureCorrectionSucceeded
-            : WORKBENCH.structureCorrectionUnknown,
-        );
-      } else if (receipt.action_status === "adopted")
-        setStatusNotice(WORKBENCH.adoptionAdoptedNotice);
-      else if (receipt.action_status === "discarded")
-        setStatusNotice(WORKBENCH.adoptionDiscardedNotice);
-      else if (receipt.action_status === "already_resolved")
-        setStatusNotice(WORKBENCH.adoptionAlreadyResolvedNotice);
-    } catch (err) {
-      if (navigation.current === request) {
-        const reason = agentCommandErrorReason(err);
-        setStatusNotice(
-          isCorrection
-            ? WORKBENCH.structureCorrectionFailureNotice(reason)
-            : WORKBENCH.adoptionFailureNotice(reason),
-        );
-        if (isCorrection) void refreshWorkFacts(queryClient, workId);
-      }
+      const notice = await submitAuthorDecision(
+        queryClient,
+        { channel, workId, sessionId, aroundTurnId },
+        action,
+        editedContent,
+        owner.controller.signal,
+      );
+      if (notice && !owner.controller.signal.aborted && navigation.current === request)
+        setStatusNotice(notice);
     } finally {
-      setPendingActions((prev) => {
-        const next = { ...prev };
-        delete next[workId];
-        return next;
-      });
+      if (decisionOwners.current.get(workId) === owner) {
+        decisionOwners.current.delete(workId);
+        setPendingActions((prev) => {
+          const next = { ...prev };
+          delete next[workId];
+          return next;
+        });
+      }
     }
   };
 

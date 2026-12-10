@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import type { AgentRuntimeFrame } from "../lib/agentRunStateWire";
 import { WORKBENCH } from "../lib/copy";
@@ -8,7 +8,7 @@ import { AgentRuntimeStateSchema } from "../lib/schemas";
 import { refreshSessionFacts, sessionFactsKey } from "../lib/sessions";
 import { createSocket, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
 import { useAppStore } from "../lib/store";
-import { refreshWorkFacts } from "../lib/works";
+import { refreshWorkFacts, workFactsKey } from "../lib/works";
 
 export interface WorkspaceConnectionParams {
   workId: string | null;
@@ -86,11 +86,18 @@ export function useWorkspaceConnection({
     ch.join()
       .receive("ok", async (joined: { work_id: string; session_id: string }) => {
         if (!current || joined.work_id !== workId || joined.session_id !== sessionId) return;
-        const filter = { queryKey: sessionFactsKey(workId) };
-        await queryClient.cancelQueries(filter);
-        await queryClient.invalidateQueries({ ...filter, refetchType: "none" });
+        const filters: QueryFilters[] = [
+          { queryKey: sessionFactsKey(workId) },
+          { queryKey: workFactsKey(workId) },
+        ];
+        await Promise.all(filters.map((filter) => queryClient.cancelQueries(filter)));
+        await Promise.all(
+          filters.map((filter) =>
+            queryClient.invalidateQueries({ ...filter, refetchType: "none" }),
+          ),
+        );
         if (!current || ch.state !== "joined") return;
-        setConnection({ channel: ch, workId, sessionId });
+        setConnection({ channel: ch, socket, workId, sessionId });
         void refreshWorkFacts(queryClient, workId);
       })
       .receive("error", clearChannel)

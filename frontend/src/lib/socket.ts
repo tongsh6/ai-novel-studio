@@ -322,6 +322,7 @@ export function sendAuthorAction(
   channel: Channel,
   action: AuthorDecisionAction,
   editedContent?: AdoptionEdit,
+  signal?: AbortSignal,
 ): Promise<AuthorActionResult> {
   const command = AuthorDecisionCommandSchema.safeParse(
     editedContent === undefined
@@ -335,19 +336,44 @@ export function sendAuthorAction(
         },
   );
   if (!command.success) return Promise.reject(command.error);
+  if (signal?.aborted || channel.state !== "joined")
+    return Promise.reject(new AgentCommandError("connection_lost"));
 
+  // A deterministic author decision is not a model turn. Use the channel's
+  // transport deadline, and stop listening when this connection or wait ends.
+  // A disconnected or timed-out request says nothing about the committed effect.
   return new Promise((resolve, reject) => {
-    channel
-      .push("author_action", { action: command.data }, LLM_TURN_TIMEOUT_MS)
-      .receive("ok", (response: unknown) => {
-        const result = AuthorActionResultSchema.safeParse(response);
-        if (result.success) resolve(result.data);
-        else reject(result.error);
-      })
-      .receive("error", (error) =>
-        reject(new AgentCommandError(commandErrorReasonFromPayload(error))),
-      )
-      .receive("timeout", () => reject(new AgentCommandError("timeout")));
+    let finished = false;
+    const settle = (complete: () => void) => {
+      if (finished) return;
+      finished = true;
+      channel.off("phx_error", errorRef);
+      channel.off("phx_close", closeRef);
+      signal?.removeEventListener("abort", interrupted);
+      complete();
+    };
+    const interrupted = () => settle(() => reject(new AgentCommandError("connection_lost")));
+    const errorRef = channel.on("phx_error", interrupted);
+    const closeRef = channel.on("phx_close", interrupted);
+    signal?.addEventListener("abort", interrupted, { once: true });
+
+    try {
+      channel
+        .push("author_action", { action: command.data })
+        .receive("ok", (response: unknown) => {
+          settle(() => {
+            const result = AuthorActionResultSchema.safeParse(response);
+            if (result.success) resolve(result.data);
+            else reject(result.error);
+          });
+        })
+        .receive("error", (error) =>
+          settle(() => reject(new AgentCommandError(commandErrorReasonFromPayload(error)))),
+        )
+        .receive("timeout", () => settle(() => reject(new AgentCommandError("timeout"))));
+    } catch (error) {
+      settle(() => reject(error instanceof Error ? error : new Error(String(error))));
+    }
   });
 }
 

@@ -23,6 +23,7 @@ function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unkn
   const listeners = new Map<string, (payload: unknown) => void>();
   const pushes: Array<{ event: string; payload: unknown }> = [];
   const channel = {
+    state: "joined",
     push: vi.fn((event: string, payload: unknown) => {
       pushes.push({ event, payload });
       const chain = {

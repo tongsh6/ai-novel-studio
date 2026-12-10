@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Channel } from "phoenix";
+import type { Channel, Socket } from "phoenix";
 
 export type WorkspaceMode = "workbench" | "reading";
 
@@ -7,6 +7,7 @@ interface JoinedWorkspace {
   workId: string;
   sessionId: string;
   channel: Channel;
+  socket: Socket;
 }
 
 interface AppState {
