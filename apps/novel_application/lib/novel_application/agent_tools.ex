@@ -23,6 +23,7 @@ defmodule NovelApplication.AgentTools do
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.ID
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
+  alias NovelPersistence.Schemas.Character
 
   alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal}
   alias NovelCommon.RequestIR
@@ -119,21 +120,32 @@ defmodule NovelApplication.AgentTools do
       StructureTool.spec(),
       %{
         name: "propose_character",
-        description: "提交新建或更新人物档案的候选供作者审阅与采纳。",
+        description:
+          "明确新建人物，或修改已采纳人物主档案。新建不带 revision 并提供 name；修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
-            "character_id" => %{"type" => "string"},
-            "name" => %{"type" => "string"},
-            "role" => %{"type" => "string"},
-            "narrative_role" => %{
-              "type" => "string",
-              "enum" => ["PROTAGONIST", "ANTAGONIST", "SUPPORTING", "MINOR", "ENSEMBLE_POV"]
+            "revision" => %{
+              "type" => "object",
+              "properties" => %{
+                "observation_ref" => %{"type" => "string"},
+                "source_ref" => %{
+                  "type" => "string",
+                  "description" => "实际 characters 观察供应的 character:ref"
+                }
+              },
+              "required" => ["observation_ref", "source_ref"],
+              "additionalProperties" => false
             },
-            "summary" => %{"type" => "string"},
+            "name" => %{"type" => "string"},
+            "role" => %{"type" => ["string", "null"]},
+            "narrative_role" => %{
+              "enum" => ["PROTAGONIST", "ANTAGONIST", "SUPPORTING", "MINOR", "ENSEMBLE_POV", nil]
+            },
+            "summary" => %{"type" => ["string", "null"]},
             "aliases" => %{"type" => "array", "items" => %{"type" => "string"}}
           },
-          "required" => ["name"]
+          "additionalProperties" => false
         }
       },
       %{
@@ -245,7 +257,7 @@ defmodule NovelApplication.AgentTools do
       "propose_prose" -> exec_propose_prose(args, call_id, context)
       "propose_outline" -> exec_propose_outline(args, call_id, context)
       "propose_structure" -> exec_propose_structure(args, call_id, context)
-      "propose_character" -> exec_propose("character_seed", args, call_id, context)
+      "propose_character" -> exec_propose_character(args, call_id, context)
       "propose_world_setting" -> exec_propose_world_setting(args, call_id, context)
       "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
       "register_author_content" -> exec_register_author_content(args, call_id, context)
@@ -781,6 +793,55 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
+  defp exec_propose_character(args, call_id, context, source \\ nil) do
+    args = Map.drop(args, ["origin", "author_source"])
+
+    with true <- Map.keys(args) -- (Character.profile_keys() ++ ["revision"]) == [],
+         {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),
+         true <- map_size(patch) > 0 do
+      if Map.has_key?(args, "revision") do
+        with {:ok, [basis]} <-
+               CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [
+                 args["revision"]
+               ]),
+             {:ok, old} <- CreativeMaterialRepo.character_target(context.work_id, basis),
+             before = Map.take(Character.profile_values(old), Map.keys(patch)),
+             true <- before != patch do
+          payload =
+            Map.merge(patch, %{
+              "mode" => "revise",
+              "revision" => %{"basis" => basis, "before" => before, "target_name" => old.name}
+            })
+
+          exec_propose("character_seed", payload, call_id, context, source)
+        else
+          false ->
+            error_result(call_id, "人物档案已是该内容，无需修改。", :character_revision_unchanged)
+
+          _ ->
+            error_result(
+              call_id,
+              "人物修订未形成候选：请重新读取当前人物完整档案并选择实际 observation_ref、character:source_ref，只提交作者要求改变的字段。",
+              :character_revision_source_required
+            )
+        end
+      else
+        if Map.has_key?(patch, "name"),
+          do:
+            exec_propose(
+              "character_seed",
+              Map.put(patch, "mode", "create"),
+              call_id,
+              context,
+              source
+            ),
+          else: error_result(call_id, "新建人物必须有名称。已有角色请绑定实际人物来源。", :character_name_required)
+      end
+    else
+      _ -> error_result(call_id, "人物提案字段不符合当前契约，请明确新建或真实来源修订。", :invalid_character_fields)
+    end
+  end
+
   defp exec_propose_world_setting(args, call_id, context, source \\ nil) do
     if Map.has_key?(args, "replacement") do
       with {:ok, [basis]} <-
@@ -955,6 +1016,9 @@ defmodule NovelApplication.AgentTools do
                   source
                 )
 
+              type == "character_seed" ->
+                exec_propose_character(payload, call_id, context, source)
+
               type == "world_setting" ->
                 exec_propose_world_setting(payload, call_id, context, source)
 
@@ -1125,7 +1189,10 @@ defmodule NovelApplication.AgentTools do
 
   defp artifact_title("outline", args), do: args["title"] || "大纲规划候选"
   defp artifact_title("structure", args), do: args["title"] || "作品结构候选"
-  defp artifact_title("character_seed", args), do: args["name"] || "人物档案候选"
+
+  defp artifact_title("character_seed", args),
+    do: get_in(args, ["revision", "target_name"]) || args["name"] || "人物档案候选"
+
   defp artifact_title("world_setting", args), do: args["title"] || "世界观与设定候选"
   defp artifact_title("work_profile", args), do: args["title"] || "作品概况候选"
   defp artifact_title(_, args), do: args["title"] || "创作候选"

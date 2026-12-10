@@ -167,6 +167,16 @@ export const WORKBENCH = {
   adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
+  characterCreateEffect: "此候选将新建人物，不修改已有档案。",
+  characterRevisionEffect: "此候选修订现有人物，仅修改以下字段。",
+  characterProfileFields: [
+    ["name", "姓名"],
+    ["role", "身份"],
+    ["narrative_role", "叙事角色"],
+    ["summary", "简介"],
+    ["aliases", "别名"],
+  ] as const,
+  characterFieldEmpty: "未设置",
   settingReplacementEffect: "此候选用于替代同一条设定，旧版保留为历史。",
   settingReplacementBefore: (version: number) => `替代目标（第${version}版）`,
   adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
@@ -209,6 +219,13 @@ export const WORKBENCH = {
         return "设定内容未变化，本次没有产生新版本。";
       case "setting_revision_source_required":
         return "设定替代目标未核定，本次未采纳。请重新读取原设定。";
+      case "character_revision_unchanged":
+        return "人物档案内容未变化，本次未修改。";
+      case "character_revision_source_required":
+        return "人物修订目标未核定，本次未采纳。请重新读取原档案。";
+      case "invalid_character_fields":
+      case "character_name_required":
+        return "人物档案字段不符合要求，本次未采纳。";
       case "adoption_edit_unavailable":
         return WORKBENCH.adoptionEditRejected;
       default:

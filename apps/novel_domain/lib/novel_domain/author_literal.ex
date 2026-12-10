@@ -8,7 +8,7 @@ defmodule NovelDomain.AuthorLiteral do
     "prose_fragment" =>
       {~w(body items),
        ~w(mode chapter_id chapter_ref scene_ref reservation_ref structure base_hash position_observation_ref items)},
-    "character_seed" => {~w(name role summary aliases), ~w(character_id narrative_role)},
+    "character_seed" => {~w(name role summary aliases), ~w(revision narrative_role)},
     "world_setting" => {~w(title content tags), ~w(category replacement)},
     "work_profile" =>
       {~w(title genre core_selling_point premise theme main_goal target_reader tone_preference),
@@ -150,6 +150,11 @@ defmodule NovelDomain.AuthorLiteral do
   defp compose(_, metadata, values), do: {:ok, Map.merge(metadata, values)}
 
   defp required_fields("character_seed", %{"name" => _}), do: :ok
+
+  defp required_fields("character_seed", %{
+         "revision" => %{"observation_ref" => _, "source_ref" => _}
+       }), do: :ok
+
   defp required_fields("world_setting", %{"content" => _}), do: :ok
 
   defp required_fields(type, _) when type in ["character_seed", "world_setting"],
@@ -162,7 +167,7 @@ defmodule NovelDomain.AuthorLiteral do
   defp canonical_names(type, payload) do
     names =
       case type do
-        "character_seed" -> [payload["name"] | Map.get(payload, "aliases", [])]
+        "character_seed" -> List.wrap(payload["name"]) ++ Map.get(payload, "aliases", [])
         "world_setting" -> Map.get(payload, "tags", [])
         "work_profile" -> List.wrap(payload["title"])
         _ -> []

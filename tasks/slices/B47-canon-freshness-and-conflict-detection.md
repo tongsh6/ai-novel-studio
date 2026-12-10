@@ -1,6 +1,6 @@
 # B47：Canon Freshness 与持久冲突发现
 
-- 状态：**doing（2026-10-29 CP0–CP3 历史交付保留；2026-10-31 C07 CP0–CP2 done：持久层严格整体 fingerprint + 事务内条件更新 + no-op/replay 区分；CP3 外部真实角色修订页面待做）**。原 browser 页面矩阵不冒充 native，§10 其它残余仍保持开放；新裁决不改写历史证据，也不表示整体已闭环。
+- 状态：**done（2026-12-10，现役人物修订目标、字段授权及版本一致性）**。作者同意以[现役前置场景及范围核查](#现役前置场景及范围核查2026-12-10实施前)和[现役实施与结案](#现役实施与结案2026-12-10)为准；历史 CP0–CP3/浏览器证据只记录形成过程，不恢复旧架构或兼容。其它对象及 B48 独立语义义务不代签。
 - 登记日期：2026-10-27；来源：当前部分安全检查依赖候选预声明 `canon_conflicts`，不能证明系统会从当前持久事实自动发现冲突或过期。
 - 2026-10-29 本轮范围：CP0 冻结 + CP1 对象级基线比较/自动 stale 检测 + CP2 采纳重 gate/receipt 前后版本/幂等；**不做**真实 Tauri/长跑/页面矩阵（CP3 交接 Lead）。
 - 上游：[AU05-canon-conflict-recovery](AU05-canon-conflict-recovery.md)、[AU05-file-level-closure](AU05-file-level-closure.md)、[B28](B28-whole-chapter-revision.md)、[B29](B29-existing-character-role-revision.md)、[B36](B36-localized-revision-algorithm.md)。
@@ -14,6 +14,32 @@
 **todo，2026-12-08 重新核对 O2。** 现工作台支持同一人物存在待处理候选及跨会话裁决。当前人物提案允许指定 `character_id`，采纳事务按作品及人物身份取当前行，再写入候选属性。正文修订有源版本比较，人物写入路径未见相应比较。R19 的跨会话正例证明了已选人物更新及后续取材，尚未证明两份候选先后写同一人物时能保护较新的修改。尚无本次观察到的真实作者丢失修改事故。[采纳事务](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) · [R19 签收范围](B87-model-interaction-request-projection.md#3-r19-当前关闭条件与签收边界)
 
 先沿两份候选各自形成、作者采纳其中一份、再打开另一份的正常路径核对。在对象已经变化时，作者能看到变化并重新决定。旧候选不能静默覆盖较新的正式字段或取得虚假的成功回执。已有同一候选的重复裁决保护与不同候选的来源版本分别验证。人物身份歧义归 [B48](B48-character-revision-noop-and-ambiguity.md#现行人物选择)。
+
+## 现役前置场景及范围核查（2026-12-10，实施前）
+
+**先核作者实际操作，不把不同候选当重复请求。** 在单桌面、同作品内，作者可以要求两个独立人物修改备选，或先保留一份修订、后在同/另一会话采纳另一份；当前 work-wide inbox 与真实独立 artifact 允许这些正常操作，B46 单候选终态及串行操作锁不排除不同候选先后写同一正式对象。造成旧值覆盖需要：同一已采纳人物、两份不同候选、各自形成时基于旧人物事实、先采纳一份改变正式字段、后采纳另一份仍把旧值写回。无需并发、多窗口、网络异常。两份提案不必然冲突：同字段备选、不同字段独立改动、采纳后基于新事实的继续修订，三者须区分；故事内人物成长/身份变化的时间适用性不能自动等同全局主档案纠错。只讨论、未采纳候选编辑、新建人物不属于该场景。
+
+**证据分层。** HEAD `b43aec21`。现 R19 执行卡 §CP5（2026-12-08）真实 4 轮/15 HTTP 请求：会话 A 读取原35岁人物形成38岁候选，在 B 会话真实采纳，B 后续重新取材再提出45岁候选并采纳；证明跨会话候选、同一人物更新及后继材料失效实际可达，但不是两个同基线候选的丢失更新证据。R19 另有真实修改后采纳42岁正例。只读复查现合成 B94 作品：9正式人物（5有 narrative_role，9有 role、summary，2有别名），历史现役 character_seed 1条 ACCEPTED，无显式 character_id 的两候选同目标样本。未观察到当前真实作者数据丢失，不用虚构二次请求、人工 SQL 写入或旧浏览器证据冒充实测。Q1C 已实际验证两个同基线规则替代候选的一次采纳与旧基线拒绝，其目标绑定和现材料资格可复用，但不是人物写入链路已通过的证明。
+
+**当前生产缺口及可达根因。** AgentTools.propose_character（121ff.）允许 character_id/name/role/narrative_role/summary/aliases，无实际观察来源与基线；exec_propose 通用候选。AdoptionRepository.adopt_character（496ff.）按显式 id+work_id 取行（不核正式状态），无 id 则按同名取一行，查不到 id 也可 fallback insert；未提供的 role、summary、narrative_role 被映射为 nil，aliases 为 []，再整体 changeset 更新，没有基线重核。因此单个正常的简介修改就可能清空别的实际字段；同一旧版两候选可在同一事务串行成功却覆盖先前结果，原子性不等于目标版本资格。两项无库直接运行证据：`MIX_ENV=dev mix run --no-start` 调生产 Character.changeset，以原 role=掌柜、summary=原简介、aliases=[别名]、narrative_role=SUPPORTING，按当前 adopter 对仅新简介请求的映射生成 attrs，结果 valid=true、changes={summary:新简介, aliases:[], role:nil, narrative_role:nil}（仅纯 changeset，无正式提交）；直接调 CreativeMaterialRepo.version，改变 summary 得不同摘要，单独改变 narrative_role 得相同摘要。WorkArchiveRepo.characters 已读真实 narrative_role，而 WorkArchiveService.render_facet(characters) 没有供应该字段，CreativeMaterialRepo.@character_fields 也缺该字段；前端正式人物档案实际消费它，故为同一产品责任的确定缺口，不是新假设。当前共享 AdoptionCards 的人物候选主要展示 summary，未披露实际姓名/身份/别名/叙事角色变更；编辑入口只作用 summary，不能用其替代真实字段授权。
+
+**建议实施范围（待作者确认，不先开工）。** 保留 Character 的同一稳定 id、status 与现已有材料摘要（不引入 revision 列、人物版本表、独立 canon/冲突中心）。复用 Q1C CreativeMaterialBasis 实际 RequestIR read_archive/characters 的 observation_ref+source_ref 选择、CreativeMaterialRepo 当前有效人物及版本资格，补齐实际材料中遗漏的 narrative_role，统一当前读口、hash 字段与候选披露。新增与更新在现同一人物提案/原文登记和唯一采纳事务内显式区分；新增不按同名暗改已有对象，更新必须定位实际已采纳的同作人物，不因目标不存在/过期而新建。名字仅作模型消歧资料，真实目标不明确时沿现 ask_author；细粒度同名判断/no-op 语义仍归 B48，不恢复旧名字解析体系。修订只写作者明确确认的实际字段（缺省保持原值，显式清空需真实披露），普通新建仍走其真实初始化。候选显示旧/新值及明确字段范围，author 编辑不得隐式扩大授权；同一 immediate 事务核实际已供给基线与现目标，成功后原 Interaction/adopted_effect 留实际变更；不是整对象静默覆盖或新增重复版本实体。若旧目标任何供给事实已变化，先沿现 material version 要求重读并重新形成候选，不未经证明自动合并；如果实际出现不同字段独立修订被整对象资格过度限制，再依据明确目标字段与真实材料依赖分别核定，不先建字段版本/自动 merge。相同基线两备选的另一份可留为待选/舍弃历史，不能不经新作者裁决自行替换或自动作废其它候选；现写事务为唯一资格判断，先不增加全量候选扫描/前端本地资格状态。其它对象的材料与版本机制沿其现役职责，B46 已结案的裁决等待不重开。原文登记需沿现 Q3C 字节证明共同入口，不用模型生成值代原文。具体现役契约确认后同步设计与任务再实施。
+
+**独立验收建议。** 用已确认合成作品，真实原生作者请求对同一正式人物简介提出两个同基线备选，先采纳 A，核同一 id、角色数不变、未授权 name/role/aliases/narrative_role 不变；B 仍旧基线，实际尝试不能写回旧值且说明材料已变化，再从新事实提出明确修订；后继实际人物读取及物理请求仅将当前档案作当前事实。另核现 narrative_role 单字段修订被实际供给/版本识别，作者可见变更内容；新增与失效目标不混淆。保留正反例与后继依赖，不重复 B46 重传、Q1C 规则替代或旧全局冲突矩阵。当前仅源码及历史原件/现役合成只读元数据、无库函数诊断，未启动应用、模型、数据库写入、新 DB/worktree；B47 doing，生产实现未改。
+
+## 现役实施核定（2026-12-10，作者同意开工）
+
+按上节核定的前置场景与 VS-04 现役人物修订条款实施，原 CP 和旧全局 fingerprint/gate/幂等机制仅保留历史。现 `character_seed` 保持原实体及作者裁决入口，模型选择已有真实人物 observation_ref/source_ref 或明确新建；应用确定 create/revise、基线与实际修改字段。旧目标变化后不再赋予写入成功，作者可重读再提出；不因历史旧候选无基线而兼容。现 `Character`、CreativeMaterialBasis/Repo、WorkArchiveRepo 与 AdoptionRepository 各沿原职责，不新建 schema/DB/worktree/版本表。验收先独立定义实际两个备选、单字段不误清其它字段、叙事角色读写及后继取材；B48 不以本次部分正例代签。
+
+## 现役实施与结案（2026-12-10）
+
+**实现。** 基线 `b43aec21`，同一人物提案及 Q3C 原文登记沿现 CreativeMaterialBasis/CreativeMaterialRepo、Character 和唯一作者裁决事务。新建/修订在候选载荷形成明确 create/revise；修订只能引用实际供给的 observation_ref + character:ref，原 id 及有效版本由实际读取取得；不再无 ID 按同名覆盖或目标查不到时新建。Character.profile_patch 仅规范显式字段，缺省不改，清除须明确披露；完整人物字段含 narrative_role 的版本摘要与读口共同消费，原身份保持。共享 AdoptionCards 展示实际旧/新字段和新建/修订效果；简介编辑仅用于新建或已明确包含简介的修订，实际编辑结果由真实裁决 effect 展示。采纳在原 immediate 事务核当前材料版本、目标及授权字段，只更新明确字段，实际旧值/新值及材料版本与原 Interaction 一起提交，过期或无变化零写入。不为已裁决或历史无资格候选增加兼容，旧格式不授予修订权。未新增表、字段、人物版本实体、第二事务、全局冲突中心、自动合并或额外确认轮；状态不由前端推断。
+
+**真实桌面验收。** Mac Tauri 1280×801，现有 dev 库与 Splash，复用已确认合成 B94 作品 `a13bf30c-6c13-438e-acf6-8cc1b0d3a19f` / 会话 `48f02493-5a24-4ff2-b817-eaf5dec9aeff` 的明确回归专用人物 `850d8bcd-7e0b-4e75-932b-f1e76f0a6b89`「回归测试·纸鸢」。真实 Run `run_mxhl42bc_3` 读取人物档案时实际供应身份、别名、次要角色及原简介；模型产生独立 A `art_mxhl4x48_2l` 和 B `art_mxhl4x4a_2o`，两者仅 summary，均绑定真实 `observation:call_2a913a10e07d3f11be7904347593e9e3_0` 和同一材料版本 `891038fa8d01828cf994262928b2f810eaddbb3b48f13eb81a9da5766bd96b89`。原生档案同时显示两张候选的真实旧简介/新简介及仅修改字段；采纳 A 后同一 id/name/role/aliases/narrative_role 均未变，summary=「B47验收：纸鸢甲，回归专用。」；材料版本 `3e72794b68342607bc247f48921d42b249cc6349ca42eda24f26efb203e83e23`。真实点击 B 采纳后提示材料已变化、本次未采纳，B 仍待采纳、该时点真实裁决0条、人物保持 A 值，随后作者实际舍弃 B。真实 Run `run_mxhl7sp5_pe` 重新读取 A 后档案，形成 C `art_mxhl8l79_u0`，仅 narrative_role=SUPPORTING，真实原生披露次要→配角，未提供无关简介编辑动作。采纳 C 后原简介/身份/别名/姓名/id 不变，版本确实变化为 `fb4c71efb15215116a95171f6199ee9a41da652a5ebf6413c4a751b4d9655dd0`。第三个真实 Run `run_mxhl9wyp_1c7` 将旧人物观察 `observation:call_20f0dade9b0d380caa88cefbe47d90b2_0` 标为 stale，实际 read_archive/characters 读到配角、甲简介及原身份/别名，真实工具回执进入物理请求 `pcall_mxhl9zle_1d5`（HTTP200），模型实际回答正确；额外解释历史背景不改变现行事实，不引入表达特判。三个 Run 均 completed，独立核账2条实际采纳、1条明确舍弃，旧基线失败未写入；合成人物数量9→9、最终同一人、无非终态 Run。作用域证据 `artifacts/slice-verify/b47-current-20261210/scoped-character-revision.json`（22556 bytes，SHA256 `90160afa96b34d93f49c50e7d83ac92098be0024c1fd99ead1795038411d22d4`），保留本地 ignored，含真实候选/裁决/读材料与实际物理请求核对，不复制整库或无关日志。
+
+**直接验证及范围限制。** 严格编译、架构检查、无库后端25/25（CreativeMaterialBasis、AuthorContentTool、SessionHistory；新增3项直接产品验证覆盖叙事角色版本、只改显式字段、清空显式值、来源资格与作者原文精确选段），前端 typecheck/lint、14文件96/96、git diff --check 通过。直接测试覆盖新建/修订区分和完整字段披露/真实编辑结果显示；现有需数据库的测试 fixture 按现契约调整，未获新库授权不执行全量后端集成，未把未运行测试当成通过。未单独跑原生新建、跨会话、逐字修订或修改后采纳矩阵，不冒称 B48 同名消歧/无变化实模闭环。核定 B47 的同基线正反例、单字段保全及后继真实取材已完成。未建数据库/worktree，未修改真实作者作品。
+
+**资源收尾。** 停止本轮独占 launcher/backend/Tauri 17948/17958/17989，4657/5768 已释放、原 Splash 89914/8000 保留；空 outbox/profile/override 回收、常驻库 WAL/SHM 自然回收、唯一主工作树。保留合成验收记录及作用域证据。B47 现役范围结案，NEXT 按既有排序补位 SU01，不在本轮开工其实现。
 
 ## 1. 问题与目标
 

@@ -48,6 +48,21 @@ export const WorldSettingReplacementSchema = z.object({
   before: z.string(),
   version: z.number().int().positive(),
 });
+export const CharacterProfileFieldsSchema = z.object({
+  name: z.string().optional(),
+  role: z.string().nullable().optional(),
+  narrative_role: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
+  aliases: z.array(z.string()).optional(),
+});
+export const CharacterRevisionSchema = z.object({
+  target_name: z.string(),
+  before: CharacterProfileFieldsSchema,
+});
+export const CharacterChangesSchema = z.object({
+  before: CharacterProfileFieldsSchema,
+  after: CharacterProfileFieldsSchema,
+});
 export const HistoricalOutlineChapterSchema = z.union([
   z.string(),
   z.object({

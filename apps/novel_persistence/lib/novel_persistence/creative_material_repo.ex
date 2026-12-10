@@ -7,9 +7,9 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   alias NovelDomain.Outline
   alias NovelPersistence.{ReadingProjectionRepo, WorkArchiveRepo}
+  alias NovelPersistence.Schemas.Character
 
   @profile_fields ~w(id title genre core_selling_point premise theme main_goal target_reader tone_preference)a
-  @character_fields ~w(id name role summary aliases)a
   @memory_fields ~w(id type scope summary content version)a
   @chapter_fields ~w(id title base_hash summary chapter_summary reachable)a
 
@@ -17,7 +17,7 @@ defmodule NovelPersistence.CreativeMaterialRepo do
     do: digest(Map.take(profile, @profile_fields))
 
   def version("character", %{id: id} = character) when is_binary(id),
-    do: digest(Map.take(character, @character_fields))
+    do: digest(Map.put(Character.profile_values(character), "id", id))
 
   def version("memory", %{id: id} = memory) when is_binary(id),
     do: digest(Map.take(memory, @memory_fields))
@@ -48,6 +48,23 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   end
 
   def world_rule_target(_, _), do: {:error, :setting_revision_source_required}
+
+  @doc "Resolve an actually supplied accepted character and its current profile version."
+  def character_target(work_id, %{
+        "kind" => "character",
+        "ref" => "character:" <> id,
+        "version" => expected
+      })
+      when is_binary(expected) do
+    with [%{id: ^id} = character] <- WorkArchiveRepo.characters(work_id, id),
+         ^expected <- version("character", character) do
+      {:ok, character}
+    else
+      _ -> {:error, :creative_material_stale}
+    end
+  end
+
+  def character_target(_, _), do: {:error, :character_revision_source_required}
 
   @doc "Recheck only the selected facts, inside the existing adoption transaction when committing."
   def verify(work_id, bases) when is_list(bases) do

@@ -145,6 +145,8 @@ AdoptionDecision subset:
 
 **Q1C 现役前向实施（2026-12-10）**：首例限同作品全书无时间窗 WORLD_RULE 的完整内容替代。沿当前 `propose_world_setting` / 作者原文登记的同一目标准备和 `world_setting` 候选，显式 `replacement` 引用本次真实 `read_archive/rules` 已完整供给的 observation_ref + memory source_ref；普通新增没有该参数，目标不明不得猜造。应用从实际材料绑定取得当前材料版本、真实旧条目及原内容，不接受模型自报旧值/版本；候选展示旧内容、新内容和替代效果，沿原 accept/edit_then_accept/discard，一次明确采纳即足够。现作者 immediate 事务再次核对同作品仍有效的同一目标版本，退旧立新、双向替代及裁决 effect 原子提交，保留原条目与历史采纳事实；只改内容，原作用域、名称、标签及其它记忆策略不被替换操作隐式改变。已有材料资格检查和档案有效状态过滤继续生效，旧观察不冒充当前事实。当前仅实现已确认的全书世界规则替代，不恢复旧 `revision_option`/Behavior 确认或历史候选转换，不纳入其它对象及时间有效期管理。
 
+**B47 现役人物修订（2026-12-10，作者确认实施）**：人物主档案稳定身份不变。`propose_character` 和 `register_author_content` 的人物入口无 revision 表示明确新建；修订必须提供 `revision` 的实际 `read_archive/characters` 完整供给 observation_ref/source_ref，复用 CreativeMaterialBasis；应用绑定真实目标和材料版本、旧字段值并形成明确 create/revise 候选，不能按名字隐式更新或在目标失效后转新建。修订仅携带作者要求的 name/role/narrative_role/summary/aliases 字段，缺省不变、明确空值才清除可空字段；真实当前值和新值完整披露，一次采纳授权。现 summary 编辑仅在修订明确包含 summary 时可用，不扩展修改范围；原文选择沿 Q3C 保真。实际人物材料含叙事角色，版本摘要覆盖五个可修改字段及身份，沿现唯一裁决事务核定基线，旧基线失败零写入，当前人物更新与实际裁决同一事务提交，不新增版本表、字段级自动 merge、全局冲突中心或旧协议兼容。不同候选仍可独立保留及舍弃；B48 的实际同名语义/无变化场景独立验收，不为猜测恢复旧机制。
+
 ### 4.1 BIZ-06 已有候选操作补充（2026-10-18）
 
 对话中明确修改/放弃的请求按 ADR-0027 D5 绑定实际 pending_artifact_ref。

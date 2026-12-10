@@ -178,6 +178,22 @@ defmodule NovelApplication.AuthorContentToolTest do
     assert :ok = AuthorLiteral.verify(payload, text, proof)
   end
 
+  test "literal character revision selects only changed author text and keeps target routing separate" do
+    text = "将沈砚的简介改为：热心  掌柜。"
+    {_, selected} = request([author(text)])
+    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+    target = %{"observation_ref" => "observation:person", "source_ref" => "character:person"}
+
+    input =
+      args("character_seed", %{"summary" => %{"quote" => "热心  掌柜。"}}, %{"revision" => target})
+
+    assert {:ok, payload, proof} =
+             AuthorContentTool.materialize(input, source, text, "work", "session")
+
+    assert payload == %{"summary" => "热心  掌柜。", "revision" => target}
+    assert :ok = AuthorLiteral.verify(payload, text, proof)
+  end
+
   test "structured original fields and local replacements use the same exact source mechanism" do
     text = "人物沈砚，爱喝茶。\n别名阿砚。\n  雨落无声。 \n新句。"
 

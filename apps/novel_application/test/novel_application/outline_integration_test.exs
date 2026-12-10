@@ -365,11 +365,44 @@ defmodule NovelApplication.OutlineIntegrationTest do
     |> Repo.insert!()
 
     character = fn name, summary, id ->
-      payload = %{"name" => name, "summary" => summary}
-      payload = if id, do: Map.put(payload, "character_id", id), else: payload
+      request =
+        if id, do: read_request(work, session, [{"read_archive", %{"facet" => "characters"}}])
+
+      args =
+        if id do
+          ref = "character:" <> id
+
+          observation =
+            Enum.find(RequestIR.usable_observations(request), fn obs ->
+              Enum.any?(RequestIR.json_value(obs.source_refs), &(&1["ref"] == ref))
+            end)
+
+          %{
+            "summary" => summary,
+            "revision" => %{
+              "source_ref" => ref,
+              "observation_ref" => RequestIR.Observation.identity(observation)
+            }
+          }
+        else
+          %{"name" => name, "summary" => summary}
+        end
+
+      proposal =
+        AgentTools.execute("propose_character", args, ID.unique("call"), %{
+          work_id: work.id,
+          session_id: session.id,
+          turn_id: ID.unique("turn"),
+          actual_request: request
+        })
+
+      assert proposal.artifact["artifact_type"] == "character_seed"
 
       assert {:ok, %{character_id: actual}} =
-               adopt_fixture(work.id, %{artifact_type: "character_seed", payload: payload})
+               adopt_fixture(work.id, %{
+                 artifact_type: "character_seed",
+                 payload: proposal.artifact["payload"]
+               })
 
       actual
     end

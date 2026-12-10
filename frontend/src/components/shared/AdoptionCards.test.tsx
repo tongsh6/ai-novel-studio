@@ -64,6 +64,46 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("discloses the actual character patch in both author decision surfaces", () => {
+    const entry: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "character_seed",
+      title: "沈砚",
+      payload: {
+        mode: "revise",
+        summary: "修订简介",
+        narrative_role: "PROTAGONIST",
+        revision: {
+          target_name: "沈砚",
+          before: { summary: "原简介", narrative_role: "SUPPORTING" },
+        },
+      },
+    };
+    for (const compact of [false, true]) {
+      const html = markup([entry], false, compact);
+      expect(html).toContain("仅修改以下字段");
+      for (const value of ["原简介", "修订简介", "叙事角色", "配角", "主角"])
+        expect(html).toContain(value);
+      expect(html).not.toContain("别名");
+    }
+    const accepted = markup([
+      {
+        ...entry,
+        adoption_status: "EDITED_ACCEPTED",
+        available_actions: [],
+        edited_content: "作者最终简介",
+        adopted_effect: {
+          changes: {
+            before: { summary: "原简介", narrative_role: "SUPPORTING" },
+            after: { summary: "作者最终简介", narrative_role: "PROTAGONIST" },
+          },
+        },
+      },
+    ]);
+    expect(accepted).toContain("作者最终简介");
+    expect(accepted).not.toContain("修订简介");
+  });
+
   it("renders server-provided actions without interpreting candidate implementation versions", () => {
     const next = {
       ...candidate,

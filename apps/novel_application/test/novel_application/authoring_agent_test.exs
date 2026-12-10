@@ -327,13 +327,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, _} =
       adopt_fixture(other_work.id, %{
         artifact_type: "character_seed",
-        payload: %{"name" => "他作机密人物", "summary" => "不可跨作品读取"}
+        payload: %{"mode" => "create", "name" => "他作机密人物", "summary" => "不可跨作品读取"}
       })
 
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "character_seed",
-        payload: %{"name" => "沈砚", "role" => "账房学徒", "summary" => "熟知旧账"}
+        payload: %{"mode" => "create", "name" => "沈砚", "role" => "账房学徒", "summary" => "熟知旧账"}
       })
 
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
@@ -1277,7 +1277,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "character_seed",
-        payload: %{"name" => "沈砚", "summary" => marker}
+        payload: %{"mode" => "create", "name" => "沈砚", "summary" => marker}
       })
 
     Stub.set_handler(fn ir ->

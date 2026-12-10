@@ -38,6 +38,51 @@ defmodule NovelPersistence.Schemas.Character do
 
   @type t :: %__MODULE__{}
 
+  @profile_fields ~w(name role narrative_role summary aliases)a
+
+  def profile_keys, do: Enum.map(@profile_fields, &Atom.to_string/1)
+
+  def profile_values(character) do
+    Map.new(@profile_fields, fn field ->
+      value = Map.get(character, field)
+      {Atom.to_string(field), if(field == :aliases, do: value || [], else: value)}
+    end)
+  end
+
+  @doc "Normalize only explicitly supplied profile fields, before showing the author a candidate."
+  def profile_patch(fields) when is_map(fields) do
+    Enum.reduce_while(fields, {:ok, %{}}, fn {key, value}, {:ok, patch} ->
+      case profile_value(key, value) do
+        {:ok, actual} -> {:cont, {:ok, Map.put(patch, key, actual)}}
+        :error -> {:halt, {:error, :invalid_character_fields}}
+      end
+    end)
+  end
+
+  defp profile_value("name", value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> :error
+      name -> {:ok, name}
+    end
+  end
+
+  defp profile_value(key, nil) when key in ["role", "summary", "narrative_role"],
+    do: {:ok, nil}
+
+  defp profile_value(key, value) when key in ["role", "summary"] and is_binary(value),
+    do: {:ok, if(String.trim(value) == "", do: nil, else: value)}
+
+  defp profile_value("narrative_role", value),
+    do: if(NarrativeRole.valid?(value), do: {:ok, value}, else: :error)
+
+  defp profile_value("aliases", values) when is_list(values) do
+    if Enum.all?(values, &is_binary/1),
+      do: {:ok, values |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()},
+      else: :error
+  end
+
+  defp profile_value(_, _), do: :error
+
   def changeset(character, attrs) do
     character
     |> cast(attrs, [

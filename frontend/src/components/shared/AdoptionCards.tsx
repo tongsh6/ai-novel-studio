@@ -4,6 +4,9 @@ import { useState } from "react";
 import { Check, Pencil, X } from "lucide-react";
 import {
   AdoptionPreviewSchema,
+  CharacterProfileFieldsSchema,
+  CharacterRevisionSchema,
+  CharacterChangesSchema,
   HistoricalOutlineChapterSchema,
   ProseRevisionItemsSchema,
   WorldSettingReplacementSchema,
@@ -11,7 +14,7 @@ import {
   type AdoptionEdit,
   type AdoptionInboxEntry,
 } from "../../lib/schemas";
-import { WORKBENCH } from "../../lib/copy";
+import { ARCHIVE, WORKBENCH } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import styles from "./AdoptionCards.module.css";
@@ -106,6 +109,12 @@ function candidateBody(entry: AdoptionInboxEntry): string {
   return WORKBENCH.adoptionNoDisplayableContent;
 }
 
+function characterFieldValue(key: string, value: unknown): string {
+  if (Array.isArray(value)) return value.length ? value.join("、") : WORKBENCH.characterFieldEmpty;
+  if (typeof value !== "string" || !value) return WORKBENCH.characterFieldEmpty;
+  return key === "narrative_role" ? (ARCHIVE.narrativeRoleLabels[value] ?? value) : value;
+}
+
 function cardTone(status: string): "tentative" | "accepted" | "muted" {
   if (status === "TENTATIVE") return "tentative";
   if (status === "ACCEPTED" || status === "EDITED_ACCEPTED") return "accepted";
@@ -152,6 +161,22 @@ function AdoptionCard({
       : null;
   const effect = proseMode ? WORKBENCH.adoptionProseEffects[proseMode] : undefined;
   const [draft, setDraft] = useState<AdoptionEdit | null>(null);
+  const characterMode =
+    entry.artifact_type === "character_seed" &&
+    (entry.payload?.mode === "create" || entry.payload?.mode === "revise")
+      ? entry.payload.mode
+      : null;
+  const committedCharacterChanges = CharacterChangesSchema.safeParse(entry.adopted_effect?.changes);
+  const characterRevision = CharacterRevisionSchema.safeParse(entry.payload?.revision);
+  const characterProfile = CharacterProfileFieldsSchema.safeParse(
+    characterMode === "revise" && committedCharacterChanges.success
+      ? committedCharacterChanges.data.after
+      : characterMode === "create" && entry.adopted_effect?.profile
+        ? entry.adopted_effect.profile
+        : entry.payload,
+  );
+  const characterBefore = characterRevision.success ? characterRevision.data.before : null;
+  const characterFields = characterMode && characterProfile.success ? characterProfile.data : null;
   const actions = !readOnly && onAction ? entry.available_actions : [];
   const accept = actions.find((action) => action.action_type === "accept");
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
@@ -208,6 +233,37 @@ function AdoptionCard({
           </div>
           <div className={styles.proseText}>{replacement.before}</div>
           <div className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</div>
+        </div>
+      )}
+      {characterFields && (
+        <div className={styles.body}>
+          <div className={styles.effect}>
+            {characterMode === "revise"
+              ? WORKBENCH.characterRevisionEffect
+              : WORKBENCH.characterCreateEffect}
+          </div>
+          {WORKBENCH.characterProfileFields.map(([key, label]) => {
+            if (!(key in characterFields)) return null;
+            return (
+              <div key={key} className={styles.revisionItem}>
+                <div className={styles.revisionLabel}>{label}</div>
+                {characterBefore && (
+                  <>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+                    <div className={styles.proseText}>
+                      {characterFieldValue(key, characterBefore[key])}
+                    </div>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
+                  </>
+                )}
+                {!(draft !== null && key === "summary") && (
+                  <div className={styles.proseText}>
+                    {characterFieldValue(key, characterFields[key])}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       {draft !== null && edit ? (
@@ -275,25 +331,29 @@ function AdoptionCard({
         </div>
       ) : (
         <>
-          <div className={styles.body}>
-            {items ? (
-              items.map((item, index) => (
-                <div key={item.item_id} className={styles.revisionItem}>
-                  <span className={styles.revisionLabel}>
-                    {WORKBENCH.adoptionRevisionItem(index + 1)}
-                  </span>
-                  <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
-                  <div className={styles.proseText}>{item.before}</div>
-                  <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
-                  <div className={styles.proseText}>{item.body}</div>
-                </div>
-              ))
-            ) : entry.artifact_type === "prose_fragment" || replacement ? (
-              <div className={styles.proseText}>{body}</div>
-            ) : (
-              <MarkdownText text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body} />
-            )}
-          </div>
+          {!characterFields && (
+            <div className={styles.body}>
+              {items ? (
+                items.map((item, index) => (
+                  <div key={item.item_id} className={styles.revisionItem}>
+                    <span className={styles.revisionLabel}>
+                      {WORKBENCH.adoptionRevisionItem(index + 1)}
+                    </span>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+                    <div className={styles.proseText}>{item.before}</div>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
+                    <div className={styles.proseText}>{item.body}</div>
+                  </div>
+                ))
+              ) : entry.artifact_type === "prose_fragment" || replacement ? (
+                <div className={styles.proseText}>{body}</div>
+              ) : (
+                <MarkdownText
+                  text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body}
+                />
+              )}
+            </div>
+          )}
           {(accept || edit || discard) && (
             <div className={styles.actions}>
               {accept && (
@@ -315,7 +375,13 @@ function AdoptionCard({
                   disabled={actionInProgress}
                   leadingIcon={<Pencil size={14} aria-hidden="true" />}
                   onClick={() =>
-                    setDraft(items ? items.map(({ item_id, body }) => ({ item_id, body })) : body)
+                    setDraft(
+                      items
+                        ? items.map(({ item_id, body }) => ({ item_id, body }))
+                        : characterFields
+                          ? (characterFields.summary ?? "")
+                          : body,
+                    )
                   }
                 >
                   {WORKBENCH.adoptionEditThenAccept}

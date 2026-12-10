@@ -27,7 +27,13 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "character_seed",
-        payload: %{"name" => "周明", "role" => "法医", "summary" => "敏锐冷静"}
+        payload: %{
+          "mode" => "create",
+          "name" => "周明",
+          "role" => "法医",
+          "summary" => "敏锐冷静",
+          "narrative_role" => "SUPPORTING"
+        }
       })
 
     {:ok, _} =
@@ -112,6 +118,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
     assert {:ok, %{text: char_text}} = WorkArchiveService.read(work.id, "characters")
     assert char_text =~ "周明"
+    assert char_text =~ "叙事角色：配角"
 
     assert {:ok, %{text: fs_text}} = WorkArchiveService.read(work.id, "foreshadowing")
     assert fs_text =~ "旧怀表"

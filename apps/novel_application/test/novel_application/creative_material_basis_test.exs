@@ -232,6 +232,79 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialRepo.version("memory", rule)
   end
 
+  test "character profile versions include narrative role and field patches preserve other facts" do
+    alias NovelPersistence.Schemas.Character
+
+    old = %Character{
+      id: "character-a",
+      work_id: "work",
+      name: "沈砚",
+      role: "掌柜",
+      summary: "原简介",
+      narrative_role: "SUPPORTING",
+      aliases: ["阿砚"],
+      status: "ACCEPTED"
+    }
+
+    version = CreativeMaterialRepo.version("character", old)
+
+    for {key, value} <- [
+          name: "沈石",
+          role: "捕快",
+          summary: "新简介",
+          narrative_role: "PROTAGONIST",
+          aliases: ["石"]
+        ] do
+      refute CreativeMaterialRepo.version("character", Map.put(old, key, value)) == version
+    end
+
+    assert {:ok, patch} = Character.profile_patch(%{"summary" => "新  简介"})
+    assert patch == %{"summary" => "新  简介"}
+    change = Character.changeset(old, patch)
+    assert change.valid?
+    assert change.changes == %{summary: "新  简介"}
+    assert Ecto.Changeset.apply_changes(change).narrative_role == "SUPPORTING"
+    assert Ecto.Changeset.apply_changes(change).aliases == ["阿砚"]
+    assert {:ok, clear} = Character.profile_patch(%{"aliases" => [], "role" => nil})
+    assert Character.changeset(old, clear).changes == %{aliases: [], role: nil}
+
+    assert {:error, :invalid_character_fields} =
+             Character.profile_patch(%{"narrative_role" => "invalid"})
+  end
+
+  test "character update requires a supplied revision target; creation has distinct scope" do
+    context = %{work_id: "work", turn_id: "turn"}
+    create = AgentTools.execute("propose_character", %{"name" => "沈砚"}, "new", context)
+    assert create.artifact["payload"] == %{"name" => "沈砚", "mode" => "create"}
+
+    wrong =
+      AgentTools.execute(
+        "propose_character",
+        %{"name" => "沈砚", "character_id" => "invented"},
+        "old",
+        context
+      )
+
+    assert wrong.artifact == nil
+
+    revise =
+      AgentTools.execute(
+        "propose_character",
+        %{
+          "summary" => "修订",
+          "revision" => %{
+            "observation_ref" => "observation:missing",
+            "source_ref" => "character:missing"
+          }
+        },
+        "revise",
+        context
+      )
+
+    assert revise.artifact == nil
+    assert revise.observation.content["error_code"] == "character_revision_source_required"
+  end
+
   test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do
     cases = [
       {%{"mode" => "create"}, ["used_materials"]},

@@ -327,11 +327,27 @@ defmodule NovelApplication.WorkArchiveService do
         Enum.map(chars, fn c ->
           aliases = if c.aliases != [], do: "（别名：#{Enum.join(c.aliases, "、")}）", else: ""
           role = if c.role && c.role != "", do: " · #{c.role}", else: ""
+
+          narrative =
+            case c.narrative_role do
+              "PROTAGONIST" -> "主角"
+              "ANTAGONIST" -> "反派"
+              "SUPPORTING" -> "配角"
+              "MINOR" -> "次要角色"
+              "ENSEMBLE_POV" -> "群像视角"
+              _ -> "未设置"
+            end
+
           summary = if c.summary && c.summary != "", do: "：#{c.summary}", else: ""
 
-          entry("character:#{c.id}", c.name, "- #{c.name}#{aliases}#{role}#{summary}", %{
-            material_version: CreativeMaterialRepo.version("character", c)
-          })
+          entry(
+            "character:#{c.id}",
+            c.name,
+            "- #{c.name}#{aliases}#{role}（叙事角色：#{narrative}）#{summary}",
+            %{
+              material_version: CreativeMaterialRepo.version("character", c)
+            }
+          )
         end)
     end
   end

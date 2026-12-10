@@ -1280,7 +1280,7 @@ defmodule NovelApplication.AuthoringAgent do
       ]
       |> Enum.reject(fn action ->
         action["action_type"] == "edit_then_accept" and
-          NovelPersistence.AdoptionRepository.editable_field(art["artifact_type"]) == nil
+          NovelPersistence.AdoptionRepository.editable_field(art) == nil
       end)
     end)
   end

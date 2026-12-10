@@ -126,6 +126,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              adopt_fixture(work.id, %{
                artifact_type: "character_seed",
                payload: %{
+                 "mode" => "create",
                  "name" => "林舟",
                  "role" => "轮机长",
                  "narrative_role" => "PROTAGONIST",
@@ -176,7 +177,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         artifact_type: "character_seed",
         title: "沈砚",
         source_tool_result_ref: "proposal-call",
-        payload: %{"name" => "沈砚", "summary" => "35岁"}
+        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁"}
       })
 
     {:ok, operation_session} = WorkSessionRepo.create_active(%{work_id: work.id, title: "作者裁决"})
@@ -272,7 +273,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         artifact_type: "character_seed",
         title: "沈砚",
         source_tool_result_ref: "actual-call",
-        payload: %{"name" => "沈砚", "summary" => "35岁"}
+        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁"}
       })
 
     # This represents an already stored actual discard, whose original

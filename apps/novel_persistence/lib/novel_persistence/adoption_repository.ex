@@ -11,8 +11,7 @@ defmodule NovelPersistence.AdoptionRepository do
     MemoryScope,
     MemorySourceType,
     MemoryStatus,
-    MemoryType,
-    NarrativeRole
+    MemoryType
   }
 
   alias NovelDomain.{
@@ -40,14 +39,20 @@ defmodule NovelPersistence.AdoptionRepository do
     Work
   }
 
-  @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
-
   @decision_actions ["accept", "edit_then_accept", "discard"]
 
   @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
-  def editable_field("prose_fragment"), do: "body"
-  def editable_field("world_setting"), do: "content"
-  def editable_field("character_seed"), do: "summary"
+  def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
+  def editable_field(%{"artifact_type" => "world_setting"}), do: "content"
+
+  def editable_field(%{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}}),
+    do: "summary"
+
+  def editable_field(%{
+        "artifact_type" => "character_seed",
+        "payload" => %{"mode" => "revise", "summary" => _}
+      }), do: "summary"
+
   def editable_field(_), do: nil
 
   @doc "The work-wide current candidate decisions; history is not a second decision authority."
@@ -381,7 +386,7 @@ defmodule NovelPersistence.AdoptionRepository do
     if field(action, :action_type) == "edit_then_accept" do
       text = field(field(action, :payload), :edited_content)
 
-      with key when is_binary(key) <- editable_field(entry["artifact_type"]),
+      with key when is_binary(key) <- editable_field(entry),
            true <- is_binary(text) and String.trim(text) != "" do
         payload = Map.put(entry["payload"] || %{}, key, text)
 
@@ -451,8 +456,9 @@ defmodule NovelPersistence.AdoptionRepository do
         (action["action_type"] == "discard" or
            get_in(entry, ["payload", "origin"]) != "author_verbatim" or
            get_in(entry, ["payload", "author_source", "version"]) == 1) and
-        (action["action_type"] != "edit_then_accept" or
-           editable_field(entry["artifact_type"]) != nil)
+        (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
+           get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
+        (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
     end)
   end
 
@@ -493,60 +499,60 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp adopt_character(%Work{} = work, payload, status) do
-    name = to_string(field(payload, :name) || field(payload, :title) || "") |> String.trim()
-
-    if name == "" do
-      {:error, :character_name_required}
+  defp adopt_character(%Work{} = work, %{"mode" => "create"} = payload, status) do
+    with {:ok, %{"name" => _} = attrs} <-
+           Character.profile_patch(Map.take(payload, Character.profile_keys())),
+         {:ok, char} <-
+           %Character{}
+           |> Character.changeset(
+             attrs
+             |> Map.put_new("aliases", [])
+             |> Map.merge(%{"work_id" => work.id, "status" => status})
+           )
+           |> Repo.insert() do
+      {:ok,
+       %{
+         kind: :character,
+         character_id: char.id,
+         name: char.name,
+         profile: Character.profile_values(char)
+       }}
     else
-      role = field(payload, :role)
-      summary = field(payload, :summary) || field(payload, :body)
-      aliases = normalize_string_list(field(payload, :aliases))
-      narrative_role = normalize_narrative_role(field(payload, :narrative_role))
-
-      existing =
-        case field(payload, :character_id) do
-          id when is_binary(id) ->
-            case Ecto.UUID.cast(id) do
-              {:ok, uuid} ->
-                Repo.one(from(c in Character, where: c.work_id == ^work.id and c.id == ^uuid))
-
-              :error ->
-                nil
-            end
-
-          _ ->
-            Repo.one(
-              from(c in Character,
-                where:
-                  c.work_id == ^work.id and c.name == ^name and c.status in ^@accepted_statuses,
-                limit: 1
-              )
-            )
-        end
-
-      attrs = %{
-        work_id: work.id,
-        name: name,
-        role: role,
-        summary: summary,
-        aliases: aliases,
-        narrative_role: narrative_role,
-        status: status
-      }
-
-      op =
-        case existing do
-          nil -> %Character{} |> Character.changeset(attrs) |> Repo.insert()
-          %Character{} = char -> char |> Character.changeset(attrs) |> Repo.update()
-        end
-
-      case op do
-        {:ok, char} -> {:ok, %{kind: :character, character_id: char.id, name: char.name}}
-        {:error, cs} -> {:error, cs}
-      end
+      {:error, _} = error -> error
+      _ -> {:error, :character_name_required}
     end
   end
+
+  defp adopt_character(
+         %Work{} = work,
+         %{"mode" => "revise", "revision" => %{"basis" => basis, "before" => before}} = payload,
+         status
+       ) do
+    with {:ok, old} <- CreativeMaterialRepo.character_target(work.id, basis),
+         {:ok, patch} <- Character.profile_patch(Map.take(payload, Character.profile_keys())),
+         true <-
+           Map.take(Character.profile_values(old), Map.keys(patch)) == before ||
+             {:error, :creative_material_stale},
+         true <- before != patch || {:error, :character_revision_unchanged},
+         {:ok, char} <-
+           Repo.get!(Character, old.id)
+           |> Character.changeset(Map.put(patch, "status", status))
+           |> Repo.update() do
+      {:ok,
+       %{
+         kind: :character,
+         character_id: char.id,
+         name: char.name,
+         changes: %{
+           before: before,
+           after: Map.take(Character.profile_values(char), Map.keys(patch))
+         },
+         material_version: CreativeMaterialRepo.version("character", char)
+       }}
+    end
+  end
+
+  defp adopt_character(_, _, _), do: {:error, :character_revision_source_required}
 
   defp adopt_world_setting(
          %Work{} = work,
@@ -670,13 +676,6 @@ defmodule NovelPersistence.AdoptionRepository do
     with {:ok, committed} <- WorkStructureRepo.adopt_structure(work_id, payload),
          do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
   end
-
-  defp normalize_narrative_role(val) when is_binary(val) do
-    up = String.upcase(String.trim(val))
-    if NarrativeRole.valid?(up), do: up, else: nil
-  end
-
-  defp normalize_narrative_role(_), do: nil
 
   defp normalize_memory_type(val) when is_binary(val) do
     case String.downcase(String.trim(val)) do
