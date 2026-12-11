@@ -328,6 +328,19 @@ function AdoptionCard({
         </div>
         <Badge tone={badgeTone(tone)}>{statusLabel}</Badge>
       </div>
+      <div className={styles.effect}>
+        <time dateTime={entry.source_delivered_at}>
+          {WORKBENCH.adoptionDeliveredAt(entry.source_delivered_at)}
+        </time>
+      </div>
+      {entry.revision_source && (
+        <div className={styles.effect}>
+          {WORKBENCH.adoptionRevisionSource(
+            entry.revision_source.title,
+            entry.revision_source.source_delivered_at,
+          )}
+        </div>
+      )}
       {entry.artifact_type === "prose_fragment" && (
         <div className={styles.effect}>{effect ?? WORKBENCH.adoptionInvalidProse}</div>
       )}

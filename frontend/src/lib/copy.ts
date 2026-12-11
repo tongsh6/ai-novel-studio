@@ -1,6 +1,18 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
 import type { CreationTarget } from "./schemas";
 
+function deliveryTime(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
 export const COMMON = {
   cancel: "取消",
   confirm: "确认",
@@ -155,6 +167,11 @@ export const WORKBENCH = {
   adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
   adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
   adoptionDefaultType: "创作候选",
+  adoptionDeliveredAt: (value: string) => `交付于 ${deliveryTime(value)}`,
+  adoptionRevisionSource: (title?: string, deliveredAt?: string) =>
+    deliveredAt
+      ? `修订自${title ? `《${title}》` : "候选稿"}（${deliveryTime(deliveredAt)} 交付）`
+      : "修订自已有候选（来源交付记录不可回查）",
   adoptionEditAriaLabel: "编辑候选内容",
   adoptionCancelEdit: "取消编辑",
   adoptionSaveAndAccept: "保存修改并采纳",

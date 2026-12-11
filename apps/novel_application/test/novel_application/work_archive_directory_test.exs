@@ -569,6 +569,8 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
           "artifact_type" => "prose_fragment",
           "adoption_status" => "TENTATIVE",
           "title" => "还",
+          "source_delivered_at" =>
+            DateTime.to_iso8601(DateTime.add(~U[2026-12-11 04:32:00Z], i, :second)),
           "source_session_id" => "9e8e8395-5da7-492c-9ddc-d2eba27e1ed#{rem(i, 2)}",
           "source_turn_ref" =>
             "message_fb4d7bd0-262f-49c9-a970-#{String.pad_leading(Integer.to_string(i), 12, "0")}",
@@ -583,7 +585,26 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         }
       end
 
-    entries = WorkArchiveService.pending_entries(records)
+    original = Enum.at(records, 0)
+
+    revised =
+      records
+      |> Enum.at(1)
+      |> put_in(["payload", "revision_of"], %{"artifact_ref" => "artifact:candidate-1"})
+
+    records = List.replace_at(records, 1, revised)
+    inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
+    [first, second, third | _] = inbox.pending_adoptions
+    refute Map.has_key?(first, "revision_source")
+    refute Map.has_key?(third, "revision_source")
+
+    assert second["revision_source"] == %{
+             "artifact_ref" => "artifact:candidate-1",
+             "title" => "还",
+             "source_delivered_at" => original["source_delivered_at"]
+           }
+
+    entries = WorkArchiveService.pending_entries(inbox.pending_adoptions)
 
     pages =
       Stream.unfold(0, fn
@@ -602,6 +623,11 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              Enum.map(1..45, &"artifact:candidate-#{&1}")
 
     assert Enum.uniq(Enum.map(pages, & &1.source_version)) |> length() == 1
+    text = Enum.map_join(pages, "\n", & &1.text)
+    assert text =~ "交付时间 2026-12-11T04:32:01Z"
+    assert text =~ "交付时间 2026-12-11T04:32:02Z"
+    assert text =~ "修订自 artifact:candidate-1（来源稿交付时间 2026-12-11T04:32:01Z）"
+    assert length(:binary.matches(text, "修订自")) == 1
 
     for page <- pages do
       refute page.text =~ "不得供应的正文"
@@ -611,6 +637,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       for ref <- page.refs do
         assert ref.adoption_status == "TENTATIVE"
         assert ref.chapter_seq_at_proposal == 5
+        assert is_binary(ref.source_delivered_at)
         refute Map.has_key?(ref, :material_version)
       end
     end

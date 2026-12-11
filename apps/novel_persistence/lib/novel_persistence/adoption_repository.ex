@@ -58,10 +58,31 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "The work-wide current candidate decisions; history is not a second decision authority."
   def inbox(work_id) do
+    work_id
+    |> adoption_records()
+    |> Enum.map(fn {_row, entry} -> entry end)
+    |> inbox_projection()
+  end
+
+  @doc "Project the existing work-scoped deliveries and explicit revision relations."
+  def inbox_projection(entries) do
+    sources =
+      Map.new(entries, fn entry ->
+        {"artifact:" <> entry["artifact_id"], Map.take(entry, ["title", "source_delivered_at"])}
+      end)
+
     {pending, resolved} =
-      work_id
-      |> adoption_records()
-      |> Enum.map(fn {_row, entry} -> entry end)
+      entries
+      |> Enum.map(fn entry ->
+        case get_in(entry, ["payload", "revision_of", "artifact_ref"]) do
+          "artifact:" <> id = ref when id != "" ->
+            source = Map.put(Map.get(sources, ref, %{}), "artifact_ref", ref)
+            Map.put(entry, "revision_source", source)
+
+          _ ->
+            entry
+        end
+      end)
       |> Enum.split_with(&(&1["adoption_status"] == "TENTATIVE"))
 
     %{pending_adoptions: pending, resolved_adoptions: resolved}
@@ -456,6 +477,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_interaction_id", row.id)
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
+            |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
 
           {row, projected}

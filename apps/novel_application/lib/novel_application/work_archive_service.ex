@@ -426,25 +426,32 @@ defmodule NovelApplication.WorkArchiveService do
             else: ""
 
         revision =
-          case get_in(payload, ["revision_of", "artifact_ref"]) do
-            original when is_binary(original) -> "；修订自 #{original}"
-            _ -> ""
+          case candidate["revision_source"] do
+            %{"artifact_ref" => original, "source_delivered_at" => delivered_at} ->
+              "；修订自 #{original}（来源稿交付时间 #{delivered_at}）"
+
+            %{"artifact_ref" => original} ->
+              "；修订自 #{original}"
+
+            _ ->
+              ""
           end
 
         text =
-          "#{title}；#{type}；待采纳#{position}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
+          "#{title}；#{type}；待采纳#{position}；交付时间 #{candidate["source_delivered_at"]}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
 
         entry(ref, title, text, %{
           artifact_type: type,
           adoption_status: "TENTATIVE",
           source_session_id: candidate["source_session_id"],
           source_turn_ref: candidate["source_turn_ref"],
+          source_delivered_at: candidate["source_delivered_at"],
           chapter_seq_at_proposal:
             if(payload["chapter_seq_complete"] == true, do: payload["chapter_seq"]),
           chapter_title: payload["chapter_title"],
           scene_title: payload["scene_title"],
           mode: payload["mode"],
-          revision_of: get_in(payload, ["revision_of", "artifact_ref"])
+          revision_of: get_in(candidate, ["revision_source", "artifact_ref"])
         })
       end)
     end

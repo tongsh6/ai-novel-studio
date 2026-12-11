@@ -13,6 +13,7 @@ const candidate: AdoptionInboxEntry = {
   source_interaction_id: "row-1",
   source_session_id: "session-1",
   source_turn_ref: "turn-1",
+  source_delivered_at: "2026-12-11T04:32:49.109729Z",
   payload: { schema_version: "prose-candidate/v3", mode: "create", body: "雪落无声。" },
   available_actions: [
     {
@@ -32,6 +33,34 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("distinguishes candidate deliveries without inventing a revision chain", () => {
+    const later: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_id: "independent-later",
+      source_delivered_at: "2026-12-11T05:35:24.058450Z",
+    };
+    const revision: AdoptionInboxEntry = {
+      ...later,
+      artifact_id: "revision",
+      source_delivered_at: "2026-12-11T08:06:12.833535Z",
+      revision_source: {
+        artifact_ref: "artifact:independent-later",
+        title: "第一章 寒夜",
+        source_delivered_at: later.source_delivered_at,
+      },
+    };
+    for (const compact of [false, true]) {
+      const independent = markup([candidate, later], false, compact);
+      expect(independent).toContain('dateTime="2026-12-11T04:32:49.109729Z"');
+      expect(independent).toContain('dateTime="2026-12-11T05:35:24.058450Z"');
+      expect(independent).not.toContain("修订自");
+      const revised = markup([revision], false, compact);
+      expect(revised).toContain('dateTime="2026-12-11T08:06:12.833535Z"');
+      expect(revised).toContain("修订自《第一章 寒夜》");
+      expect(revised).not.toContain("artifact:independent-later");
+    }
+  });
+
   it("distinguishes free creation, historical unknown evidence, and bound material", () => {
     const setting: AdoptionInboxEntry = {
       ...candidate,

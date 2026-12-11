@@ -153,6 +153,7 @@ describe("ConversationTimeline source handoff", () => {
       source_interaction_id: delivery.interactionId,
       source_session_id: "session-1",
       source_turn_ref: "turn-1",
+      source_delivered_at: "2026-12-11T04:32:49.109729Z",
       title: "雨夜正文候选",
       payload: { mode: "create", body: "灯影落在石阶上。" },
       available_actions: [

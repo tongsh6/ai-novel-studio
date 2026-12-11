@@ -118,6 +118,14 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_interaction_id: z.string().min(1),
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),
+  source_delivered_at: z.iso.datetime(),
+  revision_source: z
+    .object({
+      artifact_ref: z.string().min(1),
+      title: z.string().optional(),
+      source_delivered_at: z.iso.datetime().optional(),
+    })
+    .optional(),
   available_actions: z.array(AdoptionActionSchema),
   edited_content: z.string().optional(),
   edited_items: z.array(EditedProseItemSchema).optional(),

@@ -29,6 +29,7 @@ function entry(id: string, status: AdoptionInboxEntry["adoption_status"]): Adopt
     source_interaction_id: "row:" + id,
     source_session_id: "s1",
     source_turn_ref: "turn:" + id,
+    source_delivered_at: "2026-12-11T04:32:49.109729Z",
     available_actions: status === "TENTATIVE" ? [action(id)] : [],
   };
 }

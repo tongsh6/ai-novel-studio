@@ -31,6 +31,7 @@ describe("ArchiveDrawer", () => {
               source_interaction_id: "row-1",
               source_session_id: "session-1",
               source_turn_ref: "turn-1",
+              source_delivered_at: "2026-12-11T04:32:49.109729Z",
               available_actions: [],
             },
           ],
