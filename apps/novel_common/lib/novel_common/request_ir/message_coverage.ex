@@ -183,13 +183,13 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
         replacement_reason = get_in(candidate, [:versions, "change_reason"])
 
         replaces =
-          if reason == "formal_prose_basis_committed" do
+          if reason == "formal_context_basis_committed" do
             replacement_reason == reason
           else
             replacement_reason not in [
               "run_transition_committed",
               "author_question_resolved",
-              "formal_prose_basis_committed"
+              "formal_context_basis_committed"
             ]
           end
 

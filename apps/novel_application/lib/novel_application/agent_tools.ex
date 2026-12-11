@@ -835,8 +835,8 @@ defmodule NovelApplication.AgentTools do
       if artifact_type in ["character_seed", "world_setting"] and is_nil(source) do
         Map.put(
           artifact,
-          "formal_prose_basis",
-          SessionHistory.supplied_formal_prose_basis(context[:actual_request])
+          "formal_context_basis",
+          SessionHistory.supplied_formal_context_basis(context[:actual_request])
         )
       else
         artifact

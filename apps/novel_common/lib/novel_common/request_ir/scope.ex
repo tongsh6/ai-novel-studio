@@ -462,7 +462,7 @@ defmodule NovelCommon.RequestIR.Scope do
       "author_decision_committed",
       "run_transition_committed",
       "author_question_resolved",
-      "formal_prose_basis_committed"
+      "formal_context_basis_committed"
     ]
   end
 

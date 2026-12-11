@@ -103,7 +103,7 @@ defmodule NovelApplication.SessionHistory do
     })
   end
 
-  @doc "选择本次窗口，在实际发送前核定可变材料及正式正文变化依据。"
+  @doc "选择本次窗口，在实际发送前核定可变材料及正式事实变化依据。"
   def prepare_execution(source, prepared, commit) do
     prepare_execution(
       source,
@@ -111,7 +111,7 @@ defmodule NovelApplication.SessionHistory do
       commit,
       &NovelApplication.AgentTools.source_version/2,
       &NovelPersistence.AdoptionRepository.decision_materials/4,
-      &NovelPersistence.CreativeMaterialRepo.formal_prose_basis/1
+      &NovelPersistence.CreativeMaterialRepo.formal_context_basis/1
     )
   end
 
@@ -119,7 +119,7 @@ defmodule NovelApplication.SessionHistory do
     basis =
       case read_basis.(prepared.run.work_id) do
         {:ok, value} -> value
-        {:error, _} -> %{"scope" => "reachable_formal_prose", "status" => "unavailable"}
+        {:error, _} -> %{"schema_version" => "formal-context/v1", "status" => "unavailable"}
       end
 
     with {:ok, selected} <- RequestIR.select_supply(prepared),
@@ -134,7 +134,7 @@ defmodule NovelApplication.SessionHistory do
              resolve
            ),
          {:ok, source, selected} <-
-           supply_formal_prose_basis(
+           supply_formal_context_basis(
              source,
              %{prepared | messages: source.messages},
              selected,
@@ -145,9 +145,11 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  @doc "Only the actual selected request can establish a candidate's pre-judgment basis."
-  def supplied_formal_prose_basis(%RequestIR{supply: %{}, run: run, messages: messages}) do
+  @doc "Bind only the actual selected request's pre-judgment evidence."
+  def supplied_formal_context_basis(%RequestIR{supply: %{}, run: run, messages: messages}) do
     run_id = run[:run_id]
+    work_id = run[:work_id]
+    session_id = run[:session_id]
 
     messages
     |> Enum.reverse()
@@ -155,21 +157,32 @@ defmodule NovelApplication.SessionHistory do
       %{
         role: "scope_update",
         provenance: "application",
-        versions: %{"change_reason" => "formal_prose_basis_committed"},
-        canonical_ref: %{run_id: ^run_id, run_sequence: sequence},
-        blocks: [%{content: %{"formal_prose_basis" => basis}}]
-      } ->
-        Map.put(basis, "source", %{"run_id" => run_id, "run_sequence" => sequence})
+        versions: %{"change_reason" => "formal_context_basis_committed"},
+        canonical_ref: %{
+          run_id: ^run_id,
+          work_id: ^work_id,
+          session_id: ^session_id,
+          run_sequence: sequence
+        },
+        blocks: [%{content: %{"work_id" => ^work_id, "formal_context_basis" => basis}}]
+      }
+      when is_map(basis) ->
+        Map.put(basis, "source", %{
+          "work_id" => work_id,
+          "session_id" => session_id,
+          "run_id" => run_id,
+          "run_sequence" => sequence
+        })
 
       _ ->
         nil
     end)
   end
 
-  def supplied_formal_prose_basis(_), do: nil
+  def supplied_formal_context_basis(_), do: nil
 
-  defp supply_formal_prose_basis(source, prepared, selected, commit, basis) do
-    prior = supplied_formal_prose_basis(selected)
+  defp supply_formal_context_basis(source, prepared, selected, commit, basis) do
+    prior = supplied_formal_context_basis(selected)
 
     message =
       if is_nil(prior) or Map.delete(prior, "source") != basis do
@@ -179,11 +192,11 @@ defmodule NovelApplication.SessionHistory do
           [
             RequestIR.scope_block(%{
               "work_id" => selected.run.work_id,
-              "formal_prose_basis" => basis,
-              "context" => %{"formal_prose_basis_meaning" => "当前可达正式正文变化依据，不代表已读原文或文学一致性。"}
+              "formal_context_basis" => basis,
+              "context" => %{"formal_context_basis_meaning" => "当前正式事实分域变化依据，不代表已读原文或文学一致性。"}
             })
           ],
-          %{versions: %{"change_reason" => "formal_prose_basis_committed"}}
+          %{versions: %{"change_reason" => "formal_context_basis_committed"}}
         )
       end
 

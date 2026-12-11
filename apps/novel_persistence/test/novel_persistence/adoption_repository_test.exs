@@ -189,12 +189,12 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       }
     ]
 
-    assert {:ok, before} = CreativeMaterialRepo.formal_prose_basis(work.id)
+    assert {:ok, before} = CreativeMaterialRepo.formal_context_basis(work.id)
 
     artifact = %{
       artifact_type: "world_setting",
       title: "构想",
-      formal_prose_basis: before,
+      formal_context_basis: before,
       payload: %{
         "title" => "构想",
         "content" => "可能的世界设定",
@@ -204,7 +204,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     }
 
     {row, action} = propose_fixture(work.id, artifact)
-    # A new tentative candidate does not change the formal prose basis.
+    # A tentative proposal does not change the formal context.
     {fresh_row, fresh_action} =
       propose_fixture(work.id, %{
         artifact
@@ -212,16 +212,21 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
           payload: Map.merge(artifact.payload, %{"title" => "另一构想", "content" => "另一个新设定"})
       })
 
-    assert {:ok, ^before} = CreativeMaterialRepo.formal_prose_basis(work.id)
+    assert {:ok, ^before} = CreativeMaterialRepo.formal_context_basis(work.id)
 
     assert {:ok, %{action_status: "adopted"}} =
              AdoptionRepository.decide(work.id, fresh_row.session_id, fresh_action)
+
+    assert {:error, {:adoption_discussion_required, changed_rule}} =
+             AdoptionRepository.decide(work.id, row.session_id, action)
+
+    assert changed_rule["changed_scopes"] == ["rules"]
 
     assert {:ok, _} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "后文", "新的正式事实。"))
 
     assert :ok = CreativeMaterialRepo.verify(work.id, local)
-    assert {:ok, current} = CreativeMaterialRepo.formal_prose_basis(work.id)
+    assert {:ok, current} = CreativeMaterialRepo.formal_context_basis(work.id)
     refute before == current
 
     rules = WorkArchiveRepo.rules(work.id)
@@ -229,10 +234,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:error, {:adoption_discussion_required, source}} =
              AdoptionRepository.decide(work.id, row.session_id, action)
 
-    assert source["reason"] == "formal_prose_basis_changed"
+    assert source["reason"] == "formal_context_basis_changed"
     assert source["candidate_ref"] == "artifact:" <> action["target_ref"]
-    assert source["previous_formal_prose_basis"] == before
-    assert source["current_formal_prose_basis"] == current
+    assert source["previous_formal_context_basis"] == before
+    assert source["current_formal_context_basis"] == current
+    assert source["changed_scopes"] == ["prose", "rules"]
     assert WorkArchiveRepo.rules(work.id) == rules
 
     assert Enum.any?(
@@ -241,9 +247,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
            )
 
     {unknown_row, unknown_action} =
-      propose_fixture(work.id, %{artifact | formal_prose_basis: nil})
+      propose_fixture(work.id, %{artifact | formal_context_basis: nil})
 
-    assert {:error, {:adoption_discussion_required, %{"reason" => "formal_prose_basis_unknown"}}} =
+    assert {:error,
+            {:adoption_discussion_required, %{"reason" => "formal_context_basis_unknown"}}} =
              AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
   end
 

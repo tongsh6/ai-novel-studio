@@ -529,7 +529,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert hd(supplied.blocks).content["author_decisions"] == [action]
     assert_receive {:decision_commit, 6, basis_message}
 
-    assert hd(basis_message.blocks).content["formal_prose_basis"] ==
+    assert hd(basis_message.blocks).content["formal_context_basis"] ==
              elem(fixed_formal_basis("work-1"), 1)
 
     assert RequestIR.Scope.active_supply(actual) == Enum.at(messages, 1)
@@ -806,12 +806,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     later = CreativeMaterialRepo.formal_prose_basis(position.([first, second]))
     assert later["chapter_count"] == 2
-    assert CreativeMaterialRepo.formal_prose_basis_status(initial, {:ok, later}) == :changed
-    assert CreativeMaterialRepo.formal_prose_basis_status(later, {:ok, later}) == :unchanged
-    assert CreativeMaterialRepo.formal_prose_basis_status(nil, {:ok, later}) == :unknown
-
-    assert CreativeMaterialRepo.formal_prose_basis_status(initial, {:error, :unavailable}) ==
-             :unknown
+    assert initial["version"] != later["version"]
 
     reordered = CreativeMaterialRepo.formal_prose_basis(position.([second, first]))
     assert reordered != later
@@ -822,6 +817,91 @@ defmodule NovelApplication.SessionHistoryTest do
       ])
 
     assert CreativeMaterialRepo.formal_prose_basis(position.([revised])) != initial
+  end
+
+  test "formal context separates unselected creative facts from display and derived changes" do
+    alias NovelPersistence.CreativeMaterialRepo
+
+    input = %{
+      positions: %{volumes: []},
+      profile: %{id: "work", title: "旧书名"},
+      characters: [
+        %{
+          id: "character-a",
+          name: "甲",
+          role: nil,
+          summary: "捕快",
+          narrative_role: nil,
+          aliases: []
+        }
+      ],
+      rules: [
+        %{
+          id: "rule-a",
+          type: "world_rule",
+          scope: "work",
+          summary: "铜秤",
+          content: "旧设定",
+          version: 1,
+          tags: []
+        }
+      ],
+      foreshadowing: [],
+      outline: %{main_outline: %{}, volumes: [], chapters: []}
+    }
+
+    baseline = CreativeMaterialRepo.formal_context_basis(input)
+
+    non_literary = %{
+      input
+      | characters: Enum.map(input.characters, &Map.put(&1, :updated_at, "later")),
+        rules: Enum.map(input.rules, &Map.merge(&1, %{reference_count: 10, updated_at: "later"})),
+        outline: %{
+          input.outline
+          | chapters: [
+              %{id: "empty", title: "空章", status: "PLANNED", plan_direction: %{}, summary: nil}
+            ]
+        }
+    }
+
+    assert CreativeMaterialRepo.formal_context_basis(non_literary) == baseline
+
+    another = %{hd(input.characters) | id: "character-b"}
+
+    changed = %{
+      input
+      | characters: [another | input.characters],
+        rules: [%{hd(input.rules) | content: "不同设定", version: 2}],
+        outline: %{input.outline | main_outline: %{"ending" => "新结局"}}
+    }
+
+    current = CreativeMaterialRepo.formal_context_basis(changed)
+
+    assert CreativeMaterialRepo.formal_context_changes(baseline, {:ok, current}) ==
+             {:changed, ["characters", "rules", "outline"]}
+
+    assert CreativeMaterialRepo.formal_context_basis(%{
+             changed
+             | characters: Enum.reverse(changed.characters)
+           }) == current
+
+    assert CreativeMaterialRepo.formal_context_changes(current, {:ok, current}) == :unchanged
+    assert CreativeMaterialRepo.formal_context_changes(nil, {:ok, current}) == :unknown
+    incomplete = update_in(current["versions"], &Map.delete(&1, "rules"))
+    assert CreativeMaterialRepo.formal_context_changes(incomplete, {:ok, current}) == :unknown
+
+    assert CreativeMaterialRepo.formal_context_changes(baseline, {:error, :unavailable}) ==
+             :unknown
+
+    assert CreativeMaterialRepo.formal_context_changes(
+             baseline,
+             {:ok,
+              CreativeMaterialRepo.formal_context_basis(%{
+                input
+                | profile: %{input.profile | title: "新书名"}
+              })}
+           ) ==
+             {:changed, ["profile"]}
   end
 
   test "structured candidate retains the basis actually supplied before judgment, including unknown" do
@@ -859,14 +939,21 @@ defmodule NovelApplication.SessionHistoryTest do
              )
 
     assert_receive {:basis_commit, 3, basis_message}
-    bound = SessionHistory.supplied_formal_prose_basis(actual)
+    bound = SessionHistory.supplied_formal_context_basis(actual)
     assert Map.delete(bound, "source") == first
-    assert bound["source"] == %{"run_id" => run.run_id, "run_sequence" => 4}
+
+    assert bound["source"] == %{
+             "work_id" => run.work_id,
+             "session_id" => run.session_id,
+             "run_id" => run.run_id,
+             "run_sequence" => 4
+           }
+
     assert RequestIR.Scope.active_supply(actual) == Enum.at(messages, 1)
 
     for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
       assert {:ok, wire} = RequestIR.Projection.project(actual, target)
-      assert Jason.encode!(wire) =~ first["version"]
+      assert Enum.all?(Map.values(first["versions"]), &String.contains?(Jason.encode!(wire), &1))
     end
 
     args = %{"name" => "新角色", "summary" => "未采纳构想", "used_materials" => []}
@@ -880,7 +967,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     result = AgentTools.execute("propose_character", args, "call-new-character", context)
     assert result.observation.status == "ok"
-    assert result.artifact["formal_prose_basis"] == bound
+    assert result.artifact["formal_context_basis"] == bound
     assert result.artifact["adoption_status"] == "TENTATIVE"
 
     # A later read cannot overwrite the earlier candidate's evidence.
@@ -892,12 +979,12 @@ defmodule NovelApplication.SessionHistoryTest do
              end)
 
     assert_receive {:basis_commit, 4, _}
-    unknown_basis = SessionHistory.supplied_formal_prose_basis(unknown)
+    unknown_basis = SessionHistory.supplied_formal_context_basis(unknown)
     assert unknown_basis["status"] == "unavailable"
-    refute Map.has_key?(unknown_basis, "version")
-    assert CreativeMaterialRepo.formal_prose_basis_status(unknown_basis, {:ok, first}) == :unknown
-    assert result.artifact["formal_prose_basis"] == bound
-    assert SessionHistory.supplied_formal_prose_basis(source) == nil
+    refute Map.has_key?(unknown_basis, "versions")
+    assert CreativeMaterialRepo.formal_context_changes(unknown_basis, {:ok, first}) == :unknown
+    assert result.artifact["formal_context_basis"] == bound
+    assert SessionHistory.supplied_formal_context_basis(source) == nil
   end
 
   test "checkpoint read exposes the exact covered messages, not matches in surrounding text" do
@@ -1047,8 +1134,17 @@ defmodule NovelApplication.SessionHistoryTest do
              SessionHistory.history_page(rows, locator, first.content["total_chars"])
   end
 
-  defp fixed_formal_basis(_work_id),
-    do: {:ok, NovelPersistence.CreativeMaterialRepo.formal_prose_basis(%{volumes: []})}
+  defp fixed_formal_basis(work_id) do
+    {:ok,
+     NovelPersistence.CreativeMaterialRepo.formal_context_basis(%{
+       positions: %{volumes: []},
+       profile: %{id: work_id, title: "测试作品"},
+       characters: [],
+       rules: [],
+       foreshadowing: [],
+       outline: %{main_outline: %{}, volumes: [], chapters: []}
+     })}
+  end
 
   defp history_source(run, author_text, history) do
     work_ref = %{ref: "work:" <> run.work_id}

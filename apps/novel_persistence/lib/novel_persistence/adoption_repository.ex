@@ -500,26 +500,28 @@ defmodule NovelPersistence.AdoptionRepository do
     if payload["origin"] == "author_verbatim" do
       :ok
     else
-      current = CreativeMaterialRepo.formal_prose_basis(work_id)
-      recorded = entry["formal_prose_basis"]
+      current = CreativeMaterialRepo.formal_context_basis(work_id)
+      recorded = entry["formal_context_basis"]
 
-      case CreativeMaterialRepo.formal_prose_basis_status(recorded, current) do
+      case CreativeMaterialRepo.formal_context_changes(recorded, current) do
         :unchanged ->
           :ok
 
         status ->
-          reason =
-            if status == :changed,
-              do: "formal_prose_basis_changed",
-              else: "formal_prose_basis_unknown"
+          {reason, scopes} =
+            case status do
+              {:changed, changed} -> {"formal_context_basis_changed", changed}
+              :unknown -> {"formal_context_basis_unknown", []}
+            end
 
           details = %{
-            "previous_formal_prose_basis" => recorded,
-            "current_formal_prose_basis" =>
+            "previous_formal_context_basis" => recorded,
+            "current_formal_context_basis" =>
               case current do
                 {:ok, value} -> value
                 _ -> nil
-              end
+              end,
+            "changed_scopes" => scopes
           }
 
           details =

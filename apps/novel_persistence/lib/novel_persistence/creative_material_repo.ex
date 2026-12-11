@@ -6,7 +6,7 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   """
 
   alias NovelDomain.Outline
-  alias NovelPersistence.{ReadingProjectionRepo, WorkArchiveRepo}
+  alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkArchiveRepo}
   alias NovelPersistence.Schemas.Character
 
   @profile_fields ~w(id title genre core_selling_point premise theme main_goal target_reader tone_preference)a
@@ -32,12 +32,105 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   def version(_, _), do: nil
 
-  @doc "Current reachable formal prose evolution evidence; not a judgment of literary consistency."
-  def formal_prose_basis(work_id) when is_binary(work_id) do
-    with {:ok, positions} <- ReadingProjectionRepo.position_snapshot(work_id),
-         do: {:ok, formal_prose_basis(positions)}
+  @formal_context_scopes ~w(prose profile characters rules foreshadowing outline)
+
+  @doc "Read one coherent snapshot of the currently covered formal creative domains."
+  def formal_context_basis(work_id) when is_binary(work_id) do
+    read = fn ->
+      with %{id: ^work_id} = profile <- WorkArchiveRepo.profile(work_id),
+           {:ok, positions} <- ReadingProjectionRepo.position_snapshot(work_id),
+           {:ok, outline} <- WorkArchiveRepo.outline_snapshot(work_id) do
+        {:ok,
+         formal_context_basis(%{
+           positions: positions,
+           profile: profile,
+           characters: WorkArchiveRepo.characters(work_id),
+           rules: WorkArchiveRepo.rules(work_id),
+           foreshadowing: WorkArchiveRepo.foreshadowing(work_id),
+           outline: outline
+         })}
+      else
+        {:error, _} = error -> error
+        _ -> {:error, :work_not_found}
+      end
+    end
+
+    if Repo.in_transaction?() do
+      read.()
+    else
+      Repo.transaction(fn ->
+        case read.() do
+          {:ok, basis} -> basis
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    end
   end
 
+  def formal_context_basis(%{
+        positions: positions,
+        profile: profile,
+        characters: characters,
+        rules: rules,
+        foreshadowing: foreshadowing,
+        outline: outline
+      }) do
+    prose = formal_prose_basis(positions)
+
+    %{
+      "schema_version" => "formal-context/v1",
+      "versions" => %{
+        "prose" => prose["version"],
+        "profile" => version("profile", profile),
+        "characters" => collection_version("character", characters),
+        "rules" => collection_version("memory", rules),
+        "foreshadowing" => collection_version("memory", foreshadowing),
+        "outline" => outline_version(outline, positions)
+      },
+      "chapter_count" => prose["chapter_count"]
+    }
+  end
+
+  # The order of the archive UI or a touch timestamp is not a literary change.
+  defp collection_version(kind, rows) do
+    rows
+    |> Enum.map(fn row ->
+      {row.id, version(kind, row), if(kind == "memory", do: Map.get(row, :tags) || [])}
+    end)
+    |> Enum.sort()
+    |> digest()
+  end
+
+  defp outline_version(outline, positions) do
+    main = Outline.design_content(outline.main_outline || %{}, :main)
+
+    volumes =
+      for v <- outline.volumes,
+          design = Outline.design_content(v.blueprint || %{}, :volume),
+          map_size(design) > 0,
+          do: {{:volume, v.id}, {v.title, v.status == "ARCHIVED", design}}
+
+    chapters =
+      for c <- outline.chapters,
+          data = Map.put(c.plan_direction || %{}, "summary", c.summary),
+          design = Outline.design_content(data, :chapter),
+          map_size(design) > 0,
+          do: {{:chapter, c.id}, {c.title, c.status == "ARCHIVED", design}}
+
+    designs = Map.new(volumes ++ chapters)
+
+    # Preserve attachment and meaningful relative order, excluding empty
+    # design-less positions. Detached designs keep their independent identity.
+    ordered =
+      for v <- positions.volumes,
+          children = for(c <- v.chapters, Map.has_key?(designs, {:chapter, c.id}), do: c.id),
+          Map.has_key?(designs, {:volume, v.id}) or children != [],
+          do: {v.id, v.title, children}
+
+    digest({main, designs, ordered})
+  end
+
+  @doc "Current reachable formal prose evolution component; not literary judgment."
   def formal_prose_basis(%{volumes: volumes}) do
     chapters =
       for volume <- volumes,
@@ -58,16 +151,28 @@ defmodule NovelPersistence.CreativeMaterialRepo do
     }
   end
 
-  @doc "A changed or unknown basis requires fresh judgment, not automatic invalidation."
-  def formal_prose_basis_status(
-        %{"scope" => "reachable_formal_prose", "version" => prior},
-        {:ok, %{"scope" => "reachable_formal_prose", "version" => current}}
+  @doc "Identify exactly which covered formal domains changed, or retain uncertainty."
+  def formal_context_changes(
+        %{"schema_version" => "formal-context/v1", "versions" => prior},
+        {:ok, %{"schema_version" => "formal-context/v1", "versions" => current}}
       )
-      when is_binary(prior) and is_binary(current) do
-    if prior == current, do: :unchanged, else: :changed
+      when is_map(prior) and is_map(current) do
+    if complete_context_versions?(prior) and complete_context_versions?(current) do
+      case Enum.filter(@formal_context_scopes, &(prior[&1] != current[&1])) do
+        [] -> :unchanged
+        scopes -> {:changed, scopes}
+      end
+    else
+      :unknown
+    end
   end
 
-  def formal_prose_basis_status(_, _), do: :unknown
+  def formal_context_changes(_, _), do: :unknown
+
+  defp complete_context_versions?(versions) do
+    MapSet.new(Map.keys(versions)) == MapSet.new(@formal_context_scopes) and
+      Enum.all?(versions, fn {_scope, value} -> is_binary(value) and value != "" end)
+  end
 
   @doc "Resolve the same supplied rule version at proposal time and within the author decision."
   def world_rule_target(work_id, %{
