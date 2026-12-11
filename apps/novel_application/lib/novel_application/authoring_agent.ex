@@ -66,23 +66,41 @@ defmodule NovelApplication.AuthoringAgent do
     with true <- (is_binary(work_id) and work_id != "") || {:error, :work_id_required},
          true <- String.trim(text) != "" || {:error, :empty_message},
          {:ok, session_id} <- resolve_session_id(work_id, field(params, :session_id)) do
-      submit_author({work_id, session_id}, turn_id, nil, text, %{"kind" => "start"}, fn ->
-        run_id = ID.unique("run")
-
-        init_args = %{
-          run_id: run_id,
-          work_id: work_id,
-          session_id: session_id,
-          turn_id: turn_id,
-          text: text
-        }
-
-        with {:ok, _pid, state} <- start_owner(init_args) do
-          {:ok,
-           %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
-        end
-      end)
+      start_author_turn(work_id, session_id, turn_id, text, %{"kind" => "start"}, nil)
     end
+  end
+
+  @doc "Receive an actual validated author accept action requiring a new dialogue, not another write."
+  def start_adoption_discussion(work_id, session_id, turn_id, %{"work_id" => work_id} = source) do
+    with true <-
+           (is_binary(turn_id) and Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, turn_id)) ||
+             {:error, :invalid_submission_id},
+         {:ok, session_id} <- resolve_session_id(work_id, session_id) do
+      # This is the visible action label, not a fabricated free-text instruction.
+      text = "【候选操作】采纳：" <> source["title"]
+      submission = %{"kind" => "adoption_reconsideration", "source" => source}
+      start_author_turn(work_id, session_id, turn_id, text, submission, source)
+    end
+  end
+
+  defp start_author_turn(work_id, session_id, turn_id, text, submission, action_context) do
+    submit_author({work_id, session_id}, turn_id, nil, text, submission, fn ->
+      run_id = ID.unique("run")
+
+      init_args = %{
+        run_id: run_id,
+        work_id: work_id,
+        session_id: session_id,
+        turn_id: turn_id,
+        text: text,
+        submission: submission,
+        action_context: action_context
+      }
+
+      with {:ok, _pid, state} <- start_owner(init_args) do
+        {:ok, %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
+      end
+    end)
   end
 
   @doc "Start a count-only session operation using the same exclusive owner as authoring."
@@ -560,14 +578,41 @@ defmodule NovelApplication.AuthoringAgent do
 
     messages =
       SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
-        [author_message(args.text, args.turn_id)]
+        adoption_intent_messages(args) ++ [author_message(args.text, args.turn_id)]
 
-    with {:ok, _} <- persist_author(state, messages, args.turn_id, args.text) do
+    metadata = %{"submission" => args.submission}
+
+    with {:ok, _} <- persist_author(state, messages, args.turn_id, args.text, [], metadata) do
       {:ok,
        state
        |> emit_event(:run_started, "正在根据你的要求开展本轮创作。")
        |> broadcast_run_state()}
     end
+  end
+
+  defp adoption_intent_messages(%{action_context: nil}), do: []
+
+  defp adoption_intent_messages(%{action_context: source} = args) do
+    [
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            "work_id" => args.work_id,
+            "turn_id" => args.turn_id,
+            "context" => %{
+              "author_adoption_intent" => source,
+              "current_effect" =>
+                "所选候选拟创建的场已存在正式正文，原采纳未执行。按需读取原候选与当前正式章，协作处理采用意愿；不得重复创建或把待采纳稿当正式事实。"
+            }
+          })
+        ],
+        %{
+          source_refs: [%{ref: source["candidate_ref"]}, %{ref: source["source_interaction_ref"]}]
+        }
+      )
+    ]
   end
 
   defp start_execution(state) do
@@ -1016,7 +1061,7 @@ defmodule NovelApplication.AuthoringAgent do
      }}
   end
 
-  defp persist_author(state, messages, turn_id, text, resolutions \\ [], metadata \\ %{}) do
+  defp persist_author(state, messages, turn_id, text, resolutions, metadata) do
     interactions =
       [author_interaction(state, turn_id, text, metadata)] ++
         question_resolution_interactions(state, resolutions)

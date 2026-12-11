@@ -4,17 +4,58 @@ defmodule NovelApplication.AdoptionService do
   提交作品事实与候选裁决；提交成功后才执行派生维护和返回回执。
   """
 
-  alias NovelApplication.{ChapterSummaryMaintenance, CreativeMaterialBasis}
+  alias NovelApplication.{AuthoringAgent, ChapterSummaryMaintenance, CreativeMaterialBasis}
   alias NovelFoundation.ID
   alias NovelPersistence.{AdoptionRepository, AuthoringSessionLog}
 
   @spec handle_action(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def handle_action(work_id, session_id, action)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
-    with {:ok, receipt} <- AdoptionRepository.decide(work_id, session_id, action) do
-      if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
+    case AdoptionRepository.decide(work_id, session_id, action) do
+      {:ok, receipt} ->
+        if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
 
-      {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
+        {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
+
+      {:error, {:adoption_discussion_required, source}} ->
+        reconsider(work_id, session_id, action, source)
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp reconsider(work_id, session_id, action, source) do
+    receipt = %{
+      received: true,
+      duplicate: false,
+      receipt_id: ID.unique("rcpt"),
+      action_status: "discussion_required",
+      source_turn_ref: source["source_turn_ref"],
+      target_artifact_ref: String.replace_prefix(source["candidate_ref"], "artifact:", "")
+    }
+
+    case Map.get(action, "discussion_submission_id") || Map.get(action, :discussion_submission_id) do
+      nil ->
+        {:ok, receipt}
+
+      submission_id ->
+        case AuthoringAgent.start_adoption_discussion(work_id, session_id, submission_id, source) do
+          {:ok, accepted} ->
+            {:ok,
+             Map.merge(receipt, %{
+               action_status: "discussion_started",
+               receipt_id: accepted.turn_id,
+               turn_id: accepted.turn_id,
+               run_id: accepted.run_id
+             })}
+
+          {:error, reason} when reason in [:session_busy, :session_read_only] ->
+            {:ok, receipt}
+
+          {:error, _} = error ->
+            error
+        end
     end
   end
 

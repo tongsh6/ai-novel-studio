@@ -435,15 +435,26 @@ export function WorkbenchScreen() {
     setPendingActions((prev) => ({ ...prev, [workId]: action }));
     setStatusNotice(null);
     try {
+      const discussionSubmissionId =
+        action.action_type === "accept" && !readOnlySession &&
+        !runtime.runtimeState?.runtime_live && !sending && !inputText.trim()
+          ? newUserMessageId()
+          : undefined;
       const notice = await submitAuthorDecision(
         queryClient,
         { channel, workId, sessionId, aroundTurnId },
         action,
         editedContent,
         owner.controller.signal,
+        discussionSubmissionId,
       );
-      if (notice && !owner.controller.signal.aborted && navigation.current === request)
+      if (notice && !owner.controller.signal.aborted && navigation.current === request) {
         setStatusNotice(notice);
+        if (notice === WORKBENCH.adoptionDiscussionStarted) {
+          setDrawerOpen(false);
+          setFollowLatestRequest((value) => value + 1);
+        }
+      }
     } finally {
       if (decisionOwners.current.get(workId) === owner) {
         decisionOwners.current.delete(workId);

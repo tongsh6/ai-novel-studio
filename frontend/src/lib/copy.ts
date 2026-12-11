@@ -165,6 +165,8 @@ export const WORKBENCH = {
   adoptionEditedNotice: "该候选已修改后采纳，实际内容见最新记录。",
   adoptionDiscardedNotice: "已舍弃该候选。",
   adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
+  adoptionDiscussionRequired: "该稿的目标场景已有正式正文，尚未采纳。请在当前对话空闲、未发草稿处理后再次采纳，进入对话讨论。",
+  adoptionDiscussionStarted: "该稿的目标场景已有正式正文，已将采用意愿带入对话，尚未采纳。",
   adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
   adoptionDefaultType: "创作候选",
   adoptionDeliveredAt: (value: string) => `交付于 ${deliveryTime(value)}`,

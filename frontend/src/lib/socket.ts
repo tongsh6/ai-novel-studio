@@ -325,18 +325,19 @@ export function sendAuthorAction(
   action: AuthorDecisionAction,
   editedContent?: AdoptionEdit,
   signal?: AbortSignal,
+  discussionSubmissionId?: string,
 ): Promise<AuthorActionResult> {
-  const command = AuthorDecisionCommandSchema.safeParse(
-    editedContent === undefined
-      ? action
-      : {
-          ...action,
-          payload:
-            typeof editedContent === "string"
-              ? { edited_content: editedContent }
-              : { edited_items: editedContent },
-        },
-  );
+  const command = AuthorDecisionCommandSchema.safeParse({
+    ...action,
+    ...(action.action_type === "accept" && discussionSubmissionId
+      ? { discussion_submission_id: discussionSubmissionId }
+      : {}),
+    ...(editedContent === undefined
+      ? {}
+      : { payload: typeof editedContent === "string"
+          ? { edited_content: editedContent }
+          : { edited_items: editedContent } }),
+  });
   if (!command.success) return Promise.reject(command.error);
   if (signal?.aborted || channel.state !== "joined")
     return Promise.reject(new AgentCommandError("connection_lost"));

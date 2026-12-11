@@ -332,6 +332,7 @@ defmodule NovelPersistence.AdoptionRepository do
         true ->
           with :ok <- verify_author_source(work_id, entry),
                {:ok, effective, status, extra} <- adoption_input(entry, action),
+               :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type),
                {:ok, effect} <- adopt_effect(work_id, effective, status) do
             commit_decision(
               work_id,
@@ -350,6 +351,39 @@ defmodule NovelPersistence.AdoptionRepository do
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # An occupied exact target proves only that the original create cannot run.
+  # The ordinary accept click may express a new authoring goal, not a canon write.
+  defp reconsideration_gate(
+         work_id,
+         row,
+         %{"artifact_type" => "prose_fragment", "payload" => payload} = entry,
+         action_id,
+         "accept"
+       ) do
+    if ProseRepository.creation_target_occupied?(work_id, payload) do
+      {:error,
+       {:adoption_discussion_required,
+        %{
+          "work_id" => work_id,
+          "candidate_ref" => "artifact:" <> entry["artifact_id"],
+          "source_interaction_ref" => "interaction:" <> row.id,
+          "source_session_id" => row.session_id,
+          "source_turn_ref" => row.turn_id,
+          "action_id" => action_id,
+          "action_type" => "accept",
+          "title" => entry["title"] || "正文候选",
+          "adoption_status" => "TENTATIVE",
+          "chapter_ref" => "chapter:" <> payload["chapter_id"],
+          "scene_ref" => "scene:" <> payload["scene_id"],
+          "reason" => "prose_creation_target_occupied"
+        }}}
+    else
+      :ok
+    end
+  end
+
+  defp reconsideration_gate(_, _, _, _, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
   # receipt insert rolls back the candidate resolution and the canon effect.

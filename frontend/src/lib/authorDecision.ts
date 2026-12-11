@@ -38,6 +38,8 @@ function receiptNotice(result: TransportResult, correction: boolean): string {
       : WORKBENCH.structureCorrectionUnknown;
   if (status === "adopted") return WORKBENCH.adoptionAdoptedNotice;
   if (status === "discarded") return WORKBENCH.adoptionDiscardedNotice;
+  if (status === "discussion_required") return WORKBENCH.adoptionDiscussionRequired;
+  if (status === "discussion_started") return WORKBENCH.adoptionDiscussionStarted;
   return status === "already_resolved"
     ? WORKBENCH.adoptionAlreadyResolvedNotice
     : WORKBENCH.adoptionUnknownNotice;
@@ -50,6 +52,7 @@ export function submitAuthorDecision(
   action: AuthorDecisionAction,
   editedContent: AdoptionEdit | undefined,
   signal: AbortSignal,
+  discussionSubmissionId?: string,
 ): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null);
   const { channel, workId, sessionId, aroundTurnId } = scope;
@@ -112,6 +115,22 @@ export function submitAuthorDecision(
         } else {
           const head = client.getQueryData<SessionPages>(sessionKey)?.pages[0];
           const snapshot = head && "inbox_resolved_adoptions" in head ? head : null;
+          // A transferred adoption is a committed author input, not a resolved candidate.
+          if (
+            discussionSubmissionId &&
+            snapshot?.work_id === workId &&
+            snapshot.session.id === sessionId &&
+            snapshot.transcript.some(
+              (entry) =>
+                entry.role === "user" &&
+                entry.turn_id === discussionSubmissionId &&
+                entry.submission_id === discussionSubmissionId &&
+                Boolean(entry.agent_run_id),
+            )
+          ) {
+            finish(WORKBENCH.adoptionDiscussionStarted);
+            return;
+          }
           const resolved = snapshot?.inbox_resolved_adoptions.find(
             (entry) =>
               entry.artifact_id === action.target_ref &&
@@ -163,7 +182,7 @@ export function submitAuthorDecision(
 
     unsubscribe = client.getQueryCache().subscribe(inspect);
     signal.addEventListener("abort", abandon, { once: true });
-    void sendAuthorAction(channel, action, editedContent, transport.signal).then(
+    void sendAuthorAction(channel, action, editedContent, transport.signal, discussionSubmissionId).then(
       (receipt) => settleTransport({ receipt }),
       (error: unknown) => settleTransport({ reason: agentCommandErrorReason(error) }),
     );

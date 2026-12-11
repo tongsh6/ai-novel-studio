@@ -363,7 +363,10 @@ export type TurnResult = z.infer<typeof TurnResultSchema>;
 export const AuthorActionResultSchema = z
   .object({
     received: z.boolean(),
-    action_status: z.enum(["adopted", "discarded", "already_resolved", "corrected"]),
+    action_status: z.enum([
+      "adopted", "discarded", "already_resolved", "corrected",
+      "discussion_required", "discussion_started",
+    ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
     decision_ref: z.string().optional(),
@@ -445,6 +448,7 @@ const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
     action_type: z.enum(["accept", "discard"]),
+    discussion_submission_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({

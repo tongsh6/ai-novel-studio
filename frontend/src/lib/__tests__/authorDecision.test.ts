@@ -149,7 +149,8 @@ function setup() {
     a: AdoptionAction | StructureCorrectionAction,
     controller = new AbortController(),
     editedContent?: string,
-  ) => submitAuthorDecision(client, scope, a, editedContent, controller.signal);
+    discussionSubmissionId?: string,
+  ) => submitAuthorDecision(client, scope, a, editedContent, controller.signal, discussionSubmissionId);
   return {
     w,
     client,
@@ -168,6 +169,38 @@ const ack = (status: "adopted" | "discarded" | "corrected") => ({
 });
 
 describe("author decision wait follows real scoped facts", () => {
+  it("receives a dialogue handoff without treating the still-pending candidate as adopted", async () => {
+    const { w, start } = setup();
+    const result = start(action("a"), new AbortController(), undefined, "message-review");
+    expect(w.actionFrames()[0].payload).toMatchObject({
+      action: { action_type: "accept", target_ref: "a", discussion_submission_id: "message-review" },
+    });
+    w.reply(0, "ok", {
+      received: true, action_status: "discussion_started", duplicate: false,
+      receipt_id: "message-review", turn_id: "message-review", run_id: "run-review",
+    });
+    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
+  it("recovers a lost handoff reply from the exact committed author submission without replay", async () => {
+    const { w, client, start, setServer } = setup();
+    const result = start(action("a"), new AbortController(), undefined, "message-review");
+    w.disconnect();
+    await Promise.resolve();
+    const current = snapshot();
+    current.transcript = [{
+      id: "author-row", turn_id: "message-review", submission_id: "message-review",
+      agent_run_id: "run-review", role: "user", text: "【候选操作】采纳：旧稿",
+      turn_result: null,
+    }];
+    setServer(current);
+    w.rejoin();
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
   it("ends A on committed facts after lost connection, and late A cannot affect B", async () => {
     const { w, client, start, setServer } = setup();
     const first = start(action("a"));

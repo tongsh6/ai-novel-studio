@@ -41,6 +41,22 @@ defmodule NovelPersistence.ProseRepository do
     end
   end
 
+  @doc "The original create action cannot run when its exact current scene already has prose."
+  def creation_target_occupied?(work_id, %{
+        "mode" => "create",
+        "chapter_id" => chapter_id,
+        "scene_id" => scene_id
+      }) do
+    with {:ok, %{reachable: true, scenes: scenes}} <-
+           ReadingProjectionRepo.chapter_content(chapter_id, work_id) do
+      Enum.any?(scenes, &(&1.id == scene_id and is_binary(&1.draft_id)))
+    else
+      _ -> false
+    end
+  end
+
+  def creation_target_occupied?(_, _), do: false
+
   # For create the pre-structure body version was already checked; the
   # exact scene must now be mounted and still have no accepted draft.
   defp validate_prose_base(payload, before, "create") do
