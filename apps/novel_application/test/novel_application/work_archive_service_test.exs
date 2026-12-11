@@ -74,7 +74,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       |> Draft.changeset(%{
         work_id: work.id,
         scene_id: scene,
-        content: "沈砚读信。第#{seq}段保留 [id=作者原文]。",
+        document: NovelDomain.ProseDocument.from_text("沈砚读信。第#{seq}段保留 [id=作者原文]。"),
         status: AdoptionStatus.accepted(),
         revision: 1
       })

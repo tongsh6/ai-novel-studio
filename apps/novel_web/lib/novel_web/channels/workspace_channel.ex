@@ -245,8 +245,22 @@ defmodule NovelWeb.WorkspaceChannel do
     with {:ok, work_id} <- require_work_id(payload, socket),
          true <- is_binary(chapter_id) and chapter_id != "" do
       case ReadingProjectionService.chapter_content(chapter_id, work_id) do
-        {:ok, content} -> {:reply, {:ok, content}, socket}
-        {:error, :not_found} -> {:reply, {:error, %{reason: "chapter_not_found"}}, socket}
+        {:ok, content} ->
+          {:reply,
+           {:ok,
+            Map.take(content, [
+              :id,
+              :work_id,
+              :title,
+              :reachable,
+              :position_label,
+              :word_count,
+              :has_prose,
+              :content
+            ])}, socket}
+
+        {:error, :not_found} ->
+          {:reply, {:error, %{reason: "chapter_not_found"}}, socket}
       end
     else
       {:reply, _, _} = err -> err

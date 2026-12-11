@@ -341,7 +341,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     |> Draft.changeset(%{
       work_id: work_id,
       scene_id: scene_id,
-      content: content,
+      document: NovelDomain.ProseDocument.from_text(content),
       status: status,
       revision: revision
     })

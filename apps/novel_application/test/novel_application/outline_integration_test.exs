@@ -366,7 +366,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     |> Draft.changeset(%{
       work_id: work.id,
       scene_id: scene.id,
-      content: "他到达渡口。",
+      document: NovelDomain.ProseDocument.from_text("他到达渡口。"),
       status: AdoptionStatus.accepted(),
       revision: 1
     })

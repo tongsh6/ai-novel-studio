@@ -10,6 +10,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   alias NovelDomain.{
     AuthorActionInput,
     Outline,
+    ProseDocument,
     ProseText,
     ProseWordCount,
     StructureProposal,
@@ -99,7 +100,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           id: d.id,
           scene_id: d.scene_id,
           revision: d.revision,
-          content: d.content,
+          document: d.document,
           inserted_at: d.inserted_at,
           rank: over(row_number(), :scene_order)
         }
@@ -112,7 +113,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
   defp latest_drafts(work, ids) do
     from(d in current_drafts_query(work, ids),
-      select: map(d, [:id, :scene_id, :revision, :content, :inserted_at])
+      select: map(d, [:id, :scene_id, :revision, :document, :inserted_at])
     )
     |> Repo.all()
     |> Map.new(&{&1.scene_id, &1})
@@ -131,7 +132,11 @@ defmodule NovelPersistence.ReadingProjectionRepo do
         revision: d.revision,
         present:
           type(
-            fragment("trim(coalesce(?, ''), ?) <> ''", d.content, ^ProseText.whitespace_chars()),
+            fragment(
+              "EXISTS (SELECT 1 FROM json_each(?, '$.blocks') AS block WHERE json_extract(block.value, '$.kind') = 'text' AND trim(json_extract(block.value, '$.text'), ?) <> '')",
+              d.document,
+              ^ProseText.whitespace_chars()
+            ),
             :boolean
           )
       }
@@ -506,7 +511,8 @@ defmodule NovelPersistence.ReadingProjectionRepo do
       for p <- scene_positions, p.object_id != nil do
         scene = Map.fetch!(scene_by_id, p.object_id)
         draft = drafts[scene.id]
-        content = if(draft, do: draft.content || "", else: "")
+        document = if(draft, do: draft.document, else: ProseDocument.from_text(""))
+        content = ProseDocument.to_text(document)
 
         %{
           id: scene.id,
@@ -516,8 +522,9 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           draft_id: draft && draft.id,
           revision: draft && draft.revision,
           inserted_at: draft && Map.get(draft, :inserted_at),
+          document: document,
           content: content,
-          has_prose: ProseText.present?(content)
+          has_prose: ProseText.present?(document)
         }
       end
 

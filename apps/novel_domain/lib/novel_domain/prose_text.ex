@@ -5,6 +5,8 @@ defmodule NovelDomain.ProseText do
   保留非空原文字节及统一的场间分隔符。
   """
 
+  alias NovelDomain.ProseDocument
+
   @whitespace "\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
   @separator "\n\n"
 
@@ -12,6 +14,9 @@ defmodule NovelDomain.ProseText do
   def whitespace_chars, do: @whitespace
 
   def separator, do: @separator
+
+  def present?(%ProseDocument{} = document),
+    do: Enum.any?(ProseDocument.blocks(document), &present?(&1.text))
 
   def present?(text) when is_binary(text), do: String.trim(text) != ""
   def present?(_), do: false

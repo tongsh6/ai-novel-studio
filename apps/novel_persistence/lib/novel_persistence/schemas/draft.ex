@@ -1,7 +1,6 @@
 defmodule NovelPersistence.Schemas.Draft do
   @moduledoc """
-  Ecto schema for `drafts` table — AI 生成文本的持久化。
-
+  Ecto schema for `drafts` table — Scene 所属稿件的唯一文档内容。
   Draft 必须归属到一个 Scene。使用 AdoptionStatus 枚举 + revision 乐观锁。
 
   ## ADR refs
@@ -22,7 +21,7 @@ defmodule NovelPersistence.Schemas.Draft do
   schema "drafts" do
     field(:work_id, :binary_id)
     field(:scene_id, :binary_id)
-    field(:content, :string)
+    field(:document, NovelPersistence.ProseDocumentType)
     field(:status, :string, default: AdoptionStatus.tentative())
     field(:revision, :integer, default: 1)
 
@@ -31,8 +30,11 @@ defmodule NovelPersistence.Schemas.Draft do
 
   def changeset(draft, attrs) do
     draft
-    |> cast(attrs, [:work_id, :scene_id, :content, :status, :revision])
-    |> validate_required([:work_id, :scene_id, :content, :status])
+    |> cast(attrs, [:work_id, :scene_id, :document, :status, :revision])
+    |> validate_required([:work_id, :scene_id, :document, :status])
+    |> validate_change(:document, fn :document, document ->
+      if NovelDomain.ProseText.present?(document), do: [], else: [document: "can't be blank"]
+    end)
     |> validate_inclusion(:status, AdoptionStatus.values())
     |> validate_adoption_transition(attrs)
     |> optimistic_lock(:revision)

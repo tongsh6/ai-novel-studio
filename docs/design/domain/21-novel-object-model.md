@@ -94,17 +94,25 @@
 | 材料读取与历史 | WorkArchiveService、CreativeMaterialBasis、SessionHistory、MessageCoverage；AgentTools/证据 UI | 对象级内容、来源、版本、覆盖、历史定位；重构过早文本化及逆向消费，不新增领域对象基类或材料库 |
 | 模型请求与通信 | RequestIR/Observation/Scope、SessionHistory、Projection、Provider Execution/InferenceParams/HTTP | 沿 VS-00L §4.1 收敛 App 已准备业务信息与 API 传输，Provider 不依赖 domain；序列化不决策 |
 
-**正文文档边界**：作品结构(Work/Volume/Chapter/Scene) != 文档结构(段落、显式分隔、真实需要的内容块/行内样式) != 原文字节。Draft 仍归真实 Scene，以现 revision/采纳承接正式稿件，文档是其内容值；不默认每段成为独立业务实体或新表。首个必要能力：普通段落与显式分隔/换行独立表达，稳定可寻址的编辑范围。修改段落文字不得意外改变相邻段落、顺序、场归属、分隔、其他样式及非目标原文；只有明确拆分、合并、插入、删除、移动等操作才改变相应结构，受实际作者意图、候选/事务保护。以 B90 和《雾渡》第五、六章局部修订丢 LF 为实际反例。现 ProseRevision.segments 是源版本限定的文本操作区间，不自动成为稳定文档块身份。书信、诗词、题记、行内样式按真实需求逐项核定，不能强制文学语义标签、将 Markdown 字面量或推断自动升级为文档结构。原文字节和已确认结构均需保真；当前未冻结 Draft JSON/schema、block ID/版本迁移、编辑器或导入格式。具体切面同步查搜索、字数、摘要、阅读、候选、证据、直接作者操作、导出，避免仅更换存储类型再产生字符串往返。
+**正文文档边界**：作品结构(Work/Volume/Chapter/Scene) != 文档结构(段落、显式分隔、真实需要的内容块/行内样式) != 原文字节。Draft 仍归真实 Scene，以现 revision/采纳承接正式稿件，文档是其内容值；不默认每段成为独立业务实体或新表。首个必要能力：普通段落与显式分隔/换行独立表达，稳定可寻址的编辑范围。修改段落文字不得意外改变相邻段落、顺序、场归属、分隔、其他样式及非目标原文；只有明确拆分、合并、插入、删除、移动等操作才改变相应结构，受实际作者意图、候选/事务保护。以 B90 和《雾渡》第五、六章局部修订丢 LF 为实际反例。现 ProseRevision.segments 是源版本限定的文本操作区间，不自动成为稳定文档块身份。书信、诗词、题记、行内样式按真实需求逐项核定，不能强制文学语义标签、将 Markdown 字面量或推断自动升级为文档结构。原文字节和已确认结构均需保真；S3b 已确定首版文档存储及版本语义，其他类型、独立块身份、编辑器或导入格式不预设。具体切面同步查搜索、字数、摘要、阅读、候选、证据、直接作者操作、导出，避免仅更换存储类型再产生字符串往返。
 
 #### S3 正文文档能力：首个真实编辑纵切与存储收敛
 
-经现代码审计，Draft.content 是 Scene 所属稿件唯一持久化正文，ProseCandidate 单正文候选 body 同样为字符串；ProseRevision 把每行末 LF/CRLF 放入可编辑区间，模型改字时不得不重写边界。ProseRepository 采纳沿现真实稿件版本/事务重算，ReadingProjectionRepo 的 current draft/presence/word_count/章哈希，ProseSearchRepo 的实际正文索引，ChapterSummaryRepo/Maintenance 的版本和正文来源，ExportDocument 的阅读投影，现正文候选卡片及 B101 作者直接操作均是后续存储切换的真实消费者。ProseText 已拥有存在性与场间纯文本阅读投影，继续保留该职责；不是文档编辑 owner。旧 ProseFormatting/Writer 已退役（B90 CP0），不恢复平行引擎。
+S3a 开工前代码审计：Draft.content 是 Scene 所属稿件唯一持久化正文，ProseCandidate 单正文候选 body 同样为字符串；ProseRevision 把每行末 LF/CRLF 放入可编辑区间，模型改字时不得不重写边界。ProseRepository 采纳沿现真实稿件版本/事务重算，ReadingProjectionRepo 的 current draft/presence/word_count/章哈希，ProseSearchRepo 的实际正文索引，ChapterSummaryRepo/Maintenance 的版本和正文来源，ExportDocument 的阅读投影，现正文候选卡片及 B101 作者直接操作均是后续存储切换的真实消费者。ProseText 已拥有存在性与场间纯文本阅读投影，继续保留该职责；不是文档编辑 owner。旧 ProseFormatting/Writer 已退役（B90 CP0），不恢复平行引擎。
 
 S3a 首个纵切：新增必要的纯值文档能力 ProseDocument，内部有序内容块与实际 CRLF/CR/LF 边界块，保留全部原文字节，不推断文学角色、不解析 Markdown，不等同作品卷章场。Draft/候选现文本仅作为此阶段唯一持久化编码，在现读取/写入边界无损导入导出，不额外保存一套事实。ProseRevision 负责源版本限定的定位、读取、实际范围与跨场保护，操作委托文档能力。模型实际 segments 明确 kind=text/line_break/scene_separator；text 与 line_break 各用新的真实局部 ref（tN/bN，按同源顺序分配，仅对本次实际完整供给及同 base_hash 有效，不是跨版本稳定 ID），合成场间 separator 无 ref。旧 sN 不再是现役编辑坐标；历史正文与已交付候选原件仍可查看，旧局部替换不得按新坐标执行，不改其历史原件。候选单正文 body 的读改与正式章局部修改使用同一文档操作。
 
 明确 item.operation：replace_text 仅选择同一稿件内连续文字区间，替换非空文字，不含 CR/LF，不选择或改变边界；删除文字至空、跨段改写、插入/删除/替换 CR/LF 时必须显式 replace_range 并选择真实连续区间（需改变已有边界时显式选择其 bN），未选内容/场归属完全不变。正式稿件不得被局部操作清空；正式纯分隔操作可改分隔而不要求重写文字。作者原文登记同样明确操作元数据，实际原文字节仍由既有来源机制复制。现候选/作者裁决/事务保持，预览派生 before 及真实 operation，采纳重新核真实范围。作者编辑后采纳沿原选择和 operation，不能用 text 操作隐式改变结构；需要改变操作类型则走现对话重议。B90 的“只排版不改字句”仍需独立确定性分隔计划与预览/事务验收，不以 replace_range 文学重写代签。新操作语义及引用命名不兼容旧坐标；不改已正式稿件、源哈希与未受影响的单正文候选。
 
-S3b 后续必须完成权威文档持久化而非永久文本导入循环：先核 S3a 实证及真实读写/SQLite presence/全文索引/word_count/hash/摘要/导出/作者编辑的全部 consumer，确定稳定块身份、最小结构值的唯一持久化编码、版本及单向无损迁移策略；原作者原件与历史稿件不丢失，不新建段落表或双正文真源，不将衍生纯文本投影当权威。尚未授权实际改变常驻库，未冻结持久化 schema、富文本类型全集或编辑器。按实际需要后续 S3c 补 B90 独立排版能力和 B101 直接编辑协作；不虚构已完原生或实模验收。S3a 独立反例：漏末尾 LF 的文字替换仍保留分段；显式跨段重写、空正文拒绝、重复同文/跨场/不完整或旧 ref、CRLF/Unicode/末尾空行往返、实际供给/候选预览/事务源版本、作者逐字登记与阅读投影一致。所有后续门保留。
+#### S3b 权威文档存储（2026-12-12，实施设计）
+
+本切面核实现役 Draft 生产写口只有 ProseRepository；ReadingProjectionRepo 唯一选择已采纳稿件及其位置，WorkArchiveRepo 消费目录/字数，ProseSearchRepo 消费同一阅读投影派生索引，ChapterSummaryMaintenance/Repo 依据同一章原文及 source_hash，Web 阅读只消费最终章纯文本，ExportService/ExportDocument 使用实际阅读内容。现 S3a 正式局部修改仍先从字符串导入再导出落库，append 直接拼字符串。真实唯一 dev 库静止只读核53份正文版本（38 ACCEPTED、1 EDITED_ACCEPTED、14 SUPERSEDED），均为 TEXT；不将状态/数量当文学判断。
+
+- 权威值唯一：沿现 ProseDocument，Draft.document 唯一保存有序 blocks 的 JSON 对象（schema_version=prose-document/v1；blocks=[{kind:text|line_break,text:原字节}]）。连续同类块规范化为最大连续区间，text 不含 CR/LF，line_break 仅原有 CR/LF 序列；空文档为空 blocks。真实新稿不得为空白；历史空白稿仍保留并正确表示不存在正文。不是段落实体，不赋稳定跨版本 block_id；实际消费者只有同一 draft/base_hash 内的 tN/bN 定位，独立身份目前无真实消费者。仅未来确有跨版本引用或独立编辑语义时审定。
+- Domain 负责文档构造、结构值编码/解码、拼接和编辑；Persistence 的唯一 Ecto 类型只把结构值映射到 JSON，读取不再拆纯文本，修改不再将结果降成字符串。新正文、追加和整章/作者直接提供的原文是输入文本，在实际写入/编辑边界转为文档；局部操作直接消费持久文档并返回文档。ProseCandidate 的 body/items 是不可变的真实提案输入/选择计划及来源证据，不是正式 Draft；保留原件、合法单正文与现 typed 区间方案的资格，候选读改从原件构造同一文档值，输出新独立提案。禁止在历史记录中补造文档或篡改原请求、决策、来源哈希，亦不为旧 sN 恢复执行路径。
+- 当前章投影由真实 Scene 顺序 + 当前 Draft.document 得到。只为实际文本消费派生原样 content（阅读、字数、FTS、摘要、证据和哈希）；编辑定位使用实际文档块，不解析阅读/Markdown/JSON 文本。内部投影可带文档及由其机械派生的显示值，不是两套存储；真实 UI wire 只供应实际阅读字段，不把 domain struct 直接序列化。SQLite 位置快照用 JSON 对象内 text 块的实际非空白存在性查询，不加载正文，不把 JSON 非空当正文存在，不增可漂移 presence 字段。现章 source_hash、base_hash、搜索来源版本/索引指纹保持同原文字节、真实身份/版本和原有效元数据的语义；存储编码切换不构成文学变化，不能因此作废摘要、材料依据或候选。阅读/导出共同使用真实章纯文本，导出不得用 trim_trailing 删去最后一章末尾空格或换行。
+- 单向迁移：沿现 Ecto migration 入口，在真实迁移事务内将 drafts.content 重命名为 document 并逐批转换既有全部稿件（含旧版本）；验证每行新编码解码后原文字节相同，行身份、场归属、状态、revision、时间不改，任何失败整批回滚。无新表、第二正文列、双写、运行时旧格式 fallback、重建库或历史候选回填。原索引、摘要及证据不因纯编码变化重建或改写。实际应用迁移需明确获准使用现有数据库；尚未授权改变常驻库，当前只能实施迁移源码、纯验证及实际数据只读转换核验。不能用编译、纯验证或旧 S3a 实证代签迁移事务/原生验收。
+- 验收：独立核混合 CRLF/CR/LF、组合 Unicode、空白、Markdown 字面量、末尾空格及空行、重复同文和多场边界；文档编码往返严格原字节，真实原有身份/版本及摘要来源、搜索资格不变；新建/追加/局部改字/明确改结构/作者编辑后采纳仍仅合法目标变更；正式文档无文本重解析；空白/标点 SQL presence 与领域判断一致。核真实原生阅读、搜索、候选来源、采纳和导出；真实模型与文学效果另证。B90 纯排版计划、B101 直接编辑、S4 历史/request 边界及 S5 综合验收保留，不为此提前建富文本全集或编辑器。
 
 **组件验收**：调用方在稳定接口表达实际操作；真实对象和原文由唯一责任方维护，消费者不解析渲染结果；增加一种实际支持的内容结构不应迫使全部 Provider 了解其领域类型；仅显示变化不影响权威材料版本/采纳资格，真实内容/结构变化应有对应证据。保留作者意图及裁决，不以模块数、行数、Token 降低单独评价收益。具体材料、请求与实施边界见 [VS-00C](../contracts/VS-00C-creative-context-assembly-contract-pack.md)、[VS-00L](../contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 与 [P1](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md)。
 
@@ -315,7 +323,7 @@ ADR-0028 / `contracts/VS-00J` 冻结二者关系：`volume` 是 canonical middle
 
 表示正文稿件对象。
 
-draft 是正文稿件权威对象，不等于最终阅读投影；现实现为源文本字符串，目标内容模型是 §2.5 定义的结构化文档及原文，具体存储与操作契约须在实际正文切面核定。
+draft 是 Scene 所属正文稿件的唯一权威对象，不等于最终阅读投影；S3b 的 `Draft.document` 按 §2.5 保存结构化文档值及原文字节。其单向存储切换及已证/待验边界见 §2.5 S3b；作者候选原件仍保留为提案与来源证据。
 
 ---
 

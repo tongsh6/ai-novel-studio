@@ -163,10 +163,12 @@ defmodule NovelPersistence.ProseSearchRepo do
     chapters
     |> Enum.filter(& &1.has_prose)
     |> Enum.map(fn chapter ->
+      # Source fingerprints identify the actual text and ownership, not its storage encoding.
       version =
         fingerprint(
           {chapter.id, chapter.title, chapter.seq, chapter.chapter_seq_complete,
-           chapter.volume_ref, chapter.slot_ref, chapter.base_hash, chapter.scenes}
+           chapter.volume_ref, chapter.slot_ref, chapter.base_hash,
+           Enum.map(chapter.scenes, &Map.delete(&1, :document))}
         )
 
       position = %{

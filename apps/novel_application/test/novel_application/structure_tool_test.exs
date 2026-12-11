@@ -147,7 +147,12 @@ defmodule NovelApplication.StructureToolTest do
                prior
              )
 
-    draft = %{id: ID.uuid(), scene_id: scene, revision: 1, content: "已有正文"}
+    draft = %{
+      id: ID.uuid(),
+      scene_id: scene,
+      revision: 1,
+      document: NovelDomain.ProseDocument.from_text("已有正文")
+    }
 
     assert {:ok, %{chapters: [occupied]}} =
              NovelPersistence.ReadingProjectionRepo.project(state, %{scene => draft}, %{}, "作品")

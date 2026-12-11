@@ -1,13 +1,13 @@
 defmodule NovelDomain.ProseDocument do
   @moduledoc """
   Lossless document value for actual prose content and explicit line boundaries.
-  The current text storage is an import/export encoding, not an editable
-  paragraph model. Literary meaning and the containing Scene stay independent.
+  A Draft owns this value; storage and display are separate encodings.
+  Literary meaning and the containing Scene stay independent.
   """
-
   defstruct blocks: []
   @opaque t :: %__MODULE__{blocks: [map()]}
   @operations ~w(replace_text replace_range)
+  @schema_version "prose-document/v1"
 
   def operations, do: @operations
 
@@ -24,6 +24,50 @@ defmodule NovelDomain.ProseDocument do
 
   def blocks(%__MODULE__{blocks: blocks}), do: blocks
   def to_text(%__MODULE__{blocks: blocks}), do: text(blocks)
+
+  @doc "The single persisted structure, independent of JSON transport."
+  def to_data(%__MODULE__{blocks: blocks}) do
+    %{
+      "schema_version" => @schema_version,
+      "blocks" => Enum.map(blocks, &%{"kind" => &1.kind, "text" => &1.text})
+    }
+  end
+
+  @doc "Load the stored blocks as a document; do not infer structure from rendered prose."
+  def from_data(%{"schema_version" => @schema_version, "blocks" => blocks} = data)
+      when is_list(blocks) and map_size(data) == 2 do
+    if Enum.all?(blocks, &valid_data_block?/1) and
+         Enum.all?(Enum.chunk_every(blocks, 2, 1, :discard), fn [a, b] ->
+           a["kind"] != b["kind"]
+         end) do
+      {:ok, %__MODULE__{blocks: Enum.map(blocks, &%{kind: &1["kind"], text: &1["text"]})}}
+    else
+      :error
+    end
+  end
+
+  def from_data(_), do: :error
+
+  @doc "Append explicit separator and incoming prose to the existing document value."
+  def append(%__MODULE__{} = document, separator, body)
+      when is_binary(separator) and is_binary(body) do
+    %__MODULE__{
+      blocks:
+        merge_adjacent(document.blocks ++ from_text(separator).blocks ++ from_text(body).blocks)
+    }
+  end
+
+  defp valid_data_block?(%{"kind" => kind, "text" => bytes} = block)
+       when is_binary(bytes) and bytes != "" and map_size(block) == 2 do
+    String.valid?(bytes) and
+      case kind do
+        "text" -> not line_break?(bytes)
+        "line_break" -> Regex.match?(~r/\A[\r\n]+\z/, bytes)
+        _ -> false
+      end
+  end
+
+  defp valid_data_block?(_), do: false
 
   @doc "A text edit cannot select or introduce an explicit line boundary."
   def replacement_allowed?("replace_text", before, body)

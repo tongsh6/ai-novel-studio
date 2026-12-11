@@ -11,7 +11,10 @@ defmodule NovelDomain.ProseRevision do
 
   @doc "按正文 grapheme 偏移分页；只有完整供应的真实文本区间可选。"
   def page(%{content: content} = chapter, offset), do: page_source(chapter, content, offset)
-  def page(body, offset) when is_binary(body), do: page_source(body, body, offset)
+
+  def page(body, offset) when is_binary(body),
+    do: page_source(ProseDocument.from_text(body), body, offset)
+
   def page(_, _), do: {:error, :invalid_prose_offset}
 
   defp page_source(source, content, offset) when is_integer(offset) and offset >= 0 do
@@ -65,7 +68,7 @@ defmodule NovelDomain.ProseRevision do
       |> Enum.reject(&is_nil(&1.ref))
       |> Map.new(&{&1.ref, &1})
 
-    prepared = Enum.map(items, &prepare_item(index, &1, is_binary(source)))
+    prepared = Enum.map(items, &prepare_item(index, &1, match?(%ProseDocument{}, source)))
 
     with true <- Enum.all?(prepared, &match?({:ok, _}, &1)),
          values = Enum.map(prepared, &elem(&1, 1)),
@@ -79,23 +82,25 @@ defmodule NovelDomain.ProseRevision do
 
   def prepare(_chapter, _items), do: {:error, :invalid_prose_segments}
 
-  @doc "重新解析真实源区间；正式章返回被修改稿件，独立候选返回修改后的原文。"
+  @doc "重新解析真实源区间；正式章返回被修改文档，独立候选返回修改后的原文。"
   def apply(body, items) when is_binary(body) do
-    with {:ok, prepared} <- prepare(body, items),
-         {:ok, revised} <- apply_document(body, prepared),
+    document = ProseDocument.from_text(body)
+
+    with {:ok, prepared} <- prepare(document, items),
+         {:ok, revised} <- ProseDocument.replace(document, prepared),
          true <- ProseText.present?(revised) || {:error, :empty_prose} do
-      {:ok, revised}
+      {:ok, ProseDocument.to_text(revised)}
     end
   end
 
   def apply(chapter, items) do
     with {:ok, prepared} <- prepare(chapter, items) do
-      drafts = Map.new(chapter.scenes, &{&1.draft_id, &1.content})
+      drafts = Map.new(chapter.scenes, &{&1.draft_id, &1.document})
 
       prepared
       |> Enum.group_by(& &1.source_id)
       |> Enum.reduce_while({:ok, %{}}, fn {draft_id, edits}, {:ok, changes} ->
-        with {:ok, revised} <- apply_document(Map.fetch!(drafts, draft_id), edits),
+        with {:ok, revised} <- ProseDocument.replace(Map.fetch!(drafts, draft_id), edits),
              true <- ProseText.present?(revised) || {:error, :empty_prose} do
           {:cont, {:ok, Map.put(changes, draft_id, revised)}}
         else
@@ -103,11 +108,6 @@ defmodule NovelDomain.ProseRevision do
         end
       end)
     end
-  end
-
-  defp apply_document(original, edits) do
-    with {:ok, document} <- ProseDocument.replace(ProseDocument.from_text(original), edits),
-         do: {:ok, ProseDocument.to_text(document)}
   end
 
   defp prepare_item(index, item, allow_empty) when is_map(item) do
@@ -154,7 +154,10 @@ defmodule NovelDomain.ProseRevision do
   end
 
   defp source_parts(body) when is_binary(body),
-    do: body |> text_parts(0, :body, nil) |> finalize_parts(body)
+    do: body |> ProseDocument.from_text() |> source_parts()
+
+  defp source_parts(%ProseDocument{} = document),
+    do: document |> text_parts(0, :body, nil) |> finalize_parts(ProseDocument.to_text(document))
 
   defp source_parts(%{scenes: scenes, content: content}) do
     {groups, _position} =
@@ -171,17 +174,16 @@ defmodule NovelDomain.ProseRevision do
 
         start = position + if(index == 0, do: 0, else: byte_size(ProseText.separator()))
 
-        pieces = text_parts(scene.content, start, scene.draft_id, scene.seq)
+        pieces = text_parts(scene.document, start, scene.draft_id, scene.seq)
         {separator ++ pieces, start + byte_size(scene.content)}
       end)
 
     groups |> List.flatten() |> finalize_parts(content)
   end
 
-  defp text_parts(text, start, source_id, scene_seq) do
+  defp text_parts(document, start, source_id, scene_seq) do
     {pieces, _} =
-      text
-      |> ProseDocument.from_text()
+      document
       |> ProseDocument.blocks()
       |> Enum.flat_map(fn block ->
         block.text

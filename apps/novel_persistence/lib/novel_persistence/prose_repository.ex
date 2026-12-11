@@ -6,7 +6,7 @@ defmodule NovelPersistence.ProseRepository do
 
   import Ecto.Query
 
-  alias NovelDomain.{ProseCandidate, ProseCreation, ProseRevision, ProseText}
+  alias NovelDomain.{ProseCandidate, ProseCreation, ProseDocument, ProseRevision, ProseText}
   alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
   alias NovelPersistence.{CreativeMaterialRepo, ReadingProjectionRepo, Repo, WorkStructureRepo}
   alias NovelPersistence.Schemas.{Chapter, Draft}
@@ -91,7 +91,7 @@ defmodule NovelPersistence.ProseRepository do
       |> Enum.reduce_while({:ok, []}, fn scene, {:ok, drafts} ->
         revised = Map.fetch!(changes, scene.draft_id)
 
-        if revised == scene.content do
+        if revised == scene.document do
           {:cont, {:ok, drafts}}
         else
           case replace_current_draft(work_id, scene, revised, status) do
@@ -112,7 +112,13 @@ defmodule NovelPersistence.ProseRepository do
           scene = Enum.find(before.scenes, &(&1.id == payload["scene_id"]))
 
           with {:ok, draft} <-
-                 insert_prose(work_id, scene.id, body, status, next_revision(work_id, scene.id)),
+                 insert_prose(
+                   work_id,
+                   scene.id,
+                   ProseDocument.from_text(body),
+                   status,
+                   next_revision(work_id, scene.id)
+                 ),
                do: {:ok, [draft]}
 
         "append" ->
@@ -122,7 +128,7 @@ defmodule NovelPersistence.ProseRepository do
                  replace_current_draft(
                    work_id,
                    scene,
-                   scene.content <> ProseText.separator() <> body,
+                   ProseDocument.append(scene.document, ProseText.separator(), body),
                    status
                  ),
                do: {:ok, [draft]}
@@ -142,7 +148,13 @@ defmodule NovelPersistence.ProseRepository do
 
           with :ok <- supersede_drafts(current),
                {:ok, draft} <-
-                 insert_prose(work_id, scene.id, body, status, next_revision(work_id, scene.id)),
+                 insert_prose(
+                   work_id,
+                   scene.id,
+                   ProseDocument.from_text(body),
+                   status,
+                   next_revision(work_id, scene.id)
+                 ),
                do: {:ok, [draft]}
       end
     else
@@ -150,12 +162,12 @@ defmodule NovelPersistence.ProseRepository do
     end
   end
 
-  defp replace_current_draft(work_id, scene, body, status) do
+  defp replace_current_draft(work_id, scene, document, status) do
     draft = Repo.get!(Draft, scene.draft_id)
 
     with :ok <- supersede_drafts([draft]),
          {:ok, replacement} <-
-           insert_prose(work_id, scene.id, body, status, next_revision(work_id, scene.id)) do
+           insert_prose(work_id, scene.id, document, status, next_revision(work_id, scene.id)) do
       {:ok, replacement}
     end
   end
@@ -181,12 +193,12 @@ defmodule NovelPersistence.ProseRepository do
     (latest || 0) + 1
   end
 
-  defp insert_prose(work_id, scene_id, body, status, revision) do
+  defp insert_prose(work_id, scene_id, document, status, revision) do
     %Draft{}
     |> Draft.changeset(%{
       work_id: work_id,
       scene_id: scene_id,
-      content: body,
+      document: document,
       status: status,
       revision: revision
     })

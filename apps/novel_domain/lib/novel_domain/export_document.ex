@@ -47,8 +47,8 @@ defmodule NovelDomain.ExportDocument do
     ]
     |> List.flatten()
     |> Enum.join("\n")
-    |> String.trim_trailing()
-    |> Kernel.<>("\n")
+
+    # chapters_body already appends a separator. Never trim author-owned trailing bytes.
   end
 
   @doc "导出文件名（不含扩展名）：作品标题去掉路径分隔等非法字符。"

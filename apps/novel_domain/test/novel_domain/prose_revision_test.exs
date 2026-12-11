@@ -1,7 +1,7 @@
 defmodule NovelDomain.ProseRevisionTest do
   use ExUnit.Case, async: true
 
-  alias NovelDomain.ProseRevision
+  alias NovelDomain.{ProseDocument, ProseRevision}
 
   test "source references distinguish identical lines and retain original bytes across scene boundaries" do
     a = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
@@ -38,7 +38,7 @@ defmodule NovelDomain.ProseRevisionTest do
     assert item.before == "重复。"
 
     assert {:ok, %{"draft-1" => revised}} = ProseRevision.apply(chapter, [item])
-    assert revised == "开篇。\r\n重复。\r\n新的动作。\r\n末尾。"
+    assert ProseDocument.to_text(revised) == "开篇。\r\n重复。\r\n新的动作。\r\n末尾。"
   end
 
   test "long lines stay readable across bounded pages and only fully supplied intervals receive references" do
@@ -79,8 +79,9 @@ defmodule NovelDomain.ProseRevisionTest do
                %{"operation" => "replace_text", "target_segment_refs" => ["t5"], "body" => " E2 "}
              ])
 
-    assert {:ok, %{"draft-1" => "A\nBC\nD\n E2 ", "draft-2" => "F\nG1\nG2\nH"}} =
-             ProseRevision.apply(chapter, items)
+    assert {:ok, %{"draft-1" => first, "draft-2" => second}} = ProseRevision.apply(chapter, items)
+    assert ProseDocument.to_text(first) == "A\nBC\nD\n E2 "
+    assert ProseDocument.to_text(second) == "F\nG1\nG2\nH"
 
     for invalid <- [
           [
@@ -149,10 +150,12 @@ defmodule NovelDomain.ProseRevisionTest do
                %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "新文字"}
              ])
 
-    assert {:ok, %{"draft-1" => "开篇重e\u0301复\r末尾\n\n"}} =
+    assert {:ok, %{"draft-1" => revised}} =
              ProseRevision.apply(chapter([original]), [
                %{"operation" => "replace_range", "target_segment_refs" => ["b1"], "body" => ""}
              ])
+
+    assert ProseDocument.to_text(revised) == "开篇重e\u0301复\r末尾\n\n"
 
     assert {:ok, "开篇\r\n\r\n新\n文字\r末尾\n\n"} =
              ProseRevision.apply(original, [
@@ -169,11 +172,49 @@ defmodule NovelDomain.ProseRevisionTest do
              ])
   end
 
+  test "document storage retains the exact block sequence, literal markup and whitespace" do
+    original = "  # 字面标题 e\u0301\r\n\r正文\n\t  "
+
+    expected = %{
+      "schema_version" => "prose-document/v1",
+      "blocks" => [
+        %{"kind" => "text", "text" => "  # 字面标题 e\u0301"},
+        %{"kind" => "line_break", "text" => "\r\n\r"},
+        %{"kind" => "text", "text" => "正文"},
+        %{"kind" => "line_break", "text" => "\n"},
+        %{"kind" => "text", "text" => "\t  "}
+      ]
+    }
+
+    assert ProseDocument.to_data(ProseDocument.from_text(original)) == expected
+    assert {:ok, document} = ProseDocument.from_data(expected)
+    assert ProseDocument.to_text(document) == original
+    assert ProseDocument.to_data(document) == expected
+
+    appended = ProseDocument.append(document, "\n\n", "续写\r\n ")
+    assert ProseDocument.to_text(appended) == original <> "\n\n续写\r\n "
+    assert {:ok, ^appended} = ProseDocument.from_data(ProseDocument.to_data(appended))
+
+    assert :error =
+             ProseDocument.from_data(
+               put_in(expected, ["blocks"], [
+                 %{"kind" => "line_break", "text" => "非换行"}
+               ])
+             )
+  end
+
   defp chapter(bodies) do
     scenes =
       Enum.with_index(bodies, 1)
       |> Enum.map(fn {body, n} ->
-        %{id: "scene-#{n}", seq: n, draft_id: "draft-#{n}", revision: 1, content: body}
+        %{
+          id: "scene-#{n}",
+          seq: n,
+          draft_id: "draft-#{n}",
+          revision: 1,
+          content: body,
+          document: ProseDocument.from_text(body)
+        }
       end)
 
     %{scenes: scenes, content: Enum.join(bodies, "\n\n")}

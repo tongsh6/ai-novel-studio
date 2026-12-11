@@ -101,7 +101,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
       |> Draft.changeset(%{
         work_id: work.id,
         scene_id: e.scene.id,
-        content: "已采纳正文#{e.n}。",
+        document: NovelDomain.ProseDocument.from_text("已采纳正文#{e.n}。"),
         status: Enums.AdoptionStatus.accepted(),
         revision: 1
       })

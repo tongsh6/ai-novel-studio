@@ -34,7 +34,7 @@ defmodule NovelDomain.CoreDomainTest do
       "c1" => [
         %{title: "内部场名甲", content: "风雪压城。"},
         %{title: "未写场名", content: ""},
-        %{title: "内部场名乙", content: "【作者正文小标题】\n刀光一闪。"}
+        %{title: "内部场名乙", content: "【作者正文小标题】\n刀光一闪。 \r\n\n\t"}
       ]
     }
 
@@ -47,6 +47,7 @@ defmodule NovelDomain.CoreDomainTest do
     assert doc =~ "雪夜长刀"
     assert doc =~ "第一卷"
     assert doc =~ "风雪压城。\n\n【作者正文小标题】\n刀光一闪。"
+    assert String.ends_with?(doc, "刀光一闪。 \r\n\n\t\n")
     refute doc =~ "内部场名甲"
     refute doc =~ "内部场名乙"
     refute doc =~ "未写场名"

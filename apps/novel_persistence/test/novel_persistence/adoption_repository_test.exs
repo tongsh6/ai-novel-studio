@@ -531,7 +531,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       |> Draft.changeset(%{
         work_id: work.id,
         scene_id: scene.id,
-        content: other,
+        document: NovelDomain.ProseDocument.from_text(other),
         status: AdoptionStatus.accepted()
       })
       |> Repo.insert()
@@ -712,7 +712,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       WHEN OLD.id = '#{row.id}'
       BEGIN
         SELECT CASE
-          WHEN EXISTS(SELECT 1 FROM drafts WHERE work_id = '#{work_id}' AND content = '#{body}')
+          WHEN EXISTS(SELECT 1 FROM drafts WHERE work_id = '#{work_id}' AND json_array_length(document, '$.blocks') = 1 AND json_extract(document, '$.blocks[0].kind') = 'text' AND json_extract(document, '$.blocks[0].text') = '#{body}')
           THEN RAISE(ABORT, 'candidate_decision_rejected_after_effect')
           ELSE RAISE(ABORT, 'expected_prose_effect_missing')
         END;
@@ -761,8 +761,10 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       assert Enum.sort(Enum.map(receipts, fn {:ok, receipt} -> receipt.action_status end)) ==
                ["adopted", "already_resolved"]
 
-      assert [%Draft{content: ^body}] =
+      assert [%Draft{document: document}] =
                Repo.all(from(d in Draft, where: d.work_id == ^work_id))
+
+      assert NovelDomain.ProseDocument.to_text(document) == body
 
       inbox = AdoptionRepository.inbox(work_id)
       assert inbox.pending_adoptions == []

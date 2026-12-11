@@ -718,7 +718,16 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       summary: nil,
       chapter_summary: nil,
       content: text,
-      scenes: [%{id: "scene", seq: 1, draft_id: "draft", revision: 1, content: text}]
+      scenes: [
+        %{
+          id: "scene",
+          seq: 1,
+          draft_id: "draft",
+          revision: 1,
+          content: text,
+          document: NovelDomain.ProseDocument.from_text(text)
+        }
+      ]
     }
 
     read = fn offset, call ->

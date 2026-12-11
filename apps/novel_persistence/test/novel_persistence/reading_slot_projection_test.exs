@@ -1,7 +1,7 @@
 defmodule NovelPersistence.ReadingSlotProjectionTest do
   use ExUnit.Case, async: true
 
-  alias NovelDomain.{ExportDocument, StructureProposal, WorkStructure}
+  alias NovelDomain.{ExportDocument, ProseDocument, StructureProposal, WorkStructure}
   alias NovelFoundation.ID
   alias NovelPersistence.{ProseSearchRepo, ReadingProjectionRepo}
 
@@ -52,7 +52,13 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
 
     drafts =
       Map.new([{s1, "雨落渡口。"}, {s2, "打开旧账。"}, {s3, "证人开口。"}], fn {scene, text} ->
-        {scene.id, %{id: ID.uuid(), scene_id: scene.id, revision: 1, content: text}}
+        {scene.id,
+         %{
+           id: ID.uuid(),
+           scene_id: scene.id,
+           revision: 1,
+           document: ProseDocument.from_text(text)
+         }}
       end)
 
     %{
@@ -122,6 +128,66 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     assert md =~ "章节总数：2"
   end
 
+  test "SQLite document encoding preserves source identity, chapter bytes and search version" do
+    x = fixture()
+    text = "字面 # 标题 e\u0301\r\n\r  "
+    first = x.drafts[x.s1.id]
+    doc = ProseDocument.from_text(text)
+    type = NovelPersistence.ProseDocumentType
+    adapter = Ecto.Adapters.SQLite3
+
+    assert {:ok, json} = Ecto.Type.adapter_dump(adapter, type, doc)
+    assert Jason.decode!(json)["schema_version"] == "prose-document/v1"
+    assert {:ok, ^doc} = Ecto.Type.adapter_load(adapter, type, json)
+    assert :error = Ecto.Type.adapter_load(adapter, type, Jason.encode!(text))
+    drafts = put_in(x.drafts, [x.s1.id, :document], doc)
+
+    body = text <> "\n\n打开旧账。"
+    source_hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+    second = x.drafts[x.s2.id]
+
+    base_hash =
+      :crypto.hash(
+        :sha256,
+        :erlang.term_to_binary(
+          {x.a.id,
+           [
+             {x.s1.id, first.id, first.revision, text},
+             {x.s2.id, second.id, second.revision, "打开旧账。"}
+           ]}
+        )
+      )
+      |> Base.encode16(case: :lower)
+
+    summaries = %{x.a.id => [%{revision_base: source_hash, summary_text: "既有摘要"}]}
+
+    assert {:ok, %{chapters: [a, b]}} =
+             ReadingProjectionRepo.project(x.state, drafts, summaries, "雨渡")
+
+    assert a.content == body
+    assert a.source_hash == source_hash
+    assert a.base_hash == base_hash
+    assert a.chapter_summary == "既有摘要"
+    assert hd(a.scenes).document == doc
+
+    # A pure storage cutover must not revoke existing source fingerprints.
+    text_scenes = Enum.map(a.scenes, &Map.delete(&1, :document))
+
+    version =
+      :crypto.hash(
+        :sha256,
+        :erlang.term_to_binary(
+          {a.id, a.title, a.seq, a.chapter_seq_complete, a.volume_ref, a.slot_ref, base_hash,
+           text_scenes},
+          [:deterministic]
+        )
+      )
+      |> Base.encode16(case: :lower)
+
+    assert {_, _, _, ^body, ^version} =
+             Enum.find(ProseSearchRepo.projection_rows([a, b]), &(elem(&1, 0) == a.id))
+  end
+
   test "an actual empty chapter correction preserves assets and does not accept a stale or written target" do
     x = fixture()
 
@@ -163,7 +229,12 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     assert {:error, :slot_binding_stale} = AuthorActionInput.empty_chapter_plan(empty, stale)
 
     drafts =
-      Map.put(x.drafts, scene.id, %{id: ID.uuid(), scene_id: scene.id, revision: 1, content: "。"})
+      Map.put(x.drafts, scene.id, %{
+        id: ID.uuid(),
+        scene_id: scene.id,
+        revision: 1,
+        document: ProseDocument.from_text("。")
+      })
 
     assert {:ok, %{chapters: [_, written, _]}} =
              ReadingProjectionRepo.project(state, drafts, %{}, "雨渡")
@@ -200,9 +271,9 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
 
     drafts =
       x.drafts
-      |> put_in([x.s1.id, :content], blank)
-      |> put_in([x.s2.id, :content], literal)
-      |> put_in([x.s3.id, :content], blank)
+      |> put_in([x.s1.id, :document], ProseDocument.from_text(blank))
+      |> put_in([x.s2.id, :document], ProseDocument.from_text(literal))
+      |> put_in([x.s3.id, :document], ProseDocument.from_text(blank))
 
     assert {:ok, %{toc: toc, chapters: [a, b]} = actual} =
              ReadingProjectionRepo.project(x.state, drafts, %{}, "雨渡")
