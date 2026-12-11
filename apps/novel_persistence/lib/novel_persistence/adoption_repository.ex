@@ -90,6 +90,23 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Current pending prose source from the same authoritative adoption record."
+  def pending_prose_candidate(work_id, artifact_id) do
+    case candidate_record(work_id, artifact_id) do
+      {_,
+       %{
+         "artifact_type" => "prose_fragment",
+         "adoption_status" => "TENTATIVE",
+         "payload" => payload
+       } = entry} ->
+        with {:ok, _body} <- ProseCandidate.revision_body(payload),
+             do: {:ok, Map.put(entry, "work_id", work_id)}
+
+      _ ->
+        {:error, :candidate_revision_unavailable}
+    end
+  end
+
   @doc "Read the stored basis of a real work-scoped candidate, not user-provided observation IDs."
   def candidate_materials(work_id, artifact_id) do
     case candidate_record(work_id, artifact_id) do

@@ -89,6 +89,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "propose_world_setting" => "世界观设定候选",
       "read_archive" => "查阅作品档案",
       "read_chapter" => "阅读章节正文",
+      "read_prose_candidate" => "阅读待采纳正文",
       "register_author_content" => "登记作者原文",
       "search_prose" => "检索已采纳正文"
     },

@@ -16,7 +16,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.{ProseCandidate, ProseRevision, ProseText}
-  alias NovelPersistence.CreativeMaterialRepo
+  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo}
 
   # One operation contract drives both the advertised shapes and native
   # admission. A position label or a revision-only field is never a creation
@@ -26,7 +26,9 @@ defmodule NovelApplication.ProseTool do
     {"create", ~w(chapter_ref scene_ref body), ~w(base_hash structure reservation_ref)},
     {"append", ~w(chapter_id base_hash body), []},
     {"replace_scope", ~w(chapter_id base_hash body), []},
-    {"replace_segments", ~w(chapter_id base_hash items), []}
+    {"replace_segments", ~w(chapter_id base_hash items), []},
+    {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
+    {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
   ]
 
   def spec do
@@ -37,8 +39,10 @@ defmodule NovelApplication.ProseTool do
       "reservation_ref" => string("仅当填充实际未采纳的共同空章位置提案时，复制 artifact:ref。"),
       "structure" => creation_structure_schema(),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
+      "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
+      "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
       "used_materials" => CreativeMaterialBasis.selection_schema(),
-      "body" => string("创建、追加或整章替换的正文。"),
+      "body" => string("创建、追加、整章或整份候选替换的正文。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(@mode_fields, &elem(&1, 0))},
       "items" => %{
         "type" => "array",
@@ -49,9 +53,9 @@ defmodule NovelApplication.ProseTool do
               "target_segment_refs" => %{
                 "type" => "array",
                 "minItems" => 1,
-                "items" => string("复制 read_chapter 的 segments.ref。")
+                "items" => string("复制对应原文读取的 segments.ref。")
               },
-              "body" => string("只替换这些连续源区间的正文，保留需要的换行。")
+              "body" => %{"type" => "string", "description" => "只替换这些连续源区间，保留必要换行；候选局部删除可用空串。"}
             },
             ~w(target_segment_refs body)
           )
@@ -72,9 +76,9 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v5",
+      schema_version: "propose_prose/v6",
       description:
-        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组，不因引用失败丢弃实际采用的正式依据。已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据，无须模型再提交位置回执。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
+        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组；修订候选保留其原材料依据并追加实际新依据；不因引用失败丢弃实际采用的正式依据。已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
     }
   end
@@ -120,7 +124,35 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def prepare(args, context, author_source \\ nil) do
+  def prepare(args, context, author_source \\ nil)
+
+  def prepare(%{"mode" => mode} = args, context, nil)
+      when mode in ["revise_candidate_segments", "replace_candidate"] do
+    with :ok <- validate_input(args),
+         {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+         {:ok, basis} <-
+           CreativeMaterialBasis.bind(
+             context.work_id,
+             context[:actual_request],
+             args["used_materials"]
+           ),
+         {:ok, candidate} <-
+           prepare_candidate_revision(args, entry, context[:actual_request], basis),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, candidate["material_basis"]),
+         :ok <-
+           ReadingProjectionService.verify_prose_position(
+             context.work_id,
+             candidate["position_basis"]
+           ) do
+      {:ok, candidate}
+    end
+  end
+
+  def prepare(%{"mode" => mode}, _context, _source)
+      when mode in ["revise_candidate_segments", "replace_candidate"],
+      do: {:error, :candidate_revision_unavailable}
+
+  def prepare(args, context, author_source) do
     with :ok <- validate_input(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind(
@@ -136,6 +168,178 @@ defmodule NovelApplication.ProseTool do
          {:ok, candidate} <- ProseCandidate.build(plan, basis) do
       {:ok, candidate}
     end
+  end
+
+  @doc "Read only the current pending candidate in the actual work."
+  def candidate_source(work_id, "artifact:" <> id) when id != "",
+    do: AdoptionRepository.pending_prose_candidate(work_id, id)
+
+  def candidate_source(_, _), do: {:error, :candidate_revision_unavailable}
+
+  def candidate_read_spec do
+    %{
+      name: "read_prose_candidate",
+      schema_version: "read_prose_candidate/v1",
+      description:
+        "读取本会话实际待采纳的普通正文候选原文，不是已采纳正文。复制真实提案回执的 artifact:ref；按 next_offset 续读。局部修改使用本轮实际供应的 segments.ref 和 base_hash，整稿替换须本轮读全。已裁决或结构化替换项不可作此普通候选来源。",
+      input_schema:
+        object(
+          %{
+            "candidate_ref" => string("实际 artifact:ref"),
+            "offset" => %{"type" => "integer", "minimum" => 0}
+          },
+          ["candidate_ref"]
+        )
+    }
+  end
+
+  def read_candidate(args, call_id, context) do
+    with true <-
+           Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
+         {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+         true <-
+           entry["source_session_id"] == context.session_id ||
+             {:error, :candidate_revision_session_required},
+         {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
+      {:ok, observation}
+    end
+  end
+
+  @doc "Project the real candidate body without creating a synthetic chapter or draft."
+  def candidate_observation(entry, call_id, offset) do
+    with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
+         {:ok, page} <- ProseRevision.page(body, offset) do
+      ref = "artifact:" <> entry["artifact_id"]
+      hash = ProseCandidate.body_hash(body)
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
+         source_refs: [%{ref: ref, label: entry["title"]}],
+         versions: RequestIR.Observation.version_binding(call_id, hash),
+         coverage: %{
+           "kind" => "character_range",
+           "offset" => page.offset,
+           "returned" => (page.next_offset || page.total_chars) - page.offset,
+           "total" => page.total_chars
+         },
+         next_offset: page.next_offset,
+         content: %{
+           "tool" => "read_prose_candidate",
+           "material_kind" => "pending_prose",
+           "candidate_ref" => ref,
+           "base_hash" => hash,
+           "source_session_id" => entry["source_session_id"],
+           "source_turn_ref" => entry["source_turn_ref"],
+           "source_tool_result_ref" => entry["source_tool_result_ref"],
+           "segments" =>
+             RequestIR.json_value(Enum.map(page.segments, &Map.take(&1, [:ref, :text]))),
+           "offset" => page.offset,
+           "total_chars" => page.total_chars,
+           "next_offset" => page.next_offset,
+           "summary" => "待采纳正文《#{entry["title"]}》；按 segments 读取实际原文，不是作品事实。"
+         }
+       }}
+    end
+  end
+
+  @doc "Derive a candidate using current source, actual selected observation pages and the unchanged execution plan."
+  def prepare_candidate_revision(args, entry, %RequestIR{supply: %{}} = request, basis) do
+    with :ok <- validate_input(args),
+         true <-
+           entry["work_id"] == request.run[:work_id] || {:error, :candidate_revision_unavailable},
+         true <-
+           (entry["adoption_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment") ||
+             {:error, :candidate_revision_unavailable},
+         true <-
+           entry["source_session_id"] == request.run[:session_id] ||
+             {:error, :candidate_revision_session_required},
+         true <-
+           args["candidate_ref"] == "artifact:" <> entry["artifact_id"] ||
+             {:error, :candidate_revision_unavailable},
+         payload = entry["payload"],
+         {:ok, original} <- ProseCandidate.revision_body(payload),
+         hash = ProseCandidate.body_hash(original),
+         true <- hash == args["candidate_base_hash"] || {:error, :stale_candidate_base},
+         seen = supplied_candidate_refs(request, entry, hash),
+         {:ok, body, refs} <- candidate_replacement(args, original, seen),
+         true <- body != original || {:error, :candidate_revision_no_change} do
+      plan =
+        payload
+        |> Map.drop(["origin", "author_source"])
+        |> Map.put("body", body)
+        |> Map.put("revision_of", %{
+          "artifact_ref" => args["candidate_ref"],
+          "base_hash" => hash,
+          "source_session_id" => entry["source_session_id"],
+          "source_turn_ref" => entry["source_turn_ref"],
+          "source_tool_result_ref" => entry["source_tool_result_ref"],
+          "observation_refs" => refs
+        })
+
+      ProseCandidate.build(plan, Enum.uniq(payload["material_basis"] ++ basis))
+    end
+  end
+
+  def prepare_candidate_revision(_, _, _, _), do: {:error, :candidate_read_required}
+
+  defp candidate_replacement(
+         %{"mode" => "revise_candidate_segments", "items" => items},
+         original,
+         seen
+       ) do
+    with {:ok, body} <- ProseRevision.apply(original, items),
+         required = Enum.flat_map(items, & &1["target_segment_refs"]),
+         true <-
+           Enum.all?(required, &Map.has_key?(seen, &1)) || {:error, :candidate_read_required} do
+      {:ok, body, read_refs(seen, required)}
+    end
+  end
+
+  defp candidate_replacement(%{"mode" => "replace_candidate", "body" => body}, original, seen) do
+    required = ProseRevision.references(original)
+
+    with true <- ProseText.present?(body) || {:error, :empty_prose},
+         true <-
+           Enum.all?(required, &Map.has_key?(seen, &1)) || {:error, :candidate_read_required} do
+      {:ok, body, read_refs(seen, required)}
+    end
+  end
+
+  defp supplied_candidate_refs(request, entry, hash) do
+    ref = "artifact:" <> entry["artifact_id"]
+
+    request
+    |> RequestIR.Observation.current_turn_observations()
+    |> Enum.flat_map(fn
+      %{
+        status: status,
+        content: %{
+          "tool" => "read_prose_candidate",
+          "candidate_ref" => ^ref,
+          "base_hash" => ^hash,
+          "source_session_id" => session,
+          "source_turn_ref" => turn,
+          "source_tool_result_ref" => result,
+          "segments" => parts
+        }
+      } = observation
+      when status in ["ok", "partial"] ->
+        if session == entry["source_session_id"] and turn == entry["source_turn_ref"] and
+             result == entry["source_tool_result_ref"] and
+             RequestIR.Observation.source_version(observation) == hash do
+          for %{"ref" => segment} <- parts,
+              is_binary(segment),
+              do: {segment, RequestIR.Observation.identity(observation)}
+        else
+          []
+        end
+
+      _ ->
+        []
+    end)
+    |> Map.new()
   end
 
   # Verbatim author content is not a new literary generation. Preserve its
@@ -386,7 +590,7 @@ defmodule NovelApplication.ProseTool do
     do: "请先完整读取实际结构目标 #{target}，再组合正文候选的结构操作。"
 
   def error_message(:invalid_prose_mode),
-    do: "请选择 create、append、replace_scope 或 replace_segments 中与真实创作意图一致的一项。"
+    do: "请选择与真实创作意图及目标一致的正文操作 mode；待采纳稿使用候选修订，不使用正式章场引用。"
 
   def error_message(:stale_prose_base),
     do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
@@ -399,7 +603,23 @@ defmodule NovelApplication.ProseTool do
 
   def error_message(:invalid_prose_target),
     do:
-      "chapter_ref 必须是章对象，scene_ref 必须是该章内的场对象；同候选用对应 create_attach.as 的 local:key，而非 reserve 的位置别名。实际层级 work→volume→chapter→scene，work 下不是章。核对 kind 与父级，不要只改别名。"
+      "chapter_ref 必须是章对象，scene_ref 必须是该章内的场对象；同候选用对应 create_attach.as 的 local:key，而非 reserve 的位置别名。待采纳稿的拟建章场不是正式对象；修改已有候选先 read_prose_candidate。核对 kind 与父级，不要只改别名。"
+
+  def error_message(:candidate_revision_unavailable),
+    do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"
+
+  def error_message(:candidate_revision_session_required),
+    do: "请在该候选的来源会话继续定向修订，以保留实际材料依据；不要冒充当前会话的已读来源。"
+
+  def error_message(:stale_candidate_base),
+    do: "候选正文基线已变化，请重新读取真实待采纳候选。"
+
+  def error_message(:candidate_read_required),
+    do: "请先在本轮 read_prose_candidate 读取确切候选和实际选段；整稿替换须读全同一版本。"
+
+  def error_message(:candidate_revision_no_change), do: "此次修订没有改变候选正文。"
+
+  def error_message(:invalid_prose_input), do: "正文读取参数不符合实际工具契约。"
 
   def error_message(:invalid_local_structure_ref),
     do:

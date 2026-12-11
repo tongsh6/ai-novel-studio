@@ -37,6 +37,19 @@ defmodule NovelDomain.ProseCandidate do
 
   def qualified?(_), do: false
 
+  @doc "A current single-body candidate is a text source, not an existing chapter."
+  def revision_body(%{"body" => body, "mode" => mode} = payload)
+      when is_binary(body) and mode in ["create", "append", "replace_scope"] do
+    if qualified?(payload) and ProseText.present?(body),
+      do: {:ok, body},
+      else: {:error, :invalid_prose_candidate}
+  end
+
+  def revision_body(_), do: {:error, :candidate_revision_unavailable}
+
+  def body_hash(body) when is_binary(body),
+    do: :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+
   defp revision_plan?(
          %{"chapter_id" => id, "base_hash" => hash, "observation_refs" => refs, "mode" => mode} =
            candidate

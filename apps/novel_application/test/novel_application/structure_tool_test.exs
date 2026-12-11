@@ -686,4 +686,87 @@ defmodule NovelApplication.StructureToolTest do
                context
              )
   end
+
+  test "a revision keeps the actual original creation plan and only one alternative can materialize" do
+    alias NovelApplication.ProseTool
+    alias NovelDomain.{ProseCandidate, ProseCreation}
+    alias NovelCommon.RequestIR.MessageCoverage
+
+    x = fixture()
+    original = "前文。\r\n今日归来。\r\n结尾。"
+    plan = prose_candidate(x.state, x.a, "归来", original)
+    assert {:ok, payload} = ProseCandidate.build(Map.put(plan, "observation_refs", []), [])
+
+    entry = %{
+      "artifact_id" => "pending",
+      "artifact_type" => "prose_fragment",
+      "adoption_status" => "TENTATIVE",
+      "work_id" => x.state.work_id,
+      "source_session_id" => "session",
+      "source_turn_ref" => "earlier-turn",
+      "source_tool_result_ref" => "earlier-call",
+      "title" => "归来",
+      "payload" => payload
+    }
+
+    assert {:ok, observation} = ProseTool.candidate_observation(entry, "candidate-read", 0)
+
+    input = %{
+      "mode" => "revise_candidate_segments",
+      "candidate_ref" => "artifact:pending",
+      "candidate_base_hash" => observation.content["base_hash"],
+      "used_materials" => [],
+      "items" => [%{"target_segment_refs" => ["s2"], "body" => "次日归来。\r\n"}]
+    }
+
+    source = request(x.state, nil)
+
+    run =
+      Map.merge(source.run, %{
+        session_id: "session",
+        workspace_id: x.state.work_id,
+        parent_turn_ref: "turn"
+      })
+
+    messages =
+      source.messages ++
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(
+              "read_prose_candidate",
+              %{"candidate_ref" => "artifact:pending"},
+              "candidate-read",
+              "read_prose_candidate/v1"
+            )
+          ]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.observation_block("candidate-read", observation)
+          ])
+        ]
+
+    source = %{source | run: run, messages: MessageCoverage.annotate(messages, run)}
+    assert {:ok, supplied} = RequestIR.select_supply(source)
+    assert {:ok, revised} = ProseTool.prepare_candidate_revision(input, entry, supplied, [])
+    assert revised["body"] == "前文。\r\n次日归来。\r\n结尾。"
+    assert revised["revision_of"]["artifact_ref"] == "artifact:pending"
+    assert revised["revision_of"]["observation_refs"] == ["observation:candidate-read"]
+    assert Map.drop(revised, ["body", "revision_of"]) == Map.delete(payload, "body")
+    assert x.state.chapters == [] and x.state.scenes == []
+
+    for {chosen, other} <- [{payload, revised}, {revised, payload}] do
+      assert {:ok, committed} = StructureProposal.replay(x.state, chosen["structure"])
+      assert :ok = ProseCreation.verify_target(committed.next, chosen)
+
+      assert {:error, _} =
+               ProseCreation.current_base(
+                 committed.next,
+                 other["chapter_id"],
+                 other["scene_id"],
+                 other["base_hash"],
+                 nil
+               )
+
+      assert {:error, _} = StructureProposal.replay(committed.next, other["structure"])
+    end
+  end
 end

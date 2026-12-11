@@ -534,4 +534,218 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, :stale_prose_base} =
              ProseTool.prepare_revision(Map.put(append, "base_hash", "old-base"), chapter, full)
   end
+
+  test "pending-body revision binds same-work, same-session, exact candidate and current supplied segments" do
+    alias NovelApplication.ProseTool
+    alias NovelDomain.{ProseCandidate, ProseRevision}
+    body = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
+
+    old_basis = %{
+      "kind" => "chapter",
+      "ref" => "chapter:a",
+      "version" => "v",
+      "observation_refs" => ["observation:prior"]
+    }
+
+    plan = %{
+      "mode" => "append",
+      "chapter_id" => "chapter-a",
+      "chapter_title" => "第一章",
+      "base_hash" => "formal-base",
+      "observation_refs" => ["observation:formal-read"],
+      "body" => body
+    }
+
+    assert {:ok, payload} = ProseCandidate.build(plan, [old_basis])
+
+    entry = %{
+      "artifact_id" => "pending-a",
+      "artifact_type" => "prose_fragment",
+      "adoption_status" => "TENTATIVE",
+      "work_id" => @run.work_id,
+      "source_session_id" => @run.session_id,
+      "source_turn_ref" => "earlier-turn",
+      "source_tool_result_ref" => "earlier-call",
+      "title" => "第一章",
+      "payload" => payload
+    }
+
+    assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
+
+    read =
+      {"read_prose_candidate", %{"candidate_ref" => "artifact:pending-a"},
+       "read_prose_candidate/v1", obs}
+
+    {unsupplied, supplied} = request([read])
+
+    input = %{
+      "mode" => "revise_candidate_segments",
+      "candidate_ref" => "artifact:pending-a",
+      "candidate_base_hash" => ProseCandidate.body_hash(body),
+      "used_materials" => [],
+      "items" => [%{"target_segment_refs" => ["s3"], "body" => "新句。\r\n"}]
+    }
+
+    assert {:ok, new} = ProseTool.prepare_candidate_revision(input, entry, supplied, [])
+    assert new["body"] == "开篇。\r\n重复。\r\n新句。\r\n末尾。"
+    assert new["base_hash"] == "formal-base"
+    assert new["material_basis"] == [old_basis]
+    assert new["observation_refs"] == ["observation:formal-read"]
+    assert new["revision_of"]["observation_refs"] == ["observation:candidate-read"]
+    assert payload["body"] == body
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(input, entry, unsupplied, [])
+
+    assert {:error, :stale_candidate_base} =
+             ProseTool.prepare_candidate_revision(
+               Map.put(input, "candidate_base_hash", "stale"),
+               entry,
+               supplied,
+               []
+             )
+
+    assert {:error, :candidate_revision_unavailable} =
+             ProseTool.prepare_candidate_revision(
+               input,
+               Map.put(entry, "adoption_status", "DISCARDED"),
+               supplied,
+               []
+             )
+
+    assert {:error, :candidate_revision_unavailable} =
+             ProseTool.prepare_candidate_revision(
+               input,
+               Map.put(entry, "work_id", "another"),
+               supplied,
+               []
+             )
+
+    assert {:error, :candidate_revision_session_required} =
+             ProseTool.prepare_candidate_revision(
+               input,
+               Map.put(entry, "source_session_id", "another"),
+               supplied,
+               []
+             )
+
+    other = Map.put(entry, "artifact_id", "pending-b")
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(
+               Map.put(input, "candidate_ref", "artifact:pending-b"),
+               other,
+               supplied,
+               []
+             )
+
+    {_, prior_turn} =
+      request([read], [RequestIR.message(:user, :author, [RequestIR.text_block("新一轮")])])
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(input, entry, prior_turn, [])
+
+    assert {:error, :invalid_prose_segments} =
+             ProseTool.prepare_candidate_revision(
+               Map.update!(input, "items", &(&1 ++ &1)),
+               entry,
+               supplied,
+               []
+             )
+
+    assert {:ok, deleted} =
+             ProseTool.prepare_candidate_revision(
+               put_in(input, ["items", Access.at(0), "body"], ""),
+               entry,
+               supplied,
+               []
+             )
+
+    assert deleted["body"] == "开篇。\r\n重复。\r\n末尾。"
+
+    assert {:error, :empty_prose} =
+             ProseRevision.apply(body, [
+               %{"target_segment_refs" => ProseRevision.references(body), "body" => ""}
+             ])
+
+    assert {:error, :candidate_revision_no_change} =
+             ProseTool.prepare_candidate_revision(
+               put_in(input, ["items", Access.at(0), "body"], "重复。\r\n"),
+               entry,
+               supplied,
+               []
+             )
+
+    assert {:error, {:creative_material_required, _}} =
+             CreativeMaterialBasis.bind(@run.work_id, supplied, [
+               selection("candidate-read", "artifact:pending-a")
+             ])
+  end
+
+  test "whole pending rewrite needs complete current pages, and local edit cannot use an unread page" do
+    alias NovelApplication.ProseTool
+    alias NovelDomain.ProseCandidate
+    body = String.duplicate("甲", 6_005) <> "\n末句。"
+
+    plan = %{
+      "mode" => "replace_scope",
+      "chapter_id" => "a",
+      "base_hash" => "formal",
+      "observation_refs" => ["observation:formal"],
+      "body" => body
+    }
+
+    assert {:ok, payload} = ProseCandidate.build(plan, [])
+
+    entry = %{
+      "artifact_id" => "long",
+      "artifact_type" => "prose_fragment",
+      "adoption_status" => "TENTATIVE",
+      "work_id" => @run.work_id,
+      "source_session_id" => @run.session_id,
+      "source_turn_ref" => "prev",
+      "source_tool_result_ref" => "prev-call",
+      "title" => "长稿",
+      "payload" => payload
+    }
+
+    assert {:ok, first} = ProseTool.candidate_observation(entry, "first", 0)
+    assert {:ok, last} = ProseTool.candidate_observation(entry, "last", first.next_offset)
+
+    read = fn o ->
+      {"read_prose_candidate",
+       %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
+       "read_prose_candidate/v1", o}
+    end
+
+    {_, partial} = request([read.(last)])
+    {_, full} = request([read.(first), read.(last)])
+
+    input = %{
+      "mode" => "replace_candidate",
+      "candidate_ref" => "artifact:long",
+      "candidate_base_hash" => first.content["base_hash"],
+      "body" => "作者要求的全新整稿。",
+      "used_materials" => []
+    }
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(input, entry, partial, [])
+
+    assert {:ok, replacement} = ProseTool.prepare_candidate_revision(input, entry, full, [])
+    assert replacement["body"] == "作者要求的全新整稿。"
+    assert replacement["mode"] == "replace_scope" and replacement["base_hash"] == "formal"
+
+    local =
+      input
+      |> Map.delete("body")
+      |> Map.put("mode", "revise_candidate_segments")
+      |> Map.put("items", [%{"target_segment_refs" => ["s1"], "body" => "首段。"}])
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(local, entry, partial, [])
+
+    assert {:ok, local_result} = ProseTool.prepare_candidate_revision(local, entry, full, [])
+    assert local_result["body"] == "首段。" <> String.duplicate("甲", 4_805) <> "\n末句。"
+  end
 end

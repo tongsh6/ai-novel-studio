@@ -115,6 +115,7 @@ defmodule NovelApplication.AgentTools do
           }
         }
       },
+      ProseTool.candidate_read_spec(),
       ProseTool.spec(),
       OutlineTool.spec(),
       StructureTool.spec(),
@@ -256,6 +257,7 @@ defmodule NovelApplication.AgentTools do
     case name do
       "read_archive" -> exec_declared_archive(work_id, args, call_id, context)
       "read_chapter" -> exec_read_chapter(work_id, args, call_id)
+      "read_prose_candidate" -> exec_read_prose_candidate(args, call_id, context)
       "search_prose" -> exec_search_prose(work_id, args, call_id)
       "session_message_read" -> exec_history_read(context, args, call_id)
       "propose_prose" -> exec_propose_prose(args, call_id, context)
@@ -274,6 +276,17 @@ defmodule NovelApplication.AgentTools do
   def execute(name, _invalid_args, call_id, context)
       when is_binary(name) and is_map(context) do
     error_result(call_id, "工具参数必须是 JSON 对象，请纠正参数。", :invalid_tool_arguments)
+  end
+
+  defp exec_read_prose_candidate(args, call_id, context) do
+    case ProseTool.read_candidate(args, call_id, context) do
+      {:ok, observation} ->
+        %{observation: observation, artifact: nil, question: nil}
+
+      {:error, reason} ->
+        {message, code} = ProseTool.error_feedback(reason)
+        error_result(call_id, message, code)
+    end
   end
 
   defp exec_history_read(context, args, call_id) do
@@ -575,6 +588,9 @@ defmodule NovelApplication.AgentTools do
   def mutable_source(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}),
     do: {:chapter, id}
 
+  def mutable_source(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
+    do: {:prose_candidate, ref}
+
   def mutable_source(%{content: %{"tool" => "search_prose"}}), do: :prose_search
   def mutable_source(_), do: nil
 
@@ -717,6 +733,12 @@ defmodule NovelApplication.AgentTools do
          do: {:ok, chapter_material_version(chapter)}
   end
 
+  def source_version(work_id, {:prose_candidate, ref}) do
+    with {:ok, entry} <- ProseTool.candidate_source(work_id, ref),
+         {:ok, body} <- NovelDomain.ProseCandidate.revision_body(entry["payload"]),
+         do: {:ok, NovelDomain.ProseCandidate.body_hash(body)}
+  end
+
   def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
 
   @doc "正文观察版本覆盖实际供应的正文、场序、标题、大纲及章摘要。"
@@ -736,6 +758,17 @@ defmodule NovelApplication.AgentTools do
     case ProseTool.prepare(args, context, source) do
       {:ok, payload} ->
         result = exec_propose("prose_fragment", payload, call_id, context, source)
+
+        result =
+          if is_map(payload["revision_of"]) do
+            update_in(
+              result,
+              [:observation, :content],
+              &Map.put(&1, "revision_of", payload["revision_of"])
+            )
+          else
+            result
+          end
 
         if payload["mode"] == "create" do
           update_in(result, [:observation, :content], fn content ->
@@ -1254,9 +1287,12 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp artifact_title("prose_fragment", args),
-    do:
+  defp artifact_title("prose_fragment", args) do
+    title =
       args["chapter_title"] || (args["chapter_seq"] && "第#{args["chapter_seq"]}章 正文候选") || "正文候选"
+
+    if is_map(args["revision_of"]), do: title <> "（修订稿）", else: title
+  end
 
   defp artifact_title("outline", args), do: args["title"] || "大纲规划候选"
   defp artifact_title("structure", args), do: args["title"] || "作品结构候选"
