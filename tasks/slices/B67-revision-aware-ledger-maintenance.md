@@ -14,6 +14,8 @@
 
 **2026-12-11 P1 实际摘要版本核查（基线 `50561b2c`，仅取证）**：同一《雾渡》第一章真实多次修订与追加后，三份旧章摘要均为 SUPERSEDED，对应正文哈希 `4fbfc627…` / `228ca546…` / `39f9f7e6…`；当前章摘要 `392cff2d-6656-44e0-862d-ce5a47ecc5c9` ACCEPTED，`revision_base=617bce15fec104b0446cdbe70f8a32db57d0db1ddec561c7a4d011338c8f457b`，与实际当前已采纳第一章全文 SHA256 完全一致。第二章真实采纳后也生成当前 ACCEPTED 摘要，`revision_base=81fca3d3c7324f9816878a548923d629a901ddcb158379926103c4838cdad26f` 与该章实际正文一致。现 `ChapterSummaryMaintenance` 按当前 source_hash 读取整章、`ChapterSummaryRepo.replace_if_current` 条件落库、`ReadingProjectionRepo.chapter_projection` 按 source_hash 选现行摘要，当前样本的版本维护正确；此前「去世八日后抵达」旧摘要已非当前摘要，但当前自动摘要「父亲沈怀舟已下葬逾时」仍有语义偏差，后继模型回复还误称旧摘要未更新。本次第二章正文保持父亲尚待安葬，不能将模型表达直接认定为应用版本故障，也不能用哈希一致替代文学事实正确性。该 Run 仅实际读取结构，未直接重读第一章，未证明后继模型实际取得/使用当前摘要或跨章独立依据；B67 其余原义务不代签，按作者当前阶段裁决优先实际应用能力。证据见 P1 `artifacts/slice-verify/p1-scenes-20261210/chapter-two-created-adopted.json`（SHA256 `5ca169ad89c3e3a1fcacf7aa5031ea6753685bb80bd3cbd27dbf3e2dd93ffb2e`）。未修改生产代码、未专项优化模型或 Token。
 
+**2026-12-11 第四章采纳后第五章实证（仅取证）**：四章当前 ACCEPTED 摘要 revision_base 均与实际正式正文匹配；第四章作者修改后采纳的完整 2933 字符实际通过提交时 author_decisions 进入第五章初稿及修订五次工具物理请求，核 SHA256 与当前正式正文相等。未重新 read_chapter 第四章，未声明当前正式第四章材料依据，不等于内容未供给，也不证明模型正确使用。第一、二章有误的摘要语义及原文均曾实际供应，未证导致本次文学偏差；勿将语义缺陷误归版本失效。原独立时点来源、旧依据资格与摘要维护的证明义务保持，实际新的旧章修订场景到来时继续核。证据及唯一候选修订差额归 [P1 第五章检查点](VS00D-G-GAP-RECONCILIATION.md#第五章事实核查与重复候选修订差额2026-12-11)；不重做已证摘要版本机制。
+
 以下为旧账面实现的历史分工与证据。
 
 ## 1. 作者场景与已有证据
