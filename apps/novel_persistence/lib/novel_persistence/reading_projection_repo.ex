@@ -98,15 +98,13 @@ defmodule NovelPersistence.ReadingProjectionRepo do
         ],
         select: %{
           id: d.id,
-          scene_id: d.scene_id,
-          revision: d.revision,
-          document: d.document,
-          inserted_at: d.inserted_at,
           rank: over(row_number(), :scene_order)
         }
       )
 
-    from(d in subquery(ranked), where: d.rank == 1)
+    # Rank identities, then load the actual schema fields. A map subquery
+    # erases the custom document type when the adapter loads its result.
+    from(d in Draft, join: r in subquery(ranked), on: r.id == d.id and r.rank == 1)
   end
 
   defp latest_drafts(_work, []), do: %{}

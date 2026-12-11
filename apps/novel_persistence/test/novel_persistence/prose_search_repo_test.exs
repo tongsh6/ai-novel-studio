@@ -60,6 +60,11 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       {scene, _slot} = attach(work_id, :scene, {:chapter, chapter.id}, "场2")
 
       insert_draft(work_id, scene.id, last, AdoptionStatus.edited_accepted(), 2)
+      assert {:ok, reading} = ReadingProjectionRepo.chapter_content(chapter.id, work_id)
+      assert [first_doc, last_doc] = Enum.map(reading.scenes, & &1.document)
+      assert first_doc == NovelDomain.ProseDocument.from_text(first)
+      assert last_doc == NovelDomain.ProseDocument.from_text(last)
+
       body = first <> "\n\n" <> last
       second = byte_size(first <> "\n\n")
       first_offset = byte_size("竹叶🍃\r\n")

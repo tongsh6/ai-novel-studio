@@ -585,7 +585,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert revised.content == expected
     assert revised.chapter_summary == nil
     assert revised.base_hash != base.base_hash
-    assert Repo.get!(Draft, first.draft_id).content == original
+
+    assert NovelDomain.ProseDocument.to_text(Repo.get!(Draft, first.draft_id).document) ==
+             original
+
     assert Repo.get!(Draft, first.draft_id).status == AdoptionStatus.superseded()
     assert Repo.get!(Draft, other_draft.id) == other_draft
     assert Enum.map(revised.scenes, & &1.id) == Enum.map(base.scenes, & &1.id)
