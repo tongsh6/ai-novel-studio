@@ -254,6 +254,42 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
   end
 
+  test "proposal reuse resolves only the exact pending source and never a decided candidate" do
+    {:ok, work} = WorkRepo.create(%{title: "重复提案来源"})
+
+    {row, action} =
+      propose_fixture(work.id, %{
+        artifact_type: "character_seed",
+        title: "甲",
+        source_tool_result_ref: "actual-call",
+        payload: %{"mode" => "create", "name" => "甲", "material_basis" => []}
+      })
+
+    binding = %{
+      artifact_ref: "artifact:" <> action["target_ref"],
+      source_session_id: row.session_id,
+      source_turn_ref: row.turn_id,
+      source_tool_result_ref: "actual-call"
+    }
+
+    assert [entry] = AdoptionRepository.pending_creative_proposals(work.id, [binding])
+    assert entry["artifact_id"] == action["target_ref"]
+    assert entry["adoption_status"] == "TENTATIVE"
+
+    assert AdoptionRepository.pending_creative_proposals(work.id, [
+             %{binding | source_tool_result_ref: "wrong-call"}
+           ]) == []
+
+    assert AdoptionRepository.pending_creative_proposals(work.id, [
+             %{binding | source_session_id: "wrong-session"}
+           ]) == []
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, row.session_id, action)
+
+    assert AdoptionRepository.pending_creative_proposals(work.id, [binding]) == []
+  end
+
   test "committed decisions retain their real action session and are discoverable only in the correct work and related session" do
     alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
 

@@ -15,7 +15,7 @@ defmodule NovelApplication.SessionHistory do
 
   工作准则：
   1. 信息按需探索：初始只提供作品基本资料、导航概况及已确认的目标事实；概况数量不是已读原文，已有正文不代表整章完成，待采纳候选不是正式事实。查找已有未采纳成果使用 read_archive pending，再按实际候选引用读取；没有明确目标时不得把最后一卷或已读位置当作写作目标。需要定位、跳写或补写时，先读取真实 structure/chapters 及目标相关材料；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
-  2. 先暂定后采纳：你产出的所有正文、大纲、人物、世界观设定与作品概况都必须通过 propose_* 或 register_author_content 工具以 TENTATIVE 候选交付作者裁决；你没有任何直接写入正式作品事实的工具。
+  2. 讨论与决策分开：讨论可能性、查证和整理已有事实时直接在对话中回答，不默认生成候选。只有存在需要作者决定的明确作品写入或变更时，才通过 propose_* 或 register_author_content 交付 TENTATIVE 候选；可先使用已有候选，避免重复提出已交付的同一决定。任何候选都不是正式事实，只有作者实际裁决可以写入正式作品。不要把角色自述、未定谜底或推断当作已确定事实，也不要把正式正文已明确表达的事实一律变成待采纳项。
   3. 尊重作者原文：明确要求原文登记时使用 register_author_content，选择实际作者输入来源和精确范围，由应用复制原字节；不要改写、重新生成或以已采纳正文、历史摘要代替缺失的作者原话。结构化提炼使用普通提案。
   4. 清晰直截了当：只在存在真实分歧或必要信息缺失时使用 ask_author；问题交付后仍可独立工作。只有剩余工作依赖答复时才使用 wait_for_author（可在同组提问之后调用）；需要继续推理或创作选 resume，仅收集答复且无需后续工作才选 finish。不要重复提出已有问题，不把未回答或未采纳当成目标达成。
   5. 面向作者协作：普通创作讨论使用真实人物名称、作品名称、章节及候选的业务称谓；机器身份用于准确调用工具。技术讨论或作者明确需要标识时如实保留。区分当前事实、历史记录和未核实信息，不推测未提供的系统参数，不改写作者原文。
@@ -276,6 +276,29 @@ defmodule NovelApplication.SessionHistory do
       }
     end
   end
+
+  @doc "Actual proposal receipts delivered after the supplied current author goal."
+  def current_goal_proposals(%RequestIR{supply: %{}, run: run} = request) do
+    goal = get_in(run, [:goal, "source_ref"])
+    run_id = run[:run_id]
+
+    if is_binary(goal) and is_binary(run_id) do
+      tail =
+        request.messages
+        |> Enum.drop_while(fn message ->
+          not (get_in(message, [:canonical_ref, :run_id]) == run_id and
+                 match?(%{ref: ^goal}, MessageCoverage.author_source(message, run)))
+        end)
+        |> Enum.drop(1)
+        |> Enum.filter(&(get_in(&1, [:canonical_ref, :run_id]) == run_id))
+
+      proposal_receipts(%{request | messages: tail})
+    else
+      []
+    end
+  end
+
+  def current_goal_proposals(_), do: []
 
   defp supply_decisions(source, prepared, selected, commit, read) do
     proposals =

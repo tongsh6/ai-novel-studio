@@ -987,6 +987,127 @@ defmodule NovelApplication.SessionHistoryTest do
     assert SessionHistory.supplied_formal_context_basis(source) == nil
   end
 
+  test "exact repetition within the same author goal reuses the actual pending proposal, not a new decision" do
+    alias NovelApplication.AgentTools
+
+    run = %{
+      run_id: "run-repeat",
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1",
+      goal: %{text: "提出一个角色", version: 1, source_ref: "author_input:turn-1"}
+    }
+
+    {source, _} = history_source(run, "提出一个角色", [])
+    parent = self()
+
+    commit = fn sequence, message ->
+      send(parent, {:repeat_basis_commit, sequence, message})
+      {:ok, 1}
+    end
+
+    resolve = fn _, _ -> flunk("no mutable observations") end
+    decisions = fn _, _, _, _ -> {:ok, []} end
+
+    assert {:ok, actual, _} =
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               commit,
+               resolve,
+               decisions,
+               &fixed_formal_basis/1
+             )
+
+    assert_receive {:repeat_basis_commit, 3, original_basis_message}
+
+    context = %{
+      work_id: run.work_id,
+      session_id: run.session_id,
+      turn_id: run.parent_turn_ref,
+      actual_request: actual
+    }
+
+    args = %{"name" => "甲", "summary" => "一个尚未确认的构想", "used_materials" => []}
+    first = AgentTools.execute("propose_character", args, "first-proposal", context)
+    assert first.observation.content["status"] == "tentative_created"
+    id = first.artifact["artifact_id"]
+
+    repeated_context = Map.put(context, :new_artifacts, [first.artifact])
+    repeated = AgentTools.execute("propose_character", args, "repeat-proposal", repeated_context)
+    assert repeated.artifact == nil
+    assert repeated.observation.content["status"] == "proposal_reused"
+    assert repeated.observation.content["artifact_id"] == id
+    assert repeated.observation.content["adoption_status"] == "TENTATIVE"
+
+    different =
+      AgentTools.execute(
+        "propose_character",
+        Map.put(args, "summary", "独立构想"),
+        "different-proposal",
+        repeated_context
+      )
+
+    assert different.artifact["artifact_id"] != id
+    assert different.artifact["payload"]["summary"] == "独立构想"
+
+    {:ok, no_basis} = RequestIR.select_supply(source)
+    unavailable = put_in(repeated_context.actual_request, no_basis)
+
+    fresh = AgentTools.execute("propose_character", args, "missing-basis", unavailable)
+    assert fresh.artifact["artifact_id"] != id
+    assert fresh.artifact["formal_context_basis"] == nil
+
+    next_source = %{source | messages: source.messages ++ [original_basis_message]}
+    before_basis = SessionHistory.supplied_formal_context_basis(actual) |> Map.delete("source")
+    changed_basis = put_in(before_basis["versions"]["rules"], String.duplicate("a", 64))
+
+    assert {:ok, changed_actual, _} =
+             SessionHistory.prepare_execution(
+               next_source,
+               next_source,
+               commit,
+               resolve,
+               decisions,
+               fn _ -> {:ok, changed_basis} end
+             )
+
+    assert_receive {:repeat_basis_commit, 4, _}
+    changed_context = put_in(repeated_context.actual_request, changed_actual)
+    changed = AgentTools.execute("propose_character", args, "changed-basis", changed_context)
+    assert changed.artifact["artifact_id"] != id
+    assert Map.delete(changed.artifact["formal_context_basis"], "source") == changed_basis
+
+    # The actual goal receipt limits persisted reuse to proposals after that author input.
+    exchange = [
+      RequestIR.message(:assistant, :model, [
+        RequestIR.tool_call_block("propose_character", args, "first-proposal")
+      ]),
+      RequestIR.message(:tool, :tool_result, [
+        RequestIR.observation_block("first-proposal", first.observation)
+      ])
+    ]
+
+    {prior, _} = history_source(run, "提出一个角色", exchange)
+    assert {:ok, prior_actual} = RequestIR.select_supply(prior)
+
+    assert [%{artifact_ref: ref, source_tool_result_ref: "first-proposal"}] =
+             SessionHistory.current_goal_proposals(prior_actual)
+
+    assert ref == "artifact:" <> id
+
+    later =
+      RequestIR.message(:user, :author, [RequestIR.text_block("另一个独立方向")], %{
+        source_refs: [%{ref: "author_input:turn-2"}]
+      })
+
+    next_run = %{run | goal: %{text: "另一个独立方向", version: 2, source_ref: "author_input:turn-2"}}
+    {next, _} = history_source(next_run, "提出一个角色", exchange ++ [later])
+    assert {:ok, next_actual} = RequestIR.select_supply(next)
+    assert SessionHistory.current_goal_proposals(next_actual) == []
+  end
+
   test "checkpoint read exposes the exact covered messages, not matches in surrounding text" do
     {rows, locator, observation} = history()
     assert {:ok, page} = SessionHistory.history_page(rows, locator, 0)

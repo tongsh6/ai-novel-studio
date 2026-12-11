@@ -712,6 +712,12 @@ defmodule NovelApplication.AgentTools do
         a.content["error_code"] == b.content["error_code"] and same_material?(a, b) ->
         "unchanged_rejection"
 
+      a.status == "ok" and b.status == "ok" and
+        a.content["status"] == "proposal_reused" and b.content["status"] == "proposal_reused" and
+        is_binary(a.content["artifact_id"]) and
+        a.content["artifact_id"] == b.content["artifact_id"] and same_material?(a, b) ->
+        "unchanged_proposal"
+
       Observation.usable?(a) and Observation.usable?(b) and
         mutable_source(a) != nil and mutable_source(a) == mutable_source(b) and
         is_binary(Observation.source_version(a)) and
@@ -842,21 +848,83 @@ defmodule NovelApplication.AgentTools do
         artifact
       end
 
+    case existing_creative_proposal(artifact, context, source) do
+      nil ->
+        %{
+          observation: %{
+            call_id: call_id,
+            status: "ok",
+            source_refs: [%{ref: "artifact:#{artifact_id}", label: title}],
+            content: %{
+              "material_kind" => "proposal_receipt",
+              "artifact_type" => artifact_type,
+              "artifact_id" => artifact_id,
+              "status" => "tentative_created",
+              "summary" => "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
+            }
+          },
+          artifact: artifact,
+          question: nil
+        }
+
+      existing ->
+        reused_creative_proposal(existing, call_id)
+    end
+  end
+
+  defp existing_creative_proposal(
+         %{"artifact_type" => type, "formal_context_basis" => %{} = basis} = artifact,
+         %{actual_request: %RequestIR{supply: %{}, run: run} = request} = context,
+         nil
+       )
+       when type in ["character_seed", "world_setting"] do
+    goal = get_in(run, [:goal, "source_ref"])
+
+    if is_binary(goal) and run.work_id == context.work_id and
+         run.session_id == context[:session_id] and
+         run.parent_turn_ref == context.turn_id and
+         Enum.any?(request.messages, fn m ->
+           get_in(m, [:canonical_ref, :run_id]) == run.run_id and
+             match?(%{ref: ^goal}, RequestIR.MessageCoverage.author_source(m, run))
+         end) and CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged do
+      match = fn entry ->
+        entry["adoption_status"] == "TENTATIVE" and
+          entry["artifact_type"] == type and
+          entry["payload"] == artifact["payload"] and
+          entry["formal_context_basis"] == basis
+      end
+
+      Enum.find(context[:new_artifacts] || [], match) ||
+        request
+        |> SessionHistory.current_goal_proposals()
+        |> then(
+          &NovelPersistence.AdoptionRepository.pending_creative_proposals(context.work_id, &1)
+        )
+        |> Enum.find(match)
+    end
+  end
+
+  defp existing_creative_proposal(_, _, _), do: nil
+
+  defp reused_creative_proposal(entry, call_id) do
+    id = entry["artifact_id"]
+
     %{
+      artifact: nil,
+      question: nil,
       observation: %{
         call_id: call_id,
         status: "ok",
-        source_refs: [%{ref: "artifact:#{artifact_id}", label: title}],
+        source_refs: [%{ref: "artifact:#{id}", label: entry["title"]}],
         content: %{
           "material_kind" => "proposal_receipt",
-          "artifact_type" => artifact_type,
-          "artifact_id" => artifact_id,
-          "status" => "tentative_created",
-          "summary" => "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
+          "status" => "proposal_reused",
+          "artifact_id" => id,
+          "artifact_type" => entry["artifact_type"],
+          "adoption_status" => "TENTATIVE",
+          "summary" => "同一作者目标下，该完整方案及实际判断依据已形成待采纳候选；复用原件，不重复生成或采纳。"
         }
-      },
-      artifact: artifact,
-      question: nil
+      }
     }
   end
 

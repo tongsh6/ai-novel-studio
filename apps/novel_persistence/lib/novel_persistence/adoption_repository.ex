@@ -109,12 +109,28 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title adoption_status payload source_interaction_id source_session_id source_turn_ref source_delivered_at)
+           ~w(artifact_id artifact_type title adoption_status payload formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at)
          )}
 
       _ ->
         {:error, :candidate_detail_unavailable}
     end
+  end
+
+  @doc "Read only still-pending creative proposals bound to the actual supplied delivery receipts."
+  def pending_creative_proposals(_work_id, []), do: []
+
+  def pending_creative_proposals(work_id, proposals) do
+    turns = Enum.map(proposals, & &1.source_turn_ref) |> Enum.uniq()
+    bindings = MapSet.new(proposals, &proposal_binding/1)
+
+    for {_row, entry} <- adoption_records(work_id, turns),
+        entry["artifact_type"] in @structured_creative_types,
+        entry["adoption_status"] == "TENTATIVE",
+        Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
+        binding = Map.put(entry, "artifact_ref", "artifact:" <> entry["artifact_id"]),
+        MapSet.member?(bindings, fact_binding(binding)),
+        do: entry
   end
 
   @doc "Read the authoritative current structure proposal record."
