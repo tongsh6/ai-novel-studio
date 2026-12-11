@@ -4,6 +4,9 @@ defmodule NovelApplication.MaterialPage do
   @page_bytes 18_000
   @value_bytes 12_000
 
+  @doc "Whether one complete structured material value fits the existing supply byte budget."
+  def fits?(value), do: byte_size(Jason.encode!(value)) <= @page_bytes
+
   def page(entries, offset) when is_integer(offset) and offset >= 0 do
     units = Enum.flat_map(entries, &units/1)
     total = length(units)

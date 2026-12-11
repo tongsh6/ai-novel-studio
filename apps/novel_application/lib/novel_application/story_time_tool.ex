@@ -10,22 +10,18 @@ defmodule NovelApplication.StoryTimeTool do
   alias NovelDomain.StoryTimeline
 
   @assertions ~w(narrated reported planned hypothesis)
-  @result_bytes 18_000
 
   def spec do
-    limits = StoryTimeline.limits()
-
     evidence =
       array(
         object(
           %{
             "observation_ref" => string("真实 read_chapter/read_prose_candidate 观察身份"),
-            "segment_refs" => array(string("本观察实际完整 text 段 ref"), 1, 16)
+            "segment_refs" => array(string("本观察实际完整 text 段 ref"), 1)
           },
           ~w(observation_ref segment_refs)
         ),
-        1,
-        4
+        1
       )
 
     endpoints = %{"from" => string("局部事件 id"), "to" => string("局部事件 id")}
@@ -43,8 +39,8 @@ defmodule NovelApplication.StoryTimeTool do
       object(
         Map.merge(endpoints, %{
           "kind" => %{"type" => "string", "enum" => ["elapsed"]},
-          "minimum" => %{"type" => "integer", "minimum" => 0, "maximum" => 1_000_000},
-          "maximum" => %{"type" => ["integer", "null"], "minimum" => 0, "maximum" => 1_000_000},
+          "minimum" => %{"type" => "integer", "minimum" => 0},
+          "maximum" => %{"type" => ["integer", "null"], "minimum" => 0},
           "unit" => %{"type" => "string", "enum" => ~w(day week)},
           "evidence" => evidence
         }),
@@ -53,9 +49,9 @@ defmodule NovelApplication.StoryTimeTool do
 
     %{
       name: "analyze_story_time",
-      schema_version: "analyze_story_time/v1",
+      schema_version: "analyze_story_time/v2",
       description:
-        "只读比较局部故事事件的相对时间。先实际读取正式章或待采纳候选原文，逐事件、逐关系选择真实完整 text 段作证据。事件 id 仅本次分析，assertion 区分叙述、人物陈述、计划、假设；关系均是条件解释，计算结果不证明解释真实、不写作品。before 严格先后不等于至少一天；same_time 是同一时点而非同日；elapsed 仅确定的经过时长或有依据的界限，maximum 省略/空表示无已知上界，不能把次日或几天硬换成精确天数。week 仅明确 days_per_week 假设时换算。返回 to-from 有符号天数界限、未知或冲突及所用约束。候选只用于比较，不是正式事实；不提交自报原文、版本、摘要或目录。",
+        "只读比较局部故事事件的相对时间。先实际读取正式章或待采纳候选原文，逐事件、逐关系选择真实完整 text 段作证据。事件 id 仅本次分析，assertion 区分叙述、人物陈述、计划、假设；关系均是条件解释，计算结果不证明解释真实、不写作品。before 严格先后不等于至少一天；same_time 是同一时点而非同日；elapsed 仅确定的经过时长或有依据的界限，maximum 省略/空表示无已知上界，不能把次日或几天硬换成精确天数。week 仅明确 days_per_week 假设时换算。返回 to-from 有符号天数界限、未知或相关分量冲突及所用约束，conflicts 列出所有矛盾分量；不相连矛盾不阻断正常查询。候选只用于比较，不是正式事实；不提交自报原文、版本、摘要或目录。完整材料须适合单次供给，超出时缩小实际关系范围。",
       input_schema:
         object(
           %{
@@ -63,22 +59,20 @@ defmodule NovelApplication.StoryTimeTool do
               array(
                 object(
                   %{
-                    "id" => %{"type" => "string", "maxLength" => 80},
-                    "description" => %{"type" => "string", "maxLength" => 300},
+                    "id" => string("非空局部事件身份"),
+                    "description" => string("非空事件描述"),
                     "assertion" => %{"type" => "string", "enum" => @assertions},
                     "evidence" => evidence
                   },
                   ~w(id description assertion evidence)
                 ),
-                2,
-                limits.events
+                1
               ),
-            "relations" => array(%{"anyOf" => [order, elapsed]}, 0, limits.relations),
+            "relations" => array(%{"anyOf" => [order, elapsed]}, 0),
             "query" => object(endpoints, ~w(from to)),
             "days_per_week" => %{
               "type" => "integer",
               "minimum" => 1,
-              "maximum" => 366,
               "description" => "明确的单位换算假设；不代表作品世界规则已确认"
             }
           },
@@ -97,22 +91,13 @@ defmodule NovelApplication.StoryTimeTool do
       when is_map(args) and is_function(resolve, 2) do
     with true <- request.run[:work_id] == work || {:error, :story_time_source_required},
          :ok <- validate_input(args),
-         {:ok, timeline} <-
-           StoryTimeline.new(
-             Enum.map(args["events"], & &1["id"]),
-             Enum.map(args["relations"], &Map.delete(&1, "evidence")),
-             args["days_per_week"]
-           ),
-         {:ok, result} <-
-           StoryTimeline.compare(timeline, args["query"]["from"], args["query"]["to"]),
+         true <- MaterialPage.fits?(args) || {:error, :story_time_analysis_too_large},
          observations <-
            Map.new(Observation.usable_observations(request), &{Observation.identity(&1), &1}),
          {:ok, events} <- bind_entries(args["events"], observations),
          {:ok, relations} <- bind_entries(args["relations"], observations),
          {:ok, versions} <- evidence_versions(events ++ relations),
          dependencies <- Map.keys(versions) |> Enum.sort(),
-         {:ok, current} <- resolve_versions(work, dependencies, resolve),
-         true <- versions == current || {:error, :story_time_source_stale},
          content <- %{
            "tool" => "analyze_story_time",
            "material_kind" => "conditional_time_analysis",
@@ -123,12 +108,21 @@ defmodule NovelApplication.StoryTimeTool do
              |> Enum.map(fn {r, i} -> Map.put(r, "constraint_ref", "r#{i}") end),
            "query" => args["query"],
            "days_per_week_assumption" => args["days_per_week"],
-           "result" => RequestIR.json_value(result),
            "source_dependencies" => dependencies
          },
-         true <-
-           byte_size(Jason.encode!(content)) <= @result_bytes ||
-             {:error, :story_time_analysis_too_large} do
+         true <- MaterialPage.fits?(content) || {:error, :story_time_analysis_too_large},
+         {:ok, current} <- resolve_versions(work, dependencies, resolve),
+         true <- versions == current || {:error, :story_time_source_stale},
+         {:ok, timeline} <-
+           StoryTimeline.new(
+             Enum.map(events, & &1["id"]),
+             Enum.map(relations, &Map.delete(&1, "evidence")),
+             args["days_per_week"]
+           ),
+         {:ok, result} <-
+           StoryTimeline.compare(timeline, args["query"]["from"], args["query"]["to"]),
+         content <- Map.put(content, "result", RequestIR.json_value(result)),
+         true <- MaterialPage.fits?(content) || {:error, :story_time_analysis_too_large} do
       {:ok,
        %{
          call_id: call_id,
@@ -167,10 +161,8 @@ defmodule NovelApplication.StoryTimeTool do
 
   defp validate_input(%{"events" => events, "relations" => relations, "query" => query} = args)
        when is_list(events) and is_list(relations) and is_map(query) do
-    limits = StoryTimeline.limits()
-
     if Map.keys(args) -- ~w(events relations query days_per_week) == [] and
-         length(events) in 2..limits.events and length(relations) <= limits.relations and
+         events != [] and
          Map.keys(query) |> Enum.sort() == ~w(from to) and
          Enum.all?(events, &valid_event?/1) and Enum.all?(relations, &is_map/1) do
       :ok
@@ -186,7 +178,7 @@ defmodule NovelApplication.StoryTimeTool do
        ),
        do:
          map_size(event) == 4 and is_binary(id) and is_binary(desc) and
-           byte_size(desc) in 1..1200 and String.trim(desc) != "" and assertion in @assertions
+           String.trim(desc) != "" and assertion in @assertions
 
   defp valid_event?(_), do: false
 
@@ -205,7 +197,7 @@ defmodule NovelApplication.StoryTimeTool do
   end
 
   defp bind_evidence(evidence, observations)
-       when is_list(evidence) and length(evidence) in 1..4 do
+       when is_list(evidence) and evidence != [] do
     evidence
     |> Enum.reduce_while({:ok, []}, fn selection, {:ok, acc} ->
       case bind_selection(selection, observations) do
@@ -225,8 +217,7 @@ defmodule NovelApplication.StoryTimeTool do
          %{"observation_ref" => ref, "segment_refs" => refs} = selection,
          observations
        )
-       when map_size(selection) == 2 and is_binary(ref) and is_list(refs) and
-              length(refs) in 1..16 do
+       when map_size(selection) == 2 and is_binary(ref) and is_list(refs) and refs != [] do
     with %{status: status, content: content} = observation <- Map.get(observations, ref),
          true <- status in ["ok", "partial"],
          {:ok, source, source_kind} <- prose_source(content),
@@ -317,8 +308,8 @@ defmodule NovelApplication.StoryTimeTool do
 
   defp string(description), do: %{"type" => "string", "description" => description}
 
-  defp array(items, min, max),
-    do: %{"type" => "array", "items" => items, "minItems" => min, "maxItems" => max}
+  defp array(items, min),
+    do: %{"type" => "array", "items" => items, "minItems" => min}
 
   defp object(properties, required),
     do: %{

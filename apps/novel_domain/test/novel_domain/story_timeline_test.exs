@@ -91,6 +91,91 @@ defmodule NovelDomain.StoryTimelineTest do
              StoryTimeline.compare(durations, "a", "b")
   end
 
+  test "independent contradictory components remain visible without invalidating a valid comparison" do
+    ids = ~w(a b c d e f g h)
+
+    relations = [
+      elapsed("a", "b", 3, 3),
+      elapsed("b", "c", 5, 5),
+      before("d", "e"),
+      before("e", "d"),
+      same("g", "h"),
+      elapsed("g", "h", 1, 1)
+    ]
+
+    assert {:ok, timeline} = StoryTimeline.new(ids, relations)
+
+    conflicts = [
+      %{event_ids: ~w(d e), constraint_refs: ~w(r3 r4)},
+      %{event_ids: ~w(g h), constraint_refs: ~w(r5 r6)}
+    ]
+
+    assert {:ok,
+            %{
+              status: "exact",
+              minimum: %{days: 8, constraint_refs: ["r1", "r2"]},
+              maximum: %{days: 8},
+              conflicts: ^conflicts
+            }} =
+             StoryTimeline.compare(timeline, "a", "c")
+
+    assert {:ok, %{status: "unknown", conflicts: ^conflicts, minimum: nil, maximum: nil}} =
+             StoryTimeline.compare(timeline, "a", "f")
+
+    assert {:ok,
+            %{
+              status: "conflicting_assumptions",
+              constraint_refs: ["r3", "r4"],
+              conflicts: ^conflicts
+            } = result} =
+             StoryTimeline.compare(timeline, "d", "e")
+
+    refute Map.has_key?(result, :minimum)
+
+    assert {:ok, %{status: "conflicting_assumptions", constraint_refs: ["r3", "r4", "r5", "r6"]}} =
+             StoryTimeline.compare(timeline, "d", "g")
+
+    # Actual connecting relation, not an author label, determines the scope.
+    {:ok, joined} = StoryTimeline.new(ids, relations ++ [before("c", "d")])
+
+    assert {:ok,
+            %{status: "conflicting_assumptions", conflicts: [%{event_ids: ~w(a b c d e)}, _]} =
+              related} =
+             StoryTimeline.compare(joined, "a", "c")
+
+    refute Map.has_key?(related, :minimum)
+  end
+
+  test "valid event count, duration, calendar length and identifiers have no artificial domain maximum" do
+    long_id = String.duplicate("前", 60)
+    ids = [long_id | Enum.map(1..70, &Integer.to_string/1)]
+
+    relations =
+      ids
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.map(fn [a, b] -> elapsed(a, b, 1_000_001, 1_000_001, "week") end)
+
+    assert {:ok, timeline} = StoryTimeline.new(ids, relations, 400)
+
+    assert {:ok,
+            %{
+              status: "exact",
+              minimum: %{days: 28_000_028_000},
+              maximum: %{days: 28_000_028_000},
+              conflicts: []
+            }} =
+             StoryTimeline.compare(timeline, long_id, "70")
+
+    assert {:ok, single} = StoryTimeline.new([long_id], [])
+
+    assert {:ok, %{status: "exact", relation: "same_time", minimum: %{days: 0}}} =
+             StoryTimeline.compare(single, long_id, long_id)
+
+    for invalid <- [0, -1, 1.5] do
+      assert {:error, :invalid_story_timeline} = StoryTimeline.new(ids, relations, invalid)
+    end
+  end
+
   test "unknown endpoints and invalid or fabricated relation forms are refused" do
     assert {:error, :invalid_story_timeline} = StoryTimeline.new(~w(a a), [])
     assert {:error, :invalid_time_relation} = StoryTimeline.new(~w(a b), [before("a", "c")])

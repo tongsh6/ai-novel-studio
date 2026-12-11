@@ -7,16 +7,9 @@ defmodule NovelDomain.StoryTimeline do
   chapter ordering. Only this object owns the constraint closure.
   """
 
-  @event_limit 32
-  @relation_limit 64
-  @max_duration 1_000_000
-  @max_week_days 366
-
   @opaque t :: %__MODULE__{}
-  @enforce_keys [:events, :bounds]
-  defstruct [:events, :bounds, :conflict]
-
-  def limits, do: %{events: @event_limit, relations: @relation_limit}
+  @enforce_keys [:events, :bounds, :conflicts]
+  defstruct [:events, :bounds, :conflicts]
 
   @doc "Construct a finite set of event identities and their relative constraints."
   def new(events, relations, days_per_week \\ nil)
@@ -24,25 +17,21 @@ defmodule NovelDomain.StoryTimeline do
   def new(events, relations, days_per_week)
       when is_list(events) and is_list(relations) do
     with true <-
-           length(events) in 2..@event_limit and
-             Enum.all?(events, &valid_event?/1) and Enum.uniq(events) == events,
-         true <- length(relations) <= @relation_limit,
-         true <- is_nil(days_per_week) or days_per_week in 1..@max_week_days,
-         {:ok, bounds} <- initial_bounds(events, relations, days_per_week) do
-      bounds = close(events, bounds)
+           events != [] and Enum.all?(events, &valid_event?/1) and Enum.uniq(events) == events,
+         true <- is_nil(days_per_week) or (is_integer(days_per_week) and days_per_week > 0),
+         {:ok, initial} <- initial_bounds(events, relations, days_per_week) do
+      {bounds, conflicts} =
+        Enum.reduce(components(events, initial), {initial, []}, fn group, {bounds, conflicts} ->
+          closed = close(group, bounds)
 
-      conflict =
-        Enum.find_value(events, fn id ->
-          case Map.fetch!(bounds, {id, id}) do
-            {n, strict, refs} when n < 0 or (n == 0 and strict) ->
-              sorted_refs(refs)
-
-            _ ->
-              nil
+          case conflict_witness(group, closed) do
+            nil -> {closed, conflicts}
+            refs -> {closed, [%{event_ids: group, constraint_refs: refs} | conflicts]}
           end
         end)
 
-      {:ok, %__MODULE__{events: MapSet.new(events), bounds: bounds, conflict: conflict}}
+      {:ok,
+       %__MODULE__{events: MapSet.new(events), bounds: bounds, conflicts: Enum.reverse(conflicts)}}
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_story_timeline}
@@ -54,21 +43,29 @@ defmodule NovelDomain.StoryTimeline do
   @doc "Compare to-from in elapsed days; never manufacture an unknown bound."
   def compare(%__MODULE__{} = timeline, from, to) do
     if MapSet.member?(timeline.events, from) and MapSet.member?(timeline.events, to) do
-      if timeline.conflict do
-        {:ok, %{status: "conflicting_assumptions", constraint_refs: timeline.conflict}}
-      else
-        upper = Map.get(timeline.bounds, {from, to})
-        lower = Map.get(timeline.bounds, {to, from}) |> negate_bound()
+      affected = Enum.filter(timeline.conflicts, &(from in &1.event_ids or to in &1.event_ids))
 
-        {:ok,
-         %{
-           status: interval_status(lower, upper),
-           relation: order(lower, upper),
-           minimum: bound_data(lower),
-           maximum: bound_data(upper),
-           unit: "day"
-         }}
-      end
+      result =
+        if affected != [] do
+          %{
+            status: "conflicting_assumptions",
+            constraint_refs:
+              affected |> Enum.flat_map(& &1.constraint_refs) |> Enum.uniq() |> Enum.sort()
+          }
+        else
+          upper = Map.get(timeline.bounds, {from, to})
+          lower = Map.get(timeline.bounds, {to, from}) |> negate_bound()
+
+          %{
+            status: interval_status(lower, upper),
+            relation: order(lower, upper),
+            minimum: bound_data(lower),
+            maximum: bound_data(upper),
+            unit: "day"
+          }
+        end
+
+      {:ok, Map.put(result, :conflicts, timeline.conflicts)}
     else
       {:error, :unknown_story_event}
     end
@@ -80,7 +77,7 @@ defmodule NovelDomain.StoryTimeline do
   defp interval_status({value, false, _}, {value, false, _}), do: "exact"
   defp interval_status(_, _), do: "bounded"
 
-  defp valid_event?(id), do: is_binary(id) and byte_size(id) in 1..80 and String.trim(id) != ""
+  defp valid_event?(id), do: is_binary(id) and String.trim(id) != ""
 
   defp initial_bounds(events, relations, week) do
     ids = MapSet.new(events)
@@ -119,11 +116,11 @@ defmodule NovelDomain.StoryTimeline do
          %{"from" => from, "to" => to, "kind" => "elapsed", "minimum" => min, "unit" => unit} = r,
          week
        )
-       when is_integer(min) and min >= 0 and min <= @max_duration do
+       when is_integer(min) and min >= 0 do
     max = r["maximum"]
 
     with true <- Map.keys(r) -- ~w(from to kind minimum maximum unit) == [],
-         true <- is_nil(max) or (is_integer(max) and max >= min and max <= @max_duration),
+         true <- is_nil(max) or (is_integer(max) and max >= min),
          {:ok, scale} <- unit_scale(unit, week) do
       lower = [{to, from, -min * scale, false}]
       upper = if is_nil(max), do: [], else: [{from, to, max * scale, false}]
@@ -140,6 +137,54 @@ defmodule NovelDomain.StoryTimeline do
   defp unit_scale("week", nil), do: {:error, :week_length_required}
   defp unit_scale("week", week), do: {:ok, week}
   defp unit_scale(_, _), do: {:error, :invalid_time_relation}
+
+  # A constraint relates its two endpoints even when its bound is one-way.
+  # Only disconnected components can have independent consistency.
+  defp components(events, bounds) do
+    adjacency =
+      Enum.reduce(Map.keys(bounds), Map.new(events, &{&1, []}), fn
+        {id, id}, acc ->
+          acc
+
+        {from, to}, acc ->
+          acc
+          |> Map.update!(from, &[to | &1])
+          |> Map.update!(to, &[from | &1])
+      end)
+
+    {groups, _seen} =
+      Enum.reduce(events, {[], MapSet.new()}, fn id, {groups, seen} ->
+        if MapSet.member?(seen, id) do
+          {groups, seen}
+        else
+          {group, seen} = collect_component([id], adjacency, seen, [])
+          {[Enum.sort(group) | groups], seen}
+        end
+      end)
+
+    Enum.reverse(groups)
+  end
+
+  defp collect_component([], _adjacency, seen, group), do: {group, seen}
+
+  defp collect_component([id | rest], adjacency, seen, group) do
+    if MapSet.member?(seen, id) do
+      collect_component(rest, adjacency, seen, group)
+    else
+      collect_component(Map.fetch!(adjacency, id) ++ rest, adjacency, MapSet.put(seen, id), [
+        id | group
+      ])
+    end
+  end
+
+  defp conflict_witness(events, bounds) do
+    Enum.find_value(events, fn id ->
+      case Map.fetch!(bounds, {id, id}) do
+        {n, strict, refs} when n < 0 or (n == 0 and strict) -> sorted_refs(refs)
+        _ -> nil
+      end
+    end)
+  end
 
   # x[to] - x[from] <= n (or < n). Strictness is independent of the
   # unit, so before does not silently mean an elapsed day.

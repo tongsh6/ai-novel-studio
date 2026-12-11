@@ -168,7 +168,8 @@ defmodule NovelApplication.StoryTimeToolTest do
              "relation" => "before",
              "unit" => "day",
              "minimum" => %{"days" => 17, "inclusive" => true, "constraint_refs" => ["r1", "r2"]},
-             "maximum" => %{"days" => 17, "inclusive" => true, "constraint_refs" => ["r1", "r2"]}
+             "maximum" => %{"days" => 17, "inclusive" => true, "constraint_refs" => ["r1", "r2"]},
+             "conflicts" => []
            }
 
     assert observation.content["source_dependencies"] == ["artifact:two", "chapter:one"]
@@ -287,7 +288,10 @@ defmodule NovelApplication.StoryTimeToolTest do
 
     assert observation.content["result"] == %{
              "status" => "conflicting_assumptions",
-             "constraint_refs" => ["r1", "r2", "r3"]
+             "constraint_refs" => ["r1", "r2", "r3"],
+             "conflicts" => [
+               %{"event_ids" => ["open", "sale", "send"], "constraint_refs" => ["r1", "r2", "r3"]}
+             ]
            }
 
     assert Enum.map(observation.content["relations"], & &1["constraint_ref"]) == [
@@ -297,6 +301,151 @@ defmodule NovelApplication.StoryTimeToolTest do
            ]
 
     assert observation.source_refs == []
+  end
+
+  test "complete conditional results retain independent conflicts without replacing the normal conclusion" do
+    {_, actual} = request(sources())
+    proof = [evidence("first", "t1"), evidence("second", "t1")]
+
+    input =
+      args()
+      |> Map.update!(
+        "events",
+        &(&1 ++
+            [
+              %{
+                "id" => "d",
+                "description" => "另一事件",
+                "assertion" => "reported",
+                "evidence" => proof
+              },
+              %{
+                "id" => "e",
+                "description" => "另一事件的先后疑问",
+                "assertion" => "hypothesis",
+                "evidence" => proof
+              }
+            ])
+      )
+      |> Map.update!(
+        "relations",
+        &(&1 ++
+            [
+              %{"from" => "d", "to" => "e", "kind" => "before", "evidence" => proof},
+              %{"from" => "e", "to" => "d", "kind" => "before", "evidence" => proof}
+            ])
+      )
+
+    assert {:ok, observation} = analyze(input, actual)
+
+    assert %{
+             "status" => "exact",
+             "minimum" => %{"days" => 17},
+             "maximum" => %{"days" => 17},
+             "conflicts" => [%{"event_ids" => ["d", "e"], "constraint_refs" => ["r3", "r4"]}]
+           } =
+             observation.content["result"]
+
+    assert observation.content["source_dependencies"] == ["artifact:two", "chapter:one"]
+    assert observation.source_refs == []
+  end
+
+  test "real evidence and long duration fit by complete material bytes, not old per-field counts" do
+    refs = Enum.map(1..17, &"t#{&1}")
+
+    reads =
+      for i <- 1..5 do
+        read("read_chapter", "read#{i}", "chapter:one", "v1", %{
+          "chapter_id" => "one",
+          "reachable" => true,
+          "segments" => Enum.map(refs, &%{"kind" => "text", "ref" => &1, "text" => "原文。"})
+        })
+      end
+
+    {_, actual} = request(reads)
+
+    proof =
+      for i <- 1..5 do
+        %{
+          "observation_ref" => "observation:read#{i}",
+          "segment_refs" => if(i == 1, do: refs, else: ["t1"])
+        }
+      end
+
+    long_id = String.duplicate("时", 40)
+    description = String.duplicate("源", 420)
+    ids = [long_id | Enum.map(1..39, &Integer.to_string/1)]
+
+    input = %{
+      "events" =>
+        Enum.map(ids, fn id ->
+          %{
+            "id" => id,
+            "description" => if(id == long_id, do: description, else: "事件"),
+            "assertion" => "reported",
+            "evidence" => if(id == long_id, do: proof, else: [evidence("read1", "t1")])
+          }
+        end),
+      "relations" => [
+        %{
+          "from" => long_id,
+          "to" => "39",
+          "kind" => "elapsed",
+          "minimum" => 1_000_001,
+          "maximum" => 1_000_001,
+          "unit" => "week",
+          "evidence" => [evidence("read1", "t1")]
+        }
+      ],
+      "query" => %{"from" => long_id, "to" => "39"},
+      "days_per_week" => 400
+    }
+
+    assert {:ok, observation} = analyze(input, actual)
+
+    assert %{
+             "status" => "exact",
+             "minimum" => %{"days" => 400_000_400},
+             "maximum" => %{"days" => 400_000_400},
+             "conflicts" => []
+           } = observation.content["result"]
+
+    assert length(observation.content["events"]) == 40
+    [first | _] = observation.content["events"]
+    assert first["id"] == long_id
+    assert first["description"] == description
+    assert length(first["evidence"]) == 5
+    assert hd(first["evidence"])["segment_refs"] == refs
+  end
+
+  test "complete material supply budget rejects oversized inputs or evidence-enriched results before source lookup" do
+    {_, actual} = request(sources())
+    no_lookup = fn _, _ -> flunk("oversized material must not trigger current source reads") end
+
+    too_long =
+      put_in(args(), ["events", Access.at(0), "description"], String.duplicate("字", 7000))
+
+    assert {:error, :story_time_analysis_too_large} = analyze(too_long, actual, no_lookup)
+
+    ids = Enum.map(1..90, &Integer.to_string/1)
+
+    many = %{
+      "events" =>
+        Enum.map(
+          ids,
+          &%{
+            "id" => &1,
+            "description" => "事件",
+            "assertion" => "reported",
+            "evidence" => [evidence("first", "t1")]
+          }
+        ),
+      "relations" => [],
+      "query" => %{"from" => "1", "to" => "90"}
+    }
+
+    assert NovelApplication.MaterialPage.fits?(many)
+    assert {:error, :story_time_analysis_too_large} = analyze(many, actual, no_lookup)
   end
 
   test "actual request preparation withdraws a derived time result when either source changes or disappears" do
