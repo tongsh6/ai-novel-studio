@@ -65,6 +65,26 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("exposes the inherited and current literary basis of a prose candidate on both surfaces", () => {
+    const revised = {
+      ...candidate,
+      payload: {
+        ...candidate.payload,
+        material_basis: [
+          { kind: "chapter", ref: "chapter:old", version: "v1", observation_refs: ["observation:old"], source_session_id: "old-session" },
+          { kind: "chapter", ref: "chapter:new", version: "v2", observation_refs: ["observation:new"], source_session_id: "new-session" },
+        ],
+      },
+    };
+    for (const compact of [false, true]) {
+      const html = markup([revised], false, compact);
+      expect(html).toContain("已绑定 2 项创作材料");
+      expect(html).not.toContain("old-session");
+      expect(html).not.toContain("observation:old");
+      expect(markup([{ ...revised, adoption_status: "EDITED_ACCEPTED" }], true, compact)).toContain("不是作者编辑后文字的逐字出处");
+    }
+  });
+
   it("only offers actual available author actions, in both discussion and archive", () => {
     for (const compact of [false, true]) {
       const html = markup([candidate], false, compact);

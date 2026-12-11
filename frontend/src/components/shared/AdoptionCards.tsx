@@ -345,7 +345,7 @@ function AdoptionCard({
           <MarkdownText text={structurePreview} />
         </div>
       )}
-      {(entry.artifact_type === "character_seed" || entry.artifact_type === "world_setting") && (
+      {(entry.artifact_type === "prose_fragment" || entry.artifact_type === "character_seed" || entry.artifact_type === "world_setting") && (
         <CandidateMaterialDisclosure entry={entry} channel={channel} workId={workId} />
       )}
       {replacement && (
