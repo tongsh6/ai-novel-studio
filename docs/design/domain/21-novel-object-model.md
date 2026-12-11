@@ -78,6 +78,28 @@
 
 ---
 
+### 2.5 领域对象的行为与组件边界（2026-12-11 前向设计）
+
+承接[愿景 §2.6](../00-vision-and-engineering-roadmap.md#26-架构元原则领域对象能力封装与结构保真2026-12-11-作者确认方向)及现深模块原则。组件是数据、合法行为和不变量的责任边界，不等于一表一类、一类一进程或新增 umbrella app。现架构保留：domain 纯值与行为；application 合法用例与材料供给；persistence 权威事实及事务；common 纯交互契约；agent 路由/执行；web/frontend 消费投影。对象自身不执行跨对象 IO，不把所有职责塞入 Ecto schema 或一个文档对象。
+
+| 领域能力 | 已核现主要 owner / 消费者 | 目标内聚行为及本轮取舍 |
+|---|---|---|
+| 作品结构 | WorkStructure、StructureProposal、WorkStructureRepo、ReadingProjectionRepo；档案/目标/阅读 | 保持真实卷章场及位置身份、挂接、移动、排序、空/未知位置、合法变更；不把文学场景强制等同物理 Scene，不在模型材料中重复解释位置 |
+| 正文稿件/文档 | Draft.content 字符串、ProseText、ProseRevision、ProseCandidate/Creation、ProseRepository；候选、阅读、搜索、摘要、导出 | 收敛实际文档结构、原文、顺序、局部合法编辑、版本及范围的组件；不维护平行纯文本权威，先核现消费者再定字段 |
+| 大纲规划 | Outline、OutlineProposal、OutlineRepository；outline tool/目录/章设计 | 复用 design_content、node_specs、patch，保留 owner/node/顺序/局部版本；render_design 是展示，不是文学材料真源 |
+| 人物与叙事资产 | Character/MemoryItem、WorkArchiveRepo、CreativeMaterialRepo、AdoptionRepository；人物/设定提案、证据 | 身份、作者确认业务字段、合法修订、适用范围及局部版本归现实体与能力；不因字段文本化新造资产模型 |
+| 作品概况 | Work、WorkRepo、WorkArchiveRepo；profile 工具/界面 | 供真实属性、版本和明确变更，不先渲染为标签和值 |
+| 候选与创作决策 | ProseCandidate/OutlineProposal 等、AdoptionRepository/InteractionRepo、AdoptionService、AdoptionCards | 保留 CP1–4、合法候选行为、来源、事务和注意力/退出；不复制采纳状态机，不把关注状态当文学裁决 |
+| 事实维护与阅读/导出 | ChapterSummaryMaintenance/Repo、ReadingProjectionRepo/Service、ExportDocument/Service | 正式版本和派生事实分责；同一权威内容的阅读/导出；摘要不能覆盖原文或把推断变成事实 |
+| 材料读取与历史 | WorkArchiveService、CreativeMaterialBasis、SessionHistory、MessageCoverage；AgentTools/证据 UI | 对象级内容、来源、版本、覆盖、历史定位；重构过早文本化及逆向消费，不新增领域对象基类或材料库 |
+| 模型请求与通信 | RequestIR/Observation/Scope、SessionHistory、Projection、Provider Execution/InferenceParams/HTTP | 沿 VS-00L §4.1 收敛 App 已准备业务信息与 API 传输，Provider 不依赖 domain；序列化不决策 |
+
+**正文文档边界**：作品结构(Work/Volume/Chapter/Scene) != 文档结构(段落、显式分隔、真实需要的内容块/行内样式) != 原文字节。Draft 仍归真实 Scene，以现 revision/采纳承接正式稿件，文档是其内容值；不默认每段成为独立业务实体或新表。首个必要能力：普通段落与显式分隔/换行独立表达，稳定可寻址的编辑范围。修改段落文字不得意外改变相邻段落、顺序、场归属、分隔、其他样式及非目标原文；只有明确拆分、合并、插入、删除、移动等操作才改变相应结构，受实际作者意图、候选/事务保护。以 B90 和《雾渡》第五、六章局部修订丢 LF 为实际反例。现 ProseRevision.segments 是源版本限定的文本操作区间，不自动成为稳定文档块身份。书信、诗词、题记、行内样式按真实需求逐项核定，不能强制文学语义标签、将 Markdown 字面量或推断自动升级为文档结构。原文字节和已确认结构均需保真；当前未冻结 Draft JSON/schema、block ID/版本迁移、编辑器或导入格式。具体切面同步查搜索、字数、摘要、阅读、候选、证据、直接作者操作、导出，避免仅更换存储类型再产生字符串往返。
+
+**组件验收**：调用方在稳定接口表达实际操作；真实对象和原文由唯一责任方维护，消费者不解析渲染结果；增加一种实际支持的内容结构不应迫使全部 Provider 了解其领域类型；仅显示变化不影响权威材料版本/采纳资格，真实内容/结构变化应有对应证据。保留作者意图及裁决，不以模块数、行数、Token 降低单独评价收益。具体材料、请求与实施边界见 [VS-00C](../contracts/VS-00C-creative-context-assembly-contract-pack.md)、[VS-00L](../contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 与 [P1](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md)。
+
+---
+
 ## 3. 对象分组总览
 
 小说层对象分为 4 组：
@@ -283,7 +305,7 @@ ADR-0028 / `contracts/VS-00J` 冻结二者关系：`volume` 是 canonical middle
 
 表示正文稿件对象。
 
-draft 是源文本对象，不等于最终阅读投影。
+draft 是正文稿件权威对象，不等于最终阅读投影；现实现为源文本字符串，目标内容模型是 §2.5 定义的结构化文档及原文，具体存储与操作契约须在实际正文切面核定。
 
 ---
 

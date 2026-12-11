@@ -141,6 +141,24 @@ AuthoringRequestIR v1 = {
 - 同一 run 续行时，`RequestIR.continue_run_envelope/2` 统一核定 run/work/workspace/session/parent 归属并用实际当前 AgentRun 更新运行目标快照（含 goal.version/source_ref）及有效 profile；Judgment 与 Operation 共用，不从历史 transcript 推定当前目标，不改写已登记的历史请求、作者原话及工具结果。空运行事实和身份冲突须拒绝；Scope 仍独立消费当前权限与真实材料，不因 envelope 更新授予授权。
 - legacy 输入（旧 giant prompt 组装结果）可在 CP2 迁移期经 `legacy_adapter` 转成 v1 IR；`legacy_adapter` 必须有显式标记并在 CP4 前退役（§8）。
 
+### 4.1 App 信息与模型 API 请求对象（2026-12-11 前向设计）
+
+承接[愿景 §2.6](../00-vision-and-engineering-roadmap.md#26-架构元原则领域对象能力封装与结构保真2026-12-11-作者确认方向)。作者确认发给模型的请求由两层语义组合：**App 信息对象（业务语义）与模型 API 对象（通信协议）**。这是职责与组合边界，不预设新 class、第二个 IR、额外消息 envelope 或运行时服务。
+
+| 层次 | 现实际 owner | 前向责任 |
+|---|---|---|
+| App 信息 | SessionHistory/AuthoringAgent 准备；RequestIR.run/system/messages/tools/refs/supply、Scope/Observation | 组合真实作者意图、角色/规则、最小作品上下文、实际材料、历史、真实裁决、可用能力与目标；保留来源/覆盖/版本、真实顺序及供给身份。App 私有事实不自动成为模型可见信息，RequestIR 仍是唯一逻辑表达 |
+| 模型 API | Provider.Execution/Gateway、InferenceParams、RequestIR.Projection 三个 target、各 Adapter | 实际路由及能力、映射已确定的消息/工具协议和推理参数，产生实际 provider body；模型/endpoint/header/认证/超时各留现 owner，只有 API 规定字段进入 body，不复制领域内容定义 |
+| JSON 表达（最终边界） | Projection.structured_content、RequestIR.json_value、现 HTTP.post/post_event_stream（Req json 参数） | 在必要的 wire 通道编码结构化值，保留语义、解码后原文字节与身份；不以 JSON 字符串充当业务对象。供应商规范要求字符串型 tool arguments/results 时仅在相应投影编码一次，外层 body 由现 HTTP 负责，不能误称双层 JSON 必然错误 |
+
+**操作契约**（prepare / toWire / toJson 为责任示意，不要求新增三个方法）：
+
+1. 准备阶段：现 AuthoringAgent/SessionHistory 依据授权、目标、真实材料、版本、历史及工具确定供给。保留现 RequestIR.select_supply、准备后的资格核定、Provider 真实容量/维护机制。维护改变请求时由原 owner 重新准备、计量、准入，保留实际因果证据，不以序列化副作用完成。
+2. 协议投影：只消费已确定逻辑请求及 API 参数，映射为三类 provider DTO；不查询 Repo、补造事实、选择业务材料、静默裁剪或合并作者原话。能力不足仍按 finite_mode/reject。当前 Projection.project 内部可调用 select_supply 是查实的职责缝隙；核实际消费者后收敛为只投影明确选定值。已有纯操作、prepare-only、compaction、实际重试及容量计量入口须同批核，不能简单移除导致漏选。
+3. toJson：最终合法对象的无副作用序列化；重复调用不写库、不启动运行、不访问模型、不改变目标、授权、角色、材料范围、历史或预算。优先现 map/JSON 值接口，不强制每个领域对象实现 JsonEncoder 或依赖 Provider/common。Domain→Application→Common 的值转换保持现依赖方向；禁止 Ecto schema/进程/凭证/未授权材料整对象 dump。两层逻辑对象不等于 HTTP 线上有自定义 app_info 字段；App 信息仅通过现合法 system/messages/input/tools/result 等通道进入模型，作者与 application 来源明确分离。
+
+**验收与取舍**：相同已准备业务语义及 API 参数产生相同 JSON 值（不强制键字节序；实际容量与发送 body identity 沿现机制）；同一逻辑请求三类 wire 解码后的内容/身份/角色及 tool call/result 绑定相容；改变 API 参数只影响合法技术字段。新增实际领域字段/文档结构不要求每个 adapter 解析领域对象。无私有字段泄漏，失效、取消、失败及真实请求维护仍由现准备/事务负责。以实际选中请求、真实 body、后续工具消费及作者可见结果独立验收，不以序列化器自测试或历史日志代签当前供应。具体字段与版本沿 §4 原 ADR、投影矩阵、黄金请求同步核定，本阶段不冻结新 wire schema。首例见 [VS-00C 结构保真](VS-00C-creative-context-assembly-contract-pack.md#结构保真的材料供给2026-12-11-前向设计)。
+
 ## 5. 消息/工具/观察/校验/候选/作者出口/checkpoint 语义规则
 
 1. **Base 与作者消息分离**：Base 是 application 消息；作者原话每条轮次独立、字节不变；不得渲染为 `system` 或 `user` 合并。

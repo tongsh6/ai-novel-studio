@@ -354,6 +354,25 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **证据与差额**：严格编译、format、0 compile-connected cycles、arch_check、typecheck/lint、116项前端全通过；无库后端77项76通过，仅原SessionHistory CRLF分页5999/6000断言仍失败，未改该断言。新增实际selected原重议目标绑定、目标变化不继承、明确关闭/原件及独立候选保全、共享卡片及回执丢失恢复的回归通过。现唯一dev库《雾渡》真实旧设定及活动会话，生产原重议门返回实际来源；在外层rollback验证事务内构造合成作者输入与真实selected请求，走生产AgentTools、InteractionRepo候选交付、唯一AdoptionRepository采纳及明确关闭，非真实模型或原生交互。确认仅生成无关闭动作，真实采纳后原仍TENTATIVE且关注未结束，明确关闭后current45→44、history5→6、原稿不变、后继实际裁决引用精确、重复关闭返回原回执、无旧直接写入动作。分别以重新讨论（包含实际previous_closure）及伪造后继decision_ref拒绝作事务末尾反例；首次验证因嵌套拒绝rollback后继续查询造成DBConnection拒绝，核DB未变，修正验收编排后两次事务成功完成并rollback；前后真实inbox、关注记录与formal_context_basis全同，DB SHA256 72091c636073fd8f4670e570fc672d1788fad3217d788f56069431524234b1ea不变。无新DB/worktree、无永久作品变更、Repo已关闭，未启动模型/桌面，不绕行先前安全拦截。CP4主要机制实现完成，完整原生差额保持开放；下一步CP5实际连续创作及生命周期闭环（先核可达条件），前六章/34历史候选/已证事务不重复。CP1活动Run与编辑接续、CP2实际跨作品演进/连续裁决、CP3真实自然作者物化、CP4原生交互及不同类型关联未证，B90/第六章摘要语义偏差及完整P1保留，B95延期。
 
+#### 领域对象与模型请求结构保真治理（2026-12-11，doing）
+
+**起因与已证边界**：CP5开启时真实Mac窗口不存在、4657/5768空闲，先前桌面启动被安全检查拦截，未绕行或取得第七章原生证据。第六章采纳证据 sixth-adopted-cp1-20261211.json SHA256 1976baea234003a494fa9225654d47e45e67955b9fffbe95370cfdafc02fac46，正式6章、原50候选、45当前/5历史不变；章摘要把尚未决定船期写成已暂缓，B90局部修订丢LF仍是真实反例。原CRLF故障定位 WorkArchiveService.page_stop 将条目末CR+拼接LF误算为两个grapheme，导致短条目被分割且不能完整授ref；两文件未提交补丁在当时78项无库测试通过（非主线已修证据），作者随后确认先治理过早降维和组件职责，不单独提交补丁。现补丁精确 diff SHA256 db327b04f1cd07400e623a549fa8774efe708a49dfe767b9b2c16e880ac14eb4 保留，不混入设计提交。
+
+**S0 审计与设计方向**：基线ad1e1dbb。实际核AGENTS现umbrella依赖、愿景§2.1/2.4/2.5、现领域对象21、深模块原则、能力图谱、ProseText/Revision/Candidate、Draft/Scene、ReadingProjectionRepo、Outline/StructureMaterial、WorkArchiveService、CreativeMaterialBasis、SessionHistory、RequestIR/Projection/ProviderExecution/InferenceParams/Adapter/HTTP。实际日志核2993次观察供给（含重复供应）、15种工具/facet shape，档案文本summary+byte_range与正文segments/search hits/typed裁决的真实差异。源码支持对象边界/行为封装不足及渲染过早；组件化不足是有证根因假设，不代表全部文学质量缺陷均由此产生。设计真源：[愿景 §2.6](../../docs/design/00-vision-and-engineering-roadmap.md#26-架构元原则领域对象能力封装与结构保真2026-12-11-作者确认方向)、[领域对象21 §2.5](../../docs/design/domain/21-novel-object-model.md#25-领域对象的行为与组件边界2026-12-11-前向设计)（职责矩阵与正文文档目标）、[VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#结构保真的材料供给2026-12-11-前向设计)（材料保真与首例）、[VS-00L §4.1](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#41-app-信息与模型-api-请求对象2026-12-11-前向设计)（两层对象与prepare/toWire/toJson），VS-00M §3 链回现工程原则。以上为前向设计，不代签字段、存储或真实验收。
+
+**实施 DAG 与退出条件**：每切面同批迁移自己的实际生产者及消费者，不预造全局框架，不把后续S3/S5当作前面可缺少消费者/验收的理由。
+
+| 批次 | 范围/先决 | 退出判据 |
+|---|---|---|
+| S0 | 现役责任及元原则审计（本轮完成方向/矩阵） | 上位目标、现owner、真实证据、必要组件边界及首例判据落原真源；未冻结字段/存储 |
+| S1 | S0→现人物及规则/设定档案完整纵切 | 查实际schema/版本/读取/证据/采纳/UI消费者；冻结最小条目+长对象分片/续读/实际完整性协议。身份/原文不再经拼接与byte_range反查；同名、CRLF/Unicode、短条目分页、长条目、过期/错作品/未读、三wire、证据/裁决独立正反例。仅退役首例替代的旧路径；CRLF未提交补丁核定替代前保留 |
+| S2 | S1→概况、章节/结构目录、大纲、pending详情 | 各实际对象身份/局部版本/操作字段保真，目标选择与候选生命周期不变；复用Outline/Structure，删除无消费者模型侧渲染/反查，不删实际UI/导出呈现；逐facet纵切 |
+| S3 | S0领域方向+S1真实经验→正文文档能力，联B90/B101/阅读/导出 | 先明确真实段落/分隔及作者意图、Draft/Scene及所有消费者，再核最小文档模型、操作、存储策略。局部改字不改其他块/边界/样式/场归属，明确排版操作不改原文；采纳、版本、摘要、字数、搜索、阅读、导出同源；保护作者数据，不维护双正文真源。可与S2按实际依赖交错，不预建富文本框架 |
+| S4 | S1→历史 canonical record/block/covered_sources及请求边界收敛 | 核历史原件、长block分片、搜索定位、角色顺序、压缩恢复、实际来源资格，不截JSON、不以旧消息授新权限。复用唯一RequestIR/Provider prepare/projection，逐消费者核容量、维护、回放与发送；必要请求边界在S1即同步，不让adapter解析领域对象 |
+| S5 | 各切面独立验证→综合真实创作 | 三wire与真实请求、Token/求证、来源、证据UI、合法采纳/生命周期、摘要及段落保真对照；CP5继续第七章至原10–20章，现Mac Tauri实际操作；模型理解与文学效果独立验收，CP1–4差额保留，不重跑已证、不用浏览器/API代签 |
+
+**开工七项**：Contract=21/VS-00C/L/M及VS-04；Invariant=内容、身份、来源、覆盖、作者主权与单一权威，最终序列化不改语义；Boundary=现domain/application/persistence/common/agent/web；Consumer=档案/正文工具、实际Provider、材料证据/作者裁决、阅读/编辑/导出；Proof=S1独立产品行为及可达反例，模型供应与文学使用不混签；Driver=现Tauri正常入口，可达才验；Exploration=现实际作品/来源/工具按需，不新增固定全量供给。S0文档交付不代签S1字段定稿或实现。新实体、字段、工具、迁移先查重及必要性，保护作者原件、不为兼容恢复旧体系。不新DB/worktree、不永久写合成数据、不push；本轮未启动模型、桌面或数据库。原CP5、摘要语义、B90及关联义务保留。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。

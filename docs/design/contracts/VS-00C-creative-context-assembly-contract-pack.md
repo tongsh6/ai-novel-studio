@@ -502,6 +502,24 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 ---
 
+### 结构保真的材料供给（2026-12-11 前向设计）
+
+承接[愿景 §2.6](../00-vision-and-engineering-roadmap.md#26-架构元原则领域对象能力封装与结构保真2026-12-11-作者确认方向)及[领域对象 §2.5](../domain/21-novel-object-model.md#25-领域对象的行为与组件边界2026-12-11-前向设计)。保留现 canonical Observation、source_refs、versions、coverage、资格更新、作者原话及采纳门。前向覆盖早期以 context_text、全局 summary 字符页表达独立对象的设计；不恢复旧固定 packet 或全量预装。
+
+**已证问题**：WorkArchiveService.page 先 map_join 多独立条目为 LF 字符串，再算 grapheme、byte_range；AgentTools.archive_observation 把页文本放 summary，CreativeMaterialBasis.evidence_text 按 byte_range 反向提取。Outline.material/render_design 提前渲染节点；pending_detail_page 将对象编码为 JSON 字符串再分页；SessionHistory.history_read_text 将 canonical 对象/covered_sources 编码再切片。实际 2026-12-11 JSONL 核2993次观察供给（含重复供给，不是独立调用），read_archive 各 facet 确实供 summary+source_refs+byte_range；正文已有 segments、搜索已有 hits、裁决有结构化事实。后者是复用基础而非重写理由。原 CRLF 分隔导致短条目分割的局部补丁尚未提交，根因是过早降维；后续对应切面退役拼接与反查，保留独立原文/身份/版本/覆盖判据，不为消除失败测试降低真实材料要求。
+
+**前向契约（具体字段待 S1 现消费者查重）**：
+
+- 独立业务对象由现领域/读口输出有身份的结构化材料，内容和身份同生同灭。自然语言字段保留原文，不同时供应长 summary 与重复 payload。summary 若有消费者仅为短状态解释/导航；现 source_refs/versions 核实际来源，必要索引由同一对象派生，不建两份可独立变化的事实。禁止解析标题、展示编号、换行或 JSON 文本恢复对象。
+- 多对象按实际有序条目边界分页，控制真实序列化预算而不是条目数 KPI。单个长对象在实际内容字段/块内部按真实可寻址范围分片，不截断 JSON 对象；续读绑定作品、selector、版本、实际条目及局部范围。具体 cursor 形状沿现工具/Observation 承载，不新建分页服务或状态表。完整对象或同来源/同版本连续实际供给且满足所需覆盖才授资格，partial、最后页、目录、候选/历史回查不能冒充完整正式材料。
+- 缺席、空对象、不可达、未采纳、历史、失败、覆盖不足用 typed 事实区分，不用空串掩盖。局部业务版本及来源资格仍有效，不以显示哈希或全书变更代替局部依赖。App 最小供给不等于序列化全部内部字段，Provider 仅消费已准备的通用 RequestIR。
+- 证据 UI 消费当时实际供给对象/片段及来源、版本，不重查当前库或重新渲染不同事实冒充历史；现 used_materials 及原事务局部版本/目标/授权核定保持。改材料格式不能放宽采纳或强制重复求证。
+- 正文原文范围、作者原文选择、搜索片段等本就针对文本的坐标仍有必要；后续正文文档见领域对象 §2.5。历史回查单独核 canonical record/block/covered_sources 与实际搜索消费者，不预建全文索引或通用协议。
+
+**S1 首个承重切面**：已有真实身份、业务字段与局部版本的人物及规则/设定档案。贯穿 WorkArchiveRepo → WorkArchiveService → AgentTools.archive_observation → 实际选中 RequestIR/三 wire → CreativeMaterialBasis.bind/evidence → 现作者裁决门及 UI 材料证据。实施前核独立正反例：同名不同身份；CRLF/LF/引号/组合 Unicode/Markdown 字面量保真；短对象分页不丢/重授引用，长对象分片精确、未覆盖不授资格、同版实际补齐可核；版本变化使旧观察失效，错作品/未实际供应/未采纳拒为正式依据；合法提案/采纳仍经过原局部门，UI 证据等于实际供给；三 wire 解码后内容/身份/角色/来源相容，无私有字段泄漏。实际预算、Token、模型理解、文学收益与机制独立验收。逐切面退役替代的旧路径，不长期保持同一材料两套协议。
+
+---
+
 ## 4. 不变量（本契约保护的）
 
 | 编号 | 不变量 | 来源 |

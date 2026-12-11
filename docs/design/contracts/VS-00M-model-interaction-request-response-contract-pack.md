@@ -148,6 +148,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 审查标准不是“写了多少层”，而是**一个事实只由一个责任方负责、一个改变有真实消费者且可被端到端验证**。
 
+**2026-12-11 前向补充（作者确认）**：面向对象/组件化的裁决标准是业务数据、合法行为和不变量归属唯一责任组件，而不是增加模块数量。内容模型与展示形式分离；App 信息在现唯一 RequestIR 实际供给中组合，模型 API 与最终序列化只承接协议，不将业务决策藏进 toJson 或迫使 adapter 解析文学字段。职责与验收依次见 [领域对象 §2.5](../domain/21-novel-object-model.md#25-领域对象的行为与组件边界2026-12-11-前向设计)、[VS-00C 结构保真](VS-00C-creative-context-assembly-contract-pack.md#结构保真的材料供给2026-12-11-前向设计)、[VS-00L §4.1](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#41-app-信息与模型-api-请求对象2026-12-11-前向设计)，不复制为另一请求对象或上下文体系。
+
 ## 4. 强制存在性审查（新实体/新设计/新字段之前）
 
 **红线**：任何新增 module、struct、DB 表/列、API、工具、事件、Schema、Context Block、风险分类、权限设置、prompt DSL、checkpoint 类型、配置项、任务源，必须在改动前出示证据：
