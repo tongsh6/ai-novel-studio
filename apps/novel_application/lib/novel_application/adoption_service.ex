@@ -21,15 +21,17 @@ defmodule NovelApplication.AdoptionService do
   @doc "Inspect the actual historical material selected by a candidate in this work."
   def materials(work_id, artifact_id) do
     with {:ok, session, bases} <- AdoptionRepository.candidate_materials(work_id, artifact_id) do
-      evidence =
-        if bases == [] do
-          []
-        else
-          CreativeMaterialBasis.evidence(
-            bases,
-            AuthoringSessionLog.fetch_session_messages(work_id, session)
-          )
-        end
+      bases = CreativeMaterialBasis.with_source_session(bases, session)
+
+      rows_by_session =
+        bases
+        |> Enum.map(& &1["source_session_id"])
+        |> Enum.uniq()
+        |> Map.new(fn source_session ->
+          {source_session, AuthoringSessionLog.fetch_session_messages(work_id, source_session)}
+        end)
+
+      evidence = CreativeMaterialBasis.evidence(bases, rows_by_session)
 
       {:ok, %{work_id: work_id, artifact_id: artifact_id, evidence: evidence}}
     end

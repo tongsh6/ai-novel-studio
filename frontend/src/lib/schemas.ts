@@ -50,6 +50,7 @@ export const MaterialBasisSchema = z.array(
     ref: z.string().min(1),
     version: z.string().min(1),
     observation_refs: z.array(z.string().min(1)).min(1),
+    source_session_id: z.string().min(1).optional(),
   }),
 );
 export const CandidateMaterialsSchema = z.object({

@@ -15,7 +15,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     parent_turn_ref: "turn"
   }
 
-  defp request(reads, tail \\ []) do
+  defp request(reads, tail \\ [], run \\ @run) do
     messages =
       [
         RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
@@ -39,9 +39,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     source =
       RequestIR.new(%{
         context_scope: :session,
-        run: @run,
+        run: run,
         system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: "创作"),
-        messages: MessageCoverage.annotate(messages, @run),
+        messages: MessageCoverage.annotate(messages, run),
         tools: AgentTools.specs()
       })
 
@@ -387,12 +387,14 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     }
 
     assert [%{available: true, label: "渡口", text: "雨打船篷。", read_status: "partial"}] =
-             CreativeMaterialBasis.evidence(bases, [record])
+             CreativeMaterialBasis.evidence(bases, %{@run.session_id => [record]})
 
-    assert [%{available: false}] = CreativeMaterialBasis.evidence(bases, [])
+    assert [%{available: false}] = CreativeMaterialBasis.evidence(bases, %{})
 
     assert [%{available: false}] =
-             CreativeMaterialBasis.evidence([Map.put(hd(bases), "version", "wrong")], [record])
+             CreativeMaterialBasis.evidence([Map.put(hd(bases), "version", "wrong")], %{
+               @run.session_id => [record]
+             })
 
     chapter = %{
       call_id: "chapter",
@@ -416,7 +418,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     }
 
     assert [%{available: true, text: "", chapter_context: "【章摘要】拟议故事"}] =
-             CreativeMaterialBasis.evidence(bases, [record])
+             CreativeMaterialBasis.evidence(bases, %{@run.session_id => [record]})
   end
 
   test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do
@@ -535,7 +537,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              ProseTool.prepare_revision(Map.put(append, "base_hash", "old-base"), chapter, full)
   end
 
-  test "pending-body revision binds same-work, same-session, exact candidate and current supplied segments" do
+  test "pending-body revision binds same-work, exact candidate and current supplied segments" do
     alias NovelApplication.ProseTool
     alias NovelDomain.{ProseCandidate, ProseRevision}
     body = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
@@ -589,7 +591,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, new} = ProseTool.prepare_candidate_revision(input, entry, supplied, [])
     assert new["body"] == "开篇。\r\n重复。\r\n新句。\r\n末尾。"
     assert new["base_hash"] == "formal-base"
-    assert new["material_basis"] == [old_basis]
+    assert new["material_basis"] == [Map.put(old_basis, "source_session_id", @run.session_id)]
     assert new["observation_refs"] == ["observation:formal-read"]
     assert new["revision_of"]["observation_refs"] == ["observation:candidate-read"]
     assert payload["body"] == body
@@ -621,7 +623,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
                []
              )
 
-    assert {:error, :candidate_revision_session_required} =
+    assert {:error, :candidate_read_required} =
              ProseTool.prepare_candidate_revision(
                input,
                Map.put(entry, "source_session_id", "another"),
@@ -747,5 +749,178 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     assert {:ok, local_result} = ProseTool.prepare_candidate_revision(local, entry, full, [])
     assert local_result["body"] == "首段。" <> String.duplicate("甲", 4_805) <> "\n末句。"
+  end
+
+  test "cross-session derivation retains each selected observation owner through later revisions" do
+    alias NovelApplication.ProseTool
+    alias NovelDomain.ProseCandidate
+
+    old_run = %{@run | session_id: "old-session", run_id: "old-run"}
+    new_run = %{@run | session_id: "new-session", run_id: "new-run"}
+    third_run = %{@run | session_id: "third-session", run_id: "third-run"}
+    old_hit = hit("a", "渡口", "从前的雨打船篷。", 1)
+    new_hit = hit("b", "客栈", "今夜的灯影。", 2)
+
+    old_observation =
+      AgentTools.search_observation("雨", "shared-call", %{
+        hits: [old_hit],
+        more_chapters: false,
+        source_version: "old-search"
+      })
+
+    new_observation =
+      AgentTools.search_observation("灯", "shared-call", %{
+        hits: [new_hit],
+        more_chapters: false,
+        source_version: "new-search"
+      })
+
+    {_, old_request} =
+      request([{"search_prose", %{"query" => "雨"}, "tools/v1", old_observation}], [], old_run)
+
+    assert {:ok, [old_basis]} =
+             CreativeMaterialBasis.bind("work", old_request, [
+               selection("shared-call", "chapter:a")
+             ])
+
+    assert old_basis["source_session_id"] == "old-session"
+
+    body = "开篇。\r\n旧句。\r\n末尾。"
+    # Existing authoritative single-session records did not need an explicit owner.
+    plan = %{
+      "mode" => "append",
+      "chapter_id" => "chapter-target",
+      "base_hash" => "formal-v",
+      "observation_refs" => ["observation:old-formal-read"],
+      "body" => body
+    }
+
+    assert {:ok, original} =
+             ProseCandidate.build(plan, [Map.delete(old_basis, "source_session_id")])
+
+    entry = %{
+      "artifact_id" => "old-candidate",
+      "artifact_type" => "prose_fragment",
+      "adoption_status" => "TENTATIVE",
+      "work_id" => "work",
+      "source_session_id" => "old-session",
+      "source_turn_ref" => "old-turn",
+      "source_tool_result_ref" => "old-result",
+      "title" => "续稿",
+      "payload" => original
+    }
+
+    assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
+
+    reads = [
+      {"read_prose_candidate", %{"candidate_ref" => "artifact:old-candidate"},
+       "read_prose_candidate/v1", obs},
+      {"search_prose", %{"query" => "灯"}, "tools/v1", new_observation}
+    ]
+
+    {_, actual} = request(reads, [], new_run)
+
+    assert {:ok, new_basis} =
+             CreativeMaterialBasis.bind("work", actual, [selection("shared-call", "chapter:b")])
+
+    assert {:error, {:creative_material_required, _}} =
+             CreativeMaterialBasis.bind("work", actual, [selection("shared-call", "chapter:a")])
+
+    args = %{
+      "mode" => "revise_candidate_segments",
+      "candidate_ref" => "artifact:old-candidate",
+      "candidate_base_hash" => obs.content["base_hash"],
+      "items" => [%{"target_segment_refs" => ["s2"], "body" => "新句。\r\n"}],
+      "used_materials" => [selection("shared-call", "chapter:b")]
+    }
+
+    assert {:ok, revised} = ProseTool.prepare_candidate_revision(args, entry, actual, new_basis)
+    assert revised["body"] == "开篇。\r\n新句。\r\n末尾。"
+    assert revised["material_basis"] == [old_basis | new_basis]
+    assert revised["observation_refs"] == original["observation_refs"]
+    assert revised["base_hash"] == original["base_hash"]
+    assert revised["revision_of"]["source_session_id"] == "old-session"
+    assert original["body"] == body
+
+    record = fn observation ->
+      %{
+        "role" => "tool",
+        "provenance" => "tool_result",
+        "blocks" => [
+          RequestIR.json_value(RequestIR.observation_block(observation.call_id, observation))
+        ]
+      }
+    end
+
+    rows = %{
+      "old-session" => [record.(old_observation)],
+      "new-session" => [record.(new_observation)]
+    }
+
+    assert [%{available: true, text: "从前的雨打船篷。"}, %{available: true, text: "今夜的灯影。"}] =
+             CreativeMaterialBasis.evidence(revised["material_basis"], rows)
+
+    assert [%{available: false}, %{available: true, text: "今夜的灯影。"}] =
+             CreativeMaterialBasis.evidence(
+               revised["material_basis"],
+               Map.delete(rows, "old-session")
+             )
+
+    # A subsequent session reads the new candidate, not a reconstructed old conversation.
+    entry2 = %{
+      entry
+      | "artifact_id" => "new-candidate",
+        "source_session_id" => "new-session",
+        "source_turn_ref" => "new-turn",
+        "source_tool_result_ref" => "new-result",
+        "payload" => revised
+    }
+
+    assert {:ok, obs2} = ProseTool.candidate_observation(entry2, "second-candidate-read", 0)
+
+    {_, actual2} =
+      request(
+        [
+          {"read_prose_candidate", %{"candidate_ref" => "artifact:new-candidate"},
+           "read_prose_candidate/v1", obs2}
+        ],
+        [],
+        third_run
+      )
+
+    args2 = %{
+      args
+      | "candidate_ref" => "artifact:new-candidate",
+        "candidate_base_hash" => obs2.content["base_hash"],
+        "items" => [%{"target_segment_refs" => ["s2"], "body" => "再次修订。\r\n"}],
+        "used_materials" => []
+    }
+
+    assert {:ok, twice} = ProseTool.prepare_candidate_revision(args2, entry2, actual2, [])
+    assert twice["body"] == "开篇。\r\n再次修订。\r\n末尾。"
+    assert twice["material_basis"] == revised["material_basis"]
+    assert twice["revision_of"]["source_session_id"] == "new-session"
+
+    assert CreativeMaterialBasis.evidence(twice["material_basis"], rows) ==
+             CreativeMaterialBasis.evidence(revised["material_basis"], rows)
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(args2, entry2, actual, [])
+
+    assert {:error, :candidate_revision_unavailable} =
+             ProseTool.prepare_candidate_revision(
+               args2,
+               Map.put(entry2, "work_id", "other"),
+               actual2,
+               []
+             )
+
+    assert {:error, :candidate_read_required} =
+             ProseTool.prepare_candidate_revision(
+               args2,
+               Map.put(entry2, "source_session_id", "forged"),
+               actual2,
+               []
+             )
   end
 end

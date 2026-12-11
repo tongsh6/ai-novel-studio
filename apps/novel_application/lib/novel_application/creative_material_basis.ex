@@ -45,7 +45,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
   def bind(_work, _request, []), do: {:ok, []}
 
   def bind(work, %RequestIR{supply: %{}} = request, selections) when is_list(selections) do
-    if request.run[:work_id] == work do
+    if request.run[:work_id] == work and is_binary(request.run[:session_id]) do
       observations =
         Map.new(RequestIR.usable_observations(request), &{Observation.identity(&1), &1})
 
@@ -60,7 +60,9 @@ defmodule NovelApplication.CreativeMaterialBasis do
         end)
 
       if issues == [],
-        do: {:ok, bases |> Enum.reverse() |> Enum.uniq()},
+        do:
+          {:ok,
+           bases |> Enum.reverse() |> Enum.uniq() |> with_source_session(request.run[:session_id])},
         else: {:error, {:creative_material_required, Enum.reverse(issues)}}
     else
       {:error, :creative_material_required}
@@ -69,20 +71,26 @@ defmodule NovelApplication.CreativeMaterialBasis do
 
   def bind(_, _, _), do: {:error, :creative_material_required}
 
+  @doc "Bind inherited selections to their actual owner; preserve an earlier explicit source."
+  def with_source_session(bases, session) when is_binary(session) do
+    Enum.map(bases, &Map.put_new(&1, "source_session_id", session))
+  end
+
   @doc """
-  Author-facing historical evidence from the exact stored observations selected
-  by a candidate. This is not a fresh read or a claim that its inference is true.
+  Author-facing evidence from exact selected historical observations, indexed
+  by their actual source session. Not a fresh read or new literary authority.
   """
-  def evidence(bases, rows) do
+  def evidence(bases, rows_by_session) when is_map(rows_by_session) do
     observations =
-      for %{"role" => "tool", "provenance" => "tool_result", "blocks" => blocks} <- rows,
+      for {session, rows} <- rows_by_session,
+          %{"role" => "tool", "provenance" => "tool_result", "blocks" => blocks} <- rows,
           %{"type" => "observation"} = block <- blocks,
           into: %{},
-          do: {Observation.identity(block), block}
+          do: {{session, Observation.identity(block)}, block}
 
     Enum.flat_map(bases, fn basis ->
       Enum.map(basis["observation_refs"], fn observation_ref ->
-        case Map.get(observations, observation_ref) do
+        case Map.get(observations, {basis["source_session_id"], observation_ref}) do
           nil -> %{kind: basis["kind"], available: false}
           observation -> evidence_page(basis, observation_ref, observation)
         end

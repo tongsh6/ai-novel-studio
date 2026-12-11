@@ -181,7 +181,7 @@ defmodule NovelApplication.ProseTool do
       name: "read_prose_candidate",
       schema_version: "read_prose_candidate/v1",
       description:
-        "读取本会话实际待采纳的普通正文候选原文，不是已采纳正文。复制真实提案回执的 artifact:ref；按 next_offset 续读。局部修改使用本轮实际供应的 segments.ref 和 base_hash，整稿替换须本轮读全。已裁决或结构化替换项不可作此普通候选来源。",
+        "读取当前作品实际待采纳的普通正文候选原文（可来自其它会话），不是已采纳正文。复制待采纳目录或真实提案回执的 artifact:ref；按 next_offset 续读。局部修改使用本轮实际供应的 segments.ref 和 base_hash，整稿替换须本轮读全。已裁决或结构化替换项不可作此普通候选来源。",
       input_schema:
         object(
           %{
@@ -197,9 +197,6 @@ defmodule NovelApplication.ProseTool do
     with true <-
            Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
          {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
-         true <-
-           entry["source_session_id"] == context.session_id ||
-             {:error, :candidate_revision_session_required},
          {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
       {:ok, observation}
     end
@@ -253,9 +250,6 @@ defmodule NovelApplication.ProseTool do
            (entry["adoption_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment") ||
              {:error, :candidate_revision_unavailable},
          true <-
-           entry["source_session_id"] == request.run[:session_id] ||
-             {:error, :candidate_revision_session_required},
-         true <-
            args["candidate_ref"] == "artifact:" <> entry["artifact_id"] ||
              {:error, :candidate_revision_unavailable},
          payload = entry["payload"],
@@ -278,7 +272,13 @@ defmodule NovelApplication.ProseTool do
           "observation_refs" => refs
         })
 
-      ProseCandidate.build(plan, Enum.uniq(payload["material_basis"] ++ basis))
+      inherited =
+        CreativeMaterialBasis.with_source_session(
+          payload["material_basis"],
+          entry["source_session_id"]
+        )
+
+      ProseCandidate.build(plan, Enum.uniq(inherited ++ basis))
     end
   end
 
@@ -607,9 +607,6 @@ defmodule NovelApplication.ProseTool do
 
   def error_message(:candidate_revision_unavailable),
     do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"
-
-  def error_message(:candidate_revision_session_required),
-    do: "请在该候选的来源会话继续定向修订，以保留实际材料依据；不要冒充当前会话的已读来源。"
 
   def error_message(:stale_candidate_base),
     do: "候选正文基线已变化，请重新读取真实待采纳候选。"
