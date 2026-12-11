@@ -101,6 +101,77 @@ defmodule NovelDomain.ProseDocument do
     end
   end
 
+  @doc "Actual existing break runs and permitted new sentence-end insertion sites."
+  def line_break_sites(%__MODULE__{blocks: blocks}) do
+    {groups, _} =
+      Enum.map_reduce(blocks, 0, fn block, offset ->
+        sites =
+          case block.kind do
+            "line_break" ->
+              [{offset, block.text}]
+
+            "text" ->
+              # A sentence-end punctuation boundary includes its closing quotes.
+              # Do not split a Unicode grapheme, or infer a literary paragraph.
+              grapheme_ends =
+                block.text
+                |> String.graphemes()
+                |> Enum.scan(0, fn g, n -> n + byte_size(g) end)
+                |> MapSet.new()
+
+              Regex.scan(~r/(?:[。！？!?]+|\.{1,3}(?=$|[\s"'”’」』）】》])|…+)[”’」』）】》"']*/u, block.text,
+                return: :index
+              )
+              |> Enum.flat_map(fn [{start, size}] ->
+                stop = start + size
+                if MapSet.member?(grapheme_ends, stop), do: [{offset + stop, ""}], else: []
+              end)
+          end
+
+        {sites, offset + byte_size(block.text)}
+      end)
+
+    # An existing break at the end of a sentence owns that location.
+    groups |> List.flatten() |> Map.new() |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  @doc "Apply only actual selected line-break sites; keep all other original bytes."
+  def format_line_breaks(%__MODULE__{} = document, sites) do
+    edits =
+      Enum.map(sites, fn %{start: start, before: before, lines: lines} ->
+        endings = Regex.scan(~r/\r\n|\r|\n/, before) |> Enum.map(&hd/1)
+        ending = List.last(endings) || "\n"
+
+        body =
+          endings
+          |> Enum.take(lines)
+          |> Kernel.++(List.duplicate(ending, max(lines - length(endings), 0)))
+          |> IO.iodata_to_binary()
+
+        %{
+          operation: "replace_range",
+          start: start,
+          length: byte_size(before),
+          before: before,
+          body: body
+        }
+      end)
+      |> Enum.reject(&(&1.before == &1.body))
+
+    with {:ok, revised} <- replace(document, edits),
+         true <- non_break_text(document) == non_break_text(revised) do
+      {:ok, revised}
+    else
+      _ -> {:error, :invalid_formatting_plan}
+    end
+  end
+
+  defp non_break_text(document) do
+    document.blocks
+    |> Enum.filter(&(&1.kind == "text"))
+    |> Enum.map_join(& &1.text)
+  end
+
   defp line_break?(text), do: String.contains?(text, ["\r", "\n"])
   defp text(blocks), do: Enum.map_join(blocks, & &1.text)
 

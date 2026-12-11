@@ -153,6 +153,118 @@ defmodule NovelDomain.ProseRevision do
     end)
   end
 
+  @doc "Version-local formatting sites supplied only with the actual visible chapter page."
+  def formatting_page(chapter, page) do
+    left = byte_size(String.slice(chapter.content, 0, page.offset))
+    right = byte_size(String.slice(chapter.content, 0, page.next_offset || page.total_chars))
+
+    for site <- formatting_sites(chapter),
+        site.chapter_offset >= left,
+        site.chapter_offset + byte_size(site.before) <= right do
+      before_size = site.chapter_offset - left
+      after_start = site.chapter_offset + byte_size(site.before)
+
+      %{
+        boundary_id: site.boundary_id,
+        byte_offset: site.chapter_offset,
+        scene_seq: site.scene_seq,
+        before: site.before,
+        left: chapter.content |> binary_part(left, before_size) |> String.slice(-16..-1//1),
+        right:
+          chapter.content |> binary_part(after_start, right - after_start) |> String.slice(0, 16)
+      }
+    end
+  end
+
+  @doc "Only the model's explicit boundary and desired line count belong to a formatting plan."
+  def formatting_changes?(changes) when is_list(changes) and changes != [] do
+    Enum.all?(changes, fn
+      %{"boundary_id" => id, "lines" => lines} = change ->
+        map_size(change) == 2 and is_binary(id) and id != "" and lines in [0, 1, 2]
+
+      _ ->
+        false
+    end) and
+      length(changes) == MapSet.size(MapSet.new(changes, & &1["boundary_id"]))
+  end
+
+  def formatting_changes?(_), do: false
+
+  @doc "Derive the actual changed documents and the complete same-source chapter preview."
+  def format(chapter, changes) do
+    index = Map.new(formatting_sites(chapter), &{&1.boundary_id, &1})
+
+    with true <- formatting_changes?(changes) || {:error, :invalid_formatting_plan},
+         true <-
+           Enum.all?(changes, &Map.has_key?(index, &1["boundary_id"])) ||
+             {:error, :invalid_formatting_plan} do
+      selected =
+        changes
+        |> Enum.map(fn change ->
+          Map.put(Map.fetch!(index, change["boundary_id"]), :lines, change["lines"])
+        end)
+        |> Enum.group_by(& &1.draft_id)
+
+      result =
+        Enum.reduce_while(chapter.scenes, {:ok, %{}}, fn scene, {:ok, documents} ->
+          case Map.fetch(selected, scene.draft_id) do
+            :error ->
+              {:cont, {:ok, documents}}
+
+            {:ok, sites} ->
+              case ProseDocument.format_line_breaks(scene.document, sites) do
+                {:ok, document} when document == scene.document -> {:cont, {:ok, documents}}
+                {:ok, document} -> {:cont, {:ok, Map.put(documents, scene.draft_id, document)}}
+                error -> {:halt, error}
+              end
+          end
+        end)
+
+      with {:ok, documents} <- result,
+           true <- map_size(documents) > 0 || {:error, :formatting_no_change} do
+        preview =
+          chapter.scenes
+          |> Enum.map(fn scene ->
+            case Map.fetch(documents, scene.draft_id) do
+              {:ok, document} -> %{scene | content: ProseDocument.to_text(document)}
+              :error -> scene
+            end
+          end)
+          |> ProseText.join()
+
+        {:ok, %{documents: documents, preview: preview}}
+      end
+    end
+  end
+
+  defp formatting_sites(chapter) do
+    {groups, _} =
+      chapter.scenes
+      |> ProseText.sections()
+      |> Enum.with_index()
+      |> Enum.map_reduce(0, fn {scene, index}, offset ->
+        start = offset + if(index == 0, do: 0, else: byte_size(ProseText.separator()))
+
+        sites =
+          for {local, before} <- ProseDocument.line_break_sites(scene.document) do
+            %{
+              draft_id: scene.draft_id,
+              scene_seq: scene.seq,
+              start: local,
+              before: before,
+              chapter_offset: start + local
+            }
+          end
+
+        {sites, start + byte_size(scene.content)}
+      end)
+
+    groups
+    |> List.flatten()
+    |> Enum.with_index(1)
+    |> Enum.map(fn {site, number} -> Map.put(site, :boundary_id, "f#{number}") end)
+  end
+
   defp source_parts(body) when is_binary(body),
     do: body |> ProseDocument.from_text() |> source_parts()
 

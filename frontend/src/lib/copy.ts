@@ -195,10 +195,12 @@ export const WORKBENCH = {
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
+  adoptionFormattingPreview: "排版预览（应用生成）",
   adoptionProseEffects: {
     create: "创建本章正文。",
     append: "追加到当前正文末尾，原正文保持不变。",
     replace_scope: "采纳后替换整章正文，原稿保留在历史版本中。",
+    format_only: "只调整选定分隔处的换行，全部字句和其他位置保持原样。",
     replace_segments: "只替换下列原文区间，其他正文保持不变。",
   } as Record<string, string>,
   adoptionInvalidProse: "该正文候选缺少有效修改范围，请舍弃后重新生成。",
@@ -281,6 +283,12 @@ export const WORKBENCH = {
         return WORKBENCH.adoptionStaleMaterial;
       case "stale_prose_base":
         return WORKBENCH.adoptionStaleProse;
+      case "stale_formatting_preview":
+        return "排版预览与当前正文不一致，本次未采纳。请重新生成排版方案。";
+      case "invalid_formatting_plan":
+        return "排版位置或换行数量不符合要求，本次未采纳。";
+      case "formatting_no_change":
+        return "排版方案未产生实际变化，本次没有生成新版本。";
       case "structure_reservation_not_accepted":
         return WORKBENCH.adoptionReservationRequired;
       case "adoption_action_unavailable":

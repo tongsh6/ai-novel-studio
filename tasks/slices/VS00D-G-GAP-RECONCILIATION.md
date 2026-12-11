@@ -403,6 +403,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 迁移后以真实合成《雾渡》最后一章，在现唯一库明确外层 rollback 中调用真实 AgentTools.read_chapter、选择 RequestIR、CreativeMaterialBasis.bind/verify、ProseTool.prepare_revision、ProseCandidate.build 与 ProseRepository.adopt：局部文字修订仅改变独立预期的选中原字节，原稿文档保留、同 Scene 新版本；当前摘要经真实 ChapterSummaryRepo 写入及追加后资格失效，追加保留 CRLF 与尾空格，真实 FTS 命中当前来源，ExportDocument 读取同源并保留末尾原文，前五章投影完全相同。首个验证脚本误取 read_chapter spec 不存在的 schema_version 字段，未到写入，确认库哈希不变，按现工具默认 tools/v1 纠正后通过；非产品缺陷。实际回滚后39张表数据、6章正式投影及50份原待裁决候选与事务前完全相同，主库新哈希保持不变，Repo 已关闭、无 WAL/SHM/本轮监听。此为真实生产持久化用例及构造请求的机制证明，不是独立作者实际点击采纳、物理模型请求、实际导出文件或完整 AdoptionRepository 事务/原生验收；需库的完整集成测试未获建库授权。严格编译、format、0 cycles、arch_check、111项无库测试、diff check 本轮再次通过；前端无变更，沿前一检查点118项证据。现库可正常消费新文档存储。S3b 机制及迁移已通过，原生/实模和完整作者裁决等义务仍保留至实际可达验证/S5，不标整个P1 done。下一步先沿现 B90/B101 责任审计 S3c 排版与作者直接编辑，保留 S4 及原 CP1–5 和 S5；不重做已证迁移、未启动模型或桌面、不绕先前限制、不新增库/worktree、不 push。
 
+**S3c B90 机制 checkpoint（2026-12-12，部分通过）**：沿唯一文档对象和现行正文候选/采纳链实现确定性 `format_only`，应用生成预览，模型只提交实际观察绑定的换行位置计划；生产真实 read/propose/采纳/舍弃事务及逐字节保真、伪造预览拒绝和外层回滚已验，39表/6章/50原候选及库 hash 不变，113无库/119前端测试通过。详细证据与剩余原生/实模、真实维护等义务由 [B90 §7](B90-application-formatting-capability.md#7-s3c-机制交付-checkpoint2026-12-12) 持有，不混签。下一步 B101 CP0/CP1 正式正文作者局部直接校稿；S3c 未结案，保留 S4/S5 与 P1 原义务。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。

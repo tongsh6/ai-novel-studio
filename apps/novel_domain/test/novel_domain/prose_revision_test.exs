@@ -203,6 +203,59 @@ defmodule NovelDomain.ProseRevisionTest do
              )
   end
 
+  test "formatting selects real repeated sentence positions and never rewrites text or another scene" do
+    a = "甲。重复！重复！\r\n\r\n他说：“好。”  e\u0301\r末尾。"
+    b = "下一场。保留\r\n末尾。 "
+    source = chapter([a, b])
+    assert {:ok, page} = ProseRevision.page(source, 0)
+    sites = ProseRevision.formatting_page(source, page)
+
+    # Derive expected byte positions from independently specified original prefixes.
+    first_repeat = byte_size("甲。重复！")
+    second_repeat = byte_size("甲。重复！重复！")
+    quote = byte_size("甲。重复！重复！\r\n\r\n他说：“好。”")
+    first = Enum.find(sites, &(&1.byte_offset == first_repeat))
+    second = Enum.find(sites, &(&1.byte_offset == second_repeat))
+    quoted = Enum.find(sites, &(&1.byte_offset == quote))
+    assert first.boundary_id != second.boundary_id
+    assert first.before == ""
+    assert second.before == "\r\n\r\n"
+    assert quoted.before == ""
+    assert second.left =~ "重复！"
+    refute Enum.any?(sites, &(&1.byte_offset == quote - byte_size("”")))
+    refute Enum.any?(sites, &(&1.byte_offset == byte_size(a) and &1.before == "\n\n"))
+
+    changes = [
+      %{"boundary_id" => first.boundary_id, "lines" => 2},
+      %{"boundary_id" => second.boundary_id, "lines" => 1},
+      %{"boundary_id" => quoted.boundary_id, "lines" => 1}
+    ]
+
+    expected = "甲。重复！\n\n重复！\r\n他说：“好。”\n  e\u0301\r末尾。"
+
+    assert {:ok, %{documents: %{"draft-1" => doc} = changed, preview: preview}} =
+             ProseRevision.format(source, changes)
+
+    assert map_size(changed) == 1
+    assert ProseDocument.to_text(doc) == expected
+    assert preview == expected <> "\n\n" <> b
+
+    assert String.replace(preview, ["\r", "\n"], "") ==
+             String.replace(source.content, ["\r", "\n"], "")
+
+    assert {:error, :formatting_no_change} =
+             ProseRevision.format(source, [%{"boundary_id" => second.boundary_id, "lines" => 2}])
+
+    for invalid <- [
+          changes ++ [hd(changes)],
+          [%{"boundary_id" => "f999999", "lines" => 1}],
+          [%{"boundary_id" => first.boundary_id, "lines" => 3}],
+          [%{"boundary_id" => first.boundary_id, "lines" => 1, "body" => "偷改字"}]
+        ] do
+      assert {:error, :invalid_formatting_plan} = ProseRevision.format(source, invalid)
+    end
+  end
+
   defp chapter(bodies) do
     scenes =
       Enum.with_index(bodies, 1)

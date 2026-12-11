@@ -27,7 +27,7 @@ defmodule NovelDomain.ProseCandidate do
       "create" ->
         ProseCreation.qualified_plan?(candidate)
 
-      mode when mode in ["append", "replace_scope", "replace_segments"] ->
+      mode when mode in ["append", "replace_scope", "replace_segments", "format_only"] ->
         revision_plan?(candidate)
 
       _ ->
@@ -58,6 +58,12 @@ defmodule NovelDomain.ProseCandidate do
     is_nil(candidate["structure"]) and
       Enum.all?(refs, &(is_binary(&1) and String.starts_with?(&1, "observation:"))) and
       case mode do
+        "format_only" ->
+          is_nil(candidate["body"]) and is_nil(candidate["items"]) and
+            NovelDomain.ProseRevision.formatting_changes?(candidate["line_break_changes"]) and
+            ProseText.present?(candidate["formatting_preview"]) and
+            candidate["preview_hash"] == body_hash(candidate["formatting_preview"])
+
         "replace_segments" ->
           is_list(candidate["items"]) and candidate["items"] != [] and is_nil(candidate["body"]) and
             Enum.all?(candidate["items"], fn item ->

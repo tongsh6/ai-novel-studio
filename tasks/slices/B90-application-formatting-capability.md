@@ -1,6 +1,6 @@
 # B90 · 应用侧排版能力与模型工具调用闭环
 
-**状态**：**todo（2026-11-25 规划登记；尚未实施或验收）**。独立排期，优先级低于 B91；不作为 B87 完成前置。唯一执行状态源为本文件，排期见 [NEXT](../NEXT.md)。
+**状态**：**doing（2026-12-12，S3c CP0 核定并实施 CP1/CP2 机制；原生/实模待验）**。唯一执行状态源为本文件，排期见 [NEXT](../NEXT.md)，P1 S3c 保留 B101 与综合验证义务。
 
 ## 排版的当前材料与事务
 
@@ -32,6 +32,8 @@
 | 共享维护证据 | R17 原生摘要消费者 `scripts/native_r17_auxiliary.mjs`、共享 `scripts/lib/native_ui/chapter_summary_maintenance_evidence.mjs` 与 B33 已有判据 | 单一维护 owner；按实际消费者复用，不放宽正文/事实保护 |
 
 开工仍须按最新 HEAD 逐项审计 `reuse / refactor-and-retire / truly-new / reject`，证明目标一致、职责合理且有真实消费者；查到已有实现不等于它已经满足当前目标。任何契约调整先回原设计文档，同批迁移现役消费者，不保留无消费者的兼容分支。
+
+**2026-12-12 CP0 实施裁决**：基线 d34bd0c1，S3b 现唯一开发库已切换。核现 ProseDocument（文档块与范围替换唯一 owner）、ProseRevision（真实稿件/源范围与分页）、ProseTool/AgentTools（现真实读章与提案）、ProseCandidate、AdoptionRepository/ProseRepository、AdoptionCards、读/摘要/FTS/导出。旧 ProseFormatting/Writer/独立排版候选无生产消费者，不恢复。`format_only` 为现 propose_prose 的一项明确模式，read_chapter 可选 formatting 供应实际页合法 fN 边界，提交 line_break_changes，应用派生预览与 hash、同一作者裁决只允许采纳或舍弃，事务重新应用原计划。实际业务语义落于领域21 §2.5、VS-00M §6.2 与 VS-04，非另一个排版引擎。完整源覆盖及选中边界供应均必须实际成立；纯排版不要求无关文学位置探索。首个真实消费者为作者对话中的当前章排版、既有正文候选卡，界面只展示应用预览，不发明独立卡型/动作。七问按下表业务目标，具体旧 owner/类型/driver 已被现单主 Agent、ProseDocument/Revision、ProseTool、同一 AdoptionRepository/ProseRepository、AdoptionCards 及真实 Tauri 外部操作替代。原验收义务完整保留，不绕原生启动限制，不新建/复制库或工作树；先机制验证、未实证的原生与真实模型独立保留。
 
 ## 3. 开工七问
 
@@ -83,4 +85,14 @@ B91 优先于本任务；本任务 CP0 可独立审计，不等待 B91 整项完
 
 B87 R08 继续核意图、对象、授权和材料范围；R18/R19 仍回归已有字节、版本、采纳保护，但不等待本任务的新排版产品方案或专属实模成功窗口。共享核账与通用不变量不能因 P2 移交而销账。
 
-恢复时读 NEXT、本任务、关联 ADR、现源码和原失败；先冻结本批改动与模型窗口。只有具体新根因、源码变化或缺失证据才开新模型窗口，不靠重复抽样挑成功。本次仅登记规划，未改变运行参数、实现、旧证据或产品状态。
+恢复时读 NEXT、本任务、关联 ADR、现源码和原失败；先冻结本批改动与模型窗口。只有具体新根因、源码变化或缺失证据才开新模型窗口，不靠重复抽样挑成功。
+
+## 7. S3c 机制交付 checkpoint（2026-12-12）
+
+基线 d34bd0c1。CP0 已核现行 domain、application、request、采纳及前端消费者；沿 `ProseDocument`、`ProseRevision`、`ProseTool`、`ProseRepository`、`AdoptionRepository` 与 `AdoptionCards`，实现 `propose_prose/v8` 的 `format_only`。仅在 `read_chapter(formatting=true)` 提供实际 fN 换行位置；计划只含实际选中位置与 0/1/2 换行数，绑定完整当前正文供应、真实观察、版本与 base hash。应用计算逐字节保真的 `formatting_preview` 与 hash；采纳时真实事务重新计算，拒绝错误/过期预览、未供给位置、重复位置、非换行修改和无效果计划。保留原稿、场身份及未改场；不恢复旧独立排版 artifact/Writer，不加持久化、工具、卡型或裁决状态。界面明确区分应用预览和正文编辑，动作仍由服务端授权，仅采纳/舍弃。详细边界见现 21、VS00M §6.2、VS04、42。
+
+严格编译、format、0 compile cycles、arch_check；113 项无库后端测试和 119 项前端测试通过（typecheck/lint 同过）。覆盖重复句、混合 CRLF/CR/LF、引号、Unicode、跨场、完整供应、无效及过期计划、预览标识与禁止编辑动作。新增持久化集成测试已编写，完整需库测试未获新库授权，未运行。
+
+真实现库外层回滚：从合成《雾渡》第六章真实 read_chapter 观察、构造本轮 RequestIR 与计划，经生产 propose_prose 生成预览；独立以选中原位置的二字节 LF LF 改为 LF 核预期，所有非换行字节及未选范围一致。生产采纳事务验证同场新 Draft、原 Draft 不变、预览相等；舍弃不写正文、重复采纳幂等、旧计划拒绝、伪造预览即使附对应 hash 也被拒绝，前五章不变，真实 ExportDocument 渲染与预期一致。该场使用构造模型计划及测试交付、模拟作者裁决，并非真实模型调用或原生作者点击。外层 rollback 后全39张表行指纹、6章投影、50原待裁决候选完全相同；Repo 已关闭，库 SHA256 8ee21a2772adf12a7fc081e953022d6e68a548e4b36b0b4a2b4d371af78f230b 不变。无新库、迁移、worktree 或后台服务。
+
+CP1 确定性机制及 CP2 生产持久化链路通过；CP2 原生显示/操作/重开、真实维护消费及 CP3 实模任务义务仍开放。原验收范围不减，不以无库测试或模拟动作代签。S3c 下一可执行项为 B101 CP0/CP1 正式正文作者局部直接校稿；可达原生/实模环境后补 B90 真实闭环。

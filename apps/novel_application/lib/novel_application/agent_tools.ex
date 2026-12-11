@@ -86,7 +86,8 @@ defmodule NovelApplication.AgentTools do
               "minimum" => 1,
               "description" => "当前全书章节序号；与 chapter_id 同时提供时必须指向同一真实章节"
             },
-            "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"}
+            "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"},
+            "formatting" => %{"type" => "boolean", "description" => "仅排版时设 true，返回实际页可选换行边界。"}
           }
         }
       },
@@ -489,23 +490,34 @@ defmodule NovelApplication.AgentTools do
               page.total_chars
             ),
           next_offset: page.next_offset,
-          content: %{
-            "tool" => "read_chapter",
-            "chapter_id" => ch.id,
-            "chapter_seq" => ch.seq,
-            "chapter_seq_complete" => ch.chapter_seq_complete,
-            "slot_ref" => ch.slot_ref,
-            "reachable" => ch.reachable,
-            "scene_positions" => RequestIR.json_value(ch.scene_positions),
-            "source_hash" => ch.source_hash,
-            "base_hash" => ch.base_hash,
-            "segments" =>
-              Enum.map(page.segments, &Map.new(&1, fn {k, v} -> {Atom.to_string(k), v} end)),
-            "summary" => summary,
-            "offset" => page.offset,
-            "total_chars" => page.total_chars,
-            "next_offset" => page.next_offset
-          }
+          content:
+            %{
+              "tool" => "read_chapter",
+              "chapter_id" => ch.id,
+              "chapter_seq" => ch.seq,
+              "chapter_seq_complete" => ch.chapter_seq_complete,
+              "slot_ref" => ch.slot_ref,
+              "reachable" => ch.reachable,
+              "scene_positions" => RequestIR.json_value(ch.scene_positions),
+              "source_hash" => ch.source_hash,
+              "base_hash" => ch.base_hash,
+              "segments" =>
+                Enum.map(page.segments, &Map.new(&1, fn {k, v} -> {Atom.to_string(k), v} end)),
+              "summary" => summary,
+              "offset" => page.offset,
+              "total_chars" => page.total_chars,
+              "next_offset" => page.next_offset
+            }
+            |> then(fn content ->
+              if args["formatting"] == true,
+                do:
+                  Map.put(
+                    content,
+                    "formatting_boundaries",
+                    RequestIR.json_value(ProseRevision.formatting_page(ch, page))
+                  ),
+                else: content
+            end)
         },
         artifact: nil,
         question: nil
@@ -894,7 +906,11 @@ defmodule NovelApplication.AgentTools do
               "artifact_type" => artifact_type,
               "artifact_id" => artifact_id,
               "status" => "tentative_created",
-              "summary" => "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
+              "summary" =>
+                if(args["mode"] == "format_only",
+                  do: "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。",
+                  else: "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
+                )
             }
           },
           artifact: artifact,
@@ -1423,7 +1439,11 @@ defmodule NovelApplication.AgentTools do
     title =
       args["chapter_title"] || (args["chapter_seq"] && "第#{args["chapter_seq"]}章 正文候选") || "正文候选"
 
-    if is_map(args["revision_of"]), do: title <> "（修订稿）", else: title
+    cond do
+      args["mode"] == "format_only" -> title <> "（排版方案）"
+      is_map(args["revision_of"]) -> title <> "（修订稿）"
+      true -> title
+    end
   end
 
   defp artifact_title("outline", args), do: args["title"] || "大纲规划候选"

@@ -175,13 +175,9 @@ UI 不得把 `next_action`、`action_type` 和按钮中文文案混成同一个�
 4. UI 无法映射的场景，必须先修改当前设计 contract / ADR，不允许在组件里临时命名。
 
 
-## 分段方案的预览（ADR-0029）
+## 分段方案的预览（B90 现行实现，承接 ADR-0029）
 
-沿用 §3 candidate_set 与 42§4-adoption-card-states（PZAVY）的待采纳布局。
-`artifact_type=prose_formatting_plan` 时，先显示模型方案说明/理由，再显示独立标注“排版预览”的
-完整正文，最后提供“应用分段方案 / 放弃分段方案”。预览为只读的 `formatting_preview`，
-不替代模型 item.body；不展示“编辑正文后保存”，调整方案通过对话进行。
-文案集中于 copy.ts，动作仍只来自 available_actions；没有新增卡型、隐藏标记或验收入口。
+S3c 沿用 §3 candidate_set 与现有正文候选卡布局。`artifact_type=prose_fragment`、`payload.mode=format_only` 时，明确显示“只调整排版，不改动字句”，展示只读的“排版预览（应用生成）”及完整 `formatting_preview`。模型提交换行位置计划而非正文；应用生成预览不冒充模型原文。本模式是 §4.4 正文编辑的例外，仅消费服务端提供的采纳、舍弃动作，不提供编辑后采纳；需改变方案时重新对话提出计划。旧 `prose_formatting_plan` 独立类型不恢复，不新增卡型、状态、隐藏标记或验收入口。文案集中于 copy.ts，实际原生显示与交互仍待可达环境验收。
 
 ## 正文、人物与设定候选的实际材料依据（VS-00G）
 

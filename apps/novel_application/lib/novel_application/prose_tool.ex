@@ -27,6 +27,7 @@ defmodule NovelApplication.ProseTool do
     {"append", ~w(chapter_id base_hash body), []},
     {"replace_scope", ~w(chapter_id base_hash body), []},
     {"replace_segments", ~w(chapter_id base_hash items), []},
+    {"format_only", ~w(chapter_id base_hash line_break_changes), []},
     {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
     {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
   ]
@@ -44,6 +45,18 @@ defmodule NovelApplication.ProseTool do
       "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、整章或整份候选替换的正文。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(@mode_fields, &elem(&1, 0))},
+      "line_break_changes" => %{
+        "type" => "array",
+        "minItems" => 1,
+        "items" =>
+          object(
+            %{
+              "boundary_id" => string("复制 read_chapter(formatting=true) 的实际 boundary_id。"),
+              "lines" => %{"type" => "integer", "enum" => [0, 1, 2]}
+            },
+            ~w(boundary_id lines)
+          )
+      },
       "items" => %{
         "type" => "array",
         "minItems" => 1,
@@ -85,9 +98,9 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v7",
+      schema_version: "propose_prose/v8",
       description:
-        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组；修订候选保留其原材料依据并追加实际新依据；不因引用失败丢弃实际采用的正式依据。已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
+        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组；修订候选保留其原材料依据并追加实际新依据；不因引用失败丢弃实际采用的正式依据。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
     }
   end
@@ -353,6 +366,9 @@ defmodule NovelApplication.ProseTool do
 
   # Verbatim author content is not a new literary generation. Preserve its
   # actual author-source proof and the existing structural/version checks.
+  # Formatting acts on exact current draft bytes, not literary position.
+  defp verify_position_context(_work_id, %{"mode" => "format_only"}, _request, nil), do: :ok
+
   defp verify_position_context(work_id, payload, _request, %{}),
     do: ReadingProjectionService.verify_prose_position(work_id, payload["position_basis"])
 
@@ -427,6 +443,8 @@ defmodule NovelApplication.ProseTool do
   defp require_current_position({:error, reason}, _basis, _request, _ref), do: {:error, reason}
 
   @doc "The application binds the actual supplied position; the model supplies only the target."
+  def bind_prose_position(%{"mode" => "format_only"} = payload, _), do: {:ok, payload}
+
   def bind_prose_position(payload, %RequestIR{} = request) do
     {chapter_ref, slot_ref} = position_target(payload)
     target = SessionHistory.supplied_creation_target(request, request)
@@ -484,13 +502,13 @@ defmodule NovelApplication.ProseTool do
 
   @doc "Prepare the revision against the real chapter and its supplied source ranges."
   def prepare_revision(%{"mode" => mode} = args, %{base_hash: hash} = chapter, request)
-      when mode in ["append", "replace_scope", "replace_segments"] do
+      when mode in ["append", "replace_scope", "replace_segments", "format_only"] do
     with true <- args["base_hash"] == hash || {:error, :stale_prose_base},
          true <- args["chapter_id"] == chapter.id || {:error, :chapter_not_found},
          seen = supplied_prose_refs(request, chapter),
          refs = ProseRevision.references(chapter),
          true <- refs != [] || {:error, :prose_read_required},
-         {:ok, material} <- revision_material(mode, args, chapter, seen, refs) do
+         {:ok, material} <- revision_material(mode, args, chapter, seen, refs, request) do
       {:ok,
        prose_identity(chapter)
        |> Map.merge(material)
@@ -509,7 +527,29 @@ defmodule NovelApplication.ProseTool do
     }
   end
 
-  defp revision_material("replace_segments", args, chapter, seen, _refs) do
+  defp revision_material("format_only", args, chapter, seen, refs, request) do
+    changes = args["line_break_changes"]
+    boundary_refs = supplied_prose_refs(request, chapter, "formatting_boundaries", "boundary_id")
+
+    with true <- ProseRevision.formatting_changes?(changes) || {:error, :invalid_formatting_plan},
+         selected = Enum.map(changes, & &1["boundary_id"]),
+         true <- Enum.all?(refs, &Map.has_key?(seen, &1)) || {:error, :formatting_read_required},
+         true <-
+           Enum.all?(selected, &Map.has_key?(boundary_refs, &1)) ||
+             {:error, :formatting_read_required},
+         {:ok, %{preview: preview}} <- ProseRevision.format(chapter, changes) do
+      {:ok,
+       %{
+         "line_break_changes" => changes,
+         "formatting_preview" => preview,
+         "preview_hash" => ProseCandidate.body_hash(preview),
+         "observation_refs" =>
+           Enum.uniq(read_refs(seen, refs) ++ read_refs(boundary_refs, selected))
+       }}
+    end
+  end
+
+  defp revision_material("replace_segments", args, chapter, seen, _refs, _request) do
     with true <- is_nil(args["body"]) || {:error, :invalid_prose_segments},
          {:ok, items} <- ProseRevision.prepare(chapter, args["items"]),
          true <-
@@ -530,7 +570,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp revision_material(mode, args, _chapter, seen, refs) do
+  defp revision_material(mode, args, _chapter, seen, refs, _request) do
     required = if mode == "append", do: [List.last(refs)], else: refs
 
     cond do
@@ -547,24 +587,28 @@ defmodule NovelApplication.ProseTool do
 
   # The exact source coverage is already a write qualification, not an inferred
   # literary dependency. Keep the actual read identities used by the plan.
-  defp supplied_prose_refs(%RequestIR{supply: %{}} = request, chapter) do
+  defp supplied_prose_refs(request, chapter, field \\ "segments", key \\ "ref")
+
+  defp supplied_prose_refs(%RequestIR{supply: %{}} = request, chapter, field, key) do
     if request.run[:work_id] == chapter.work_id do
       request
       |> RequestIR.Observation.current_turn_observations()
       |> Enum.flat_map(fn
         %{
           status: status,
-          content: %{
-            "tool" => "read_chapter",
-            "chapter_id" => id,
-            "base_hash" => hash,
-            "segments" => parts
-          }
+          content:
+            %{
+              "tool" => "read_chapter",
+              "chapter_id" => id,
+              "base_hash" => hash,
+              "segments" => _parts
+            } = content
         } = observation
         when status in ["ok", "partial"] and id == chapter.id and hash == chapter.base_hash ->
           observation_ref = RequestIR.Observation.identity(observation)
 
-          for %{"ref" => ref} <- parts,
+          for part <- Map.get(content, field, []),
+              ref = Map.get(part, key),
               is_binary(ref),
               is_binary(observation_ref),
               do: {ref, observation_ref}
@@ -578,7 +622,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp supplied_prose_refs(_, _), do: %{}
+  defp supplied_prose_refs(_, _, _, _), do: %{}
 
   defp read_refs(seen, required), do: required |> Enum.map(&Map.fetch!(seen, &1)) |> Enum.uniq()
 
@@ -607,6 +651,14 @@ defmodule NovelApplication.ProseTool do
     do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
 
   def error_message(:prose_read_required), do: "尚未读取完整目标区间，请通过 read_chapter 取得实际原文及引用。"
+
+  def error_message(:invalid_formatting_plan),
+    do: "排版计划必须选择本次实际提供的不同换行边界，行数仅允许 0、1、2；不能提交替换字句。"
+
+  def error_message(:formatting_read_required),
+    do: "请用 read_chapter(formatting=true) 读取完整当前章及所选换行边界，不可使用未供应的边界。"
+
+  def error_message(:formatting_no_change), do: "所选分隔已经符合计划，没有实际排版变化，未生成候选。"
 
   def error_message(:invalid_prose_segments),
     do:

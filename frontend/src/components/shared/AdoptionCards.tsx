@@ -147,6 +147,8 @@ function candidateBody(entry: AdoptionInboxEntry): string {
 
   const preview = previewText(payload);
   if (preview !== null && entry.artifact_type !== "prose_fragment") return preview;
+  if (payload.mode === "format_only" && typeof payload.formatting_preview === "string")
+    return payload.formatting_preview;
   if (typeof payload.body === "string") return payload.body;
   if (entry.artifact_type === "prose_fragment") return "";
   if (typeof payload.content === "string") return payload.content;
@@ -619,7 +621,12 @@ function AdoptionCard({
                   </div>
                 ))
               ) : entry.artifact_type === "prose_fragment" || replacement ? (
-                <div className={styles.proseText}>{body}</div>
+                <>
+                  {proseMode === "format_only" && (
+                    <div className={styles.revisionLabel}>{WORKBENCH.adoptionFormattingPreview}</div>
+                  )}
+                  <div className={styles.proseText}>{body}</div>
+                </>
               ) : (
                 <MarkdownText
                   text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body}

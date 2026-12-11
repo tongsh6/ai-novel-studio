@@ -45,6 +45,12 @@ defmodule NovelPersistence.AdoptionRepository do
   @structured_creative_types ["character_seed", "world_setting"]
 
   @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
+  def editable_field(%{
+        "artifact_type" => "prose_fragment",
+        "payload" => %{"mode" => "format_only"}
+      }),
+      do: nil
+
   def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
   def editable_field(%{"artifact_type" => "world_setting"}), do: "content"
 

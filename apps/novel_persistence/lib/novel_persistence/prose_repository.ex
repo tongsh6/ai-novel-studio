@@ -84,22 +84,20 @@ defmodule NovelPersistence.ProseRepository do
       else: {:error, :stale_prose_base}
   end
 
+  defp commit_prose(work_id, before, payload, status, "format_only") do
+    with {:ok, %{documents: documents, preview: preview}} <-
+           ProseRevision.format(before, payload["line_break_changes"]),
+         true <-
+           (preview == payload["formatting_preview"] and
+              ProseCandidate.body_hash(preview) == payload["preview_hash"]) ||
+             {:error, :stale_formatting_preview} do
+      commit_revised_documents(work_id, before, documents, status)
+    end
+  end
+
   defp commit_prose(work_id, before, payload, status, "replace_segments") do
     with {:ok, changes} <- ProseRevision.apply(before, payload["items"]) do
-      before.scenes
-      |> Enum.filter(&Map.has_key?(changes, &1.draft_id))
-      |> Enum.reduce_while({:ok, []}, fn scene, {:ok, drafts} ->
-        revised = Map.fetch!(changes, scene.draft_id)
-
-        if revised == scene.document do
-          {:cont, {:ok, drafts}}
-        else
-          case replace_current_draft(work_id, scene, revised, status) do
-            {:ok, draft} -> {:cont, {:ok, drafts ++ [draft]}}
-            error -> {:halt, error}
-          end
-        end
-      end)
+      commit_revised_documents(work_id, before, changes, status)
     end
   end
 
@@ -160,6 +158,23 @@ defmodule NovelPersistence.ProseRepository do
     else
       {:error, :empty_prose}
     end
+  end
+
+  defp commit_revised_documents(work_id, before, changes, status) do
+    before.scenes
+    |> Enum.filter(&Map.has_key?(changes, &1.draft_id))
+    |> Enum.reduce_while({:ok, []}, fn scene, {:ok, drafts} ->
+      revised = Map.fetch!(changes, scene.draft_id)
+
+      if revised == scene.document do
+        {:cont, {:ok, drafts}}
+      else
+        case replace_current_draft(work_id, scene, revised, status) do
+          {:ok, draft} -> {:cont, {:ok, drafts ++ [draft]}}
+          error -> {:halt, error}
+        end
+      end
+    end)
   end
 
   defp replace_current_draft(work_id, scene, document, status) do

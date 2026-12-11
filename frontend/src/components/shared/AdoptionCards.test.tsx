@@ -34,6 +34,24 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("shows an application-generated formatting preview without granting text editing", () => {
+    const html = markup([{
+      ...candidate,
+      payload: {
+        schema_version: "prose-candidate/v3", mode: "format_only",
+        line_break_changes: [{ boundary_id: "f1", lines: 2 }],
+        formatting_preview: "雪落无声。\r\n\r\n灯亮了。",
+        preview_hash: "source-bound-preview",
+      },
+      available_actions: candidate.available_actions,
+    }]);
+    expect(html).toContain("排版预览（应用生成）");
+    expect(html).toContain("雪落无声。");
+    expect(html).toContain("灯亮了。");
+    expect(html).toContain("全部字句和其他位置保持原样");
+    expect(html).not.toContain("修改后采纳");
+  });
+
   it("shows the explicit adopted solution choice and preserves the closed original", () => {
     const solution = {
       artifact_ref: "artifact:new", title: "新方案", decision_ref: "interaction:adopted",

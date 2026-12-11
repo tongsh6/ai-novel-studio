@@ -309,6 +309,8 @@ Acceptance does not authorize code. It only means VS-04 has stable design inputs
 
 ## 章级分段计划采纳（ADR-0029）
 
+**2026-12-12 B90 现行契约**：旧独立 `prose_formatting_plan` 已退役；同一 `prose_fragment` 的 `mode=format_only` 绑定实际章 `base_hash` 与本轮 `line_break_changes`，`formatting_preview`/`preview_hash` 由应用派生，不能冒充模型原文。现 `AdoptionRepository` 只授予 accept/discard（及原注意力动作），不授予 edit_then_accept；重新分段由对话产生新计划。原 `ProseRepository` 在同一作者裁决事务内重读、重算实际分隔、核预览原字节及 hash、只写变化场的新 Draft 文档版本；无变化/过期/预览差异拒绝。保留同场身份、历史原稿、未选字节、非换行字节、幂等、后续同源摘要/搜索/阅读。候选卡片以现正文卡展示明确“排版预览（应用生成）”，不复制说明为作品正文；不建新卡型、采纳状态或写口。下文旧类型仅历史语义。执行及完整原生/实模证据归 B90。
+
 `prose_formatting_plan` 使用 `adoption_effect.mode=format_paragraphs`，绑定 chapter_ref、完整
 covered/expected_base_versions、source_hash、模型 line_break_changes 及 preview_hash。
 事务重读当前 canon、核验全部覆盖版本/源hash、重新应用计划并核对预览hash，再同章替代旧稿；

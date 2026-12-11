@@ -801,6 +801,121 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              ProseTool.prepare_revision(Map.put(append, "base_hash", "old-base"), chapter, full)
   end
 
+  test "format-only plan needs the complete current chapter and actual supplied sites, never model replacement text" do
+    alias NovelApplication.ProseTool
+    alias NovelCommon.RequestIR.Observation
+    alias NovelDomain.{ProseCandidate, ProseDocument, ProseRevision}
+
+    text = String.duplicate("甲", 6_005) <> "。后句。"
+
+    chapter = %{
+      id: "chapter",
+      work_id: @run.work_id,
+      title: "渡口",
+      seq: 3,
+      base_hash: "current",
+      summary: nil,
+      chapter_summary: nil,
+      content: text,
+      scenes: [
+        %{
+          id: "scene",
+          seq: 1,
+          draft_id: "draft",
+          revision: 1,
+          content: text,
+          document: ProseDocument.from_text(text)
+        }
+      ]
+    }
+
+    read = fn offset, call, formatting ->
+      assert {:ok, page} = ProseRevision.page(chapter, offset)
+      args = %{"chapter_id" => chapter.id, "offset" => offset, "formatting" => formatting}
+
+      content = %{
+        "tool" => "read_chapter",
+        "chapter_id" => chapter.id,
+        "base_hash" => chapter.base_hash,
+        "segments" => RequestIR.json_value(page.segments)
+      }
+
+      content =
+        if formatting,
+          do:
+            Map.put(
+              content,
+              "formatting_boundaries",
+              RequestIR.json_value(ProseRevision.formatting_page(chapter, page))
+            ),
+          else: content
+
+      observation = %{
+        call_id: call,
+        status: if(page.next_offset, do: "partial", else: "ok"),
+        source_refs: [%{ref: "chapter:" <> chapter.id, label: chapter.title}],
+        versions: Observation.version_binding(call, AgentTools.chapter_material_version(chapter)),
+        coverage: %{
+          "kind" => "character_range",
+          "offset" => offset,
+          "returned" => (page.next_offset || page.total_chars) - offset,
+          "total" => page.total_chars
+        },
+        next_offset: page.next_offset,
+        content: content
+      }
+
+      {"read_chapter", args, "tools/v1", observation}
+    end
+
+    first = read.(0, "first", true)
+    last = read.(6_000, "last", true)
+    {_, full} = request([first, last])
+    {_, partial} = request([last])
+    {_, ordinary} = request([first, read.(6_000, "ordinary", false)])
+
+    args = %{
+      "mode" => "format_only",
+      "chapter_id" => chapter.id,
+      "base_hash" => chapter.base_hash,
+      "line_break_changes" => [%{"boundary_id" => "f1", "lines" => 2}]
+    }
+
+    assert {:error, :formatting_read_required} =
+             ProseTool.prepare_revision(args, chapter, partial)
+
+    assert {:error, :formatting_read_required} =
+             ProseTool.prepare_revision(args, chapter, ordinary)
+
+    assert {:error, :stale_prose_base} =
+             ProseTool.prepare_revision(Map.put(args, "base_hash", "old"), chapter, full)
+
+    assert {:ok, plan} = ProseTool.prepare_revision(args, chapter, full)
+    expected = String.duplicate("甲", 6_005) <> "。\n\n后句。"
+    assert plan["formatting_preview"] == expected
+    assert plan["preview_hash"] == ProseCandidate.body_hash(expected)
+    assert plan["observation_refs"] == ["observation:first", "observation:last"]
+    refute Map.has_key?(plan, "body")
+    assert {:ok, candidate} = ProseCandidate.build(plan, [])
+    refute ProseCandidate.qualified?(Map.put(candidate, "formatting_preview", "换字"))
+    refute ProseCandidate.qualified?(Map.put(candidate, "body", "换字"))
+
+    assert nil ==
+             NovelPersistence.AdoptionRepository.editable_field(%{
+               "artifact_type" => "prose_fragment",
+               "payload" => candidate
+             })
+
+    # Actual tool admission rejects a conflicting body before reading the DB.
+    invalid = args |> Map.put("body", "换字") |> Map.put("used_materials", [])
+
+    result =
+      AgentTools.execute("propose_prose", invalid, "illegal-format", %{work_id: chapter.work_id})
+
+    assert result.artifact == nil
+    assert result.observation.content["error_code"] == "invalid_prose_input"
+  end
+
   test "pending-body revision binds same-work, exact candidate and current supplied segments" do
     alias NovelApplication.ProseTool
     alias NovelDomain.{ProseCandidate, ProseRevision}

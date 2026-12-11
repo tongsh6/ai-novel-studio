@@ -494,6 +494,66 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert InteractionRepo.committed_adoption_decisions(work.id, row.session_id, [ref], []) == []
   end
 
+  test "formatting preview is a same-scene versioned author decision, not a writable body" do
+    alias NovelDomain.{ProseDocument, ProseRevision}
+    alias NovelPersistence.Schemas.Draft
+
+    {:ok, work} = WorkRepo.create(%{title: "只排版"})
+    original = "甲。乙。\r\n丙。 "
+    expected = "甲。\n\n乙。\r\n丙。 "
+
+    assert {:ok, %{chapter_id: chapter_id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "排版", original))
+
+    assert {:ok, base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    [scene] = base.scenes
+    assert {:ok, page} = ProseRevision.page(base, 0)
+
+    boundary =
+      Enum.find(ProseRevision.formatting_page(base, page), &(&1.byte_offset == byte_size("甲。")))
+
+    changes = [%{"boundary_id" => boundary.boundary_id, "lines" => 2}]
+    assert {:ok, %{preview: ^expected}} = ProseRevision.format(base, changes)
+
+    plan = %{
+      "mode" => "format_only",
+      "chapter_id" => chapter_id,
+      "base_hash" => base.base_hash,
+      "observation_refs" => ["observation:fixture-format-source"],
+      "line_break_changes" => changes,
+      "formatting_preview" => expected,
+      "preview_hash" => ProseCandidate.body_hash(expected)
+    }
+
+    assert {:ok, candidate} = ProseCandidate.build(plan, [])
+
+    refute AdoptionRepository.editable_field(%{
+             "artifact_type" => "prose_fragment",
+             "payload" => candidate
+           })
+
+    artifact = %{artifact_type: "prose_fragment", payload: candidate}
+    {row, action} = propose_fixture(work.id, artifact)
+    assert {:ok, ^base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+
+    assert {:ok, %{action_status: "adopted", effect: %{draft_ids: [id]}}} =
+             AdoptionRepository.decide(work.id, row.session_id, action)
+
+    assert {:ok, %{content: ^expected, scenes: [after_scene]}} =
+             ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+
+    assert after_scene.id == scene.id and after_scene.draft_id == id
+    old = Repo.get!(Draft, scene.draft_id)
+    assert old.status == AdoptionStatus.superseded()
+    assert ProseDocument.to_text(old.document) == original
+    assert ProseDocument.to_text(Repo.get!(Draft, id).document) == expected
+
+    assert {:ok, %{action_status: "already_resolved"}} =
+             AdoptionRepository.decide(work.id, row.session_id, action)
+
+    assert {:error, :stale_prose_base} = adopt_fixture(work.id, artifact)
+  end
+
   test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
     alias NovelPersistence.{ChapterSummaryRepo, Repo}
     alias NovelPersistence.Schemas.Draft
