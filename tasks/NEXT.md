@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》正式6章6场，原50未裁决及第7章新2份TENTATIVE（《秤》、同计划修订稿），原生档案46。S0–S4对象化/结构保真机制通过；S4a实际历史工具、精确原文资格、14组真实材料三wire保真补证通过；S5当前 f583bdee 真实Tauri启动/模型连接及第7章自然续写→局部修订已验，两轮10次真实Splash调用，7项实际修改、未选7571字节完整保留，正式6章不动。**下一步 S5**：从现《秤（修订稿）》核布包交接时序及其它文学一致性、真实作者裁决/正式采纳及后继摘要/阅读，再续第8章至10–20章；不重跑已证生成、不用数量代签。CP1–4及B90真实排版、摘要语义、真实模型其它wire等未验义务仍开放。实际启动收尾再现Runner停止后孤儿，本轮已核归属回收，机制缺陷不销账。B101独立后置，若实证阻断提前最小切面；不新DB/worktree；B95延期。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
+| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》正式6章6场，原50未裁决及第7章新2份TENTATIVE（《秤》、同计划修订稿），原生档案46。S0–S4对象化/结构保真机制通过；S4a实际历史工具及14组真实材料三wire保真补证通过；S5 f583bdee 真实Tauri启动、两轮10次真实Splash续写与局部修订已验，未选7571字节完整保留。作者明确时间链由任务承接，**下一可执行项 B54 CP0**：[故事时间与时点状态](slices/B54-continuity-time-and-state.md#2026-12-12-真实触发与初始边界) 已有真实时间/物件交接反例，先核责任和最小能力，不创建新库/表、不把全 B54 或 B56 作为主线前置。第7章修订稿保留，待核定最小切面后续真实作者裁决/采纳/摘要/阅读及第8章至10–20章；不重复已证生成、不用数量代签。CP1–4及B90原生排版、摘要语义、其它真实模型wire仍开放；既有Runner停止孤儿缺陷不销账。B101独立后置；B95延期。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
 
 ## 后续候选
 
@@ -50,7 +50,7 @@
 - [B95 长历史合法退出与有界工作上下文](slices/B95-long-history-bounded-supply.md#当前阶段核查与启动条件2026-12-11)：作者明确独立 Token/规模优化延期至持续稳定产出合格小说；已有容量、安全、整理和合法回查边界保留。若实际供给破坏作品正确性、作者意图或持续创作，则按原 owner 核处理。
 - [R19 公开叙事流与正式消息接管专项](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)：已有机制修复，原生与实际事务补证需具体资源授权；与 B71/B82 共享符合范围的真实证据，不重开 B87 整批。
 - [SU01 模型配置保存与恢复](slices/SU01-file-level-closure.md#剩余验收阻塞2026-12-10)：非法端点及合成 key 原生验收待空闲 Mac 与合法输入/人工辅助，不阻塞无 key 本机模型路径。B85 仅负责窗口设置独有义务。
-- [B54 故事时间](slices/B54-continuity-time-and-state.md)、[B55 风格与偏好](slices/B55-style-objects-and-consumption.md)、[B56 质量提醒](slices/B56-quality-maintenance-gates.md)：按 VS-00F/B67/P1 真实场景取样后核各自独立机制是否必要，暂不启动全书时间库、风格版本或质量门子系统。
+- [B55 风格与偏好](slices/B55-style-objects-and-consumption.md)、[B56 质量提醒](slices/B56-quality-maintenance-gates.md)：按 VS-00F/B67/P1 真实场景核各自独立机制；B54 已触发 CP0 并转入当前 P1 下一可执行项，B56 CP3 仍待 B54 的实际时间/时点状态能力，不预建质量门子系统。
 - [B27 模型语义](slices/B27-systematic-prompt-and-intent-integration.md#2026-12-04-r08-限域结案后的模型语义残余承接)：保留 M02/M18 失败和独立复验条件；不把模型选型或理解力评估作当前专项。Q3C 已按现役原文登记范围结案；新的实际作者来源缺陷回相应 owner。[I10 文学盲评](slices/VS00D-G-GAP-RECONCILIATION.md#i10-人工盲评安排)待适格样本与作者指定评审。
 - [B82](slices/B82-b71-golden-slice-evidence.md) 的官方 Responses/Anthropic 实模、[B83](slices/B83-vendor-stream-options-matrix.md) 官方用量选项待对应凭证/授权；本地可执行小节已列候选。
 - [B79 书稿迁入](slices/B79-work-import-and-analysis.md)待作者确认启动；[B84 平台和工程余项](slices/B84-web-slow-tests-and-arch-debt.md)依原作者恢复条件；[B65 打包版来源](slices/B65-local-http-websocket-origin-boundary.md)与 [SU04 跨平台/签名余项](slices/SU04-desktop-sidecar-packaging.md#未闭环--后续)依各自设备、证书、外部取证条件，本机可独立部分见候选。

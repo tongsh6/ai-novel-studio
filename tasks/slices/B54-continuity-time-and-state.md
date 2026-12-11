@@ -1,19 +1,27 @@
-# B54：故事时间与时点状态读模型（B39 后评估）
+# B54：故事时间与时点状态读模型
 
-- 状态：**deferred（B39 CP4 评估后决定建立、映射或退役；不先建 schema）**。
+- 状态：**todo（2026-12-12 作者确认时间链由独立任务承接；P1 真实反例已触发 CP0 评估，实施范围、实体与 schema 尚未核定；CP1–3 保持条件式）**。
 - 登记日期：2026-10-27；来源：连续性设计包含 `timeline_event/state_snapshot`，生产尚无同名对象，MemoryItem/Ledger 可能承接部分语义但没有 Accepted 映射。
 - 上游：`docs/design/domain/22-continuity-model.md`、`docs/design/notes/2026-10-26-story-timeline-management.md`、[B39](B39-evidence-seeking-authoring.md)、[B56](B56-quality-maintenance-gates.md)。
 
 ## 适配单主 Agent 的启动条件
 
-维持完整故事时间模型的 deferred。先随 B67/VS-00F 从已采纳正文验证明确的先后、相对天数与不确定表达。通过 read_chapter/search_prose 读取两段真实材料，再在下一请求看它是否分清叙述顺序、故事时间和角色知情。原 CP4 的真实求证证据门槛保留。只有按需重读不足以回答具体时点问题时，才讨论附稳定章节与版本的派生读模型。
+原延期条件为 B39 CP4 的真实求证与实际需求。2026-12-12 现单主 Agent/S0–S4 已在 P1 取得本领域所需的真实按需读取、来源与结构保真证据，并出现即使实际供应原文仍误组时间/物件关系的具体失败，作者要求由对应任务承接。因此前移本任务 CP0，不机械等待 B39 全批结案，不代签其 CP4/AU-15 或本任务后续 CP。完整故事时间模型仍需按 CP0 结论及真实消费者核定。只有现有能力不足以稳定回答具体时点问题时，才讨论附稳定原文锚点与版本的派生对象/读模型。
+
+### 2026-12-12 真实触发与初始边界
+
+证据由 [P1 S5 第七章检查点](VS00D-G-GAP-RECONCILIATION.md#领域对象与模型请求结构保真治理2026-12-11doing) 持有，不复制原稿为第二事实源。f583bdee/0183ad1b，真实 Mac Tauri + Splash `local/Q5-PLE8`，第七章 run_mxjboxln_3、修订 run_mxjbtnwg_6oh。已采纳第1章《归》规定初九卖铜秤、回家打开空布包、次日送出，原文“用了三十年”的是铜秤，烙字的另为半块木头；第6章《谢》仍是明早拟走、尚未决定推迟。第7章首稿 `art_mxjbrndw_5ss` 同一人物说秤未过夜又说搁过一夜，且把木块的烙字移植到布上。第一次真实局部修订 `art_mxjbud4o_7ld` 修正上述两处，但仍称收秤时留下布，与第1章后续布包交接时序有疑义；“前几日”与初九、十九病故、廿七收讣文及数日行程不相容的风险待具体时点核实。不能因缺证判某个角色说谎或虚构确定的日历/布包流向。第1章有关原文已在真实请求中供应，结构与来源精确对账通过，故不是仅凭本次表现认定传输丢失；这是时间关系/对象身份理解与状态承接的实际缺口，不证明增加时间对象必然改善文学质量。S5 正式6章，两个第7章候选保持 TENTATIVE，未定稿。
+
+目标不是时间轴面板，而是让模型在指定故事位置有可信、可求证、可重算的事件关系与时点状态。首个切面以真实事件的相对/绝对时间、物件身份及交接先后为验收样本，核同一对象不同事件的合法关系；区分实际发生、角色陈述/推断、计划与未知，不因文本角色断言直接变成 canon。遵循领域21 §2.5 的对象能力/不变量：若需要时间关系对象，由唯一责任组件拥有关系求值、先后/区间推导、矛盾/未知判断和修订失效，不让消费者自行解析 JSON/摘要后猜时序。时点状态由同一已确认事件及来源派生，不成为另一正文事实库。CP0 先核原责任及真实需求，CP1 再经设计确定是否复用、映射或新建；实际模型消费沿现 read_archive/read_chapter/search_prose、RequestIR/AgentTools，不固定灌入全书。B42 分离实际供给与文学理解证据，B67 处理真实原稿修订的派生失效，B56 CP3 处理作者可见冲突提醒/裁决，不重复 B39 求证或强制自动审查所有章节。
+
+**实际查重（CP0 开工输入，未结案）**：当前生产 `WorkArchiveService.facets` 九类 profile/structure/chapters/characters/foreshadowing/rules/stats/outline/pending；`MemoryItem` 有 CURRENT_STATE/PLOT_FACT 类型与 valid_from/valid_until 等有效窗口；ChapterSummary 与正式源 hash 绑定。现库存在 memory_items、chapter_summaries、ledger_entries 等表，未见 timeline_event/state_snapshot 表；现源码未发现活跃 LedgerEntry、NarrativePosition.timeline_node_id、timeline_and_state 或 RECORD_TIMELINE_EVENT 的业务实现，旧设计中的名称/表存在不能证明现役消费者。待 CP0 进一步核实际 memory/ledger 字段、读取与作者操作、章序/时间含义和当前 Agent 输入，不恢复退役模块或重复实体。**独立首个验收**：从同一真实前文抽取带原文来源的“初九卖秤→回家打开空包→次日送出”约束与未决定船期，识别候选中的冲突和不确定性；保持真实物件身份，不自动补造日期、交接事件或修改正文；以实际 Tauri 自然续写/修订前后的请求、可用约束、独立文本核对及修订范围证明是否减少同类返工。保留原“3天+2星期=17天”、模糊几天/倒叙/角色知情/修订失效反例，首期不必实现所有历法或多线。现阶段只排 CP0，未批准新数据表或大型时间引擎。
 
 ## 1. 为什么不直接建表
 
 “没有同名模块”不等于语义完全缺席：
 
-- `CURRENT_STATE` 记忆、LedgerEntry、ChapterSummary 与章节有效窗已承接部分当前状态和章节进度；
-- `NarrativePosition.timeline_node_id` 只有留位，没有生产消费者；
+- `CURRENT_STATE` 记忆、ChapterSummary、章节有效窗和现库的 `ledger_entries` 是待复核的可能承接者；当前未证独立 LedgerEntry 运行 owner。不能把章节有效窗或摘要当作故事时间。
+- 历史 `NarrativePosition.timeline_node_id` 无现役生产消费者，不能仅凭旧名称恢复字段。
 - `timeline_and_state` 质量门仍仅设计，不能反推必须先建 timeline_event/state_snapshot。
 
 在 B39 的通用求证链未证明前，直接建表只会得到另一个 APP 无法可靠消费的容器。必须先回答：现有对象能否通过状态/字段/新读取通道表达需求，缺的是事实本体、时间关系计算、来源版本还是实际消费者。
@@ -22,9 +30,9 @@
 
 ### 启动条件
 
-- B39 CP4 已有真实通用探索与证据回流；
-- 先用现有 chapter_read/prose_search 证明“3 天＋2 星期＝17 天”的信息可被模型按需取得；
-- 再对照 MemoryItem/Ledger 的实际读取，明确无法表达的最小缺口与真实消费者，才决定建立、映射或退役。
+- B39 CP4 的本领域证据条件以 S5 真实 read/projection、实际模型使用与失败证据启动 CP0；B39 全部验收仍开放。
+- 保留“3 天＋2 星期＝17 天”的独立关系推导判据，及 P1 已有真实时间/物件反例；不为补开工条件重复已经证明的模型读取。
+- 核现有 MemoryItem/摘要/有效窗/残留账面实际职责，证明最小缺口与真实消费者，再决定建立、映射或退役。
 
 ### 七问
 
@@ -40,7 +48,7 @@
 
 | CP | 范围 | 状态 |
 |---|---|---|
-| CP0 | 现有实体四步阶梯复核：CURRENT_STATE/Ledger/ChapterSummary/NarrativePosition 能否表达需求；明确最小缺口、消费者和退役候选 | deferred（B39 CP4 后） |
+| CP0 | 现有实体四步阶梯复核：CURRENT_STATE/现有账面/ChapterSummary/章节有效窗能否表达真实时间与物件流转需求；明确最小缺口、实际消费者、反例与退役候选 | todo（2026-12-12 已触发，下一可执行项） |
 | CP1 | 若确有必要，冻结最小时间关系/时点状态契约与来源版本，再实现首个读模型；模糊保留、相对参照与累计可重算 | deferred |
 | CP2 | 规划/正文/修订真实消费、探索与恢复；倒叙/多线只在后续明确范围，不强行首期全覆盖 | deferred |
 | CP3 | 与 B56 的质量门对接：时间/状态冲突有依据、作者裁决，不静默改写正文；若决定替代/退役则同步旧设计 | deferred |
