@@ -56,6 +56,7 @@ export const DISPLAY_NAMES = {
     read_archive: "查阅作品档案",
     read_chapter: "读取章节正文",
     search_prose: "检索已采纳正文",
+    analyze_story_time: "分析故事时间关系",
     propose_prose: "起草正文候选",
     propose_outline: "规划章节大纲",
     propose_structure: "调整作品结构",

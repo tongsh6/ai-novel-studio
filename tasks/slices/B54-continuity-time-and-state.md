@@ -1,6 +1,6 @@
 # B54：故事时间与时点状态读模型
 
-- 状态：**doing（2026-12-12 CP0 现状/设计复核完成，建议最小时间关系与时点状态能力，待作者核定方案 C；CP1–3 未开工，未冻结 schema）**。
+- 状态：**doing（2026-12-12 CP0 已裁决 C；CP1a 确定性领域行为、实际只读工具和供给失效机制通过，真实原生/实模待验；CP1b/CP2–3 后续，未冻结持久化 schema）**。
 - 登记日期：2026-10-27；来源：连续性设计包含 `timeline_event/state_snapshot`，生产尚无同名对象，MemoryItem/Ledger 可能承接部分语义但没有 Accepted 映射。
 - 上游：`docs/design/domain/22-continuity-model.md`、`docs/design/notes/2026-10-26-story-timeline-management.md`、[B39](B39-evidence-seeking-authoring.md)、[B56](B56-quality-maintenance-gates.md)。
 
@@ -48,8 +48,8 @@
 
 | CP | 范围 | 状态 |
 |---|---|---|
-| CP0 | 现有实体四步阶梯复核：CURRENT_STATE/现有账面/ChapterSummary/章节有效窗能否表达真实时间与物件流转需求；明确最小缺口、实际消费者、反例与退役候选 | doing（§6 已审查，待作者核定 C 的业务边界和首个纵切） |
-| CP1 | 若确有必要，冻结最小时间关系/时点状态契约与来源版本，再实现首个读模型；模糊保留、相对参照与累计可重算 | deferred |
+| CP0 | 现有实体四步阶梯复核、最小缺口/实际消费者/反例/退役候选及方案方向 | done（2026-12-12 作者同意 C，§6 证据） |
+| CP1 | CP1a 时间关系纯值行为+实际主Agent查询纵切；CP1b 时点状态与必要持久化详细核定 | doing（§7 CP1a 机制通过，先补真实模型自主提炼与原生消费，再据证据核 CP1b；不代签） |
 | CP2 | 规划/正文/修订真实消费、探索与恢复；倒叙/多线只在后续明确范围，不强行首期全覆盖 | deferred |
 | CP3 | 与 B56 的质量门对接：时间/状态冲突有依据、作者裁决，不静默改写正文；若决定替代/退役则同步旧设计 | deferred |
 
@@ -125,3 +125,19 @@
 B54：时间关系及时点状态领域能力；B64：现有记忆的目标章有效窗口；B67：源修订后派生依据和语义失效；VS00G：作品事实提炼/候选；B39/B42：通用求证、实际材料传播/模型使用证据；B56 CP3：冲突审阅及作者裁决；B93：目标及章场身份；P1/S5：真实文学创作与采纳。各自原验收保留，不新建平行任务。
 
 本轮 CP0 现状审计与设计候选完成，待作者核定 C 的边界后细化 CP1；未冻结字段/历法/新持久实体/采纳类型或工具形状，未修改生产代码。只读当前唯一库，未创建/复制数据库、工作树、未启动模型/应用或改稿；起止库 SHA256 1eff811dac079ecd99df8892310860662c986efd87c941882386a03dcd951967（结束复核见本轮提交）。本轮不声称 B54 实现、时间链自动正确、P1 或 B39 通过。
+
+## 7. CP1 详细设计与首个纵切（2026-12-12）
+
+作者同意 §6 方案 C。基线 22d1da2a，查重现 domain 纯对象、AgentTools/SessionHistory/CreativeMaterialBasis、ProseRevision 和读章/候选实际观察及 source_version。没有现成故事时间计算 owner；现源段引用、实际选中窗口及重验机制足以承接输入证据，无需新增证据库。现领域设计见 [22 §7.6](../../docs/design/domain/22-continuity-model.md#76-b54-领域职责与首个查询纵切2026-12-12cp1-实施设计)。本轮 CP1a 采用一次有界条件式事件关系分析，先确定计算行为和可供实际调用的唯一应用入口，保留跨会话持续时间事实能力的后续需求。没有新增权威状态写入、timeline_event/state_snapshot 表或新采纳状态；CP1b 状态查询和必要持久化将在首个真实消费者证据基础上细化。
+
+七问：Contract=愿景2.4/2.6、21 §2.5、22 §7.6、VS00C/L实际材料资格、B54 §6；Invariant=时间/叙述/知情分离，条件提炼非canon，严格先后不等于一天，缺证/未知不编造，同一实际 source/version/段，派生结果随任一源撤销；Boundary=domain纯 StoryTimeline 构造/推导/矛盾，application StoryTimeTool 真实观察及证据绑定，AgentTools 单主Agent接口/既有源版本维护，persistence 原读主责，common/Provider不感知领域算法；Consumer=主Agent 局部时间查询/正文与修订对照；Proof=§6.3独立反例、同日严格、未选/过期/候选及真实只读链，手工给定解释只证机制、非模型自主提炼；Driver=真实Tauri自然表达归CP1a实际验收及S5，本轮不启动模型/应用；Exploration=现实际读章/候选→按需分析→既有RequestIR，不新增固定投喂和全书时间库。先实现 CP1a 纯值与只读工具、无库回归及现唯一库只读证据；不得因工具测试通过宣布完整时间链/状态或P1完成，不新DB/worktree、不改作者数据。
+
+### 7.1 CP1a 机制交付 checkpoint（2026-12-12）
+
+按作者确认 C，现 `NovelDomain.StoryTimeline` 封装局部事件间差分约束、严格/非严格边界、传递闭包、精确/区间/单侧/未知比较和冲突实际约束引用；不假定日历、不把同日严格先后变成一天。`NovelApplication.StoryTimeTool` 接入 AgentTools `analyze_story_time/v1`，只消费当前作品实际选定 read_chapter/read_prose_candidate 完整文字段及真实观察版本，核各源当前版本，保留 reported/planned/hypothesis 等条件解释与正式/待采纳区别；不写 canon、不授文学材料资格、不建新历史、持久实体、账本或 Agent。版本依赖随现 SessionHistory.prepare_execution 撤销，失效仅保留历史定位；旧只读分析可沿原 Compaction 整理，保护作者、当前回合及混合提案，现界面显示“分析故事时间关系”。局部计算、供给上限及具体接口见22 §7.6；上限不作为Agent步数限制，不替代完整故事时间管理。
+
+**实际只读验证**（前一轮实现后、同一工作区源，未提交前）：现唯一库 Repo query_only=1，真实 read_chapter 第1章《归》1页、原候选 art_mxjbrndw_5ss 1页、修订候选 art_mxjbud4o_7ld 1页，经真实 AgentTools 调用和已选 RequestIR：柳三娘述卖秤→开空包→次日送出在给定关系下得 strict positive 下界、无已知上界（不虚构日数）；首稿老鲁未过夜/搁过一夜在同一交接与夜间界点的显式解释下得 conflicting_assumptions（r1/r2）；修订稿留布与前文开包间无已知关系，返回 unknown，未补造交接。复合依赖真实章/候选来源核版，三组结果在三类协议 decode 后与实际 observation 精确相等，派生分析不具文学材料资格。解释由验证者显式构造，不是真实模型自主提炼，不证明语义事实或候选可定稿。Repo已关闭，库SHA不变。
+
+**本轮最终回归**：158项业务/请求无库测试（含新增12项时间领域/应用），104项 Provider 传输测试（注入传输、不调用真实模型），119项前端测试，typecheck/lint、严格编译、format、0 compile cycles、arch_check、diff check 通过。新增实际 prepare_execution 测试覆盖正式章改版、候选改版及不可用引发复合结果撤销；实际三wire不再供应旧分析结果，未受影响源保留，原 canonical 结果未变。首次该测试失败为 fixture 缺已提交消息 sequence，按真实坐标补齐后通过，生产校验未放松。原 Compaction 旧只读组合法整理、保护当前作者与提案的测试加入真实新工具名称。当前未启动原生应用/模型，完整需库集成测试未运行。
+
+**下一可执行项**：以真实自然作者意图验证模型是否实际选择该工具、提炼正确关系、用计算结果解释《雾渡》第7章剩余疑点，并对未预装答案的新样本核可观察收益与误报/额外成本；不能靠反复抽样代签。再按实际消费者细化 CP1b 时点状态及必要持久化，不提前建表或全书事件提炼链。两候选仍待裁决，S5原义务及B56/64/67保持，不改原任务退出判据。本轮库SHA256 1eff811dac079ecd99df8892310860662c986efd87c941882386a03dcd951967 不变；不新库/worktree，不改正式稿或候选，不启动模型/桌面。

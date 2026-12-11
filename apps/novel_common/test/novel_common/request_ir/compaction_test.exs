@@ -43,7 +43,10 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     messages =
       history()
-      |> List.insert_at(4, pair.("old", 5, ["read_archive", "read_chapter"], "completed"))
+      |> List.insert_at(
+        4,
+        pair.("old", 5, ["read_archive", "read_chapter", "analyze_story_time"], "completed")
+      )
       |> List.flatten()
       |> List.insert_at(6, [
         text_message("proposal", 1, "user", "author", "先给候选，不要替我采纳。", "completed", [
@@ -58,7 +61,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     source = %{ir(messages) | context_scope: :session}
     assert {:ok, actual} = RequestIR.select_supply(source)
     assert {:ok, block} = Compaction.readonly_checkpoint(source, actual, 1)
-    assert block.covers.call_ids == ["old-5-0", "old-5-1"]
+    assert block.covers.call_ids == ["old-5-0", "old-5-1", "old-5-2"]
     assert block.covers.turn_range == "turn-old"
 
     message =

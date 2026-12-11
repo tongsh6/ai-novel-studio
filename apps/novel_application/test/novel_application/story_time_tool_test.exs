@@ -1,0 +1,402 @@
+defmodule NovelApplication.StoryTimeToolTest do
+  use ExUnit.Case, async: true
+
+  alias NovelApplication.{AgentTools, CreativeMaterialBasis, SessionHistory, StoryTimeTool}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.{MessageCoverage, Observation, Projection}
+
+  @run %{
+    work_id: "work",
+    workspace_id: "work",
+    session_id: "session",
+    run_id: "run",
+    parent_turn_ref: "turn"
+  }
+
+  defp read(tool, call, source, version, content, status \\ "ok") do
+    {
+      tool,
+      %{},
+      %{
+        call_id: call,
+        status: status,
+        source_refs: [%{ref: source}],
+        versions: Observation.version_binding(call, version),
+        content:
+          Map.merge(
+            %{"tool" => tool, "summary" => "实际原文", "base_hash" => "base-" <> version},
+            content
+          )
+      }
+    }
+  end
+
+  defp sources do
+    a =
+      read(
+        "read_chapter",
+        "first",
+        "chapter:one",
+        "v1",
+        %{
+          "chapter_id" => "one",
+          "reachable" => true,
+          "segments" => [
+            %{"kind" => "text", "ref" => "t1", "text" => "初九卖秤。"},
+            %{"kind" => "line_break", "ref" => "b1", "text" => "\r\n"},
+            %{"kind" => "text", "ref" => "t2", "text" => "三天后开布包。"},
+            %{"kind" => "text", "ref" => nil, "text" => "未完整供应"}
+          ]
+        },
+        "partial"
+      )
+
+    b =
+      read("read_prose_candidate", "second", "artifact:two", "v2", %{
+        "candidate_ref" => "artifact:two",
+        "material_kind" => "pending_prose",
+        "segments" => [%{"kind" => "text", "ref" => "t1", "text" => "又过两周，拟将布包送出。"}]
+      })
+
+    [a, b]
+  end
+
+  defp request(reads, tail \\ []) do
+    messages =
+      [
+        RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+        RequestIR.message(:user, :author, [RequestIR.text_block("核对时间关系")], %{
+          source_refs: [%{ref: "author_input:turn"}]
+        })
+      ] ++
+        Enum.flat_map(reads, fn {tool, args, observation} ->
+          call = observation.call_id
+
+          schema =
+            Enum.find(AgentTools.specs(), &(&1.name == tool))
+            |> Map.get(:schema_version, "tools/v1")
+
+          [
+            RequestIR.message(:assistant, :model, [
+              RequestIR.tool_call_block(tool, args, call, schema)
+            ]),
+            RequestIR.message(:tool, :tool_result, [
+              RequestIR.observation_block(call, observation)
+            ])
+          ]
+        end) ++ tail
+
+    messages =
+      messages
+      |> MessageCoverage.annotate(@run)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {message, sequence} ->
+        update_in(
+          message.canonical_ref,
+          &Map.merge(&1, %{sequence: sequence, run_status: "running"})
+        )
+      end)
+
+    source = SessionHistory.build_request_ir(@run, messages, AgentTools.specs())
+
+    assert {:ok, actual} = RequestIR.select_supply(source)
+    {source, actual}
+  end
+
+  defp evidence(call, ref),
+    do: %{"observation_ref" => "observation:" <> call, "segment_refs" => [ref]}
+
+  defp args do
+    a = evidence("first", "t1")
+    b = evidence("first", "t2")
+    c = evidence("second", "t1")
+
+    %{
+      "events" => [
+        %{"id" => "sale", "description" => "卖秤", "assertion" => "reported", "evidence" => [a]},
+        %{"id" => "open", "description" => "打开布包", "assertion" => "reported", "evidence" => [b]},
+        %{"id" => "send", "description" => "拟送出", "assertion" => "planned", "evidence" => [c]}
+      ],
+      "relations" => [
+        %{
+          "from" => "sale",
+          "to" => "open",
+          "kind" => "elapsed",
+          "minimum" => 3,
+          "maximum" => 3,
+          "unit" => "day",
+          "evidence" => [a, b]
+        },
+        %{
+          "from" => "open",
+          "to" => "send",
+          "kind" => "elapsed",
+          "minimum" => 2,
+          "maximum" => 2,
+          "unit" => "week",
+          "evidence" => [b, c]
+        }
+      ],
+      "query" => %{"from" => "sale", "to" => "send"},
+      "days_per_week" => 7
+    }
+  end
+
+  defp resolve("work", {:chapter, "one"}), do: {:ok, "v1"}
+  defp resolve("work", {:prose_candidate, "artifact:two"}), do: {:ok, "v2"}
+  defp resolve(_, _), do: {:error, :unavailable}
+
+  defp analyze(input, request, resolver \\ &resolve/2),
+    do:
+      StoryTimeTool.analyze(
+        input,
+        "analysis",
+        %{work_id: "work", actual_request: request},
+        resolver
+      )
+
+  test "conditional calculation binds only actual supplied prose and preserves candidate/plan authority distinction" do
+    {_, actual} = request(sources())
+    assert {:ok, observation} = analyze(args(), actual)
+    assert observation.source_refs == []
+    assert observation.status == "ok"
+    assert observation.content["material_kind"] == "conditional_time_analysis"
+    assert observation.content["days_per_week_assumption"] == 7
+
+    assert observation.content["result"] == %{
+             "status" => "exact",
+             "relation" => "before",
+             "unit" => "day",
+             "minimum" => %{"days" => 17, "inclusive" => true, "constraint_refs" => ["r1", "r2"]},
+             "maximum" => %{"days" => 17, "inclusive" => true, "constraint_refs" => ["r1", "r2"]}
+           }
+
+    assert observation.content["source_dependencies"] == ["artifact:two", "chapter:one"]
+    [first, _, last] = observation.content["events"]
+    assert first["assertion"] == "reported"
+    assert last["assertion"] == "planned"
+
+    assert hd(first["evidence"]) == %{
+             "observation_ref" => "observation:first",
+             "source_ref" => "chapter:one",
+             "source_kind" => "formal_prose",
+             "source_version" => "v1",
+             "base_hash" => "base-v1",
+             "segment_refs" => ["t1"]
+           }
+
+    assert hd(last["evidence"])["source_kind"] == "pending_prose"
+    assert hd(last["evidence"])["base_hash"] == "base-v2"
+    block = RequestIR.observation_block("analysis", observation)
+    assert {:story_time, deps} = AgentTools.mutable_source(block)
+    assert {:ok, version} = StoryTimeTool.source_version("work", deps, &resolve/2)
+    assert Observation.source_version(block) == version
+
+    {_, supplied} = request(sources() ++ [{"analyze_story_time", args(), observation}])
+
+    assert {:error, _} =
+             CreativeMaterialBasis.bind("work", supplied, [
+               %{"observation_ref" => "observation:analysis", "source_ref" => "chapter:one"}
+             ])
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, wire} = Projection.project(supplied, target)
+      encoded = Jason.encode!(wire)
+      assert encoded =~ "conditional_time_analysis"
+      assert encoded =~ "analyze_story_time"
+      assert encoded =~ "pending_prose"
+    end
+  end
+
+  test "rejects an unselected request, absent evidence, incomplete range, separator, self-reported version and foreign scope" do
+    {source, actual} = request(sources())
+    assert {:error, :story_time_source_required} = analyze(args(), source)
+
+    assert {:error, :story_time_source_required} =
+             StoryTimeTool.analyze(
+               args(),
+               "other",
+               %{work_id: "other", actual_request: actual},
+               &resolve/2
+             )
+
+    for bad <- [
+          evidence("absent", "t1"),
+          evidence("first", "t99"),
+          evidence("first", "b1"),
+          %{"observation_ref" => "observation:first", "segment_refs" => [nil]},
+          Map.put(evidence("first", "t1"), "source_version", "v1")
+        ] do
+      input = put_in(args(), ["events", Access.at(0), "evidence"], [bad])
+      assert {:error, :story_time_source_required} = analyze(input, actual)
+    end
+
+    assert %{
+             artifact: nil,
+             question: nil,
+             observation: %{
+               status: "unavailable",
+               content: %{"error_code" => "story_time_source_required"}
+             }
+           } =
+             AgentTools.execute("analyze_story_time", args(), "missing", %{work_id: "work"})
+
+    {_, without_candidate} = request(Enum.take(sources(), 1))
+    assert {:error, :story_time_source_required} = analyze(args(), without_candidate)
+  end
+
+  test "any changed or unavailable dependency invalidates the interpretation; no current version is guessed" do
+    {_, actual} = request(sources())
+    {:ok, observation} = analyze(args(), actual)
+    deps = observation.content["source_dependencies"]
+
+    original_version =
+      Observation.source_version(RequestIR.observation_block("analysis", observation))
+
+    for key <- [{:chapter, "one"}, {:prose_candidate, "artifact:two"}] do
+      changed = fn work, source ->
+        if source == key, do: {:ok, "new"}, else: resolve(work, source)
+      end
+
+      missing = fn work, source ->
+        if source == key, do: {:error, :unavailable}, else: resolve(work, source)
+      end
+
+      assert {:error, :story_time_source_stale} = analyze(args(), actual, changed)
+      assert {:error, :story_time_source_stale} = analyze(args(), actual, missing)
+      assert {:ok, version} = StoryTimeTool.source_version("work", deps, changed)
+      refute version == original_version
+
+      assert {:error, :story_time_source_stale} =
+               StoryTimeTool.source_version("work", deps, missing)
+    end
+  end
+
+  test "conflicting assumptions are a real analytical result, not a fabricated source or admission error" do
+    {_, actual} = request(sources())
+
+    extra = %{
+      "from" => "send",
+      "to" => "sale",
+      "kind" => "before",
+      "evidence" => [evidence("first", "t1"), evidence("second", "t1")]
+    }
+
+    input = Map.update!(args(), "relations", &(&1 ++ [extra]))
+    assert {:ok, observation} = analyze(input, actual)
+
+    assert observation.content["result"] == %{
+             "status" => "conflicting_assumptions",
+             "constraint_refs" => ["r1", "r2", "r3"]
+           }
+
+    assert Enum.map(observation.content["relations"], & &1["constraint_ref"]) == [
+             "r1",
+             "r2",
+             "r3"
+           ]
+
+    assert observation.source_refs == []
+  end
+
+  test "actual request preparation withdraws a derived time result when either source changes or disappears" do
+    {_, selected} = request(sources())
+    {:ok, observation} = analyze(args(), selected)
+    {source, _} = request(sources() ++ [{"analyze_story_time", args(), observation}])
+
+    for {key, source_call, change, expected} <- [
+          {{:chapter, "one"}, "first", {:ok, "new-v1"}, "stale"},
+          {{:prose_candidate, "artifact:two"}, "second", {:ok, "new-v2"}, "stale"},
+          {{:prose_candidate, "artifact:two"}, "second", {:error, :unavailable}, "unavailable"}
+        ] do
+      base_resolve = fn work, target ->
+        if target == key, do: change, else: resolve(work, target)
+      end
+
+      resolver = fn
+        work, {:story_time, dependencies} ->
+          StoryTimeTool.source_version(work, dependencies, base_resolve)
+
+        work, target ->
+          base_resolve.(work, target)
+      end
+
+      parent = self()
+
+      commit = fn sequence, message ->
+        send(parent, {:commit, sequence, message})
+        {:ok, 1}
+      end
+
+      basis = fn work ->
+        {:ok,
+         NovelPersistence.CreativeMaterialRepo.formal_context_basis(%{
+           positions: %{volumes: []},
+           profile: %{id: work, title: "测试作品"},
+           characters: [],
+           rules: [],
+           foreshadowing: [],
+           outline: %{main_outline: %{}, volumes: [], chapters: []}
+         })}
+      end
+
+      assert {:ok, actual, _} =
+               SessionHistory.prepare_execution(
+                 source,
+                 commit,
+                 resolver,
+                 fn _, _, _, _ -> {:ok, []} end,
+                 basis
+               )
+
+      assert_receive {:commit, _, qualifier}
+
+      assert hd(qualifier.blocks).content["coverage"] == %{
+               ("observation:" <> source_call) => %{"status" => expected},
+               "observation:analysis" => %{"status" => expected}
+             }
+
+      assert_receive {:commit, _, _basis}
+
+      observations = Map.new(Observation.visible_observations(actual), &{&1.call_id, &1})
+      assert observations["analysis"].status == expected
+      assert observations["analysis"].content["material_kind"] == "historical_reference"
+      refute Map.has_key?(observations["analysis"].content, "result")
+      refute Map.has_key?(observations["analysis"].content, "relations")
+      unaffected = if source_call == "first", do: "second", else: "first"
+      assert observations[unaffected].status in ["ok", "partial"]
+
+      for target <- ~w(chat_completions anthropic_messages responses_api) do
+        assert {:ok, wire} = Projection.project(actual, target)
+        encoded = Jason.encode!(wire)
+        refute encoded =~ "conditional_time_analysis"
+        assert encoded =~ "historical_reference"
+      end
+
+      assert {:ok, original} = RequestIR.select_supply(source)
+
+      historical =
+        Enum.find(Observation.visible_observations(original), &(&1.call_id == "analysis"))
+
+      assert historical.content == observation.content
+    end
+  end
+
+  test "a revoked source observation cannot be used even when the resolver would return its old version" do
+    revocation =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            "work_id" => "work",
+            "coverage" => %{"observation:first" => %{"status" => "stale"}}
+          })
+        ],
+        %{versions: %{"change_reason" => "observation_qualification_changed"}}
+      )
+
+    {_, actual} = request(sources(), [revocation])
+    assert {:error, :story_time_source_required} = analyze(args(), actual)
+  end
+end

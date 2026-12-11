@@ -16,6 +16,7 @@ defmodule NovelApplication.AgentTools do
     ProseTool,
     ReadingProjectionService,
     SessionHistory,
+    StoryTimeTool,
     StructureTool,
     WorkArchiveService
   }
@@ -128,6 +129,7 @@ defmodule NovelApplication.AgentTools do
           "additionalProperties" => false
         }
       },
+      StoryTimeTool.spec(),
       ProseTool.candidate_read_spec(),
       ProseTool.spec(),
       OutlineTool.spec(),
@@ -273,6 +275,7 @@ defmodule NovelApplication.AgentTools do
       "read_prose_candidate" -> exec_read_prose_candidate(args, call_id, context)
       "search_prose" -> exec_search_prose(work_id, args, call_id)
       "session_message_read" -> exec_history_read(context, args, call_id)
+      "analyze_story_time" -> exec_story_time(args, call_id, context)
       "propose_prose" -> exec_propose_prose(args, call_id, context)
       "propose_outline" -> exec_propose_outline(args, call_id, context)
       "propose_structure" -> exec_propose_structure(args, call_id, context)
@@ -289,6 +292,13 @@ defmodule NovelApplication.AgentTools do
   def execute(name, _invalid_args, call_id, context)
       when is_binary(name) and is_map(context) do
     error_result(call_id, "工具参数必须是 JSON 对象，请纠正参数。", :invalid_tool_arguments)
+  end
+
+  defp exec_story_time(args, call_id, context) do
+    case StoryTimeTool.analyze(args, call_id, context, &source_version/2) do
+      {:ok, observation} -> %{observation: observation, artifact: nil, question: nil}
+      {:error, reason} -> error_result(call_id, StoryTimeTool.error_message(reason), reason)
+    end
   end
 
   defp exec_read_prose_candidate(args, call_id, context) do
@@ -665,6 +675,11 @@ defmodule NovelApplication.AgentTools do
   def mutable_source(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
     do: {:prose_candidate, ref}
 
+  def mutable_source(%{
+        content: %{"tool" => "analyze_story_time", "source_dependencies" => dependencies}
+      }),
+      do: {:story_time, dependencies}
+
   def mutable_source(%{content: %{"tool" => "search_prose"}}), do: :prose_search
   def mutable_source(_), do: nil
 
@@ -821,6 +836,9 @@ defmodule NovelApplication.AgentTools do
          {:ok, body} <- NovelDomain.ProseCandidate.revision_body(entry["payload"]),
          do: {:ok, NovelDomain.ProseCandidate.body_hash(body)}
   end
+
+  def source_version(work_id, {:story_time, dependencies}),
+    do: StoryTimeTool.source_version(work_id, dependencies, &source_version/2)
 
   def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
 

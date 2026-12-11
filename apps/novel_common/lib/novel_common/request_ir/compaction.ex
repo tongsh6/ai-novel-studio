@@ -11,7 +11,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   alias NovelCommon.RequestIR.Projection
   alias NovelCommon.RequestIR.Scope
 
-  @readonly_tools ~w(read_archive read_chapter search_prose session_message_read)
+  @readonly_tools ~w(read_archive read_chapter search_prose session_message_read analyze_story_time)
 
   @doc """
   从已选择的工作窗口直接派生旧只读完整交换的整理表达。
