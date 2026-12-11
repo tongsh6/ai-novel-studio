@@ -227,12 +227,11 @@ defmodule NovelApplication.SessionHistory do
 
     case newest do
       {ref, target} ->
-        with %{source_refs: [position]} <-
+        with %{content: %{"facts" => [%{"data" => %{"relative_position" => %{} = facts}}]}} <-
                Enum.find(RequestIR.usable_observations(selected), fn obs ->
                  RequestIR.Observation.identity(obs) == ref and
                    obs.content["creation_target"] == target
-               end),
-             %{"relative_position" => %{} = facts} <- RequestIR.json_value(position) do
+               end) do
           Map.put(target, "relative_position", facts)
         else
           _ -> nil

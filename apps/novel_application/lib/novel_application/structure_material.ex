@@ -77,8 +77,7 @@ defmodule NovelApplication.StructureMaterial do
       label: "当前作品",
       material_kind: "structure_object",
       object_ref: ref,
-      reachable: true,
-      text: "当前作品 #{ref}。以下卷位置为实际结构；没有位置不等于已有空位置。"
+      reachable: true
     }
   end
 
@@ -89,7 +88,6 @@ defmodule NovelApplication.StructureMaterial do
     mounted_ref = StructureProposal.wire(slot)
     reachable = Map.has_key?(visible, slot)
     ref = StructureProposal.wire(object)
-    status = if reachable, do: "当前阅读树内", else: "当前阅读树外"
 
     %{
       ref: ref,
@@ -99,8 +97,7 @@ defmodule NovelApplication.StructureMaterial do
       slot_ref: mounted_ref,
       reachable: reachable,
       status: row.status,
-      owner_path: StructureProposal.owner_path(state, object),
-      text: "#{row.title} (#{ref})，#{status}，挂接：#{mounted_ref || "无"}。"
+      owner_path: StructureProposal.owner_path(state, object)
     }
   end
 
@@ -118,11 +115,8 @@ defmodule NovelApplication.StructureMaterial do
         "空位置"
       end
 
-    unit = %{volume: "卷", chapter: "章", scene: "场"}[slot.kind]
     seq = if dto, do: Map.get(dto, :chapter_seq)
     complete = if dto, do: Map.get(dto, :chapter_seq_complete)
-    position = if seq, do: "；已知章位置序#{seq}" <> if(complete, do: "", else: "（前方存在未知卷）"), else: ""
-    reach = if dto, do: "阅读树内", else: "阅读树外"
     wire = StructureProposal.wire(ref)
 
     %{
@@ -138,9 +132,7 @@ defmodule NovelApplication.StructureMaterial do
       reachable: dto != nil,
       occupancy: if(object, do: "occupied", else: "empty"),
       binding_revision: slot.binding_revision,
-      owner_path: StructureProposal.owner_path(state, binding.owner_ref),
-      text:
-        "#{owner} 的第#{slot.seq}#{unit}位置 #{wire}：#{title}#{if object, do: " (#{object})", else: ""}；#{reach}#{position}。"
+      owner_path: StructureProposal.owner_path(state, binding.owner_ref)
     }
   end
 end

@@ -432,12 +432,14 @@ defmodule NovelApplication.ProseTool do
         |> Enum.find_value(fn
           %{
             status: "ok",
-            content: %{"tool" => "read_archive", "facet" => "chapters", "target_ref" => ref},
-            source_refs: [source]
+            content: %{
+              "tool" => "read_archive",
+              "facet" => "chapters",
+              "target_ref" => ref,
+              "facts" => [%{"data" => %{"position_basis" => basis}}]
+            }
           } = observation
           when is_binary(ref) ->
-            basis = RequestIR.json_value(source)["position_basis"]
-
             if position_matches?(basis, chapter_ref, slot_ref),
               do: Map.put(basis, "observation_ref", RequestIR.Observation.identity(observation))
 

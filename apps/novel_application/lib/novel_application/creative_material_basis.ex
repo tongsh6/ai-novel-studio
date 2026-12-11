@@ -103,7 +103,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
          _observation_ref,
          %{"content" => %{"facts" => facts} = content} = obs
        )
-       when kind in ["character", "rules", "foreshadowing"] and is_list(facts) do
+       when kind in ["character", "rules", "foreshadowing", "profile"] and is_list(facts) do
     matching = Enum.filter(facts, &(&1["ref"] == ref and &1["material_version"] == version))
 
     if matching != [] and material_kind(content) == kind and
@@ -210,7 +210,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
         {:error, :outline_target_required}
 
       %{content: %{"tool" => "read_archive", "facet" => facet}} = observation
-      when facet in ["characters", "rules", "foreshadowing"] ->
+      when facet in ["characters", "rules", "foreshadowing", "profile"] ->
         with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
           {:ok, basis(material_kind(observation.content), source, version, refs)}
         end

@@ -141,7 +141,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         })
 
       assert {:ok, obs} = AgentTools.archive_observation(page, request_args, nil, call)
-      {"read_archive", request_args, "read_archive/v5", obs}
+      {"read_archive", request_args, "read_archive/v6", obs}
     end
 
     assert {:ok, first} = WorkArchiveService.outline_page(snapshot, ref, 0)
@@ -361,6 +361,76 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     end
   end
 
+  test "profile supplies actual versioned fields while statistics never grant literary material" do
+    profile = %{
+      id: "work",
+      title: "同名\r\n**原文**",
+      genre: "",
+      core_selling_point: nil,
+      premise: "真实前提",
+      theme: nil,
+      main_goal: nil,
+      target_reader: nil,
+      tone_preference: "克制",
+      main_outline_text: "不属于概况依据的大纲",
+      updated_at: "internal"
+    }
+
+    fact = WorkArchiveService.profile_fact(profile)
+    assert fact["data"]["title"] == profile.title
+    assert fact["data"]["genre"] == ""
+    assert Map.has_key?(fact["data"], "core_selling_point")
+    assert fact["data"]["core_selling_point"] == nil
+    refute Map.has_key?(fact["data"], "main_outline_text")
+    refute Map.has_key?(fact["data"], "updated_at")
+    assert fact["material_version"] == CreativeMaterialRepo.version("profile", profile)
+    assert WorkArchiveService.profile_fact(%{profile | updated_at: "later"}) == fact
+
+    refute WorkArchiveService.profile_fact(%{profile | premise: "新前提"})["material_version"] ==
+             fact["material_version"]
+
+    stats = %{
+      "ref" => "archive:stats",
+      "data" => %{"words_total" => 0, "chapters_with_prose" => 0}
+    }
+
+    reads =
+      for {facet, entry} <- [{"profile", fact}, {"stats", stats}] do
+        assert {:ok, page} = WorkArchiveService.fact_page([entry], 0)
+
+        assert {:ok, obs} =
+                 AgentTools.archive_observation(
+                   Map.merge(page, %{facet: facet, work_id: "work"}),
+                   %{"facet" => facet},
+                   nil,
+                   facet
+                 )
+
+        {"read_archive", %{"facet" => facet}, "read_archive/v6", obs}
+      end
+
+    {_, actual} = request(reads)
+
+    assert {:ok, [basis]} =
+             CreativeMaterialBasis.bind("work", actual, [selection("profile", "archive:profile")])
+
+    assert basis["version"] == fact["material_version"]
+
+    assert {:error, {:creative_material_required, [{0, :not_literary_material}]}} =
+             CreativeMaterialBasis.bind("work", actual, [selection("stats", "archive:stats")])
+
+    {"read_archive", _, _, obs} = hd(reads)
+
+    record = %{
+      "role" => "tool",
+      "provenance" => "tool_result",
+      "blocks" => [RequestIR.json_value(RequestIR.observation_block("profile", obs))]
+    }
+
+    assert [%{available: true, facts: [^fact]}] =
+             CreativeMaterialBasis.evidence([basis], %{@run.session_id => [record]})
+  end
+
   test "actual asset facts keep same-name objects, original fields, local versions and evidence distinct" do
     original = "沈砚\r\n\n\"引号\" **原字** e\u0301"
 
@@ -377,7 +447,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     other = %{row | id: "b", summary: "独立人物"}
     entries = WorkArchiveService.asset_entries("characters", [row, other])
-    assert {:ok, page} = WorkArchiveService.asset_page(entries, 0)
+    assert {:ok, page} = WorkArchiveService.fact_page(entries, 0)
     assert page.facts == entries
     assert page.refs == Enum.map(entries, &Map.take(&1, ["ref", "material_version"]))
     refute Map.has_key?(page, :text)
@@ -395,7 +465,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = AgentTools.archive_observation(page, args, nil, "assets")
     refute Map.has_key?(obs.content, "summary")
     assert obs.coverage["kind"] == "archive_fact_range"
-    {_, actual} = request([{"read_archive", args, "read_archive/v5", obs}])
+    {_, actual} = request([{"read_archive", args, "read_archive/v6", obs}])
 
     assert {:ok, [basis]} =
              CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:a")])
@@ -459,7 +529,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     args = %{"facet" => "characters"}
 
     page_read = fn offset, selected, entries ->
-      assert {:ok, page} = WorkArchiveService.asset_page(entries, offset)
+      assert {:ok, page} = WorkArchiveService.fact_page(entries, offset)
       assert byte_size(Jason.encode!(page.facts)) <= 18_000
       page = Map.merge(page, %{facet: "characters", work_id: "work"})
       call = "page-" <> Integer.to_string(offset)
@@ -471,7 +541,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {first, {:ok, obs}} = page_read.(0, nil, entries)
     assert first.next_offset > 0
     assert first.refs == []
-    {_, first_selected} = request([{"read_archive", args, "read_archive/v5", obs}])
+    {_, first_selected} = request([{"read_archive", args, "read_archive/v6", obs}])
 
     assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
              CreativeMaterialBasis.bind("work", first_selected, [
@@ -487,19 +557,19 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              page_read.(first.next_offset, first_selected, modified)
 
     reads =
-      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v5", obs}]}, fn
+      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v6", obs}]}, fn
         {nil, _} ->
           nil
 
         {offset, previous} ->
           {_, selected} = request(previous)
           {page, {:ok, observation}} = page_read.(offset, selected, entries)
-          read = {"read_archive", Map.put(args, "offset", offset), "read_archive/v5", observation}
+          read = {"read_archive", Map.put(args, "offset", offset), "read_archive/v6", observation}
           {read, {page.next_offset, previous ++ [read]}}
       end)
       |> Enum.to_list()
 
-    all = [{"read_archive", args, "read_archive/v5", obs} | reads]
+    all = [{"read_archive", args, "read_archive/v6", obs} | reads]
     facts = Enum.flat_map(all, fn {_, _, _, observation} -> observation.content["facts"] end)
     parts = Enum.filter(facts, &(&1["ref"] == "character:long"))
     assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))

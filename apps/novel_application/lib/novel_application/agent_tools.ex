@@ -35,9 +35,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        schema_version: "read_archive/v5",
+        schema_version: "read_archive/v6",
         description:
-          "按需读取当前作品档案。characters/rules/foreshadowing 返回真实对象 facts，完整对象以 data 表达；过长对象以同一 ref 和 part_index/part_count 的字段片段表达，按 next_offset 续读全部片段后才可作为文学依据。structure 是实际卷章场位置与挂接关系，target_ref 可选真实 slot 或对象；chapters 是章位置及正文覆盖，可定点读取前后文位置；outline 是独立规划，可按实际 owner 或节点读取；pending 是同作品待采纳目录，带真实人物或设定 artifact:ref 可读取暂定原件，不是正式文学依据，正文候选另用 read_prose_candidate。普通读取不改变目标。作者明确拟写位置时 chapters 可带 for_operation=propose_prose；明确章号时带 expected_chapter_seq 核定。始终按实际 next_offset 续读同目标同版本，不按标题猜测对象。",
+          "按需读取作品档案。profile/characters/rules/foreshadowing/stats/structure/chapters 返回真实对象 facts，完整对象以 data 表达；过长对象以同一 ref 的字段片段表达，按 next_offset 续读完整材料。structure 是真实卷章场位置及挂接关系，可定点读取 slot 或对象；chapters 是章位置与正文存在事实，不表示已读正文或整章完成，children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；作者明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号时带 expected_chapter_seq。outline 是独立规划，可按实际 owner 或节点读取；pending 为待采纳目录，可定点读取人物/设定候选原件，不是正式文学依据，正文候选另用 read_prose_candidate。按实际 next_offset 续读同 selector 同版本，不按标题猜测对象。统计及结构/位置不授文学依据。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -64,7 +64,8 @@ defmodule NovelApplication.AgentTools do
             "offset" => %{
               "type" => "integer",
               "minimum" => 0,
-              "description" => "默认0；人物、规则、伏笔为实际facts单位偏移，其它类别为字符偏移。续读仅使用同源实际next_offset"
+              "description" =>
+                "默认0；profile/characters/rules/foreshadowing/stats/structure/chapters 为facts单位偏移，outline/pending 为字符偏移；续读仅用同源实际next_offset"
             }
           },
           "required" => ["facet"]
@@ -304,7 +305,7 @@ defmodule NovelApplication.AgentTools do
   # New structure/targeted position reads use the actual supplied tool contract.
   defp exec_declared_archive(work_id, %{"facet" => facet} = args, call_id, context)
        when facet in ["structure", "chapters"] do
-    if declared_version?(context, "read_archive", "read_archive/v5") do
+    if declared_version?(context, "read_archive", "read_archive/v6") do
       exec_read_archive(work_id, args, call_id, context)
     else
       error_result(call_id, "本次实际工具契约尚未提供结构位置读取。", :unknown_tool)
@@ -343,10 +344,14 @@ defmodule NovelApplication.AgentTools do
 
   @doc "Project actual archive material and an optional explicit creative target, never a hidden target inference."
   def archive_observation(%{facts: facts} = page, args, request, call_id) do
-    with {:ok, nil} <- creation_target(page, args, request, call_id),
-         :ok <- asset_continuation(page, request) do
-      content = %{"tool" => "read_archive", "facet" => page.facet, "facts" => facts}
-      content = if facts == [], do: Map.put(content, "summary", "当前范围无已确认对象。"), else: content
+    with {:ok, target} <- creation_target(page, args, request, call_id),
+         :ok <- fact_continuation(page, request) do
+      content =
+        %{"tool" => "read_archive", "facet" => page.facet, "facts" => facts}
+        |> Map.merge(archive_material_metadata(page))
+
+      content = if target, do: Map.put(content, "creation_target", target), else: content
+      content = if facts == [], do: Map.put(content, "summary", "当前范围没有对象或位置。"), else: content
 
       {:ok,
        %{
@@ -394,12 +399,13 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp asset_continuation(%{offset: 0}, _), do: :ok
+  defp fact_continuation(%{offset: 0}, _), do: :ok
 
-  defp asset_continuation(page, %RequestIR{supply: %{}} = request) do
+  defp fact_continuation(page, %RequestIR{supply: %{}} = request) do
     if request.run[:work_id] == page.work_id and
          Enum.any?(RequestIR.usable_observations(request), fn obs ->
            obs.content["tool"] == "read_archive" and obs.content["facet"] == page.facet and
+             obs.content["target_ref"] == page[:target_ref] and
              obs.coverage["kind"] == "archive_fact_range" and obs[:next_offset] == page.offset and
              Observation.source_version(obs) == page.source_version
          end) do
@@ -409,7 +415,7 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp asset_continuation(_, _), do: {:error, :archive_continuation_unavailable}
+  defp fact_continuation(_, _), do: {:error, :archive_continuation_unavailable}
 
   defp creation_target(_page, %{"for_operation" => nil}, _request, _call_id), do: {:ok, nil}
 
@@ -417,7 +423,8 @@ defmodule NovelApplication.AgentTools do
        when not is_map_key(args, "for_operation"), do: {:ok, nil}
 
   defp creation_target(
-         %{facet: "chapters", target_ref: ref, status: "ok", refs: [position]} = page,
+         %{facet: "chapters", target_ref: ref, status: "ok", facts: [%{"data" => position}]} =
+           page,
          %{"for_operation" => "propose_prose"} = args,
          %RequestIR{} = request,
          call_id
@@ -427,16 +434,17 @@ defmodule NovelApplication.AgentTools do
     expected = args["expected_chapter_seq"]
 
     if page.work_id == request.run[:work_id] and is_integer(goal["version"]) and
-         is_binary(goal["source_ref"]) and is_map(position[:position_basis]) and
-         (is_nil(expected) or (position.chapter_seq_complete and position.chapter_seq == expected)) do
+         is_binary(goal["source_ref"]) and is_map(position["position_basis"]) and
+         (is_nil(expected) or
+            (position["chapter_seq_complete"] and position["chapter_seq"] == expected)) do
       {:ok,
        %{
          "observation_ref" => "observation:" <> call_id,
          "goal_version" => goal["version"],
          "goal_source_ref" => goal["source_ref"],
-         "position_label" => position.position_label,
-         "title" => position.label,
-         "basis" => Map.put(position.position_basis, "expected_chapter_seq", expected)
+         "position_label" => position["position_label"],
+         "title" => position["title"],
+         "basis" => Map.put(position["position_basis"], "expected_chapter_seq", expected)
        }}
     else
       {:error, :prose_position_stale}

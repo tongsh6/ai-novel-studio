@@ -41,7 +41,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     snapshot = %{volumes: [volume("v1", 1, [c1, c2]), volume("v2", 2, []), volume("v3", 3, [c3])]}
     assert {:ok, page} = WorkArchiveService.position_page(snapshot, nil, 0)
 
-    assert Enum.map(page.refs, & &1.ref) == [
+    assert Enum.map(page.facts, & &1["ref"]) == [
              "volume:v1",
              "chapter:c1",
              "chapter:c2",
@@ -50,16 +50,20 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "chapter:c3"
            ]
 
-    assert page.refs
-           |> Enum.filter(&Map.has_key?(&1, :chapter_seq))
-           |> Enum.map(&{&1.chapter_seq, &1.volume_ref}) ==
+    chapters =
+      page.facts |> Enum.map(& &1["data"]) |> Enum.filter(&Map.has_key?(&1, "chapter_seq"))
+
+    assert Enum.map(chapters, &{&1["chapter_seq"], &1["volume_ref"]}) ==
              [{1, "volume:v1"}, {2, "volume:v1"}, {3, "volume:v3"}]
 
-    assert page.text =~ "第2卷 卷2"
-    assert page.text =~ "暂无正文"
-    assert page.text =~ "有已采纳正文"
-    assert page.text =~ "不表示整章完成"
-    refute page.text =~ "chapter:c1"
+    assert Enum.map(chapters, & &1["has_prose"]) == [false, true, false]
+    assert Enum.all?(chapters, &(&1["title"] == "渡口"))
+
+    assert [%{"data" => %{"position_label" => "第2卷", "title" => "卷2", "children_known" => true}}] =
+             Enum.filter(page.facts, &(&1["ref"] == "volume:v2"))
+
+    refute Map.has_key?(page, :text)
+    refute Enum.any?(page.facts, &Map.has_key?(&1, "material_version"))
   end
 
   test "relative position exposes gaps and existing later prose, not invented chapter identity or authorization" do
@@ -84,23 +88,28 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     assert [
              %{
-               ref: "slot:chapter:target",
-               object_ref: nil,
-               chapter_seq_complete: false,
-               relative_position: facts
+               "ref" => "slot:chapter:target",
+               "data" => %{
+                 "object_ref" => nil,
+                 "chapter_seq_complete" => false,
+                 "occupancy" => "empty",
+                 "has_prose" => false,
+                 "relative_position" => facts,
+                 "position_label" => label
+               }
              }
-           ] = page.refs
+           ] = page.facts
 
-    assert facts.prior_empty == 1
-    assert facts.prior_unwritten == 1
-    assert facts.prior_with_prose == 1
-    assert facts.following_with_prose == 1
-    assert facts.unknown_volumes_before == 1 and facts.unknown_volumes_after == 1
-    assert facts.nearest_prior_prose.ref == "chapter:c1"
-    assert facts.nearest_following_prose.ref == "chapter:c5"
-    assert page.text =~ "尚未挂接章节对象"
-    assert page.text =~ "全书章号未确定"
-    assert page.text =~ "不表示正文已读或已确认写作目标"
+    assert facts["prior_empty"] == 1
+    assert facts["prior_unwritten"] == 1
+    assert facts["prior_with_prose"] == 1
+    assert facts["following_with_prose"] == 1
+    assert facts["unknown_volumes_before"] == 1 and facts["unknown_volumes_after"] == 1
+    assert facts["nearest_prior_prose"]["ref"] == "chapter:c1"
+    assert facts["nearest_following_prose"]["ref"] == "chapter:c5"
+    assert label =~ "全书章号未确定"
+    refute Map.has_key?(page, :text)
+    refute Enum.any?(page.facts, &Map.has_key?(&1, "material_version"))
 
     assert {:error, :structure_target_unavailable} =
              WorkArchiveService.position_page(snapshot, "chapter:missing", 0)
@@ -194,7 +203,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: goal.source_ref}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v5")
+        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v6")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("position-read", observation)
@@ -368,10 +377,90 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              )
   end
 
+  test "structured position continuation is bound to the exact supplied selector, including aliases of the same target" do
+    alias NovelApplication.AgentTools
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.MessageCoverage
+
+    target = %{
+      chapter("long", "slot:chapter:long", "v1", 1, false)
+      | title: String.duplicate("甲\r\n", 5000)
+    }
+
+    snapshot = %{
+      volumes: [volume("v1", 1, [target])],
+      known_chapter_positions: 1,
+      unknown_volume_positions: 0
+    }
+
+    first_page = fn selector, offset ->
+      assert {:ok, page} = WorkArchiveService.position_page(snapshot, selector, offset)
+      Map.merge(page, %{facet: "chapters", work_id: "work", target_ref: selector})
+    end
+
+    first = first_page.(target.ref, 0)
+    assert first.next_offset > 0
+    assert first.status == "partial"
+    args = %{"facet" => "chapters", "target_ref" => target.ref}
+    assert {:ok, observation} = AgentTools.archive_observation(first, args, nil, "first")
+
+    run = %{
+      work_id: "work",
+      workspace_id: "work",
+      session_id: "session",
+      run_id: "run",
+      parent_turn_ref: "turn"
+    }
+
+    messages = [
+      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+      RequestIR.message(:user, :author, [RequestIR.text_block("查看这一章的位置")]),
+      RequestIR.message(:assistant, :model, [
+        RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v6")
+      ]),
+      RequestIR.message(:tool, :tool_result, [RequestIR.observation_block("first", observation)])
+    ]
+
+    request =
+      RequestIR.new(%{
+        context_scope: :session,
+        run: run,
+        system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: "创作"),
+        messages: MessageCoverage.annotate(messages, run),
+        tools: AgentTools.specs()
+      })
+
+    assert {:ok, selected} = RequestIR.select_supply(request)
+    alias_page = first_page.(target.slot_ref, first.next_offset)
+    assert alias_page.source_version == first.source_version
+
+    assert {:error, :archive_continuation_unavailable} =
+             AgentTools.archive_observation(
+               alias_page,
+               Map.put(args, "target_ref", target.slot_ref),
+               selected,
+               "wrong"
+             )
+
+    next = first_page.(target.ref, first.next_offset)
+
+    assert {:ok, next_observation} =
+             AgentTools.archive_observation(
+               next,
+               Map.put(args, "offset", first.next_offset),
+               selected,
+               "next"
+             )
+
+    assert next_observation.content["facts"] == next.facts
+    assert next_observation.content["target_ref"] == target.ref
+    refute Map.has_key?(next_observation.content, "creation_target")
+  end
+
   test "empty directory expresses actual absence rather than creating a volume reference" do
     assert {:ok, page} = WorkArchiveService.position_page(%{volumes: []}, nil, 0)
-    assert [%{ref: "archive:chapters"}] = page.refs
-    assert page.text == "当前尚无章节目录。"
+    assert page.facts == [] and page.refs == []
+    assert page.status == "ok" and page.total == 0 and is_nil(page.next_offset)
   end
 
   test "outline modification requires actually supplied complete owner material, not a guessed ref" do
@@ -436,7 +525,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
               "read_archive",
               %{"facet" => "outline", "target_ref" => target},
               call,
-              "read_archive/v5"
+              "read_archive/v6"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [observation])
@@ -934,7 +1023,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: "author_input:turn"}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v5")
+        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v6")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("pending-read", observation)

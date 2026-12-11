@@ -169,27 +169,28 @@ defmodule NovelApplication.StructureToolTest do
 
   defp request(state, target, opts \\ []) do
     {:ok, page} = WorkArchiveService.structure_page(state, target, 0)
-    returned = Keyword.get(opts, :returned, page.returned_chars)
+    returned = Keyword.get(opts, :returned, page.returned)
+    facts = Enum.take(page.facts, returned)
     call = "read-structure"
     version = Keyword.get(opts, :version, page.source_version)
     facet = Keyword.get(opts, :facet, "structure")
 
     observation =
       RequestIR.observation_block(call, %{
-        status: if(returned == page.total_chars, do: "ok", else: "partial"),
-        source_refs: page.refs,
+        status: if(returned == page.total, do: "ok", else: "partial"),
+        source_refs: Enum.map(facts, &Map.take(&1, ["ref", "material_version"])),
         versions: Observation.version_binding(call, version),
         coverage: %{
-          "kind" => "character_range",
+          "kind" => "archive_fact_range",
           "offset" => 0,
           "returned" => returned,
-          "total" => page.total_chars
+          "total" => page.total
         },
         content: %{
           "tool" => "read_archive",
           "facet" => facet,
           "target_ref" => target,
-          "summary" => String.slice(page.text, 0, returned)
+          "facts" => facts
         }
       })
 
@@ -210,7 +211,7 @@ defmodule NovelApplication.StructureToolTest do
             "read_archive",
             %{"facet" => facet, "target_ref" => target},
             call,
-            "read_archive/v5"
+            "read_archive/v6"
           )
         ]),
         RequestIR.message(:tool, :tool_result, [observation])
@@ -531,15 +532,25 @@ defmodule NovelApplication.StructureToolTest do
     args = fill(x.b, "终局")
     assert {:ok, page} = WorkArchiveService.structure_page(s, ref, 0)
 
-    assert [%{ref: ^ref, slot_ref: ^ref, object_ref: nil, occupancy: "empty", chapter_seq: 2}] =
-             page.refs
+    assert [
+             %{
+               "ref" => ^ref,
+               "data" => %{
+                 "slot_ref" => ^ref,
+                 "object_ref" => nil,
+                 "occupancy" => "empty",
+                 "chapter_seq" => 2
+               }
+             }
+           ] = page.facts
 
     assert {:error, {:structure_read_required, ^ref}} =
              StructureTool.prepare_snapshot(s, args, nil)
 
     for bad <- [
           request(s, wire(x.a)),
-          request(s, ref, returned: 1),
+          request(s, ref, returned: 0),
+          request(s, nil, returned: 1),
           request(s, ref, version: "old"),
           request(s, ref, work_id: ID.uuid()),
           request(s, ref, facet: "outline")
@@ -636,15 +647,22 @@ defmodule NovelApplication.StructureToolTest do
     x = fixture()
     s = apply!(x.state, [{:detach, x.volume}])
     {:ok, page} = WorkArchiveService.structure_page(s, wire({:volume, x.v.id}), 0)
-    assert Enum.any?(page.refs, &(&1.ref == wire({:volume, x.v.id}) and not &1.reachable))
 
     assert Enum.any?(
-             page.refs,
-             &(&1.ref == wire(x.a) and &1.occupancy == "empty" and not &1.reachable)
+             page.facts,
+             &(&1["ref"] == wire({:volume, x.v.id}) and &1["data"]["reachable"] == false)
+           )
+
+    assert Enum.any?(
+             page.facts,
+             &(&1["ref"] == wire(x.a) and &1["data"]["occupancy"] == "empty" and
+                 &1["data"]["reachable"] == false)
            )
 
     assert {:ok, root} = WorkArchiveService.structure_page(s, wire(x.volume), 0)
-    assert [%{occupancy: "empty", object_ref: nil, reachable: true}] = root.refs
+
+    assert [%{"data" => %{"occupancy" => "empty", "object_ref" => nil, "reachable" => true}}] =
+             root.facts
   end
 
   test "actual provider catalogue exposes the unified structure contract, undeclared calls cannot dispatch" do
@@ -653,7 +671,7 @@ defmodule NovelApplication.StructureToolTest do
     assert Enum.count(AgentTools.specs(), &(&1.name == "propose_structure")) == 1
 
     assert %{
-             schema_version: "read_archive/v5",
+             schema_version: "read_archive/v6",
              input_schema: %{"properties" => %{"facet" => %{"enum" => facets}}}
            } =
              Enum.find(AgentTools.specs(), &(&1.name == "read_archive"))

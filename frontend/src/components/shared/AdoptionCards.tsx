@@ -254,6 +254,8 @@ function CandidateMaterialDetails({
 
 const assetFieldLabels: Record<string, string> = {
   ...Object.fromEntries(WORKBENCH.characterProfileFields),
+  ...Object.fromEntries(WORKBENCH.workProfileFields),
+  title: ARCHIVE.profileTitle,
   type: "类型",
   scope: "适用范围",
   content: "内容",

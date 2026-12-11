@@ -13,6 +13,9 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   @memory_fields ~w(id type scope summary content version)a
   @chapter_fields ~w(id title base_hash summary chapter_summary reachable)a
 
+  @doc "The profile facts covered by its existing literary version, excluding identity."
+  def profile_values(profile), do: Map.take(profile, @profile_fields -- [:id])
+
   def version("profile", %{id: id} = profile) when is_binary(id),
     do: digest(Map.take(profile, @profile_fields))
 

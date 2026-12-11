@@ -84,17 +84,32 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert {:ok, chapter_page} = WorkArchiveService.read(work.id, "chapters")
 
     assert [
-             %{ref: "volume:" <> _ = volume_ref, volume_seq: 1},
-             %{ref: first, label: "渡口", chapter_seq: 1, volume_ref: first_parent},
-             %{ref: second, label: "渡口", chapter_seq: 2, volume_ref: second_parent}
-           ] = chapter_page.refs
+             %{"ref" => "volume:" <> _ = volume_ref, "data" => %{"volume_seq" => 1}},
+             %{
+               "ref" => first,
+               "data" => %{
+                 "title" => "渡口",
+                 "chapter_seq" => 1,
+                 "volume_ref" => first_parent,
+                 "position_label" => "第1章"
+               }
+             },
+             %{
+               "ref" => second,
+               "data" => %{
+                 "title" => "渡口",
+                 "chapter_seq" => 2,
+                 "volume_ref" => second_parent,
+                 "position_label" => "第2章"
+               }
+             }
+           ] = chapter_page.facts
 
     assert first_parent == volume_ref
     assert second_parent == volume_ref
     refute first == second
-    refute chapter_page.text =~ "[id="
-    assert chapter_page.text =~ "第1章 渡口"
-    assert chapter_page.text =~ "第2章 渡口"
+    refute Map.has_key?(chapter_page, :text)
+    refute Jason.encode!(chapter_page.facts) =~ "[id=作者原文]"
 
     for facet <- WorkArchiveService.facets() do
       assert {:ok, page} = WorkArchiveService.read(work.id, facet)
@@ -102,7 +117,15 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert page.source_version == version
       assert page.refs != []
 
-      if facet in ["characters", "rules", "foreshadowing"] do
+      if facet in [
+           "profile",
+           "stats",
+           "structure",
+           "chapters",
+           "characters",
+           "rules",
+           "foreshadowing"
+         ] do
         refute Map.has_key?(page, :text)
         assert Enum.all?(page.facts, &is_map(&1["data"]))
         assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
@@ -125,8 +148,10 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert MapSet.new(Enum.map(search.source_refs, & &1.ref)) == MapSet.new([first, second])
     assert Enum.all?(search.content["hits"], &String.contains?(&1["snippet"], "读信"))
 
-    assert {:ok, %{text: profile_text}} = WorkArchiveService.read(work.id, "profile")
-    assert profile_text =~ "档案测试"
+    assert {:ok, %{facts: [%{"ref" => "archive:profile", "data" => profile}]}} =
+             WorkArchiveService.read(work.id, "profile")
+
+    assert profile["title"] == "档案测试"
 
     assert {:ok, %{facts: [%{"data" => character}]}} =
              WorkArchiveService.read(work.id, "characters")
@@ -145,8 +170,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert rule["type"] == "STYLE_RULE"
     assert rule["content"] =~ "冷峻克制"
 
-    assert {:ok, %{text: stats_text}} = WorkArchiveService.read(work.id, "stats")
-    assert stats_text =~ "已采纳人物：1"
+    assert {:ok, %{facts: [%{"ref" => "archive:stats", "data" => stats} = stat]}} =
+             WorkArchiveService.read(work.id, "stats")
+
+    assert stats["characters"] == 1
+    refute Map.has_key?(stat, "material_version")
 
     assert {:error, {:unknown_facet, "ledgers", _}} = WorkArchiveService.read(work.id, "ledgers")
   end

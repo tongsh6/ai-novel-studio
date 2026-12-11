@@ -528,6 +528,10 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 本切面不新增表/存储格式/通用文档树或新工具；只替代上述三个 facet。原 CRLF 补丁仍用于尚未迁移的字符页，保留为原未提交改动直至对应消费者退役或单独裁决；不以兼容路径恢复上述资产的旧生产格式。
 
+#### S2a 概况、统计与实际位置的结构保真
+
+在 S1 现 facts 分页上继续迁移 profile/stats/chapters/structure，不新建另一分页器。profile 复用原局部版本所覆盖业务字段，保留 null/空值及原文；stats 仅当前原已公开计数，不授文学依据。章节目录与定点相对位置由现 ReadingProjectionService/Repo、结构目录由现 StructureMaterial/WorkStructure 的真实字段产生；位置身份、挂接、局部序、全书章号是否确定、空位置/未写/有正文、前后正文覆盖、不可达对象及 owner_path 均明确结构化表达。不存在作品不伪造空档案；空目录是空 facts，不造虚构对象 ref。供给的结构位置不是已读正文或已确认创作目标，正文存在不等于章节完成。完整 fact 的 source_refs 仅为同一真实身份/已有局部文学版本索引，不重复位置 data。拟写目标回执仅在真实完整定点章位供给、当前作者目标及章号核定通过时产生；SessionHistory/ProseTool 从同一实际 fact 取相对位置与 position_basis，不从旧字符串或重复索引恢复。StructureTool 仍要求实际完整同版本的整目录或定点材料，并保留原事务 basis；观察覆盖改以 archive_fact_range 的实际事实单位计数、核 selector/version 及当前实际供应。续读核 target_ref，不能用另一 selector 前页；非文学事实不附伪造的 material_version。read_archive 升当前唯一 v6，旧文本格式不再授本切面新资格，历史证据如实回查。延用 S1 的对象内分片，非空嵌套 map/list 沿字段/索引路径分片，不截序列化对象。其它仍未迁移的 outline/pending 独立留后继切面；原字符页补丁不混入本提交。验收正反例包括同名章、未知全书章号、空槽/脱挂、已写后文、真实作者目标切换、非当前观察、partial、错 selector/版本、位置并非文学材料、三 wire 保真、概况依据及统计不越权。无新存储或运行时。
+
 ## 4. 不变量（本契约保护的）
 
 | 编号 | 不变量 | 来源 |

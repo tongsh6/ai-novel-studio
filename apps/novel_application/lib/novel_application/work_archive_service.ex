@@ -5,6 +5,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   alias NovelApplication.{ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
+  alias NovelCommon.RequestIR
   alias NovelPersistence.Schemas.Character
 
   alias NovelPersistence.{
@@ -71,8 +72,9 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
-  defp facet_page(facet, entries, offset) when facet in @asset_facets,
-    do: asset_page(entries, offset)
+  defp facet_page(facet, entries, offset)
+       when facet in ["profile", "stats"] or facet in @asset_facets,
+       do: fact_page(entries, offset)
 
   defp facet_page(_, entries, offset), do: page(entries, offset)
 
@@ -110,34 +112,11 @@ defmodule NovelApplication.WorkArchiveService do
   def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
   def read(_, _, _, _), do: {:error, :outline_target_unavailable}
 
-  def position_page(snapshot, nil, offset), do: page(chapter_entries(snapshot), offset)
+  def position_page(snapshot, nil, offset), do: fact_page(chapter_entries(snapshot), offset)
 
   def position_page(snapshot, target, offset) do
     with {:ok, facts} <- ReadingProjectionService.relative_position(snapshot, target) do
       c = facts.target
-
-      context =
-        [
-          {"前方已知空章位置", facts.prior_empty},
-          {"前方已挂接但无正文的章", facts.prior_unwritten},
-          {"前方有正文的章", facts.prior_with_prose},
-          {"后方已有正文的章", facts.following_with_prose},
-          {"前方章数未知的空卷位置", facts.unknown_volumes_before},
-          {"后方章数未知的空卷位置", facts.unknown_volumes_after}
-        ]
-        |> Enum.map_join("；", fn {label, count} -> "#{label}：#{count}" end)
-
-      describe = fn
-        nil -> "无已知位置"
-        row -> "#{row.position_label} #{row.title} (#{row.ref})"
-      end
-
-      text =
-        "目标位置：#{c.position_label} #{c.title} (#{c.ref})；#{prose_state(c)}。\n" <>
-          "已知章位置总数：#{facts.known_chapter_positions}；#{context}。\n" <>
-          "前一已知章位置：#{describe.(facts.previous)}；后一已知章位置：#{describe.(facts.next)}。\n" <>
-          "最近已有正文前文：#{describe.(facts.nearest_prior_prose)}；最近已有正文后文：#{describe.(facts.nearest_following_prose)}。\n" <>
-          "这些是当前结构及正文存在事实，不表示正文已读或已确认写作目标。"
 
       refs =
         Map.take(facts, [
@@ -174,13 +153,13 @@ defmodule NovelApplication.WorkArchiveService do
           position_label: c.position_label
         })
 
-      page([entry(c.ref, c.title, text, metadata)], offset)
+      fact_page([fact(c.ref, metadata)], offset)
     end
   end
 
   def structure_page(snapshot, target_ref, offset) do
     with {:ok, entries} <- StructureMaterial.entries(snapshot, target_ref),
-         do: page(entries, offset)
+         do: fact_page(Enum.map(entries, &fact(&1.ref, Map.delete(&1, :ref))), offset)
   end
 
   def outline_page(snapshot, nil, offset) do
@@ -240,6 +219,25 @@ defmodule NovelApplication.WorkArchiveService do
           do: {:error, :work_not_found},
           else: {:ok, asset_entries(f, rows)}
 
+      "profile" ->
+        case profile(work_id) do
+          %{id: ^work_id} = p -> {:ok, [profile_fact(p)]}
+          _ -> {:error, :work_not_found}
+        end
+
+      "stats" ->
+        if match?(%{id: ^work_id}, profile(work_id)) do
+          data =
+            Map.take(
+              stats(work_id),
+              ~w(words_total words_today volumes volume_positions chapters chapter_positions chapters_with_prose empty_chapter_positions unknown_volume_positions characters memory_items)a
+            )
+
+          {:ok, [fact("archive:stats", data)]}
+        else
+          {:error, :work_not_found}
+        end
+
       f when f in @facets ->
         {:ok, render_facet(work_id, f)}
 
@@ -247,6 +245,14 @@ defmodule NovelApplication.WorkArchiveService do
         {:error, {:unknown_facet, other, @facets}}
     end
   end
+
+  @doc "The existing profile's versioned literary values, without rendered labels."
+  def profile_fact(profile) do
+    fact("archive:profile", CreativeMaterialRepo.profile_values(profile))
+    |> Map.put("material_version", CreativeMaterialRepo.version("profile", profile))
+  end
+
+  defp fact(ref, data), do: %{"ref" => ref, "data" => RequestIR.json_value(data)}
 
   @doc "Project the actual approved asset fields and their existing literary versions."
   def asset_entries("characters", rows) do
@@ -272,9 +278,9 @@ defmodule NovelApplication.WorkArchiveService do
     end)
   end
 
-  @doc "Supply whole independent asset facts; only large objects use local field fragments."
-  def asset_page(entries, offset) when is_integer(offset) and offset >= 0 do
-    units = Enum.flat_map(entries, &asset_units/1)
+  @doc "Supply whole independent facts; only large objects use local field fragments."
+  def fact_page(entries, offset) when is_integer(offset) and offset >= 0 do
+    units = Enum.flat_map(entries, &fact_units/1)
     total = length(units)
 
     if offset > 0 and offset >= total do
@@ -316,7 +322,7 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
-  defp asset_units(fact) do
+  defp fact_units(fact) do
     if byte_size(Jason.encode!([fact])) <= @asset_page_bytes do
       [fact]
     else
@@ -334,6 +340,12 @@ defmodule NovelApplication.WorkArchiveService do
         identity |> Map.merge(part) |> Map.merge(%{"part_index" => index, "part_count" => count})
       end)
     end
+  end
+
+  defp field_parts(path, values) when is_map(values) and map_size(values) > 0 do
+    values
+    |> Enum.sort()
+    |> Enum.flat_map(fn {key, value} -> field_parts(path ++ [key], value) end)
   end
 
   defp field_parts(path, values) when is_list(values) and values != [] do
@@ -443,87 +455,37 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "Ordered chapter progress material, using actual current draft metadata, not design or prose text."
   def chapter_entries(%{volumes: volumes}) do
-    entries =
-      Enum.flat_map(volumes, fn volume ->
-        volume_ref = if volume.id, do: "volume:#{volume.id}"
-        ref = volume_ref || volume.slot_ref
-        availability = if volume.children_known, do: "", else: "（尚未挂接卷对象，章位置数未知）"
+    Enum.flat_map(volumes, fn volume ->
+      volume_ref = if volume.id, do: "volume:#{volume.id}"
 
-        [
-          entry(ref, volume.title, "#{volume.position_label} #{volume.title}#{availability}", %{
-            volume_seq: volume.seq,
-            slot_ref: volume.slot_ref,
-            object_ref: volume_ref,
-            occupancy: volume.occupancy
-          })
-          | Enum.map(volume.chapters, fn chapter ->
-              entry(
-                chapter.ref,
-                chapter.title,
-                "#{chapter.position_label} #{chapter.title}（所属卷：#{volume.title}） #{prose_state(chapter)}",
-                chapter_metadata(chapter)
-              )
-            end)
-        ]
-      end)
-
-    if entries == [], do: [entry("archive:chapters", "章节目录", "当前尚无章节目录。")], else: entries
+      [
+        fact(volume_ref || volume.slot_ref, %{
+          title: volume.title,
+          position_label: volume.position_label,
+          volume_seq: volume.seq,
+          slot_ref: volume.slot_ref,
+          object_ref: volume_ref,
+          occupancy: to_string(volume.occupancy),
+          children_known: volume.children_known
+        })
+        | Enum.map(volume.chapters, &fact(&1.ref, chapter_metadata(&1)))
+      ]
+    end)
   end
 
   defp chapter_metadata(c) do
     %{
+      title: c.title,
+      position_label: c.position_label,
       chapter_seq: c.seq,
       chapter_seq_complete: c.chapter_seq_complete,
       volume_ref: c.volume_ref,
       slot_ref: c.slot_ref,
       object_ref: if(c.id, do: c.ref),
-      occupancy: c.occupancy,
+      occupancy: to_string(c.occupancy),
       has_prose: c.has_prose,
       scene_coverage: c.scene_coverage
     }
-  end
-
-  defp prose_state(%{id: nil}), do: "尚未挂接章节对象"
-
-  defp prose_state(%{has_prose: present, scene_coverage: coverage}) do
-    if(present, do: "有已采纳正文", else: "暂无正文") <>
-      "；已知场位置 #{coverage.known}，已挂接 #{coverage.attached}，有正文 #{coverage.with_prose}；不表示整章完成"
-  end
-
-  defp render_facet(work_id, "profile") do
-    p = profile(work_id)
-
-    text =
-      [
-        {"书名", p[:title]},
-        {"类型", p[:genre]},
-        {"核心卖点", p[:core_selling_point]},
-        {"前提", p[:premise]},
-        {"主题", p[:theme]},
-        {"主线目标", p[:main_goal]},
-        {"目标读者", p[:target_reader]},
-        {"基调", p[:tone_preference]}
-      ]
-      |> Enum.reject(fn {_, v} -> is_nil(v) or v == "" end)
-      |> Enum.map_join("\n", fn {k, v} -> "#{k}：#{v}" end)
-
-    [
-      entry("archive:profile", "作品概况", if(text == "", do: "作品概况尚未填写。", else: text), %{
-        material_version: CreativeMaterialRepo.version("profile", p)
-      })
-    ]
-  end
-
-  defp render_facet(work_id, "stats") do
-    s = stats(work_id)
-
-    text =
-      "当前正文总字数：#{s.words_total}；当前正文中今日建立的稿件字数：#{s.words_today}；" <>
-        "已挂接卷 #{s.volumes}/卷位置 #{s.volume_positions}；已挂接章 #{s.chapters}/已知章位置 #{s.chapter_positions}；" <>
-        "有正文章 #{s.chapters_with_prose}；空章位置 #{s.empty_chapter_positions}；章数未知的空卷位置 #{s.unknown_volume_positions}；" <>
-        "已采纳人物：#{s.characters}；已确认设定条目：#{s.memory_items}。"
-
-    [entry("archive:stats", "作品统计", text)]
   end
 
   defp render_facet(work_id, "pending"), do: pending_entries(pending_candidates(work_id))

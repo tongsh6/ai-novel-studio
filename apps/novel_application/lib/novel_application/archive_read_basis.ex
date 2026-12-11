@@ -53,6 +53,12 @@ defmodule NovelApplication.ArchiveReadBasis do
   end
 
   def refs(%RequestIR{} = request, work_id, facet, target, page) do
+    {kind, total} =
+      case page do
+        %{facts: _, total: total} -> {"archive_fact_range", total}
+        %{total_chars: total} -> {"character_range", total}
+      end
+
     if request.run[:work_id] == work_id do
       ranges =
         request
@@ -64,10 +70,12 @@ defmodule NovelApplication.ArchiveReadBasis do
           if content["tool"] == "read_archive" and content["facet"] == facet and
                content["target_ref"] == target and
                Observation.source_version(obs) == page.source_version and
-               coverage["kind"] == "character_range" and coverage["total"] == page.total_chars and
+               coverage["kind"] == kind and coverage["total"] == total and
                is_integer(coverage["offset"]) and is_integer(coverage["returned"]) and
                coverage["offset"] >= 0 and coverage["returned"] > 0 and
-               coverage["offset"] + coverage["returned"] <= page.total_chars do
+               coverage["offset"] + coverage["returned"] <= total and
+               (kind != "archive_fact_range" or
+                  (is_list(content["facts"]) and length(content["facts"]) == coverage["returned"])) do
             [
               {coverage["offset"], coverage["offset"] + coverage["returned"],
                Observation.identity(obs)}
@@ -85,7 +93,7 @@ defmodule NovelApplication.ArchiveReadBasis do
             else: {end_offset, refs}
         end)
 
-      if covered == page.total_chars and refs != [], do: Enum.reverse(refs), else: nil
+      if covered == total and refs != [], do: Enum.reverse(refs), else: nil
     end
   end
 
