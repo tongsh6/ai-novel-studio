@@ -29,7 +29,7 @@ export type ArtifactAdoptionEntry = z.infer<typeof ArtifactAdoptionEntrySchema>;
 // Work-wide projection of actual author decisions, not historical card state.
 export const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
-  action_type: z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]),
+  action_type: z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "defer_candidate", "resume_candidate"]),
   source_turn_ref: z.string().min(1),
   target_ref: z.string().min(1),
   enabled: z.literal(true),
@@ -120,7 +120,15 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_turn_ref: z.string().min(1),
   source_delivered_at: z.iso.datetime(),
   decision_group_ref: z.string().min(1),
-  attention_reason: z.literal("prose_creation_target_occupied").optional(),
+  attention_reason: z.enum(["prose_creation_target_occupied", "author_deferred"]).optional(),
+  author_attention: z.object({
+    action_id: z.string(),
+    action_type: z.enum(["defer_candidate", "resume_candidate"]),
+    deferred: z.boolean(),
+    revision: z.number().int().positive(),
+    decision_ref: z.string(),
+    session_id: z.string(),
+  }).optional(),
   revision_source: z
     .object({
       artifact_ref: z.string().min(1),
@@ -367,7 +375,7 @@ export const AuthorActionResultSchema = z
     received: z.boolean(),
     action_status: z.enum([
       "adopted", "discarded", "already_resolved", "corrected",
-      "discussion_required", "discussion_started",
+      "discussion_required", "discussion_started", "deferred", "resumed",
     ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
@@ -457,6 +465,14 @@ const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("discuss_candidate"),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal("defer_candidate"),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal("resume_candidate"),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({

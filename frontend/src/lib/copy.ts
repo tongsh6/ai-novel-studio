@@ -180,6 +180,12 @@ export const WORKBENCH = {
   adoptionAccept: "采纳",
   adoptionDiscussCandidate: "重新讨论",
   adoptionOccupiedReference: "历史参考 · 尚未采纳",
+  adoptionDeferred: "已暂缓 · 尚未采纳",
+  adoptionDeferredEffect: "此候选由你暂缓处理，原内容与裁决状态保留。恢复关注不等于采纳。",
+  adoptionDefer: "暂缓",
+  adoptionResume: "恢复待处理",
+  adoptionDeferredNotice: "已暂缓该候选，未改变作品或采纳状态。",
+  adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
@@ -481,6 +487,7 @@ export const ARCHIVE = {
   pendingEmptyTitle: "暂无待采纳候选",
   currentDecisionsEmpty: "暂无当前待决定事项",
   referenceCandidates: (count: number) => `历史参考（${count} 份）`,
+  deferredCandidates: (count: number) => `已暂缓（${count} 份）`,
   decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
 } as const;
 

@@ -171,6 +171,33 @@ const ack = (status: "adopted" | "discarded" | "corrected") => ({
 });
 
 describe("author decision wait follows real scoped facts", () => {
+  it("recovers an actual attention choice without treating the candidate as adopted or sending a model turn", async () => {
+    const { w, client, start, setServer } = setup();
+    const defer = action("a", "defer_candidate");
+    const result = start(defer);
+    expect(w.actionFrames()[0].payload).toMatchObject({ action: {
+      action_type: "defer_candidate", target_ref: "a",
+    } });
+    expect(w.actionFrames()[0].payload).not.toHaveProperty("action.discussion_submission_id");
+    w.disconnect();
+    await Promise.resolve();
+    const current = snapshot();
+    current.inbox_pending_adoptions[0] = {
+      ...current.inbox_pending_adoptions[0],
+      attention_reason: "author_deferred",
+      author_attention: {
+        action_id: defer.action_id, action_type: "defer_candidate", deferred: true,
+        revision: 1, decision_ref: "interaction:attention", session_id: "s1",
+      },
+    };
+    current.inbox_current_decision_count = 1;
+    setServer(current);
+    w.rejoin();
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toBe(WORKBENCH.adoptionDeferredNotice);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
   it("receives a dialogue handoff without treating the still-pending candidate as adopted", async () => {
     const { w, start } = setup();
     const result = start(action("a"), new AbortController(), undefined, "message-review");

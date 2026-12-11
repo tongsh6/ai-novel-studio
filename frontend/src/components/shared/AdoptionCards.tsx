@@ -65,7 +65,8 @@ export function AdoptionDecisionInbox({
   ...props
 }: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
   const current = entries.filter((entry) => !entry.attention_reason);
-  const reference = entries.filter((entry) => entry.attention_reason);
+  const reference = entries.filter((entry) => entry.attention_reason === "prose_creation_target_occupied");
+  const deferred = entries.filter((entry) => entry.attention_reason === "author_deferred");
   const groups = (items: AdoptionInboxEntry[]) => {
     const byDecision = new Map<string, AdoptionInboxEntry[]>();
     for (const item of items) {
@@ -88,6 +89,12 @@ export function AdoptionDecisionInbox({
   return (
     <div className={styles.cardsStack}>
       {current.length ? groups(current) : <p className={styles.decisionEmpty}>{ARCHIVE.currentDecisionsEmpty}</p>}
+      {deferred.length > 0 && (
+        <details className={styles.decisionGroup}>
+          <summary>{ARCHIVE.deferredCandidates(deferred.length)}</summary>
+          {groups(deferred)}
+        </details>
+      )}
       {reference.length > 0 && (
         <details className={styles.decisionGroup}>
           <summary>{ARCHIVE.referenceCandidates(reference.length)}</summary>
@@ -342,11 +349,15 @@ function AdoptionCard({
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
   const discard = actions.find((action) => action.action_type === "discard");
   const discuss = actions.find((action) => action.action_type === "discuss_candidate");
+  const attention = actions.find((action) =>
+    action.action_type === "defer_candidate" || action.action_type === "resume_candidate");
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
   const occupiedReference = entry.attention_reason === "prose_creation_target_occupied";
+  const deferred = entry.attention_reason === "author_deferred";
   const statusLabel = occupiedReference
     ? WORKBENCH.adoptionOccupiedReference
+    : deferred ? WORKBENCH.adoptionDeferred
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
@@ -358,7 +369,7 @@ function AdoptionCard({
     !entry.available_actions.some(
       (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
     );
-  const tone = occupiedReference ? "muted" : cardTone(entry.adoption_status);
+  const tone = occupiedReference || deferred ? "muted" : cardTone(entry.adoption_status);
 
   return (
     <div className={styles.card} data-tone={tone}>
@@ -376,6 +387,7 @@ function AdoptionCard({
           {WORKBENCH.adoptionDeliveredAt(entry.source_delivered_at)}
         </time>
       </div>
+      {deferred && <div className={styles.effect}>{WORKBENCH.adoptionDeferredEffect}</div>}
       {entry.revision_source && (
         <div className={styles.effect}>
           {WORKBENCH.adoptionRevisionSource(
@@ -539,7 +551,7 @@ function AdoptionCard({
               )}
             </div>
           )}
-          {(accept || edit || discard || discuss) && (
+          {(accept || edit || discard || discuss || attention) && (
             <div className={styles.actions}>
               {accept && (
                 <Button
@@ -581,6 +593,16 @@ function AdoptionCard({
                   onClick={() => onAction?.(discuss)}
                 >
                   {WORKBENCH.adoptionDiscussCandidate}
+                </Button>
+              )}
+              {attention && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionInProgress}
+                  onClick={() => onAction?.(attention)}
+                >
+                  {attention.action_type === "defer_candidate" ? WORKBENCH.adoptionDefer : WORKBENCH.adoptionResume}
                 </Button>
               )}
               {discard && (

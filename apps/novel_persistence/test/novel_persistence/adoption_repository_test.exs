@@ -290,6 +290,50 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert AdoptionRepository.pending_creative_proposals(work.id, [binding]) == []
   end
 
+  test "author attention commits a reversible focus choice without writing a literary decision" do
+    alias NovelPersistence.InteractionRepo
+    {:ok, work} = WorkRepo.create(%{title: "暂缓决策"})
+
+    {row, action} =
+      propose_fixture(work.id, %{
+        artifact_type: "character_seed",
+        title: "甲",
+        payload: %{"mode" => "create", "name" => "甲", "material_basis" => []}
+      })
+
+    id = action["target_ref"]
+    assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+    defer = Enum.find(entry["available_actions"], &(&1["action_type"] == "defer_candidate"))
+
+    assert {:ok, %{action_status: "deferred", decision_ref: receipt, duplicate: false}} =
+             AdoptionRepository.decide(work.id, row.session_id, defer)
+
+    assert {:ok, %{action_status: "deferred", decision_ref: ^receipt, duplicate: true}} =
+             AdoptionRepository.decide(work.id, row.session_id, defer)
+
+    inbox = AdoptionRepository.inbox(work.id)
+    assert inbox.current_decision_count == 0
+    assert inbox.deferred_candidate_count == 1
+    assert [paused] = inbox.pending_adoptions
+    assert paused["payload"] == entry["payload"]
+    assert paused["adoption_status"] == "TENTATIVE"
+    assert inbox.resolved_adoptions == []
+    assert InteractionRepo.committed_adoption_decisions(work.id, row.session_id, [], []) == []
+    resume = Enum.find(paused["available_actions"], &(&1["action_type"] == "resume_candidate"))
+
+    assert {:ok, %{action_status: "resumed", duplicate: false}} =
+             AdoptionRepository.decide(work.id, row.session_id, resume)
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, row.session_id, defer)
+
+    assert [current] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert current["artifact_id"] == id
+    refute current["attention_reason"]
+    assert current["payload"] == entry["payload"]
+    assert current["adoption_status"] == "TENTATIVE"
+  end
+
   test "committed decisions retain their real action session and are discoverable only in the correct work and related session" do
     alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
 

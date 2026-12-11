@@ -659,6 +659,98 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert Enum.all?(inbox.pending_adoptions, &(&1["adoption_status"] == "TENTATIVE"))
   end
 
+  test "author attention changes only the current decision projection, never the original candidate" do
+    alias NovelPersistence.AdoptionRepository
+
+    entry = %{
+      "artifact_id" => "idea",
+      "artifact_type" => "world_setting",
+      "title" => "未定构想",
+      "adoption_status" => "TENTATIVE",
+      "requires_adoption" => true,
+      "source_interaction_id" => "row",
+      "source_session_id" => "source-session",
+      "source_turn_ref" => "turn",
+      "payload" => %{"content" => "原始构想。"},
+      "available_actions" => [%{"action_id" => "accept:idea", "action_type" => "accept"}]
+    }
+
+    initial = AdoptionRepository.inbox_projection([entry])
+    assert initial.current_decision_count == 1
+    [offered] = initial.pending_adoptions
+    defer = Enum.find(offered["available_actions"], &(&1["action_type"] == "defer_candidate"))
+
+    choice = %{
+      "artifact_ref" => "artifact:idea",
+      "source_interaction_id" => "row",
+      "source_session_id" => "source-session",
+      "source_turn_ref" => "turn",
+      "action_id" => defer["action_id"],
+      "action_type" => "defer_candidate",
+      "deferred" => true,
+      "revision" => 1,
+      "decision_ref" => "interaction:defer",
+      "session_id" => "active-session"
+    }
+
+    other = Map.merge(entry, %{"artifact_id" => "new-idea", "source_interaction_id" => "new-row"})
+
+    pending =
+      AdoptionRepository.inbox_projection([entry, other], MapSet.new(), %{
+        "artifact:idea" => choice
+      })
+
+    assert pending.current_decision_count == 1
+    assert pending.deferred_candidate_count == 1
+    assert pending.reference_candidate_count == 0
+    assert pending.resolved_adoptions == []
+    [paused, fresh] = pending.pending_adoptions
+    assert paused["attention_reason"] == "author_deferred"
+    assert paused["adoption_status"] == "TENTATIVE"
+    assert paused["payload"] == entry["payload"]
+    assert Enum.any?(paused["available_actions"], &(&1["action_id"] == "accept:idea"))
+    refute fresh["attention_reason"]
+    resume = Enum.find(paused["available_actions"], &(&1["action_type"] == "resume_candidate"))
+    assert String.ends_with?(resume["action_id"], "interaction:defer")
+    assert resume["action_id"] != defer["action_id"]
+
+    resumed = %{
+      choice
+      | "deferred" => false,
+        "revision" => 2,
+        "action_id" => resume["action_id"],
+        "action_type" => "resume_candidate",
+        "decision_ref" => "interaction:resume"
+    }
+
+    result =
+      AdoptionRepository.inbox_projection([entry], MapSet.new(), %{"artifact:idea" => resumed})
+
+    assert result.current_decision_count == 1
+    assert result.deferred_candidate_count == 0
+    [active] = result.pending_adoptions
+    refute active["attention_reason"]
+    next_defer = Enum.find(active["available_actions"], &(&1["action_type"] == "defer_candidate"))
+    assert next_defer["action_id"] != defer["action_id"]
+
+    wrong_source = Map.put(choice, "source_interaction_id", "different-row")
+
+    assert AdoptionRepository.inbox_projection([entry], MapSet.new(), %{
+             "artifact:idea" => wrong_source
+           }).current_decision_count == 1
+
+    resolved = Map.merge(entry, %{"adoption_status" => "DISCARDED", "available_actions" => []})
+
+    ended =
+      AdoptionRepository.inbox_projection([resolved], MapSet.new(), %{"artifact:idea" => choice})
+
+    assert ended.current_decision_count == 0
+    assert ended.deferred_candidate_count == 0
+    assert ended.pending_adoptions == []
+    assert [closed] = ended.resolved_adoptions
+    assert closed["adoption_status"] == "DISCARDED"
+  end
+
   test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
     alias NovelApplication.{AgentTools, CreativeMaterialBasis}
     alias NovelCommon.RequestIR

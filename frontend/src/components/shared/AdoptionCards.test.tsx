@@ -34,6 +34,31 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("separates author-deferred candidates from historical references and preserves their actual actions", () => {
+    const deferred: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_id: "paused",
+      decision_group_ref: "artifact:paused",
+      attention_reason: "author_deferred",
+      title: "待以后处理",
+      payload: { body: "仍然保留的原稿。" },
+      available_actions: [{
+        action_id: "resume_candidate:paused:interaction:real",
+        action_type: "resume_candidate", target_ref: "paused",
+        source_turn_ref: candidate.source_turn_ref, enabled: true,
+      }],
+    };
+    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
+      entries: [candidate, deferred], onAction: vi.fn(), compact: true,
+    }));
+    expect(html).toContain("已暂缓（1 份）");
+    expect(html).toContain("已暂缓 · 尚未采纳");
+    expect(html).toContain("恢复待处理");
+    expect(html).toContain("仍然保留的原稿。");
+    expect(html).not.toContain("历史参考（1 份）");
+    expect(markup([deferred], true)).not.toContain("<button");
+  });
+
   it("groups actual revision siblings without hiding independent decisions and keeps occupied references discussion-only", () => {
     const sibling: AdoptionInboxEntry = {
       ...candidate,

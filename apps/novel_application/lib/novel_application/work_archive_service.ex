@@ -42,7 +42,8 @@ defmodule NovelApplication.WorkArchiveService do
       {:ok,
        Map.merge(overview, %{
          pending_candidates: inbox.current_decision_count,
-         reference_candidates: inbox.reference_candidate_count
+         reference_candidates: inbox.reference_candidate_count,
+         deferred_candidates: inbox.deferred_candidate_count
        })}
     end
   end
@@ -475,9 +476,11 @@ defmodule NovelApplication.WorkArchiveService do
           end
 
         attention =
-          if candidate["attention_reason"] == "prose_creation_target_occupied",
-            do: "历史参考（仍未采纳，原创建目标已有正式正文，可重新讨论）",
-            else: "待采纳"
+          case candidate["attention_reason"] do
+            "prose_creation_target_occupied" -> "历史参考（仍未采纳，原创建目标已有正式正文，可重新讨论）"
+            "author_deferred" -> "作者暂缓（仍未采纳，不是舍弃，恢复关注不等于采纳）"
+            _ -> "待采纳"
+          end
 
         group = candidate["decision_group_ref"] || ref
 

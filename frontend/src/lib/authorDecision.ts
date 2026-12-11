@@ -38,6 +38,8 @@ function receiptNotice(result: TransportResult, correction: boolean): string {
       : WORKBENCH.structureCorrectionUnknown;
   if (status === "adopted") return WORKBENCH.adoptionAdoptedNotice;
   if (status === "discarded") return WORKBENCH.adoptionDiscardedNotice;
+  if (status === "deferred") return WORKBENCH.adoptionDeferredNotice;
+  if (status === "resumed") return WORKBENCH.adoptionResumedNotice;
   if (status === "discussion_required") return WORKBENCH.adoptionDiscussionRequired;
   if (status === "discussion_started") return WORKBENCH.adoptionDiscussionStarted;
   return status === "already_resolved"
@@ -140,6 +142,20 @@ export function submitAuthorDecision(
           ) {
             finish(WORKBENCH.adoptionDiscussionStarted);
             return;
+          }
+          // A real attention receipt is distinct from the literary decision.
+          if (action.action_type === "defer_candidate" || action.action_type === "resume_candidate") {
+            const attention = snapshot?.inbox_pending_adoptions.find(
+              (entry) => entry.artifact_id === action.target_ref &&
+                entry.source_turn_ref === action.source_turn_ref,
+            )?.author_attention;
+            if (snapshot?.work_id === workId && snapshot.session.id === sessionId &&
+                attention?.session_id === sessionId && attention.action_id === action.action_id &&
+                attention.action_type === action.action_type &&
+                attention.deferred === (action.action_type === "defer_candidate")) {
+              finish(attention.deferred ? WORKBENCH.adoptionDeferredNotice : WORKBENCH.adoptionResumedNotice);
+              return;
+            }
           }
           const resolved = snapshot?.inbox_resolved_adoptions.find(
             (entry) =>

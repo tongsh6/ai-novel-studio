@@ -149,6 +149,67 @@ defmodule NovelPersistence.InteractionRepo do
     record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
   end
 
+  @doc "Persist an author attention choice, separately from literary adoption."
+  def record_candidate_attention(work_id, session_id, source, entry, action, revision) do
+    fact = %{
+      "material_kind" => "committed_candidate_attention",
+      "artifact_ref" => "artifact:" <> entry["artifact_id"],
+      "source_interaction_id" => source.id,
+      "source_session_id" => source.session_id,
+      "source_turn_ref" => source.turn_id,
+      "action_id" => action["action_id"],
+      "action_type" => action["action_type"],
+      "deferred" => action["action_type"] == "defer_candidate",
+      "revision" => revision
+    }
+
+    record_author_decision(
+      work_id,
+      session_id,
+      action["action_id"],
+      "audit_event",
+      fact["artifact_ref"],
+      fact
+    )
+  end
+
+  @doc "Latest actual work-wide attention choice; never a candidate resolution."
+  def candidate_attentions(work_id, artifact_ref \\ nil) do
+    query =
+      from(i in Interaction,
+        where:
+          i.workspace_id == ^work_id and i.role == "system" and i.source_type == "audit_event",
+        where:
+          fragment("json_extract(?, '$.author_decision.material_kind')", i.content) ==
+            "committed_candidate_attention"
+      )
+
+    query =
+      if is_binary(artifact_ref),
+        do: where(query, [i], i.source_ref == ^artifact_ref),
+        else: query
+
+    query
+    |> order_by([i], asc: i.inserted_at, asc: i.id)
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn row, latest ->
+      fact = row.content["author_decision"]
+      ref = fact["artifact_ref"]
+
+      value =
+        Map.merge(fact, %{
+          "decision_ref" => "interaction:" <> row.id,
+          "session_id" => row.session_id
+        })
+
+      if fact["revision"] > Map.get(latest[ref] || %{}, "revision", 0) do
+        Map.put(latest, ref, value)
+      else
+        latest
+      end
+    end)
+  end
+
   @doc "The exact committed deterministic action, for idempotent resubmission."
   def structure_correction(work_id, session_id, action_id) do
     from(i in structure_corrections(work_id, session_id), where: i.turn_id == ^action_id)
