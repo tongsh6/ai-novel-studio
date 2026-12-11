@@ -104,10 +104,9 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "选择本次窗口，在实际发送前核定可变材料及正式事实变化依据。"
-  def prepare_execution(source, prepared, commit) do
+  def prepare_execution(source, commit) do
     prepare_execution(
       source,
-      prepared,
       commit,
       &NovelApplication.AgentTools.source_version/2,
       &NovelPersistence.AdoptionRepository.decision_materials/4,
@@ -115,32 +114,17 @@ defmodule NovelApplication.SessionHistory do
     )
   end
 
-  def prepare_execution(source, prepared, commit, resolve, decisions, read_basis) do
+  def prepare_execution(%RequestIR{supply: nil} = source, commit, resolve, decisions, read_basis) do
     basis =
-      case read_basis.(prepared.run.work_id) do
+      case read_basis.(source.run.work_id) do
         {:ok, value} -> value
         {:error, _} -> %{"schema_version" => "formal-context/v1", "status" => "unavailable"}
       end
 
-    with {:ok, selected} <- RequestIR.select_supply(prepared),
-         {:ok, source, selected} <-
-           supply_decisions(source, prepared, selected, commit, decisions),
-         {:ok, source, selected} <-
-           qualify_request(
-             source,
-             %{prepared | messages: source.messages},
-             selected,
-             commit,
-             resolve
-           ),
-         {:ok, source, selected} <-
-           supply_formal_context_basis(
-             source,
-             %{prepared | messages: source.messages},
-             selected,
-             commit,
-             basis
-           ) do
+    with {:ok, selected} <- RequestIR.select_supply(source),
+         {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
+         {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
+         {:ok, source, selected} <- supply_formal_context_basis(source, selected, commit, basis) do
       {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
     end
   end
@@ -181,7 +165,7 @@ defmodule NovelApplication.SessionHistory do
 
   def supplied_formal_context_basis(_), do: nil
 
-  defp supply_formal_context_basis(source, prepared, selected, commit, basis) do
+  defp supply_formal_context_basis(source, selected, commit, basis) do
     prior = supplied_formal_context_basis(selected)
 
     message =
@@ -200,11 +184,11 @@ defmodule NovelApplication.SessionHistory do
         )
       end
 
-    commit_preparation(source, prepared, selected, commit, message)
+    commit_preparation(source, selected, commit, message)
   end
 
   @doc "The latest explicit proposed writing target for this actual author goal, only while its observation is supplied and qualified."
-  def supplied_creation_target(%RequestIR{} = source, %RequestIR{} = selected) do
+  def supplied_creation_target(%RequestIR{} = source, %RequestIR{supply: %{}} = selected) do
     goal = selected.run[:goal] || %{}
 
     newest =
@@ -243,13 +227,16 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "Actual supplied native proposal receipts, bound to their canonical source."
-  def proposal_receipts(request) do
+  def proposal_receipts(%RequestIR{supply: %{}} = request),
+    do: receipts_from_messages(RequestIR.supplied_messages(request))
+
+  defp receipts_from_messages(messages) do
     for %{
           role: "tool",
           provenance: "tool_result",
           canonical_ref: %{session_id: session_id, parent_turn_ref: turn_ref},
           blocks: blocks
-        } <- RequestIR.supplied_messages(request),
+        } <- messages,
         %{
           type: "observation",
           status: "ok",
@@ -346,7 +333,7 @@ defmodule NovelApplication.SessionHistory do
         |> Enum.drop(1)
         |> Enum.filter(&(get_in(&1, [:canonical_ref, :run_id]) == run_id))
 
-      proposal_receipts(%{request | messages: tail})
+      receipts_from_messages(tail)
     else
       []
     end
@@ -354,7 +341,7 @@ defmodule NovelApplication.SessionHistory do
 
   def current_goal_proposals(_), do: []
 
-  defp supply_decisions(source, prepared, selected, commit, read) do
+  defp supply_decisions(source, selected, commit, read) do
     proposals =
       selected
       |> proposal_receipts()
@@ -396,7 +383,7 @@ defmodule NovelApplication.SessionHistory do
           )
         end
 
-      commit_preparation(source, prepared, selected, commit, message)
+      commit_preparation(source, selected, commit, message)
     end
   end
 
@@ -438,25 +425,17 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  defp qualify_request(source, prepared, selected, commit, resolve),
-    do:
-      commit_preparation(
-        source,
-        prepared,
-        selected,
-        commit,
-        qualification_message(selected, resolve)
-      )
+  defp qualify_request(source, selected, commit, resolve),
+    do: commit_preparation(source, selected, commit, qualification_message(selected, resolve))
 
-  defp commit_preparation(source, _prepared, selected, _commit, nil), do: {:ok, source, selected}
+  defp commit_preparation(source, selected, _commit, nil), do: {:ok, source, selected}
 
-  defp commit_preparation(source, prepared, _selected, commit, message) do
+  defp commit_preparation(source, _selected, commit, message) do
     tail = List.last(source.messages).canonical_ref
     ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
     message = Map.put(message, :canonical_ref, ref)
-    qualified = %{source | messages: source.messages ++ [message]}
 
-    with {:ok, actual} <- RequestIR.select_supply(%{prepared | messages: qualified.messages}),
+    with {:ok, qualified, actual} <- RequestIR.extend_supply(source, message),
          {:ok, 1} <- commit.(tail.sequence, message) do
       {:ok, qualified, actual}
     end
@@ -569,9 +548,8 @@ defmodule NovelApplication.SessionHistory do
 
   defp replacement(source, block, ref) do
     message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
-    candidate_source = %{source | messages: source.messages ++ [message]}
 
-    with {:ok, candidate} <- RequestIR.select_supply(candidate_source),
+    with {:ok, _candidate_source, candidate} <- RequestIR.extend_supply(source, message),
          do: {:ok, message, candidate}
   end
 

@@ -143,7 +143,7 @@ defmodule NovelApplication.ProseCreationTool do
 
   defp qualify_prior(_, nil, _), do: {:ok, []}
 
-  defp qualify_prior(work_id, chapter, %RequestIR{} = request) do
+  defp qualify_prior(work_id, chapter, %RequestIR{supply: %{}} = request) do
     refs =
       if request.run[:work_id] == work_id do
         request

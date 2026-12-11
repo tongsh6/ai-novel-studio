@@ -6,6 +6,11 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Projection
 
+  defp selected(source) do
+    assert {:ok, request} = RequestIR.select_supply(source)
+    request
+  end
+
   @author "  先保留两种方案。\r\n等我确定视角再比较代价。  "
   @promise "等你确定视角后，我还会把第二方案与第三方案的代价逐项比较。"
   @old_text "这段早期长答的逐字论证不再常驻请求。\n" <> @promise
@@ -173,7 +178,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     refute Enum.any?(selected.messages, &(&1.role == "checkpoint"))
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(source, target)
+      assert {:ok, body} = Projection.project(selected(source), target)
 
       for message <- originals do
         assert Projection.text_of(message.blocks) in wire_texts(body)
@@ -187,7 +192,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert :ok = RequestIR.validate(ir(messages))
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(ir(messages), target)
+      assert {:ok, body} = Projection.project(selected(ir(messages)), target)
       assert @author in wire_texts(body)
       assert @old_text in wire_texts(body)
     end
@@ -220,7 +225,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert actual == expected
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(ir(messages), target)
+      assert {:ok, body} = Projection.project(selected(ir(messages)), target)
       text = wire_texts(body)
       assert @author in text
       assert @old_text in text
@@ -384,10 +389,13 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert :ok = Compaction.validate(prefix ++ [checkpoint])
     assert :ok = Compaction.validate(prefix ++ [checkpoint, turn_author(8, "turn-3")])
 
-    assert Enum.map(RequestIR.visible_observations(ir(prefix)), & &1.call_id) ==
+    assert Enum.map(RequestIR.visible_observations(selected(ir(prefix))), & &1.call_id) ==
              ["call-1", "call-2"]
 
-    assert Enum.map(RequestIR.visible_observations(ir(prefix ++ [checkpoint])), & &1.call_id) ==
+    assert Enum.map(
+             RequestIR.visible_observations(selected(ir(prefix ++ [checkpoint]))),
+             & &1.call_id
+           ) ==
              ["call-2"]
 
     assert {:error, :checkpoint_current_turn_protected} =
@@ -466,7 +474,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       %{ir(messages) | refs: %{base_refs: [], observation_refs: [native]}}
     end
 
-    before = make_ir.(Enum.take(prefix, 3))
+    before = selected(make_ir.(Enum.take(prefix, 3)))
     assert RequestIR.usable_base_refs(before) == []
     assert RequestIR.Observation.usable_refs(before) == [native]
     assert :ok = RequestIR.validate(make_ir.(prefix))
@@ -477,11 +485,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     for messages <- [prefix, compacted] do
       request = make_ir.(messages)
 
-      assert Enum.map(RequestIR.visible_observations(request), & &1.status) == ["stale"]
-
-      assert RequestIR.usable_observations(request) == []
-      assert RequestIR.usable_base_refs(request) == []
-      assert RequestIR.Observation.usable_refs(request) == []
+      # Qualification is a single selection behavior, not a second inference from the source.
       assert Enum.at(request.messages, 2).blocks == [original]
 
       assert {:ok, selected} = RequestIR.select_supply(request)
@@ -496,7 +500,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(make_ir.(compacted), target)
+      assert {:ok, body} = Projection.project(selected(make_ir.(compacted)), target)
       wire = Jason.encode!(body)
       refute wire =~ "原始读到的旧事实"
       assert wire =~ "historical_reference"
@@ -522,7 +526,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         %{versions: %{"scope_revision" => 4}, canonical_ref: coordinate("current", 8, "running")}
       )
 
-    assert RequestIR.usable_observations(make_ir.(compacted ++ [positive])) == []
+    assert RequestIR.usable_observations(selected(make_ir.(compacted ++ [positive]))) == []
 
     fresh =
       RequestIR.observation_block("call-fresh", %{
@@ -547,16 +551,19 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert :ok = RequestIR.validate(fresh_ir)
 
     assert [%{content: %{"observation_ref" => "observation:fresh"}}] =
-             RequestIR.usable_observations(fresh_ir)
+             RequestIR.usable_observations(selected(fresh_ir))
 
-    assert RequestIR.Observation.usable_refs(fresh_ir) == [native]
+    assert RequestIR.Observation.usable_refs(selected(fresh_ir)) == [native]
 
     # G7: appending ordinary feedback/reads must not move the qualification
     # material already emitted at a completed checkpoint or scope.
     for target <- @targets do
-      {:ok, before} = Projection.project(make_ir.(compacted), target)
-      {:ok, after_positive} = Projection.project(make_ir.(compacted ++ [positive]), target)
-      {:ok, after_fresh} = Projection.project(fresh_ir, target)
+      {:ok, before} = Projection.project(selected(make_ir.(compacted)), target)
+
+      {:ok, after_positive} =
+        Projection.project(selected(make_ir.(compacted ++ [positive])), target)
+
+      {:ok, after_fresh} = Projection.project(selected(fresh_ir), target)
       key = if target == "responses_api", do: :input, else: :messages
       initial = Map.fetch!(before, key)
       intermediate = Map.fetch!(after_positive, key)
@@ -610,7 +617,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     refute MessageCoverage.eligible?(%{message: waiting, index: 3}, later, "current")
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(%{source | messages: later}, target)
+      assert {:ok, body} = Projection.project(selected(%{source | messages: later}), target)
       wire = Jason.encode!(body)
       assert wire =~ "author_decision_required"
       assert wire =~ "run_transition"
@@ -661,15 +668,15 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       }
     end
 
-    assert RequestIR.usable_base_refs(make_ir.(prefix)) == [latest_ref]
+    assert RequestIR.usable_base_refs(selected(make_ir.(prefix))) == [latest_ref]
     compacted = prefix ++ [turn_checkpoint([], [selector], 6)]
     assert :ok = RequestIR.validate(make_ir.(compacted))
     assert old in Compaction.project(compacted)
     refute latest in Compaction.project(compacted)
-    assert RequestIR.usable_base_refs(make_ir.(compacted)) == []
+    assert RequestIR.usable_base_refs(selected(make_ir.(compacted))) == []
 
     for target <- @targets do
-      assert {:ok, body} = Projection.project(make_ir.(compacted), target)
+      assert {:ok, body} = Projection.project(selected(make_ir.(compacted)), target)
       wire = Jason.encode!(body)
       assert wire =~ "active_base_omitted_run_ids"
       assert wire =~ "旧 Base 不得恢复资格"

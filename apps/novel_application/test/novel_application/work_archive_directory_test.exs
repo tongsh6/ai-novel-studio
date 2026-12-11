@@ -295,7 +295,20 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert {:error, :prose_position_stale} =
              ReadingProjectionRepo.verify_position_basis(moved, bound["position_basis"])
 
-    revoked = put_in(selected.supply.observation_coverage["observation:position-read"], "stale")
+    revoke =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            "work_id" => run.work_id,
+            "coverage" => %{"observation:position-read" => %{"status" => "stale"}}
+          })
+        ],
+        %{versions: %{"change_reason" => "observation_qualification_changed"}}
+      )
+
+    assert {:ok, _, revoked} = RequestIR.extend_supply(source, revoke)
     assert SessionHistory.supplied_creation_target(source, revoked) == nil
 
     assert {:ok, ^payload} = NovelApplication.ProseTool.bind_prose_position(payload, revoked)
@@ -303,7 +316,8 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert {:error, {:prose_position_required, _}} =
              NovelApplication.ProseTool.qualify_position_context(snapshot, payload, revoked)
 
-    steered = put_in(selected.run.goal["version"], 2)
+    steered_source = put_in(source.run.goal["version"], 2)
+    assert {:ok, steered} = RequestIR.select_supply(steered_source)
     assert SessionHistory.supplied_creation_target(source, steered) == nil
 
     assert {:error, {:prose_position_required, _}} =
@@ -514,24 +528,28 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     end
 
     request = fn observation ->
-      RequestIR.new(%{
-        run: %{run_id: "run-outline", work_id: snapshot.work_id, goal: %{text: "修改大纲"}},
-        system: RequestIR.system_envelope(instructions: "基于实际材料创作", run_role: "creation_run"),
-        messages: [
-          RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
-          RequestIR.message(:user, :author, [RequestIR.text_block("修改大纲")]),
-          RequestIR.message(:assistant, :model, [
-            RequestIR.tool_call_block(
-              "read_archive",
-              %{"facet" => "outline", "target_ref" => target},
-              call,
-              "read_archive/v7"
-            )
-          ]),
-          RequestIR.message(:tool, :tool_result, [observation])
-        ],
-        tools: AgentTools.specs()
-      })
+      source =
+        RequestIR.new(%{
+          run: %{run_id: "run-outline", work_id: snapshot.work_id, goal: %{text: "修改大纲"}},
+          system: RequestIR.system_envelope(instructions: "基于实际材料创作", run_role: "creation_run"),
+          messages: [
+            RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+            RequestIR.message(:user, :author, [RequestIR.text_block("修改大纲")]),
+            RequestIR.message(:assistant, :model, [
+              RequestIR.tool_call_block(
+                "read_archive",
+                %{"facet" => "outline", "target_ref" => target},
+                call,
+                "read_archive/v7"
+              )
+            ]),
+            RequestIR.message(:tool, :tool_result, [observation])
+          ],
+          tools: AgentTools.specs()
+        })
+
+      assert {:ok, actual} = RequestIR.select_supply(source)
+      actual
     end
 
     assert {:ok, [%{"observation_refs" => ["observation:actual-outline-read"]}]} =

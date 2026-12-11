@@ -68,7 +68,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               ir("写一句问候"),
+               TestRequestIR.selected(ir("写一句问候")),
                %InferenceParams{},
                provider_ctx()
              )
@@ -97,7 +97,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               ir("写一段正文"),
+               TestRequestIR.selected(ir("写一段正文")),
                %InferenceParams{},
                provider_ctx()
              )
@@ -137,7 +137,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               ir("写一段正文"),
+               TestRequestIR.selected(ir("写一段正文")),
                %InferenceParams{},
                provider_ctx()
              )
@@ -227,7 +227,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               prompt,
+               TestRequestIR.selected(prompt),
                %InferenceParams{},
                provider_ctx()
              )
@@ -279,7 +279,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               ir("写一段正文"),
+               TestRequestIR.selected(ir("写一段正文")),
                %InferenceParams{},
                ctx
              )
@@ -334,7 +334,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               ir("写两句"),
+               TestRequestIR.selected(ir("写两句")),
                %InferenceParams{},
                provider_ctx()
              )
@@ -423,7 +423,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              OpenAI.execute(
                responses_state(eventsource),
                nil,
-               prompt,
+               TestRequestIR.selected(prompt),
                %InferenceParams{},
                provider_ctx()
              )
@@ -563,7 +563,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
     OpenAI.execute(
       responses_state(eventsource),
       nil,
-      ir("读取角色"),
+      TestRequestIR.selected(ir("读取角色")),
       %InferenceParams{},
       provider_ctx()
     )

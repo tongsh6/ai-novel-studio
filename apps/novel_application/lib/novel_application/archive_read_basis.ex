@@ -53,7 +53,7 @@ defmodule NovelApplication.ArchiveReadBasis do
     end
   end
 
-  def refs(%RequestIR{} = request, work_id, facet, target, %{total: total} = page) do
+  def refs(%RequestIR{supply: %{}} = request, work_id, facet, target, %{total: total} = page) do
     if request.run[:work_id] == work_id do
       ranges =
         request

@@ -213,9 +213,6 @@ defmodule NovelCommon.RequestIR.Scope do
   @spec usable_refs(RequestIR.t()) :: [map() | String.t()]
   def usable_refs(%{supply: %{base_refs: refs}}), do: refs
 
-  def usable_refs(%{messages: _} = source),
-    do: usable_refs(source, RequestIR.supplied_messages(source))
-
   def usable_refs(%{messages: messages, refs: refs, run: run}, projected) do
     registered = refs |> Map.get(:base_refs, []) |> MapSet.new(&ref_key/1)
     # Active Base is the complete supply for the current operation,
@@ -266,11 +263,6 @@ defmodule NovelCommon.RequestIR.Scope do
 
   def active_supply(%{supply: %{active_base_index: index}, messages: messages}),
     do: Enum.at(messages, index)
-
-  def active_supply(%{messages: messages, run: run} = source) do
-    active = current_base_supply(messages, field(run, :run_id))
-    if active in RequestIR.supplied_messages(source), do: active
-  end
 
   @doc false
   def current_base_supply(messages, run_id) do

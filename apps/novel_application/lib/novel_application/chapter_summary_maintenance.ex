@@ -1,12 +1,12 @@
 defmodule NovelApplication.ChapterSummaryMaintenance do
   @moduledoc """
   实际正文版本变更后的章摘要自动维护（异步、失败容忍，不阻断作者采纳主链）。
-  直接通过 `NovelAgent.Provider.Gateway.execute/4` + `NovelCommon.RequestIR` 生成摘要并落 `ChapterSummaryRepo`。
+  通过统一 Provider.Execution 与明确选定的 RequestIR 生成摘要并落 ChapterSummaryRepo。
   """
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
-  alias NovelAgent.Provider.{Gateway, InferenceParams}
+  alias NovelAgent.Provider.{Execution, InferenceParams}
   alias NovelCommon.RequestIR
   alias NovelPersistence.{ChapterSummaryRepo, ReadingProjectionRepo}
 
@@ -104,10 +104,22 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
         source_ref: ref,
         source_hash: hash
       }) do
-    RequestIR.Operation.text_operation(%{
+    RequestIR.Operation.request(%{
       profile_ref: "chapter_summarizer",
       system: [run_role: "chapter_summarizer", instructions: @instructions],
-      text: "已采纳章节《#{title}》的正文：\n\n#{prose}",
+      material: %{
+        "facts" => %{
+          "chapters" => [
+            %{
+              "ref" => ref,
+              "title" => title,
+              "source_hash" => hash,
+              "prose_text" => prose
+            }
+          ]
+        },
+        "coverage" => %{ref => %{"status" => "complete"}}
+      },
       source_refs: [%{ref: ref, label: title, version: hash}]
     })
   end
@@ -117,7 +129,10 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
 
     with {:ok, prepared} <- RequestIR.select_supply(ir),
          {:ok, %{result: %{content: text}}} <-
-           Gateway.execute(prepared, nil, InferenceParams.new(max_tokens: 600), purpose: :other) do
+           Execution.execute(prepared,
+             params: InferenceParams.new(max_tokens: 600),
+             purpose: :other
+           ) do
       {:ok, text || ""}
     else
       {:error, %{error: err}} -> {:error, err}

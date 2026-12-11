@@ -761,18 +761,14 @@ defmodule NovelApplication.AuthoringAgent do
       GenServer.call(owner, {:commit_preparation_message, tail, message}, :infinity)
     end
 
-    with {:ok, %{result: result, actual_request: actual_request} = execution} <-
+    with {:ok, selected, preflight} <- SessionHistory.prepare_execution(ir, adopt),
+         target <- SessionHistory.supplied_creation_target(ir, selected),
+         :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity),
+         {:ok, %{result: result, actual_request: actual_request} = execution} <-
            Execution.execute(
-             ir,
+             selected,
              params: InferenceParams.new(),
-             request_preparation: fn source, prepared ->
-               with {:ok, selected, preflight} <-
-                      SessionHistory.prepare_execution(source, prepared, adopt),
-                    target <- SessionHistory.supplied_creation_target(source, selected),
-                    :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity) do
-                 {:ok, selected, preflight}
-               end
-             end,
+             request_preflight: preflight,
              purpose: :conversation,
              content_visibility: :author,
              owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
@@ -783,6 +779,12 @@ defmodule NovelApplication.AuthoringAgent do
         ToolCalls.blocks(actual_request, RequestIR.call_ids(ir.messages), result.tool_calls)
 
       {:ok, Map.put(execution, :call_blocks, call_blocks)}
+    else
+      {:error, %{error: _}} = error ->
+        error
+
+      {:error, reason} ->
+        {:error, %{error: %{type: :provider_execution_not_admitted, reason: reason}}}
     end
   end
 

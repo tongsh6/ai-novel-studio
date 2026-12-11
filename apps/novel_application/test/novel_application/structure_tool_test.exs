@@ -201,28 +201,32 @@ defmodule NovelApplication.StructureToolTest do
 
     tools = AgentTools.specs()
 
-    RequestIR.new(%{
-      run: %{
-        run_id: "structure-run",
-        work_id: Keyword.get(opts, :work_id, state.work_id),
-        goal: %{text: "结构调整"}
-      },
-      system: RequestIR.system_envelope(instructions: "按真实结构操作", run_role: "creation_run"),
-      messages: [
-        RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
-        RequestIR.message(:user, :author, [RequestIR.text_block("调整结构")]),
-        RequestIR.message(:assistant, :model, [
-          RequestIR.tool_call_block(
-            "read_archive",
-            %{"facet" => facet, "target_ref" => target},
-            call,
-            "read_archive/v7"
-          )
-        ]),
-        RequestIR.message(:tool, :tool_result, [observation])
-      ],
-      tools: tools
-    })
+    source =
+      RequestIR.new(%{
+        run: %{
+          run_id: "structure-run",
+          work_id: Keyword.get(opts, :work_id, state.work_id),
+          goal: %{text: "结构调整"}
+        },
+        system: RequestIR.system_envelope(instructions: "按真实结构操作", run_role: "creation_run"),
+        messages: [
+          RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+          RequestIR.message(:user, :author, [RequestIR.text_block("调整结构")]),
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(
+              "read_archive",
+              %{"facet" => facet, "target_ref" => target},
+              call,
+              "read_archive/v7"
+            )
+          ]),
+          RequestIR.message(:tool, :tool_result, [observation])
+        ],
+        tools: tools
+      })
+
+    assert {:ok, actual} = RequestIR.select_supply(source)
+    actual
   end
 
   test "ten prose candidates share a delivered reservation without materializing or chaining it" do

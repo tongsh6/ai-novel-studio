@@ -33,7 +33,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert {nil, true} = AdapterExecution.author_reasoning_delta(%{purpose: :planner}, text, true)
 
     assert {:ok, %{events: events}} =
-             Execution.execute(ir("只是测试公开内容，不含私有推理"),
+             Execution.execute(TestRequestIR.selected(ir("只是测试公开内容，不含私有推理")),
                provider: :stub,
                purpose: :planner,
                content_visibility: :author
@@ -71,7 +71,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
 
   test "execute exposes the unified provider execution result" do
     assert {:ok, %{provider_run: run, output: output, result: result, events: events}} =
-             Execution.execute(ir("hello execution stream"),
+             Execution.execute(TestRequestIR.selected(ir("hello execution stream")),
                purpose: :evaluator,
                provider_call_ref: "pcall_execution_stream_test"
              )
@@ -133,7 +133,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert :ok = CancellationToken.cancel(token, :author_cancelled)
 
     assert {:error, %{provider_run: run, output: output, error: error, events: events}} =
-             Execution.execute(ir("hello cancelled execution"),
+             Execution.execute(TestRequestIR.selected(ir("hello cancelled execution")),
                purpose: :writer,
                provider_call_ref: "pcall_execution_cancel_test",
                provider_run_id: "prun_execution_cancel_test",
@@ -158,7 +158,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     parent = self()
 
     assert {:error, facts} =
-             Execution.execute(ir("route rejection"),
+             Execution.execute(TestRequestIR.selected(ir("route rejection")),
                provider: :missing_provider,
                purpose: :conversation,
                execution_admission: fn initialized ->
@@ -179,7 +179,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     parent = self()
 
     assert {:ok, facts} =
-             Execution.execute(ir("one admitted execution"),
+             Execution.execute(TestRequestIR.selected(ir("one admitted execution")),
                provider: :stub,
                model: "admission-model",
                purpose: :other,
@@ -205,7 +205,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     parent = self()
 
     assert {:error, %{provider_run: initialized, events: [], output: nil, error: error}} =
-             Execution.execute(ir("must not dispatch"),
+             Execution.execute(TestRequestIR.selected(ir("must not dispatch")),
                provider: :stub,
                purpose: :other,
                event_sink: fn facts -> send(parent, {:unexpected_dispatch, facts}) end,

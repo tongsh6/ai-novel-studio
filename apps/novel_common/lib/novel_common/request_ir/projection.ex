@@ -25,16 +25,16 @@ defmodule NovelCommon.RequestIR.Projection do
           {:ok, map()} | {:error, term()}
   def project(ir, target, opts \\ [])
 
-  def project(%RequestIR{} = ir, target, opts) do
+  def project(%RequestIR{supply: %{}} = request, target, opts) do
     module = Map.fetch!(@targets, target)
 
-    with {:ok, request} <- RequestIR.select_supply(ir) do
-      case module.project(request, opts) do
-        {:error, _reason} = error -> error
-        body when is_map(body) -> {:ok, body}
-      end
+    case module.project(request, opts) do
+      {:error, _reason} = error -> error
+      body when is_map(body) -> {:ok, body}
     end
   end
+
+  def project(%RequestIR{supply: nil}, _target, _opts), do: {:error, :unselected_request}
 
   # ── 投影公共语义（三个 provider 共用，不改变字节/顺序）────────────────────────
 

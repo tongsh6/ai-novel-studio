@@ -60,7 +60,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
       prompt = ir([%{role: "system", content: long_system}, %{role: "user", content: "hi"}])
 
       assert {:ok, _} =
-               Anthropic.execute(state, nil, ir(prompt), %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir(prompt)),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert_receive {:anthropic_body, body}
 
@@ -138,7 +144,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
         )
 
       assert {:ok, %{provider_run: run}} =
-               Anthropic.execute(state, nil, ir(prompt), %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir(prompt)),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       refute Map.has_key?(run.metadata, :tool_constancy)
 
@@ -146,7 +158,10 @@ defmodule NovelAgent.Provider.AnthropicTest do
                Anthropic.execute(
                  state,
                  nil,
-                 %{prompt | projection: %{tool_choice: "judgment_decision"}},
+                 TestRequestIR.selected(%{
+                   prompt
+                   | projection: %{tool_choice: "judgment_decision"}
+                 }),
                  %InferenceParams{},
                  provider_ctx()
                )
@@ -216,7 +231,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
       prompt = ir([%{role: "system", content: "系统规则"}, %{role: "user", content: "写一句问候"}])
 
       assert {:ok, %{events: events, result: result, output: output}} =
-               Anthropic.execute(state, nil, ir(prompt), %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir(prompt)),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert result.content == "你好"
       assert result.usage.input_tokens == 7
@@ -263,7 +284,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
       }
 
       assert {:error, %{error: %{type: :auth}, events: events}} =
-               Anthropic.execute(state, nil, ir("prompt"), %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert Enum.map(events, & &1.event_type) == [:started, :progress, :error]
       assert Enum.at(events, 1).payload.phase == :request_not_dispatched
@@ -291,7 +318,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
       }
 
       assert {:error, %{error: %{type: :rate_limit, message: message}, events: events}} =
-               Anthropic.execute(state, nil, ir("prompt"), %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert message =~ "Anthropic API: busy"
       assert Enum.any?(events, &(&1.event_type == :error))
@@ -369,7 +402,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
                Anthropic.execute(
                  state,
                  nil,
-                 ir(prompt),
+                 TestRequestIR.selected(ir(prompt)),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )
@@ -469,7 +502,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
       prepared = ir_provider_prompt()
 
       assert {:ok, _} =
-               Anthropic.execute(state, nil, prepared, %InferenceParams{}, provider_ctx())
+               Anthropic.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(prepared),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert_received {:anthropic_body, body}
 

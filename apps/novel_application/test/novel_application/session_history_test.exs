@@ -368,25 +368,54 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert [
              %{
-               role: "application_base",
+               role: "scope_update",
                provenance: "application",
-               blocks: [block],
+               blocks: [%{type: "scope", content: material}],
                source_refs: refs,
                base_refs: refs
              }
            ] = request.messages
 
     assert refs == [%{ref: "chapter:actual", label: "渡口", version: hash}]
-    assert block.text == "已采纳章节《渡口》的正文：\n\n" <> prose
+
+    assert material == %{
+             "facts" => %{
+               "chapters" => [
+                 %{
+                   "ref" => "chapter:actual",
+                   "title" => "渡口",
+                   "source_hash" => hash,
+                   "prose_text" => prose
+                 }
+               ]
+             },
+             "coverage" => %{"chapter:actual" => %{"status" => "complete"}}
+           }
+
     assert request.tools == []
     assert :ok = RequestIR.validate(request)
+    assert {:ok, selected} = RequestIR.select_supply(request)
 
     for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-      assert {:ok, wire} = RequestIR.Projection.project(request, target)
-      encoded = Jason.encode!(wire)
-      assert encoded =~ "非作者原话"
-      assert encoded =~ "渡口"
-      assert encoded =~ "ref、[id=合法设定]"
+      assert {:error, :unselected_request} = RequestIR.Projection.project(request, target)
+      assert {:ok, wire} = RequestIR.Projection.project(selected, target)
+      assert {:ok, ^wire} = RequestIR.Projection.project(selected, target)
+
+      [item] =
+        case target do
+          "chat_completions" -> Enum.filter(wire.messages, &(&1.role == "user"))
+          "anthropic_messages" -> wire.messages
+          "responses_api" -> wire.input
+        end
+
+      text =
+        case item.content do
+          text when is_binary(text) -> text
+          [%{text: text}] -> text
+        end
+
+      assert text =~ "应用数据"
+      assert Jason.decode!(List.last(String.split(text, "\n"))) == material
     end
   end
 
@@ -493,7 +522,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, actual, _} =
              SessionHistory.prepare_execution(
                source,
-               source,
                commit,
                no_mutable,
                read,
@@ -531,7 +559,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, again, _} =
              SessionHistory.prepare_execution(
                next,
-               next,
                commit,
                no_mutable,
                read,
@@ -567,7 +594,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, historical, _} =
              SessionHistory.prepare_execution(
                source,
-               source,
                commit,
                no_mutable,
                fn _, _, _, _ ->
@@ -592,7 +618,6 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:error, :session_history_changed} =
              SessionHistory.prepare_execution(
-               source,
                source,
                fn _, _ -> {:error, :session_history_changed} end,
                no_mutable,
@@ -669,7 +694,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, actual, preflight} =
              SessionHistory.prepare_execution(
                source,
-               source,
                commit,
                resolve,
                fn _, _, _, _ ->
@@ -716,7 +740,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, again, _} =
              SessionHistory.prepare_execution(
                qualified,
-               qualified,
                commit,
                resolve,
                fn _, _, _, _ ->
@@ -736,7 +759,6 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:error, :session_history_changed} =
              SessionHistory.prepare_execution(
-               source,
                source,
                fn _, _ -> {:error, :session_history_changed} end,
                resolve,
@@ -909,7 +931,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, actual, _} =
              SessionHistory.prepare_execution(
                source,
-               source,
                commit,
                resolve,
                decisions,
@@ -952,7 +973,7 @@ defmodule NovelApplication.SessionHistoryTest do
     next = %{source | messages: messages ++ [basis_message]}
 
     assert {:ok, unknown, _} =
-             SessionHistory.prepare_execution(next, next, commit, resolve, decisions, fn _ ->
+             SessionHistory.prepare_execution(next, commit, resolve, decisions, fn _ ->
                {:error, :unavailable}
              end)
 
@@ -1024,7 +1045,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, actual, _} =
              SessionHistory.prepare_execution(
                source,
-               source,
                fn _, _ -> {:ok, 1} end,
                fn _, _ -> flunk("no mutable materials") end,
                fn _, _, _, _ -> {:ok, []} end,
@@ -1094,7 +1114,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:ok, actual, _} =
              SessionHistory.prepare_execution(
                source,
-               source,
                commit,
                resolve,
                decisions,
@@ -1146,7 +1165,6 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert {:ok, changed_actual, _} =
              SessionHistory.prepare_execution(
-               next_source,
                next_source,
                commit,
                resolve,

@@ -4,6 +4,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
 
+  defp selected(source) do
+    assert {:ok, request} = RequestIR.select_supply(source)
+    request
+  end
+
   @author_text "把沈砚的年龄改成三十岁"
   @provenance_header "【应用数据 · application_base · 非作者原话】"
 
@@ -184,9 +189,9 @@ defmodule NovelCommon.RequestIRProjectionTest do
                )
 
       assert {:error, {:unrepresentable_tool_arguments, "invalid-json"}} =
-               Projection.project(ir(history), "anthropic_messages")
+               Projection.project(selected(ir(history)), "anthropic_messages")
 
-      assert {:ok, chat} = Projection.project(ir(history), "chat_completions")
+      assert {:ok, chat} = Projection.project(selected(ir(history)), "chat_completions")
 
       assert Enum.find(chat.messages, &(&1.role == "assistant")).tool_calls
              |> hd()
@@ -194,9 +199,22 @@ defmodule NovelCommon.RequestIRProjectionTest do
     end
   end
 
+  test "wire projection requires explicit selected supply and never selects a canonical source" do
+    source = ir(g2_messages(), refs: observed_refs())
+    actual = selected(source)
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:error, :unselected_request} = Projection.project(source, target)
+      assert {:ok, body} = Projection.project(actual, target)
+      assert {:ok, ^body} = Projection.project(actual, target)
+    end
+
+    assert source.supply == nil
+  end
+
   describe "原生请求、工具回执与整理投影" do
     test "G1 首轮：作者原话独立 user 消息、Base 带 provenance、tools 完整" do
-      {:ok, body} = Projection.project(ir(g1_messages()), "chat_completions")
+      {:ok, body} = Projection.project(selected(ir(g1_messages())), "chat_completions")
 
       assert [%{role: "system"} | _] = body.messages
       assert Enum.any?(body.messages, &(&1 == %{role: "user", content: @author_text}))
@@ -221,7 +239,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           tools: [%{name: "read_character", description: "读取角色", input_schema: schema}]
         )
 
-      assert {:ok, body} = Projection.project(request, "responses_api")
+      assert {:ok, body} = Projection.project(selected(request), "responses_api")
       assert [%{type: "function", name: "read_character"} = tool] = body.tools
       assert Map.fetch(tool, :strict) == {:ok, false}
       assert tool.parameters == RequestIR.json_value(schema)
@@ -231,7 +249,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
     test "G2 观察后：tool call 与 observation 按 call_id 关联进入下一请求" do
       {:ok, chat} =
-        Projection.project(ir(g2_messages(), refs: observed_refs()), "chat_completions")
+        Projection.project(selected(ir(g2_messages(), refs: observed_refs())), "chat_completions")
 
       assistant = Enum.find(chat.messages, &(&1.role == "assistant"))
 
@@ -244,7 +262,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
       {:ok, anthropic} =
         Projection.project(
-          ir(g2_messages(), refs: observed_refs()),
+          selected(ir(g2_messages(), refs: observed_refs())),
           "anthropic_messages"
         )
 
@@ -257,7 +275,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
              end)
 
       {:ok, responses} =
-        Projection.project(ir(g2_messages(), refs: observed_refs()), "responses_api")
+        Projection.project(selected(ir(g2_messages(), refs: observed_refs())), "responses_api")
 
       assert Enum.any?(responses.input, &(&1.type == "function_call" and &1.call_id == "call-1"))
 
@@ -320,8 +338,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
       canonical = %{"z" => "末尾", "a" => "开头", "nested" => %{"role" => "作者"}}
 
       for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert Projection.project(ir(exchange_with_arguments(mixed)), target) ==
-                 Projection.project(ir(exchange_with_arguments(canonical)), target)
+        assert Projection.project(selected(ir(exchange_with_arguments(mixed))), target) ==
+                 Projection.project(selected(ir(exchange_with_arguments(canonical))), target)
       end
     end
 
@@ -345,7 +363,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
             ])
           ]
 
-      {:ok, body} = Projection.project(ir(messages), "chat_completions")
+      {:ok, body} = Projection.project(selected(ir(messages)), "chat_completions")
       tool = Enum.find(body.messages, &(&1.role == "tool"))
       assert tool.tool_call_id == "call-1"
 
@@ -390,7 +408,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
         assert :ok = RequestIR.validate(ir)
 
         for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-          {:ok, body} = Projection.project(ir, target)
+          {:ok, body} = Projection.project(selected(ir), target)
 
           checkpoint_text =
             case target do
@@ -556,7 +574,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
              ) == [1, 2, 3]
 
       for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, body} = Projection.project(request, target)
+        assert {:ok, body} = Projection.project(selected(request), target)
         wire = Jason.encode!(body)
         assert wire =~ @author_text
         assert wire =~ "call-1"
@@ -653,7 +671,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert RequestIR.Scope.active_supply(selected).canonical_ref.run_id == current_run.run_id
 
       for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, body} = Projection.project(source, target)
+        assert {:ok, body} = Projection.project(selected(source), target)
         wire = Jason.encode!(body)
         assert wire =~ @author_text
         assert wire =~ "继续检查角色。"
@@ -707,8 +725,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
                "stale"
 
       for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, first} = Projection.project(before, target)
-        assert {:ok, second} = Projection.project(after_update, target)
+        assert {:ok, first} = Projection.project(selected(before), target)
+        assert {:ok, second} = Projection.project(selected(after_update), target)
         key = if target == "responses_api", do: :input, else: :messages
         previous = Map.fetch!(first, key)
         current = Map.fetch!(second, key)
@@ -790,7 +808,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert old.status == "ok"
 
       for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, wire} = Projection.project(source, target)
+        assert {:ok, wire} = Projection.project(selected(source), target)
         encoded = Jason.encode!(wire)
         assert encoded =~ "observation:live-read-1"
         assert encoded =~ "observation:live-read-2"
@@ -831,8 +849,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
       texts =
         for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-          assert {:ok, first_body} = Projection.project(first, target)
-          assert {:ok, second_body} = Projection.project(second, target)
+          assert {:ok, first_body} = Projection.project(selected(first), target)
+          assert {:ok, second_body} = Projection.project(selected(second), target)
           first_items = Map.get(first_body, :messages, first_body[:input])
           second_items = Map.get(second_body, :messages, second_body[:input])
 
@@ -894,10 +912,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
           source_refs: [%{ref: "author_turn:turn-1"}]
         })
 
-      {:ok, first} = Projection.project(ir([base, scope_1, author]), "anthropic_messages")
+      {:ok, first} =
+        Projection.project(selected(ir([base, scope_1, author])), "anthropic_messages")
 
       {:ok, second} =
-        Projection.project(ir([base, scope_1, author, scope_2]), "anthropic_messages")
+        Projection.project(selected(ir([base, scope_1, author, scope_2])), "anthropic_messages")
 
       # 1) 连续 user 不合并：application_base / scope / 作者各自一条独立消息
       assert Enum.map(first.messages, & &1.role) == ["user", "user", "user"]
@@ -933,7 +952,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       refute RequestIR.Tools.tool_call_prompt?(ir)
 
       # 工具与选择只由 canonical IR 投影承载；请求不携带第二套工具注入状态。
-      assert {:ok, body} = Projection.project(ir, "chat_completions")
+      assert {:ok, body} = Projection.project(selected(ir), "chat_completions")
       assert body.tool_choice == "none"
       assert [%{function: %{name: "agent_plan_revision"}}] = body.tools
 

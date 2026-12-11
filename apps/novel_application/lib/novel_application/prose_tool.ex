@@ -427,7 +427,7 @@ defmodule NovelApplication.ProseTool do
 
     if required? do
       target =
-        if match?(%RequestIR{}, request),
+        if match?(%RequestIR{supply: %{}}, request),
           do: SessionHistory.supplied_creation_target(request, request)
 
       if is_map(basis) and is_map(target) and
@@ -445,7 +445,7 @@ defmodule NovelApplication.ProseTool do
   @doc "The application binds the actual supplied position; the model supplies only the target."
   def bind_prose_position(%{"mode" => "format_only"} = payload, _), do: {:ok, payload}
 
-  def bind_prose_position(payload, %RequestIR{} = request) do
+  def bind_prose_position(payload, %RequestIR{supply: %{}} = request) do
     {chapter_ref, slot_ref} = position_target(payload)
     target = SessionHistory.supplied_creation_target(request, request)
 

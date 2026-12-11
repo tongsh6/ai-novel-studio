@@ -94,22 +94,13 @@ defmodule NovelCommon.RequestIR do
       else: :operation
   end
 
-  @doc "Bind a prepared request to its complete source; only tool selection may differ."
-  def prepared_from?(%__MODULE__{supply: nil} = source, %__MODULE__{supply: nil} = prepared) do
-    source == %{prepared | tools: source.tools, projection: source.projection} and
-      Map.drop(source.projection, [:tool_choice]) == Map.drop(prepared.projection, [:tool_choice]) and
-      Enum.all?(prepared.tools, &(&1 in source.tools))
-  end
-
-  def prepared_from?(%__MODULE__{}, %__MODULE__{}), do: false
-
   @doc "Materialize the selected request once, before transport preparation. The source stays canonical."
   def select_supply(%__MODULE__{supply: %{}} = request), do: {:ok, request}
 
   def select_supply(%__MODULE__{supply: nil} = source) do
     with :ok <- validate(source),
          :ok <- validate_request_ready(source.messages) do
-      selected = supplied_messages(source)
+      selected = source.messages |> Compaction.project() |> Scope.workset(source)
       active = Scope.current_base_supply(source.messages, source.run[:run_id])
       active_base_index = Enum.find_index(selected, &(&1 == active))
       base_refs = Scope.usable_refs(source, selected)
@@ -144,11 +135,15 @@ defmodule NovelCommon.RequestIR do
     end
   end
 
-  @doc "The actual selected messages, or the same pure selection from an unmaterialized source."
-  def supplied_messages(%{supply: %{}, messages: messages}), do: messages
+  @doc "Extend the canonical source and derive its next supply as one pure operation."
+  def extend_supply(%__MODULE__{supply: nil} = source, message) do
+    extended = %{source | messages: source.messages ++ [message]}
 
-  def supplied_messages(%{messages: messages} = source),
-    do: messages |> Compaction.project() |> Scope.workset(source)
+    with {:ok, selected} <- select_supply(extended), do: {:ok, extended, selected}
+  end
+
+  @doc "Read only the already selected messages; a source has no actual supply."
+  def supplied_messages(%__MODULE__{supply: %{}, messages: messages}), do: messages
 
   @doc """
   canonical system envelope（VS-00L §3.2/§4）。

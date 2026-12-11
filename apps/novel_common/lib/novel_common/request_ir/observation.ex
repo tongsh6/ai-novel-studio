@@ -7,7 +7,6 @@ defmodule NovelCommon.RequestIR.Observation do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Scope
 
   @doc "只读观察块（I-ART-4：status 必须如实）。"
   def block(call_id, payload) do
@@ -57,7 +56,7 @@ defmodule NovelCommon.RequestIR.Observation do
   partial/truncated 只证明已供应部分可用，不把覆盖提升为完整；unavailable/stale 不授信。
   """
   @spec usable_refs(RequestIR.t()) :: [map() | String.t()]
-  def usable_refs(%{refs: refs} = request) do
+  def usable_refs(%RequestIR{supply: %{}, refs: refs} = request) do
     available =
       request
       |> usable_observations()
@@ -69,24 +68,18 @@ defmodule NovelCommon.RequestIR.Observation do
     |> Enum.filter(&MapSet.member?(available, ref_key(&1)))
   end
 
-  @doc "Current author turn only; keep the full projected qualification history."
-  def current_turn_observations(%{messages: messages} = request) do
-    current =
-      messages |> Enum.reverse() |> Enum.take_while(&(&1.role != "user")) |> MapSet.new()
-
-    project_visible(
-      Enum.filter(RequestIR.supplied_messages(request), &MapSet.member?(current, &1)),
-      qualifications(request),
-      :all
-    )
+  @doc "Observations in the actual selected window after the latest author message."
+  def current_turn_observations(%RequestIR{supply: %{}, messages: messages}) do
+    messages
+    |> Enum.reverse()
+    |> Enum.take_while(&(&1.role != "user"))
+    |> Enum.reverse()
+    |> project_visible(:all)
   end
 
-  defp project_observations(request, statuses) do
-    project_visible(RequestIR.supplied_messages(request), qualifications(request), statuses)
+  defp project_observations(%RequestIR{supply: %{}} = request, statuses) do
+    project_visible(RequestIR.supplied_messages(request), statuses)
   end
-
-  defp qualifications(%{supply: %{observation_coverage: coverage}}), do: coverage
-  defp qualifications(%{messages: messages}), do: Scope.observation_coverage(messages)
 
   @doc "观察身份与原生工具调用同源，不新增持久字段；保留已明确记录的观察身份。"
   def identity(observation) when is_map(observation) do
@@ -166,10 +159,9 @@ defmodule NovelCommon.RequestIR.Observation do
     end
   end
 
-  defp project_visible(messages, qualifications, statuses) do
+  defp project_visible(messages, statuses) do
     messages
     |> Enum.flat_map(&native_observations/1)
-    |> Enum.map(&qualify(&1, qualifications))
     |> Enum.filter(&status_allowed?(&1, statuses))
   end
 

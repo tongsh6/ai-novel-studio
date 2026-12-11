@@ -81,7 +81,15 @@ defmodule NovelAgent.Provider.LMStudioTest do
     state = %{state | eventsource_fn: eventsource}
     prompt = prompt || ir("hi")
 
-    assert {:ok, _} = LMStudio.execute(state, nil, prompt, %InferenceParams{}, provider_ctx())
+    assert {:ok, _} =
+             LMStudio.execute(
+               state,
+               nil,
+               TestRequestIR.selected(prompt),
+               %InferenceParams{},
+               provider_ctx()
+             )
+
     assert_receive {:captured_body, body}
     body
   end
@@ -116,7 +124,13 @@ defmodule NovelAgent.Provider.LMStudioTest do
       }
 
       assert {:ok, %{events: events, result: result}} =
-               LMStudio.execute(state, nil, ir("prompt"), %InferenceParams{}, provider_ctx())
+               LMStudio.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 provider_ctx()
+               )
 
       assert result.content == "本地"
       assert result.usage.input_tokens == 3
@@ -164,7 +178,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
                LMStudio.execute(
                  state,
                  nil,
-                 ir("prompt"),
+                 TestRequestIR.selected(ir("prompt")),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )
@@ -195,7 +209,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
                LMStudio.execute(
                  state,
                  nil,
-                 ir("prompt"),
+                 TestRequestIR.selected(ir("prompt")),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )
@@ -227,7 +241,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
                LMStudio.execute(
                  state,
                  nil,
-                 ir("prompt"),
+                 TestRequestIR.selected(ir("prompt")),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )
@@ -259,7 +273,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
                LMStudio.execute(
                  state,
                  nil,
-                 ir("prompt"),
+                 TestRequestIR.selected(ir("prompt")),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )
@@ -308,7 +322,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
                LMStudio.execute(
                  state,
                  nil,
-                 ir(prompt),
+                 TestRequestIR.selected(ir(prompt)),
                  %InferenceParams{},
                  provider_ctx(timeout_policy: policy)
                )

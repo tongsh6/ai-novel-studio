@@ -118,7 +118,13 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     }
 
     assert {:ok, %{result: result}} =
-             OpenAI.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(:openai))
+             OpenAI.execute(
+               state,
+               nil,
+               TestRequestIR.selected(prompt_ir()),
+               %InferenceParams{},
+               provider_ctx(:openai)
+             )
 
     assert result.content == ""
 
@@ -250,7 +256,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
              Anthropic.execute(
                state,
                nil,
-               prompt_ir(),
+               TestRequestIR.selected(prompt_ir()),
                %InferenceParams{},
                provider_ctx(:anthropic)
              )
@@ -469,7 +475,13 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
         }
 
         {outcome, execution} =
-          OpenAI.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(:openai))
+          OpenAI.execute(
+            state,
+            nil,
+            TestRequestIR.selected(prompt_ir()),
+            %InferenceParams{},
+            provider_ctx(:openai)
+          )
 
         assert outcome == expected
         assert Task.await(server, 3_000)["stream"] == true
@@ -684,7 +696,13 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
           }
       end
 
-    state.__struct__.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(provider))
+    state.__struct__.execute(
+      state,
+      nil,
+      TestRequestIR.selected(prompt_ir()),
+      %InferenceParams{},
+      provider_ctx(provider)
+    )
   end
 
   # VS-00L §6.4 usage recovery：Chat Completions 流式只有显式声明
@@ -719,7 +737,13 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     }
 
     assert {:ok, %{result: result}} =
-             OpenAI.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(:openai))
+             OpenAI.execute(
+               state,
+               nil,
+               TestRequestIR.selected(prompt_ir()),
+               %InferenceParams{},
+               provider_ctx(:openai)
+             )
 
     assert_received {:request_body, body}
     assert body.stream == true
@@ -747,7 +771,13 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     }
 
     assert {:ok, %{result: result}} =
-             OpenAI.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(:openai))
+             OpenAI.execute(
+               state,
+               nil,
+               TestRequestIR.selected(prompt_ir()),
+               %InferenceParams{},
+               provider_ctx(:openai)
+             )
 
     assert result.content == "正文"
     assert result.usage.input_tokens == nil

@@ -1,7 +1,7 @@
 defmodule NovelAgent.Provider.Execution do
   @moduledoc """
-  Execute a canonical source through the actual Gateway, retaining the adopted
-  request, committed history and complete success, failure or cancellation facts.
+  Execute the application's explicitly selected request through the actual Gateway,
+  retaining the adopted request, committed history and execution facts.
   """
 
   alias NovelAgent.Provider
@@ -13,51 +13,20 @@ defmodule NovelAgent.Provider.Execution do
 
   @type execution_result :: Gateway.execution_result()
 
-  @doc "Execute one canonical source with the actual route and optional preparation callback."
+  @doc "Execute one selected request. Application preparation has already completed."
   @spec execute(Provider.request_ir(), keyword()) :: execution_result()
-  def execute(%RequestIR{} = source, opts \\ []) when is_list(opts),
-    do: execute_gateway(source, source, opts)
+  def execute(request, opts \\ [])
 
-  defp execute_gateway(source, prepared, opts) do
-    if RequestIR.prepared_from?(source, prepared) do
-      model = Keyword.get(opts, :model)
-      params = Keyword.get(opts, :params, InferenceParams.new())
+  def execute(%RequestIR{supply: %{}} = request, opts) when is_list(opts) do
+    model = Keyword.get(opts, :model)
+    params = Keyword.get(opts, :params, InferenceParams.new())
+    gateway_opts = Keyword.drop(opts, [:model, :params])
 
-      case prepare_execution(source, prepared, Keyword.get(opts, :request_preparation)) do
-        {:ok, request, preflight} ->
-          gateway_opts =
-            opts
-            |> Keyword.drop([:model, :params, :request_preparation])
-            |> Keyword.put(:request_preflight, preflight)
-
-          execute_attempt(request, model, params, gateway_opts, MapSet.new())
-
-        {:error, reason} ->
-          {:error, %{error: %{type: :provider_execution_not_admitted, reason: reason}}}
-      end
-    else
-      source_mismatch()
-    end
+    execute_attempt(request, model, params, gateway_opts, MapSet.new())
   end
 
-  # Only the application preparation callback captures the canonical source.
-  # The transport receives the selected value and one measured continuation.
-  defp prepare_execution(source, prepared, prepare) when is_function(prepare, 2),
-    do: prepare.(source, prepared)
-
-  defp prepare_execution(_source, prepared, nil) do
-    with {:ok, request} <- RequestIR.select_supply(prepared), do: {:ok, request, nil}
-  end
-
-  defp source_mismatch,
-    do:
-      {:error,
-       %{
-         error: %{
-           type: :provider_execution_not_admitted,
-           reason: :prepared_request_source_mismatch
-         }
-       }}
+  def execute(%RequestIR{supply: nil}, _opts),
+    do: {:error, %{error: %{type: :provider_execution_not_admitted, reason: :unselected_request}}}
 
   defp execute_attempt(prompt, model, params, opts, seen, progress \\ {nil, []}) do
     {status, facts} = execution = Gateway.execute(prompt, model, params, opts)

@@ -2,8 +2,12 @@ defmodule NovelCommon.RequestIRTest do
   use ExUnit.Case, async: true
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Operation
   alias NovelCommon.RequestIR.Projection
+
+  defp selected(source) do
+    assert {:ok, request} = RequestIR.select_supply(source)
+    request
+  end
 
   @author_text "把沈砚的年龄改成三十岁"
 
@@ -74,27 +78,24 @@ defmodule NovelCommon.RequestIRTest do
   describe "Base 材料绑定的实际可投影内容" do
     @tag :r05_base_binding_content
     test "空字符串操作保留既有文本块拒绝分类" do
-      assert_raise ArgumentError, ~r/invalid_text_block/, fn ->
-        Operation.text_operation(%{
-          profile_ref: "result_narration",
-          text: "",
-          source_refs: [%{ref: "tool:actual-result"}]
+      base =
+        message(:application_base, :application, [RequestIR.text_block("")], %{
+          source_refs: base_refs(),
+          base_refs: base_refs()
         })
-      end
+
+      assert {:error, :invalid_text_block} = RequestIR.validate(ir([base]))
     end
 
     @tag :r05_base_binding_content
     test "纯空白文本只在声明供应 Base 时拒绝，不改写通用文本字节" do
       raw = " \r\n\t "
-      attrs = %{profile_ref: "result_narration", text: raw}
-
-      unbound = Operation.text_operation(attrs)
+      base = message(:application_base, :application, [RequestIR.text_block(raw)])
+      unbound = ir([base])
       assert :ok = RequestIR.validate(unbound)
       assert hd(unbound.messages).blocks == [RequestIR.text_block(raw)]
-
-      assert_raise ArgumentError, ~r/invalid_base_binding_content/, fn ->
-        Operation.text_operation(Map.put(attrs, :source_refs, [%{ref: "tool:actual-result"}]))
-      end
+      bound = %{base | source_refs: base_refs(), base_refs: base_refs()}
+      assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([bound]))
     end
 
     @tag :r05_base_binding_content
@@ -124,13 +125,13 @@ defmodule NovelCommon.RequestIRTest do
       request = ir([base])
       unbound = %{request | messages: [Map.delete(base, :base_refs)]}
       assert :ok = RequestIR.validate(request)
-      assert RequestIR.usable_base_refs(request) == base_refs()
-      assert RequestIR.usable_base_refs(unbound) == []
+      assert RequestIR.usable_base_refs(selected(request)) == base_refs()
+      assert RequestIR.usable_base_refs(selected(unbound)) == []
       assert Projection.text_of(base.blocks) == raw
 
       for target <- ~w(chat_completions responses_api anthropic_messages) do
-        assert {:ok, body} = Projection.project(request, target)
-        assert {:ok, ^body} = Projection.project(unbound, target)
+        assert {:ok, body} = Projection.project(selected(request), target)
+        assert {:ok, ^body} = Projection.project(selected(unbound), target)
 
         texts =
           body
@@ -154,17 +155,18 @@ defmodule NovelCommon.RequestIRTest do
       [source_only | authors] = g1_messages()
       request = ir([source_only | authors])
       assert :ok = RequestIR.validate(request)
-      assert RequestIR.usable_base_refs(request) == []
+      assert RequestIR.usable_base_refs(selected(request)) == []
 
       bound = %{request | messages: [Map.put(source_only, :base_refs, base_refs()) | authors]}
-      assert RequestIR.usable_base_refs(bound) == base_refs()
+      assert RequestIR.usable_base_refs(selected(bound)) == base_refs()
 
       missing = %{bound | refs: %{bound.refs | base_refs: []}}
 
       assert {:error, {:base_binding_not_registered, ["work:work-1"]}} =
                RequestIR.validate(missing)
 
-      assert RequestIR.usable_base_refs(missing) == []
+      assert {:error, {:base_binding_not_registered, ["work:work-1"]}} =
+               RequestIR.select_supply(missing)
     end
 
     @tag :r05_base_bindings
@@ -183,7 +185,7 @@ defmodule NovelCommon.RequestIRTest do
           })
 
         assert {:error, :invalid_base_binding_owner} = RequestIR.Scope.validate_owner(forged)
-        assert RequestIR.usable_base_refs(ir([forged])) == []
+        assert {:error, _} = RequestIR.select_supply(ir([forged]))
       end
 
       for refs <- [nil, false, %{}, "work:work-1", [nil], [" "], [%{}]] do
@@ -225,7 +227,8 @@ defmodule NovelCommon.RequestIRTest do
         )
 
       assert :ok = RequestIR.validate(request)
-      assert [character, page] = RequestIR.visible_observations(request)
+      actual = selected(request)
+      assert [character, page] = RequestIR.visible_observations(actual)
       assert character.content == %{"narrative_role" => "ENSEMBLE_POV"}
       assert character.source_refs == [%{ref: "character:1", version: 2}]
 
@@ -240,7 +243,7 @@ defmodule NovelCommon.RequestIRTest do
                content: %{"summary" => "逐字材料前六字"}
              } = page
 
-      assert RequestIR.Observation.usable_refs(request) == [%{ref: "character:actual"}]
+      assert RequestIR.Observation.usable_refs(actual) == [%{ref: "character:actual"}]
     end
 
     test "actual tool definition versions are read from the supplied request" do
@@ -429,7 +432,7 @@ defmodule NovelCommon.RequestIRTest do
       assert goal.text == @author_text
 
       for target <- ~w(chat_completions responses_api anthropic_messages) do
-        assert {:ok, wire} = Projection.project(request, target)
+        assert {:ok, wire} = Projection.project(selected(request), target)
         assert length(String.split(Jason.encode!(wire), @author_text)) == 2
       end
 

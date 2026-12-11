@@ -1074,9 +1074,12 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
 
     test "empty author input is rejected at source preparation before execution" do
+      source = op_ir("")
+      assert {:error, :invalid_text_block} = RequestIR.select_supply(source)
+
       assert {:error,
-              %{error: %{type: :provider_execution_not_admitted, reason: :invalid_text_block}}} =
-               Execution.execute(op_ir(""))
+              %{error: %{type: :provider_execution_not_admitted, reason: :unselected_request}}} =
+               Execution.execute(source)
     end
   end
 

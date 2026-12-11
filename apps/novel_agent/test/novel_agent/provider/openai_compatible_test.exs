@@ -78,7 +78,13 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         )
 
       assert {:ok, %{provider_run: run}} =
-               OpenAI.execute(state, nil, ir(prompt), %InferenceParams{}, provider_ctx(:openai))
+               OpenAI.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir(prompt)),
+                 %InferenceParams{},
+                 provider_ctx(:openai)
+               )
 
       refute Map.has_key?(run.metadata, :tool_constancy)
       assert_receive {:none_request, body}
@@ -120,7 +126,13 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
       }
 
       assert {:ok, %{events: events, result: result, output: output}} =
-               OpenAI.execute(state, nil, ir("prompt"), %InferenceParams{}, provider_ctx(:openai))
+               OpenAI.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 provider_ctx(:openai)
+               )
 
       assert result.content == "你好"
       assert result.usage.input_tokens == 5
@@ -160,7 +172,13 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
       }
 
       assert {:error, %{error: %{type: :auth}, events: events}} =
-               OpenAI.execute(state, nil, ir("prompt"), %InferenceParams{}, provider_ctx(:openai))
+               OpenAI.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 provider_ctx(:openai)
+               )
 
       assert Enum.map(events, & &1.event_type) == [:started, :progress, :error]
       assert Enum.at(events, 1).payload.phase == :request_not_dispatched
@@ -194,7 +212,13 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         |> Map.put(:cancellation_token, token)
 
       assert {:error, %{events: events, output: output, provider_run: run, error: error}} =
-               OpenAI.execute(state, nil, ir("prompt"), %InferenceParams{}, ctx)
+               OpenAI.execute(
+                 state,
+                 nil,
+                 TestRequestIR.selected(ir("prompt")),
+                 %InferenceParams{},
+                 ctx
+               )
 
       assert_receive :first_chunk_consumed
       assert run.status == :cancelled
