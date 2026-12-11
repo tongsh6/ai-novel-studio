@@ -578,6 +578,8 @@ export function WorkbenchScreen() {
             key={JSON.stringify([workId, sessionId, aroundTurnId])}
             followLatestRequest={followLatestRequest}
             workTitle={activeWork?.title ?? null}
+            workOverview={snapshot?.work_overview ?? null}
+            pendingCount={snapshot ? pendingAdoptions.length : null}
             sessionId={sessionId}
             aroundTurnId={aroundTurnId}
             readOnlySession={readOnlySession}

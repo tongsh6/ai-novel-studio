@@ -242,6 +242,7 @@ defmodule NovelWeb.WorkSessionsController do
       read_only: snapshot.read_only,
       transcript: Enum.map(snapshot.transcript, &serialize_interaction/1),
       transcript_page: serialize_transcript_page(snapshot.transcript_page),
+      work_overview: snapshot.work_overview,
       open_author_question_turn_results: snapshot.open_author_question_turn_results,
       inbox_pending_adoptions: snapshot.inbox_pending_adoptions,
       inbox_resolved_adoptions: snapshot.inbox_resolved_adoptions

@@ -4,7 +4,7 @@ defmodule NovelPersistence.WorkSessionRepo do
   import Ecto.Query
 
   alias NovelFoundation.Enums.StructureStatus
-  alias NovelPersistence.{AdoptionRepository, Repo}
+  alias NovelPersistence.{AdoptionRepository, Repo, WorkArchiveRepo}
   alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
   @default_page_limit 30
@@ -213,7 +213,8 @@ defmodule NovelPersistence.WorkSessionRepo do
       with %WorkSession{} = session <-
              get_by_work(work_id, session_id) || {:error, :session_not_found},
            all = transcript(session.id),
-           {:ok, page} <- paginate_transcript(all, opts) do
+           {:ok, page} <- paginate_transcript(all, opts),
+           {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
         questions =
           for row <- all,
               %{"author_question" => %{"status" => "open"}} = result <-
@@ -224,6 +225,7 @@ defmodule NovelPersistence.WorkSessionRepo do
           session: session,
           page: page,
           open_question_results: questions,
+          work_overview: overview,
           inbox: AdoptionRepository.inbox(work_id)
         }
       else

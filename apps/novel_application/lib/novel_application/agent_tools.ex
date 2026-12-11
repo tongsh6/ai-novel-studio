@@ -36,7 +36,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: "read_archive/v4",
         description:
-          "按需读取当前作品档案。structure 是实际卷章场位置与挂接关系，target_ref 可选择实际 slot 或内容对象；chapters 是同源章位置及正文覆盖，带真实章 slot/chapter ref 读取目标前方缺口和已有后文；outline 为独立设计材料，可按实际 owner 或规划节点 ref 读取。普通位置读取不改变创作目标。为当前创作明确选择真实章位置时，chapters 定点读取可带 for_operation=propose_prose；作者明确要求章号时带 expected_chapter_seq 核定实际章号。取得本次真实创作目标回执后再生成对应正文，不把拟写位置当作作者采纳。按 next_offset 续读同目标同版本的完整实际材料；不要按标题或未知编号创建对象。",
+          "按需读取当前作品档案。structure 是实际卷章场位置与挂接关系，target_ref 可选择实际 slot 或内容对象；chapters 是同源章位置及正文覆盖，带真实章 slot/chapter ref 读取目标前方缺口和已有后文；outline 为独立设计材料，可按实际 owner 或规划节点 ref 读取；pending 是同作品待采纳候选目录（包括其它会话产生的候选），返回真实候选身份、提案时位置和来源，不是正式章或已读正文，普通正文候选原文另用 read_prose_candidate。普通位置读取不改变创作目标。为当前创作明确选择真实章位置时，chapters 定点读取可带 for_operation=propose_prose；作者明确要求章号时带 expected_chapter_seq 核定实际章号。取得本次真实创作目标回执后再生成对应正文，不把拟写位置当作作者采纳。按 next_offset 续读同目标同版本的完整实际材料；不要按标题或未知编号创建对象。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -416,6 +416,9 @@ defmodule NovelApplication.AgentTools do
       "target_ref" => page[:target_ref],
       "material_kind" => if(facet == "structure", do: "structure", else: "position_progress")
     }
+
+  defp archive_material_metadata(%{facet: "pending"}),
+    do: %{"material_kind" => "candidate_directory"}
 
   defp archive_material_metadata(_), do: %{}
 

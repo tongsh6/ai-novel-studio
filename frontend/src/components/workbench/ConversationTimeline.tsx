@@ -8,7 +8,7 @@ import type { Channel } from "phoenix";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
-import type { ChatMessageFromTranscript } from "../../lib/sessions";
+import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
 import { WORKBENCH } from "../../lib/copy";
 import { AdoptionCards } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
@@ -32,6 +32,8 @@ export interface ConversationTimelineProps {
   workId?: string | null;
 
   workTitle: string | null;
+  workOverview: WorkCreationOverview | null;
+  pendingCount: number | null;
   sessionId: string | null;
   aroundTurnId: string | null;
   followLatestRequest: number;
@@ -62,6 +64,8 @@ export function ConversationTimeline({
   workId,
 
   workTitle,
+  workOverview,
+  pendingCount,
   sessionId,
   aroundTurnId,
   followLatestRequest,
@@ -199,9 +203,11 @@ export function ConversationTimeline({
         {showEmptyWelcome && workTitle && (
           <EmptyState
             icon={<Feather size={24} />}
-            title={WORKBENCH.welcomeTitle(workTitle)}
+            title={workOverview && pendingCount !== null && WORKBENCH.hasCreativeAssets(workOverview, pendingCount)
+              ? WORKBENCH.continueWelcomeTitle(workTitle)
+              : WORKBENCH.sessionWelcomeTitle(workTitle)}
             description={WORKBENCH.welcomeDescription}
-            actions={WORKBENCH.starterPrompts.map((item) => (
+            actions={WORKBENCH.sessionStarterPrompts(workOverview, pendingCount).map((item) => (
               <Button
                 key={item.label}
                 variant="secondary"

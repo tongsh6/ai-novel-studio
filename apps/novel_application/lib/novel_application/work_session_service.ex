@@ -22,7 +22,14 @@ defmodule NovelApplication.WorkSessionService do
   @spec show(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def show(work_id, session_id, opts \\ []) when is_binary(work_id) and is_binary(session_id) do
     with %{} <- WorkService.get(work_id) || {:error, :work_not_found},
-         {:ok, %{session: session, page: page, inbox: inbox, open_question_results: questions}} <-
+         {:ok,
+          %{
+            session: session,
+            page: page,
+            inbox: inbox,
+            work_overview: overview,
+            open_question_results: questions
+          }} <-
            WorkSessionRepo.session_view(work_id, session_id, opts) do
       entries = Enum.map(page.entries, &serialize_entry/1)
 
@@ -38,6 +45,7 @@ defmodule NovelApplication.WorkSessionService do
              parse_limit(Keyword.get(opts, :limit)),
              Keyword.get(opts, :around_turn_id)
            ),
+         work_overview: overview,
          open_author_question_turn_results: questions,
          inbox_pending_adoptions: inbox.pending_adoptions,
          inbox_resolved_adoptions: inbox.resolved_adoptions

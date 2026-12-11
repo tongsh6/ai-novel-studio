@@ -111,6 +111,73 @@ defmodule NovelPersistence.WorkArchiveRepo do
   def rules(work_id, id \\ nil) when is_binary(work_id),
     do: memory_items(work_id, @rule_types, id)
 
+  @doc "Current navigation facts without loading prose bodies or treating a written chapter as complete."
+  def creation_overview(work_id) do
+    read = fn ->
+      with {:ok, uuid} <- Ecto.UUID.cast(work_id),
+           %{id: ^uuid} = profile <- profile(uuid),
+           {:ok, positions} <- ReadingProjectionRepo.position_snapshot(uuid) do
+        {:ok,
+         positions
+         |> creation_progress()
+         |> Map.merge(asset_counts(uuid))
+         |> Map.merge(%{
+           title: profile.title,
+           genre: profile.genre,
+           profile_configured:
+             Enum.any?(
+               ~w(genre core_selling_point premise theme main_goal target_reader tone_preference main_outline_text)a,
+               fn key ->
+                 value = Map.get(profile, key)
+                 is_binary(value) and String.trim(value) != ""
+               end
+             )
+         })}
+      else
+        {:error, _} = error -> error
+        _ -> {:error, :work_not_found}
+      end
+    end
+
+    if Repo.in_transaction?(),
+      do: read.(),
+      else:
+        Repo.transaction(fn ->
+          case read.() do
+            {:ok, facts} -> facts
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+  end
+
+  @doc "Summarize the existing authoritative position projection; no content or writing target."
+  def creation_progress(%{
+        volumes: volumes,
+        known_chapter_positions: known,
+        unknown_volume_positions: unknown
+      }) do
+    chapters = Enum.flat_map(volumes, & &1.chapters)
+
+    %{
+      volumes: Enum.count(volumes, &is_binary(&1.id)),
+      volume_positions: length(volumes),
+      chapters: Enum.count(chapters, &is_binary(&1.id)),
+      chapter_positions: known,
+      unknown_volume_positions: unknown,
+      chapters_with_prose: Enum.count(chapters, & &1.has_prose)
+    }
+  end
+
+  defp asset_counts(uuid) do
+    %{
+      characters:
+        Character
+        |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
+        |> Repo.aggregate(:count),
+      memory_items: current_memory_query(uuid) |> Repo.aggregate(:count)
+    }
+  end
+
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id) do
     read = fn ->
@@ -119,16 +186,9 @@ defmodule NovelPersistence.WorkArchiveRepo do
         reading = reading_stats(projection, Date.utc_today())
 
         {:ok,
-         Map.merge(reading, %{
-           characters:
-             Character
-             |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
-             |> Repo.aggregate(:count),
-           memory_items:
-             current_memory_query(uuid)
-             |> Repo.aggregate(:count),
-           drafts_total: count_for(Draft, uuid)
-         })}
+         reading
+         |> Map.merge(asset_counts(uuid))
+         |> Map.put(:drafts_total, count_for(Draft, uuid))}
       else
         :error -> {:error, :work_not_found}
         {:error, _} = error -> error

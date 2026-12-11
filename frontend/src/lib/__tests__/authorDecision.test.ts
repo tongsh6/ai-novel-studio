@@ -60,6 +60,7 @@ function snapshot(
       before_id: null,
       after_id: null,
     },
+    work_overview: { title: "测试作品", genre: null, profile_configured: false, volumes: 0, volume_positions: 0, chapters: 0, chapter_positions: 0, unknown_volume_positions: 0, chapters_with_prose: 0, characters: 0, memory_items: 0 },
     open_author_question_turn_results: [],
     inbox_pending_adoptions: entries.filter((e) => e.adoption_status === "TENTATIVE"),
     inbox_resolved_adoptions: entries.filter((e) => e.adoption_status !== "TENTATIVE"),

@@ -466,4 +466,202 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
                request.(result.(page.source_version, 1))
              )
   end
+
+  test "creation overview is navigation only, preserving empty positions and existing prose counts" do
+    alias NovelApplication.{AgentTools, SessionHistory}
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.MessageCoverage
+    alias NovelPersistence.WorkArchiveRepo
+
+    first = chapter("c1", "slot:chapter:s1", "v1", 1, true)
+    gap = chapter(nil, "slot:chapter:gap", "v1", 2, false)
+    third = chapter("c3", "slot:chapter:s3", "v1", 3, false)
+
+    snapshot = %{
+      volumes: [volume("v1", 1, [first, gap, third]), volume(nil, 2, [])],
+      known_chapter_positions: 3,
+      unknown_volume_positions: 1
+    }
+
+    assert progress = WorkArchiveRepo.creation_progress(snapshot)
+
+    assert progress == %{
+             volumes: 1,
+             volume_positions: 2,
+             chapters: 2,
+             chapter_positions: 3,
+             unknown_volume_positions: 1,
+             chapters_with_prose: 1
+           }
+
+    overview =
+      Map.merge(progress, %{
+        title: "雾渡",
+        genre: nil,
+        profile_configured: false,
+        characters: 2,
+        memory_items: 2,
+        pending_candidates: 45
+      })
+
+    run = %{
+      run_id: "new-run",
+      work_id: "work",
+      workspace_id: "work",
+      session_id: "new-session",
+      parent_turn_ref: "new-turn",
+      goal: %{text: "写到哪儿了？", source_ref: "author_input:new-turn", version: 1}
+    }
+
+    messages =
+      SessionHistory.minimal_base_messages("work", "new-turn", overview) ++
+        [
+          RequestIR.message(:user, :author, [RequestIR.text_block("写到哪儿了？")], %{
+            source_refs: [%{ref: "author_input:new-turn"}]
+          })
+        ]
+
+    assert length(messages) == 3
+
+    ir =
+      RequestIR.new(%{
+        run: run,
+        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
+        messages: MessageCoverage.annotate(messages, run),
+        tools: AgentTools.specs(),
+        refs: %{base_refs: [%{ref: "work:work"}], observation_refs: []}
+      })
+
+    assert {:ok, selected} = RequestIR.select_supply(ir)
+    assert selected.run.session_id == "new-session"
+    [_, scope, _] = selected.messages
+    [block] = scope.blocks
+
+    assert block.content["facts"]["work"]["overview"] == %{
+             "volumes" => 1,
+             "volume_positions" => 2,
+             "chapters" => 2,
+             "chapter_positions" => 3,
+             "unknown_volume_positions" => 1,
+             "chapters_with_prose" => 1,
+             "profile_configured" => false,
+             "characters" => 2,
+             "memory_items" => 2,
+             "pending_candidates" => 45
+           }
+
+    assert block.content["operation_materials"] == %{}
+    assert block.content["facts"]["work"]["ref"] == "work:work"
+    refute Map.has_key?(block.content["facts"], "chapters")
+    refute Map.has_key?(block.content["facts"], "characters")
+    assert RequestIR.usable_observations(selected) == []
+  end
+
+  test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
+    alias NovelApplication.{AgentTools, CreativeMaterialBasis}
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.MessageCoverage
+
+    records =
+      for i <- 1..45 do
+        %{
+          "artifact_id" => "candidate-#{i}",
+          "artifact_type" => "prose_fragment",
+          "adoption_status" => "TENTATIVE",
+          "title" => "还",
+          "source_session_id" => "9e8e8395-5da7-492c-9ddc-d2eba27e1ed#{rem(i, 2)}",
+          "source_turn_ref" =>
+            "message_fb4d7bd0-262f-49c9-a970-#{String.pad_leading(Integer.to_string(i), 12, "0")}",
+          "payload" => %{
+            "mode" => "create",
+            "chapter_title" => "还",
+            "chapter_seq" => 5,
+            "chapter_seq_complete" => true,
+            "chapter_id" => "unmaterialized-#{i}",
+            "body" => "不得供应的正文#{i}"
+          }
+        }
+      end
+
+    entries = WorkArchiveService.pending_entries(records)
+
+    pages =
+      Stream.unfold(0, fn
+        nil ->
+          nil
+
+        offset ->
+          assert {:ok, page} = WorkArchiveService.page(entries, offset)
+          {page, page.next_offset}
+      end)
+      |> Enum.to_list()
+
+    assert length(pages) > 1
+
+    assert Enum.flat_map(pages, &Enum.map(&1.refs, fn ref -> ref.ref end)) ==
+             Enum.map(1..45, &"artifact:candidate-#{&1}")
+
+    assert Enum.uniq(Enum.map(pages, & &1.source_version)) |> length() == 1
+
+    for page <- pages do
+      refute page.text =~ "不得供应的正文"
+      refute page.text =~ "unmaterialized"
+      assert page.text =~ "待采纳"
+
+      for ref <- page.refs do
+        assert ref.adoption_status == "TENTATIVE"
+        assert ref.chapter_seq_at_proposal == 5
+        refute Map.has_key?(ref, :material_version)
+      end
+    end
+
+    assert {:ok, empty} = WorkArchiveService.page(WorkArchiveService.pending_entries([]), 0)
+    assert empty.text =~ "当前作品没有待采纳候选"
+    refute Enum.any?(empty.refs, &String.starts_with?(&1.ref, "artifact:"))
+
+    first = hd(pages) |> Map.merge(%{facet: "pending", work_id: "work"})
+    args = %{"facet" => "pending"}
+    assert {:ok, observation} = AgentTools.archive_observation(first, args, nil, "pending-read")
+    assert observation.content["material_kind"] == "candidate_directory"
+
+    run = %{
+      run_id: "run-pending",
+      work_id: "work",
+      workspace_id: "work",
+      session_id: "new-session",
+      parent_turn_ref: "turn",
+      goal: %{text: "之前有没有草稿？", source_ref: "author_input:turn", version: 1}
+    }
+
+    messages = [
+      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
+      RequestIR.message(:user, :author, [RequestIR.text_block("之前有没有草稿？")], %{
+        source_refs: [%{ref: "author_input:turn"}]
+      }),
+      RequestIR.message(:assistant, :model, [
+        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v4")
+      ]),
+      RequestIR.message(:tool, :tool_result, [
+        RequestIR.observation_block("pending-read", observation)
+      ])
+    ]
+
+    request =
+      RequestIR.new(%{
+        run: run,
+        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
+        messages: MessageCoverage.annotate(messages, run),
+        tools: AgentTools.specs()
+      })
+
+    assert {:ok, supplied} = RequestIR.select_supply(request)
+
+    assert {:error, {:creative_material_required, _}} =
+             CreativeMaterialBasis.bind("work", supplied, [
+               %{
+                 "observation_ref" => "observation:pending-read",
+                 "source_ref" => "artifact:candidate-1"
+               }
+             ])
+  end
 end

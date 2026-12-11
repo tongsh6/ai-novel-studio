@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ConversationTimeline } from "./ConversationTimeline";
-import type { ChatMessageFromTranscript } from "../../lib/sessions";
+import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
 import type { AgentEventData } from "../../lib/socket";
 import type { AdoptionInboxEntry } from "../../lib/schemas";
 import { narrativePreviews } from "../../lib/agentRunStateWire";
@@ -39,16 +39,34 @@ const row = (callRef: string, value = text): ChatMessageFromTranscript => ({
   },
 });
 
+const emptyOverview: WorkCreationOverview = {
+  title: "合成作品",
+  genre: null,
+  profile_configured: false,
+  volumes: 0,
+  volume_positions: 0,
+  chapters: 0,
+  chapter_positions: 0,
+  unknown_volume_positions: 0,
+  chapters_with_prose: 0,
+  characters: 0,
+  memory_items: 0,
+};
+
 function render(
   messages: ChatMessageFromTranscript[],
   events: AgentEventData[],
   running = true,
   readOnly = false,
   adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>(),
+  overview: WorkCreationOverview | null = emptyOverview,
+  pendingCount: number | null = 0,
 ) {
   return renderToStaticMarkup(
     <ConversationTimeline
       workTitle="合成作品"
+      workOverview={overview}
+      pendingCount={pendingCount}
       sessionId="session-1"
       aroundTurnId={null}
       followLatestRequest={0}
@@ -180,5 +198,26 @@ describe("ConversationTimeline source handoff", () => {
     );
     expect(count(html)).toBe(1);
     expect(html.match(/请确定方向/g)).toHaveLength(1);
+  });
+  it("uses actual work facts for an empty conversation instead of assuming a new novel", () => {
+    const existing = { ...emptyOverview, volumes: 1, volume_positions: 1, chapters: 4, chapter_positions: 4, chapters_with_prose: 4 };
+    const continued = render([], [], false, false, new Map(), existing, 2);
+    expect(continued).toContain("继续《合成作品》的创作");
+    expect(continued).toContain("梳理创作进度");
+    expect(continued).toContain("看看待采纳内容");
+    expect(continued).not.toContain("讨论故事开篇");
+
+    const pendingOnly = render([], [], false, false, new Map(), emptyOverview, 1);
+    expect(pendingOnly).toContain("继续《合成作品》的创作");
+    expect(pendingOnly).toContain("看看待采纳内容");
+    expect(pendingOnly).not.toContain("讨论故事开篇");
+
+    const fresh = render([], [], false);
+    expect(fresh).toContain("讨论故事开篇");
+    expect(fresh).not.toContain("看看待采纳内容");
+
+    const unknown = render([], [], false, false, new Map(), null, null);
+    expect(unknown).not.toContain("讨论故事开篇");
+    expect(unknown).toContain("梳理创作进度");
   });
 });

@@ -5,9 +5,15 @@ defmodule NovelApplication.WorkArchiveService do
 
   alias NovelApplication.{ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
-  alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo, WorkStructureRepo}
 
-  @facets ~w(profile structure chapters characters foreshadowing rules stats outline)
+  alias NovelPersistence.{
+    AdoptionRepository,
+    CreativeMaterialRepo,
+    WorkArchiveRepo,
+    WorkStructureRepo
+  }
+
+  @facets ~w(profile structure chapters characters foreshadowing rules stats outline pending)
   @page_chars 6_000
 
   @spec facets() :: [String.t()]
@@ -27,6 +33,15 @@ defmodule NovelApplication.WorkArchiveService do
 
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id), do: WorkArchiveRepo.stats(work_id)
+
+  @doc "Current work navigation facts, not a literary source or a writing target."
+  def creation_overview(work_id) do
+    with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
+      {:ok, Map.put(overview, :pending_candidates, length(pending_candidates(work_id)))}
+    end
+  end
+
+  defp pending_candidates(work_id), do: AdoptionRepository.inbox(work_id).pending_adoptions
 
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
@@ -197,9 +212,9 @@ defmodule NovelApplication.WorkArchiveService do
     if offset > 0 and offset >= total do
       {:error, :offset_out_of_range}
     else
-      slice = String.slice(text, offset, @page_chars)
+      stop = page_stop(entries, offset, min(total, offset + @page_chars))
+      slice = String.slice(text, offset, stop - offset)
       returned = String.length(slice)
-      stop = offset + returned
       left_byte = byte_size(String.slice(text, 0, offset))
       right_byte = left_byte + byte_size(slice)
 
@@ -235,6 +250,22 @@ defmodule NovelApplication.WorkArchiveService do
          status: if(offset == 0 and stop == total, do: "ok", else: "partial")
        }}
     end
+  end
+
+  # Keep short archive entries intact when paging from a previous page's next
+  # offset. A long individual entry still uses the existing character paging.
+  defp page_stop(entries, offset, limit) do
+    Enum.reduce_while(entries, 0, fn entry, start ->
+      finish = start + String.length(entry.text)
+
+      cond do
+        start >= limit -> {:halt, limit}
+        start > offset and finish > limit -> {:halt, start}
+        finish >= limit -> {:halt, limit}
+        true -> {:cont, finish + 1}
+      end
+    end)
+    |> min(limit)
   end
 
   defp version(entries),
@@ -374,6 +405,49 @@ defmodule NovelApplication.WorkArchiveService do
         "已采纳人物：#{s.characters}；已确认设定条目：#{s.memory_items}。"
 
     [entry("archive:stats", "作品统计", text)]
+  end
+
+  defp render_facet(work_id, "pending"), do: pending_entries(pending_candidates(work_id))
+
+  @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
+  def pending_entries(entries) do
+    if entries == [] do
+      [entry("archive:pending", "待采纳目录", "当前作品没有待采纳候选。")]
+    else
+      Enum.map(entries, fn candidate ->
+        payload = candidate["payload"] || %{}
+        ref = "artifact:" <> candidate["artifact_id"]
+        title = candidate["title"] || "未命名候选"
+        type = candidate["artifact_type"]
+
+        position =
+          if is_integer(payload["chapter_seq"]) and payload["chapter_seq_complete"] == true,
+            do: "；提案时全书第#{payload["chapter_seq"]}章（不是当前正式章号）",
+            else: ""
+
+        revision =
+          case get_in(payload, ["revision_of", "artifact_ref"]) do
+            original when is_binary(original) -> "；修订自 #{original}"
+            _ -> ""
+          end
+
+        text =
+          "#{title}；#{type}；待采纳#{position}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
+
+        entry(ref, title, text, %{
+          artifact_type: type,
+          adoption_status: "TENTATIVE",
+          source_session_id: candidate["source_session_id"],
+          source_turn_ref: candidate["source_turn_ref"],
+          chapter_seq_at_proposal:
+            if(payload["chapter_seq_complete"] == true, do: payload["chapter_seq"]),
+          chapter_title: payload["chapter_title"],
+          scene_title: payload["scene_title"],
+          mode: payload["mode"],
+          revision_of: get_in(payload, ["revision_of", "artifact_ref"])
+        })
+      end)
+    end
   end
 
   defp render_memories([], ref, label, empty_text), do: [entry(ref, label, empty_text)]

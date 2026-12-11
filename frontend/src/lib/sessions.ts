@@ -47,7 +47,22 @@ export interface SessionSearchHit {
   inserted_at: string | null;
 }
 
+export interface WorkCreationOverview {
+  title: string;
+  genre: string | null;
+  profile_configured: boolean;
+  volumes: number;
+  volume_positions: number;
+  chapters: number;
+  chapter_positions: number;
+  unknown_volume_positions: number;
+  chapters_with_prose: number;
+  characters: number;
+  memory_items: number;
+}
+
 export interface WorkspaceSessionSnapshot extends WorkspaceSessionTranscriptPage {
+  work_overview: WorkCreationOverview;
   open_author_question_turn_results: WireTurnResult[];
   inbox_pending_adoptions: AdoptionInboxEntry[];
   inbox_resolved_adoptions: AdoptionInboxEntry[];

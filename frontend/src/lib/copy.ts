@@ -119,24 +119,34 @@ export const WORKBENCH = {
   topBarModelConnectedTitle: "模型服务已连接，点击打开设置 (⌘,)",
   topBarModelDisconnectedTitle: "模型服务未连接，点击打开设置 (⌘,)",
 
-  // Empty welcome & starter prompts
-  welcomeTitle: (workTitle: string) => `开始《${workTitle}》的创作`,
+  // Empty conversation is not evidence of an empty work.
+  sessionWelcomeTitle: (workTitle: string) => `《${workTitle}》的新会话`,
+  continueWelcomeTitle: (workTitle: string) => `继续《${workTitle}》的创作`,
   welcomeDescription:
     "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。所有生成内容都会先以待采纳候选呈现，经你确认后才会写入右侧作品档案。",
-  starterPrompts: [
-    {
-      label: "设定故事前提与基调",
-      prompt: "帮我构思这部小说的题材、核心前提、主题与整体基调，并用作品概况候选提交给我确认。",
-    },
-    {
-      label: "创建核心主角档案",
-      prompt: "帮我设计主角的人物设定（身份、性格、核心动机与弱点），提交人物档案候选供我审阅。",
-    },
-    {
-      label: "规划第一章大纲",
-      prompt: "帮我规划第 1 章的开篇场景与核心冲突，提交章节大纲候选给我确认。",
-    },
-  ],
+  hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }, pendingCount: number) =>
+    overview.profile_configured || overview.volume_positions > 0 || overview.chapter_positions > 0 ||
+    overview.characters > 0 || overview.memory_items > 0 || pendingCount > 0,
+  sessionStarterPrompts: (
+    overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number } | null,
+    pendingCount: number | null,
+  ) => {
+    const hasAssets = overview && pendingCount !== null && WORKBENCH.hasCreativeAssets(overview, pendingCount);
+    if (!overview || pendingCount === null || hasAssets) {
+      return [
+        { label: "梳理创作进度", prompt: "咱们之前写到哪儿了？帮我捋一下。" },
+        { label: "聊聊接下来的方向", prompt: "我们接下来可以怎么写？" },
+        ...(pendingCount !== null && pendingCount > 0
+          ? [{ label: "看看待采纳内容", prompt: "之前还有哪些内容没定下来？帮我看看。" }]
+          : []),
+      ];
+    }
+    return [
+      { label: "聊聊故事前提与基调", prompt: "我想先聊聊这部小说的故事前提和基调。" },
+      { label: "构思人物", prompt: "帮我一起想想人物应该是什么样的。" },
+      { label: "讨论故事开篇", prompt: "我们来聊聊这个故事怎么开头吧。" },
+    ];
+  },
 
   // Adoption feedback & card labels
   adoptionAdoptedNotice: "已采纳并写入作品档案。",

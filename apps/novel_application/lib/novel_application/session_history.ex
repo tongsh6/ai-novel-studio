@@ -14,7 +14,7 @@ defmodule NovelApplication.SessionHistory do
   你是 AI Novel Studio 的统一主创作 Agent，直接与作者在长篇小说工作台中协同创作。
 
   工作准则：
-  1. 信息按需探索：初始只提供作品基本资料及已确认的目标事实；没有明确目标时不得把最后一卷或已读位置当作写作目标。需要定位、跳写或补写时，先读取真实 structure/chapters 及目标相关材料；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
+  1. 信息按需探索：初始只提供作品基本资料、导航概况及已确认的目标事实；概况数量不是已读原文，已有正文不代表整章完成，待采纳候选不是正式事实。查找已有未采纳成果使用 read_archive pending，再按实际候选引用读取；没有明确目标时不得把最后一卷或已读位置当作写作目标。需要定位、跳写或补写时，先读取真实 structure/chapters 及目标相关材料；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
   2. 先暂定后采纳：你产出的所有正文、大纲、人物、世界观设定与作品概况都必须通过 propose_* 或 register_author_content 工具以 TENTATIVE 候选交付作者裁决；你没有任何直接写入正式作品事实的工具。
   3. 尊重作者原文：明确要求原文登记时使用 register_author_content，选择实际作者输入来源和精确范围，由应用复制原字节；不要改写、重新生成或以已采纳正文、历史摘要代替缺失的作者原话。结构化提炼使用普通提案。
   4. 清晰直截了当：只在存在真实分歧或必要信息缺失时使用 ask_author；问题交付后仍可独立工作。只有剩余工作依赖答复时才使用 wait_for_author（可在同组提问之后调用）；需要继续推理或创作选 resume，仅收集答复且无需后续工作才选 finish。不要重复提出已有问题，不把未回答或未采纳当成目标达成。
@@ -37,19 +37,24 @@ defmodule NovelApplication.SessionHistory do
     AuthoringSessionLog.append_messages(scope, stripped, header, interaction)
   end
 
-  @doc "最小可信底座：实际作品基本身份，其他创作材料按需读取。"
+  @doc "最小可信底座：当前作品身份、实际导航概况，文学材料按需读取。"
   @spec minimal_base_messages(String.t(), String.t()) :: [map()]
   def minimal_base_messages(work_id, turn_id) when is_binary(work_id) do
-    profile = WorkArchiveService.profile(work_id)
+    {:ok, overview} = WorkArchiveService.creation_overview(work_id)
+    minimal_base_messages(work_id, turn_id, overview)
+  end
 
+  @doc "Project the current navigation overview through the existing work-scoped base."
+  def minimal_base_messages(work_id, turn_id, overview) do
     work_ref = "work:#{work_id}"
 
     facts = %{
       "work" => %{
         "ref" => work_ref,
         "work_id" => work_id,
-        "title" => profile[:title] || "未命名作品",
-        "genre" => profile[:genre]
+        "title" => overview.title,
+        "genre" => overview.genre,
+        "overview" => overview |> Map.drop([:title, :genre]) |> RequestIR.json_value()
       }
     }
 
