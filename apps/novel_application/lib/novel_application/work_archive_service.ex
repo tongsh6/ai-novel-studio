@@ -82,6 +82,13 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
+  def read(work_id, "pending", offset, "artifact:" <> id = target_ref) when id != "" do
+    with {:ok, candidate} <- AdoptionRepository.pending_creative_candidate(work_id, id),
+         {:ok, page} <- pending_detail_page(candidate, offset) do
+      {:ok, Map.merge(page, %{facet: "pending", work_id: work_id, target_ref: target_ref})}
+    end
+  end
+
   def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
   def read(_, _, _, _), do: {:error, :outline_target_unavailable}
 
@@ -184,6 +191,10 @@ defmodule NovelApplication.WorkArchiveService do
 
   def source_version(work_id, "chapters", target_ref) do
     with {:ok, page} <- read(work_id, "chapters", 0, target_ref), do: {:ok, page.source_version}
+  end
+
+  def source_version(work_id, "pending", "artifact:" <> _ = target_ref) do
+    with {:ok, page} <- read(work_id, "pending", 0, target_ref), do: {:ok, page.source_version}
   end
 
   def source_version(work_id, facet, nil), do: source_version(work_id, facet)
@@ -408,6 +419,24 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   defp render_facet(work_id, "pending"), do: pending_entries(pending_candidates(work_id))
+
+  @doc "Page the original pending structured idea, explicitly not a canon material."
+  def pending_detail_page(candidate, offset) do
+    ref = "artifact:" <> candidate["artifact_id"]
+    title = candidate["title"] || "未命名候选"
+    text = "原始暂定候选（不是正式作品事实）：\n" <> Jason.encode!(candidate, pretty: true)
+
+    page(
+      [
+        entry(ref, title, text, %{
+          artifact_type: candidate["artifact_type"],
+          adoption_status: "TENTATIVE",
+          source_turn_ref: candidate["source_turn_ref"]
+        })
+      ],
+      offset
+    )
+  end
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do

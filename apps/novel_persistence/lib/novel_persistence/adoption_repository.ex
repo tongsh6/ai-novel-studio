@@ -40,6 +40,8 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   @decision_actions ["accept", "edit_then_accept", "discard"]
+  @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
+  @structured_creative_types ["character_seed", "world_setting"]
 
   @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
   def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
@@ -96,6 +98,23 @@ defmodule NovelPersistence.AdoptionRepository do
            get_in(entry, ["payload", "author_source", "registration_key"]) == key,
          do: entry
     end)
+  end
+
+  @doc "Read the real pending structured idea, without granting it canon or execution qualification."
+  def pending_creative_candidate(work_id, artifact_id) do
+    case candidate_record(work_id, artifact_id) do
+      {_,
+       %{"artifact_type" => type, "adoption_status" => "TENTATIVE", "payload" => payload} = entry}
+      when type in @structured_creative_types and is_map(payload) ->
+        {:ok,
+         Map.take(
+           entry,
+           ~w(artifact_id artifact_type title adoption_status payload source_interaction_id source_session_id source_turn_ref source_delivered_at)
+         )}
+
+      _ ->
+        {:error, :candidate_detail_unavailable}
+    end
   end
 
   @doc "Read the authoritative current structure proposal record."
@@ -242,7 +261,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
       id when is_binary(id) ->
         if Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, id) and
-             field(action, :action_type) in ["accept", "edit_then_accept"] do
+             field(action, :action_type) in @discussion_actions do
           case InteractionRepo.author_submission({work_id, session_id}, id) do
             nil ->
               :new
@@ -363,7 +382,9 @@ defmodule NovelPersistence.AdoptionRepository do
     action_id = field(action, :action_id)
     action_type = field(action, :action_type)
 
-    with true <- action_type in @decision_actions || {:error, :unsupported_action_type},
+    with true <-
+           action_type in (@decision_actions ++ @discussion_actions) ||
+             {:error, :unsupported_action_type},
          true <-
            (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
              {:error, :adoption_source_required},
@@ -380,6 +401,20 @@ defmodule NovelPersistence.AdoptionRepository do
           available["action_id"] == action_id and available["action_type"] == action_type
         end) ->
           {:error, :adoption_action_unavailable}
+
+        action_type == "discuss_candidate" ->
+          if is_nil(field(action, :payload)) do
+            discussion_required(
+              work_id,
+              row,
+              entry,
+              action_id,
+              action_type,
+              "candidate_execution_unqualified"
+            )
+          else
+            {:error, :adoption_action_unavailable}
+          end
 
         action_type == "discard" ->
           commit_decision(
@@ -429,31 +464,47 @@ defmodule NovelPersistence.AdoptionRepository do
        )
        when action_type in ["accept", "edit_then_accept"] do
     if ProseRepository.creation_target_occupied?(work_id, payload) do
-      source = %{
-        "work_id" => work_id,
-        "candidate_ref" => "artifact:" <> entry["artifact_id"],
-        "source_interaction_ref" => "interaction:" <> row.id,
-        "source_session_id" => row.session_id,
-        "source_turn_ref" => row.turn_id,
-        "action_id" => action_id,
-        "action_type" => action_type,
-        "title" => entry["title"] || "正文候选",
-        "adoption_status" => "TENTATIVE",
+      details = %{
         "chapter_ref" => "chapter:" <> payload["chapter_id"],
-        "scene_ref" => "scene:" <> payload["scene_id"],
-        "reason" => "prose_creation_target_occupied"
+        "scene_ref" => "scene:" <> payload["scene_id"]
       }
 
-      source =
-        if author_edit == %{}, do: source, else: Map.put(source, "author_edit", author_edit)
+      details =
+        if author_edit == %{}, do: details, else: Map.put(details, "author_edit", author_edit)
 
-      {:error, {:adoption_discussion_required, source}}
+      discussion_required(
+        work_id,
+        row,
+        entry,
+        action_id,
+        action_type,
+        "prose_creation_target_occupied",
+        details
+      )
     else
       :ok
     end
   end
 
   defp reconsideration_gate(_, _, _, _, _, _), do: :ok
+
+  defp discussion_required(work_id, row, entry, action_id, action_type, reason, details \\ %{}) do
+    source = %{
+      "work_id" => work_id,
+      "candidate_ref" => "artifact:" <> entry["artifact_id"],
+      "artifact_type" => entry["artifact_type"],
+      "source_interaction_ref" => "interaction:" <> row.id,
+      "source_session_id" => row.session_id,
+      "source_turn_ref" => row.turn_id,
+      "action_id" => action_id,
+      "action_type" => action_type,
+      "title" => entry["title"] || "创作候选",
+      "adoption_status" => "TENTATIVE",
+      "reason" => reason
+    }
+
+    {:error, {:adoption_discussion_required, Map.merge(source, details)}}
+  end
 
   # Both writes belong to the caller's same immediate transaction. A failed
   # receipt insert rolls back the candidate resolution and the canon effect.
@@ -596,29 +647,47 @@ defmodule NovelPersistence.AdoptionRepository do
          %{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry,
          turn_id
        ) do
-    Enum.filter(result["available_actions"] || [], fn action ->
-      action["enabled"] == true and
-        action["source_turn_ref"] == turn_id and
-        action["target_ref"] == entry["artifact_id"] and
-        action["action_type"] in @decision_actions and
-        (action["action_type"] == "discard" or entry["artifact_type"] != "prose_fragment" or
-           ProseCandidate.qualified?(entry["payload"])) and
-        (action["action_type"] == "discard" or
-           (entry["artifact_type"] != "chapter_plan" and
-              (entry["artifact_type"] != "outline" or
-                 OutlineProposal.qualified_candidate?(entry["payload"])))) and
-        (action["action_type"] == "discard" or entry["artifact_type"] != "structure" or
-           StructureProposal.qualified_candidate?(entry["payload"])) and
-        (action["action_type"] == "discard" or
-           get_in(entry, ["payload", "origin"]) != "author_verbatim" or
-           get_in(entry, ["payload", "author_source", "version"]) == 1) and
-        (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
-           get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
-        (action["action_type"] == "discard" or
-           entry["artifact_type"] not in ["character_seed", "world_setting"] or
-           is_list(get_in(entry, ["payload", "material_basis"]))) and
-        (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
-    end)
+    actions =
+      Enum.filter(result["available_actions"] || [], fn action ->
+        action["enabled"] == true and
+          action["source_turn_ref"] == turn_id and
+          action["target_ref"] == entry["artifact_id"] and
+          action["action_type"] in @decision_actions and
+          (action["action_type"] == "discard" or entry["artifact_type"] != "prose_fragment" or
+             ProseCandidate.qualified?(entry["payload"])) and
+          (action["action_type"] == "discard" or
+             (entry["artifact_type"] != "chapter_plan" and
+                (entry["artifact_type"] != "outline" or
+                   OutlineProposal.qualified_candidate?(entry["payload"])))) and
+          (action["action_type"] == "discard" or entry["artifact_type"] != "structure" or
+             StructureProposal.qualified_candidate?(entry["payload"])) and
+          (action["action_type"] == "discard" or
+             get_in(entry, ["payload", "origin"]) != "author_verbatim" or
+             get_in(entry, ["payload", "author_source", "version"]) == 1) and
+          (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
+             get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
+          (action["action_type"] == "discard" or
+             entry["artifact_type"] not in ["character_seed", "world_setting"] or
+             is_list(get_in(entry, ["payload", "material_basis"]))) and
+          (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
+      end)
+
+    if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
+         is_binary(entry["artifact_id"]) and
+         not Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])) do
+      [
+        %{
+          "action_id" => "discuss_candidate:" <> entry["artifact_id"],
+          "action_type" => "discuss_candidate",
+          "source_turn_ref" => turn_id,
+          "target_ref" => entry["artifact_id"],
+          "enabled" => true
+        }
+        | actions
+      ]
+    else
+      actions
+    end
   end
 
   defp available_actions(_, _, _), do: []

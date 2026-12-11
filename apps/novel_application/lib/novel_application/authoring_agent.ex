@@ -77,7 +77,13 @@ defmodule NovelApplication.AuthoringAgent do
              {:error, :invalid_submission_id},
          {:ok, session_id} <- resolve_session_id(work_id, session_id) do
       # This is the visible action label, not a fabricated free-text instruction.
-      label = if source["action_type"] == "edit_then_accept", do: "修改后采纳", else: "采纳"
+      label =
+        case source["action_type"] do
+          "edit_then_accept" -> "修改后采纳"
+          "discuss_candidate" -> "重新讨论"
+          _ -> "采纳"
+        end
+
       text = "【候选操作】#{label}：" <> source["title"]
       submission = %{"kind" => "adoption_reconsideration", "source" => source}
       start_author_turn(work_id, session_id, turn_id, text, submission, source)
@@ -604,8 +610,7 @@ defmodule NovelApplication.AuthoringAgent do
             "turn_id" => args.turn_id,
             "context" => %{
               "author_adoption_intent" => source,
-              "current_effect" =>
-                "所选候选拟创建的场已存在正式正文，原采纳未执行。按需读取原候选与当前正式章，协作处理采用意愿；不得重复创建或把待采纳稿当正式事实。"
+              "current_effect" => adoption_discussion_effect(source["reason"])
             }
           })
         ],
@@ -615,6 +620,13 @@ defmodule NovelApplication.AuthoringAgent do
       )
     ]
   end
+
+  defp adoption_discussion_effect("prose_creation_target_occupied"),
+    do: "所选候选拟创建的场已存在正式正文，原采纳未执行。按需读取原候选与当前正式章，协作处理采用意愿；不得重复创建或把待采纳稿当正式事实。"
+
+  defp adoption_discussion_effect("candidate_execution_unqualified"),
+    do:
+      "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_archive 的 pending 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
 
   defp start_execution(state) do
     owner = self()

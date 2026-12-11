@@ -436,7 +436,8 @@ export function WorkbenchScreen() {
     setStatusNotice(null);
     try {
       const discussionSubmissionId =
-        (action.action_type === "accept" || action.action_type === "edit_then_accept") &&
+        (action.action_type === "accept" || action.action_type === "edit_then_accept" ||
+          action.action_type === "discuss_candidate") &&
         !readOnlySession && !runtime.runtimeState?.runtime_live && !sending && !inputText.trim()
           ? newUserMessageId()
           : undefined;

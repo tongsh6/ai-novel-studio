@@ -301,6 +301,7 @@ function AdoptionCard({
   const accept = actions.find((action) => action.action_type === "accept");
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
   const discard = actions.find((action) => action.action_type === "discard");
+  const discuss = actions.find((action) => action.action_type === "discuss_candidate");
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
   const statusLabel =
@@ -350,7 +351,11 @@ function AdoptionCard({
           <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>
         )}
       {executionUnavailable && (
-        <div className={styles.effect}>{WORKBENCH.adoptionNotExecutable}</div>
+        <div className={styles.effect}>
+          {entry.available_actions.some((action) => action.action_type === "discuss_candidate")
+            ? WORKBENCH.adoptionNeedsDiscussion
+            : WORKBENCH.adoptionNotExecutable}
+        </div>
       )}
       {entry.artifact_type === "prose_fragment" && structurePreview && (
         <div className={styles.body}>
@@ -490,7 +495,7 @@ function AdoptionCard({
               )}
             </div>
           )}
-          {(accept || edit || discard) && (
+          {(accept || edit || discard || discuss) && (
             <div className={styles.actions}>
               {accept && (
                 <Button
@@ -521,6 +526,17 @@ function AdoptionCard({
                   }
                 >
                   {WORKBENCH.adoptionEditThenAccept}
+                </Button>
+              )}
+              {discuss && (
+                <Button
+                  variant="accent"
+                  size="sm"
+                  loading={busy}
+                  disabled={actionInProgress}
+                  onClick={() => onAction?.(discuss)}
+                >
+                  {WORKBENCH.adoptionDiscussCandidate}
                 </Button>
               )}
               {discard && (

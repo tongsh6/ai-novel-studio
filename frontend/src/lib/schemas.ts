@@ -29,7 +29,7 @@ export type ArtifactAdoptionEntry = z.infer<typeof ArtifactAdoptionEntrySchema>;
 // Work-wide projection of actual author decisions, not historical card state.
 export const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
-  action_type: z.enum(["accept", "edit_then_accept", "discard"]),
+  action_type: z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]),
   source_turn_ref: z.string().min(1),
   target_ref: z.string().min(1),
   enabled: z.literal(true),
@@ -449,6 +449,11 @@ const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("accept"),
+    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal("discuss_candidate"),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: z.undefined().optional(),
   }),

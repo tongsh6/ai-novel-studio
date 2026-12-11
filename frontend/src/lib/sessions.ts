@@ -27,7 +27,7 @@ export interface SessionTranscriptEntry {
     candidate_ref: string;
     source_turn_ref: string;
     action_id: string;
-    action_type: "accept" | "edit_then_accept";
+    action_type: "accept" | "edit_then_accept" | "discuss_candidate";
     author_edit?: { edited_content: string };
   } | null;
   agent_run_id?: string | null;

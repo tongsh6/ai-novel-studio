@@ -557,6 +557,35 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert RequestIR.usable_observations(selected) == []
   end
 
+  test "structured pending detail supplies the original idea but never formal literary material" do
+    alias NovelApplication.AgentTools
+
+    candidate = %{
+      "artifact_id" => "old-setting",
+      "artifact_type" => "world_setting",
+      "adoption_status" => "TENTATIVE",
+      "title" => "未定谜底",
+      "source_session_id" => "old-session",
+      "source_turn_ref" => "old-turn",
+      "payload" => %{"title" => "未定谜底", "content" => "旧稿原文。\r\n未确认。"}
+    }
+
+    assert {:ok, page} = WorkArchiveService.pending_detail_page(candidate, 0)
+    [_, encoded] = String.split(page.text, "\n", parts: 2)
+    assert Jason.decode!(encoded) == candidate
+    assert [%{ref: "artifact:old-setting", adoption_status: "TENTATIVE"} = ref] = page.refs
+    refute Map.has_key?(ref, :material_version)
+
+    page =
+      Map.merge(page, %{facet: "pending", work_id: "work", target_ref: "artifact:old-setting"})
+
+    args = %{"facet" => "pending", "target_ref" => "artifact:old-setting"}
+    assert {:ok, observation} = AgentTools.archive_observation(page, args, nil, "old-read")
+    assert observation.content["material_kind"] == "candidate_detail"
+    assert observation.content["target_ref"] == "artifact:old-setting"
+    assert AgentTools.mutable_source(observation) == {:archive, "pending", "artifact:old-setting"}
+  end
+
   test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
     alias NovelApplication.{AgentTools, CreativeMaterialBasis}
     alias NovelCommon.RequestIR

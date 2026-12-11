@@ -33,6 +33,30 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("shows a real discussion action for an unqualified idea without inventing adoption", () => {
+    const idea: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "world_setting",
+      title: "未定谜底",
+      payload: { content: "原始创意保留。" },
+      available_actions: [{
+        action_id: "discuss_candidate:art-1",
+        action_type: "discuss_candidate",
+        enabled: true,
+        source_turn_ref: "turn-1",
+        target_ref: "art-1",
+      }],
+    };
+    for (const compact of [false, true]) {
+      const html = markup([idea], false, compact);
+      expect(html).toContain("原始创意保留。");
+      expect(html).toContain("暂无直接采纳资格");
+      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
+      expect(html.match(/<button\b/g)).toHaveLength(1);
+      expect(markup([idea], true, compact)).not.toContain("<button");
+    }
+  });
+
   it("distinguishes candidate deliveries without inventing a revision chain", () => {
     const later: AdoptionInboxEntry = {
       ...candidate,
