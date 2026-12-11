@@ -3,7 +3,7 @@ defmodule NovelApplication.WorkArchiveService do
   作品档案只读边界：供档案面板与主 Agent 的 `read_archive` 工具共用，严格按 `work_id` 隔离。
   """
 
-  alias NovelApplication.{ReadingProjectionService, StructureMaterial}
+  alias NovelApplication.{MaterialPage, ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
   alias NovelCommon.RequestIR
   alias NovelPersistence.Schemas.Character
@@ -17,8 +17,6 @@ defmodule NovelApplication.WorkArchiveService do
 
   @facets ~w(profile structure chapters characters foreshadowing rules stats outline pending)
   @asset_facets ~w(characters rules foreshadowing)
-  @asset_page_bytes 18_000
-  @asset_value_bytes 12_000
 
   @spec facets() :: [String.t()]
   def facets, do: @facets
@@ -273,111 +271,29 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "Supply whole independent facts; only large objects use local field fragments."
   def fact_page(entries, offset) when is_integer(offset) and offset >= 0 do
-    units = Enum.flat_map(entries, &fact_units/1)
-    total = length(units)
-
-    if offset > 0 and offset >= total do
-      {:error, :offset_out_of_range}
-    else
-      {facts, _bytes} =
-        units
-        |> Enum.drop(offset)
-        |> Enum.reduce_while({[], 2}, fn fact, {acc, bytes} ->
-          cost = byte_size(Jason.encode!(fact)) + if(acc == [], do: 0, else: 1)
-
-          if bytes + cost <= @asset_page_bytes,
-            do: {:cont, {[fact | acc], bytes + cost}},
-            else: {:halt, {acc, bytes}}
-        end)
-
-      facts = Enum.reverse(facts)
-      stop = offset + length(facts)
-
-      if facts == [] and stop < total do
-        {:error, :archive_fact_too_large}
-      else
-        refs =
-          for %{"data" => _} = fact <- facts,
-              do: Map.take(fact, ["ref", "material_version"])
+    case MaterialPage.page(entries, offset) do
+      {:ok, page} ->
+        facts = page.entries
+        refs = for %{"data" => _} = fact <- facts, do: Map.take(fact, ["ref", "material_version"])
 
         {:ok,
-         %{
+         page
+         |> Map.delete(:entries)
+         |> Map.merge(%{
            facts: facts,
            refs: refs,
-           source_version: version(entries),
-           offset: offset,
-           returned: length(facts),
-           total: total,
-           next_offset: if(stop < total, do: stop),
-           status: if(offset == 0 and stop == total, do: "ok", else: "partial")
-         }}
-      end
+           source_version: version(entries)
+         })}
+
+      {:error, :material_entry_too_large} ->
+        {:error, :archive_fact_too_large}
+
+      error ->
+        error
     end
   end
 
-  defp fact_units(fact) do
-    if byte_size(Jason.encode!([fact])) <= @asset_page_bytes do
-      [fact]
-    else
-      fields =
-        fact["data"]
-        |> Enum.sort()
-        |> Enum.flat_map(fn {key, value} -> field_parts([key], value) end)
-
-      identity = Map.take(fact, ["ref", "material_version"])
-      count = length(fields)
-
-      fields
-      |> Enum.with_index()
-      |> Enum.map(fn {part, index} ->
-        identity |> Map.merge(part) |> Map.merge(%{"part_index" => index, "part_count" => count})
-      end)
-    end
-  end
-
-  defp field_parts(path, values) when is_map(values) and map_size(values) > 0 do
-    values
-    |> Enum.sort()
-    |> Enum.flat_map(fn {key, value} -> field_parts(path ++ [key], value) end)
-  end
-
-  defp field_parts(path, values) when is_list(values) and values != [] do
-    values
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {value, index} -> field_parts(path ++ [index], value) end)
-  end
-
-  defp field_parts(path, value) when is_binary(value) do
-    if byte_size(Jason.encode!(value)) <= @asset_value_bytes do
-      [%{"path" => path, "value" => value}]
-    else
-      # 1000 Unicode code points fit even when every point is JSON-escaped.
-      # Slice the actual field, never a serialized JSON object or a joined directory.
-      {parts, _} =
-        value
-        |> String.codepoints()
-        |> Enum.chunk_every(1000)
-        |> Enum.map_reduce(0, fn points, offset ->
-          text = IO.iodata_to_binary(points)
-
-          {%{
-             "path" => path,
-             "value" => text,
-             "text_offset" => offset,
-             "text_total" => byte_size(value)
-           }, offset + byte_size(text)}
-        end)
-
-      parts
-    end
-  end
-
-  defp field_parts(path, value), do: [%{"path" => path, "value" => value}]
-
-  defp version(entries),
-    do:
-      :crypto.hash(:sha256, :erlang.term_to_binary(entries, [:deterministic]))
-      |> Base.encode16(case: :lower)
+  defp version(entries), do: MaterialPage.version(entries)
 
   @doc "Ordered chapter progress material, using actual current draft metadata, not design or prose text."
   def chapter_entries(%{volumes: volumes}) do

@@ -289,7 +289,16 @@ defmodule NovelApplication.AuthorContentToolTest do
               call
             )
           ]),
-          RequestIR.message(:tool, :tool_result, [RequestIR.observation_block(call, page)])
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.observation_block(
+              call,
+              Map.put(
+                page,
+                :versions,
+                RequestIR.Observation.version_binding(call, page.source_version)
+              )
+            )
+          ])
         ]
       end)
 

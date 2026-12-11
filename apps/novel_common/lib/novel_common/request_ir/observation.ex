@@ -202,6 +202,8 @@ defmodule NovelCommon.RequestIR.Observation do
 
   defp read_content?(content) when is_binary(content), do: String.trim(content) != ""
 
+  defp read_content?(%{"tool" => "session_message_read", "entries" => [_ | _]}), do: true
+
   defp read_content?(content) when is_map(content) do
     summary = Map.get(content, :summary) || Map.get(content, "summary")
     facts = Map.get(content, :facts) || Map.get(content, "facts")

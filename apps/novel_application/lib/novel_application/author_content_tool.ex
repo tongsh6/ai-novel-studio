@@ -102,7 +102,9 @@ defmodule NovelApplication.AuthorContentTool do
         end
       end)
 
-    sources = (direct ++ historical_sources(request, ref)) |> Enum.uniq()
+    sources =
+      (direct ++ NovelApplication.SessionHistory.supplied_author_sources(request, ref))
+      |> Enum.uniq()
 
     case sources do
       [source] -> {:ok, source}
@@ -111,85 +113,6 @@ defmodule NovelApplication.AuthorContentTool do
   end
 
   def supplied_source(_, _), do: {:error, :author_source_required}
-
-  # Existing historical reads supply exact JSON pages. A directory hit, partial
-  # page or checkpoint summary is not a complete author source. No extra read
-  # or guessed source is performed here.
-  defp historical_sources(request, ref) do
-    request
-    |> RequestIR.usable_observations()
-    |> Enum.flat_map(fn obs ->
-      case obs.content do
-        %{
-          "tool" => "session_message_read",
-          "run_id" => run,
-          "run_sequence" => seq,
-          "offset" => offset,
-          "total_chars" => total,
-          "summary" => text
-        }
-        when is_binary(run) and is_integer(seq) and seq > 0 and is_integer(offset) and offset >= 0 and
-               is_integer(total) and total > 0 and is_binary(text) ->
-          locator = "session_message:#{run}:#{seq}"
-
-          if Enum.any?(RequestIR.json_value(obs.source_refs), &match?(%{"ref" => ^locator}, &1)),
-            do: [{{run, seq, total}, {offset, text}}],
-            else: []
-
-        _ ->
-          []
-      end
-    end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.flat_map(fn {{run, seq, total}, pages} ->
-      with {:ok, text} <- complete_pages(pages, total),
-           {:ok,
-            %{
-              "role" => "user",
-              "provenance" => "author",
-              "source_refs" => [%{"ref" => ^ref}],
-              "blocks" => blocks
-            }} <- Jason.decode(text),
-           true <-
-             is_list(blocks) and blocks != [] and
-               Enum.all?(blocks, &match?(%{"type" => "text", "text" => t} when is_binary(t), &1)),
-           message <- %{
-             role: "user",
-             provenance: "author",
-             source_refs: [%{ref: ref}],
-             blocks: Enum.map(blocks, &RequestIR.text_block(&1["text"])),
-             canonical_ref:
-               Map.merge(Map.take(request.run, [:work_id, :workspace_id, :session_id]), %{
-                 run_id: run,
-                 run_sequence: seq
-               })
-           },
-           %{ref: ^ref} = source <- MessageCoverage.author_source(message, request.run) do
-        [source]
-      else
-        _ -> []
-      end
-    end)
-  end
-
-  defp complete_pages(pages, total) do
-    result =
-      pages
-      |> Enum.uniq()
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.reduce_while({0, []}, fn {offset, text}, {covered, chunks} ->
-        next = offset + String.length(text)
-
-        if offset == covered and next > offset and next <= total,
-          do: {:cont, {next, [text | chunks]}},
-          else: {:halt, :incomplete}
-      end)
-
-    case result do
-      {^total, chunks} -> {:ok, chunks |> Enum.reverse() |> Enum.join()}
-      _ -> {:error, :author_source_required}
-    end
-  end
 
   @doc "Exact submitted bytes, explicit selectors and the current target request form the source proof."
   def materialize(args, %{ref: ref, text: supplied}, committed, work, session) do

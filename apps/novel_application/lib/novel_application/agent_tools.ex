@@ -105,16 +105,27 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "session_message_read",
+        schema_version: "session_message_read/v2",
         description:
-          "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。读取 checkpoint 返回原记录及 covered_sources 原始消息目录，locator 是精确读取坐标；目录不是已读原文，历史原文也不自动成为当前作品事实。",
+          "在当前会话按 query 查真实历史字符串字段，返回消息坐标与命中路径（不是已读原文）；或用 run_id、run_sequence、offset 精确分页读取原记录。entries 依序为 record 元数据、block 原内容块、checkpoint 的 covered_source 覆盖目录。完整 data 保留对象，超长项用同 kind/index 的 part_index、part_count、path/value 及 text_offset/text_total 字节分片。按 next_offset 继续，最后页不代表全记录。covered_source 仅为真实原消息导航，须另读 locator；历史不自动成为当前事实或授权。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
-            "query" => %{"type" => "string", "description" => "发现历史材料的关键词"},
+            "query" => %{"type" => "string", "description" => "发现历史材料的字面关键词"},
             "run_id" => %{"type" => "string"},
             "run_sequence" => %{"type" => "integer", "minimum" => 1},
             "offset" => %{"type" => "integer", "minimum" => 0}
-          }
+          },
+          "anyOf" => [
+            %{
+              "required" => ["query"],
+              "not" => %{
+                "anyOf" => [%{"required" => ["run_id"]}, %{"required" => ["run_sequence"]}]
+              }
+            },
+            %{"required" => ["run_id", "run_sequence"], "not" => %{"required" => ["query"]}}
+          ],
+          "additionalProperties" => false
         }
       },
       ProseTool.candidate_read_spec(),
@@ -294,11 +305,27 @@ defmodule NovelApplication.AgentTools do
   defp exec_history_read(context, args, call_id) do
     case SessionHistory.read_history(context.work_id, context.session_id, args) do
       {:ok, page} ->
-        observation = Map.update!(page, :content, &Map.put(&1, "material_kind", "historical"))
-        %{observation: Map.put(observation, :call_id, call_id), artifact: nil, question: nil}
+        {version, page} = Map.pop(page, :source_version)
 
-      {:error, _reason} ->
-        error_result(call_id, "无法读取指定会话历史，请核对消息坐标或检索条件。")
+        observation =
+          page
+          |> Map.update!(:content, &Map.put(&1, "material_kind", "historical"))
+          |> Map.put(:call_id, call_id)
+
+        observation =
+          if is_binary(version),
+            do:
+              Map.put(
+                observation,
+                :versions,
+                RequestIR.Observation.version_binding(call_id, version)
+              ),
+            else: observation
+
+        %{observation: observation, artifact: nil, question: nil}
+
+      {:error, reason} ->
+        error_result(call_id, "无法读取指定会话历史，请核对消息坐标、续读偏移或检索条件。", reason)
     end
   end
 

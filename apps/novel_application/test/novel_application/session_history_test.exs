@@ -1196,13 +1196,19 @@ defmodule NovelApplication.SessionHistoryTest do
     assert page.source_refs == [%{ref: "session_message:compact:1", version: 1}]
     assert page.next_offset == nil
 
-    assert %{"record" => record, "covered_sources" => sources} =
-             Jason.decode!(page.content["summary"])
+    [record, block | directory] = page.content["entries"]
 
-    assert record ==
-             rows
-             |> Enum.at(4)
-             |> Map.take(~w(role provenance blocks source_refs base_refs versions))
+    assert record == %{
+             "kind" => "record",
+             "block_count" => 1,
+             "covered_source_count" => 2,
+             "data" =>
+               rows |> Enum.at(4) |> Map.take(~w(role provenance source_refs base_refs versions))
+           }
+
+    assert block == %{"kind" => "block", "index" => 0, "data" => hd(Enum.at(rows, 4)["blocks"])}
+    assert Enum.map(directory, & &1["kind"]) == ["covered_source", "covered_source"]
+    sources = Enum.map(directory, & &1["data"])
 
     assert [
              %{
@@ -1224,7 +1230,7 @@ defmodule NovelApplication.SessionHistoryTest do
              }
            ] = sources
 
-    refute page.content["summary"] =~ "三条旧驿道"
+    refute Jason.encode!(page.content["entries"]) =~ "三条旧驿道"
 
     locator_from_directory = List.last(sources)["locator"]
 
@@ -1241,17 +1247,17 @@ defmodule NovelApplication.SessionHistoryTest do
     assert locator_from_directory ==
              RequestIR.json_value(Map.take(observation.canonical_ref, [:run_id, :run_sequence]))
 
-    assert original.content["summary"] =~ "三条旧驿道"
-    refute original.content["summary"] =~ "两条现行驿道"
+    assert Jason.encode!(original.content["entries"]) =~ "三条旧驿道"
+    refute Jason.encode!(original.content["entries"]) =~ "两条现行驿道"
     assert original.source_refs == [%{ref: "session_message:old:5", version: 1}]
-    refute Map.has_key?(Jason.decode!(original.content["summary"]), "covered_sources")
+    refute Enum.any?(original.content["entries"], &(&1["kind"] == "covered_source"))
 
     assert {:error, :history_message_not_found} =
              SessionHistory.history_page(rows, %{run_id: "foreign", run_sequence: 5}, 0)
   end
 
   test "large covered directory and message selectors use stable bounded pages" do
-    ids = Enum.map(1..25, &"old-read-#{&1}")
+    ids = Enum.map(1..100, &"old-read-#{&1}")
 
     exchanges =
       Enum.flat_map(Enum.with_index(ids, 1), fn {id, n} ->
@@ -1278,13 +1284,13 @@ defmodule NovelApplication.SessionHistoryTest do
         ]
       end)
 
-    discussion = row(:assistant, :model, [RequestIR.text_block("已整理的早期讨论")], "old", 52)
-    ref = %{run_id: "old", run_sequence: 52, role: "assistant", source_refs: [], versions: %{}}
+    discussion = row(:assistant, :model, [RequestIR.text_block("已整理的早期讨论")], "old", 202)
+    ref = %{run_id: "old", run_sequence: 202, role: "assistant", source_refs: [], versions: %{}}
 
     block =
       RequestIR.checkpoint_block(
         %{call_ids: ids, message_refs: [ref], turn_range: "turn-old"},
-        ["archive:profile", %{ref: "session_message:old:52", version: 1}],
+        ["archive:profile", %{ref: "session_message:old:202", version: 1}],
         %{},
         ["原文可回查"],
         "旧只读交换与讨论已整理"
@@ -1297,43 +1303,150 @@ defmodule NovelApplication.SessionHistoryTest do
 
     locator = %{run_id: "compact", run_sequence: 1}
 
-    assert {:ok, first} = SessionHistory.history_page(rows, locator, 0)
-    assert first.status == "partial"
-    assert String.length(first.content["summary"]) == 6_000
-    assert first.next_offset == 6_000
+    pages =
+      Stream.unfold(0, fn
+        nil ->
+          nil
 
-    assert {:ok, last} = SessionHistory.history_page(rows, locator, first.next_offset)
-    assert last.status == "ok"
-    assert last.next_offset == nil
-    assert last.source_refs == first.source_refs
+        offset ->
+          assert {:ok, page} = SessionHistory.history_page(rows, locator, offset)
+          {page, page.next_offset}
+      end)
+      |> Enum.to_list()
 
-    assembled = first.content["summary"] <> last.content["summary"]
-    assert String.length(assembled) == first.content["total_chars"]
-
-    assert %{"record" => %{"blocks" => [record]}, "covered_sources" => sources} =
-             Jason.decode!(assembled)
-
-    assert record == RequestIR.json_value(block)
+    assert length(pages) > 1
+    assert hd(pages).status == "partial"
+    assert List.last(pages).next_offset == nil
+    entries = Enum.flat_map(pages, & &1.content["entries"])
+    assert length(entries) == hd(pages).content["total"]
+    assert Enum.all?(pages, &(byte_size(Jason.encode!(&1.content["entries"])) <= 18_000))
+    assert Enum.map(pages, & &1.source_version) |> Enum.uniq() |> length() == 1
+    [record, original | directory] = entries
+    assert record["block_count"] == 1
+    assert record["covered_source_count"] == 201
+    assert original["data"] == RequestIR.json_value(block)
+    sources = Enum.map(directory, & &1["data"])
 
     assert Enum.map(sources, & &1["locator"]) ==
-             Enum.map(2..52, &%{"run_id" => "old", "run_sequence" => &1})
+             Enum.map(2..202, &%{"run_id" => "old", "run_sequence" => &1})
 
     assert List.last(sources) == %{
              "role" => "assistant",
-             "locator" => %{"run_id" => "old", "run_sequence" => 52},
+             "locator" => %{"run_id" => "old", "run_sequence" => 202},
              "calls" => [],
              "source_refs" => []
            }
 
-    refute assembled =~ "已整理的早期讨论"
-    refute assembled =~ "早期只读资料"
+    refute Jason.encode!(entries) =~ "已整理的早期讨论"
+    refute Jason.encode!(entries) =~ "早期只读资料"
 
     appended = rows ++ [row(:user, :author, [RequestIR.text_block("后续提到 old-read-1")], "new", 1)]
-    assert {:ok, ^first} = SessionHistory.history_page(appended, locator, 0)
-    assert {:ok, ^last} = SessionHistory.history_page(appended, locator, first.next_offset)
+
+    for page <- pages do
+      assert {:ok, ^page} = SessionHistory.history_page(appended, locator, page.content["offset"])
+    end
 
     assert {:error, :invalid_history_offset} =
-             SessionHistory.history_page(rows, locator, first.content["total_chars"])
+             SessionHistory.history_page(rows, locator, hd(pages).content["total"])
+  end
+
+  test "history discovery matches actual literal values, not JSON syntax or provider private state" do
+    text = "原文：\"雨\"\r\n落。 e\u0301"
+    author = row(:user, :author, [RequestIR.text_block(text)], "old", 1)
+    author = Map.put(author, "provider_state", %{"private" => "不应出现在回查的值"})
+    quoted = row(:assistant, :model, [RequestIR.text_block("另一个原文")], "old", 2)
+    rows = [author, quoted]
+    query = "\"雨\"\r\n落。"
+
+    assert {:ok, result} = SessionHistory.history_search(rows, query, 0)
+    assert result.source_refs == []
+
+    assert [
+             %{
+               run_id: "old",
+               run_sequence: 1,
+               role: "user",
+               path: ["blocks", 0, "text"],
+               snippet: ^text
+             }
+           ] = result.content["matches"]
+
+    for nonmatch <- ["provenance", "不应出现在回查的值", "\\r\\n落。"] do
+      assert {:ok, %{content: %{"matches" => []}, source_refs: []}} =
+               SessionHistory.history_search(rows, nonmatch, 0)
+    end
+
+    assert {:ok, page} = SessionHistory.history_page(rows, %{run_id: "old", run_sequence: 1}, 0)
+    assert [_, %{"data" => %{"type" => "text", "text" => ^text}}] = page.content["entries"]
+    refute Jason.encode!(page.content["entries"]) =~ "不应出现在回查的值"
+  end
+
+  test "long native observations preserve nested paths, empty values and exact field bytes" do
+    literal = String.duplicate("字面 \"引号\" e\u0301\r\n", 2_400) <> "末尾 "
+
+    obs =
+      RequestIR.observation_block("real-call", %{
+        content: %{
+          "facts" => [
+            %{
+              "text" => literal,
+              "empty_map" => %{},
+              "empty_array" => [],
+              "null_value" => nil,
+              "flag" => false,
+              "count" => 0
+            }
+          ]
+        },
+        source_refs: ["chapter:actual"]
+      })
+
+    history = [row(:tool, :tool_result, [obs], "old", 1)]
+    locator = %{run_id: "old", run_sequence: 1}
+
+    pages =
+      Stream.unfold(0, fn
+        nil ->
+          nil
+
+        offset ->
+          assert {:ok, page} = SessionHistory.history_page(history, locator, offset)
+          {page, page.next_offset}
+      end)
+      |> Enum.to_list()
+
+    assert length(pages) > 1
+    assert Enum.all?(pages, &(byte_size(Jason.encode!(&1.content["entries"])) <= 18_000))
+    [record | parts] = Enum.flat_map(pages, & &1.content["entries"])
+    assert record["block_count"] == 1
+    assert Enum.all?(parts, &(&1["kind"] == "block" and &1["index"] == 0))
+    assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))
+    assert Enum.all?(parts, &(&1["part_count"] == length(parts)))
+    by_path = Enum.group_by(parts, & &1["path"])
+    text_parts = Map.fetch!(by_path, ["content", "facts", 0, "text"])
+    assert Enum.map_join(text_parts, & &1["value"]) == literal
+    assert Enum.all?(text_parts, &(&1["text_total"] == byte_size(literal)))
+
+    {end_offset, _} =
+      Enum.reduce(text_parts, {0, 0}, fn part, {offset, n} ->
+        assert part["text_offset"] == offset
+        {offset + byte_size(part["value"]), n + 1}
+      end)
+
+    assert end_offset == byte_size(literal)
+
+    for {field, value} <- [
+          {"empty_map", %{}},
+          {"empty_array", []},
+          {"null_value", nil},
+          {"flag", false},
+          {"count", 0}
+        ] do
+      assert [%{"value" => ^value}] = Map.fetch!(by_path, ["content", "facts", 0, field])
+    end
+
+    assert [%{"value" => "real-call"}] = Map.fetch!(by_path, ["call_id"])
+    assert [%{"value" => "chapter:actual"}] = Map.fetch!(by_path, ["source_refs", 0])
   end
 
   defp fixed_formal_basis(work_id) do

@@ -5,7 +5,7 @@ defmodule NovelApplication.SessionHistory do
   """
 
   alias NovelAgent.Provider.Gateway
-  alias NovelApplication.{ContextPressure, WorkArchiveService}
+  alias NovelApplication.{ContextPressure, MaterialPage, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
   alias NovelPersistence.AuthoringSessionLog
@@ -592,7 +592,6 @@ defmodule NovelApplication.SessionHistory do
   defp retain_original(%{hard_status: :exceeded}), do: {:error, :context_capacity_exceeded}
   defp retain_original(policy), do: {:use_original, %{context_pressure: policy}}
 
-  @history_page_chars 6_000
   @history_search_limit 10
 
   @doc "同一真实会话内的历史发现和原文分页；命中目录不授予原文读取资格。"
@@ -600,7 +599,8 @@ defmodule NovelApplication.SessionHistory do
       when is_binary(run_id) and is_integer(sequence) and sequence > 0 do
     offset = Map.get(args, "offset", 0)
 
-    if is_integer(offset) and offset >= 0 do
+    if Map.keys(args) -- ~w(run_id run_sequence offset) == [] and is_integer(offset) and
+         offset >= 0 do
       work_id
       |> AuthoringSessionLog.fetch_session_messages(session_id)
       |> history_page(%{run_id: run_id, run_sequence: sequence}, offset)
@@ -612,41 +612,11 @@ defmodule NovelApplication.SessionHistory do
   def read_history(work_id, session_id, %{"query" => query} = args) when is_binary(query) do
     offset = Map.get(args, "offset", 0)
 
-    if String.trim(query) != "" and is_integer(offset) and offset >= 0 do
-      matches =
-        AuthoringSessionLog.fetch_session_messages(work_id, session_id)
-        |> Stream.flat_map(fn row ->
-          case String.split(public_history_text(row), query, parts: 2) do
-            [before, after_match] ->
-              snippet =
-                String.slice(before, max(String.length(before) - 60, 0), 60) <>
-                  query <> String.slice(after_match, 0, 100)
-
-              [Map.merge(MessageCoverage.identity(row), %{role: row["role"], snippet: snippet})]
-
-            _ ->
-              []
-          end
-        end)
-        |> Stream.drop(offset)
-        |> Enum.take(@history_search_limit + 1)
-
-      page = Enum.take(matches, @history_search_limit)
-
-      next_offset =
-        if length(matches) > @history_search_limit, do: offset + length(page), else: nil
-
-      {:ok,
-       %{
-         status: if(next_offset, do: "partial", else: "ok"),
-         source_refs: [],
-         next_offset: next_offset,
-         content: %{
-           "tool" => "session_message_read",
-           "matches" => page,
-           "summary" => "历史目录命中（不是已读原文）；需要核实请使用 run_id/run_sequence 分页读取。"
-         }
-       }}
+    if Map.keys(args) -- ~w(query offset) == [] and String.trim(query) != "" and
+         is_integer(offset) and offset >= 0 do
+      work_id
+      |> AuthoringSessionLog.fetch_session_messages(session_id)
+      |> history_search(query, offset)
     else
       {:error, :invalid_history_query}
     end
@@ -654,54 +624,296 @@ defmodule NovelApplication.SessionHistory do
 
   def read_history(_work_id, _session_id, _args), do: {:error, :invalid_history_query}
 
-  @doc "从已按会话顺序读取的存储行派生精确历史页；会话授权仍归 read_history/3。"
-  def history_page(rows, locator, offset) do
+  @doc "Discover literal historical field matches without granting original-text authority."
+  def history_search(rows, query, offset) do
+    matches =
+      rows
+      |> Stream.flat_map(fn row ->
+        case history_match(public_history_record(row), query, []) do
+          nil -> []
+          match -> [Map.merge(MessageCoverage.identity(row), Map.put(match, :role, row["role"]))]
+        end
+      end)
+      |> Stream.drop(offset)
+      |> Enum.take(@history_search_limit + 1)
+
+    page = Enum.take(matches, @history_search_limit)
+    next_offset = if length(matches) > @history_search_limit, do: offset + length(page), else: nil
+
+    {:ok,
+     %{
+       status: if(next_offset, do: "partial", else: "ok"),
+       source_refs: [],
+       next_offset: next_offset,
+       content: %{
+         "tool" => "session_message_read",
+         "matches" => page,
+         "summary" => "历史目录命中（不是已读原文）；需要核实请使用 run_id/run_sequence 分页读取。"
+       }
+     }}
+  end
+
+  @doc "Page the exact public record, original blocks and any derived checkpoint directory."
+  def history_page(rows, locator, offset) when is_integer(offset) and offset >= 0 do
     case Enum.split_while(rows, &(MessageCoverage.identity(&1) != locator)) do
       {_prefix, []} ->
         {:error, :history_message_not_found}
 
       {prefix, [row | _]} ->
-        text = history_read_text(prefix, row)
-        total = String.length(text)
+        entries = history_entries(prefix, row)
 
-        if offset < total do
-          slice = String.slice(text, offset, @history_page_chars)
-          next = offset + String.length(slice)
-          next_offset = if next < total, do: next, else: nil
+        case MaterialPage.page(entries, offset) do
+          {:ok, page} ->
+            {:ok,
+             %{
+               status: page.status,
+               source_refs: [MessageCoverage.source_ref(row.canonical_ref)],
+               source_version: MaterialPage.version(entries),
+               coverage: %{
+                 "kind" => "history_entry_range",
+                 "offset" => page.offset,
+                 "returned" => page.returned,
+                 "total" => page.total
+               },
+               next_offset: page.next_offset,
+               content: %{
+                 "tool" => "session_message_read",
+                 "run_id" => locator.run_id,
+                 "run_sequence" => locator.run_sequence,
+                 "entries" => page.entries,
+                 "offset" => page.offset,
+                 "returned" => page.returned,
+                 "total" => page.total,
+                 "next_offset" => page.next_offset
+               }
+             }}
 
-          {:ok,
-           %{
-             status: if(next_offset, do: "partial", else: "ok"),
-             source_refs: [MessageCoverage.source_ref(row.canonical_ref)],
-             next_offset: next_offset,
-             content: %{
-               "tool" => "session_message_read",
-               "run_id" => locator.run_id,
-               "run_sequence" => locator.run_sequence,
-               "offset" => offset,
-               "total_chars" => total,
-               "summary" => slice
-             }
-           }}
-        else
-          {:error, :invalid_history_offset}
+          {:error, :offset_out_of_range} ->
+            {:error, :invalid_history_offset}
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
   end
 
-  defp history_read_text(prefix, %{"role" => "checkpoint"} = row) do
-    sources =
-      Compaction.covered_sources(Enum.map(prefix, &hydrate_message/1), hydrate_message(row))
+  def history_page(_, _, _), do: {:error, :invalid_history_offset}
 
-    Jason.encode!(%{record: public_history_record(row), covered_sources: sources})
+  defp history_entries(prefix, row) do
+    public = public_history_record(row)
+    blocks = public["blocks"]
+
+    sources =
+      if row["role"] == "checkpoint" do
+        Compaction.covered_sources(Enum.map(prefix, &hydrate_message/1), hydrate_message(row))
+        |> RequestIR.json_value()
+      else
+        []
+      end
+
+    record = %{
+      "kind" => "record",
+      "data" => Map.delete(public, "blocks"),
+      "block_count" => length(blocks),
+      "covered_source_count" => length(sources)
+    }
+
+    [record] ++ indexed_entries("block", blocks) ++ indexed_entries("covered_source", sources)
   end
 
-  defp history_read_text(_prefix, row), do: public_history_text(row)
+  defp indexed_entries(kind, values) do
+    Enum.with_index(values, fn value, index ->
+      %{"kind" => kind, "index" => index, "data" => value}
+    end)
+  end
 
-  defp public_history_text(row), do: Jason.encode!(public_history_record(row))
+  # Search actual original string values, not field names or their JSON escaping.
+  defp history_match(value, query, path) when is_binary(value) do
+    case String.split(value, query, parts: 2) do
+      [before, after_match] ->
+        snippet =
+          String.slice(before, max(String.length(before) - 60, 0), 60) <>
+            query <> String.slice(after_match, 0, 100)
+
+        %{path: path, snippet: snippet}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp history_match(value, query, path) when is_map(value) do
+    value
+    |> Enum.sort()
+    |> Enum.find_value(fn {key, child} ->
+      history_match(child, query, path ++ [key])
+    end)
+  end
+
+  defp history_match(value, query, path) when is_list(value) do
+    value
+    |> Enum.with_index()
+    |> Enum.find_value(fn {child, index} ->
+      history_match(child, query, path ++ [index])
+    end)
+  end
+
+  defp history_match(_, _, _), do: nil
 
   defp public_history_record(row),
     do: Map.take(row, ~w(role provenance blocks source_refs base_refs versions))
+
+  @doc "Only complete, actually supplied same-record history may supply original author text."
+  def supplied_author_sources(%RequestIR{supply: %{}} = request, ref) do
+    request
+    |> RequestIR.usable_observations()
+    |> Enum.flat_map(&historical_page/1)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn {{run_id, sequence, _version, total}, pages} ->
+      with {:ok, [record | entries]} <- complete_history_entries(pages, total),
+           %{
+             "kind" => "record",
+             "block_count" => count,
+             "covered_source_count" => 0,
+             "data" => %{
+               "role" => "user",
+               "provenance" => "author",
+               "source_refs" => [%{"ref" => ^ref}]
+             }
+           } <- record,
+           true <- is_integer(count) and count > 0,
+           groups = Enum.chunk_by(entries, & &1["index"]),
+           true <- length(groups) == count,
+           {:ok, blocks} <- author_blocks(groups),
+           message = %{
+             role: "user",
+             provenance: "author",
+             source_refs: [%{ref: ref}],
+             blocks: blocks,
+             canonical_ref:
+               Map.merge(Map.take(request.run, [:work_id, :workspace_id, :session_id]), %{
+                 run_id: run_id,
+                 run_sequence: sequence
+               })
+           },
+           %{ref: ^ref} = source <- MessageCoverage.author_source(message, request.run) do
+        [source]
+      else
+        _ -> []
+      end
+    end)
+  end
+
+  defp historical_page(
+         %{
+           content: %{
+             "tool" => "session_message_read",
+             "run_id" => run,
+             "run_sequence" => seq,
+             "offset" => offset,
+             "returned" => returned,
+             "total" => total,
+             "entries" => entries
+           },
+           coverage: %{
+             "kind" => "history_entry_range",
+             "offset" => offset,
+             "returned" => returned,
+             "total" => total
+           }
+         } = obs
+       )
+       when is_binary(run) and is_integer(seq) and seq > 0 and
+              is_integer(offset) and offset >= 0 and is_integer(returned) and returned > 0 and
+              is_integer(total) and offset + returned <= total and is_list(entries) and
+              length(entries) == returned do
+    locator = "session_message:#{run}:#{seq}"
+    version = RequestIR.Observation.source_version(obs)
+
+    if is_binary(version) and
+         Enum.any?(RequestIR.json_value(obs.source_refs), &match?(%{"ref" => ^locator}, &1)),
+       do: [{{run, seq, version, total}, {offset, entries}}],
+       else: []
+  end
+
+  defp historical_page(_), do: []
+
+  defp complete_history_entries(pages, total) do
+    pages
+    |> Enum.uniq()
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce_while({0, []}, fn {offset, entries}, {covered, acc} ->
+      if offset == covered,
+        do: {:cont, {offset + length(entries), [entries | acc]}},
+        else: {:halt, :incomplete}
+    end)
+    |> case do
+      {^total, chunks} -> {:ok, chunks |> Enum.reverse() |> Enum.concat()}
+      _ -> {:error, :author_source_required}
+    end
+  end
+
+  defp author_blocks(groups) do
+    groups
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {group, index}, {:ok, acc} ->
+      if Enum.all?(group, &(&1["kind"] == "block" and &1["index"] == index)) do
+        case author_block(group) do
+          {:ok, text} -> {:cont, {:ok, [RequestIR.text_block(text) | acc]}}
+          _ -> {:halt, :error}
+        end
+      else
+        {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, blocks} -> {:ok, Enum.reverse(blocks)}
+      _ -> :error
+    end
+  end
+
+  defp author_block([%{"data" => %{"type" => "text", "text" => text}}]) when is_binary(text),
+    do: {:ok, text}
+
+  defp author_block([%{"part_count" => count} | _] = parts)
+       when is_integer(count) and count > 0 do
+    {type, text} = Enum.split_with(parts, &(&1["path"] == ["type"]))
+
+    with true <- length(parts) == count,
+         true <- Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(count - 1)),
+         true <- Enum.all?(parts, &(&1["part_count"] == count)),
+         [%{"value" => "text"}] <- type,
+         true <- Enum.all?(text, &(&1["path"] == ["text"])) do
+      author_text_fragments(text)
+    else
+      _ -> :error
+    end
+  end
+
+  defp author_block(_), do: :error
+
+  defp author_text_fragments([%{"value" => text} = part])
+       when is_binary(text) and not is_map_key(part, "text_offset"),
+       do: {:ok, text}
+
+  defp author_text_fragments([%{"text_total" => total} | _] = parts)
+       when is_integer(total) and total > 0 do
+    parts
+    |> Enum.reduce_while({0, []}, fn
+      %{"text_offset" => offset, "text_total" => ^total, "value" => text}, {offset, chunks}
+      when is_binary(text) and byte_size(text) > 0 and offset + byte_size(text) <= total ->
+        {:cont, {offset + byte_size(text), [text | chunks]}}
+
+      _, _ ->
+        {:halt, :error}
+    end)
+    |> case do
+      {^total, chunks} -> {:ok, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
+      _ -> :error
+    end
+  end
+
+  defp author_text_fragments(_), do: :error
 
   # Stored JSON uses string keys. Restore only the structural keys consumed by
   # RequestIR; nested facts retain their original JSON values and bytes.

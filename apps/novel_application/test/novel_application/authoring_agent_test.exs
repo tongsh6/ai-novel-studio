@@ -1185,9 +1185,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert directory.status == "ok"
     assert directory.source_refs == [%{ref: "session_message:#{id}:1", version: 1}]
-    refute directory.content["summary"] =~ marker
+    refute Jason.encode!(directory.content["entries"]) =~ marker
 
-    assert %{"covered_sources" => sources} = Jason.decode!(directory.content["summary"])
+    sources =
+      for %{"kind" => "covered_source", "data" => data} <- directory.content["entries"], do: data
+
     old_observation = Enum.find(original, &(&1.role == "tool"))
     ref = old_observation.canonical_ref
 
@@ -1202,7 +1204,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                context
              )
 
-    assert page.content["summary"] =~ marker
+    assert Jason.encode!(page.content["entries"]) =~ marker
 
     assert page.source_refs == [
              %{ref: "session_message:#{ref.run_id}:#{ref.run_sequence}", version: 1}
