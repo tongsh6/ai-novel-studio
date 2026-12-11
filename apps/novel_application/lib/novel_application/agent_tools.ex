@@ -27,6 +27,7 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal}
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
@@ -34,9 +35,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        schema_version: "read_archive/v4",
+        schema_version: "read_archive/v5",
         description:
-          "按需读取当前作品档案。structure 是实际卷章场位置与挂接关系，target_ref 可选择实际 slot 或内容对象；chapters 是同源章位置及正文覆盖，带真实章 slot/chapter ref 读取目标前方缺口和已有后文；outline 为独立设计材料，可按实际 owner 或规划节点 ref 读取；pending 是同作品待采纳候选目录（包括其它会话产生的候选），返回真实候选身份、提案时位置和来源；pending 带实际人物或设定的 artifact:ref 可定点读取其暂定原件，不是正式文学依据，普通正文候选原文另用 read_prose_candidate。普通位置读取不改变创作目标。为当前创作明确选择真实章位置时，chapters 定点读取可带 for_operation=propose_prose；作者明确要求章号时带 expected_chapter_seq 核定实际章号。取得本次真实创作目标回执后再生成对应正文，不把拟写位置当作作者采纳。按 next_offset 续读同目标同版本的完整实际材料；不要按标题或未知编号创建对象。",
+          "按需读取当前作品档案。characters/rules/foreshadowing 返回真实对象 facts，完整对象以 data 表达；过长对象以同一 ref 和 part_index/part_count 的字段片段表达，按 next_offset 续读全部片段后才可作为文学依据。structure 是实际卷章场位置与挂接关系，target_ref 可选真实 slot 或对象；chapters 是章位置及正文覆盖，可定点读取前后文位置；outline 是独立规划，可按实际 owner 或节点读取；pending 是同作品待采纳目录，带真实人物或设定 artifact:ref 可读取暂定原件，不是正式文学依据，正文候选另用 read_prose_candidate。普通读取不改变目标。作者明确拟写位置时 chapters 可带 for_operation=propose_prose；明确章号时带 expected_chapter_seq 核定。始终按实际 next_offset 续读同目标同版本，不按标题猜测对象。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -63,7 +64,7 @@ defmodule NovelApplication.AgentTools do
             "offset" => %{
               "type" => "integer",
               "minimum" => 0,
-              "description" => "字符分页起始偏移，默认 0"
+              "description" => "默认0；人物、规则、伏笔为实际facts单位偏移，其它类别为字符偏移。续读仅使用同源实际next_offset"
             }
           },
           "required" => ["facet"]
@@ -303,7 +304,7 @@ defmodule NovelApplication.AgentTools do
   # New structure/targeted position reads use the actual supplied tool contract.
   defp exec_declared_archive(work_id, %{"facet" => facet} = args, call_id, context)
        when facet in ["structure", "chapters"] do
-    if declared_version?(context, "read_archive", "read_archive/v4") do
+    if declared_version?(context, "read_archive", "read_archive/v5") do
       exec_read_archive(work_id, args, call_id, context)
     else
       error_result(call_id, "本次实际工具契约尚未提供结构位置读取。", :unknown_tool)
@@ -341,6 +342,30 @@ defmodule NovelApplication.AgentTools do
   end
 
   @doc "Project actual archive material and an optional explicit creative target, never a hidden target inference."
+  def archive_observation(%{facts: facts} = page, args, request, call_id) do
+    with {:ok, nil} <- creation_target(page, args, request, call_id),
+         :ok <- asset_continuation(page, request) do
+      content = %{"tool" => "read_archive", "facet" => page.facet, "facts" => facts}
+      content = if facts == [], do: Map.put(content, "summary", "当前范围无已确认对象。"), else: content
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: page.status,
+         source_refs: page.refs,
+         versions: RequestIR.Observation.version_binding(call_id, page.source_version),
+         coverage: %{
+           "kind" => "archive_fact_range",
+           "offset" => page.offset,
+           "returned" => page.returned,
+           "total" => page.total
+         },
+         next_offset: page.next_offset,
+         content: content
+       }}
+    end
+  end
+
   def archive_observation(page, args, request, call_id) do
     with {:ok, target} <- creation_target(page, args, request, call_id) do
       content =
@@ -368,6 +393,23 @@ defmodule NovelApplication.AgentTools do
        }}
     end
   end
+
+  defp asset_continuation(%{offset: 0}, _), do: :ok
+
+  defp asset_continuation(page, %RequestIR{supply: %{}} = request) do
+    if request.run[:work_id] == page.work_id and
+         Enum.any?(RequestIR.usable_observations(request), fn obs ->
+           obs.content["tool"] == "read_archive" and obs.content["facet"] == page.facet and
+             obs.coverage["kind"] == "archive_fact_range" and obs[:next_offset] == page.offset and
+             Observation.source_version(obs) == page.source_version
+         end) do
+      :ok
+    else
+      {:error, :archive_continuation_unavailable}
+    end
+  end
+
+  defp asset_continuation(_, _), do: {:error, :archive_continuation_unavailable}
 
   defp creation_target(_page, %{"for_operation" => nil}, _request, _call_id), do: {:ok, nil}
 

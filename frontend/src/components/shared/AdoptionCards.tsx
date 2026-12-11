@@ -18,6 +18,7 @@ import {
   type AdoptionAction,
   type AdoptionEdit,
   type AdoptionInboxEntry,
+  type ArchiveAssetFact,
 } from "../../lib/schemas";
 import { ARCHIVE, WORKBENCH } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
@@ -213,20 +214,26 @@ function CandidateMaterialDetails({
               {source.read_status !== "ok" && (
                 <div className={styles.effect}>{WORKBENCH.adoptionMaterialPartial}</div>
               )}
-              {source.coverage.offset !== undefined &&
-                source.coverage.returned !== undefined &&
-                source.coverage.total !== undefined && (
-                  <div className={styles.effect}>
-                    {WORKBENCH.adoptionMaterialRange(
-                      source.coverage.offset,
-                      source.coverage.returned,
-                      source.coverage.total,
+              {source.facts ? (
+                <ArchiveEvidenceFacts facts={source.facts} />
+              ) : (
+                <>
+                  {source.coverage.offset !== undefined &&
+                    source.coverage.returned !== undefined &&
+                    source.coverage.total !== undefined && (
+                      <div className={styles.effect}>
+                        {WORKBENCH.adoptionMaterialRange(
+                          source.coverage.offset,
+                          source.coverage.returned,
+                          source.coverage.total,
+                        )}
+                      </div>
                     )}
+                  <div className={styles.proseText}>
+                    {source.text || WORKBENCH.adoptionMaterialChapterEmpty}
                   </div>
-                )}
-              <div className={styles.proseText}>
-                {source.text || WORKBENCH.adoptionMaterialChapterEmpty}
-              </div>
+                </>
+              )}
               {source.chapter_context && (
                 <>
                   <div className={styles.revisionLabel}>
@@ -238,6 +245,43 @@ function CandidateMaterialDetails({
             </>
           ) : (
             <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const assetFieldLabels: Record<string, string> = {
+  ...Object.fromEntries(WORKBENCH.characterProfileFields),
+  type: "类型",
+  scope: "适用范围",
+  content: "内容",
+  tags: "标签",
+};
+
+function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
+  const showValue = (value: string | number | boolean | null | string[]) => Array.isArray(value)
+    ? value.length ? value.map((item, index) => <div key={index}>{item}</div>) : "（空列表）"
+    : value === null ? WORKBENCH.characterFieldEmpty : value === "" ? "（空字符串）" : String(value);
+  return (
+    <div className={styles.body}>
+      {facts.map((fact, index) => (
+        <div key={index} className={styles.revisionItem}>
+          {"data" in fact ? Object.entries(fact.data).map(([field, value]) => (
+            <div key={field}>
+              <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
+              <div className={styles.proseText}>{showValue(value)}</div>
+            </div>
+          )) : (
+            <>
+              <div className={styles.revisionLabel}>
+                {assetFieldLabels[String(fact.path[0])] ?? fact.path[0]}
+                {fact.path.slice(1).map((part) => typeof part === "number" ? ` · 第${part + 1}项` : ` · ${part}`)}
+                {WORKBENCH.adoptionAssetPart(fact.part_index + 1, fact.part_count)}
+              </div>
+              <div className={styles.proseText}>{showValue(fact.value)}</div>
+            </>
           )}
         </div>
       ))}

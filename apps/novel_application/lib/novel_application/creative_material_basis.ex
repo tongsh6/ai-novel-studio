@@ -18,7 +18,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
           "observation_ref" => %{"type" => "string", "description" => "实际供应的文学材料观察回执。"},
           "source_ref" => %{
             "type" => "string",
-            "description" => "该回执实际 source_refs.ref，不是自造片段引用。"
+            "description" => "实际供应的对象ref；人物/设定的完整事实或全部同版字段片段，不能自造ref。"
           }
         },
         "required" => ~w(observation_ref source_ref),
@@ -96,6 +96,30 @@ defmodule NovelApplication.CreativeMaterialBasis do
         end
       end)
     end)
+  end
+
+  defp evidence_page(
+         %{"kind" => kind, "ref" => ref, "version" => version},
+         _observation_ref,
+         %{"content" => %{"facts" => facts} = content} = obs
+       )
+       when kind in ["character", "rules", "foreshadowing"] and is_list(facts) do
+    matching = Enum.filter(facts, &(&1["ref"] == ref and &1["material_version"] == version))
+
+    if matching != [] and material_kind(content) == kind and
+         obs["status"] in ["ok", "partial", "truncated"] do
+      %{
+        kind: kind,
+        available: true,
+        label: nil,
+        read_status: obs["status"],
+        coverage: Map.take(obs["coverage"] || %{}, ["kind", "offset", "returned", "total"]),
+        facts: matching,
+        chapter_context: nil
+      }
+    else
+      %{kind: kind, available: false}
+    end
   end
 
   defp evidence_page(%{"kind" => kind, "ref" => ref, "version" => version}, observation_ref, obs) do
@@ -185,6 +209,12 @@ defmodule NovelApplication.CreativeMaterialBasis do
       %{content: %{"tool" => "read_archive", "facet" => "outline"}} ->
         {:error, :outline_target_required}
 
+      %{content: %{"tool" => "read_archive", "facet" => facet}} = observation
+      when facet in ["characters", "rules", "foreshadowing"] ->
+        with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
+          {:ok, basis(material_kind(observation.content), source, version, refs)}
+        end
+
       %{content: content, source_refs: source_refs} ->
         kind = material_kind(content)
 
@@ -211,6 +241,9 @@ defmodule NovelApplication.CreativeMaterialBasis do
   end
 
   defp selection_basis(_, _, _, _), do: {:error, :invalid_selection}
+
+  def selection_error_message(:asset_incomplete),
+    do: "该对象的全部字段片段尚未在当前实际请求中供给；沿同版next_offset补齐，不能将单个片段当完整人物或设定。"
 
   def selection_error_message(:outline_incomplete),
     do: "定点大纲尚未完整读取；沿真实 next_offset 补齐同版本页面"

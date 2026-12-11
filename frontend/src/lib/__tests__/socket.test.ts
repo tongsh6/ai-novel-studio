@@ -70,6 +70,23 @@ describe("socket client", () => {
     await expect(getCandidateMaterials(wrong.channel, "work-1", "art-1")).rejects.toThrow();
   });
 
+  it("preserves structured asset evidence instead of requiring a rendered text duplicate", async () => {
+    const facts = [{
+      ref: "character:actual", material_version: "v1",
+      data: { name: "同名", summary: "原文\r\n**字面量**", aliases: ["甲、乙", ""], role: null },
+    }];
+    const evidence = {
+      available: true, kind: "character", label: null, read_status: "ok",
+      coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
+      facts, chapter_context: null,
+    };
+    const reply = { work_id: "work-1", artifact_id: "art-1", evidence: [evidence] };
+    const { channel } = mockChannel("ok", reply);
+    expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
+    const duplicate = mockChannel("ok", { ...reply, evidence: [{ ...evidence, text: "重复文本" }] });
+    await expect(getCandidateMaterials(duplicate.channel, "work-1", "art-1")).rejects.toThrow();
+  });
+
   it("sendMessage pushes user_message with work_id, session_id, and turn_id", async () => {
     const { channel, pushes } = mockChannel("ok", {
       received: true,

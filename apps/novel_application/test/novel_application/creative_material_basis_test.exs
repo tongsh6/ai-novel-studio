@@ -141,7 +141,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         })
 
       assert {:ok, obs} = AgentTools.archive_observation(page, request_args, nil, call)
-      {"read_archive", request_args, "read_archive/v4", obs}
+      {"read_archive", request_args, "read_archive/v5", obs}
     end
 
     assert {:ok, first} = WorkArchiveService.outline_page(snapshot, ref, 0)
@@ -359,6 +359,183 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
       assert injected.artifact == nil
     end
+  end
+
+  test "actual asset facts keep same-name objects, original fields, local versions and evidence distinct" do
+    original = "沈砚\r\n\n\"引号\" **原字** e\u0301"
+
+    row = %{
+      id: "a",
+      name: "同名",
+      role: nil,
+      narrative_role: "SUPPORTING",
+      summary: original,
+      aliases: ["旧名、甲", ""],
+      updated_at: "internal",
+      status: "ACCEPTED"
+    }
+
+    other = %{row | id: "b", summary: "独立人物"}
+    entries = WorkArchiveService.asset_entries("characters", [row, other])
+    assert {:ok, page} = WorkArchiveService.asset_page(entries, 0)
+    assert page.facts == entries
+    assert page.refs == Enum.map(entries, &Map.take(&1, ["ref", "material_version"]))
+    refute Map.has_key?(page, :text)
+    assert [a, b] = page.facts
+    assert a["ref"] == "character:a"
+    assert b["ref"] == "character:b"
+    assert a["data"]["summary"] == original
+    assert a["data"]["aliases"] == ["旧名、甲", ""]
+    assert a["data"]["role"] == nil
+    refute Map.has_key?(a["data"], "updated_at")
+    assert a["material_version"] == CreativeMaterialRepo.version("character", row)
+
+    args = %{"facet" => "characters"}
+    page = Map.merge(page, %{facet: "characters", work_id: "work"})
+    assert {:ok, obs} = AgentTools.archive_observation(page, args, nil, "assets")
+    refute Map.has_key?(obs.content, "summary")
+    assert obs.coverage["kind"] == "archive_fact_range"
+    {_, actual} = request([{"read_archive", args, "read_archive/v5", obs}])
+
+    assert {:ok, [basis]} =
+             CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:a")])
+
+    assert basis["version"] == a["material_version"]
+
+    assert {:error, :creative_material_required} =
+             CreativeMaterialBasis.bind("wrong-work", actual, [selection("assets", "character:a")])
+
+    assert {:error, {:creative_material_required, [{0, :source_ref_unavailable}]}} =
+             CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:missing")])
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(actual, target)
+
+      wire_results =
+        case target do
+          "chat_completions" ->
+            for %{role: "tool", content: text} <- wire.messages, do: text
+
+          "anthropic_messages" ->
+            for message <- wire.messages,
+                %{type: "tool_result", content: text} <- message.content,
+                do: text
+
+          "responses_api" ->
+            for %{type: "function_call_output", output: text} <- wire.input, do: text
+        end
+
+      assert [body] = wire_results
+      assert Jason.decode!(body)["data"]["content"]["facts"] == entries
+    end
+
+    record = %{
+      "role" => "tool",
+      "provenance" => "tool_result",
+      "blocks" => [RequestIR.json_value(RequestIR.observation_block("assets", obs))]
+    }
+
+    assert [%{available: true, facts: [^a]} = evidence] =
+             CreativeMaterialBasis.evidence([basis], %{@run.session_id => [record]})
+
+    refute Map.has_key?(evidence, :text)
+  end
+
+  test "long asset fragments require the real preceding page and complete same-version coverage" do
+    body = String.duplicate("甲\r\n\"e\u0301", 4000)
+    alias_value = String.duplicate("别名", 3500)
+
+    row = %{
+      id: "long",
+      name: "沈砚",
+      role: nil,
+      narrative_role: nil,
+      summary: body,
+      aliases: [alias_value, "短名"]
+    }
+
+    small = %{row | id: "small", summary: "不相干", aliases: []}
+    entries = WorkArchiveService.asset_entries("characters", [row, small])
+    args = %{"facet" => "characters"}
+
+    page_read = fn offset, selected, entries ->
+      assert {:ok, page} = WorkArchiveService.asset_page(entries, offset)
+      assert byte_size(Jason.encode!(page.facts)) <= 18_000
+      page = Map.merge(page, %{facet: "characters", work_id: "work"})
+      call = "page-" <> Integer.to_string(offset)
+
+      {page,
+       AgentTools.archive_observation(page, Map.put(args, "offset", offset), selected, call)}
+    end
+
+    {first, {:ok, obs}} = page_read.(0, nil, entries)
+    assert first.next_offset > 0
+    assert first.refs == []
+    {_, first_selected} = request([{"read_archive", args, "read_archive/v5", obs}])
+
+    assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
+             CreativeMaterialBasis.bind("work", first_selected, [
+               selection(obs.call_id, "character:long")
+             ])
+
+    assert {_, {:error, :archive_continuation_unavailable}} =
+             page_read.(first.next_offset, nil, entries)
+
+    modified = WorkArchiveService.asset_entries("characters", [%{row | name: "变化"}, small])
+
+    assert {_, {:error, :archive_continuation_unavailable}} =
+             page_read.(first.next_offset, first_selected, modified)
+
+    reads =
+      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v5", obs}]}, fn
+        {nil, _} ->
+          nil
+
+        {offset, previous} ->
+          {_, selected} = request(previous)
+          {page, {:ok, observation}} = page_read.(offset, selected, entries)
+          read = {"read_archive", Map.put(args, "offset", offset), "read_archive/v5", observation}
+          {read, {page.next_offset, previous ++ [read]}}
+      end)
+      |> Enum.to_list()
+
+    all = [{"read_archive", args, "read_archive/v5", obs} | reads]
+    facts = Enum.flat_map(all, fn {_, _, _, observation} -> observation.content["facts"] end)
+    parts = Enum.filter(facts, &(&1["ref"] == "character:long"))
+    assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))
+    assert Enum.all?(parts, &(&1["part_count"] == length(parts)))
+
+    assert Enum.filter(parts, &(&1["path"] == ["summary"])) |> Enum.map_join(& &1["value"]) ==
+             body
+
+    assert Enum.filter(parts, &(&1["path"] == ["aliases", 0])) |> Enum.map_join(& &1["value"]) ==
+             alias_value
+
+    assert Enum.count(facts, &(&1["ref"] == "character:small" and is_map(&1["data"]))) == 1
+
+    {_, complete} = request(all)
+
+    assert {:ok, [basis]} =
+             CreativeMaterialBasis.bind("work", complete, [
+               selection(obs.call_id, "character:long")
+             ])
+
+    assert length(basis["observation_refs"]) > 1
+    assert basis["version"] == CreativeMaterialRepo.version("character", row)
+
+    stale =
+      RequestIR.message(:scope_update, :application, [
+        RequestIR.scope_block(%{
+          "work_id" => "work",
+          "coverage" => %{("observation:" <> obs.call_id) => %{"status" => "stale"}}
+        })
+      ])
+
+    {_, revoked} = request(all, [stale])
+    last_call = all |> List.last() |> elem(3) |> Map.fetch!(:call_id)
+
+    assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
+             CreativeMaterialBasis.bind("work", revoked, [selection(last_call, "character:long")])
   end
 
   test "author evidence exposes the actual selected historical text, not another hit or a summary masquerading as prose" do

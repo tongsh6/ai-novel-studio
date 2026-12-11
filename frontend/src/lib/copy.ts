@@ -215,6 +215,7 @@ export const WORKBENCH = {
   adoptionMaterialHistorical: "以下为生成时实际供应的材料，不代表当前版本或提炼结论一定正确。",
   adoptionMaterialEdited: "这些是原提案的依据，不是作者编辑后文字的逐字出处。",
   adoptionMaterialPartial: "部分供应",
+  adoptionAssetPart: (index: number, total: number) => ` · 对象片段 ${index}/${total}`,
   adoptionMaterialRange: (offset: number, returned: number, total: number) =>
     `读取范围：偏移 ${offset}，取得 ${returned}，共 ${total} 字符`,
   adoptionMaterialChapterContext: "当时供应的章节信息（含摘要或大纲，非正文）",

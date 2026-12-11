@@ -60,6 +60,24 @@ export const MaterialBasisSchema = z.array(
     source_session_id: z.string().min(1).optional(),
   }),
 );
+const AssetValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]);
+const AssetIdentitySchema = z.object({
+  ref: z.string().min(1),
+  material_version: z.string().min(1),
+});
+const ArchiveAssetFactSchema = z.union([
+  AssetIdentitySchema.extend({ data: z.record(z.string(), AssetValueSchema) }),
+  AssetIdentitySchema.extend({
+    part_index: z.number().int().nonnegative(),
+    part_count: z.number().int().positive(),
+    path: z.array(z.union([z.string(), z.number().int().nonnegative()])).min(1),
+    value: AssetValueSchema,
+    text_offset: z.number().int().nonnegative().optional(),
+    text_total: z.number().int().positive().optional(),
+  }),
+]);
+export type ArchiveAssetFact = z.infer<typeof ArchiveAssetFactSchema>;
+
 export const CandidateMaterialsSchema = z.object({
   work_id: z.string().min(1),
   artifact_id: z.string().min(1),
@@ -72,13 +90,16 @@ export const CandidateMaterialsSchema = z.object({
         label: z.string().nullable(),
         read_status: z.enum(["ok", "partial", "truncated"]),
         coverage: z.object({
+          kind: z.string().optional(),
           offset: z.number().int().nonnegative().optional(),
           returned: z.number().int().nonnegative().optional(),
           total: z.number().int().nonnegative().optional(),
         }),
-        text: z.string(),
+        text: z.string().optional(),
+        facts: z.array(ArchiveAssetFactSchema).min(1).optional(),
         chapter_context: z.string().nullable(),
-      }),
+      }).refine((source) => (source.text !== undefined) !== (source.facts !== undefined),
+        { message: "Material evidence must have exactly one content representation" }),
     ]),
   ),
 });

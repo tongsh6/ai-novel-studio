@@ -102,23 +102,19 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert page.source_version == version
       assert page.refs != []
 
-      for %{ref: ref, label: label, byte_range: %{start: start, end: stop}} <- page.refs do
-        assert is_binary(ref) and ref != ""
-        assert is_binary(label) and label != ""
-        assert stop > start
-        assert binary_part(page.text, start, stop - start) != ""
+      if facet in ["characters", "rules", "foreshadowing"] do
+        refute Map.has_key?(page, :text)
+        assert Enum.all?(page.facts, &is_map(&1["data"]))
+        assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
+      else
+        for %{ref: ref, label: label, byte_range: %{start: start, end: stop}} <- page.refs do
+          assert is_binary(ref) and ref != ""
+          assert is_binary(label) and label != ""
+          assert stop > start
+          assert binary_part(page.text, start, stop - start) != ""
+        end
       end
     end
-
-    assert {:ok, %{refs: [%{type: "FORESHADOWING"}], text: fs_text}} =
-             WorkArchiveService.read(work.id, "foreshadowing")
-
-    refute fs_text =~ "[FORESHADOWING]"
-
-    assert {:ok, %{refs: [%{type: "STYLE_RULE"}], text: rules_text}} =
-             WorkArchiveService.read(work.id, "rules")
-
-    refute rules_text =~ "[STYLE_RULE]"
 
     context = %{work_id: work.id, turn_id: "read-test"}
 
@@ -132,16 +128,22 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert {:ok, %{text: profile_text}} = WorkArchiveService.read(work.id, "profile")
     assert profile_text =~ "档案测试"
 
-    assert {:ok, %{text: char_text}} = WorkArchiveService.read(work.id, "characters")
-    assert char_text =~ "周明"
-    assert char_text =~ "叙事角色：配角"
+    assert {:ok, %{facts: [%{"data" => character}]}} =
+             WorkArchiveService.read(work.id, "characters")
 
-    assert {:ok, %{text: fs_text}} = WorkArchiveService.read(work.id, "foreshadowing")
-    assert fs_text =~ "旧怀表"
-    refute fs_text =~ "不应跨作品可见"
+    assert character["name"] == "周明"
+    assert character["narrative_role"] == "SUPPORTING"
 
-    assert {:ok, %{text: rules_text}} = WorkArchiveService.read(work.id, "rules")
-    assert rules_text =~ "冷峻克制"
+    assert {:ok, %{facts: [%{"data" => foreshadowing}]}} =
+             WorkArchiveService.read(work.id, "foreshadowing")
+
+    assert foreshadowing["type"] == "FORESHADOWING"
+    assert Jason.encode!(foreshadowing) =~ "旧怀表"
+    refute Jason.encode!(foreshadowing) =~ "不应跨作品可见"
+
+    assert {:ok, %{facts: [%{"data" => rule}]}} = WorkArchiveService.read(work.id, "rules")
+    assert rule["type"] == "STYLE_RULE"
+    assert rule["content"] =~ "冷峻克制"
 
     assert {:ok, %{text: stats_text}} = WorkArchiveService.read(work.id, "stats")
     assert stats_text =~ "已采纳人物：1"

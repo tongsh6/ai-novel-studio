@@ -5,6 +5,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   alias NovelApplication.{ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
+  alias NovelPersistence.Schemas.Character
 
   alias NovelPersistence.{
     AdoptionRepository,
@@ -15,6 +16,9 @@ defmodule NovelApplication.WorkArchiveService do
 
   @facets ~w(profile structure chapters characters foreshadowing rules stats outline pending)
   @page_chars 6_000
+  @asset_facets ~w(characters rules foreshadowing)
+  @asset_page_bytes 18_000
+  @asset_value_bytes 12_000
 
   @spec facets() :: [String.t()]
   def facets, do: @facets
@@ -59,11 +63,18 @@ defmodule NovelApplication.WorkArchiveService do
 
   def read(work_id, facet, offset)
       when is_binary(work_id) and is_binary(facet) and is_integer(offset) and offset >= 0 do
+    facet = String.trim(facet)
+
     with {:ok, entries} <- snapshot(work_id, facet),
-         {:ok, page} <- page(entries, offset) do
-      {:ok, Map.merge(page, %{facet: String.trim(facet), work_id: work_id})}
+         {:ok, page} <- facet_page(facet, entries, offset) do
+      {:ok, Map.merge(page, %{facet: facet, work_id: work_id})}
     end
   end
+
+  defp facet_page(facet, entries, offset) when facet in @asset_facets,
+    do: asset_page(entries, offset)
+
+  defp facet_page(_, entries, offset), do: page(entries, offset)
 
   @doc "定点设计读取与普通档案共用真实分页和版本机制。"
   def read(work_id, "outline", offset, target_ref) do
@@ -217,10 +228,146 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
-      f when f in @facets -> {:ok, render_facet(work_id, f)}
-      other -> {:error, {:unknown_facet, other, @facets}}
+      f when f in @asset_facets ->
+        rows =
+          case f do
+            "characters" -> characters(work_id)
+            "rules" -> rules(work_id)
+            "foreshadowing" -> foreshadowing(work_id)
+          end
+
+        if rows == [] and not match?(%{id: ^work_id}, profile(work_id)),
+          do: {:error, :work_not_found},
+          else: {:ok, asset_entries(f, rows)}
+
+      f when f in @facets ->
+        {:ok, render_facet(work_id, f)}
+
+      other ->
+        {:error, {:unknown_facet, other, @facets}}
     end
   end
+
+  @doc "Project the actual approved asset fields and their existing literary versions."
+  def asset_entries("characters", rows) do
+    Enum.map(rows, fn row ->
+      %{
+        "ref" => "character:" <> row.id,
+        "material_version" => CreativeMaterialRepo.version("character", row),
+        "data" => Character.profile_values(row)
+      }
+    end)
+  end
+
+  def asset_entries(facet, rows) when facet in ["rules", "foreshadowing"] do
+    Enum.map(rows, fn row ->
+      %{
+        "ref" => "memory:" <> row.id,
+        "material_version" => CreativeMaterialRepo.version("memory", row),
+        "data" =>
+          row
+          |> Map.take([:type, :scope, :summary, :content, :tags])
+          |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+      }
+    end)
+  end
+
+  @doc "Supply whole independent asset facts; only large objects use local field fragments."
+  def asset_page(entries, offset) when is_integer(offset) and offset >= 0 do
+    units = Enum.flat_map(entries, &asset_units/1)
+    total = length(units)
+
+    if offset > 0 and offset >= total do
+      {:error, :offset_out_of_range}
+    else
+      {facts, _bytes} =
+        units
+        |> Enum.drop(offset)
+        |> Enum.reduce_while({[], 2}, fn fact, {acc, bytes} ->
+          cost = byte_size(Jason.encode!(fact)) + if(acc == [], do: 0, else: 1)
+
+          if bytes + cost <= @asset_page_bytes,
+            do: {:cont, {[fact | acc], bytes + cost}},
+            else: {:halt, {acc, bytes}}
+        end)
+
+      facts = Enum.reverse(facts)
+      stop = offset + length(facts)
+
+      if facts == [] and stop < total do
+        {:error, :archive_fact_too_large}
+      else
+        refs =
+          for %{"data" => _} = fact <- facts,
+              do: Map.take(fact, ["ref", "material_version"])
+
+        {:ok,
+         %{
+           facts: facts,
+           refs: refs,
+           source_version: version(entries),
+           offset: offset,
+           returned: length(facts),
+           total: total,
+           next_offset: if(stop < total, do: stop),
+           status: if(offset == 0 and stop == total, do: "ok", else: "partial")
+         }}
+      end
+    end
+  end
+
+  defp asset_units(fact) do
+    if byte_size(Jason.encode!([fact])) <= @asset_page_bytes do
+      [fact]
+    else
+      fields =
+        fact["data"]
+        |> Enum.sort()
+        |> Enum.flat_map(fn {key, value} -> field_parts([key], value) end)
+
+      identity = Map.take(fact, ["ref", "material_version"])
+      count = length(fields)
+
+      fields
+      |> Enum.with_index()
+      |> Enum.map(fn {part, index} ->
+        identity |> Map.merge(part) |> Map.merge(%{"part_index" => index, "part_count" => count})
+      end)
+    end
+  end
+
+  defp field_parts(path, values) when is_list(values) and values != [] do
+    values
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {value, index} -> field_parts(path ++ [index], value) end)
+  end
+
+  defp field_parts(path, value) when is_binary(value) do
+    if byte_size(Jason.encode!(value)) <= @asset_value_bytes do
+      [%{"path" => path, "value" => value}]
+    else
+      # 1000 Unicode code points fit even when every point is JSON-escaped.
+      # Slice the actual field, never a serialized JSON object or a joined directory.
+      {parts, _} =
+        value
+        |> String.codepoints()
+        |> Enum.chunk_every(1000)
+        |> Enum.map_reduce(0, fn points, offset ->
+          text = IO.iodata_to_binary(points)
+
+          {%{
+             "path" => path,
+             "value" => text,
+             "text_offset" => offset,
+             "text_total" => byte_size(value)
+           }, offset + byte_size(text)}
+        end)
+
+      parts
+    end
+  end
+
+  defp field_parts(path, value), do: [%{"path" => path, "value" => value}]
 
   @doc "同一快照的实际字符页与完整条目引用，不将未供应的条目授予模型。"
   def page(entries, offset) when is_integer(offset) and offset >= 0 do
@@ -367,52 +514,6 @@ defmodule NovelApplication.WorkArchiveService do
     ]
   end
 
-  defp render_facet(work_id, "characters") do
-    case characters(work_id) do
-      [] ->
-        [entry("archive:characters", "人物档案", "当前尚无已采纳人物档案。")]
-
-      chars ->
-        Enum.map(chars, fn c ->
-          aliases = if c.aliases != [], do: "（别名：#{Enum.join(c.aliases, "、")}）", else: ""
-          role = if c.role && c.role != "", do: " · #{c.role}", else: ""
-
-          narrative =
-            case c.narrative_role do
-              "PROTAGONIST" -> "主角"
-              "ANTAGONIST" -> "反派"
-              "SUPPORTING" -> "配角"
-              "MINOR" -> "次要角色"
-              "ENSEMBLE_POV" -> "群像视角"
-              _ -> "未设置"
-            end
-
-          summary = if c.summary && c.summary != "", do: "：#{c.summary}", else: ""
-
-          entry(
-            "character:#{c.id}",
-            c.name,
-            "- #{c.name}#{aliases}#{role}（叙事角色：#{narrative}）#{summary}",
-            %{
-              material_version: CreativeMaterialRepo.version("character", c)
-            }
-          )
-        end)
-    end
-  end
-
-  defp render_facet(work_id, "foreshadowing"),
-    do:
-      render_memories(
-        foreshadowing(work_id),
-        "archive:foreshadowing",
-        "伏笔与剧情事实",
-        "当前尚无伏笔或关键剧情事实记录。"
-      )
-
-  defp render_facet(work_id, "rules"),
-    do: render_memories(rules(work_id), "archive:rules", "规则与创作约束", "当前尚无世界规则或风格约束记录。")
-
   defp render_facet(work_id, "stats") do
     s = stats(work_id)
 
@@ -506,21 +607,5 @@ defmodule NovelApplication.WorkArchiveService do
         })
       end)
     end
-  end
-
-  defp render_memories([], ref, label, empty_text), do: [entry(ref, label, empty_text)]
-
-  defp render_memories(items, _ref, label, _empty_text) do
-    Enum.map(items, fn item ->
-      named? = is_binary(item.summary) and item.summary != ""
-      prefix = if named?, do: "#{item.summary}：", else: ""
-
-      entry(
-        "memory:#{item.id}",
-        if(named?, do: item.summary, else: label),
-        "- #{prefix}#{item.content}",
-        %{type: item.type, material_version: CreativeMaterialRepo.version("memory", item)}
-      )
-    end)
   end
 end

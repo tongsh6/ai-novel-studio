@@ -194,7 +194,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: goal.source_ref}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v4")
+        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v5")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("position-read", observation)
@@ -436,7 +436,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
               "read_archive",
               %{"facet" => "outline", "target_ref" => target},
               call,
-              "read_archive/v4"
+              "read_archive/v5"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [observation])
@@ -934,7 +934,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: "author_input:turn"}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v4")
+        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v5")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("pending-read", observation)

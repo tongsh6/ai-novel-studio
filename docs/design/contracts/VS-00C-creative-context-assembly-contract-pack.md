@@ -520,6 +520,14 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 ---
 
+#### S1 人物与记忆资产的具体供给契约（2026-12-11）
+
+首例共用现人物档案与记忆档案读口，characters/rules/foreshadowing 同批迁移，避免规则与伏笔保留重复的记忆渲染实现。现 Character.profile_values、CreativeMaterialRepo 局部业务版本及 WorkArchiveRepo 已采纳/可召回范围为真源。工具仍为 read_archive（新 schema 版本）；在现 Observation.content 的 facts 集合表达结构化对象，每个完整对象含 ref、material_version、data，data 是实际已授权业务字段，不含 Ecto 元数据、作者私密运行状态或重复 summary。记忆资产供 type/scope/summary/content/tags；人物供现 profile 值。空集合是已核存在作品下的无对象事实，非虚构对象；未知作品不可用。
+
+每页按结构化事实实际 JSON 编码大小控制预算（初始 facts 数组上限 18000 UTF-8 bytes，非整个请求的 Token 上限，后者仍由 Provider 容量机制负责）；短对象保持完整。过长对象仅按已知字段和值分片，片段仍含同一 ref/material_version，以及 part_index/part_count、真实 field path/value；过长字符串以 UTF-8 合法字符边界分段，text_offset/text_total 明确该字段内部字节范围，保留所有原字节；数组元素保留实际索引，nil/空数组/空字符串保持区别。无业务对象 JSON 切片、无跨对象拼接。现 offset/next_offset 在上述三个 facet 表示同一有序 facts 序列的单位偏移，coverage.kind=archive_fact_range；其它 facet 暂保持现字符页语义。非零续读仅凭同一作品实际已供应的前页 next_offset 与当前同一 selector/source_version，不以模型自报版本代替。完整对象 source_refs 由同一 fact 派生，部分对象不授完整对象 ref；显式 used_materials/revision/replacement 选择实际 observation_ref 和其事实中的对象 ref，长对象由 ArchiveReadBasis 汇合当前实际可用的同 facet/同快照/同对象局部版本全部真实 part 序列，缺片、异版、隐藏/失效观察均不授资格。现 CreativeMaterialRepo.verify 及采纳事务保持原门；证据 UI 直接消费实际历史对象/片段，允许显示层渲染，旧历史证据仅如实读取原件，不恢复旧资产供应与资格协议。
+
+本切面不新增表/存储格式/通用文档树或新工具；只替代上述三个 facet。原 CRLF 补丁仍用于尚未迁移的字符页，保留为原未提交改动直至对应消费者退役或单独裁决；不以兼容路径恢复上述资产的旧生产格式。
+
 ## 4. 不变量（本契约保护的）
 
 | 编号 | 不变量 | 来源 |

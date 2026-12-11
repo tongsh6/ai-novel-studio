@@ -373,6 +373,10 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **开工七项**：Contract=21/VS-00C/L/M及VS-04；Invariant=内容、身份、来源、覆盖、作者主权与单一权威，最终序列化不改语义；Boundary=现domain/application/persistence/common/agent/web；Consumer=档案/正文工具、实际Provider、材料证据/作者裁决、阅读/编辑/导出；Proof=S1独立产品行为及可达反例，模型供应与文学使用不混签；Driver=现Tauri正常入口，可达才验；Exploration=现实际作品/来源/工具按需，不新增固定全量供给。S0文档交付不代签S1字段定稿或实现。新实体、字段、工具、迁移先查重及必要性，保护作者原件、不为兼容恢复旧体系。不新DB/worktree、不永久写合成数据、不push；本轮未启动模型、桌面或数据库。原CP5、摘要语义、B90及关联义务保留。
 
+**S1 人物与记忆资产首个纵切（2026-12-11，主要机制实现、实模及原生待验）**：基线86ee5a41，具体协议已回写 VS-00C 结构保真 S1，characters/rules/foreshadowing 沿现WorkArchiveRepo、Character.profile_values、CreativeMaterialRepo真实局部版本产生独立事实，移除三个facet原render_facet/render_memories拼接路径。复用read_archive/v5及Observation.content.facts，整对象ref/material_version/data，长对象以实际field path/value/part_index/part_count、字段内UTF-8字节范围分片；facts数组实际JSON编码预算18000 bytes，非整请求Token上限。原offset/next_offset在三facet改为事实单位，续读要求同作品实际供应前页、selector及快照版本，不建游标表或平行材料协议。完整对象引用同一事实派生，长对象由现ArchiveReadBasis核同版真实供应片段齐全，CreativeMaterialBasis绑定/证据及现CreativeMaterialRepo局部版本门继续生效；作者证据API及共享卡片消费实际结构化对象/片段，旧历史原件的证据读取不恢复旧资产的正式材料资格。无新增DB/schema/迁移，不改Provider具体wire或领域存储，不假称消除所有文本坐标。其它facet尚消费现字符页，不为追求一次性删除而破坏现真实消费者。
+
+**S1 实证与差额**：严格编译、format、0 compile-connected cycles、arch_check、typecheck/lint、117前端测试通过。新增无库正反例：同名人物、CRLF/LF/引号/Markdown字面量/组合Unicode、null/数组及原始字段保真、不同真实ref与局部版本、三wire解码facts一致、错作品/未供应对象拒绝、超长字段及数组元素分片、完整同版覆盖后才授资格、缺真实前页/变版续读/失效观察拒绝、实际历史证据及客户端单一内容表示。原未提交CRLF补丁态80项无库全通过；为避免混入尚未替代的其它facet局部修补，S1提交树隔离该补丁并读取原HEAD SessionHistoryTest执行79项，78通过，原CRLF分页5999/6000断言仍失败，未降低判据；原补丁保留，待S2消费链替代后核退役。现唯一dev库生产只读检查《雾渡》正式2人物、1规则、1伏笔：实际字段、对象身份、内容字节、局部版本与权威行相同；AgentTools读取→真实选中RequestIR→CreativeMaterialBasis.bind→CreativeMaterialRepo.verify→当时实际facts证据逐项匹配，错作品与不存在作品拒绝，原50未裁决inbox不变。该检查为应用只读实证，不是真实物理模型调用、原生UI消费或新实际采纳写事务；需库集成测试已迁移相关期望但未执行，不代签。主DB SHA256前后72091c636073fd8f4670e570fc672d1788fad3217d788f56069431524234b1ea，Repo正常关闭，无新库/worktree/模型/桌面/永久数据变更、无新增部署SQL。下一步S2以现概况/章节结构/大纲/候选详情真实消费为依据逐纵切，S1实际模型与原生/采纳证据留后续真实可达验收，不重复已经证明的机制。原CP5、B90及摘要语义差额保留。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。
