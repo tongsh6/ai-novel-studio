@@ -71,6 +71,8 @@
 - 所有原始失败、原预算、调用与 hash 保留，不回签 PASS；B28 既有 scoped 成功与历史完成事实也保留。
 - B87 §21.3 的四项维护核账错误来自 P1 整章重写，影响共享 B28 证据消费者。本任务只是消费者之一，不将 `canon_only_bound_draft_and_receipt`、`auxiliary_rows_unchanged`、`provider_calls_complete`、`provider_request_settings_match` 整体迁成排版债务。
 
+- **P1 新实证（2026-12-11）**：同作品跨会话普通待采纳正文定向修订 run_mxipbkj7_558（art_mxipc38g_6x7），实际 s33 与 s151 的 replacement body 均漏掉选段原末尾 LF，导致两处段间空行减少；独立组合核验范围外字节完全不变，原正式计划/材料依据保留。这是选段内排版控制差额，不是已证明的范围越界；作者代理以文学正确性采纳合成《雾渡》第五章，未实际编辑空行。原件 `artifacts/slice-verify/p1-scenes-20261210/cross-session-fifth-adopted-20261211.json`。沿本任务 CP0 查原段落边界与确定性应用能力是否可共享，不能盲目 trim/补换行而改变作者明确编辑/删除语义，也不为此重开完整 P1 或增加提示补偿。仍 todo。
+
 ## 6. 排期、依赖与恢复
 
 B91 优先于本任务；本任务 CP0 可独立审计，不等待 B91 整项完成。实际工具/预算接口发生变化后，按受影响消费者绑定验证，不建立 B90/B91 的循环依赖。
