@@ -513,13 +513,25 @@ defmodule NovelApplication.SessionHistoryTest do
     no_mutable = fn _, _ -> flunk("proposal is not a mutable work read") end
 
     assert {:ok, actual, _} =
-             SessionHistory.prepare_execution(source, source, commit, no_mutable, read)
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               commit,
+               no_mutable,
+               read,
+               &fixed_formal_basis/1
+             )
 
     assert_receive {:decision_read, []}
     assert_receive {:decision_commit, 5, supplied}
     assert supplied.canonical_ref.sequence == 6
     assert supplied.source_refs == [%{ref: "interaction:decision-1"}]
     assert hd(supplied.blocks).content["author_decisions"] == [action]
+    assert_receive {:decision_commit, 6, basis_message}
+
+    assert hd(basis_message.blocks).content["formal_prose_basis"] ==
+             elem(fixed_formal_basis("work-1"), 1)
+
     assert RequestIR.Scope.active_supply(actual) == Enum.at(messages, 1)
     assert source.messages == messages
 
@@ -536,10 +548,17 @@ defmodule NovelApplication.SessionHistoryTest do
       assert wire =~ "session-b"
     end
 
-    next = %{source | messages: messages ++ [supplied]}
+    next = %{source | messages: messages ++ [supplied, basis_message]}
 
     assert {:ok, again, _} =
-             SessionHistory.prepare_execution(next, next, commit, no_mutable, read)
+             SessionHistory.prepare_execution(
+               next,
+               next,
+               commit,
+               no_mutable,
+               read,
+               &fixed_formal_basis/1
+             )
 
     assert_receive {:decision_read, [^ref]}
     refute_receive {:decision_commit, _, _}, 0
@@ -568,13 +587,21 @@ defmodule NovelApplication.SessionHistoryTest do
     refute Map.has_key?(recorded, "occurred_at")
 
     assert {:ok, historical, _} =
-             SessionHistory.prepare_execution(source, source, commit, no_mutable, fn _, _, _, _ ->
-               {:ok, [recorded]}
-             end)
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               commit,
+               no_mutable,
+               fn _, _, _, _ ->
+                 {:ok, [recorded]}
+               end,
+               &fixed_formal_basis/1
+             )
 
     assert_receive {:decision_commit, 5, stored_resolution}
     assert stored_resolution.source_refs == [%{ref: "interaction:source-interaction"}]
     assert hd(stored_resolution.blocks).content["author_decisions"] == [recorded]
+    assert_receive {:decision_commit, 6, _}
 
     for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
       assert {:ok, body} = RequestIR.Projection.project(historical, target)
@@ -591,7 +618,8 @@ defmodule NovelApplication.SessionHistoryTest do
                source,
                fn _, _ -> {:error, :session_history_changed} end,
                no_mutable,
-               read
+               read,
+               &fixed_formal_basis/1
              )
   end
 
@@ -661,9 +689,16 @@ defmodule NovelApplication.SessionHistoryTest do
     end
 
     assert {:ok, actual, preflight} =
-             SessionHistory.prepare_execution(source, source, commit, resolve, fn _, _, _, _ ->
-               {:ok, []}
-             end)
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               commit,
+               resolve,
+               fn _, _, _, _ ->
+                 {:ok, []}
+               end,
+               &fixed_formal_basis/1
+             )
 
     assert is_function(preflight, 1)
     assert_receive {:resolve, {:archive, "characters"}}
@@ -671,6 +706,8 @@ defmodule NovelApplication.SessionHistoryTest do
     refute_receive {:resolve, _}, 0
     assert_receive {:commit, ^tail, qualifier}
     assert qualifier.canonical_ref.sequence == tail + 1
+    assert_receive {:commit, next_tail, basis_message}
+    assert next_tail == tail + 1
 
     assert hd(qualifier.blocks).content["coverage"] == %{
              "observation:old" => %{"status" => "stale"},
@@ -696,15 +733,19 @@ defmodule NovelApplication.SessionHistoryTest do
     end
 
     # On an unchanged subsequent request, revoked reads never re-enter the lookup set.
-    qualified = %{source | messages: source.messages ++ [qualifier]}
+    qualified = %{source | messages: source.messages ++ [qualifier, basis_message]}
 
     assert {:ok, again, _} =
-             SessionHistory.prepare_execution(qualified, qualified, commit, resolve, fn _,
-                                                                                        _,
-                                                                                        _,
-                                                                                        _ ->
-               {:ok, []}
-             end)
+             SessionHistory.prepare_execution(
+               qualified,
+               qualified,
+               commit,
+               resolve,
+               fn _, _, _, _ ->
+                 {:ok, []}
+               end,
+               &fixed_formal_basis/1
+             )
 
     assert_receive {:resolve, {:archive, "characters"}}
     refute_receive {:resolve, _}, 0
@@ -721,8 +762,142 @@ defmodule NovelApplication.SessionHistoryTest do
                source,
                fn _, _ -> {:error, :session_history_changed} end,
                resolve,
-               fn _, _, _, _ -> {:ok, []} end
+               fn _, _, _, _ -> {:ok, []} end,
+               &fixed_formal_basis/1
              )
+  end
+
+  test "formal prose evolution distinguishes later accepted prose from empty positions and derived facts" do
+    alias NovelPersistence.CreativeMaterialRepo
+
+    first = %{
+      id: "chapter-1",
+      title: "第一章",
+      scene_positions: [
+        %{id: "scene-1", draft_id: "draft-1", revision: 1, has_prose: true}
+      ]
+    }
+
+    second = %{
+      id: "chapter-2",
+      title: "第二章",
+      scene_positions: [
+        %{id: "scene-2", draft_id: "draft-2", revision: 1, has_prose: true}
+      ]
+    }
+
+    empty = %{
+      id: "empty-chapter",
+      title: "预留",
+      scene_positions: [
+        %{id: "empty-scene", draft_id: nil, revision: nil, has_prose: false}
+      ]
+    }
+
+    position = fn chapters ->
+      %{volumes: [%{id: "volume-1", title: "卷", chapters: chapters}]}
+    end
+
+    initial = CreativeMaterialRepo.formal_prose_basis(position.([first]))
+    assert initial["chapter_count"] == 1
+    # New empty positions or derived metadata are not formal prose evolution.
+    non_literary = Map.merge(first, %{summary: "new summary", pending_count: 90, seq: 17})
+    assert CreativeMaterialRepo.formal_prose_basis(position.([empty, non_literary])) == initial
+
+    later = CreativeMaterialRepo.formal_prose_basis(position.([first, second]))
+    assert later["chapter_count"] == 2
+    assert CreativeMaterialRepo.formal_prose_basis_status(initial, {:ok, later}) == :changed
+    assert CreativeMaterialRepo.formal_prose_basis_status(later, {:ok, later}) == :unchanged
+    assert CreativeMaterialRepo.formal_prose_basis_status(nil, {:ok, later}) == :unknown
+
+    assert CreativeMaterialRepo.formal_prose_basis_status(initial, {:error, :unavailable}) ==
+             :unknown
+
+    reordered = CreativeMaterialRepo.formal_prose_basis(position.([second, first]))
+    assert reordered != later
+
+    revised =
+      put_in(first.scene_positions, [
+        %{id: "scene-1", draft_id: "draft-1b", revision: 2, has_prose: true}
+      ])
+
+    assert CreativeMaterialRepo.formal_prose_basis(position.([revised])) != initial
+  end
+
+  test "structured candidate retains the basis actually supplied before judgment, including unknown" do
+    alias NovelApplication.AgentTools
+    alias NovelPersistence.CreativeMaterialRepo
+
+    run = %{
+      run_id: "run-prose-basis",
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1"
+    }
+
+    {source, messages} = history_source(run, "给我一个人物构想", [])
+    parent = self()
+
+    commit = fn sequence, message ->
+      send(parent, {:basis_commit, sequence, message})
+      {:ok, 1}
+    end
+
+    resolve = fn _, _ -> flunk("no mutable observations in this source") end
+    decisions = fn _, _, _, _ -> {:ok, []} end
+    first = elem(fixed_formal_basis("work-1"), 1)
+
+    assert {:ok, actual, _} =
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               commit,
+               resolve,
+               decisions,
+               &fixed_formal_basis/1
+             )
+
+    assert_receive {:basis_commit, 3, basis_message}
+    bound = SessionHistory.supplied_formal_prose_basis(actual)
+    assert Map.delete(bound, "source") == first
+    assert bound["source"] == %{"run_id" => run.run_id, "run_sequence" => 4}
+    assert RequestIR.Scope.active_supply(actual) == Enum.at(messages, 1)
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(actual, target)
+      assert Jason.encode!(wire) =~ first["version"]
+    end
+
+    args = %{"name" => "新角色", "summary" => "未采纳构想", "used_materials" => []}
+
+    context = %{
+      work_id: run.work_id,
+      turn_id: run.parent_turn_ref,
+      session_id: run.session_id,
+      actual_request: actual
+    }
+
+    result = AgentTools.execute("propose_character", args, "call-new-character", context)
+    assert result.observation.status == "ok"
+    assert result.artifact["formal_prose_basis"] == bound
+    assert result.artifact["adoption_status"] == "TENTATIVE"
+
+    # A later read cannot overwrite the earlier candidate's evidence.
+    next = %{source | messages: messages ++ [basis_message]}
+
+    assert {:ok, unknown, _} =
+             SessionHistory.prepare_execution(next, next, commit, resolve, decisions, fn _ ->
+               {:error, :unavailable}
+             end)
+
+    assert_receive {:basis_commit, 4, _}
+    unknown_basis = SessionHistory.supplied_formal_prose_basis(unknown)
+    assert unknown_basis["status"] == "unavailable"
+    refute Map.has_key?(unknown_basis, "version")
+    assert CreativeMaterialRepo.formal_prose_basis_status(unknown_basis, {:ok, first}) == :unknown
+    assert result.artifact["formal_prose_basis"] == bound
+    assert SessionHistory.supplied_formal_prose_basis(source) == nil
   end
 
   test "checkpoint read exposes the exact covered messages, not matches in surrounding text" do
@@ -871,6 +1046,9 @@ defmodule NovelApplication.SessionHistoryTest do
     assert {:error, :invalid_history_offset} =
              SessionHistory.history_page(rows, locator, first.content["total_chars"])
   end
+
+  defp fixed_formal_basis(_work_id),
+    do: {:ok, NovelPersistence.CreativeMaterialRepo.formal_prose_basis(%{volumes: []})}
 
   defp history_source(run, author_text, history) do
     work_ref = %{ref: "work:" <> run.work_id}

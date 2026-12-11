@@ -32,6 +32,43 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   def version(_, _), do: nil
 
+  @doc "Current reachable formal prose evolution evidence; not a judgment of literary consistency."
+  def formal_prose_basis(work_id) when is_binary(work_id) do
+    with {:ok, positions} <- ReadingProjectionRepo.position_snapshot(work_id),
+         do: {:ok, formal_prose_basis(positions)}
+  end
+
+  def formal_prose_basis(%{volumes: volumes}) do
+    chapters =
+      for volume <- volumes,
+          chapter <- volume.chapters,
+          scenes =
+            for(
+              scene <- chapter.scene_positions,
+              scene.has_prose,
+              do: {scene.id, scene.draft_id, scene.revision}
+            ),
+          scenes != [],
+          do: {volume.id, volume.title, chapter.id, chapter.title, scenes}
+
+    %{
+      "scope" => "reachable_formal_prose",
+      "version" => digest({"formal-prose/v1", chapters}),
+      "chapter_count" => length(chapters)
+    }
+  end
+
+  @doc "A changed or unknown basis requires fresh judgment, not automatic invalidation."
+  def formal_prose_basis_status(
+        %{"scope" => "reachable_formal_prose", "version" => prior},
+        {:ok, %{"scope" => "reachable_formal_prose", "version" => current}}
+      )
+      when is_binary(prior) and is_binary(current) do
+    if prior == current, do: :unchanged, else: :changed
+  end
+
+  def formal_prose_basis_status(_, _), do: :unknown
+
   @doc "Resolve the same supplied rule version at proposal time and within the author decision."
   def world_rule_target(work_id, %{
         "kind" => "rules",

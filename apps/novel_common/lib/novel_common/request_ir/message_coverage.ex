@@ -176,13 +176,24 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
         true -> nil
       end
 
+    reason = get_in(message, [:versions, "change_reason"])
+
     not is_nil(replacement_run) and
       Enum.any?(Enum.drop(messages, index + 1), fn candidate ->
-        candidate.role == "scope_update" and
-          get_in(candidate, [:versions, "change_reason"]) not in [
-            "run_transition_committed",
-            "author_question_resolved"
-          ] and
+        replacement_reason = get_in(candidate, [:versions, "change_reason"])
+
+        replaces =
+          if reason == "formal_prose_basis_committed" do
+            replacement_reason == reason
+          else
+            replacement_reason not in [
+              "run_transition_committed",
+              "author_question_resolved",
+              "formal_prose_basis_committed"
+            ]
+          end
+
+        candidate.role == "scope_update" and replaces and
           get_in(candidate, [:canonical_ref, :run_id]) == replacement_run
       end)
   end

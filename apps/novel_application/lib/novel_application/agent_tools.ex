@@ -831,6 +831,17 @@ defmodule NovelApplication.AgentTools do
       "payload" => args
     }
 
+    artifact =
+      if artifact_type in ["character_seed", "world_setting"] and is_nil(source) do
+        Map.put(
+          artifact,
+          "formal_prose_basis",
+          SessionHistory.supplied_formal_prose_basis(context[:actual_request])
+        )
+      else
+        artifact
+      end
+
     %{
       observation: %{
         call_id: call_id,

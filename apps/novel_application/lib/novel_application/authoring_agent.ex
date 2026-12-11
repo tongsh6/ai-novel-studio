@@ -628,6 +628,13 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_archive 的 pending 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
 
+  defp adoption_discussion_effect("formal_prose_basis_changed"),
+    do:
+      "候选提出时的可达正式正文与当前不同，不能仅凭原有材料版本认定仍适用；这不是已发现文学冲突。按实际 candidate_ref 定点读取原候选，以当前章节及相关正式原文重新求证；原采纳未执行，不能只刷新依据或自动修改历史。"
+
+  defp adoption_discussion_effect("formal_prose_basis_unknown"),
+    do: "缺少可核定的候选判断时正式正文变化依据，适用性未知，并不代表有冲突。定点读取真实原候选和当前相关正式作品材料，协作形成明确的当前方案；原采纳未执行。"
+
   defp start_execution(state) do
     owner = self()
     scope = run_scope(state)

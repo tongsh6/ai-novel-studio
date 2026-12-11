@@ -170,6 +170,83 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              inbox.pending_adoptions
   end
 
+  test "later formal prose requires renewed judgment even when selected creative material still matches" do
+    alias NovelPersistence.CreativeMaterialRepo
+
+    {:ok, work} = WorkRepo.create(%{title: "判断依据"})
+
+    assert {:ok, %{chapter_id: first_id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "旧章", "旧章事实。"))
+
+    assert {:ok, old_chapter} = ReadingProjectionRepo.chapter_content(first_id, work.id)
+
+    local = [
+      %{
+        "kind" => "chapter",
+        "ref" => "chapter:" <> first_id,
+        "version" => CreativeMaterialRepo.version("chapter", old_chapter),
+        "observation_refs" => ["observation:fixture-actual-chapter"]
+      }
+    ]
+
+    assert {:ok, before} = CreativeMaterialRepo.formal_prose_basis(work.id)
+
+    artifact = %{
+      artifact_type: "world_setting",
+      title: "构想",
+      formal_prose_basis: before,
+      payload: %{
+        "title" => "构想",
+        "content" => "可能的世界设定",
+        "category" => "world_rule",
+        "material_basis" => local
+      }
+    }
+
+    {row, action} = propose_fixture(work.id, artifact)
+    # A new tentative candidate does not change the formal prose basis.
+    {fresh_row, fresh_action} =
+      propose_fixture(work.id, %{
+        artifact
+        | title: "另一构想",
+          payload: Map.merge(artifact.payload, %{"title" => "另一构想", "content" => "另一个新设定"})
+      })
+
+    assert {:ok, ^before} = CreativeMaterialRepo.formal_prose_basis(work.id)
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, fresh_row.session_id, fresh_action)
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "后文", "新的正式事实。"))
+
+    assert :ok = CreativeMaterialRepo.verify(work.id, local)
+    assert {:ok, current} = CreativeMaterialRepo.formal_prose_basis(work.id)
+    refute before == current
+
+    rules = WorkArchiveRepo.rules(work.id)
+
+    assert {:error, {:adoption_discussion_required, source}} =
+             AdoptionRepository.decide(work.id, row.session_id, action)
+
+    assert source["reason"] == "formal_prose_basis_changed"
+    assert source["candidate_ref"] == "artifact:" <> action["target_ref"]
+    assert source["previous_formal_prose_basis"] == before
+    assert source["current_formal_prose_basis"] == current
+    assert WorkArchiveRepo.rules(work.id) == rules
+
+    assert Enum.any?(
+             AdoptionRepository.inbox(work.id).pending_adoptions,
+             &(&1["artifact_id"] == action["target_ref"])
+           )
+
+    {unknown_row, unknown_action} =
+      propose_fixture(work.id, %{artifact | formal_prose_basis: nil})
+
+    assert {:error, {:adoption_discussion_required, %{"reason" => "formal_prose_basis_unknown"}}} =
+             AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
+  end
+
   test "committed decisions retain their real action session and are discoverable only in the correct work and related session" do
     alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
 

@@ -486,6 +486,50 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp reconsideration_gate(
+         work_id,
+         row,
+         %{"artifact_type" => type, "payload" => payload} = entry,
+         action_id,
+         action_type,
+         author_edit
+       )
+       when type in @structured_creative_types do
+    # The original verified literal registration is an explicit author operation,
+    # not a model's judgment of the work. Its existing write gates still apply.
+    if payload["origin"] == "author_verbatim" do
+      :ok
+    else
+      current = CreativeMaterialRepo.formal_prose_basis(work_id)
+      recorded = entry["formal_prose_basis"]
+
+      case CreativeMaterialRepo.formal_prose_basis_status(recorded, current) do
+        :unchanged ->
+          :ok
+
+        status ->
+          reason =
+            if status == :changed,
+              do: "formal_prose_basis_changed",
+              else: "formal_prose_basis_unknown"
+
+          details = %{
+            "previous_formal_prose_basis" => recorded,
+            "current_formal_prose_basis" =>
+              case current do
+                {:ok, value} -> value
+                _ -> nil
+              end
+          }
+
+          details =
+            if author_edit == %{}, do: details, else: Map.put(details, "author_edit", author_edit)
+
+          discussion_required(work_id, row, entry, action_id, action_type, reason, details)
+      end
+    end
+  end
+
   defp reconsideration_gate(_, _, _, _, _, _), do: :ok
 
   defp discussion_required(work_id, row, entry, action_id, action_type, reason, details \\ %{}) do
