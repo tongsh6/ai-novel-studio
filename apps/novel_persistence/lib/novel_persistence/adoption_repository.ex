@@ -219,12 +219,77 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp decide_current(work_id, session_id, action) do
     with {:ok, session} <- author_session(work_id, session_id) do
-      if field(action, :action_type) == AuthorActionInput.remove_empty_chapter_type() do
-        correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
-      else
-        decide_artifact(work_id, session_id, action)
+      case replay_discussion(work_id, session_id, action) do
+        :new ->
+          if field(action, :action_type) == AuthorActionInput.remove_empty_chapter_type() do
+            correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
+          else
+            decide_artifact(work_id, session_id, action)
+          end
+
+        receipt ->
+          receipt
       end
     end
+  end
+
+  # The existing committed author input owns a transferred submission.
+  # Replaying it must never become a new canon mutation, even after resolution.
+  defp replay_discussion(work_id, session_id, action) do
+    case field(action, :discussion_submission_id) do
+      nil ->
+        :new
+
+      id when is_binary(id) ->
+        if Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, id) and
+             field(action, :action_type) in ["accept", "edit_then_accept"] do
+          case InteractionRepo.author_submission({work_id, session_id}, id) do
+            nil ->
+              :new
+
+            %Interaction{
+              content: %{
+                "submission" => %{"kind" => "adoption_reconsideration", "source" => source},
+                "agent_run_id" => run_id
+              }
+            }
+            when is_binary(run_id) ->
+              if same_discussion_action?(source, action) do
+                {:ok,
+                 %{
+                   action_status: "discussion_started",
+                   duplicate: true,
+                   receipt_id: id,
+                   turn_id: id,
+                   run_id: run_id,
+                   source_turn_ref: source["source_turn_ref"],
+                   target_artifact_ref: field(action, :target_ref)
+                 }}
+              else
+                {:error, :submission_conflict}
+              end
+
+            _ ->
+              {:error, :submission_conflict}
+          end
+        else
+          {:error, :invalid_submission_id}
+        end
+
+      _ ->
+        {:error, :invalid_submission_id}
+    end
+  end
+
+  defp same_discussion_action?(source, action) do
+    target = field(action, :target_ref)
+
+    is_binary(target) and source["candidate_ref"] == "artifact:" <> target and
+      source["source_turn_ref"] == field(action, :source_turn_ref) and
+      source["action_id"] == field(action, :action_id) and
+      source["action_type"] == field(action, :action_type) and
+      (source["author_edit"] || %{}) ==
+        InteractionRepo.stringify_keys(field(action, :payload) || %{})
   end
 
   defp author_session(work_id, session_id) do
@@ -332,7 +397,7 @@ defmodule NovelPersistence.AdoptionRepository do
         true ->
           with :ok <- verify_author_source(work_id, entry),
                {:ok, effective, status, extra} <- adoption_input(entry, action),
-               :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type),
+               :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type, extra),
                {:ok, effect} <- adopt_effect(work_id, effective, status) do
             commit_decision(
               work_id,
@@ -353,37 +418,42 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   # An occupied exact target proves only that the original create cannot run.
-  # The ordinary accept click may express a new authoring goal, not a canon write.
+  # The author action may express a new authoring goal, not a canon write.
   defp reconsideration_gate(
          work_id,
          row,
          %{"artifact_type" => "prose_fragment", "payload" => payload} = entry,
          action_id,
-         "accept"
-       ) do
+         action_type,
+         author_edit
+       )
+       when action_type in ["accept", "edit_then_accept"] do
     if ProseRepository.creation_target_occupied?(work_id, payload) do
-      {:error,
-       {:adoption_discussion_required,
-        %{
-          "work_id" => work_id,
-          "candidate_ref" => "artifact:" <> entry["artifact_id"],
-          "source_interaction_ref" => "interaction:" <> row.id,
-          "source_session_id" => row.session_id,
-          "source_turn_ref" => row.turn_id,
-          "action_id" => action_id,
-          "action_type" => "accept",
-          "title" => entry["title"] || "正文候选",
-          "adoption_status" => "TENTATIVE",
-          "chapter_ref" => "chapter:" <> payload["chapter_id"],
-          "scene_ref" => "scene:" <> payload["scene_id"],
-          "reason" => "prose_creation_target_occupied"
-        }}}
+      source = %{
+        "work_id" => work_id,
+        "candidate_ref" => "artifact:" <> entry["artifact_id"],
+        "source_interaction_ref" => "interaction:" <> row.id,
+        "source_session_id" => row.session_id,
+        "source_turn_ref" => row.turn_id,
+        "action_id" => action_id,
+        "action_type" => action_type,
+        "title" => entry["title"] || "正文候选",
+        "adoption_status" => "TENTATIVE",
+        "chapter_ref" => "chapter:" <> payload["chapter_id"],
+        "scene_ref" => "scene:" <> payload["scene_id"],
+        "reason" => "prose_creation_target_occupied"
+      }
+
+      source =
+        if author_edit == %{}, do: source, else: Map.put(source, "author_edit", author_edit)
+
+      {:error, {:adoption_discussion_required, source}}
     else
       :ok
     end
   end
 
-  defp reconsideration_gate(_, _, _, _, _), do: :ok
+  defp reconsideration_gate(_, _, _, _, _, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
   # receipt insert rolls back the candidate resolution and the canon effect.

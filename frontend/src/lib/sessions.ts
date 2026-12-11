@@ -23,6 +23,13 @@ export interface SessionTranscriptEntry {
   role: "user" | "assistant" | "system";
   text: string;
   submission_id?: string | null;
+  author_adoption_intent?: {
+    candidate_ref: string;
+    source_turn_ref: string;
+    action_id: string;
+    action_type: "accept" | "edit_then_accept";
+    author_edit?: { edited_content: string };
+  } | null;
   agent_run_id?: string | null;
   turn_result: Record<string, unknown> | null;
   inserted_at?: string | null;
@@ -241,7 +248,10 @@ export function transcriptToChatMessages(
       sessionId: entry.session_id ?? null,
       clientMessageId: entry.submission_id ?? undefined,
       role: entry.role as "user" | "assistant",
-      text: entry.text,
+      text: entry.author_adoption_intent?.author_edit
+        ? entry.text + "\n\n【作者实际编辑内容】\n" +
+          entry.author_adoption_intent.author_edit.edited_content
+        : entry.text,
       turnId: entry.turn_id,
       agentRunId: entry.agent_run_id ?? null,
       turnResult: entry.turn_result ? parseIncomingTurnResult(entry.turn_result) : undefined,

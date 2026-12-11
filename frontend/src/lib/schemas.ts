@@ -445,14 +445,20 @@ const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
   action_type: true,
 });
+const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.enum(["accept", "discard"]),
-    discussion_submission_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+    action_type: z.literal("accept"),
+    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal("discard"),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("edit_then_accept"),
+    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: z.union([
       z.object({ edited_content: z.string() }),
       z.object({ edited_items: z.array(EditedProseItemSchema).min(1) }),

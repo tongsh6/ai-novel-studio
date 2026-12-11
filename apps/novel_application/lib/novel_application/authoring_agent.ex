@@ -70,14 +70,15 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  @doc "Receive an actual validated author accept action requiring a new dialogue, not another write."
+  @doc "Receive an actual validated author adoption action requiring a new dialogue, not another write."
   def start_adoption_discussion(work_id, session_id, turn_id, %{"work_id" => work_id} = source) do
     with true <-
            (is_binary(turn_id) and Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, turn_id)) ||
              {:error, :invalid_submission_id},
          {:ok, session_id} <- resolve_session_id(work_id, session_id) do
       # This is the visible action label, not a fabricated free-text instruction.
-      text = "【候选操作】采纳：" <> source["title"]
+      label = if source["action_type"] == "edit_then_accept", do: "修改后采纳", else: "采纳"
+      text = "【候选操作】#{label}：" <> source["title"]
       submission = %{"kind" => "adoption_reconsideration", "source" => source}
       start_author_turn(work_id, session_id, turn_id, text, submission, source)
     end

@@ -329,7 +329,8 @@ export function sendAuthorAction(
 ): Promise<AuthorActionResult> {
   const command = AuthorDecisionCommandSchema.safeParse({
     ...action,
-    ...(action.action_type === "accept" && discussionSubmissionId
+    ...((action.action_type === "accept" || action.action_type === "edit_then_accept") &&
+    discussionSubmissionId
       ? { discussion_submission_id: discussionSubmissionId }
       : {}),
     ...(editedContent === undefined

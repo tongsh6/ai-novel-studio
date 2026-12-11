@@ -183,6 +183,40 @@ describe("author decision wait follows real scoped facts", () => {
     expect(w.actionFrames()).toHaveLength(1);
   });
 
+  it("preserves actual edited bytes and handoff identity on an edited adoption", async () => {
+    const { w, start } = setup();
+    const edited = "作者实际修改。\r\n\r\n保留段落。 ";
+    const result = start(action("a", "edit_then_accept"), new AbortController(), edited, "message-edited");
+    expect(w.actionFrames()[0].payload).toMatchObject({
+      action: {
+        action_type: "edit_then_accept", target_ref: "a",
+        discussion_submission_id: "message-edited",
+        payload: { edited_content: edited },
+      },
+    });
+    w.reply(0, "ok", {
+      received: true, action_status: "discussion_started", duplicate: false,
+      receipt_id: "message-edited", turn_id: "message-edited", run_id: "run-edited",
+    });
+    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
+  it("distinguishes a deferred handoff from an adoption and does not send another request", async () => {
+    const { w, start } = setup();
+    const result = start(action("a", "edit_then_accept"), new AbortController(), "作者编辑");
+    expect(w.actionFrames()[0].payload).toMatchObject({
+      action: { action_type: "edit_then_accept", payload: { edited_content: "作者编辑" } },
+    });
+    expect(w.actionFrames()[0].payload).not.toHaveProperty("action.discussion_submission_id");
+    w.reply(0, "ok", {
+      received: true, action_status: "discussion_required", duplicate: false,
+      receipt_id: "receipt-deferred",
+    });
+    expect(await result).toBe(WORKBENCH.adoptionDiscussionRequired);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
   it("recovers a lost handoff reply from the exact committed author submission without replay", async () => {
     const { w, client, start, setServer } = setup();
     const result = start(action("a"), new AbortController(), undefined, "message-review");
@@ -192,12 +226,34 @@ describe("author decision wait follows real scoped facts", () => {
     current.transcript = [{
       id: "author-row", turn_id: "message-review", submission_id: "message-review",
       agent_run_id: "run-review", role: "user", text: "【候选操作】采纳：旧稿",
+      author_adoption_intent: {
+        candidate_ref: "artifact:a", source_turn_ref: "turn:a",
+        action_id: "accept:a", action_type: "accept",
+      },
       turn_result: null,
     }];
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
     expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
+  it("does not reconcile an unrelated author submission as a transferred adoption", async () => {
+    const { w, client, start, setServer } = setup();
+    const result = start(action("a"), new AbortController(), undefined, "message-review");
+    w.disconnect();
+    await Promise.resolve();
+    const current = snapshot();
+    current.transcript = [{
+      id: "unrelated-row", turn_id: "message-review", submission_id: "message-review",
+      agent_run_id: "unrelated-run", role: "user", text: "普通作者消息",
+      turn_result: null,
+    }];
+    setServer(current);
+    w.rejoin();
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toBe(WORKBENCH.adoptionUnknownNotice);
     expect(w.actionFrames()).toHaveLength(1);
   });
 

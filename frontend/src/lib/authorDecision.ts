@@ -120,13 +120,23 @@ export function submitAuthorDecision(
             discussionSubmissionId &&
             snapshot?.work_id === workId &&
             snapshot.session.id === sessionId &&
-            snapshot.transcript.some(
-              (entry) =>
+            snapshot.transcript.some((entry) => {
+              const intent = entry.author_adoption_intent;
+              return (
                 entry.role === "user" &&
                 entry.turn_id === discussionSubmissionId &&
                 entry.submission_id === discussionSubmissionId &&
-                Boolean(entry.agent_run_id),
-            )
+                Boolean(entry.agent_run_id) &&
+                intent != null &&
+                intent.candidate_ref === "artifact:" + action.target_ref &&
+                intent.source_turn_ref === action.source_turn_ref &&
+                intent.action_id === action.action_id &&
+                intent.action_type === action.action_type &&
+                (typeof editedContent === "string"
+                  ? intent.author_edit?.edited_content === editedContent
+                  : editedContent === undefined && intent.author_edit === undefined)
+              );
+            })
           ) {
             finish(WORKBENCH.adoptionDiscussionStarted);
             return;
