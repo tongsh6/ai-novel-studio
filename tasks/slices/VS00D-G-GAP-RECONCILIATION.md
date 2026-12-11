@@ -271,6 +271,14 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 完整证据 `artifacts/slice-verify/p1-scenes-20261210/new-session-continuity-20261211.json`（374203 bytes，SHA256 `87c80e59d233a047ae08706ea90630a64bffb4d182a3dcd3979f9b2dd602571f`）：两轮真实 canonical、27次物理请求哈希/实际 token/工具目录与旧精确原话和候选 ID 缺席核对、同一作品正式稿哈希、原候选及来源、会话记录和原生档案观察。保留当前新会话和旧历史；不新建库/worktree、不改生产代码或模型设置、未动借用 Splash。当前通过新会话恢复正常请求准入，旧会话容量问题仍未修复；B95 专项保持延期，不因这一实验宣称长历史供给问题已解决。
 
+#### 会话初始化与跨会话协作实施（2026-12-11，doing）
+
+作者确认确定性初始化 + 按需探索，不新增初始化 Agent 或交接摘要。Contract：06 §5.1 / AU03-C2 / VS-04 / 现有 RequestIR scope 与档案 read；Invariant：新会话零复制，最新作品导航概况不冒充正文/任务/已确认候选，候选目录工作作品隔离，原材料追溯不因换会话而改变，正式写入仍由作者裁决。Boundary：现 WorkArchiveRepo/ReadingProjectionRepo/AdoptionRepository → 会话 view 与 SessionHistory → AgentTools 和桌面空态；不建新实体、写口或工作上下文状态机。Consumer：实际新会话及每轮首个模型请求、作品档案和空白会话作者引导。Proof：独立定义非空作品新会话、真空作品、只有待采纳资产、未挂接/空章等导航状态；候选目录只供应同作品真实待裁决记录，不供应正文、不授文学材料资格；同题两份不自动合并；纯直测及原生实际请求/交互分别留证。Acceptance Driver：实际 Mac Tauri 窗口通过自然作者行为，UI 不含验收感知。Exploration：现 read_archive 扩展待采纳目录，真实 source ref 由现 inbox 产生，后续按需读/局部修订，原材料按版本和来源核定。顺序 CP1 概况与会话创建/首轮底座；CP2 同源作品候选发现；CP3 跨会话读取、修订、材料证据追溯及正式采纳；CP4 空态与真实原生完整验收（空态可随 CP1 同批实现）。不重开 B87，不启动 B95 专项；其它正文候选形状与完整 P1 验收保持。
+
+**CP1/CP2 代码与直接验证检查点（2026-12-11，原生验收未闭环）**：`WorkArchiveRepo.creation_overview` 沿现 `position_snapshot` 取得实际可达结构与当前稿件存在性，复用正式人物/记忆统计筛选，不加载正式正文全文；`SessionHistory.minimal_base_messages` 每个实际 Run 读取作品身份、精简进度及当前 inbox 待采纳数量，绑定现 work ref，不自动创建初始化 Run 或继承旧目标。会话 view 同源供应 work_overview，利用已有 inbox 数量区分新作品、已有资产、只有候选、未知读取，现空白会话入口给出自然创作引导，不另建 UI 状态源。`read_archive` 增加 pending facet，按唯一 inbox 交付顺序分页实际候选 ref、标题、类型、提案时章号、来源会话/回合等导航信息；不提供候选 body、拟建章场 ID 或正式文学材料版本；同题多份仍各自独立，沿现 page 保证短条目完整引用不因分页而丢失，长条目维持字符分页。当前候选原文仍沿既有 read_prose_candidate 同源会话限制，CP3 需完成真实跨会话读取、定向派生与旧材料观察归属，不能把本次发现通过冒充完整协作。
+
+**直接验证**：后端无库 `mix run --no-start` 加载现 ProseRevisionTest、StructureToolTest、CreativeMaterialBasisTest、WorkArchiveDirectoryTest 共33项通过；新例覆盖空位置/已有正文/未知卷、真实 scope 中有限 work overview、45项跨页完整候选 ref/同题不同来源/候选不能作为正式文学材料。初次分页夹具因短测试 ID 未实际跨页，改用符合现真实长度的来源 ID 后通过，未删断言。严格编译、格式、compile-connected 0 cycles、arch_check、diff check 通过；前端 typecheck、lint、14个测试文件103项通过，含真实 ConversationTimeline 空会话已有作品、只有候选、空作品和未知状态。SQLite mode=ro 核实际《雾渡》四章/四场/两人物/两记忆、原四正文哈希及旧 EXITED/新 ACTIVE，再以生产 pending_entries/page 和 minimal_base_messages 纯投影处理独立读取的真实记录，45候选跨2页无遗漏，两份第五章均为原会话 TENTATIVE；不提供候选正文或正式文学版本，真实概况输入投影成功。此为真实数据纯能力证明，不是新后端真实 DB/模型请求/桌面操作验收。现 inbox 仍沿既有权威 interaction 记录读取，不为初始化另建索引或摘要表；未作性能专项。未新库/worktree、不改合成作品或真实作者数据、不重启既有应用/借用模型。原生后端未重载本次实现；旧启动作业 wc_job_P3RZ1dOdMKO6RJGk 达到3600秒预算而超时，遗留本项目 BEAM 95527/Tauri-Vite 95557 孤儿进程组。核对项目 cwd、进程归属、无活动创作及无可见小说工作台窗口后正常 TERM 回收两组、失效启动 overlay；4657/5768 释放，常驻库 WAL/SHM 正常收口，借用 Splash 89914 保持运行，未重启应用。启动器超时未收回子进程是实际工程资源问题，后续原生验收选择有明确生命周期的现有启动入口并复查收尾，不将本次人工回收视为启动器机制已修。完整 CP1–4/P1 仍 doing；下次先闭环 CP3 再加载新版本自然作者验证。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。
