@@ -751,6 +751,80 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert closed["adoption_status"] == "DISCARDED"
   end
 
+  test "a selected adopted solution ends attention only after explicit author closure" do
+    alias NovelPersistence.AdoptionRepository
+
+    entry = %{
+      "artifact_id" => "old",
+      "artifact_type" => "world_setting",
+      "adoption_status" => "TENTATIVE",
+      "requires_adoption" => true,
+      "source_interaction_id" => "row",
+      "source_session_id" => "session",
+      "source_turn_ref" => "turn",
+      "payload" => %{"content" => "旧构想。"},
+      "available_actions" => [%{"action_id" => "accept:old", "action_type" => "accept"}]
+    }
+
+    solution = %{
+      "artifact_ref" => "artifact:new",
+      "decision_ref" => "interaction:adopted",
+      "title" => "已采纳方案",
+      "source_delivered_at" => "2026-12-11T12:00:00Z"
+    }
+
+    independent =
+      Map.merge(entry, %{"artifact_id" => "independent", "source_interaction_id" => "other-row"})
+
+    solutions = %{"artifact:old" => [solution]}
+
+    before =
+      AdoptionRepository.inbox_projection([entry, independent], MapSet.new(), %{}, solutions)
+
+    assert before.current_decision_count == 2
+    [offered, other] = before.pending_adoptions
+    refute offered["attention_reason"]
+
+    assert [close] =
+             Enum.filter(offered["available_actions"], &(&1["action_type"] == "close_candidate"))
+
+    assert close["solution"] == solution
+    refute Enum.any?(other["available_actions"], &(&1["action_type"] == "close_candidate"))
+
+    closure = %{
+      "artifact_ref" => "artifact:old",
+      "source_interaction_id" => "row",
+      "source_session_id" => "session",
+      "source_turn_ref" => "turn",
+      "action_id" => close["action_id"],
+      "action_type" => "close_candidate",
+      "revision" => 1,
+      "deferred" => false,
+      "decision_ref" => "interaction:closure",
+      "session_id" => "active",
+      "solution" => solution
+    }
+
+    after_close =
+      AdoptionRepository.inbox_projection(
+        [entry, independent],
+        MapSet.new(),
+        %{"artifact:old" => closure},
+        solutions
+      )
+
+    assert after_close.current_decision_count == 1
+    assert after_close.reference_candidate_count == 1
+    assert after_close.resolved_adoptions == []
+    [closed, unaffected] = after_close.pending_adoptions
+    assert closed["adoption_status"] == "TENTATIVE"
+    assert closed["attention_reason"] == "author_resolved_by_successor"
+    assert closed["payload"] == entry["payload"]
+    assert closed["author_attention"]["solution"] == solution
+    assert Enum.map(closed["available_actions"], & &1["action_type"]) == ["discuss_candidate"]
+    refute unaffected["attention_reason"]
+  end
+
   test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
     alias NovelApplication.{AgentTools, CreativeMaterialBasis}
     alias NovelCommon.RequestIR

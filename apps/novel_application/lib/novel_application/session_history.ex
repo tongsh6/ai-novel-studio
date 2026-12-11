@@ -277,6 +277,61 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
+  @doc "The actual supplied original reconsideration goal, not an assertion of literary replacement."
+  def supplied_reconsideration(%RequestIR{supply: %{}, run: run, messages: messages}) do
+    work = run[:work_id]
+    session = run[:session_id]
+    run_id = run[:run_id]
+    turn = run[:parent_turn_ref]
+
+    with true <- Enum.all?([work, session, run_id, turn], &is_binary/1),
+         goal = "author_input:" <> turn,
+         ^goal <- get_in(run, [:goal, "source_ref"]),
+         true <-
+           Enum.any?(messages, fn message ->
+             get_in(message, [:canonical_ref, :run_id]) == run_id and
+               match?(%{ref: ^goal}, MessageCoverage.author_source(message, run))
+           end) do
+      Enum.find_value(messages, fn
+        %{
+          role: "scope_update",
+          provenance: "application",
+          canonical_ref: %{work_id: ^work, session_id: ^session, run_id: ^run_id},
+          blocks: [
+            %{
+              content: %{
+                "work_id" => ^work,
+                "turn_id" => ^turn,
+                "context" => %{
+                  "author_adoption_intent" =>
+                    %{"work_id" => ^work, "candidate_ref" => "artifact:" <> _} = intent
+                }
+              }
+            }
+          ]
+        } ->
+          %{
+            "work_id" => work,
+            "session_id" => session,
+            "run_id" => run_id,
+            "turn_ref" => turn,
+            "source" =>
+              Map.take(
+                intent,
+                ~w(candidate_ref source_interaction_ref source_session_id source_turn_ref action_id action_type)
+              )
+          }
+
+        _ ->
+          nil
+      end)
+    else
+      _ -> nil
+    end
+  end
+
+  def supplied_reconsideration(_), do: nil
+
   @doc "Actual proposal receipts delivered after the supplied current author goal."
   def current_goal_proposals(%RequestIR{supply: %{}, run: run} = request) do
     goal = get_in(run, [:goal, "source_ref"])

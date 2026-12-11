@@ -186,6 +186,12 @@ export const WORKBENCH = {
   adoptionResume: "恢复待处理",
   adoptionDeferredNotice: "已暂缓该候选，未改变作品或采纳状态。",
   adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
+  adoptionClosed: "事项已结束 · 原稿保留",
+  adoptionClosedNotice: "已按你选择的已采纳方案结束原事项，原候选与裁决状态保留。",
+  adoptionCloseWith: (title: string, deliveredAt: string) =>
+    `以《${title}》（${deliveryTime(deliveredAt)}）结束原事项`,
+  adoptionClosedEffect: (title: string, deliveredAt: string) =>
+    `你已选择已采纳方案《${title}》（${deliveryTime(deliveredAt)} 交付）结束此事项。原稿尚未采纳，仍可重新讨论。`,
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",

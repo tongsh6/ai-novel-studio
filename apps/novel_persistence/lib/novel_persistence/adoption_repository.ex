@@ -41,7 +41,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @decision_actions ["accept", "edit_then_accept", "discard"]
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
-  @attention_actions ["defer_candidate", "resume_candidate"]
+  @attention_actions ["defer_candidate", "resume_candidate", "close_candidate"]
   @structured_creative_types ["character_seed", "world_setting"]
 
   @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
@@ -78,7 +78,12 @@ defmodule NovelPersistence.AdoptionRepository do
           MapSet.new()
         end
 
-      inbox_projection(entries, occupied, InteractionRepo.candidate_attentions(work_id))
+      inbox_projection(
+        entries,
+        occupied,
+        InteractionRepo.candidate_attentions(work_id),
+        accepted_reconsiderations(work_id, entries)
+      )
     end
 
     if Repo.in_transaction?() do
@@ -90,7 +95,7 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "Project actual revision families and proven occupied creation targets, without rewriting decisions."
-  def inbox_projection(entries, occupied \\ MapSet.new(), attentions \\ %{}) do
+  def inbox_projection(entries, occupied \\ MapSet.new(), attentions \\ %{}, solutions \\ %{}) do
     sources = Map.new(entries, &{"artifact:" <> &1["artifact_id"], &1})
 
     {pending, resolved} =
@@ -116,7 +121,9 @@ defmodule NovelPersistence.AdoptionRepository do
         group = revision_root(ref, sources, MapSet.new())
         entry = Map.put(entry, "decision_group_ref", group)
 
-        project_attention(entry, occupied, attentions[ref])
+        entry
+        |> project_attention(occupied, attentions[ref])
+        |> offer_closure(solutions[ref] || [])
       end)
       |> Enum.split_with(&(&1["adoption_status"] == "TENTATIVE"))
 
@@ -127,11 +134,142 @@ defmodule NovelPersistence.AdoptionRepository do
       resolved_adoptions: resolved,
       current_decision_count: current |> Enum.uniq_by(& &1["decision_group_ref"]) |> length(),
       reference_candidate_count:
-        Enum.count(inactive, &(&1["attention_reason"] == "prose_creation_target_occupied")),
+        Enum.count(
+          inactive,
+          &(&1["attention_reason"] in [
+              "prose_creation_target_occupied",
+              "author_resolved_by_successor"
+            ])
+        ),
       deferred_candidate_count:
         Enum.count(inactive, &(&1["attention_reason"] == "author_deferred"))
     }
   end
+
+  # Only a real adopted proposal, real origin submission and actual committed
+  # decision can offer the author a possible closure. This is not semantic equivalence.
+  defp accepted_reconsiderations(work_id, entries) do
+    sources = Map.new(entries, &{"artifact:" <> &1["artifact_id"], &1})
+
+    accepted =
+      Enum.filter(entries, fn entry ->
+        entry["adoption_status"] in ["ACCEPTED", "EDITED_ACCEPTED"] and
+          is_map(entry["reconsideration_context"])
+      end)
+
+    decisions =
+      case accepted do
+        [] ->
+          []
+
+        [first | _] ->
+          refs = Enum.map(accepted, &("artifact:" <> &1["artifact_id"]))
+
+          InteractionRepo.committed_adoption_decisions(
+            work_id,
+            first["source_session_id"],
+            refs,
+            []
+          )
+      end
+
+    Enum.reduce(accepted, %{}, fn successor, acc ->
+      with %{
+             "work_id" => ^work_id,
+             "session_id" => session,
+             "run_id" => run,
+             "turn_ref" => turn,
+             "source" => %{"candidate_ref" => original_ref} = source
+           } <-
+             successor["reconsideration_context"],
+           true <-
+             successor["source_session_id"] == session and successor["source_turn_ref"] == turn,
+           %{"adoption_status" => "TENTATIVE"} = original <- sources[original_ref],
+           true <-
+             original["artifact_id"] != successor["artifact_id"] and
+               original["artifact_type"] == successor["artifact_type"] and
+               readable_reference?(original),
+           true <-
+             original["source_session_id"] == source["source_session_id"] and
+               original["source_turn_ref"] == source["source_turn_ref"] and
+               "interaction:" <> original["source_interaction_id"] ==
+                 source["source_interaction_ref"],
+           %Interaction{
+             content: %{
+               "agent_run_id" => ^run,
+               "submission" => %{"kind" => "adoption_reconsideration", "source" => intent}
+             }
+           } <-
+             InteractionRepo.author_submission({work_id, session}, turn),
+           true <-
+             intent["work_id"] == work_id and
+               Map.take(
+                 intent,
+                 ~w(candidate_ref source_interaction_ref source_session_id source_turn_ref action_id action_type)
+               ) == source,
+           %{} = decision <-
+             Enum.find(decisions, fn fact ->
+               fact["artifact_ref"] == "artifact:" <> successor["artifact_id"] and
+                 fact["source_interaction_id"] == successor["source_interaction_id"] and
+                 fact["source_session_id"] == session and fact["source_turn_ref"] == turn and
+                 fact["source_tool_result_ref"] == successor["source_tool_result_ref"] and
+                 fact["adoption_status"] == successor["adoption_status"] and
+                 fact["action_type"] in ["accept", "edit_then_accept"] and
+                 is_map(fact["adopted_effect"])
+             end) do
+        solution = %{
+          "artifact_ref" => "artifact:" <> successor["artifact_id"],
+          "title" => successor["title"] || "已采纳方案",
+          "source_delivered_at" => successor["source_delivered_at"],
+          "decision_ref" => "interaction:" <> decision["decision_id"]
+        }
+
+        Map.update(acc, original_ref, [solution], &(&1 ++ [solution]))
+      else
+        _ -> acc
+      end
+    end)
+  end
+
+  defp readable_reference?(%{"artifact_type" => "prose_fragment", "payload" => payload}),
+    do: match?({:ok, _}, ProseCandidate.revision_body(payload))
+
+  defp readable_reference?(%{"artifact_type" => type, "payload" => payload}),
+    do: type in @structured_creative_types and is_map(payload)
+
+  defp readable_reference?(_), do: false
+
+  defp offer_closure(%{"adoption_status" => "TENTATIVE"} = entry, solutions) do
+    if closed_attention?(entry["author_attention"]) do
+      entry
+    else
+      previous = get_in(entry, ["author_attention", "decision_ref"]) || "initial"
+
+      actions =
+        Enum.map(solutions, fn solution ->
+          %{
+            "action_id" =>
+              "close_candidate:" <>
+                entry["artifact_id"] <>
+                ":" <>
+                solution["artifact_ref"] <> ":" <> solution["decision_ref"] <> ":" <> previous,
+            "action_type" => "close_candidate",
+            "target_ref" => entry["artifact_id"],
+            "source_turn_ref" => entry["source_turn_ref"],
+            "enabled" => true,
+            "solution" => solution
+          }
+        end)
+
+      Map.update(entry, "available_actions", actions, &(&1 ++ actions))
+    end
+  end
+
+  defp offer_closure(entry, _), do: entry
+
+  defp closed_attention?(choice),
+    do:
+      is_map(choice) and choice["action_type"] == "close_candidate" and is_map(choice["solution"])
 
   defp project_attention(entry, targets_or_work, recorded) do
     choice = bound_attention(entry, recorded)
@@ -139,6 +277,9 @@ defmodule NovelPersistence.AdoptionRepository do
     cond do
       entry["adoption_status"] != "TENTATIVE" ->
         entry
+
+      closed_attention?(choice) ->
+        entry |> put_attention(choice) |> reference_projection("author_resolved_by_successor")
 
       occupied_reference?(entry, targets_or_work) ->
         entry |> put_attention(choice) |> reference_projection()
@@ -184,7 +325,10 @@ defmodule NovelPersistence.AdoptionRepository do
       Map.put(
         entry,
         "author_attention",
-        Map.take(choice, ~w(action_id action_type deferred revision decision_ref session_id))
+        Map.take(
+          choice,
+          ~w(action_id action_type deferred revision decision_ref session_id solution)
+        )
       )
 
   defp occupied_reference?(entry, targets_or_work) do
@@ -205,11 +349,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
   # The historical card must offer a discussion action, not a renamed write
   # command. If the target changes before the click, it must never write canon.
-  defp reference_projection(entry) do
+  defp reference_projection(entry, reason \\ "prose_creation_target_occupied") do
     actions = Enum.filter(entry["available_actions"] || [], &(&1["action_type"] == "discard"))
 
     entry
-    |> Map.put("attention_reason", "prose_creation_target_occupied")
+    |> Map.put("attention_reason", reason)
     |> Map.put("available_actions", [discussion_action(entry, entry["source_turn_ref"]) | actions])
   end
 
@@ -421,7 +565,10 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp decide_current(work_id, session_id, action) do
-    with {:ok, session} <- author_session(work_id, session_id) do
+    with {:ok, session} <- author_session(work_id, session_id),
+         true <-
+           (field(action, :action_type) not in @attention_actions or session.status == "ACTIVE") ||
+             {:error, :session_read_only} do
       case replay_discussion(work_id, session_id, action) do
         :new ->
           if field(action, :action_type) == AuthorActionInput.remove_empty_chapter_type() do
@@ -578,15 +725,20 @@ defmodule NovelPersistence.AdoptionRepository do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
       attention =
-        if action_type in @attention_actions do
-          InteractionRepo.candidate_attentions(work_id, "artifact:" <> artifact_id)[
-            "artifact:" <> artifact_id
-          ]
-          |> then(&bound_attention(entry, &1))
-        end
+        InteractionRepo.candidate_attentions(work_id, "artifact:" <> artifact_id)[
+          "artifact:" <> artifact_id
+        ]
+        |> then(&bound_attention(entry, &1))
 
       entry =
         cond do
+          action_type == "close_candidate" ->
+            Enum.find(inbox(work_id).pending_adoptions, &(&1["artifact_id"] == artifact_id)) ||
+              entry
+
+          closed_attention?(attention) ->
+            project_attention(entry, work_id, attention)
+
           action_type in @attention_actions ->
             project_attention(entry, work_id, attention)
 
@@ -614,13 +766,18 @@ defmodule NovelPersistence.AdoptionRepository do
             reason = entry["attention_reason"] || "candidate_execution_unqualified"
 
             details =
-              if reason == "prose_creation_target_occupied" do
-                %{
-                  "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
-                  "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
-                }
-              else
-                %{}
+              case reason do
+                "prose_creation_target_occupied" ->
+                  %{
+                    "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
+                    "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
+                  }
+
+                "author_resolved_by_successor" ->
+                  %{"previous_closure" => entry["author_attention"]}
+
+                _ ->
+                  %{}
               end
 
             discussion_required(work_id, row, entry, action_id, action_type, reason, details)
@@ -667,13 +824,29 @@ defmodule NovelPersistence.AdoptionRepository do
   defp decide_attention(work_id, session_id, row, entry, action, prior, receipt) do
     type = field(action, :action_type)
     id = field(action, :action_id)
-    status = if type == "defer_candidate", do: "deferred", else: "resumed"
+
+    status =
+      case type do
+        "defer_candidate" -> "deferred"
+        "resume_candidate" -> "resumed"
+        "close_candidate" -> "closed"
+      end
+
+    supplied_solution = InteractionRepo.stringify_keys(field(action, :solution))
+
+    offered =
+      Enum.find(
+        entry["available_actions"] || [],
+        &(&1["action_id"] == id and &1["action_type"] == type and
+            &1["solution"] == supplied_solution)
+      )
 
     cond do
       not is_nil(field(action, :payload)) or not is_nil(field(action, :discussion_submission_id)) ->
         {:error, :adoption_action_unavailable}
 
-      is_map(prior) and prior["action_id"] == id and prior["action_type"] == type ->
+      is_map(prior) and prior["action_id"] == id and prior["action_type"] == type and
+          prior["solution"] == supplied_solution ->
         {:ok,
          Map.merge(receipt, %{
            action_status: status,
@@ -681,10 +854,7 @@ defmodule NovelPersistence.AdoptionRepository do
            decision_ref: prior["decision_ref"]
          })}
 
-      Enum.any?(
-        entry["available_actions"] || [],
-        &(&1["action_id"] == id and &1["action_type"] == type)
-      ) ->
+      is_map(offered) ->
         revision = if prior, do: prior["revision"] + 1, else: 1
 
         with {:ok, decision} <-
@@ -693,7 +863,7 @@ defmodule NovelPersistence.AdoptionRepository do
                  session_id,
                  row,
                  entry,
-                 InteractionRepo.stringify_keys(action),
+                 offered,
                  revision
                ) do
           {:ok,

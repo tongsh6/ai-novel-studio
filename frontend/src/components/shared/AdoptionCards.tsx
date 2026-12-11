@@ -65,7 +65,8 @@ export function AdoptionDecisionInbox({
   ...props
 }: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
   const current = entries.filter((entry) => !entry.attention_reason);
-  const reference = entries.filter((entry) => entry.attention_reason === "prose_creation_target_occupied");
+  const reference = entries.filter((entry) => entry.attention_reason === "prose_creation_target_occupied" ||
+    entry.attention_reason === "author_resolved_by_successor");
   const deferred = entries.filter((entry) => entry.attention_reason === "author_deferred");
   const groups = (items: AdoptionInboxEntry[]) => {
     const byDecision = new Map<string, AdoptionInboxEntry[]>();
@@ -351,12 +352,16 @@ function AdoptionCard({
   const discuss = actions.find((action) => action.action_type === "discuss_candidate");
   const attention = actions.find((action) =>
     action.action_type === "defer_candidate" || action.action_type === "resume_candidate");
+  const closureActions = actions.filter((action) => action.action_type === "close_candidate" && action.solution);
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
+  const closed = entry.attention_reason === "author_resolved_by_successor";
   const occupiedReference = entry.attention_reason === "prose_creation_target_occupied";
+  const historical = closed || occupiedReference;
   const deferred = entry.attention_reason === "author_deferred";
-  const statusLabel = occupiedReference
-    ? WORKBENCH.adoptionOccupiedReference
+  const statusLabel = closed
+    ? WORKBENCH.adoptionClosed
+    : occupiedReference ? WORKBENCH.adoptionOccupiedReference
     : deferred ? WORKBENCH.adoptionDeferred
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
@@ -369,7 +374,7 @@ function AdoptionCard({
     !entry.available_actions.some(
       (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
     );
-  const tone = occupiedReference || deferred ? "muted" : cardTone(entry.adoption_status);
+  const tone = historical || deferred ? "muted" : cardTone(entry.adoption_status);
 
   return (
     <div className={styles.card} data-tone={tone}>
@@ -396,17 +401,21 @@ function AdoptionCard({
           )}
         </div>
       )}
-      {entry.artifact_type === "prose_fragment" && (
+      {closed && entry.author_attention?.solution && (
+        <div className={styles.effect}>{WORKBENCH.adoptionClosedEffect(entry.author_attention.solution.title,
+          entry.author_attention.solution.source_delivered_at)}</div>
+      )}
+      {!closed && entry.artifact_type === "prose_fragment" && (
         <div className={styles.effect}>{occupiedReference
           ? WORKBENCH.adoptionOccupiedEffect
           : effect ?? WORKBENCH.adoptionInvalidProse}</div>
       )}
-      {!occupiedReference && entry.artifact_type === "prose_fragment" &&
+      {!historical && entry.artifact_type === "prose_fragment" &&
         entry.adoption_status === "TENTATIVE" &&
         typeof entry.payload?.reservation_ref === "string" && (
           <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>
         )}
-      {!occupiedReference && executionUnavailable && (
+      {!historical && executionUnavailable && (
         <div className={styles.effect}>
           {entry.available_actions.some((action) => action.action_type === "discuss_candidate")
             ? WORKBENCH.adoptionNeedsDiscussion
@@ -551,7 +560,7 @@ function AdoptionCard({
               )}
             </div>
           )}
-          {(accept || edit || discard || discuss || attention) && (
+          {(accept || edit || discard || discuss || attention || closureActions.length > 0) && (
             <div className={styles.actions}>
               {accept && (
                 <Button
@@ -605,6 +614,12 @@ function AdoptionCard({
                   {attention.action_type === "defer_candidate" ? WORKBENCH.adoptionDefer : WORKBENCH.adoptionResume}
                 </Button>
               )}
+              {closureActions.map((action) => (
+                <Button key={action.action_id} variant="secondary" size="sm"
+                  disabled={actionInProgress} onClick={() => onAction?.(action)}>
+                  {WORKBENCH.adoptionCloseWith(action.solution!.title, action.solution!.source_delivered_at)}
+                </Button>
+              ))}
               {discard && (
                 <Button
                   variant="ghost"

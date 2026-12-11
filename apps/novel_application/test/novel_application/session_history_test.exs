@@ -987,6 +987,109 @@ defmodule NovelApplication.SessionHistoryTest do
     assert SessionHistory.supplied_formal_context_basis(source) == nil
   end
 
+  test "reconsideration provenance binds only the actual supplied initial author goal" do
+    alias NovelApplication.AgentTools
+
+    run = %{
+      run_id: "run-reconsideration",
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1",
+      goal: %{text: "重新讨论原候选", version: 1, source_ref: "author_input:turn-1"}
+    }
+
+    intent = %{
+      "work_id" => run.work_id,
+      "candidate_ref" => "artifact:old",
+      "source_interaction_ref" => "interaction:old-row",
+      "source_session_id" => "old-session",
+      "source_turn_ref" => "old-turn",
+      "action_id" => "discuss_candidate:old",
+      "action_type" => "discuss_candidate"
+    }
+
+    {plain, messages} = history_source(run, "重新讨论原候选", [])
+    assert {:ok, plain_actual} = RequestIR.select_supply(plain)
+    assert SessionHistory.supplied_reconsideration(plain_actual) == nil
+
+    scope =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            "work_id" => run.work_id,
+            "turn_id" => run.parent_turn_ref,
+            "context" => %{"author_adoption_intent" => intent}
+          })
+        ],
+        %{
+          source_refs: [%{ref: intent["candidate_ref"]}, %{ref: intent["source_interaction_ref"]}]
+        }
+      )
+
+    messages =
+      messages
+      |> List.insert_at(2, scope)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {message, n} ->
+        Map.put(
+          message,
+          :canonical_ref,
+          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
+        )
+      end)
+
+    source = SessionHistory.build_request_ir(run, messages, AgentTools.specs())
+
+    assert {:ok, actual, _} =
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               fn _, _ -> {:ok, 1} end,
+               fn _, _ -> flunk("no mutable materials") end,
+               fn _, _, _, _ -> {:ok, []} end,
+               &fixed_formal_basis/1
+             )
+
+    origin = SessionHistory.supplied_reconsideration(actual)
+    assert origin["source"]["candidate_ref"] == "artifact:old"
+    assert origin["turn_ref"] == run.parent_turn_ref
+    assert origin["run_id"] == run.run_id
+
+    context = %{
+      work_id: run.work_id,
+      session_id: run.session_id,
+      turn_id: run.parent_turn_ref,
+      actual_request: actual
+    }
+
+    proposal =
+      AgentTools.execute(
+        "propose_character",
+        %{"name" => "新角色", "summary" => "新方案", "used_materials" => []},
+        "proposal",
+        context
+      )
+
+    assert proposal.artifact["reconsideration_context"] == origin
+    assert proposal.artifact["adoption_status"] == "TENTATIVE"
+
+    changed = %{
+      actual
+      | run:
+          Map.put(actual.run, :goal, %{
+            "text" => "独立目标",
+            "version" => 2,
+            "source_ref" => "author_input:other"
+          })
+    }
+
+    assert SessionHistory.supplied_reconsideration(changed) == nil
+    assert SessionHistory.supplied_reconsideration(source) == nil
+  end
+
   test "exact repetition within the same author goal reuses the actual pending proposal, not a new decision" do
     alias NovelApplication.AgentTools
 

@@ -34,6 +34,38 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("shows the explicit adopted solution choice and preserves the closed original", () => {
+    const solution = {
+      artifact_ref: "artifact:new", title: "新方案", decision_ref: "interaction:adopted",
+      source_delivered_at: "2026-12-11T12:00:00Z",
+    };
+    const close = {
+      action_id: "close_candidate:art-1", action_type: "close_candidate" as const,
+      target_ref: candidate.artifact_id, source_turn_ref: candidate.source_turn_ref,
+      enabled: true as const, solution,
+    };
+    expect(markup([{ ...candidate, available_actions: [...candidate.available_actions, close] }]))
+      .toContain("结束原事项");
+    const closed: AdoptionInboxEntry = {
+      ...candidate, attention_reason: "author_resolved_by_successor",
+      author_attention: {
+        action_id: close.action_id, action_type: "close_candidate", deferred: false,
+        revision: 1, decision_ref: "interaction:closure", session_id: "session-1", solution,
+      },
+      available_actions: [{
+        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
+        target_ref: candidate.artifact_id, source_turn_ref: candidate.source_turn_ref, enabled: true,
+      }],
+    };
+    const html = markup([closed]);
+    expect(html).toContain("事项已结束");
+    expect(html).toContain("新方案");
+    expect(html).toContain("雪落无声。");
+    expect(html).toContain("重新讨论");
+    expect(html).not.toContain("创建本章正文。");
+    expect(html.match(/<button\b/g)).toHaveLength(1);
+  });
+
   it("separates author-deferred candidates from historical references and preserves their actual actions", () => {
     const deferred: AdoptionInboxEntry = {
       ...candidate,

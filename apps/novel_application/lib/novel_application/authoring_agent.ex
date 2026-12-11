@@ -635,6 +635,10 @@ defmodule NovelApplication.AuthoringAgent do
   defp adoption_discussion_effect("formal_context_basis_unknown"),
     do: "缺少可核定的候选判断时正式事实依据，适用性未知，并不代表有冲突。定点读取真实原候选和当前相关正式作品材料，协作形成明确的当前方案；原采纳未执行。"
 
+  defp adoption_discussion_effect("author_resolved_by_successor"),
+    do:
+      "作者希望重新讨论一个曾明确结束的事项。原候选并未采纳，历史关闭回执与已采纳方案保留。按实际类型读取原候选（正文使用 read_prose_candidate，人物/设定使用 read_archive pending），查证当前正式作品；若需改变作品，形成新的明确方案，不恢复原写入或自动修改历史。"
+
   defp start_execution(state) do
     owner = self()
     scope = run_scope(state)

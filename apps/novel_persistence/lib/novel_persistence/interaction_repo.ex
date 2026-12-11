@@ -163,6 +163,11 @@ defmodule NovelPersistence.InteractionRepo do
       "revision" => revision
     }
 
+    fact =
+      if action["action_type"] == "close_candidate",
+        do: Map.put(fact, "solution", Map.fetch!(action, "solution")),
+        else: fact
+
     record_author_decision(
       work_id,
       session_id,

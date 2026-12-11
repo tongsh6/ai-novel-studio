@@ -479,6 +479,7 @@ defmodule NovelApplication.WorkArchiveService do
           case candidate["attention_reason"] do
             "prose_creation_target_occupied" -> "历史参考（仍未采纳，原创建目标已有正式正文，可重新讨论）"
             "author_deferred" -> "作者暂缓（仍未采纳，不是舍弃，恢复关注不等于采纳）"
+            "author_resolved_by_successor" -> "作者已选择实际已采纳方案结束原事项（原稿尚未采纳，可重新讨论）"
             _ -> "待采纳"
           end
 
@@ -493,6 +494,7 @@ defmodule NovelApplication.WorkArchiveService do
           source_session_id: candidate["source_session_id"],
           decision_group_ref: group,
           attention_reason: candidate["attention_reason"],
+          adopted_solution: get_in(candidate, ["author_attention", "solution"]),
           source_turn_ref: candidate["source_turn_ref"],
           source_delivered_at: candidate["source_delivered_at"],
           chapter_seq_at_proposal:

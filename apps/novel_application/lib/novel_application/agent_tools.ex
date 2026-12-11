@@ -848,6 +848,21 @@ defmodule NovelApplication.AgentTools do
         artifact
       end
 
+    artifact =
+      if is_nil(source) and artifact_type in ["prose_fragment", "character_seed", "world_setting"] do
+        case SessionHistory.supplied_reconsideration(context[:actual_request]) do
+          %{"work_id" => work, "session_id" => session, "turn_ref" => turn} = origin
+          when work == context.work_id and session == context.session_id and
+                 turn == context.turn_id ->
+            Map.put(artifact, "reconsideration_context", origin)
+
+          _ ->
+            artifact
+        end
+      else
+        artifact
+      end
+
     case existing_creative_proposal(artifact, context, source) do
       nil ->
         %{

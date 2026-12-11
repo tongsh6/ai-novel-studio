@@ -171,6 +171,34 @@ const ack = (status: "adopted" | "discarded" | "corrected") => ({
 });
 
 describe("author decision wait follows real scoped facts", () => {
+  it("recovers the exact closed-original receipt and never reports it as adoption", async () => {
+    const { w, client, start, setServer } = setup();
+    const solution = { artifact_ref: "artifact:new", title: "新方案",
+      decision_ref: "interaction:adopted", source_delivered_at: "2026-12-11T12:00:00Z" };
+    const close = { ...action("a", "close_candidate"), solution };
+    const result = start(close);
+    expect(w.actionFrames()[0].payload).toMatchObject({ action: {
+      action_id: close.action_id, action_type: close.action_type,
+      target_ref: close.target_ref, source_turn_ref: close.source_turn_ref, solution,
+    } });
+    expect(w.actionFrames()[0].payload).not.toHaveProperty("action.enabled");
+    w.disconnect();
+    await Promise.resolve();
+    const current = snapshot();
+    current.inbox_pending_adoptions[0] = {
+      ...current.inbox_pending_adoptions[0],
+      attention_reason: "author_resolved_by_successor",
+      author_attention: { action_id: close.action_id, action_type: "close_candidate",
+        deferred: false, revision: 1, decision_ref: "interaction:closure", session_id: "s1", solution },
+    };
+    current.inbox_current_decision_count = 1;
+    setServer(current);
+    w.rejoin();
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toBe(WORKBENCH.adoptionClosedNotice);
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
   it("recovers an actual attention choice without treating the candidate as adopted or sending a model turn", async () => {
     const { w, client, start, setServer } = setup();
     const defer = action("a", "defer_candidate");
