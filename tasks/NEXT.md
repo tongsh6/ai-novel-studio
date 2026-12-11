@@ -1,61 +1,58 @@
 # NEXT
 
-> 只维护当前选择、候选顺序与启动条件。各项的产品理由、原设计处置和当前架构落点见[全任务池复核](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)。
+> 只维护当前选择、候选顺序与启动条件。任务状态读原任务；全量历史去向见[全任务池复核 §19](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，本轮排期依据见[§20](2026-10-27-design-to-execution-reconciliation.md#20-2026-12-11-以实际创作价值重排任务池)。
 
 ## 当前任务
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》第四章已修改后采纳，第五章《还》已生成候选；继续文学审读与作者裁决，核后继是否使用正式新版正文。普通待采纳正文对话修订差额及实际证据见[原检查点](slices/VS00D-G-GAP-RECONCILIATION.md#第四章待采纳稿修订缺口)，不作为连续创作必经前置；作者直接修正资产的新目标由 B101 CP0 承接，按实际创作影响优先推进。B95 延期。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
+| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》第五章《还》候选待文学审读和作者裁决；核正式新版正文的后继消费。到本次章检查点可切换 B101 CP0/CP1，不以先写满 10–20 章为前置；解决实际阻断后继续同书，保留完整 P1 退出判据。普通待采纳稿对话修订的差额见[原检查点](slices/VS00D-G-GAP-RECONCILIATION.md#第四章待采纳稿修订缺口)。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
 
 ## 后续候选
 
-先保护作者真实输入与正式写入，再用一部书检验能否持续创作。4–5 按影响范围安排，P1 可在涉事写入已经安全的范围内先开写。6a–6h 共享书稿、按实际动作取证，各自保留验收判据，不要求全部实现后才开始写作。其余顺序依试写中的实际返工与独立依赖调整。
+按真实创作影响、数据与作者权利、独立价值、依赖及可推进性排序；每行是可执行的下一步，不代表全批前置已齐备。当前主线出现有证据的必要缺陷时，同批闭环，不机械按表等待；取证共享，不合并各自判据。阶段约束继续以 AGENTS 和项目画像为准。
 
 | 顺位 | 任务 | 下一步与排在这里的原因 |
 |---|---|---|
-| 6-0 | [B101 · 作者直接管理作品资产](slices/B101-author-direct-work-asset-editing.md) | CP0 详细设计；先核正式正文局部直接修正的真实纵切及现有权威写入能力，随后概览、人物、设定、候选编辑和合法移除操作；不要求完成全批才继续自然创作，删除语义待核。 |
-| 6a | [VS-00G · 从书稿整理设定](slices/VS-00G-fact-inventory-run.md#从书稿整理设定) | doing：既有工具绑定、版本复核与来源披露通过，主动设定和有据提炼已实际采纳；后继第四章真实读取人物与挂桨规则并声明使用，伏笔未实际按档案读取，且原稿仍违反已供应作者要求；不代签全部 AU14、否决后的完整续写或语义准确性。不恢复独立盘点，外部资料只留接入边界。 |
-| 6b | [VS-00F · 长篇审读与作者裁决](slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决) | 作者主动审读或到检查节点时，拿已采纳正文对照原计划，指出出处。 |
-| 6c | [B67 · 旧章修订后哪些依据仍有效](slices/B67-revision-aware-ledger-maintenance.md#修订后的有效依据) | 《雾渡》前三章当前摘要 revision_base 均与正式正文哈希一致，第一章旧摘要已 SUPERSEDED；语义准确性及跨章实际来源消费仍独立，不因版本正确代签整个 B67。 |
-| 6d | [B64 · 按目标章读取规则](slices/B64-coordinate-aware-memory-consumption.md#指定章节的事实窗口) | 用回写旧章的场景验证 B67 的来源版本与 B64 的位置窗口，两者各有判据。 |
-| 6e | [P1 · 成稿数量与缺章](slices/P1-word-count-audit.md#现行阅读审计) | 如实统计字数、章数，核实际空正文、计划未成稿或真实重复，阅读投影与导出同源；不恢复短章达标门槛。 |
-| 6f | [AU10 · 导出完整性与失败](slices/AU10-workbench-recovery-taskstate.md#导出完整性与失败) | 核对真实写出的完整文件及读取/写出失败的作者反馈。 |
-| 6g | [B42 · 模型是否真的查证](slices/B42-model-behavior-evidence-tier.md#真实观察的取证链) | 第二章实际结构读取与材料资格拒绝通过；模型去掉不合格目录引用后成功提案，但当轮未重读上一章且 used_materials 为空，不代签文学材料来源闭环。随自然创作继续取真实证据。 |
-| 6h | [AU11 · 创作伙伴的自然引导](slices/AU11-creative-partner-conversational-voice.md#自然对话的真实交付) | 《雾渡》真实自然讨论与续写有价值，仍发生原意偏移、未采纳续写修订误指正式末段且回复误称原文不动；核实际请求/工具语义与表达，不预判 prompt 根因。 |
-| 8 | [B48 · 修订正确的人物](slices/B48-character-revision-noop-and-ambiguity.md#现行人物选择) | 核同名、明确身份与实际无变化，问题未消歧时优先保护作者已有人物。 |
-| 10 | [B89 · 作者有界委托](slices/B89-author-controlled-execution.md#作者委托的最小闭环) | 明确授权什么、何时停、如何撤销。先核两章委托与撤销，再验获准的非 critical 自动采纳和实际回执。 |
-| 11 | [B52 · 批量初稿](slices/B52-longrun-batch-draft.md#逐章交稿与恢复) | 一次指定两至三章，由同一主 Agent 逐章交候选，核中断后不重交。仅出草稿可先验证，自动采纳才使用 B89 的写入授权。 |
-| 12 | [B50 · 按需独立复核](slices/B50-multi-agent-current-boundary.md#按需的独立复核) | 用同一书稿比较直接审读与隔离原结论的只读复核。按独有发现、作者采用和额外成本决定采用哪条路径。 |
-| 13 | [B92 · 创作能力实际价值](slices/B92-creative-capability-effectiveness-audit.md) | 用书稿反馈复核 37 个要素。文学盲评仍依 I10 的样本与评审人。 |
-| 14 | [B90 · 只改排版](slices/B90-application-formatting-capability.md#排版的当前材料与事务) | 源版本、非换行字节、预览和最终正确章由应用确定性保证。 |
-| 15 | [AU03 · 从只读历史另开对话](slices/AU03-branch-from-history.md#从历史来源另开) | 同作品显式来源、空的新会话及旧记录只读须同时成立。 |
-| 16 | [AU08 · 阅读失败与恢复](slices/AU08-file-level-closure.md#阅读失败与重读) | 区分读取失败与真实空内容，重连后回到当前书与章。 |
-| 17 | [B66 · 工作区备份与恢复](slices/B66-local-workspace-backup-restore.md#快照的当前桌面边界) | 恢复作品、待定候选与会话有独立价值，按原方案先核 profile 与真实数据操作条件。 |
-| 18 | [B57 · 作品材料与写入权限](slices/B57-sec-injection-boundary.md) | 只读文字不能取得作者写权限。核实际工具、采纳与未证安全边界。 |
-| 19 | [B82 · 真实模型交换证据](slices/B82-b71-golden-slice-evidence.md#三种协议的实际验证) | 先比 G3/G5 与已采纳/舍弃事实的同源证据。官方实模保留凭证条件。 |
-| 20 | [B71 · 工具正文流与最终范围](slices/B71-provider-message-fidelity.md#现行模型链与流式证据) | 区分公开叙事与工具正文预览。R19 的公开叙事专项见条件区，不重复计为 B71 结果。 |
-| 21 | [B85 · 模型窗口设置](slices/B85-model-context-window-settings.md#设置值与实际运行值) | 补原打包版保存、重启、实际运行值及 profile 隔离的证据。 |
-| 22 | [B88 · 桌面服务端口](slices/B88-configurable-sidecar-port.md#端口与打包消费者) | 核真实占用与客户端跟随，同步 B65 合法来源的证据。 |
-| 22a | [SU04 · 现役启动失败反馈](slices/SU04-desktop-sidecar-packaging.md#现役启动失败反馈) | P1；与 B88 相邻，核本机真实启动/失败反馈和资源回收；固定端口可独立准备，实际打包/数据授权按原条件。 |
-| 23 | [B83 · 供应商用量回报](slices/B83-vendor-stream-options-matrix.md#供应商用量的核对) | 按厂商分开，本地与官方只能分别证明本协议。 |
-| 24 | [B97 · 作者个人素材](slices/B97-author-creative-assets.md) | CP0 设计。跨作品复用一份独立原件，需要作者指定使用范围。 |
-| 25 | [B98 · 本书资料库](slices/B98-work-reference-library.md) | CP0 设计。参考史料、外部出处和本书正式设定有不同权威性。 |
-| 26 | [B99 · 人物与势力关系](slices/B99-character-and-faction-views.md) | CP0 设计。依据本书关系显示、查看出处、纠正与刷新，有势力题材再呈现事件。 |
-| 27 | [B100 · 多模态创作能力设计](slices/B100-multimodal-authoring.md) | 仅 CP0。以封面为真实消费者，核定现有能力、素材职责及设计；评审后再拆实施任务，不打断主线。 |
-| 28 | [SU03 · 助手昵称必要性复核](slices/SU03-file-level-closure.md#助手昵称的现役产品必要性) | P2；先核作者价值与偏好归属，待作者裁决保留或完整退役后再实施，不因旧结案自动恢复界面。 |
+| 1 | [B101 · 档案作者操作与创作协作闭环](slices/B101-author-direct-work-asset-editing.md) | 已登记深入分析；CP0 先核合法操作及现役消费者，CP1 以已采纳正文一句直接修正打通纵切，并保留 AU-12 对话入口/B93；概况候选版本竞争先核，不开放未确认删除。无需等 P1 写满或全批完成。 |
+| 2 | [B67 · 旧章修订后有效依据](slices/B67-revision-aware-ledger-maintenance.md#修订后的有效依据) | 随 B101/实际旧章修改验证原文版本、摘要与独立来源的新鲜度及后继读取；相关应用缺陷不延后。 |
+| 3 | [VS-00G · 从书稿整理设定](slices/VS-00G-fact-inventory-run.md#从书稿整理设定) | 同一书稿验证人物/规则/伏笔的有据提炼、实际采纳及后继使用、否决后的续写；不恢复独立盘点。 |
+| 4 | [B64 · 指定章节的事实窗口](slices/B64-coordinate-aware-memory-consumption.md#指定章节的事实窗口) | 用实际回写旧章核适用时点与来源，避免把后文设定误作当时事实；与 B67 同书取证。 |
+| 5 | [B48 · 修订正确的人物](slices/B48-character-revision-noop-and-ambiguity.md#现行人物选择) | 同名、无变化及明确目标的独立判据；B101 人物操作依实际需要复用，不重开 B47。 |
+| 6 | [AU11 · 创作伙伴的自然引导](slices/AU11-creative-partner-conversational-voice.md#自然对话的真实交付) | 核自然修改意图、对象及诚实交付，已有未采纳稿误指正式末段反例；区分模型判断与应用能力。 |
+| 7 | [B42 · 模型是否真的查证](slices/B42-model-behavior-evidence-tier.md#真实观察的取证链) | 用已有真实 P1 请求/正文查来源使用和后继消费；不做独立模型能力竞赛、无目标重跑或 Token 优化。 |
+| 8 | [VS-00F · 长篇审读与作者裁决](slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决) | 同书从设计、实现、进度对照真实原文，作者决定改设计或改正文；不恢复五套账本状态机。 |
+| 9 | [B57 · 作品材料与写入权限](slices/B57-sec-injection-boundary.md) | 先核现有工具/直接作者写权/来源边界及真实可达反例，再核补证条件；需新受控库另获授权，不恢复旧 harness。实际越权风险即按主线优先处理。 |
+| 10 | [AU08 · 阅读失败与恢复](slices/AU08-file-level-closure.md#阅读失败与重读) | 当前独立小节 todo；核真实空态、读取失败、重连回同一书和章，和 B101 阅读消费者共享证据。 |
+| 11 | [P1 · 成稿数量与缺章](slices/P1-word-count-audit.md#现行阅读审计) | 核真实目录、空正文、字数和成稿统计，与 B93 位置语义及导出同源，不恢复篇幅 KPI。 |
+| 12 | [AU10 · 导出完整性与失败](slices/AU10-workbench-recovery-taskstate.md#导出完整性与失败) | 正式书稿可带走；核逐章完整、真实文件写出、取消、失败和重试，不能将残缺输出报告为成功。 |
+| 13 | [B66 · 工作区备份与恢复](slices/B66-local-workspace-backup-restore.md#快照的当前桌面边界) | 先核现役 profile/一致性和恢复设计，保护真实正文、候选与会话；恢复/复制库须另获授权，不作为非破坏性编辑的总前置。 |
+| 14 | [B71 · 工具正文流与最终范围](slices/B71-provider-message-fidelity.md#现行模型链与流式证据) | 12-10 实际参数与调用身份治理后先核原有真实 P1 请求和持久事实；工具正文预览及源版本独立，R19 同源叙事补证不重复。 |
+| 15 | [B82 · 真实模型交换证据](slices/B82-b71-golden-slice-evidence.md#三种协议的实际验证) | 优先从本地实际 G3/G5 校验拒绝/纠正、作者裁决与后继请求闭环补证；云端凭证另列条件，不恢复历史 runner。 |
+| 16 | [B90 · 只改排版](slices/B90-application-formatting-capability.md#排版的当前材料与事务) | 用 B101/B67 的真实文本范围与版本依据核作者只改排版需求，非换行字节保真；不借排版重写内容。 |
+| 17 | [AU03 · 从只读历史另开对话](slices/AU03-branch-from-history.md#从历史来源另开) | 同书明确来源、空新会话和历史不被修改；不是默认恢复所有旧对话。 |
+| 18 | [B92 · 创作能力实际价值](slices/B92-creative-capability-effectiveness-audit.md) | 用已积累的实际书稿/返工与作者裁决核 37 要素，按真实质量问题回原任务；文学盲评按 I10 条件。 |
+| 19 | [B89 · 作者有界委托](slices/B89-author-controlled-execution.md#作者委托的最小闭环) | 定义明确范围、允许效果、期限及撤销，沿现主 Agent 和采纳边界；自动采纳不能先于真实授权。 |
+| 20 | [B52 · 批量初稿](slices/B52-longrun-batch-draft.md#逐章交稿与恢复) | 先验证明确的两至三章独立候选/逐章恢复；纯起草不依赖全 B89，自动采纳必须消费其对应授权。 |
+| 21 | [B50 · 按需独立复核](slices/B50-multi-agent-current-boundary.md#按需的独立复核) | 在已有审读和质量样本上比较独有发现、误报与成本，仅验证增量价值，不搭多 Agent 平台。 |
+| 22 | [B99 · 人物与势力关系](slices/B99-character-and-faction-views.md) | CP0 设计，先继承 B101 人物身份/作者纠正分责及实际来源，再设计关系展示与变动。 |
+| 23 | [B98 · 本书资料库](slices/B98-work-reference-library.md) | CP0 设计，核本书资料与作品事实的来源/权威隔离，使用真实题材参考场景。 |
+| 24 | [B97 · 作者个人素材](slices/B97-author-creative-assets.md) | CP0 设计，明确作者原件、跨作品授权和实际消费，不与 B98 混为同一资产。 |
+| 25 | [B100 · 多模态创作能力设计](slices/B100-multimodal-authoring.md) | CP0 设计，以小说封面为首个真实消费者，评审后再实施，不抢占文本创作主链。 |
+| 26 | [B88 · 桌面服务端口](slices/B88-configurable-sidecar-port.md#端口与打包消费者) | 核端口及 HTTP/WS 同源、真实占用，保持 loopback；与 SU04 相邻准备打包取证。 |
+| 27 | [SU04 · 现役启动失败反馈](slices/SU04-desktop-sidecar-packaging.md#现役启动失败反馈) | 本机 P1，核真实启动状态、失败恢复及资源所有权；固定端口可独立准备，不等其它平台签名。 |
+| 28 | [B85 · 模型窗口设置](slices/B85-model-context-window-settings.md#设置值与实际运行值) | 仅核原已存在配置保存/重启/实际生效值和 profile 隔离，独立于延期 B95 优化。 |
+| 29 | [B83 · 供应商用量回报](slices/B83-vendor-stream-options-matrix.md#供应商用量的核对) | 保留协议真实计量判据，本地与云端分别取证；不因用量高推动当前主线优化。 |
+| 30 | [SU03 · 助手昵称必要性复核](slices/SU03-file-level-closure.md#助手昵称的现役产品必要性) | P2，核真实作者价值和偏好归属；待选择再实施或退役。 |
 
 ## 阻塞与条件项
 
-- [B95 长历史合法退出与有界工作上下文](slices/B95-long-history-bounded-supply.md#当前阶段核查与启动条件2026-12-11)：依作者阶段裁决，已完成只读核查，独立 CP0–CP2/Token 与规模优化延期至持续稳定产出合格小说后再核排期。真实高用量尚未导致本次创作失败；若现有供给或真实容量边界实际破坏作品正确性、作者意图或持续创作，则核当前必要应用责任并按原 owner 处理，不以延期免责。不暂停已有历史整理、安全和回查机制。
-
-- [SU01 模型配置保存与恢复](slices/SU01-file-level-closure.md#剩余验收阻塞2026-12-10)：核心原生保存/重启/取消/文件失败通过，原生非法端点和合成 key 保存、保留、重启尚待空闲 Mac 及合法输入能力/作者人工辅助。未签收完整任务；不阻塞已证无 key 本机模型路径的独立创作准备。
-
-- [R19 公开叙事流与正式消息接管](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)是新反馈的专项，已有修复提交 `8594a3c9`，事务测试与真实原生/模型证据分别以该卡最新记录为准。与 B91 同一作者表面可共用合适证据，B87 原签收范围独立。
-- [B54 故事时间](slices/B54-continuity-time-and-state.md)、[B55 风格与偏好](slices/B55-style-objects-and-consumption.md)、[B56 质量提醒](slices/B56-quality-maintenance-gates.md)先从试写取有独立依据的样本。专门读模型、风格编辑和阶段性机制各按原触发条件。跨次经验、外部研究与误弃复活的详细条件见[全量去向](2026-10-27-design-to-execution-reconciliation.md#没有单独文件的工作项)。
-
-- [B27 模型语义](slices/B27-systematic-prompt-and-intent-integration.md#2026-12-04-r08-限域结案后的模型语义残余承接)保留 M02/M18 的失败与独立复验条件。Q3C 负责已定位的原文登记缺陷。[I10 文学盲评](slices/VS00D-G-GAP-RECONCILIATION.md#i10-人工盲评安排)等适格样本及作者指定评审安排。
-- 官方 Responses / Anthropic 的真实请求与逐片响应归 [B82](slices/B82-b71-golden-slice-evidence.md)，供应商用量选项归 [B83](slices/B83-vendor-stream-options-matrix.md)。依赖相应凭证与调用授权。
-- [B79 书稿迁入](slices/B79-work-import-and-analysis.md)待作者确认启动。[B84 平台和工程余项](slices/B84-web-slow-tests-and-arch-debt.md)按原任务恢复条件。[B65 打包版来源](slices/B65-local-http-websocket-origin-boundary.md)及 [SU04 原跨平台/签名余项](slices/SU04-desktop-sidecar-packaging.md#未闭环--后续)依各自的设备、证书或外部取证条件；本机启动反馈独立候选见 22a，不把跨平台资源不足作为本机准备的阻塞。
-- [B78 职责债务](slices/B78-module-size-debt.md)随具体业务冲突触发。[B72 语料](slices/B72-author-behavior-offline-corpus-expansion.md)待有现役消费者。[B53 后续长篇里程碑](slices/B53-p2-500k-milestone.md)与 [B68 经验规则](slices/B68-experience-rule-governance.md)保留原延期条件。
-- 旧队列中的阅读恢复、导出失败、模型观察与其余定向欠项，按[原任务与触发条件](2026-10-27-design-to-execution-reconciliation.md#原队列其余事项)查相应入口。新建数据库、真实书稿处置和外部资源使用均适用各自已有授权边界。
+- [B95 长历史合法退出与有界工作上下文](slices/B95-long-history-bounded-supply.md#当前阶段核查与启动条件2026-12-11)：作者明确独立 Token/规模优化延期至持续稳定产出合格小说；已有容量、安全、整理和合法回查边界保留。若实际供给破坏作品正确性、作者意图或持续创作，则按原 owner 核处理。
+- [R19 公开叙事流与正式消息接管专项](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)：已有机制修复，原生与实际事务补证需具体资源授权；与 B71/B82 共享符合范围的真实证据，不重开 B87 整批。
+- [SU01 模型配置保存与恢复](slices/SU01-file-level-closure.md#剩余验收阻塞2026-12-10)：非法端点及合成 key 原生验收待空闲 Mac 与合法输入/人工辅助，不阻塞无 key 本机模型路径。B85 仅负责窗口设置独有义务。
+- [B54 故事时间](slices/B54-continuity-time-and-state.md)、[B55 风格与偏好](slices/B55-style-objects-and-consumption.md)、[B56 质量提醒](slices/B56-quality-maintenance-gates.md)：按 VS-00F/B67/P1 真实场景取样后核各自独立机制是否必要，暂不启动全书时间库、风格版本或质量门子系统。
+- [B27 模型语义](slices/B27-systematic-prompt-and-intent-integration.md#2026-12-04-r08-限域结案后的模型语义残余承接)：保留 M02/M18 失败和独立复验条件；不把模型选型或理解力评估作当前专项。Q3C 已按现役原文登记范围结案；新的实际作者来源缺陷回相应 owner。[I10 文学盲评](slices/VS00D-G-GAP-RECONCILIATION.md#i10-人工盲评安排)待适格样本与作者指定评审。
+- [B82](slices/B82-b71-golden-slice-evidence.md) 的官方 Responses/Anthropic 实模、[B83](slices/B83-vendor-stream-options-matrix.md) 官方用量选项待对应凭证/授权；本地可执行小节已列候选。
+- [B79 书稿迁入](slices/B79-work-import-and-analysis.md)待作者确认启动；[B84 平台和工程余项](slices/B84-web-slow-tests-and-arch-debt.md)依原作者恢复条件；[B65 打包版来源](slices/B65-local-http-websocket-origin-boundary.md)与 [SU04 跨平台/签名余项](slices/SU04-desktop-sidecar-packaging.md#未闭环--后续)依各自设备、证书、外部取证条件，本机可独立部分见候选。
+- [B78 职责债务](slices/B78-module-size-debt.md)随具体业务冲突触发，[B72 语料](slices/B72-author-behavior-offline-corpus-expansion.md)待现役消费者，[B53 后续长篇里程碑](slices/B53-p2-500k-milestone.md)、[B68 经验规则](slices/B68-experience-rule-governance.md)、[B77 常驻目标研究](slices/B77-goal-centric-runtime-architecture.md)保留原延期条件。
+- 原队列其它未排期、已转交和条件项按[全量去向](2026-10-27-design-to-execution-reconciliation.md#没有单独文件的工作项)及[§19 逐项处置](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)回查，不因未进入候选而销账。任何新库、工作树、真实作者内容及外部资源仍须原具体授权。
