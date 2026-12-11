@@ -35,9 +35,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        schema_version: "read_archive/v6",
+        schema_version: "read_archive/v7",
         description:
-          "按需读取作品档案。profile/characters/rules/foreshadowing/stats/structure/chapters 返回真实对象 facts，完整对象以 data 表达；过长对象以同一 ref 的字段片段表达，按 next_offset 续读完整材料。structure 是真实卷章场位置及挂接关系，可定点读取 slot 或对象；chapters 是章位置与正文存在事实，不表示已读正文或整章完成，children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；作者明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号时带 expected_chapter_seq。outline 是独立规划，可按实际 owner 或节点读取；pending 为待采纳目录，可定点读取人物/设定候选原件，不是正式文学依据，正文候选另用 read_prose_candidate。按实际 next_offset 续读同 selector 同版本，不按标题猜测对象。统计及结构/位置不授文学依据。",
+          "按需读取作品档案。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 为待采纳目录，attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物/设定 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -64,8 +64,7 @@ defmodule NovelApplication.AgentTools do
             "offset" => %{
               "type" => "integer",
               "minimum" => 0,
-              "description" =>
-                "默认0；profile/characters/rules/foreshadowing/stats/structure/chapters 为facts单位偏移，outline/pending 为字符偏移；续读仅用同源实际next_offset"
+              "description" => "默认0；全部类别为实际facts单位偏移，续读仅用同源实际next_offset"
             }
           },
           "required" => ["facet"]
@@ -305,7 +304,7 @@ defmodule NovelApplication.AgentTools do
   # New structure/targeted position reads use the actual supplied tool contract.
   defp exec_declared_archive(work_id, %{"facet" => facet} = args, call_id, context)
        when facet in ["structure", "chapters"] do
-    if declared_version?(context, "read_archive", "read_archive/v6") do
+    if declared_version?(context, "read_archive", "read_archive/v7") do
       exec_read_archive(work_id, args, call_id, context)
     else
       error_result(call_id, "本次实际工具契约尚未提供结构位置读取。", :unknown_tool)
@@ -371,34 +370,6 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  def archive_observation(page, args, request, call_id) do
-    with {:ok, target} <- creation_target(page, args, request, call_id) do
-      content =
-        %{
-          "tool" => "read_archive",
-          "facet" => page.facet,
-          "summary" => page.text,
-          "offset" => page.offset,
-          "returned_chars" => page.returned_chars,
-          "total_chars" => page.total_chars
-        }
-        |> Map.merge(archive_material_metadata(page))
-
-      content = if target, do: Map.put(content, "creation_target", target), else: content
-
-      {:ok,
-       %{
-         call_id: call_id,
-         status: page.status,
-         source_refs: page.refs,
-         versions: RequestIR.Observation.version_binding(call_id, page.source_version),
-         coverage: page_coverage(page.offset, page.returned_chars, page.total_chars),
-         next_offset: page.next_offset,
-         content: content
-       }}
-    end
-  end
-
   defp fact_continuation(%{offset: 0}, _), do: :ok
 
   defp fact_continuation(page, %RequestIR{supply: %{}} = request) do
@@ -456,8 +427,6 @@ defmodule NovelApplication.AgentTools do
   defp archive_material_metadata(%{facet: "outline"} = page),
     do: %{
       "target_ref" => page[:target_ref],
-      "owner_ref" => page[:owner_ref],
-      "design_state" => page[:design_state],
       "material_kind" => if(page[:target_ref], do: "design", else: "design_directory")
     }
 

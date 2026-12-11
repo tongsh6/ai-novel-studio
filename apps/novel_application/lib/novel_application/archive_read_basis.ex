@@ -25,6 +25,7 @@ defmodule NovelApplication.ArchiveReadBasis do
             for obs <- observations,
                 obs.content["tool"] == "read_archive",
                 obs.content["facet"] == facet,
+                obs.content["target_ref"] == content["target_ref"],
                 obs.coverage["kind"] == "archive_fact_range",
                 Observation.source_version(obs) == snapshot,
                 %{
@@ -52,13 +53,7 @@ defmodule NovelApplication.ArchiveReadBasis do
     end
   end
 
-  def refs(%RequestIR{} = request, work_id, facet, target, page) do
-    {kind, total} =
-      case page do
-        %{facts: _, total: total} -> {"archive_fact_range", total}
-        %{total_chars: total} -> {"character_range", total}
-      end
-
+  def refs(%RequestIR{} = request, work_id, facet, target, %{total: total} = page) do
     if request.run[:work_id] == work_id do
       ranges =
         request
@@ -70,12 +65,11 @@ defmodule NovelApplication.ArchiveReadBasis do
           if content["tool"] == "read_archive" and content["facet"] == facet and
                content["target_ref"] == target and
                Observation.source_version(obs) == page.source_version and
-               coverage["kind"] == kind and coverage["total"] == total and
+               coverage["kind"] == "archive_fact_range" and coverage["total"] == total and
                is_integer(coverage["offset"]) and is_integer(coverage["returned"]) and
                coverage["offset"] >= 0 and coverage["returned"] > 0 and
                coverage["offset"] + coverage["returned"] <= total and
-               (kind != "archive_fact_range" or
-                  (is_list(content["facts"]) and length(content["facts"]) == coverage["returned"])) do
+               is_list(content["facts"]) and length(content["facts"]) == coverage["returned"] do
             [
               {coverage["offset"], coverage["offset"] + coverage["returned"],
                Observation.identity(obs)}

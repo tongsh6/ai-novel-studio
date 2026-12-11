@@ -103,7 +103,8 @@ defmodule NovelApplication.CreativeMaterialBasis do
          _observation_ref,
          %{"content" => %{"facts" => facts} = content} = obs
        )
-       when kind in ["character", "rules", "foreshadowing", "profile"] and is_list(facts) do
+       when kind in ["character", "rules", "foreshadowing", "profile", "outline"] and
+              is_list(facts) do
     matching = Enum.filter(facts, &(&1["ref"] == ref and &1["material_version"] == version))
 
     if matching != [] and material_kind(content) == kind and
@@ -178,7 +179,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
   defp evidence_text(_, _, _, _), do: {nil, nil}
 
   defp selection_basis(
-         work,
+         _work,
          request,
          observations,
          %{
@@ -188,21 +189,10 @@ defmodule NovelApplication.CreativeMaterialBasis do
        )
        when map_size(selection) == 2 and is_binary(ref) and is_binary(source) do
     case Map.get(observations, ref) do
-      %{
-        content: %{"tool" => "read_archive", "facet" => "outline", "target_ref" => ^source},
-        coverage: %{"total" => total}
-      } = observation
-      when is_integer(total) ->
-        version = Observation.source_version(observation)
-
-        with true <- is_binary(version),
-             refs when is_list(refs) <-
-               ArchiveReadBasis.refs(request, work, "outline", source, %{
-                 source_version: version,
-                 total_chars: total
-               }) do
-          {:ok, basis("outline", source, version, refs)}
-        else
+      %{content: %{"tool" => "read_archive", "facet" => "outline", "target_ref" => ^source}} =
+          observation ->
+        case ArchiveReadBasis.asset_refs(request, observation, source) do
+          {:ok, version, refs} -> {:ok, basis("outline", source, version, refs)}
           _ -> {:error, :outline_incomplete}
         end
 
@@ -266,6 +256,10 @@ defmodule NovelApplication.CreativeMaterialBasis do
 
   defp material_kind(%{"tool" => "read_chapter"}), do: "chapter"
   defp material_kind(%{"tool" => "search_prose"}), do: "search_excerpt"
+
+  defp material_kind(%{"tool" => "read_archive", "facet" => "outline", "target_ref" => ref})
+       when is_binary(ref), do: "outline"
+
   defp material_kind(%{"tool" => "read_archive", "facet" => "characters"}), do: "character"
 
   defp material_kind(%{"tool" => "read_archive", "facet" => facet})

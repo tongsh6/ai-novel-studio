@@ -69,13 +69,6 @@ defmodule NovelDomain.Outline do
   def patch_fields(type), do: fields(type) ++ Map.keys(node_specs(type))
   def label(key), do: Map.get(@labels, key, key)
 
-  defp node_prefix(key) do
-    case Map.get(Map.merge(node_specs(:main), node_specs(:chapter)), key) do
-      {prefix, _} -> prefix
-      nil -> nil
-    end
-  end
-
   def main_ref(snapshot), do: "main_outline:" <> snapshot.work_id
 
   def owner(s, ref) do
@@ -137,7 +130,6 @@ defmodule NovelDomain.Outline do
       {:ok, o} ->
         {:ok, version} = owner_version(s, ref)
         data = design_content(o.data, o.type)
-        text = render_design(data, true)
 
         {:ok,
          %{
@@ -146,7 +138,7 @@ defmodule NovelDomain.Outline do
            label: o.label,
            version: version,
            design_state: if(map_size(data) == 0, do: "absent", else: "present"),
-           text: if(text == "", do: "尚未规划。", else: text)
+           design: material_design(data, o.type)
          }}
 
       _ ->
@@ -156,7 +148,7 @@ defmodule NovelDomain.Outline do
 
   @doc "设计目录按实际对象身份发现材料；当前位置及空槽另由结构档案提供。"
   def directory(s) do
-    main = %{ref: main_ref(s), label: "全书大纲", text: "全书大纲 · " <> state(s.main_outline, :main)}
+    main = %{ref: main_ref(s), label: "全书大纲", design_state: state(s.main_outline, :main)}
 
     volumes =
       Enum.map(s.volumes, fn v ->
@@ -164,7 +156,7 @@ defmodule NovelDomain.Outline do
           ref: "volume_blueprint:" <> v.id,
           object_ref: "volume:" <> v.id,
           label: v.title,
-          text: "#{v.title} · " <> state(v.blueprint, :volume)
+          design_state: state(v.blueprint, :volume)
         }
       end)
 
@@ -173,7 +165,7 @@ defmodule NovelDomain.Outline do
         %{
           ref: "chapter:" <> c.id,
           label: c.title,
-          text: "#{c.title} · " <> state(chapter_design(c), :chapter)
+          design_state: state(chapter_design(c), :chapter)
         }
       end)
 
@@ -181,7 +173,25 @@ defmodule NovelDomain.Outline do
   end
 
   defp state(data, type),
-    do: if(map_size(design_content(data || %{}, type)) == 0, do: "尚未规划", else: "已有规划")
+    do: if(map_size(design_content(data || %{}, type)) == 0, do: "absent", else: "present")
+
+  defp material_design(data, type) do
+    Enum.reduce(node_specs(type), data, fn {key, {prefix, _}}, acc ->
+      case acc[key] do
+        items when is_list(items) ->
+          Map.put(
+            acc,
+            key,
+            Enum.map(items, fn %{"id" => id} = item ->
+              item |> Map.delete("id") |> Map.put("ref", prefix <> ":" <> id)
+            end)
+          )
+
+        _ ->
+          acc
+      end
+    end)
+  end
 
   defp node_material(s, ref) when is_binary(ref) do
     owners = [main_ref(s) | Enum.map(s.chapters, &("chapter:" <> &1.id))]
@@ -213,7 +223,9 @@ defmodule NovelDomain.Outline do
            label: Map.get(@labels, key, key),
            version: hash({ov, ref, index}),
            design_state: "present",
-           text: "所属规划：#{o.ref}\n位置：#{index + 1}\n" <> render_item(item, false)
+           field: key,
+           position: index + 1,
+           node: Map.delete(item, "id")
          }}
 
       nil ->
@@ -229,23 +241,16 @@ defmodule NovelDomain.Outline do
     data |> Map.take(keys) |> Map.reject(fn {_k, v} -> v in [nil, "", []] end)
   end
 
-  def render_design(data, refs? \\ false) do
+  def render_design(data) do
     data
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map_join("\n", fn {k, v} ->
       label = Map.get(@labels, k, k)
 
       if is_list(v) do
-        prefix = node_prefix(k)
-
         items =
           Enum.map_join(Enum.with_index(v, 1), "\n", fn {item, i} ->
-            ref =
-              if (refs? and prefix) && is_map(item) && is_binary(item["id"]),
-                do: " [" <> prefix <> ":" <> item["id"] <> "]",
-                else: ""
-
-            "#{i}.#{ref} #{render_item(item, false)}"
+            "#{i}. #{render_item(item)}"
           end)
 
         label <> "：\n" <> items
@@ -255,7 +260,7 @@ defmodule NovelDomain.Outline do
     end)
   end
 
-  defp render_item(item, _) when is_map(item) do
+  defp render_item(item) when is_map(item) do
     if Map.has_key?(item, "content"),
       do: item["content"],
       else:
@@ -265,7 +270,7 @@ defmodule NovelDomain.Outline do
         |> Enum.map_join("；", fn {k, v} -> "#{Map.get(@labels, k, k)}：#{v}" end)
   end
 
-  defp render_item(item, _), do: to_string(item)
+  defp render_item(item), do: to_string(item)
 
   @doc "按领域字段定义执行明确的规划属性及节点变更，不改变实际作品结构。"
   def patch(type, old, raw, a, path) do

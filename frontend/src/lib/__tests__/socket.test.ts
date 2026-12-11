@@ -87,6 +87,27 @@ describe("socket client", () => {
     await expect(getCandidateMaterials(duplicate.channel, "work-1", "art-1")).rejects.toThrow();
   });
 
+  it("preserves nested outline nodes and their original content in author evidence", async () => {
+    const facts = [{
+      ref: "main_outline:work-1", material_version: "outline-v",
+      data: {
+        owner_ref: "main_outline:work-1", design_state: "present",
+        design: { synopsis: "原始大纲\r\n", plot_points: [
+          { ref: "plot_point:a", content: "同名节点" },
+          { ref: "plot_point:b", content: "同名节点" },
+        ] },
+      },
+    }];
+    const reply = {
+      work_id: "work-1", artifact_id: "art-1",
+      evidence: [{ available: true, kind: "outline", label: null, read_status: "ok",
+        coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
+        facts, chapter_context: null }],
+    };
+    const { channel } = mockChannel("ok", reply);
+    expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
+  });
+
   it("sendMessage pushes user_message with work_id, session_id, and turn_id", async () => {
     const { channel, pushes } = mockChannel("ok", {
       received: true,

@@ -452,7 +452,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           Enum.flat_map(
             [
               {"read_chapter", read_args, "tools/v1", read},
-              {"read_archive", archive_args, "read_archive/v6", archive}
+              {"read_archive", archive_args, "read_archive/v7", archive}
             ],
             fn {name, args, version, obs} ->
               [
@@ -760,8 +760,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {:ok, ^prior} = Outline.owner_version(before, ref)
     assert {:ok, ^after_version} = Outline.owner_version(canon, ref)
     assert prior != after_version
-    assert {:ok, %{text: text}} = WorkArchiveService.read(work.id, "outline", 0, ref)
-    assert text =~ "查账追索真相"
+
+    assert {:ok, %{facts: [%{"data" => %{"design" => design}}]}} =
+             WorkArchiveService.read(work.id, "outline", 0, ref)
+
+    assert design["synopsis"] == "查账追索真相"
     assert WorkArchiveRepo.profile(work.id).main_outline_text =~ "发现假账"
     refute WorkArchiveRepo.profile(work.id).main_outline_text =~ "plot_point:"
 
@@ -807,10 +810,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert actual.plan_direction["emotion"] == "紧张"
     assert [%{"id" => scene_plan_id}] = actual.plan_direction["scene_plans"]
 
-    assert {:ok, %{text: node_text}} =
+    assert {:ok, %{facts: [%{"data" => %{"node" => node, "owner_ref" => ^chapter_ref}}]}} =
              WorkArchiveService.read(work.id, "outline", 0, "scene_plan:" <> scene_plan_id)
 
-    assert node_text =~ "调查计划"
+    assert node["title"] == "调查计划"
     assert Enum.map(toc_chapters(work), & &1.id) == Enum.map(rows, & &1.id)
     assert {:ok, prose_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert prose_before.content == prose_after.content

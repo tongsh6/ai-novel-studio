@@ -29,8 +29,24 @@ defmodule NovelDomain.OutlineTest do
     assert {:ok, replay} = OutlineProposal.replay(s, p.payload)
     assert replay.next == p.next
 
-    assert {:ok, %{owner_ref: ^ref, design_state: "present"}} =
+    assert {:ok,
+            %{
+              owner_ref: ^ref,
+              design_state: "present",
+              field: "plot_points",
+              position: 1,
+              node: node
+            }} =
              Outline.material(p.next, "plot_point:" <> a["id"])
+
+    assert node["content"] == a["content"]
+
+    assert {:ok, %{design: %{"plot_points" => [first_node, second_node]}}} =
+             Outline.material(p.next, ref)
+
+    assert first_node == %{"ref" => "plot_point:" <> a["id"], "content" => a["content"]}
+    assert second_node == %{"ref" => "plot_point:" <> b["id"], "content" => b["content"]}
+    refute Map.has_key?(first_node, "id")
 
     edit =
       main(p.next, %{

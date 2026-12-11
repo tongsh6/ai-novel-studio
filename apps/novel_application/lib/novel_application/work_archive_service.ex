@@ -16,7 +16,6 @@ defmodule NovelApplication.WorkArchiveService do
   }
 
   @facets ~w(profile structure chapters characters foreshadowing rules stats outline pending)
-  @page_chars 6_000
   @asset_facets ~w(characters rules foreshadowing)
   @asset_page_bytes 18_000
   @asset_value_bytes 12_000
@@ -67,16 +66,10 @@ defmodule NovelApplication.WorkArchiveService do
     facet = String.trim(facet)
 
     with {:ok, entries} <- snapshot(work_id, facet),
-         {:ok, page} <- facet_page(facet, entries, offset) do
+         {:ok, page} <- fact_page(entries, offset) do
       {:ok, Map.merge(page, %{facet: facet, work_id: work_id})}
     end
   end
-
-  defp facet_page(facet, entries, offset)
-       when facet in ["profile", "stats"] or facet in @asset_facets,
-       do: fact_page(entries, offset)
-
-  defp facet_page(_, entries, offset), do: page(entries, offset)
 
   @doc "定点设计读取与普通档案共用真实分页和版本机制。"
   def read(work_id, "outline", offset, target_ref) do
@@ -163,18 +156,16 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   def outline_page(snapshot, nil, offset) do
-    page(Outline.directory(snapshot), offset)
+    fact_page(Enum.map(Outline.directory(snapshot), &fact(&1.ref, Map.delete(&1, :ref))), offset)
   end
 
   def outline_page(snapshot, target_ref, offset) do
     with {:ok, material} <- Outline.material(snapshot, target_ref),
-         {:ok, page} <- page([Map.drop(material, [:version])], offset) do
-      {:ok,
-       Map.merge(page, %{
-         source_version: material.version,
-         design_state: material.design_state,
-         owner_ref: material.owner_ref
-       })}
+         object =
+           fact(material.ref, Map.drop(material, [:ref, :version]))
+           |> Map.put("material_version", material.version),
+         {:ok, page} <- fact_page([object], offset) do
+      {:ok, %{page | source_version: material.version}}
     end
   end
 
@@ -238,8 +229,10 @@ defmodule NovelApplication.WorkArchiveService do
           {:error, :work_not_found}
         end
 
-      f when f in @facets ->
-        {:ok, render_facet(work_id, f)}
+      "pending" ->
+        if match?(%{id: ^work_id}, profile(work_id)),
+          do: {:ok, pending_entries(pending_candidates(work_id))},
+          else: {:error, :work_not_found}
 
       other ->
         {:error, {:unknown_facet, other, @facets}}
@@ -381,77 +374,10 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp field_parts(path, value), do: [%{"path" => path, "value" => value}]
 
-  @doc "同一快照的实际字符页与完整条目引用，不将未供应的条目授予模型。"
-  def page(entries, offset) when is_integer(offset) and offset >= 0 do
-    text = Enum.map_join(entries, "\n", & &1.text)
-    total = String.length(text)
-
-    if offset > 0 and offset >= total do
-      {:error, :offset_out_of_range}
-    else
-      stop = page_stop(entries, offset, min(total, offset + @page_chars))
-      slice = String.slice(text, offset, stop - offset)
-      returned = String.length(slice)
-      left_byte = byte_size(String.slice(text, 0, offset))
-      right_byte = left_byte + byte_size(slice)
-
-      {refs, _position} =
-        Enum.reduce(entries, {[], 0}, fn entry, {refs, start} ->
-          finish = start + byte_size(entry.text)
-          covered = start >= left_byte and finish <= right_byte
-
-          refs =
-            if covered do
-              source =
-                entry
-                |> Map.delete(:text)
-                |> Map.put(:byte_range, %{start: start - left_byte, end: finish - left_byte})
-
-              [source | refs]
-            else
-              refs
-            end
-
-          {refs, finish + 1}
-        end)
-
-      {:ok,
-       %{
-         text: slice,
-         refs: Enum.reverse(refs),
-         source_version: version(entries),
-         offset: offset,
-         returned_chars: returned,
-         total_chars: total,
-         next_offset: if(stop < total, do: stop),
-         status: if(offset == 0 and stop == total, do: "ok", else: "partial")
-       }}
-    end
-  end
-
-  # Keep short archive entries intact when paging from a previous page's next
-  # offset. A long individual entry still uses the existing character paging.
-  defp page_stop(entries, offset, limit) do
-    Enum.reduce_while(entries, 0, fn entry, start ->
-      finish = start + String.length(entry.text)
-
-      cond do
-        start >= limit -> {:halt, limit}
-        start > offset and finish > limit -> {:halt, start}
-        finish >= limit -> {:halt, limit}
-        true -> {:cont, finish + 1}
-      end
-    end)
-    |> min(limit)
-  end
-
   defp version(entries),
     do:
       :crypto.hash(:sha256, :erlang.term_to_binary(entries, [:deterministic]))
       |> Base.encode16(case: :lower)
-
-  defp entry(ref, label, text, metadata \\ %{}),
-    do: Map.merge(metadata, %{ref: ref, label: label, text: text})
 
   @doc "Ordered chapter progress material, using actual current draft metadata, not design or prose text."
   def chapter_entries(%{volumes: volumes}) do
@@ -488,86 +414,35 @@ defmodule NovelApplication.WorkArchiveService do
     }
   end
 
-  defp render_facet(work_id, "pending"), do: pending_entries(pending_candidates(work_id))
-
   @doc "Page the original pending structured idea, explicitly not a canon material."
   def pending_detail_page(candidate, offset) do
-    ref = "artifact:" <> candidate["artifact_id"]
-    title = candidate["title"] || "未命名候选"
-    text = "原始暂定候选（不是正式作品事实）：\n" <> Jason.encode!(candidate, pretty: true)
-
-    page(
-      [
-        entry(ref, title, text, %{
-          artifact_type: candidate["artifact_type"],
-          adoption_status: "TENTATIVE",
-          source_turn_ref: candidate["source_turn_ref"]
-        })
-      ],
-      offset
-    )
+    fact_page([fact("artifact:" <> candidate["artifact_id"], candidate)], offset)
   end
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
-    if entries == [] do
-      [entry("archive:pending", "待采纳目录", "当前作品没有待采纳候选。")]
-    else
-      entries
-      |> Enum.sort_by(&if(is_binary(&1["attention_reason"]), do: 1, else: 0))
-      |> Enum.map(fn candidate ->
-        payload = candidate["payload"] || %{}
-        ref = "artifact:" <> candidate["artifact_id"]
-        title = candidate["title"] || "未命名候选"
-        type = candidate["artifact_type"]
+    entries
+    |> Enum.sort_by(&if(is_binary(&1["attention_reason"]), do: 1, else: 0))
+    |> Enum.map(fn candidate ->
+      payload = candidate["payload"] || %{}
+      ref = "artifact:" <> candidate["artifact_id"]
 
-        position =
-          if is_integer(payload["chapter_seq"]) and payload["chapter_seq_complete"] == true,
-            do: "；提案时全书第#{payload["chapter_seq"]}章（不是当前正式章号）",
-            else: ""
-
-        revision =
-          case candidate["revision_source"] do
-            %{"artifact_ref" => original, "source_delivered_at" => delivered_at} ->
-              "；修订自 #{original}（来源稿交付时间 #{delivered_at}）"
-
-            %{"artifact_ref" => original} ->
-              "；修订自 #{original}"
-
-            _ ->
-              ""
-          end
-
-        attention =
-          case candidate["attention_reason"] do
-            "prose_creation_target_occupied" -> "历史参考（仍未采纳，原创建目标已有正式正文，可重新讨论）"
-            "author_deferred" -> "作者暂缓（仍未采纳，不是舍弃，恢复关注不等于采纳）"
-            "author_resolved_by_successor" -> "作者已选择实际已采纳方案结束原事项（原稿尚未采纳，可重新讨论）"
-            _ -> "待采纳"
-          end
-
-        group = candidate["decision_group_ref"] || ref
-
-        text =
-          "#{title}；#{type}；#{attention}#{position}；决策组 #{group}；交付时间 #{candidate["source_delivered_at"]}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
-
-        entry(ref, title, text, %{
-          artifact_type: type,
-          adoption_status: "TENTATIVE",
-          source_session_id: candidate["source_session_id"],
-          decision_group_ref: group,
-          attention_reason: candidate["attention_reason"],
-          adopted_solution: get_in(candidate, ["author_attention", "solution"]),
-          source_turn_ref: candidate["source_turn_ref"],
-          source_delivered_at: candidate["source_delivered_at"],
-          chapter_seq_at_proposal:
+      data =
+        candidate
+        |> Map.take(
+          ~w(artifact_type adoption_status title source_session_id source_turn_ref source_delivered_at attention_reason revision_source)
+        )
+        |> Map.merge(%{
+          "decision_group_ref" => candidate["decision_group_ref"] || ref,
+          "adopted_solution" => get_in(candidate, ["author_attention", "solution"]),
+          "chapter_seq_at_proposal" =>
             if(payload["chapter_seq_complete"] == true, do: payload["chapter_seq"]),
-          chapter_title: payload["chapter_title"],
-          scene_title: payload["scene_title"],
-          mode: payload["mode"],
-          revision_of: get_in(candidate, ["revision_source", "artifact_ref"])
+          "chapter_title" => payload["chapter_title"],
+          "scene_title" => payload["scene_title"],
+          "mode" => payload["mode"]
         })
-      end)
-    end
+
+      fact(ref, data)
+    end)
   end
 end

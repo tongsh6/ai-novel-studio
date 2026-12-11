@@ -263,9 +263,23 @@ const assetFieldLabels: Record<string, string> = {
 };
 
 function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
-  const showValue = (value: string | number | boolean | null | string[]) => Array.isArray(value)
-    ? value.length ? value.map((item, index) => <div key={index}>{item}</div>) : "（空列表）"
-    : value === null ? WORKBENCH.characterFieldEmpty : value === "" ? "（空字符串）" : String(value);
+  const showValue = (value: unknown): React.ReactNode => {
+    if (Array.isArray(value)) {
+      return value.length ? value.map((item, index) => <div key={index}>{showValue(item)}</div>) : "（空列表）";
+    }
+    if (value !== null && typeof value === "object") {
+      const fields = Object.entries(value);
+      return fields.length ? fields.map(([field, item]) => (
+        <div key={field}>
+          <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
+          <div className={styles.proseText}>{showValue(item)}</div>
+        </div>
+      )) : "（空对象）";
+    }
+    if (value === null || value === undefined) return WORKBENCH.characterFieldEmpty;
+    if (value === "") return "（空字符串）";
+    return typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : WORKBENCH.characterFieldEmpty;
+  };
   return (
     <div className={styles.body}>
       {facts.map((fact, index) => (

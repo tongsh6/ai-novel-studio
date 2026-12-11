@@ -60,7 +60,7 @@ export const MaterialBasisSchema = z.array(
     source_session_id: z.string().min(1).optional(),
   }),
 );
-const AssetValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]);
+const AssetValueSchema = z.json();
 const AssetIdentitySchema = z.object({
   ref: z.string().min(1),
   material_version: z.string().min(1),

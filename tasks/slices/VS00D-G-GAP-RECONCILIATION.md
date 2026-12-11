@@ -381,6 +381,12 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **S2a 实证与差额**：严格编译、format、0 compile-connected cycles、arch_check及前端typecheck/lint/117项全通过。无库新增profile字段/原字节/空值、统计不授文学资格及同章不同selector续读反例，迁移现章位/结构资格、未知全书章号、空槽、同名/脱挂及完整覆盖判据，含原局部CRLF补丁态82项全通过；隔离原未提交补丁、加载HEAD原SessionHistoryTest的拟提交树81项80通过，唯一失败仍为原CRLF分页5999/6000，不降低断言。真实现唯一dev库只读核验：profile一事实与真实业务字段/版本一致，统计6章有正文，章目录7对象；结构权威27对象首屏17、续页10，实际AgentTools及选中RequestIR同源两页内容完整，首屏不授整结构资格、续齐才授；此前脚本错误将首屏与全量比较，核真实分页后修正验证，不是产品失败。实际profile CreativeMaterialBasis.bind/CreativeMaterialRepo.verify/历史facts证据、统计/位置拒文学依据、定点章位置回执及ProseTool实际选中目标绑定、三wire解码事实一致。只读合成请求与实际权威数据核对，不是物理模型/桌面或采纳写入实证；需库集成测试已迁移相关期望但未执行。原inbox 50未裁决/45当前/5历史保持，DB SHA256前后72091c636073fd8f4670e570fc672d1788fad3217d788f56069431524234b1ea一致，Repo已正常关闭，无新DB/worktree、无模型/桌面启动、无新增SQL。下一步S2b按实际大纲owner/节点及候选目录/原件贯穿资格与证据，退役剩余字符页；原CRLF补丁独立保留至对应消费者替代，不混入本提交。CP1–5未证义务、B90与摘要语义偏差不代签。
 
+**S2b 大纲与候选、字符页退役（2026-12-11，机制实现，实模/原生待验）**：基线c39b8cab，连接恢复后核原真实owner/消费者，具体契约见VS-00C S2b。Outline.material 直接保留权威设计字段、实际节点ref、原顺序、owner/field/position与现局部版本；空设计为真实有身份空对象，目录无文学版本。render_design 只保留实际阅读/变更预览等单向展示，退役仅模型材料使用的ref编号文本模式。pending目录供应实际交付、版本之外的身份/注意力/决策组/修订来源、提案位置和已采纳后继，不供应正文或完整payload；定点详情供应实际原件结构，长对象沿原facts字段分片，不编码再截JSON，均不授正式文学资格。read_archive/v7九类统一fact_page，ArchiveReadBasis同selector/version完整事实范围及片段覆盖，CreativeMaterialBasis/OutlineTool局部版本门及原采纳边界保持，证据前端消费嵌套facts。保留旧历史原件的byte_range/text只读证据展示，不恢复旧生产/资格路径。WorkArchiveService.page/page_stop及原字符拼接分隔机制删除，原未提交CRLF两文件局部补丁由结构保真机制替代，迁移独立原字节、短对象完整、长对象覆盖、版本变化、同名身份等判据；无新表、框架、IR或运行时。git grep在apps/frontend/src/scripts无WorkArchiveService.page/page_stop/read_archive/v6旧消费者。
+
+**S2b 实证与差额**：实际《雾渡》现唯一dev库只读核验8个大纲owner与0个已正式节点（节点身份、顺序及内容另有纯领域正反例，不代签实库节点）；实际AgentTools定点供给、owner_version、CreativeMaterialBasis.bind/verify、OutlineTool完整材料绑定均过。实际50原未裁决候选目录两页，完整身份/交付来源/注意力/修订/后继与真实inbox一致，无原稿混入目录；实际一份人物/设定定点原件与pending_creative_candidate全同，目录/候选详情不授正式文学依据；实际选中请求三wire解码facts全同，inbox未变，DB SHA256前后72091c636073fd8f4670e570fc672d1788fad3217d788f56069431524234b1ea、Repo正常关闭，无新DB/worktree/模型/桌面/永久写入、无新增SQL。以上是实际库及请求投影只读机制证据，不是实际物理模型、原生界面或采纳写事务；需库集成测试迁移未执行。S2整体机制完成后进入S3正文文档能力，先核实际业务对象及其所有消费者，再冻结最小文档结构、编辑行为及存储策略，保护作者原件，不为兼容保留两套正文真源。原CP1–5未证义务、B90与摘要语义偏差保留。
+
+**S2b 工程验证**：最终提交前严格编译、format、零compile-connected cycles、arch_check、typecheck/lint通过；无库88/88、前端118/118，含短对象CRLF与同名/版本、真实长大纲连续续读、长候选字段/数组分片、嵌套大纲证据接口保真，以及现节点版本/顺序与结构目标资格回归。原CRLF已替代，不再留未提交补丁或旧机制专属断言；原真实作者原文及证据不动。完整需库集成测试与真实原生/模型义务仍保留。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。

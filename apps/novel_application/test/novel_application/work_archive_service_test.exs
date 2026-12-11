@@ -115,28 +115,10 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert {:ok, page} = WorkArchiveService.read(work.id, facet)
       assert {:ok, version} = WorkArchiveService.source_version(work.id, facet)
       assert page.source_version == version
-      assert page.refs != []
-
-      if facet in [
-           "profile",
-           "stats",
-           "structure",
-           "chapters",
-           "characters",
-           "rules",
-           "foreshadowing"
-         ] do
-        refute Map.has_key?(page, :text)
-        assert Enum.all?(page.facts, &is_map(&1["data"]))
-        assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
-      else
-        for %{ref: ref, label: label, byte_range: %{start: start, end: stop}} <- page.refs do
-          assert is_binary(ref) and ref != ""
-          assert is_binary(label) and label != ""
-          assert stop > start
-          assert binary_part(page.text, start, stop - start) != ""
-        end
-      end
+      refute Map.has_key?(page, :text)
+      assert Enum.all?(page.facts, &is_map(&1["data"]))
+      assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
+      if facet == "pending", do: assert(page.facts == []), else: assert(page.facts != [])
     end
 
     context = %{work_id: work.id, turn_id: "read-test"}

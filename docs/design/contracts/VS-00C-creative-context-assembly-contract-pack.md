@@ -532,6 +532,12 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 在 S1 现 facts 分页上继续迁移 profile/stats/chapters/structure，不新建另一分页器。profile 复用原局部版本所覆盖业务字段，保留 null/空值及原文；stats 仅当前原已公开计数，不授文学依据。章节目录与定点相对位置由现 ReadingProjectionService/Repo、结构目录由现 StructureMaterial/WorkStructure 的真实字段产生；位置身份、挂接、局部序、全书章号是否确定、空位置/未写/有正文、前后正文覆盖、不可达对象及 owner_path 均明确结构化表达。不存在作品不伪造空档案；空目录是空 facts，不造虚构对象 ref。供给的结构位置不是已读正文或已确认创作目标，正文存在不等于章节完成。完整 fact 的 source_refs 仅为同一真实身份/已有局部文学版本索引，不重复位置 data。拟写目标回执仅在真实完整定点章位供给、当前作者目标及章号核定通过时产生；SessionHistory/ProseTool 从同一实际 fact 取相对位置与 position_basis，不从旧字符串或重复索引恢复。StructureTool 仍要求实际完整同版本的整目录或定点材料，并保留原事务 basis；观察覆盖改以 archive_fact_range 的实际事实单位计数、核 selector/version 及当前实际供应。续读核 target_ref，不能用另一 selector 前页；非文学事实不附伪造的 material_version。read_archive 升当前唯一 v6，旧文本格式不再授本切面新资格，历史证据如实回查。延用 S1 的对象内分片，非空嵌套 map/list 沿字段/索引路径分片，不截序列化对象。其它仍未迁移的 outline/pending 独立留后继切面；原字符页补丁不混入本提交。验收正反例包括同名章、未知全书章号、空槽/脱挂、已写后文、真实作者目标切换、非当前观察、partial、错 selector/版本、位置并非文学材料、三 wire 保真、概况依据及统计不越权。无新存储或运行时。
 
+#### S2b 大纲与候选材料的结构保真及字符页退役
+
+沿 S1/S2a 唯一 facts 分页完成 outline/pending；read_archive 当前唯一版本 v7，全部九类 offset/next_offset 为实际 facts 单位。大纲目录仅真实设计 owner 身份/标题/有无规划，不供应规划正文或授文学资格。定点 owner 由 Outline.material 直接给出业务字段、稳定节点 ref、原始顺序及 design_state；定点节点给出实际 owner_ref、所属字段、位置及原文内容。owner/node 使用现局部 version，现 OutlineProposal 不变量、定点完整材料资格及事务不变。空规划是有身份的空设计对象，不伪造文本；同一 owner 的节点身份从现 node_specs 派生，不从编号文本恢复。只为实际 UI/导出/变更预览保留 render_design 单向展示，不供模型。定点文学依据仅当前实际选择的同 ref/selector/version 全部字段事实或完整对象；目录、其它节点、未完整供给、旧格式均不授新资格；证据 UI 从历史实际 facts 展示真实字段与片段，不重新读取当前规划。
+
+pending 目录保持真实交付/当前注意力顺序、候选 identity/type/adoption_status、真实修订来源、提案位置、决策组、实际关注原因与已采纳后继方案；仅供应必要字段，禁止混入正文或完整 payload。空目录无虚构 ref；不存在作品不可用。定点详情直接供应现 pending_creative_candidate 的原件对象，嵌套字段/数组依现事实分片规则，不编码再截 JSON；候选身份、真实来源及原文学内容不变。目录及详情无 material_version、无正式文学资格，重新讨论不复活旧操作资格；继续使用 VS-04 采纳/重议边界。保留既有历史证据中实际原文和 byte_range 的只读展示；无旧新生产兼容分支，不迁造历史事实。退役字符页/page_stop 与只验证其人为分隔/偏移的旧测试和未提交 CRLF 补丁，迁移独立判据到真实 facts：同名/身份、原文含 CRLF/Unicode/标记、短对象完整分页、长对象同版连续供给、局部版本/快照变更、错 selector、真实旧证据、目录不授资格；不得删其它正文/作者原文/搜索的真实文本范围。沿用18000字节 facts 数组预算，不另造容量/存储机制。
+
 ## 4. 不变量（本契约保护的）
 
 | 编号 | 不变量 | 来源 |

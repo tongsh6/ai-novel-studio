@@ -203,7 +203,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: goal.source_ref}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v6")
+        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v7")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("position-read", observation)
@@ -416,7 +416,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
       RequestIR.message(:user, :author, [RequestIR.text_block("查看这一章的位置")]),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v6")
+        RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v7")
       ]),
       RequestIR.message(:tool, :tool_result, [RequestIR.observation_block("first", observation)])
     ]
@@ -495,20 +495,20 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     result = fn version, returned ->
       RequestIR.observation_block(call, %{
-        status: if(returned == page.total_chars, do: "ok", else: "partial"),
-        source_refs: page.refs,
+        status: if(returned == page.total, do: "ok", else: "partial"),
+        source_refs: Enum.take(page.refs, returned),
         versions: Observation.version_binding(call, version),
         coverage: %{
-          "kind" => "character_range",
+          "kind" => "archive_fact_range",
           "offset" => 0,
           "returned" => returned,
-          "total" => page.total_chars
+          "total" => page.total
         },
         content: %{
           "tool" => "read_archive",
           "facet" => "outline",
           "target_ref" => target,
-          "summary" => String.slice(page.text, 0, returned)
+          "facts" => Enum.take(page.facts, returned)
         }
       })
     end
@@ -525,7 +525,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
               "read_archive",
               %{"facet" => "outline", "target_ref" => target},
               call,
-              "read_archive/v6"
+              "read_archive/v7"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [observation])
@@ -538,21 +538,21 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              OutlineTool.bind_basis(
                snapshot,
                basis,
-               request.(result.(page.source_version, page.total_chars))
+               request.(result.(page.source_version, page.total))
              )
 
     assert {:error, {:outline_read_required, ^target}} =
              OutlineTool.bind_basis(
                snapshot,
                basis,
-               request.(result.("stale-version", page.total_chars))
+               request.(result.("stale-version", page.total))
              )
 
     assert {:error, {:outline_read_required, ^target}} =
              OutlineTool.bind_basis(
                snapshot,
                basis,
-               request.(result.(page.source_version, 1))
+               request.(result.(page.source_version, 0))
              )
   end
 
@@ -660,10 +660,10 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     }
 
     assert {:ok, page} = WorkArchiveService.pending_detail_page(candidate, 0)
-    [_, encoded] = String.split(page.text, "\n", parts: 2)
-    assert Jason.decode!(encoded) == candidate
-    assert [%{ref: "artifact:old-setting", adoption_status: "TENTATIVE"} = ref] = page.refs
-    refute Map.has_key?(ref, :material_version)
+    assert [%{"ref" => "artifact:old-setting", "data" => ^candidate} = fact] = page.facts
+    assert page.refs == [%{"ref" => "artifact:old-setting"}]
+    refute Map.has_key?(fact, "material_version")
+    refute Map.has_key?(page, :text)
 
     page =
       Map.merge(page, %{facet: "pending", work_id: "work", target_ref: "artifact:old-setting"})
@@ -673,6 +673,48 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert observation.content["material_kind"] == "candidate_detail"
     assert observation.content["target_ref"] == "artifact:old-setting"
     assert AgentTools.mutable_source(observation) == {:archive, "pending", "artifact:old-setting"}
+  end
+
+  test "a long pending original fragments its actual fields without granting canon or a complete object ref" do
+    body = String.duplicate("甲\r\n\"e\u0301", 4000)
+
+    candidate = %{
+      "artifact_id" => "long-setting",
+      "artifact_type" => "world_setting",
+      "adoption_status" => "TENTATIVE",
+      "title" => "旧稿",
+      "source_session_id" => "old-session",
+      "source_turn_ref" => "old-turn",
+      "payload" => %{"content" => body, "tags" => ["甲、乙", ""], "title" => "旧稿"}
+    }
+
+    pages =
+      Stream.unfold(0, fn
+        nil ->
+          nil
+
+        offset ->
+          assert {:ok, page} = WorkArchiveService.pending_detail_page(candidate, offset)
+          {page, page.next_offset}
+      end)
+      |> Enum.to_list()
+
+    assert length(pages) > 1
+    assert Enum.all?(pages, &(&1.refs == [] and byte_size(Jason.encode!(&1.facts)) <= 18_000))
+    assert length(Enum.uniq(Enum.map(pages, & &1.source_version))) == 1
+    parts = Enum.flat_map(pages, & &1.facts)
+    assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))
+
+    assert Enum.all?(
+             parts,
+             &(&1["ref"] == "artifact:long-setting" and not Map.has_key?(&1, "material_version"))
+           )
+
+    assert Enum.filter(parts, &(&1["path"] == ["payload", "content"]))
+           |> Enum.map_join(& &1["value"]) == body
+
+    assert [%{"value" => "甲、乙"}] = Enum.filter(parts, &(&1["path"] == ["payload", "tags", 0]))
+    assert [%{"value" => ""}] = Enum.filter(parts, &(&1["path"] == ["payload", "tags", 1]))
   end
 
   test "revision families require actual parent proof and retain separate author options" do
@@ -969,39 +1011,41 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
           nil
 
         offset ->
-          assert {:ok, page} = WorkArchiveService.page(entries, offset)
+          assert {:ok, page} = WorkArchiveService.fact_page(entries, offset)
           {page, page.next_offset}
       end)
       |> Enum.to_list()
 
     assert length(pages) > 1
 
-    assert Enum.flat_map(pages, &Enum.map(&1.refs, fn ref -> ref.ref end)) ==
+    assert Enum.flat_map(pages, & &1.facts) == entries
+
+    assert Enum.flat_map(pages, &Enum.map(&1.refs, fn ref -> ref["ref"] end)) ==
              Enum.map(1..45, &"artifact:candidate-#{&1}")
 
     assert Enum.uniq(Enum.map(pages, & &1.source_version)) |> length() == 1
-    text = Enum.map_join(pages, "\n", & &1.text)
-    assert text =~ "交付时间 2026-12-11T04:32:01Z"
-    assert text =~ "交付时间 2026-12-11T04:32:02Z"
-    assert text =~ "修订自 artifact:candidate-1（来源稿交付时间 2026-12-11T04:32:01Z）"
-    assert length(:binary.matches(text, "修订自")) == 1
+    assert Enum.at(entries, 0)["data"]["source_delivered_at"] == "2026-12-11T04:32:01Z"
+    assert Enum.at(entries, 1)["data"]["source_delivered_at"] == "2026-12-11T04:32:02Z"
+    assert Enum.at(entries, 1)["data"]["revision_source"] == second["revision_source"]
+    assert Enum.count(entries, &is_map(&1["data"]["revision_source"])) == 1
 
     for page <- pages do
-      refute page.text =~ "不得供应的正文"
-      refute page.text =~ "unmaterialized"
-      assert page.text =~ "待采纳"
+      refute Map.has_key?(page, :text)
 
-      for ref <- page.refs do
-        assert ref.adoption_status == "TENTATIVE"
-        assert ref.chapter_seq_at_proposal == 5
-        assert is_binary(ref.source_delivered_at)
-        refute Map.has_key?(ref, :material_version)
+      for fact <- page.facts do
+        assert fact["data"]["adoption_status"] == "TENTATIVE"
+        assert fact["data"]["chapter_seq_at_proposal"] == 5
+        assert is_binary(fact["data"]["source_delivered_at"])
+        refute Map.has_key?(fact["data"], "payload")
+        refute Map.has_key?(fact, "material_version")
+        refute Jason.encode!(fact) =~ "不得供应的正文"
+        refute Jason.encode!(fact) =~ "unmaterialized"
       end
     end
 
-    assert {:ok, empty} = WorkArchiveService.page(WorkArchiveService.pending_entries([]), 0)
-    assert empty.text =~ "当前作品没有待采纳候选"
-    refute Enum.any?(empty.refs, &String.starts_with?(&1.ref, "artifact:"))
+    assert {:ok, empty} = WorkArchiveService.fact_page(WorkArchiveService.pending_entries([]), 0)
+    assert empty.facts == [] and empty.refs == []
+    assert empty.total == 0 and empty.status == "ok"
 
     first = hd(pages) |> Map.merge(%{facet: "pending", work_id: "work"})
     args = %{"facet" => "pending"}
@@ -1023,7 +1067,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: "author_input:turn"}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v6")
+        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v7")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.observation_block("pending-read", observation)

@@ -4,71 +4,49 @@ defmodule NovelApplication.SessionHistoryTest do
   alias NovelApplication.SessionHistory
   alias NovelCommon.RequestIR
 
-  test "archive pages grant only complete entries; a final page is still partial" do
+  test "fact pages keep short independent objects whole, preserve original bytes and bind the full snapshot" do
     alias NovelApplication.WorkArchiveService
 
     entries = [
-      %{ref: "character:first", label: "甲", text: String.duplicate("甲", 5997) <> "\r"},
-      %{ref: "character:split", label: "沈砚", text: "沈砚\r\n末"},
-      %{ref: "character:last", label: "另一位", text: "另一位"}
+      %{
+        "ref" => "character:first",
+        "material_version" => "v1",
+        "data" => %{"name" => "沈砚", "summary" => String.duplicate("甲", 5200) <> "\r"}
+      },
+      %{
+        "ref" => "character:second",
+        "material_version" => "v2",
+        "data" => %{"name" => "沈砚", "summary" => String.duplicate("乙", 1800) <> "\r\n[id=作者原文]"}
+      },
+      %{
+        "ref" => "character:last",
+        "material_version" => "v3",
+        "data" => %{"name" => "另一位", "summary" => "原文e\u0301"}
+      }
     ]
 
-    assert {:ok, first} = WorkArchiveService.page(entries, 0)
-    assert [%{ref: "character:first", label: "甲", byte_range: range}] = first.refs
-    assert binary_part(first.text, range.start, range.end - range.start) == hd(entries).text
-    assert first.status == "partial"
-    assert first.returned_chars == 6000
-    assert first.next_offset == 6000
-    assert {:ok, last} = WorkArchiveService.page(entries, first.next_offset)
-    assert [%{ref: "character:last", label: "另一位", byte_range: range}] = last.refs
-    assert binary_part(last.text, range.start, range.end - range.start) == "另一位"
-    assert last.status == "partial"
-    assert last.next_offset == nil
+    assert {:ok, first} = WorkArchiveService.fact_page(entries, 0)
+    assert first.facts == [hd(entries)]
+    assert first.status == "partial" and first.next_offset == 1
+    assert first.refs == [Map.take(hd(entries), ["ref", "material_version"])]
+    assert {:ok, last} = WorkArchiveService.fact_page(entries, first.next_offset)
+    assert last.facts == tl(entries)
+    assert last.status == "partial" and is_nil(last.next_offset)
     assert last.source_version == first.source_version
-    assert first.text <> last.text == Enum.map_join(entries, "\n", & &1.text)
-    assert first.returned_chars + last.returned_chars == first.total_chars
+    assert first.facts ++ last.facts == entries
+    assert first.returned + last.returned == first.total
+    assert first.total == 3
+    refute Map.has_key?(first, :text)
 
-    changed = List.update_at(entries, 2, &%{&1 | text: "另一位的新设定"})
-    assert {:ok, page} = WorkArchiveService.page(changed, 0)
-    assert page.text == first.text
+    changed = List.update_at(entries, 2, &put_in(&1, ["data", "summary"], "另一位的新设定"))
+    assert {:ok, page} = WorkArchiveService.fact_page(changed, 0)
+    assert page.facts == first.facts
     refute page.source_version == first.source_version
-    assert {:error, :offset_out_of_range} = WorkArchiveService.page(entries, first.total_chars)
+    assert {:error, :offset_out_of_range} = WorkArchiveService.fact_page(entries, first.total)
 
-    assert {:ok, whole} = WorkArchiveService.page([List.last(entries)], 0)
-    assert whole.status == "ok"
-    assert whole.refs == [%{ref: "character:last", label: "另一位", byte_range: %{start: 0, end: 9}}]
-    assert whole.next_offset == nil
-  end
-
-  test "global archive material binding preserves business text and distinguishes same-name entries" do
-    alias NovelApplication.WorkArchiveService
-
-    entries = [
-      %{ref: "archive:profile", label: "作品概况", text: "书名：旧账"},
-      %{ref: "chapter:a", label: "渡口", chapter_seq: 1, text: "第1章 渡口\n沈砚记下 [id=作者原文]"},
-      %{ref: "chapter:b", label: "渡口", chapter_seq: 2, text: "第2章 渡口\n另一场"},
-      %{ref: "character:a", label: "沈砚", text: "沈砚：长者"},
-      %{ref: "character:b", label: "沈砚", text: "沈砚：少年"},
-      %{ref: "memory:a", label: "朱砂信", type: "FORESHADOWING", text: "朱砂信：藏于铜匣"},
-      %{ref: "memory:b", label: "叙事约束", type: "STYLE_RULE", text: "叙事约束：保持克制"},
-      %{ref: "archive:stats", label: "作品统计", text: "章节数：2"}
-    ]
-
-    assert {:ok, page} = WorkArchiveService.page(entries, 0)
-    assert page.text == Enum.map_join(entries, "\n", & &1.text)
-    assert length(page.refs) == length(entries)
-
-    Enum.zip(entries, page.refs)
-    |> Enum.each(fn {entry, source} ->
-      assert Map.drop(source, [:byte_range]) == Map.delete(entry, :text)
-      %{start: start, end: stop} = source.byte_range
-      assert binary_part(page.text, start, stop - start) == entry.text
-    end)
-
-    changed = List.update_at(entries, 1, &%{&1 | ref: "chapter:changed"})
-    assert {:ok, other} = WorkArchiveService.page(changed, 0)
-    assert other.text == page.text
-    refute other.source_version == page.source_version
+    assert {:ok, whole} = WorkArchiveService.fact_page([List.last(entries)], 0)
+    assert whole.status == "ok" and is_nil(whole.next_offset)
+    assert whole.refs == [Map.take(List.last(entries), ["ref", "material_version"])]
   end
 
   test "search observation keeps actual hit identity, name, chapter sequence and exact snippet together" do
