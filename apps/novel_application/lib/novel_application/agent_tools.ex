@@ -73,7 +73,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "read_chapter",
         description:
-          "读取当前作品指定章节的已采纳正文与章摘要。已有 chapter_id 时只传真实 UUID；按位置读取时才用整数 chapter_seq。两者同时给出必须指向同一真实章节。segments 按原文顺序供应精确片段，ref 仅在同一章节 base_hash 下可用于修订，ref 为空的片段只读。按 next_offset 续读；最后一页不代表整章，只有同版本的实际覆盖区间可合并。",
+          "读取当前作品指定章节已采纳正文与章摘要。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{

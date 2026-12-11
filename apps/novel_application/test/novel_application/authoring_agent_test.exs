@@ -1501,7 +1501,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert observation.content["chapter_id"] == chapter_id
           assert Enum.map_join(observation.content["segments"], & &1["text"]) == original
-          assert [_, %{"ref" => segment_ref}, _] = observation.content["segments"]
+
+          assert [_, %{"kind" => "line_break"}, %{"ref" => segment_ref, "kind" => "text"}, _, _] =
+                   observation.content["segments"]
 
           {:ok,
            %{
@@ -1514,7 +1516,13 @@ defmodule NovelApplication.AuthoringAgentTest do
                    "mode" => "replace_segments",
                    "chapter_id" => chapter_id,
                    "base_hash" => observation.content["base_hash"],
-                   "items" => [%{"target_segment_refs" => [segment_ref], "body" => "新句。\n"}],
+                   "items" => [
+                     %{
+                       "operation" => "replace_text",
+                       "target_segment_refs" => [segment_ref],
+                       "body" => "新句。"
+                     }
+                   ],
                    "used_materials" => []
                  }
                }
@@ -1553,8 +1561,9 @@ defmodule NovelApplication.AuthoringAgentTest do
              }
            ] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
 
-    assert item["before"] == "重复。\n"
-    assert item["body"] == "新句。\n"
+    assert item["before"] == "重复。"
+    assert item["body"] == "新句。"
+    assert item["operation"] == "replace_text"
 
     assert {:ok, %{content: ^original}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)

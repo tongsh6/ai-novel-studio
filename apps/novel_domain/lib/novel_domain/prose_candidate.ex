@@ -59,7 +59,15 @@ defmodule NovelDomain.ProseCandidate do
       Enum.all?(refs, &(is_binary(&1) and String.starts_with?(&1, "observation:"))) and
       case mode do
         "replace_segments" ->
-          is_list(candidate["items"]) and candidate["items"] != [] and is_nil(candidate["body"])
+          is_list(candidate["items"]) and candidate["items"] != [] and is_nil(candidate["body"]) and
+            Enum.all?(candidate["items"], fn item ->
+              is_map(item) and
+                NovelDomain.ProseDocument.replacement_allowed?(
+                  item["operation"],
+                  item["before"],
+                  item["body"]
+                )
+            end)
 
         _ ->
           ProseText.present?(candidate["body"]) and

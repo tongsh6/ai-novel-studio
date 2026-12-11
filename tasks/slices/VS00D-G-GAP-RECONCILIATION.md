@@ -387,6 +387,10 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **S2b 工程验证**：最终提交前严格编译、format、零compile-connected cycles、arch_check、typecheck/lint通过；无库88/88、前端118/118，含短对象CRLF与同名/版本、真实长大纲连续续读、长候选字段/数组分片、嵌套大纲证据接口保真，以及现节点版本/顺序与结构目标资格回归。原CRLF已替代，不再留未提交补丁或旧机制专属断言；原真实作者原文及证据不动。完整需库集成测试与真实原生/模型义务仍保留。
 
+**S3a 正文文档首个编辑纵切（2026-12-11，机制实现、原生/实模待验）**：基线605c0bd1，核领域21、B90/B101及现Draft/Scene/ProseText/Revision/Candidate/Creation、ProseTool/AgentTools/AuthorLiteral、ProseRepository/AdoptionRepository、ReadingProjection、ProseSearch、ChapterSummary、字数、ExportDocument及候选/UI实际消费者。现行B90的旧格式引擎与Writer已退役，不恢复。真实第五六章丢LF根因是文字区间携带分隔。新增实际独立ProseDocument纯值，拥有无损导入导出、文字/CRLF/CR/LF分隔块与显式编辑行为；ProseRevision负责真实源范围、跨场保护、分页及当前版本限定tN/bN引用，合成场间分隔无ref；不再将换行隐式并入文字替换。replace_text只改非空文字不含CR/LF且不选分隔；replace_range明示范围重写/改变实际分隔，维持原有跨段改写、候选删除及正式稿件不清空义务。沿propose_prose/v7、read_prose_candidate/v2、register_author_content/v6及read_chapter实际typed segments，复用现候选/来源/作者决策/事务/稿件版本，不平行新体系；作者逐字登记保留原文字节并明确operation，编辑后采纳不改变原操作范围与类型，UI展示文字/结构差异。已交付旧sN局部计划不按新坐标执行，实际1份旧局部候选不具执行资格、历史内容未删；单正文原件及其原写入目标不受影响。当前Draft.content/候选body仍是唯一持久化文本编码，文档能力在其边界无损导入导出，尚非最终权威结构存储。后续S3b须核全部真实消费者与单向无损存储迁移，不增加第二事实源或假定书信/诗词等类型；B90纯排版非换行保真计划及B101直接编辑继续按实际需求另切，不以本批代签。
+
+**S3a 实证与差额**：严格编译、format、0 compile-connected cycles、arch_check、typecheck/lint通过，95无库/118前端全通过。新增及迁移独立判据：CRLF/CR/LF、组合Unicode、空行尾部原字节往返，文字编辑遗漏LF不破坏分隔，明确范围可重写/合并/删除，拒绝隐式分隔、旧ref、跨场、重复/跳跃/缺实际供应；真实作者原文选择及跨会话候选依据保留。实际现唯一dev库《雾渡》第六章：AgentTools读取实际typed segments、ProseTool当前真实选中请求、实际文字替换不携带LF、原分隔序列完全一致且范围外字节不变；隐式新换行及旧s1被拒；三wire解码segments一致。真实ProseRepository.adopt在外层明确回滚测试事务中生成新稿件版本、同Scene、旧稿原文字节保留并暂时superseded、阅读投影与独立期望完全一致；回滚后原content/base_hash/inbox恢复。另实际待采纳普通正文原件读取与局部修订的真实来源和分隔保真通过。以上是实际应用/持久化确定性机制验证，不是实际作者点击采纳、真实模型或原生桌面验证；需库的既有集成测试迁移未全量运行。DB SHA256前后72091c636073fd8f4670e570fc672d1788fad3217d788f56069431524234b1ea一致，无新DB/worktree/永久数据修改/部署SQL/模型调用；Repo已关闭。原CP1–5实模原生及摘要语义差额保留。下一步S3b权威文档存储及其实际消费链，S3a不以临时文本编码或测试数代签整个S3。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。

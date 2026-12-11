@@ -4,7 +4,7 @@ defmodule NovelDomain.ProseRevision do
   所有替换按原始字节坐标执行，正式正文不改变 Scene 归属。
   """
 
-  alias NovelDomain.ProseText
+  alias NovelDomain.{ProseDocument, ProseText}
 
   @page_chars 6_000
   @segment_chars 1_200
@@ -32,8 +32,9 @@ defmodule NovelDomain.ProseRevision do
 
           %{
             ref: if(full?, do: part.ref),
+            kind: part.kind,
             scene_seq: part.scene_seq,
-            text: binary_part(content, start, stop - start)
+            text: binary_part(part.text, start - part.start, stop - start)
           }
         end
 
@@ -80,9 +81,10 @@ defmodule NovelDomain.ProseRevision do
 
   @doc "重新解析真实源区间；正式章返回被修改稿件，独立候选返回修改后的原文。"
   def apply(body, items) when is_binary(body) do
-    with {:ok, prepared} <- prepare(body, items) do
-      revised = apply_edits(body, prepared)
-      if ProseText.present?(revised), do: {:ok, revised}, else: {:error, :empty_prose}
+    with {:ok, prepared} <- prepare(body, items),
+         {:ok, revised} <- apply_document(body, prepared),
+         true <- ProseText.present?(revised) || {:error, :empty_prose} do
+      {:ok, revised}
     end
   end
 
@@ -90,43 +92,44 @@ defmodule NovelDomain.ProseRevision do
     with {:ok, prepared} <- prepare(chapter, items) do
       drafts = Map.new(chapter.scenes, &{&1.draft_id, &1.content})
 
-      result =
-        prepared
-        |> Enum.group_by(& &1.source_id)
-        |> Map.new(fn {draft_id, edits} ->
-          {draft_id, apply_edits(Map.fetch!(drafts, draft_id), edits)}
-        end)
-
-      {:ok, result}
+      prepared
+      |> Enum.group_by(& &1.source_id)
+      |> Enum.reduce_while({:ok, %{}}, fn {draft_id, edits}, {:ok, changes} ->
+        with {:ok, revised} <- apply_document(Map.fetch!(drafts, draft_id), edits),
+             true <- ProseText.present?(revised) || {:error, :empty_prose} do
+          {:cont, {:ok, Map.put(changes, draft_id, revised)}}
+        else
+          error -> {:halt, error}
+        end
+      end)
     end
   end
 
-  defp apply_edits(original, edits) do
-    edits
-    |> Enum.sort_by(& &1.start, :desc)
-    |> Enum.reduce(original, fn edit, text ->
-      tail = edit.start + edit.length
-
-      binary_part(text, 0, edit.start) <>
-        edit.body <> binary_part(text, tail, byte_size(text) - tail)
-    end)
+  defp apply_document(original, edits) do
+    with {:ok, document} <- ProseDocument.replace(ProseDocument.from_text(original), edits),
+         do: {:ok, ProseDocument.to_text(document)}
   end
 
   defp prepare_item(index, item, allow_empty) when is_map(item) do
     refs = field(item, :target_segment_refs)
     body = field(item, :body)
+    operation = field(item, :operation)
 
     with true <- is_list(refs) and refs != [] and Enum.all?(refs, &is_binary/1),
-         true <- if(allow_empty, do: is_binary(body), else: ProseText.present?(body)),
+         true <- is_binary(body),
          selected = Enum.map(refs, &Map.get(index, &1)),
          true <- Enum.all?(selected, &is_map/1),
          [first | _] <- selected,
          true <- Enum.all?(selected, &(&1.source_id == first.source_id)),
-         true <- contiguous?(selected) do
-      before = Enum.map_join(selected, & &1.text)
-
+         true <- contiguous?(selected),
+         before = Enum.map_join(selected, & &1.text),
+         true <- ProseDocument.replacement_allowed?(operation, before, body),
+         true <-
+           allow_empty or ProseText.present?(body) or
+             Enum.all?(selected, &(&1.kind == "line_break")) do
       {:ok,
        %{
+         operation: operation,
          target_segment_refs: refs,
          body: body,
          before: before,
@@ -163,7 +166,7 @@ defmodule NovelDomain.ProseRevision do
           if index == 0 do
             []
           else
-            [part(ProseText.separator(), position, nil, nil, nil)]
+            [part("scene_separator", ProseText.separator(), position, nil, nil, nil)]
           end
 
         start = position + if(index == 0, do: 0, else: byte_size(ProseText.separator()))
@@ -178,15 +181,16 @@ defmodule NovelDomain.ProseRevision do
   defp text_parts(text, start, source_id, scene_seq) do
     {pieces, _} =
       text
-      |> lines()
-      |> Enum.flat_map(fn line ->
-        line
+      |> ProseDocument.from_text()
+      |> ProseDocument.blocks()
+      |> Enum.flat_map(fn block ->
+        block.text
         |> String.graphemes()
         |> Enum.chunk_every(@segment_chars)
-        |> Enum.map(&Enum.join/1)
+        |> Enum.map(&{block.kind, IO.iodata_to_binary(&1)})
       end)
-      |> Enum.map_reduce(0, fn text, local ->
-        {part(text, start + local, source_id, scene_seq, local), local + byte_size(text)}
+      |> Enum.map_reduce(0, fn {kind, text}, local ->
+        {part(kind, text, start + local, source_id, scene_seq, local), local + byte_size(text)}
       end)
 
     pieces
@@ -202,21 +206,24 @@ defmodule NovelDomain.ProseRevision do
     {parts, _} =
       pieces
       |> Enum.flat_map(&split_at_pages(&1, boundaries))
-      |> Enum.map_reduce(1, fn
-        %{source_id: nil} = piece, number ->
-          {Map.put(piece, :ref, nil), number}
+      |> Enum.map_reduce(%{"text" => 1, "line_break" => 1}, fn
+        %{source_id: nil} = piece, counts ->
+          {Map.put(piece, :ref, nil), counts}
 
-        piece, number ->
-          {Map.put(piece, :ref, "s#{number}"), number + 1}
+        %{kind: kind} = piece, counts ->
+          number = Map.fetch!(counts, kind)
+          prefix = if kind == "text", do: "t", else: "b"
+
+          {Map.put(piece, :ref, prefix <> Integer.to_string(number)),
+           Map.put(counts, kind, number + 1)}
       end)
 
     parts
   end
 
-  defp lines(text), do: Regex.scan(~r/[^\n]*\n|[^\n]+/u, text) |> List.flatten()
-
-  defp part(text, start, source_id, scene_seq, source_start) do
+  defp part(kind, text, start, source_id, scene_seq, source_start) do
     %{
+      kind: kind,
       text: text,
       start: start,
       stop: start + byte_size(text),
@@ -236,6 +243,7 @@ defmodule NovelDomain.ProseRevision do
       local = if piece.source_id, do: piece.source_start + offset
 
       part(
+        piece.kind,
         binary_part(piece.text, offset, stop - start),
         start,
         piece.source_id,

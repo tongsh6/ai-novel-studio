@@ -761,7 +761,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     local =
       Map.merge(args, %{
         "mode" => "replace_segments",
-        "items" => [%{"target_segment_refs" => [first_ref], "body" => "换句。"}]
+        "items" => [
+          %{"operation" => "replace_text", "target_segment_refs" => [first_ref], "body" => "换句。"}
+        ]
       })
 
     assert {:error, :prose_read_required} =
@@ -829,7 +831,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     read =
       {"read_prose_candidate", %{"candidate_ref" => "artifact:pending-a"},
-       "read_prose_candidate/v1", obs}
+       "read_prose_candidate/v2", obs}
 
     {unsupplied, supplied} = request([read])
 
@@ -838,7 +840,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "candidate_ref" => "artifact:pending-a",
       "candidate_base_hash" => ProseCandidate.body_hash(body),
       "used_materials" => [],
-      "items" => [%{"target_segment_refs" => ["s3"], "body" => "新句。\r\n"}]
+      "items" => [
+        %{"operation" => "replace_text", "target_segment_refs" => ["t3"], "body" => "新句。"}
+      ]
     }
 
     assert {:ok, new} = ProseTool.prepare_candidate_revision(input, entry, supplied, [])
@@ -910,7 +914,13 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     assert {:ok, deleted} =
              ProseTool.prepare_candidate_revision(
-               put_in(input, ["items", Access.at(0), "body"], ""),
+               Map.put(input, "items", [
+                 %{
+                   "operation" => "replace_range",
+                   "target_segment_refs" => ["t3", "b3"],
+                   "body" => ""
+                 }
+               ]),
                entry,
                supplied,
                []
@@ -920,12 +930,16 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     assert {:error, :empty_prose} =
              ProseRevision.apply(body, [
-               %{"target_segment_refs" => ProseRevision.references(body), "body" => ""}
+               %{
+                 "operation" => "replace_range",
+                 "target_segment_refs" => ProseRevision.references(body),
+                 "body" => ""
+               }
              ])
 
     assert {:error, :candidate_revision_no_change} =
              ProseTool.prepare_candidate_revision(
-               put_in(input, ["items", Access.at(0), "body"], "重复。\r\n"),
+               put_in(input, ["items", Access.at(0), "body"], "重复。"),
                entry,
                supplied,
                []
@@ -970,7 +984,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     read = fn o ->
       {"read_prose_candidate",
        %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
-       "read_prose_candidate/v1", o}
+       "read_prose_candidate/v2", o}
     end
 
     {_, partial} = request([read.(last)])
@@ -995,7 +1009,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       input
       |> Map.delete("body")
       |> Map.put("mode", "revise_candidate_segments")
-      |> Map.put("items", [%{"target_segment_refs" => ["s1"], "body" => "首段。"}])
+      |> Map.put("items", [
+        %{"operation" => "replace_text", "target_segment_refs" => ["t1"], "body" => "首段。"}
+      ])
 
     assert {:error, :candidate_read_required} =
              ProseTool.prepare_candidate_revision(local, entry, partial, [])
@@ -1067,7 +1083,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     reads = [
       {"read_prose_candidate", %{"candidate_ref" => "artifact:old-candidate"},
-       "read_prose_candidate/v1", obs},
+       "read_prose_candidate/v2", obs},
       {"search_prose", %{"query" => "灯"}, "tools/v1", new_observation}
     ]
 
@@ -1083,7 +1099,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "mode" => "revise_candidate_segments",
       "candidate_ref" => "artifact:old-candidate",
       "candidate_base_hash" => obs.content["base_hash"],
-      "items" => [%{"target_segment_refs" => ["s2"], "body" => "新句。\r\n"}],
+      "items" => [
+        %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "新句。"}
+      ],
       "used_materials" => [selection("shared-call", "chapter:b")]
     }
 
@@ -1135,7 +1153,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       request(
         [
           {"read_prose_candidate", %{"candidate_ref" => "artifact:new-candidate"},
-           "read_prose_candidate/v1", obs2}
+           "read_prose_candidate/v2", obs2}
         ],
         [],
         third_run
@@ -1145,7 +1163,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       args
       | "candidate_ref" => "artifact:new-candidate",
         "candidate_base_hash" => obs2.content["base_hash"],
-        "items" => [%{"target_segment_refs" => ["s2"], "body" => "再次修订。\r\n"}],
+        "items" => [
+          %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "再次修订。"}
+        ],
         "used_materials" => []
     }
 

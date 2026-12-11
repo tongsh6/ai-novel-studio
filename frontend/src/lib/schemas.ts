@@ -138,6 +138,7 @@ export const ProseRevisionItemsSchema = z
       before: z.string(),
       scene_seq: z.number().int().positive(),
       target_segment_refs: z.array(z.string()).min(1),
+      operation: z.enum(["replace_text", "replace_range"]).optional(),
     }),
   )
   .min(1);

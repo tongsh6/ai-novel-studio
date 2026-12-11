@@ -6,6 +6,8 @@
 
 作者要求的变化只限分段时，选定实际章与版本，由主 Agent 提议必要位置，应用确定性应用允许的换行并校验全部非换行字节。经现有候选预览、采纳和 ReadingProjection 核结果。沿 ProseRevision/AdoptionRepository 验源版本、范围与无改动反馈；是否需一个新的工具操作在 CP0 查重后决定。
 
+**2026-12-11 S3a CP0 前向核定**：现 ProseRevision 的 LF/CRLF 被包含在可替换文字区间，是普通局部修订丢分段的直接根因。见[领域对象 §2.5 S3](../../docs/design/domain/21-novel-object-model.md#s3-正文文档能力首个真实编辑纵切与存储收敛)。由正文文档能力分离实际内容与边界、明确文字替换与结构范围操作，原样保留非目标原文/边界。此首例不等同独立 format_only；原 B90 只分隔不改字句、实际边界计划、非换行字节校验、预览/采纳/原生实模及 no-op 义务仍需完成，不恢复已退役 Writer/平行算法。
+
 ## 1. 来源、目标与范围
 
 作者于 2026-11-25 明确：排版不是核心价值，若继续解决应单独起 slice；应用提供可靠能力给模型调用。同次讨论确认另起 [B91](B91-agent-turn-step-execution.md) 处理多轮多步和局部两次限制。本任务继承 [ADR-0029](../../docs/design/adr/ADR-0029-prose-formatting-plan-v3.md) 与 [B28](B28-whole-chapter-revision.md)，承接 [B87 §28](B87-model-interaction-request-projection.md#28-排版与多轮多步的独立承接2026-11-25) 中 P2 的排版产品交付目标。

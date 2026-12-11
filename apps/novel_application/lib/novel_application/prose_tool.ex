@@ -50,14 +50,23 @@ defmodule NovelApplication.ProseTool do
         "items" =>
           object(
             %{
+              "operation" => %{
+                "type" => "string",
+                "enum" => NovelDomain.ProseDocument.operations(),
+                "description" =>
+                  "replace_text 只改文字(t引用)，保留分隔，不含CR/LF；replace_range 明确改写范围结构，可选实际b分隔引用或插入换行，删除可用空串。"
+              },
               "target_segment_refs" => %{
                 "type" => "array",
                 "minItems" => 1,
                 "items" => string("复制对应原文读取的 segments.ref。")
               },
-              "body" => %{"type" => "string", "description" => "只替换这些连续源区间，保留必要换行；候选局部删除可用空串。"}
+              "body" => %{
+                "type" => "string",
+                "description" => "替换实际选择的区间。文字操作只提交新文字，不复制分隔；范围操作明确给出新范围内容。"
+              }
             },
-            ~w(target_segment_refs body)
+            ~w(operation target_segment_refs body)
           )
       }
     }
@@ -76,7 +85,7 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v6",
+      schema_version: "propose_prose/v7",
       description:
         "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。used_materials 只声明实际采用的正式正文、搜索、完整定点设计、人物、规则、伏笔或概况：复制实际观察和 source_refs.ref；未采纳候选、作者对话原文、结构、目录、位置、历史摘要不是正式材料引用。直接依据作者意图且未用正式文学材料时为空数组；修订候选保留其原材料依据并追加实际新依据；不因引用失败丢弃实际采用的正式依据。已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。",
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
@@ -179,9 +188,9 @@ defmodule NovelApplication.ProseTool do
   def candidate_read_spec do
     %{
       name: "read_prose_candidate",
-      schema_version: "read_prose_candidate/v1",
+      schema_version: "read_prose_candidate/v2",
       description:
-        "读取当前作品实际待采纳的普通正文候选原文（可来自其它会话），不是已采纳正文。复制待采纳目录或真实提案回执的 artifact:ref；按 next_offset 续读。局部修改使用本轮实际供应的 segments.ref 和 base_hash，整稿替换须本轮读全。已裁决或结构化替换项不可作此普通候选来源。",
+        "读取当前作品实际待采纳的普通正文候选原文，不是已采纳正文。使用实际artifact:ref，按next_offset续读。segments的text与line_break是独立内容/分隔，t和b引用仅当前基线有效。局部修改按实际segments.ref、base_hash与明确operation；replace_text只改字不改分隔，结构改写使用replace_range；整稿替换须本轮读全。已裁决或结构化替换项不可作普通候选来源。",
       input_schema:
         object(
           %{
@@ -231,7 +240,7 @@ defmodule NovelApplication.ProseTool do
            "source_turn_ref" => entry["source_turn_ref"],
            "source_tool_result_ref" => entry["source_tool_result_ref"],
            "segments" =>
-             RequestIR.json_value(Enum.map(page.segments, &Map.take(&1, [:ref, :text]))),
+             RequestIR.json_value(Enum.map(page.segments, &Map.take(&1, [:ref, :kind, :text]))),
            "offset" => page.offset,
            "total_chars" => page.total_chars,
            "next_offset" => page.next_offset,
@@ -511,7 +520,7 @@ defmodule NovelApplication.ProseTool do
         Enum.with_index(items, 1)
         |> Enum.map(fn {item, index} ->
           item
-          |> Map.take([:target_segment_refs, :body, :before, :scene_seq])
+          |> Map.take([:operation, :target_segment_refs, :body, :before, :scene_seq])
           |> Map.put(:item_id, "item-#{index}")
           |> NovelCommon.RequestIR.json_value()
         end)
@@ -598,7 +607,10 @@ defmodule NovelApplication.ProseTool do
     do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
 
   def error_message(:prose_read_required), do: "尚未读取完整目标区间，请通过 read_chapter 取得实际原文及引用。"
-  def error_message(:invalid_prose_segments), do: "修订项必须绑定同一场景内连续、非重复的原文区间；不同区域分别提供 items。"
+
+  def error_message(:invalid_prose_segments),
+    do:
+      "修订项须绑定同场连续、非重复实际引用并明确 operation。replace_text 仅选择 t 文字引用且新文字不含 CR/LF；需改变分隔或删除范围时选择 replace_range 和实际范围。不同区域分别提交。"
 
   def error_message(:invalid_prose_create),
     do: "create 的输入或拟议目标不符合首份正文契约；核对 chapter_ref、scene_ref、结构和正文。此错误不表示该章已有正文。"

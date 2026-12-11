@@ -734,7 +734,9 @@ defmodule NovelApplication.StructureToolTest do
       "candidate_ref" => "artifact:pending",
       "candidate_base_hash" => observation.content["base_hash"],
       "used_materials" => [],
-      "items" => [%{"target_segment_refs" => ["s2"], "body" => "次日归来。\r\n"}]
+      "items" => [
+        %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "次日归来。"}
+      ]
     }
 
     source = request(x.state, nil)
@@ -754,7 +756,7 @@ defmodule NovelApplication.StructureToolTest do
               "read_prose_candidate",
               %{"candidate_ref" => "artifact:pending"},
               "candidate-read",
-              "read_prose_candidate/v1"
+              "read_prose_candidate/v2"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [

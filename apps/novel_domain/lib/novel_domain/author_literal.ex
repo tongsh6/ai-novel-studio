@@ -129,7 +129,8 @@ defmodule NovelDomain.AuthorLiteral do
        )
        when map_size(values) == 1 and is_list(items) and length(items) == length(bodies) do
     if Enum.all?(items, fn item ->
-         is_map(item) and Map.keys(item) == ["target_segment_refs"] and
+         is_map(item) and Enum.sort(Map.keys(item)) == ["operation", "target_segment_refs"] and
+           item["operation"] in NovelDomain.ProseDocument.operations() and
            is_list(item["target_segment_refs"]) and item["target_segment_refs"] != [] and
            Enum.all?(item["target_segment_refs"], &is_binary/1)
        end) do

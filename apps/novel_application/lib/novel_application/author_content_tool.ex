@@ -38,9 +38,9 @@ defmodule NovelApplication.AuthorContentTool do
 
     %{
       name: "register_author_content",
-      schema_version: "register_author_content/v5",
+      schema_version: "register_author_content/v6",
       description:
-        "登记作者已提供的原文。明确实际供应的 author_input:turn 来源（历史原文须完整读取），source_fields 选择原文内容字段，应用从提交的原消息复制精确字节，不接受模型提供的正文。whole=true 取全文；lines=[首行,末行] 从1起且保留原换行；quote 仅唯一完全匹配；byte_range=[起,止) 按UTF-8字节。正文 body、人物 name/role/summary/aliases、设定 title/content/tags、作品概况字段均由选择取得；aliases/tags 为选择数组，局部正文替换 items 为对应各项的选择数组。payload 只给目标、结构、模式或分类元数据（replace_segments 的 items 只给 target_segment_refs）；人物新建选择 name，修订现有人物时 payload.revision 按 propose_character 的实际 observation_ref/source_ref 选择真实人物，source_fields 只选择需修订的原文字段，未指定字段保持不变。明确逐字替代全书世界规则时，source_fields.content 选择完整新规则，payload.replacement 按 propose_world_setting 的实际 observation_ref/source_ref 选择原规则，继承原标题标签。不放正文或其他创作文本。提炼、推断、改写走普通 propose_*；不要以新生成内容代替缺失原文。只形成待采纳候选。",
+        "登记真实作者原文，选择实际供应的 author_input:turn 来源（历史原文须完整读取）；source_fields 从原消息复制精确字节，不接受模型提交正文。whole=true、lines=[首行,末行]保留原换行、唯一quote、byte_range=[起,止)为UTF-8字节。正文body、人物name/role/summary/aliases、设定title/content/tags、概况字段由选择取得；aliases/tags为选择数组，局部正文items为各项原文选择数组。payload只给目标、结构、模式或分类元数据；replace_segments的items仅给operation与实际target_segment_refs，作者原文含分隔时选择明确replace_range，不改写作者字节。人物新建选择name，修订用真实revision引用；规则明确替代用实际replacement引用与完整原文content，保留原标题标签。提炼/改写走普通propose_*，不伪造原文，只生成待采纳候选。",
       input_schema: %{
         "type" => "object",
         "properties" => %{

@@ -557,7 +557,13 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                  "base_hash" => base.base_hash,
                  "observation_refs" => ["observation:fixture-local-source"],
                  "items" => [
-                   %{"item_id" => "item-1", "target_segment_refs" => ["s3"], "body" => "新动作。\r\n"}
+                   %{
+                     "item_id" => "item-1",
+                     "operation" => "replace_text",
+                     "target_segment_refs" => ["t3"],
+                     "before" => "重复。",
+                     "body" => "新动作。"
+                   }
                  ]
                },
                []

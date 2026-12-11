@@ -1042,14 +1042,21 @@ defmodule NovelPersistence.AdoptionRepository do
              Enum.all?(edited, fn item ->
                is_map(item) and
                  Enum.sort(Enum.map(Map.keys(item), &to_string/1)) == ["body", "item_id"] and
-                 is_binary(field(item, :item_id)) and is_binary(field(item, :body)) and
-                 String.trim(field(item, :body)) != ""
+                 is_binary(field(item, :item_id)) and is_binary(field(item, :body))
              end),
            ids = Enum.map(edited, &field(&1, :item_id)),
            true <- Enum.sort(ids) == Enum.sort(Enum.map(items, & &1["item_id"])),
            bodies = Map.new(edited, &{field(&1, :item_id), field(&1, :body)}),
-           true <- map_size(bodies) == length(items) do
-        replacements = Enum.map(items, &Map.put(&1, "body", Map.fetch!(bodies, &1["item_id"])))
+           true <- map_size(bodies) == length(items),
+           replacements = Enum.map(items, &Map.put(&1, "body", Map.fetch!(bodies, &1["item_id"]))),
+           true <-
+             Enum.all?(replacements, fn item ->
+               NovelDomain.ProseDocument.replacement_allowed?(
+                 item["operation"],
+                 item["before"],
+                 item["body"]
+               )
+             end) do
         revised = Map.put(entry, "payload", Map.put(payload, "items", replacements))
         edits = Enum.map(replacements, &Map.take(&1, ["item_id", "body"]))
         {:ok, revised, AdoptionStatus.edited_accepted(), %{"edited_items" => edits}}

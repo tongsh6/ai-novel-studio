@@ -227,8 +227,8 @@ defmodule NovelApplication.AuthorContentToolTest do
     metadata = %{
       "mode" => "replace_segments",
       "items" => [
-        %{"target_segment_refs" => ["segment:1"]},
-        %{"target_segment_refs" => ["segment:2"]}
+        %{"operation" => "replace_range", "target_segment_refs" => ["t1", "b1"]},
+        %{"operation" => "replace_text", "target_segment_refs" => ["t2"]}
       ]
     }
 

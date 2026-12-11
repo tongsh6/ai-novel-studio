@@ -539,6 +539,7 @@ function AdoptionCard({
               <div key={item.item_id} className={styles.revisionItem}>
                 <span className={styles.revisionLabel}>
                   {WORKBENCH.adoptionRevisionItem(index + 1)}
+                  {items?.find((original) => original.item_id === item.item_id)?.operation === "replace_text" && ` · ${WORKBENCH.adoptionRevisionText}`}
                 </span>
                 <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
                 <div className={styles.proseText}>
@@ -586,7 +587,11 @@ function AdoptionCard({
                 actionInProgress ||
                 (typeof draft === "string"
                   ? draft.trim() === ""
-                  : draft.some((item) => item.body.trim() === ""))
+                  : draft.some((item) => {
+                      const original = items?.find((value) => value.item_id === item.item_id);
+                      if (original?.operation === "replace_text") return item.body.trim() === "" || /[\r\n]/.test(item.body);
+                      return item.body.trim() === "" && !(original?.operation === "replace_range" && /^[\r\n]+$/.test(original.before));
+                    }))
               }
               leadingIcon={<Check size={14} aria-hidden="true" />}
               onClick={() => onAction?.(edit, draft)}
@@ -604,6 +609,8 @@ function AdoptionCard({
                   <div key={item.item_id} className={styles.revisionItem}>
                     <span className={styles.revisionLabel}>
                       {WORKBENCH.adoptionRevisionItem(index + 1)}
+                      {item.operation === "replace_text" && ` · ${WORKBENCH.adoptionRevisionText}`}
+                      {item.operation === "replace_range" && ` · ${WORKBENCH.adoptionRevisionRange}`}
                     </span>
                     <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
                     <div className={styles.proseText}>{item.before}</div>

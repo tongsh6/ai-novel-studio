@@ -463,6 +463,7 @@ describe("AdoptionCards", () => {
             item_id: "hidden-item-1",
             scene_seq: 1,
             target_segment_refs: ["hidden-source"],
+            operation: "replace_text",
             before: "旧句一。",
             body: "新句一。",
           },
@@ -470,6 +471,7 @@ describe("AdoptionCards", () => {
             item_id: "hidden-item-2",
             scene_seq: 2,
             target_segment_refs: ["hidden-source-2"],
+            operation: "replace_range",
             before: "旧句二。",
             body: "新句二。",
           },
@@ -479,6 +481,8 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([local], false, compact);
       expect(html).toContain("只替换下列原文区间，其他正文保持不变。");
+      expect(html).toContain("仅改文字，保留分隔");
+      expect(html).toContain("明确修改范围，可改变分隔");
       for (const value of ["旧句一。", "新句一。", "旧句二。", "新句二。"])
         expect(html).toContain(value);
       expect(html).not.toContain("internal-base");

@@ -235,6 +235,8 @@ export const WORKBENCH = {
   adoptionStructureChange: "结构变更",
   adoptionSharedStructure: "采纳前须确认共同结构规划已采纳；无需等待其他正文候选。",
   adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
+  adoptionRevisionText: "仅改文字，保留分隔",
+  adoptionRevisionRange: "明确修改范围，可改变分隔",
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
   characterCreateEffect: "此候选将新建人物，不修改已有档案。",
