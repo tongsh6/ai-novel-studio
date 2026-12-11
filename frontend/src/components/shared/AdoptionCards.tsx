@@ -58,6 +58,46 @@ export function AdoptionCards({
   );
 }
 
+// Archive grouping consumes the server's decision identity; it does not
+// infer a revision relationship or suppress any individual author decision.
+export function AdoptionDecisionInbox({
+  entries,
+  ...props
+}: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
+  const current = entries.filter((entry) => !entry.attention_reason);
+  const reference = entries.filter((entry) => entry.attention_reason);
+  const groups = (items: AdoptionInboxEntry[]) => {
+    const byDecision = new Map<string, AdoptionInboxEntry[]>();
+    for (const item of items) {
+      const family = byDecision.get(item.decision_group_ref) ?? [];
+      family.push(item);
+      byDecision.set(item.decision_group_ref, family);
+    }
+    return [...byDecision.entries()].map(([key, family]) =>
+      family.length === 1 ? (
+        <AdoptionCards key={key} entries={family} {...props} />
+      ) : (
+        <details key={key} className={styles.decisionGroup}>
+          <summary>{ARCHIVE.decisionVersions(family[0].title || WORKBENCH.adoptionDefaultType, family.length)}</summary>
+          <AdoptionCards entries={family} {...props} />
+        </details>
+      ),
+    );
+  };
+
+  return (
+    <div className={styles.cardsStack}>
+      {current.length ? groups(current) : <p className={styles.decisionEmpty}>{ARCHIVE.currentDecisionsEmpty}</p>}
+      {reference.length > 0 && (
+        <details className={styles.decisionGroup}>
+          <summary>{ARCHIVE.referenceCandidates(reference.length)}</summary>
+          {groups(reference)}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function previewText(value: unknown): string | null {
   const parsed = AdoptionPreviewSchema.safeParse(value);
   return parsed.success ? parsed.data.preview : null;
@@ -304,8 +344,10 @@ function AdoptionCard({
   const discuss = actions.find((action) => action.action_type === "discuss_candidate");
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
-  const statusLabel =
-    WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
+  const occupiedReference = entry.attention_reason === "prose_creation_target_occupied";
+  const statusLabel = occupiedReference
+    ? WORKBENCH.adoptionOccupiedReference
+    : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
   // Only the authoritative action projection decides execution eligibility.
@@ -316,7 +358,7 @@ function AdoptionCard({
     !entry.available_actions.some(
       (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
     );
-  const tone = cardTone(entry.adoption_status);
+  const tone = occupiedReference ? "muted" : cardTone(entry.adoption_status);
 
   return (
     <div className={styles.card} data-tone={tone}>
@@ -343,14 +385,16 @@ function AdoptionCard({
         </div>
       )}
       {entry.artifact_type === "prose_fragment" && (
-        <div className={styles.effect}>{effect ?? WORKBENCH.adoptionInvalidProse}</div>
+        <div className={styles.effect}>{occupiedReference
+          ? WORKBENCH.adoptionOccupiedEffect
+          : effect ?? WORKBENCH.adoptionInvalidProse}</div>
       )}
-      {entry.artifact_type === "prose_fragment" &&
+      {!occupiedReference && entry.artifact_type === "prose_fragment" &&
         entry.adoption_status === "TENTATIVE" &&
         typeof entry.payload?.reservation_ref === "string" && (
           <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>
         )}
-      {executionUnavailable && (
+      {!occupiedReference && executionUnavailable && (
         <div className={styles.effect}>
           {entry.available_actions.some((action) => action.action_type === "discuss_candidate")
             ? WORKBENCH.adoptionNeedsDiscussion

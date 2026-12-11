@@ -135,7 +135,7 @@ export const WORKBENCH = {
   sessionWelcomeTitle: (workTitle: string) => `《${workTitle}》的新会话`,
   continueWelcomeTitle: (workTitle: string) => `继续《${workTitle}》的创作`,
   welcomeDescription:
-    "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。所有生成内容都会先以待采纳候选呈现，经你确认后才会写入右侧作品档案。",
+    "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。需要你决定的作品变更会以待采纳候选呈现，经你确认后才会写入作品档案。",
   hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }, pendingCount: number) =>
     overview.profile_configured || overview.volume_positions > 0 || overview.chapter_positions > 0 ||
     overview.characters > 0 || overview.memory_items > 0 || pendingCount > 0,
@@ -179,6 +179,8 @@ export const WORKBENCH = {
   adoptionSaveAndAccept: "保存修改并采纳",
   adoptionAccept: "采纳",
   adoptionDiscussCandidate: "重新讨论",
+  adoptionOccupiedReference: "历史参考 · 尚未采纳",
+  adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
   adoptionProseEffects: {
@@ -422,7 +424,7 @@ export const ARCHIVE = {
   tabToc: "目录",
   tabCharacters: "人物",
   tabSettings: "设定与伏笔",
-  tabPending: "待采纳",
+  tabPending: "创作决策",
 
   tocLoading: "正在读取目录…",
   tocUnavailable: "暂时无法读取目录。",
@@ -477,6 +479,9 @@ export const ARCHIVE = {
 
   pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
   pendingEmptyTitle: "暂无待采纳候选",
+  currentDecisionsEmpty: "暂无当前待决定事项",
+  referenceCandidates: (count: number) => `历史参考（${count} 份）`,
+  decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
 } as const;
 
 export const SETTINGS = {

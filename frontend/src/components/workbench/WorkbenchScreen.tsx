@@ -122,7 +122,7 @@ export function WorkbenchScreen() {
   const facts = useInfiniteQuery(
     sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
   );
-  const { snapshot, messages, pendingAdoptions, adoptionsByInteraction } = useMemo(
+  const { snapshot, messages, pendingAdoptions, pendingDecisionCount, adoptionsByInteraction } = useMemo(
     () => sessionFactsView(facts.data?.pages),
     [facts.data],
   );
@@ -551,7 +551,7 @@ export function WorkbenchScreen() {
         socketConnected={socketConnected}
         providerHealth={providerHealth}
         drawerOpen={drawerOpen}
-        pendingCount={pendingAdoptions.length}
+        pendingCount={pendingDecisionCount}
         exportBusy={exportState.open}
         sessionPopoverOpen={sessionPopoverOpen}
         onSessionPopoverOpenChange={setSessionPopoverOpen}
@@ -591,7 +591,7 @@ export function WorkbenchScreen() {
             followLatestRequest={followLatestRequest}
             workTitle={activeWork?.title ?? null}
             workOverview={snapshot?.work_overview ?? null}
-            pendingCount={snapshot ? pendingAdoptions.length : null}
+            pendingCount={snapshot ? pendingDecisionCount : null}
             sessionId={sessionId}
             aroundTurnId={aroundTurnId}
             readOnlySession={readOnlySession}
@@ -662,6 +662,7 @@ export function WorkbenchScreen() {
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
+            pendingDecisionCount={pendingDecisionCount}
             adoptionReady={factsReady}
             structureActionsReady={factsReady && !readOnlySession}
             pendingActionKey={pendingActionKey}

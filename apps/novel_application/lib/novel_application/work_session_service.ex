@@ -48,6 +48,7 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          open_author_question_turn_results: questions,
          inbox_pending_adoptions: inbox.pending_adoptions,
+         inbox_current_decision_count: inbox.current_decision_count,
          inbox_resolved_adoptions: inbox.resolved_adoptions
        }}
     end

@@ -147,6 +147,7 @@ describe("ConversationTimeline source handoff", () => {
     delivery.turnResult!.assistant_message = { text: "" };
     const candidate: AdoptionInboxEntry = {
       artifact_id: "artifact-a",
+      decision_group_ref: "artifact:artifact-a",
       artifact_type: "prose_fragment",
       adoption_status: "TENTATIVE",
       requires_adoption: true,

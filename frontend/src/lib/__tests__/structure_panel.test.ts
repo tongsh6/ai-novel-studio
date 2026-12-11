@@ -20,9 +20,11 @@ describe("ArchiveDrawer", () => {
         createElement(ArchiveDrawer, {
           channel: null,
           workId: "w1",
+          pendingDecisionCount: 1,
           pendingAdoptions: [
             {
               artifact_id: "art-1",
+              decision_group_ref: "artifact:art-1",
               artifact_type: "prose_fragment",
               title: "第一章候选",
               adoption_status: "TENTATIVE",
@@ -47,7 +49,7 @@ describe("ArchiveDrawer", () => {
     expect(html).toContain("目录");
     expect(html).toContain("人物");
     expect(html).toContain("设定与伏笔");
-    expect(html).toContain("待采纳 (1)");
+    expect(html).toContain("创作决策 (1)");
   });
 
   it("offers only the actual directory action and does not infer permission from an empty body", () => {
@@ -118,6 +120,7 @@ describe("ArchiveDrawer", () => {
             channel,
             workId: "w1",
             pendingAdoptions: [],
+            pendingDecisionCount: 0,
             adoptionReady: true,
             structureActionsReady: ready,
             pendingActionKey: null,

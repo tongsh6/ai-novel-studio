@@ -586,6 +586,79 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert AgentTools.mutable_source(observation) == {:archive, "pending", "artifact:old-setting"}
   end
 
+  test "revision families require actual parent proof and retain separate author options" do
+    alias NovelPersistence.AdoptionRepository
+    alias NovelDomain.ProseCandidate
+
+    root = %{
+      "artifact_id" => "root",
+      "artifact_type" => "prose_fragment",
+      "title" => "同名正文",
+      "adoption_status" => "TENTATIVE",
+      "source_session_id" => "session",
+      "source_turn_ref" => "turn-root",
+      "source_tool_result_ref" => "call-root",
+      "payload" => %{
+        "schema_version" => "prose-candidate/v3",
+        "mode" => "append",
+        "chapter_id" => "chapter-a",
+        "base_hash" => "formal-base",
+        "observation_refs" => ["observation:chapter-read"],
+        "material_basis" => [],
+        "body" => "原稿。"
+      }
+    }
+
+    child = fn id, body ->
+      root
+      |> Map.merge(%{
+        "artifact_id" => id,
+        "source_turn_ref" => "turn-" <> id,
+        "source_tool_result_ref" => "call-" <> id
+      })
+      |> Map.update!(
+        "payload",
+        &Map.merge(&1, %{
+          "body" => body,
+          "revision_of" => %{
+            "artifact_ref" => "artifact:root",
+            "base_hash" => ProseCandidate.body_hash("原稿。"),
+            "source_session_id" => "session",
+            "source_turn_ref" => "turn-root",
+            "source_tool_result_ref" => "call-root"
+          }
+        })
+      )
+    end
+
+    a = child.("a", "方案甲。")
+    b = child.("b", "方案乙。")
+
+    wrong_source =
+      put_in(child.("c", "另一个版本。"), ["payload", "revision_of", "source_tool_result_ref"], "wrong")
+
+    independent =
+      root
+      |> Map.put("artifact_id", "independent")
+      |> put_in(["payload", "chapter_id"], "chapter-b")
+
+    inbox = AdoptionRepository.inbox_projection([root, a, b, wrong_source, independent])
+    assert inbox.current_decision_count == 3
+    assert length(inbox.pending_adoptions) == 5
+    assert inbox.resolved_adoptions == []
+    groups = Map.new(inbox.pending_adoptions, &{&1["artifact_id"], &1["decision_group_ref"]})
+
+    assert groups == %{
+             "root" => "artifact:root",
+             "a" => "artifact:root",
+             "b" => "artifact:root",
+             "c" => "artifact:c",
+             "independent" => "artifact:independent"
+           }
+
+    assert Enum.all?(inbox.pending_adoptions, &(&1["adoption_status"] == "TENTATIVE"))
+  end
+
   test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
     alias NovelApplication.{AgentTools, CreativeMaterialBasis}
     alias NovelCommon.RequestIR

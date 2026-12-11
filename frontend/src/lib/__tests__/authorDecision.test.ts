@@ -23,6 +23,7 @@ const action = (id: string, type: AdoptionAction["action_type"] = "accept"): Ado
 function entry(id: string, status: AdoptionInboxEntry["adoption_status"]): AdoptionInboxEntry {
   return {
     artifact_id: id,
+    decision_group_ref: "artifact:" + id,
     artifact_type: "world_setting",
     adoption_status: status,
     requires_adoption: true,
@@ -64,6 +65,7 @@ function snapshot(
     work_overview: { title: "测试作品", genre: null, profile_configured: false, volumes: 0, volume_positions: 0, chapters: 0, chapter_positions: 0, unknown_volume_positions: 0, chapters_with_prose: 0, characters: 0, memory_items: 0 },
     open_author_question_turn_results: [],
     inbox_pending_adoptions: entries.filter((e) => e.adoption_status === "TENTATIVE"),
+    inbox_current_decision_count: entries.filter((e) => e.adoption_status === "TENTATIVE").length,
     inbox_resolved_adoptions: entries.filter((e) => e.adoption_status !== "TENTATIVE"),
   };
 }

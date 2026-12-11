@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { AdoptionCards } from "./AdoptionCards";
+import { AdoptionCards, AdoptionDecisionInbox } from "./AdoptionCards";
 import type { AdoptionInboxEntry } from "../../lib/schemas";
 
 const candidate: AdoptionInboxEntry = {
   artifact_id: "art-1",
+  decision_group_ref: "artifact:art-1",
   artifact_type: "prose_fragment",
   title: "第一章 寒夜",
   adoption_status: "TENTATIVE",
@@ -33,6 +34,43 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("groups actual revision siblings without hiding independent decisions and keeps occupied references discussion-only", () => {
+    const sibling: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_id: "art-sibling",
+      payload: { ...candidate.payload, body: "独立修订稿。" },
+      available_actions: [{ ...candidate.available_actions[0], action_id: "accept:art-sibling", target_ref: "art-sibling" }],
+    };
+    const independent: AdoptionInboxEntry = {
+      ...candidate, artifact_id: "art-independent", decision_group_ref: "artifact:art-independent",
+      payload: { ...candidate.payload, body: "同名独立创意。" },
+    };
+    const historical: AdoptionInboxEntry = {
+      ...candidate, artifact_id: "art-old", decision_group_ref: "artifact:art-old",
+      title: "旧稿参考", attention_reason: "prose_creation_target_occupied",
+      payload: { ...candidate.payload, body: "旧稿仍保留。" },
+      available_actions: [{
+        action_id: "discuss_candidate:art-old", action_type: "discuss_candidate",
+        source_turn_ref: "turn-1", target_ref: "art-old", enabled: true,
+      }],
+    };
+    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
+      entries: [candidate, sibling, independent, historical], onAction: vi.fn(), compact: true,
+    }));
+    expect(html).toContain("第一章 寒夜（2 个版本）");
+    expect(html).toContain("独立修订稿。");
+    expect(html).toContain("同名独立创意。");
+    expect(html).toContain("历史参考（1 份）");
+    expect(html).toContain("旧稿仍保留。");
+    expect(html.match(/<details\b/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<details[^>]*\bopen=/);
+    const reference = markup([historical]);
+    expect(reference).toContain("历史参考 · 尚未采纳");
+    expect(reference).toContain("重新讨论");
+    expect(reference).not.toContain("创建本章正文。");
+    expect(reference.match(/<button\b/g)).toHaveLength(1);
+  });
+
   it("shows a real discussion action for an unqualified idea without inventing adoption", () => {
     const idea: AdoptionInboxEntry = {
       ...candidate,

@@ -23,7 +23,7 @@ import { ARCHIVE, COMMON } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery, worksQuery } from "../../lib/works";
-import { AdoptionCards } from "../shared/AdoptionCards";
+import { AdoptionDecisionInbox } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import {
   Button,
@@ -44,6 +44,7 @@ export interface ArchiveDrawerProps {
   channel: Channel | null;
   workId: string | null;
   pendingAdoptions: AdoptionInboxEntry[];
+  pendingDecisionCount: number;
   adoptionReady: boolean;
   structureActionsReady: boolean;
   onCorrectChapter?: (action: StructureCorrectionAction) => void;
@@ -55,6 +56,7 @@ export function ArchiveDrawer({
   channel,
   workId,
   pendingAdoptions,
+  pendingDecisionCount,
   adoptionReady,
   structureActionsReady,
   onCorrectChapter,
@@ -110,9 +112,9 @@ export function ArchiveDrawer({
               : ""}
           </TabsTrigger>
           <TabsTrigger value="settings">{ARCHIVE.tabSettings}</TabsTrigger>
-          <TabsTrigger value="pending" accent={pendingAdoptions.length > 0}>
+          <TabsTrigger value="pending" accent={pendingDecisionCount > 0}>
             {ARCHIVE.tabPending}
-            {adoptionReady ? ` (${pendingAdoptions.length})` : ""}
+            {adoptionReady ? ` (${pendingDecisionCount})` : ""}
           </TabsTrigger>
         </TabsList>
 
@@ -361,7 +363,7 @@ export function ArchiveDrawer({
           <TabsContent value="pending">
             {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
             {pendingAdoptions.length > 0 ? (
-              <AdoptionCards
+              <AdoptionDecisionInbox
                 entries={pendingAdoptions}
                 channel={channel}
                 workId={workId}

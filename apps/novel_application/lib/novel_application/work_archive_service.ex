@@ -37,7 +37,13 @@ defmodule NovelApplication.WorkArchiveService do
   @doc "Current work navigation facts, not a literary source or a writing target."
   def creation_overview(work_id) do
     with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
-      {:ok, Map.put(overview, :pending_candidates, length(pending_candidates(work_id)))}
+      inbox = AdoptionRepository.inbox(work_id)
+
+      {:ok,
+       Map.merge(overview, %{
+         pending_candidates: inbox.current_decision_count,
+         reference_candidates: inbox.reference_candidate_count
+       })}
     end
   end
 
@@ -443,7 +449,9 @@ defmodule NovelApplication.WorkArchiveService do
     if entries == [] do
       [entry("archive:pending", "待采纳目录", "当前作品没有待采纳候选。")]
     else
-      Enum.map(entries, fn candidate ->
+      entries
+      |> Enum.sort_by(&if(is_binary(&1["attention_reason"]), do: 1, else: 0))
+      |> Enum.map(fn candidate ->
         payload = candidate["payload"] || %{}
         ref = "artifact:" <> candidate["artifact_id"]
         title = candidate["title"] || "未命名候选"
@@ -466,13 +474,22 @@ defmodule NovelApplication.WorkArchiveService do
               ""
           end
 
+        attention =
+          if candidate["attention_reason"] == "prose_creation_target_occupied",
+            do: "历史参考（仍未采纳，原创建目标已有正式正文，可重新讨论）",
+            else: "待采纳"
+
+        group = candidate["decision_group_ref"] || ref
+
         text =
-          "#{title}；#{type}；待采纳#{position}；交付时间 #{candidate["source_delivered_at"]}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
+          "#{title}；#{type}；#{attention}#{position}；决策组 #{group}；交付时间 #{candidate["source_delivered_at"]}#{revision}；来源会话 #{candidate["source_session_id"]}；来源回合 #{candidate["source_turn_ref"]}；候选 #{ref}"
 
         entry(ref, title, text, %{
           artifact_type: type,
           adoption_status: "TENTATIVE",
           source_session_id: candidate["source_session_id"],
+          decision_group_ref: group,
+          attention_reason: candidate["attention_reason"],
           source_turn_ref: candidate["source_turn_ref"],
           source_delivered_at: candidate["source_delivered_at"],
           chapter_seq_at_proposal:

@@ -41,19 +41,31 @@ defmodule NovelPersistence.ProseRepository do
     end
   end
 
-  @doc "The original create action cannot run when its exact current scene already has prose."
-  def creation_target_occupied?(work_id, %{
-        "mode" => "create",
-        "chapter_id" => chapter_id,
-        "scene_id" => scene_id
-      }) do
-    with {:ok, %{reachable: true, scenes: scenes}} <-
-           ReadingProjectionRepo.chapter_content(chapter_id, work_id) do
-      Enum.any?(scenes, &(&1.id == scene_id and is_binary(&1.draft_id)))
-    else
+  @doc "Exact reachable chapter/scene identities with current accepted drafts."
+  def occupied_creation_targets(%{volumes: volumes}) do
+    for volume <- volumes,
+        chapter <- volume.chapters,
+        scene <- chapter.scene_positions,
+        is_binary(chapter.id) and is_binary(scene.id) and is_binary(scene.draft_id),
+        into: MapSet.new(),
+        do: {chapter.id, scene.id}
+  end
+
+  @doc "The original create action cannot run when its exact current scene has a formal draft."
+  def creation_target_occupied?(work_id, %{"mode" => "create"} = payload)
+      when is_binary(work_id) do
+    case ReadingProjectionRepo.position_snapshot(work_id) do
+      {:ok, positions} -> creation_target_occupied?(occupied_creation_targets(positions), payload)
       _ -> false
     end
   end
+
+  def creation_target_occupied?(%MapSet{} = targets, %{
+        "mode" => "create",
+        "chapter_id" => chapter_id,
+        "scene_id" => scene_id
+      }),
+      do: MapSet.member?(targets, {chapter_id, scene_id})
 
   def creation_target_occupied?(_, _), do: false
 

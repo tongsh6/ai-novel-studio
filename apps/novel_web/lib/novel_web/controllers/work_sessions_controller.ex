@@ -245,6 +245,7 @@ defmodule NovelWeb.WorkSessionsController do
       work_overview: snapshot.work_overview,
       open_author_question_turn_results: snapshot.open_author_question_turn_results,
       inbox_pending_adoptions: snapshot.inbox_pending_adoptions,
+      inbox_current_decision_count: snapshot.inbox_current_decision_count,
       inbox_resolved_adoptions: snapshot.inbox_resolved_adoptions
     }
   end

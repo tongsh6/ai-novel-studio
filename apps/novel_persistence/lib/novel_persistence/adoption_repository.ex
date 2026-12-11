@@ -58,37 +58,147 @@ defmodule NovelPersistence.AdoptionRepository do
 
   def editable_field(_), do: nil
 
-  @doc "The work-wide current candidate decisions; history is not a second decision authority."
+  @doc "Work-wide decisions and current attention, in one authoritative read snapshot."
   def inbox(work_id) do
-    work_id
-    |> adoption_records()
-    |> Enum.map(fn {_row, entry} -> entry end)
-    |> inbox_projection()
+    read = fn ->
+      entries = Enum.map(adoption_records(work_id), fn {_row, entry} -> entry end)
+
+      occupied =
+        if Enum.any?(entries, fn entry ->
+             entry["adoption_status"] == "TENTATIVE" and
+               entry["artifact_type"] == "prose_fragment" and
+               get_in(entry, ["payload", "mode"]) == "create"
+           end) do
+          case ReadingProjectionRepo.position_snapshot(work_id) do
+            {:ok, positions} -> ProseRepository.occupied_creation_targets(positions)
+            _ -> MapSet.new()
+          end
+        else
+          MapSet.new()
+        end
+
+      inbox_projection(entries, occupied)
+    end
+
+    if Repo.in_transaction?() do
+      read.()
+    else
+      {:ok, inbox} = Repo.transaction(read)
+      inbox
+    end
   end
 
-  @doc "Project the existing work-scoped deliveries and explicit revision relations."
-  def inbox_projection(entries) do
-    sources =
-      Map.new(entries, fn entry ->
-        {"artifact:" <> entry["artifact_id"], Map.take(entry, ["title", "source_delivered_at"])}
-      end)
+  @doc "Project actual revision families and proven occupied creation targets, without rewriting decisions."
+  def inbox_projection(entries, occupied \\ MapSet.new()) do
+    sources = Map.new(entries, &{"artifact:" <> &1["artifact_id"], &1})
 
     {pending, resolved} =
       entries
       |> Enum.map(fn entry ->
-        case get_in(entry, ["payload", "revision_of", "artifact_ref"]) do
-          "artifact:" <> id = ref when id != "" ->
-            source = Map.put(Map.get(sources, ref, %{}), "artifact_ref", ref)
-            Map.put(entry, "revision_source", source)
+        ref = "artifact:" <> entry["artifact_id"]
 
-          _ ->
-            entry
-        end
+        entry =
+          case get_in(entry, ["payload", "revision_of", "artifact_ref"]) do
+            "artifact:" <> id = parent when id != "" ->
+              source =
+                sources
+                |> Map.get(parent, %{})
+                |> Map.take(["title", "source_delivered_at"])
+                |> Map.put("artifact_ref", parent)
+
+              Map.put(entry, "revision_source", source)
+
+            _ ->
+              entry
+          end
+
+        group = revision_root(ref, sources, MapSet.new())
+        entry = Map.put(entry, "decision_group_ref", group)
+
+        if occupied_reference?(entry, occupied), do: reference_projection(entry), else: entry
       end)
       |> Enum.split_with(&(&1["adoption_status"] == "TENTATIVE"))
 
-    %{pending_adoptions: pending, resolved_adoptions: resolved}
+    {reference, current} = Enum.split_with(pending, &is_binary(&1["attention_reason"]))
+
+    %{
+      pending_adoptions: pending,
+      resolved_adoptions: resolved,
+      current_decision_count: current |> Enum.uniq_by(& &1["decision_group_ref"]) |> length(),
+      reference_candidate_count: length(reference)
+    }
   end
+
+  defp occupied_reference?(entry, targets_or_work) do
+    entry["adoption_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment" and
+      match?({:ok, _}, ProseCandidate.revision_body(entry["payload"])) and
+      ProseRepository.creation_target_occupied?(targets_or_work, entry["payload"])
+  end
+
+  defp discussion_action(entry, turn_id) do
+    %{
+      "action_id" => "discuss_candidate:" <> entry["artifact_id"],
+      "action_type" => "discuss_candidate",
+      "source_turn_ref" => turn_id,
+      "target_ref" => entry["artifact_id"],
+      "enabled" => true
+    }
+  end
+
+  # The historical card must offer a discussion action, not a renamed write
+  # command. If the target changes before the click, it must never write canon.
+  defp reference_projection(entry) do
+    actions = Enum.filter(entry["available_actions"] || [], &(&1["action_type"] == "discard"))
+
+    entry
+    |> Map.put("attention_reason", "prose_creation_target_occupied")
+    |> Map.put("available_actions", [discussion_action(entry, entry["source_turn_ref"]) | actions])
+  end
+
+  defp revision_root(ref, sources, seen) do
+    if MapSet.member?(seen, ref) do
+      ref
+    else
+      case verified_revision_parent(sources[ref], sources) do
+        nil -> ref
+        parent -> revision_root(parent, sources, MapSet.put(seen, ref))
+      end
+    end
+  end
+
+  defp verified_revision_parent(
+         %{"artifact_type" => "prose_fragment", "payload" => payload},
+         sources
+       ) do
+    with %{
+           "artifact_ref" => parent,
+           "base_hash" => hash,
+           "source_session_id" => session,
+           "source_turn_ref" => turn,
+           "source_tool_result_ref" => call
+         } <- payload["revision_of"],
+         true <- Enum.all?([session, turn, call], &(is_binary(&1) and &1 != "")),
+         %{
+           "artifact_type" => "prose_fragment",
+           "source_session_id" => ^session,
+           "source_turn_ref" => ^turn,
+           "source_tool_result_ref" => ^call,
+           "payload" => prior
+         } <- sources[parent],
+         {:ok, body} <- ProseCandidate.revision_body(prior),
+         ^hash <- ProseCandidate.body_hash(body),
+         {:ok, _} <- ProseCandidate.revision_body(payload),
+         true <- revision_plan(prior) == revision_plan(payload) do
+      parent
+    else
+      _ -> nil
+    end
+  end
+
+  defp verified_revision_parent(_, _), do: nil
+
+  defp revision_plan(payload),
+    do: Map.drop(payload, ~w(body revision_of origin author_source material_basis))
 
   @doc "Reuse an actual current literal registration for the same source selection and target."
   def author_registration(work_id, key) do
@@ -409,6 +519,11 @@ defmodule NovelPersistence.AdoptionRepository do
          true <- row.turn_id == source_turn_ref || {:error, :adoption_source_changed} do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
+      entry =
+        if action_type == "discuss_candidate" and occupied_reference?(entry, work_id),
+          do: reference_projection(entry),
+          else: entry
+
       cond do
         entry["adoption_status"] != "TENTATIVE" ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
@@ -420,14 +535,19 @@ defmodule NovelPersistence.AdoptionRepository do
 
         action_type == "discuss_candidate" ->
           if is_nil(field(action, :payload)) do
-            discussion_required(
-              work_id,
-              row,
-              entry,
-              action_id,
-              action_type,
-              "candidate_execution_unqualified"
-            )
+            reason = entry["attention_reason"] || "candidate_execution_unqualified"
+
+            details =
+              if reason == "prose_creation_target_occupied" do
+                %{
+                  "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
+                  "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
+                }
+              else
+                %{}
+              end
+
+            discussion_required(work_id, row, entry, action_id, action_type, reason, details)
           else
             {:error, :adoption_action_unavailable}
           end
@@ -550,7 +670,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp reconsideration_gate(_, _, _, _, _, _), do: :ok
 
-  defp discussion_required(work_id, row, entry, action_id, action_type, reason, details \\ %{}) do
+  defp discussion_required(work_id, row, entry, action_id, action_type, reason, details) do
     source = %{
       "work_id" => work_id,
       "candidate_ref" => "artifact:" <> entry["artifact_id"],
@@ -737,16 +857,7 @@ defmodule NovelPersistence.AdoptionRepository do
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
          is_binary(entry["artifact_id"]) and
          not Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])) do
-      [
-        %{
-          "action_id" => "discuss_candidate:" <> entry["artifact_id"],
-          "action_type" => "discuss_candidate",
-          "source_turn_ref" => turn_id,
-          "target_ref" => entry["artifact_id"],
-          "enabled" => true
-        }
-        | actions
-      ]
+      [discussion_action(entry, turn_id) | actions]
     else
       actions
     end

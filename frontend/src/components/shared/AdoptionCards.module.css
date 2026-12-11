@@ -8,6 +8,25 @@
   margin-top: var(--space-1-5);
 }
 
+.decisionGroup {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.decisionGroup > summary {
+  cursor: pointer;
+  color: var(--fg-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.decisionEmpty {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
 .card {
   width: 100%;
   border: 1px solid var(--border-subtle);
