@@ -254,6 +254,18 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
+  def handle_in("get_candidate_materials", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         id when is_binary(id) and id != "" <- payload["artifact_id"],
+         {:ok, evidence} <- AdoptionService.materials(work_id, id) do
+      {:reply, {:ok, evidence}, socket}
+    else
+      {:reply, _, _} = err -> err
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+      _ -> {:reply, {:error, %{reason: "artifact_id_required"}}, socket}
+    end
+  end
+
   def handle_in("get_work_profile", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
       {:reply, {:ok, WorkArchiveService.profile(work_id)}, socket}

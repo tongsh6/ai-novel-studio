@@ -260,13 +260,17 @@ defmodule NovelApplication.SessionHistoryTest do
     proposal =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "summary" => "第二版"},
+        %{"name" => "沈砚", "summary" => "第二版", "used_materials" => []},
         "candidate",
         %{work_id: "work-1", turn_id: "turn-1"}
       )
 
     proposal_call =
-      RequestIR.tool_call_block("propose_character", proposal.artifact["payload"], "candidate")
+      RequestIR.tool_call_block(
+        "propose_character",
+        %{"name" => "沈砚", "summary" => "第二版", "used_materials" => []},
+        "candidate"
+      )
 
     proposal_obs = RequestIR.observation_block("candidate", proposal.observation)
 
@@ -317,7 +321,7 @@ defmodule NovelApplication.SessionHistoryTest do
     result =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "summary" => "原话：ref 与 UUID"},
+        %{"name" => "沈砚", "summary" => "原话：ref 与 UUID", "used_materials" => []},
         "candidate-call",
         %{work_id: "work-1", turn_id: "turn-1"}
       )
@@ -445,7 +449,7 @@ defmodule NovelApplication.SessionHistoryTest do
       parent_turn_ref: "turn-a"
     }
 
-    args = %{"name" => "沈砚", "summary" => "35岁"}
+    args = %{"name" => "沈砚", "summary" => "35岁", "used_materials" => []}
 
     proposal =
       AgentTools.execute("propose_character", args, "proposal", %{

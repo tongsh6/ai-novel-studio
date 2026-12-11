@@ -51,7 +51,8 @@ defmodule NovelPersistence.AdoptionRepository do
   def editable_field(%{
         "artifact_type" => "character_seed",
         "payload" => %{"mode" => "revise", "summary" => _}
-      }), do: "summary"
+      }),
+      do: "summary"
 
   def editable_field(_), do: nil
 
@@ -86,6 +87,18 @@ defmodule NovelPersistence.AdoptionRepository do
 
       _ ->
         {:error, :structure_reservation_unavailable}
+    end
+  end
+
+  @doc "Read the stored basis of a real work-scoped candidate, not user-provided observation IDs."
+  def candidate_materials(work_id, artifact_id) do
+    case candidate_record(work_id, artifact_id) do
+      {_, %{"payload" => %{"material_basis" => bases}, "source_session_id" => session}}
+      when is_list(bases) and is_binary(session) ->
+        {:ok, session, bases}
+
+      _ ->
+        {:error, :candidate_materials_unavailable}
     end
   end
 
@@ -458,6 +471,9 @@ defmodule NovelPersistence.AdoptionRepository do
            get_in(entry, ["payload", "author_source", "version"]) == 1) and
         (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
            get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
+        (action["action_type"] == "discard" or
+           entry["artifact_type"] not in ["character_seed", "world_setting"] or
+           is_list(get_in(entry, ["payload", "material_basis"]))) and
         (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
     end)
   end
@@ -482,10 +498,14 @@ defmodule NovelPersistence.AdoptionRepository do
           apply_structure(work.id, payload)
 
         "character_seed" ->
-          adopt_character(work, payload, status)
+          with :ok <- CreativeMaterialRepo.verify(work.id, payload["material_basis"]) do
+            adopt_character(work, payload, status)
+          end
 
         "world_setting" ->
-          adopt_world_setting(work, payload)
+          with :ok <- CreativeMaterialRepo.verify(work.id, payload["material_basis"]) do
+            adopt_world_setting(work, payload)
+          end
 
         "work_profile" ->
           adopt_work_profile(work, payload)

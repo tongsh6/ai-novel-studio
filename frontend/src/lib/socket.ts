@@ -9,6 +9,8 @@ import {
   type AdoptionEdit,
   TocDataSchema,
   ChapterContentSchema,
+  CandidateMaterialsSchema,
+  type CandidateMaterials,
   WorkProfileSchema,
   WorkStatsSchema,
   type TocData,
@@ -485,6 +487,26 @@ export function exportWork(
         cleanup();
         reject(new Error("export_work timeout"));
       });
+  });
+}
+
+export function getCandidateMaterials(
+  channel: Channel,
+  workId: string,
+  artifactId: string,
+): Promise<CandidateMaterials> {
+  return readFact(
+    channel,
+    "get_candidate_materials",
+    {
+      work_id: workId,
+      artifact_id: artifactId,
+    },
+    CandidateMaterialsSchema,
+  ).then((result) => {
+    if (result.work_id !== workId || result.artifact_id !== artifactId)
+      throw new AgentCommandError("scope_mismatch");
+    return result;
   });
 }
 

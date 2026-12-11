@@ -37,17 +37,7 @@ defmodule NovelApplication.ProseTool do
       "reservation_ref" => string("仅当填充实际未采纳的共同空章位置提案时，复制 artifact:ref。"),
       "structure" => creation_structure_schema(),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
-      "used_materials" => %{
-        "type" => "array",
-        "items" =>
-          object(
-            %{
-              "observation_ref" => string("实际供应的文学材料观察回执。"),
-              "source_ref" => string("该回执的真实 source_refs.ref；不是正文 segments.ref 或自造片段 ref。")
-            },
-            ~w(observation_ref source_ref)
-          )
-      },
+      "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加或整章替换的正文。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(@mode_fields, &elem(&1, 0))},
       "items" => %{
@@ -386,14 +376,8 @@ defmodule NovelApplication.ProseTool do
     "正文操作字段不符合所选 mode。缺少：#{Enum.join(missing, ", ")}；不适用：#{Enum.join(unexpected, ", ")}。按该 mode 的 schema 补齐或移除字段；chapter_seq 不是写入参数。"
   end
 
-  def error_message({:creative_material_required, issues}) do
-    details =
-      Enum.map_join(issues, "；", fn {index, reason} ->
-        "used_materials[#{index}]：" <> CreativeMaterialBasis.selection_error_message(reason)
-      end)
-
-    "文学材料资格不满足：#{details}。仅修正实际采用的来源，不丢弃已采用材料的依赖。"
-  end
+  def error_message({:creative_material_required, _} = reason),
+    do: CreativeMaterialBasis.error_message(reason)
 
   def error_message({:structure_kind_mismatch, _} = reason),
     do: StructureTool.kind_error_message(reason)

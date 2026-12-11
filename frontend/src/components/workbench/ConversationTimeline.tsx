@@ -3,6 +3,8 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { narrativePreviews } from "../../lib/agentRunStateWire";
 import { Feather, Loader2 } from "lucide-react";
+import type { Channel } from "phoenix";
+
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
@@ -26,6 +28,9 @@ function readingAnchor(area: HTMLDivElement) {
 }
 
 export interface ConversationTimelineProps {
+  channel?: Channel | null;
+  workId?: string | null;
+
   workTitle: string | null;
   sessionId: string | null;
   aroundTurnId: string | null;
@@ -53,6 +58,9 @@ export interface ConversationTimelineProps {
 }
 
 export function ConversationTimeline({
+  channel,
+  workId,
+
   workTitle,
   sessionId,
   aroundTurnId,
@@ -237,6 +245,8 @@ export function ConversationTimeline({
             </div>
             <AdoptionCards
               entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
+              channel={channel}
+              workId={workId}
               pendingActionKey={pendingActionKey}
               readOnly={readOnlySession || !factsReady}
               onAction={onAdoption}

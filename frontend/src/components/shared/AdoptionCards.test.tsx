@@ -32,6 +32,39 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("distinguishes free creation, historical unknown evidence, and bound material", () => {
+    const setting: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "world_setting",
+      payload: { content: "挂桨风俗" },
+    };
+    for (const compact of [false, true]) {
+      expect(markup([setting], false, compact)).toContain("此历史候选没有可核实的材料绑定");
+      const free = { ...setting, payload: { ...setting.payload, material_basis: [] } };
+      expect(markup([free], false, compact)).toContain("未绑定已有作品材料，可由作者确认此构想");
+      const bound = {
+        ...setting,
+        payload: {
+          ...setting.payload,
+          material_basis: [
+            {
+              kind: "chapter",
+              ref: "chapter:c1",
+              version: "v1",
+              observation_refs: ["observation:read1"],
+            },
+          ],
+        },
+      };
+      const html = markup([bound], false, compact);
+      expect(html).toContain("已绑定 1 项创作材料");
+      expect(html).not.toContain("observation:read1");
+      expect(markup([{ ...bound, adoption_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
+        "不是作者编辑后文字的逐字出处",
+      );
+    }
+  });
+
   it("only offers actual available author actions, in both discussion and archive", () => {
     for (const compact of [false, true]) {
       const html = markup([candidate], false, compact);

@@ -363,6 +363,8 @@ export function ArchiveDrawer({
             {pendingAdoptions.length > 0 ? (
               <AdoptionCards
                 entries={pendingAdoptions}
+                channel={channel}
+                workId={workId}
                 compact
                 readOnly={!adoptionReady}
                 pendingActionKey={pendingActionKey}

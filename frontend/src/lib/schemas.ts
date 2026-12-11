@@ -44,6 +44,38 @@ export const EditedProseItemSchema = z.object({
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
 export const AdoptionPreviewSchema = z.object({ preview: z.string() });
+export const MaterialBasisSchema = z.array(
+  z.object({
+    kind: z.string(),
+    ref: z.string().min(1),
+    version: z.string().min(1),
+    observation_refs: z.array(z.string().min(1)).min(1),
+  }),
+);
+export const CandidateMaterialsSchema = z.object({
+  work_id: z.string().min(1),
+  artifact_id: z.string().min(1),
+  evidence: z.array(
+    z.discriminatedUnion("available", [
+      z.object({ available: z.literal(false), kind: z.string() }),
+      z.object({
+        available: z.literal(true),
+        kind: z.string(),
+        label: z.string().nullable(),
+        read_status: z.enum(["ok", "partial", "truncated"]),
+        coverage: z.object({
+          offset: z.number().int().nonnegative().optional(),
+          returned: z.number().int().nonnegative().optional(),
+          total: z.number().int().nonnegative().optional(),
+        }),
+        text: z.string(),
+        chapter_context: z.string().nullable(),
+      }),
+    ]),
+  ),
+});
+export type CandidateMaterials = z.infer<typeof CandidateMaterialsSchema>;
+
 export const WorldSettingReplacementSchema = z.object({
   before: z.string(),
   version: z.number().int().positive(),

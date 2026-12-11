@@ -121,7 +121,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "propose_character",
         description:
-          "明确新建人物，或修改已采纳人物主档案。新建不带 revision 并提供 name；修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。",
+          "明确新建人物，或修改已采纳人物主档案。新建不带 revision 并提供 name；修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。used_materials 声明实际采用的材料，依据正文提炼须读取实际原文并选真实观察，摘要、未采纳候选不是已读正文。未采用旧材料的作者主动设定或自由设计填空数组，不强制正文先行。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -138,6 +138,7 @@ defmodule NovelApplication.AgentTools do
               "additionalProperties" => false
             },
             "name" => %{"type" => "string"},
+            "used_materials" => CreativeMaterialBasis.selection_schema(),
             "role" => %{"type" => ["string", "null"]},
             "narrative_role" => %{
               "enum" => ["PROTAGONIST", "ANTAGONIST", "SUPPORTING", "MINOR", "ENSEMBLE_POV", nil]
@@ -145,13 +146,14 @@ defmodule NovelApplication.AgentTools do
             "summary" => %{"type" => ["string", "null"]},
             "aliases" => %{"type" => "array", "items" => %{"type" => "string"}}
           },
+          "required" => ["used_materials"],
           "additionalProperties" => false
         }
       },
       %{
         name: "propose_world_setting",
         description:
-          "提交世界观规则、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增不带 replacement；明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。",
+          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增不带 replacement；明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。used_materials 声明实际采用的材料；依据正文提炼须读实际原文并选择真实观察，不把目录、摘要或未采纳候选当作正文。作者主动设定和自由设计未采用旧材料时填空数组，未解之事保持未定。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -162,6 +164,7 @@ defmodule NovelApplication.AgentTools do
               "enum" => ["world_rule", "foreshadowing", "plot_fact", "style_rule", "constraint"]
             },
             "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
+            "used_materials" => CreativeMaterialBasis.selection_schema(),
             "replacement" => %{
               "type" => "object",
               "description" => "仅用于明确替换同一全书世界规则；标题、标签与适用范围继承原设定。",
@@ -176,7 +179,8 @@ defmodule NovelApplication.AgentTools do
               "additionalProperties" => false
             }
           },
-          "required" => ["content"]
+          "required" => ["content", "used_materials"],
+          "additionalProperties" => false
         }
       },
       %{
@@ -257,8 +261,8 @@ defmodule NovelApplication.AgentTools do
       "propose_prose" -> exec_propose_prose(args, call_id, context)
       "propose_outline" -> exec_propose_outline(args, call_id, context)
       "propose_structure" -> exec_propose_structure(args, call_id, context)
-      "propose_character" -> exec_propose_character(args, call_id, context)
-      "propose_world_setting" -> exec_propose_world_setting(args, call_id, context)
+      "propose_character" -> exec_material_proposal("character_seed", args, call_id, context)
+      "propose_world_setting" -> exec_material_proposal("world_setting", args, call_id, context)
       "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
       "register_author_content" -> exec_register_author_content(args, call_id, context)
       "ask_author" -> exec_ask_author(args, call_id)
@@ -793,9 +797,28 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
-  defp exec_propose_character(args, call_id, context, source \\ nil) do
+  # Both model-created setting families use the same real material binding
+  # as prose. Original author selections enter here with an explicit empty
+  # dependency list and their separately verified author_source.
+  defp exec_material_proposal(type, args, call_id, context, source \\ nil) do
+    {selected, args} = Map.pop(args, "used_materials")
     args = Map.drop(args, ["origin", "author_source"])
 
+    with {:ok, materials} <-
+           CreativeMaterialBasis.bind(context.work_id, context[:actual_request], selected),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, materials) do
+      case type do
+        "character_seed" -> exec_propose_character(args, call_id, context, source, materials)
+        "world_setting" -> exec_propose_world_setting(args, call_id, context, source, materials)
+      end
+    else
+      {:error, reason} ->
+        code = if is_tuple(reason), do: elem(reason, 0), else: reason
+        error_result(call_id, CreativeMaterialBasis.error_message(reason), code)
+    end
+  end
+
+  defp exec_propose_character(args, call_id, context, source, materials) do
     with true <- Map.keys(args) -- (Character.profile_keys() ++ ["revision"]) == [],
          {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),
          true <- map_size(patch) > 0 do
@@ -813,7 +836,13 @@ defmodule NovelApplication.AgentTools do
               "revision" => %{"basis" => basis, "before" => before, "target_name" => old.name}
             })
 
-          exec_propose("character_seed", payload, call_id, context, source)
+          exec_propose(
+            "character_seed",
+            Map.put(payload, "material_basis", materials),
+            call_id,
+            context,
+            source
+          )
         else
           false ->
             error_result(call_id, "人物档案已是该内容，无需修改。", :character_revision_unchanged)
@@ -830,7 +859,7 @@ defmodule NovelApplication.AgentTools do
           do:
             exec_propose(
               "character_seed",
-              Map.put(patch, "mode", "create"),
+              Map.merge(patch, %{"mode" => "create", "material_basis" => materials}),
               call_id,
               context,
               source
@@ -842,41 +871,61 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_propose_world_setting(args, call_id, context, source \\ nil) do
-    if Map.has_key?(args, "replacement") do
-      with {:ok, [basis]} <-
-             CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [
-               args["replacement"]
-             ]),
-           {:ok, old} <- CreativeMaterialRepo.world_rule_target(context.work_id, basis),
-           content when is_binary(content) <- args["content"],
-           true <- String.trim(content) != "" and content != old.content,
-           true <- Map.get(args, "category", "world_rule") == "world_rule",
-           true <- Map.get(args, "title", old.summary) == old.summary,
-           true <- Map.get(args, "tags", old.tags || []) == (old.tags || []) do
-        payload = %{
-          "title" => old.summary,
-          "content" => content,
-          "category" => "world_rule",
-          "tags" => old.tags || [],
-          "replacement" => %{
-            "basis" => basis,
-            "before" => old.content,
-            "version" => old.version
-          }
-        }
+  defp exec_propose_world_setting(args, call_id, context, source, materials) do
+    allowed = ~w(title content category tags replacement)
 
-        exec_propose("world_setting", payload, call_id, context, source)
-      else
-        _ ->
-          error_result(
+    cond do
+      Map.keys(args) -- allowed != [] or not is_binary(args["content"]) or
+          String.trim(args["content"]) == "" ->
+        error_result(call_id, "设定提案必须有实际内容，并仅使用当前设定字段。", :invalid_setting_fields)
+
+      Map.has_key?(args, "replacement") ->
+        with {:ok, [basis]} <-
+               CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [
+                 args["replacement"]
+               ]),
+             {:ok, old} <- CreativeMaterialRepo.world_rule_target(context.work_id, basis),
+             content when is_binary(content) <- args["content"],
+             true <- String.trim(content) != "" and content != old.content,
+             true <- Map.get(args, "category", "world_rule") == "world_rule",
+             true <- Map.get(args, "title", old.summary) == old.summary,
+             true <- Map.get(args, "tags", old.tags || []) == (old.tags || []) do
+          payload = %{
+            "title" => old.summary,
+            "content" => content,
+            "category" => "world_rule",
+            "tags" => old.tags || [],
+            "replacement" => %{
+              "basis" => basis,
+              "before" => old.content,
+              "version" => old.version
+            }
+          }
+
+          exec_propose(
+            "world_setting",
+            Map.put(payload, "material_basis", materials),
             call_id,
-            "设定替代未形成候选：请读取当前作品完整的有效全书世界规则，使用实际 observation_ref 和 memory:ref，提供不同的完整新内容；原标题、标签和适用范围保持不变。若目标已变化请重新核对。",
-            :setting_revision_source_required
+            context,
+            source
           )
-      end
-    else
-      exec_propose("world_setting", args, call_id, context, source)
+        else
+          _ ->
+            error_result(
+              call_id,
+              "设定替代未形成候选：请读取当前作品完整的有效全书世界规则，使用实际 observation_ref 和 memory:ref，提供不同的完整新内容；原标题、标签和适用范围保持不变。若目标已变化请重新核对。",
+              :setting_revision_source_required
+            )
+        end
+
+      true ->
+        exec_propose(
+          "world_setting",
+          Map.put(args, "material_basis", materials),
+          call_id,
+          context,
+          source
+        )
     end
   end
 
@@ -1027,10 +1076,22 @@ defmodule NovelApplication.AgentTools do
                 )
 
               type == "character_seed" ->
-                exec_propose_character(payload, call_id, context, source)
+                exec_material_proposal(
+                  type,
+                  Map.put(payload, "used_materials", []),
+                  call_id,
+                  context,
+                  source
+                )
 
               type == "world_setting" ->
-                exec_propose_world_setting(payload, call_id, context, source)
+                exec_material_proposal(
+                  type,
+                  Map.put(payload, "used_materials", []),
+                  call_id,
+                  context,
+                  source
+                )
 
               true ->
                 exec_propose(type, payload, call_id, context, source)

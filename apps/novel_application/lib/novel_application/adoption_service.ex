@@ -4,9 +4,9 @@ defmodule NovelApplication.AdoptionService do
   提交作品事实与候选裁决；提交成功后才执行派生维护和返回回执。
   """
 
-  alias NovelApplication.ChapterSummaryMaintenance
+  alias NovelApplication.{ChapterSummaryMaintenance, CreativeMaterialBasis}
   alias NovelFoundation.ID
-  alias NovelPersistence.AdoptionRepository
+  alias NovelPersistence.{AdoptionRepository, AuthoringSessionLog}
 
   @spec handle_action(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def handle_action(work_id, session_id, action)
@@ -15,6 +15,23 @@ defmodule NovelApplication.AdoptionService do
       if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
 
       {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
+    end
+  end
+
+  @doc "Inspect the actual historical material selected by a candidate in this work."
+  def materials(work_id, artifact_id) do
+    with {:ok, session, bases} <- AdoptionRepository.candidate_materials(work_id, artifact_id) do
+      evidence =
+        if bases == [] do
+          []
+        else
+          CreativeMaterialBasis.evidence(
+            bases,
+            AuthoringSessionLog.fetch_session_messages(work_id, session)
+          )
+        end
+
+      {:ok, %{work_id: work_id, artifact_id: artifact_id, evidence: evidence}}
     end
   end
 

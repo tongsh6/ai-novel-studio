@@ -141,7 +141,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "before-repeat",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "已交付候选"}
+                 arguments: %{"name" => "沈砚", "summary" => "已交付候选", "used_materials" => []}
                }
              ]
            }}
@@ -327,13 +327,24 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, _} =
       adopt_fixture(other_work.id, %{
         artifact_type: "character_seed",
-        payload: %{"mode" => "create", "name" => "他作机密人物", "summary" => "不可跨作品读取"}
+        payload: %{
+          "mode" => "create",
+          "name" => "他作机密人物",
+          "summary" => "不可跨作品读取",
+          "material_basis" => []
+        }
       })
 
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "character_seed",
-        payload: %{"mode" => "create", "name" => "沈砚", "role" => "账房学徒", "summary" => "熟知旧账"}
+        payload: %{
+          "mode" => "create",
+          "name" => "沈砚",
+          "role" => "账房学徒",
+          "summary" => "熟知旧账",
+          "material_basis" => []
+        }
       })
 
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
@@ -740,7 +751,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                    %{
                      id: "stale-question-proposal",
                      name: "propose_character",
-                     arguments: %{"name" => "过期内容", "summary" => "有效但已过期的提案"}
+                     arguments: %{
+                       "name" => "过期内容",
+                       "summary" => "有效但已过期的提案",
+                       "used_materials" => []
+                     }
                    }
                  ]
                }}
@@ -820,7 +835,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                id: "call-history-proposal",
                name: "propose_character",
-               arguments: %{"name" => "沈砚", "summary" => "已经交付的暂定人物"}
+               arguments: %{"name" => "沈砚", "summary" => "已经交付的暂定人物", "used_materials" => []}
              }
            ]
          }}
@@ -945,7 +960,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "late-proposal",
                  name: "propose_character",
-                 arguments: %{"name" => "不能执行的旧候选", "summary" => "有效但已过期的提案"}
+                 arguments: %{
+                   "name" => "不能执行的旧候选",
+                   "summary" => "有效但已过期的提案",
+                   "used_materials" => []
+                 }
                }
              ]
            }}
@@ -1043,7 +1062,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  %{
                    id: "stale-call",
                    name: "propose_character",
-                   arguments: %{"name" => "旧目标", "summary" => "有效但已过期的提案"}
+                   arguments: %{"name" => "旧目标", "summary" => "有效但已过期的提案", "used_materials" => []}
                  }
                ]
              }}
@@ -1277,7 +1296,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "character_seed",
-        payload: %{"mode" => "create", "name" => "沈砚", "summary" => marker}
+        payload: %{
+          "mode" => "create",
+          "name" => "沈砚",
+          "summary" => marker,
+          "material_basis" => []
+        }
       })
 
     Stub.set_handler(fn ir ->

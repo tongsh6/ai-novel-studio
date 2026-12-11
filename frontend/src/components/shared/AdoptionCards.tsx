@@ -1,9 +1,14 @@
 // Design: docs/design/ui/42-card-system.md §4.4, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { Channel } from "phoenix";
+import { getCandidateMaterials } from "../../lib/socket";
+
 import { Check, Pencil, X } from "lucide-react";
 import {
   AdoptionPreviewSchema,
+  MaterialBasisSchema,
   CharacterProfileFieldsSchema,
   CharacterRevisionSchema,
   CharacterChangesSchema,
@@ -20,6 +25,9 @@ import { MarkdownText } from "./MarkdownText";
 import styles from "./AdoptionCards.module.css";
 
 interface AdoptionCardCallbacks {
+  channel?: Channel | null;
+  workId?: string | null;
+
   pendingActionKey?: string | null;
   readOnly?: boolean;
   compact?: boolean;
@@ -125,6 +133,116 @@ function badgeTone(tone: "tentative" | "accepted" | "muted"): BadgeTone {
   return tone === "muted" ? "neutral" : tone;
 }
 
+function CandidateMaterialDetails({
+  channel,
+  workId,
+  artifactId,
+}: {
+  channel: Channel;
+  workId: string;
+  artifactId: string;
+}) {
+  const query = useQuery({
+    queryKey: ["candidate-materials", workId, artifactId],
+    queryFn: () => getCandidateMaterials(channel, workId, artifactId),
+    retry: false,
+  });
+  if (query.isPending)
+    return <div className={styles.effect}>{WORKBENCH.adoptionMaterialLoading}</div>;
+  if (query.isError)
+    return <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>;
+  return (
+    <div className={styles.body}>
+      <div className={styles.effect}>{WORKBENCH.adoptionMaterialHistorical}</div>
+      {query.data.evidence.map((source, index) => (
+        <div key={index} className={styles.revisionItem}>
+          <div className={styles.revisionLabel}>
+            {WORKBENCH.adoptionMaterialKinds[source.kind] ?? WORKBENCH.adoptionDefaultType}
+            {source.available && source.label ? ` · ${source.label}` : ""}
+          </div>
+          {source.available ? (
+            <>
+              {source.read_status !== "ok" && (
+                <div className={styles.effect}>{WORKBENCH.adoptionMaterialPartial}</div>
+              )}
+              {source.coverage.offset !== undefined &&
+                source.coverage.returned !== undefined &&
+                source.coverage.total !== undefined && (
+                  <div className={styles.effect}>
+                    {WORKBENCH.adoptionMaterialRange(
+                      source.coverage.offset,
+                      source.coverage.returned,
+                      source.coverage.total,
+                    )}
+                  </div>
+                )}
+              <div className={styles.proseText}>
+                {source.text || WORKBENCH.adoptionMaterialChapterEmpty}
+              </div>
+              {source.chapter_context && (
+                <>
+                  <div className={styles.revisionLabel}>
+                    {WORKBENCH.adoptionMaterialChapterContext}
+                  </div>
+                  <div className={styles.proseText}>{source.chapter_context}</div>
+                </>
+              )}
+            </>
+          ) : (
+            <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CandidateMaterialDisclosure({
+  entry,
+  channel,
+  workId,
+}: {
+  entry: AdoptionInboxEntry;
+  channel?: Channel | null;
+  workId?: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const basis = MaterialBasisSchema.safeParse(entry.payload?.material_basis);
+  const original =
+    entry.payload?.origin === "author_verbatim" && entry.payload?.author_source != null;
+  return (
+    <div className={styles.body}>
+      {original && <div className={styles.effect}>{WORKBENCH.adoptionMaterialAuthorText}</div>}
+      <div className={styles.effect}>
+        {basis.success
+          ? basis.data.length > 0
+            ? WORKBENCH.adoptionMaterialCount(basis.data.length)
+            : original
+              ? null
+              : WORKBENCH.adoptionMaterialNone
+          : WORKBENCH.adoptionMaterialHistoricalUnknown}
+      </div>
+      {entry.adoption_status === "EDITED_ACCEPTED" && basis.success && basis.data.length > 0 && (
+        <div className={styles.effect}>{WORKBENCH.adoptionMaterialEdited}</div>
+      )}
+      {basis.success && basis.data.length > 0 && channel && workId && (
+        <>
+          <Button variant="ghost" size="sm" onClick={() => setOpen(!open)}>
+            {open ? WORKBENCH.adoptionMaterialHide : WORKBENCH.adoptionMaterialShow}
+          </Button>
+          {open && (
+            <CandidateMaterialDetails
+              channel={channel}
+              workId={workId}
+              artifactId={entry.artifact_id}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function AdoptionCard({
   entry,
   busy,
@@ -132,6 +250,8 @@ function AdoptionCard({
   readOnly = false,
   compact = false,
   onAction,
+  channel,
+  workId,
 }: {
   entry: AdoptionInboxEntry;
   busy: boolean;
@@ -224,6 +344,9 @@ function AdoptionCard({
           <div className={styles.revisionLabel}>{WORKBENCH.adoptionStructureChange}</div>
           <MarkdownText text={structurePreview} />
         </div>
+      )}
+      {(entry.artifact_type === "character_seed" || entry.artifact_type === "world_setting") && (
+        <CandidateMaterialDisclosure entry={entry} channel={channel} workId={workId} />
       )}
       {replacement && (
         <div className={styles.body}>

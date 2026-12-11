@@ -274,13 +274,25 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
   test "character update requires a supplied revision target; creation has distinct scope" do
     context = %{work_id: "work", turn_id: "turn"}
-    create = AgentTools.execute("propose_character", %{"name" => "沈砚"}, "new", context)
-    assert create.artifact["payload"] == %{"name" => "沈砚", "mode" => "create"}
+
+    create =
+      AgentTools.execute(
+        "propose_character",
+        %{"name" => "沈砚", "used_materials" => []},
+        "new",
+        context
+      )
+
+    assert create.artifact["payload"] == %{
+             "name" => "沈砚",
+             "mode" => "create",
+             "material_basis" => []
+           }
 
     wrong =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "character_id" => "invented"},
+        %{"name" => "沈砚", "character_id" => "invented", "used_materials" => []},
         "old",
         context
       )
@@ -292,6 +304,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         "propose_character",
         %{
           "summary" => "修订",
+          "used_materials" => [],
           "revision" => %{
             "observation_ref" => "observation:missing",
             "source_ref" => "character:missing"
@@ -303,6 +316,107 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     assert revise.artifact == nil
     assert revise.observation.content["error_code"] == "character_revision_source_required"
+  end
+
+  test "new customs and people can be proposed without any prior novel text, but not with invented evidence" do
+    context = %{work_id: "work", turn_id: "turn"}
+
+    for {tool, payload} <- [
+          {"propose_character", %{"name" => "陆远", "summary" => "离乡多年的船匠"}},
+          {"propose_world_setting",
+           %{"title" => "送桨", "content" => "下葬前把船桨挂在门外。", "category" => "world_rule"}}
+        ] do
+      result = AgentTools.execute(tool, Map.put(payload, "used_materials", []), "new", context)
+      assert result.artifact["adoption_status"] == "TENTATIVE"
+      assert result.artifact["payload"]["material_basis"] == []
+      refute Map.has_key?(result.artifact["payload"], "used_materials")
+
+      absent = AgentTools.execute(tool, payload, "missing", context)
+      assert absent.artifact == nil
+      assert absent.observation.content["error_code"] == "creative_material_required"
+
+      fabricated =
+        AgentTools.execute(
+          tool,
+          Map.put(payload, "used_materials", [selection("missing", "chapter:fake")]),
+          "invented",
+          context
+        )
+
+      assert fabricated.artifact == nil
+      assert fabricated.observation.content["error_code"] == "creative_material_required"
+
+      injected =
+        AgentTools.execute(
+          tool,
+          Map.merge(payload, %{
+            "used_materials" => [],
+            "material_basis" => [%{"ref" => "chapter:fake"}]
+          }),
+          "injected",
+          context
+        )
+
+      assert injected.artifact == nil
+    end
+  end
+
+  test "author evidence exposes the actual selected historical text, not another hit or a summary masquerading as prose" do
+    a = hit("a", "渡口", "雨打船篷。", 1)
+    b = hit("b", "客栈", "无关旧灯。", 2)
+
+    obs =
+      AgentTools.search_observation("雨", "search", %{
+        hits: [a, b],
+        more_chapters: true,
+        source_version: "search-v"
+      })
+
+    read = {"search_prose", %{"query" => "雨"}, "tools/v1", obs}
+    {_, selected} = request([read])
+
+    assert {:ok, bases} =
+             CreativeMaterialBasis.bind("work", selected, [selection("search", "chapter:a")])
+
+    record = %{
+      "role" => "tool",
+      "provenance" => "tool_result",
+      "blocks" => [
+        RequestIR.json_value(RequestIR.observation_block("search", obs))
+      ]
+    }
+
+    assert [%{available: true, label: "渡口", text: "雨打船篷。", read_status: "partial"}] =
+             CreativeMaterialBasis.evidence(bases, [record])
+
+    assert [%{available: false}] = CreativeMaterialBasis.evidence(bases, [])
+
+    assert [%{available: false}] =
+             CreativeMaterialBasis.evidence([Map.put(hd(bases), "version", "wrong")], [record])
+
+    chapter = %{
+      call_id: "chapter",
+      status: "ok",
+      source_refs: [%{ref: "chapter:c", label: "未写章", material_version: "v"}],
+      coverage: %{"offset" => 0, "returned" => 0, "total" => 0},
+      content: %{"tool" => "read_chapter", "summary" => "【章摘要】拟议故事", "segments" => []}
+    }
+
+    {_, selected} = request([{"read_chapter", %{"chapter_id" => "c"}, "tools/v1", chapter}])
+
+    assert {:ok, bases} =
+             CreativeMaterialBasis.bind("work", selected, [selection("chapter", "chapter:c")])
+
+    record = %{
+      "role" => "tool",
+      "provenance" => "tool_result",
+      "blocks" => [
+        RequestIR.json_value(RequestIR.observation_block("chapter", chapter))
+      ]
+    }
+
+    assert [%{available: true, text: "", chapter_context: "【章摘要】拟议故事"}] =
+             CreativeMaterialBasis.evidence(bases, [record])
   end
 
   test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do

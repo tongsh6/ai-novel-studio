@@ -8,6 +8,40 @@ defmodule NovelApplication.CreativeMaterialBasis do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
 
+  @doc "Shared model input for explicitly used, actually supplied literary materials."
+  def selection_schema do
+    %{
+      "type" => "array",
+      "items" => %{
+        "type" => "object",
+        "properties" => %{
+          "observation_ref" => %{"type" => "string", "description" => "实际供应的文学材料观察回执。"},
+          "source_ref" => %{
+            "type" => "string",
+            "description" => "该回执实际 source_refs.ref，不是自造片段引用。"
+          }
+        },
+        "required" => ~w(observation_ref source_ref),
+        "additionalProperties" => false
+      }
+    }
+  end
+
+  def error_message({:creative_material_required, issues}) do
+    details =
+      Enum.map_join(issues, "；", fn {index, reason} ->
+        "used_materials[#{index}]：" <> selection_error_message(reason)
+      end)
+
+    "文学材料资格不满足：#{details}。仅修正实际采用的来源，不丢弃已采用材料的依赖。"
+  end
+
+  def error_message(:creative_material_required),
+    do: "used_materials 必须明确声明实际采用的文学材料。作者主动设定或自由构思未采用旧材料时可为空数组；不要伪造引用。"
+
+  def error_message(:creative_material_stale),
+    do: "采用的文学材料已变化，请重新读取实际材料并核定候选。"
+
   def bind(_work, _request, []), do: {:ok, []}
 
   def bind(work, %RequestIR{supply: %{}} = request, selections) when is_list(selections) do
@@ -34,6 +68,82 @@ defmodule NovelApplication.CreativeMaterialBasis do
   end
 
   def bind(_, _, _), do: {:error, :creative_material_required}
+
+  @doc """
+  Author-facing historical evidence from the exact stored observations selected
+  by a candidate. This is not a fresh read or a claim that its inference is true.
+  """
+  def evidence(bases, rows) do
+    observations =
+      for %{"role" => "tool", "provenance" => "tool_result", "blocks" => blocks} <- rows,
+          %{"type" => "observation"} = block <- blocks,
+          into: %{},
+          do: {Observation.identity(block), block}
+
+    Enum.flat_map(bases, fn basis ->
+      Enum.map(basis["observation_refs"], fn observation_ref ->
+        case Map.get(observations, observation_ref) do
+          nil -> %{kind: basis["kind"], available: false}
+          observation -> evidence_page(basis, observation_ref, observation)
+        end
+      end)
+    end)
+  end
+
+  defp evidence_page(%{"kind" => kind, "ref" => ref, "version" => version}, observation_ref, obs) do
+    source = Enum.find(obs["source_refs"] || [], &(is_map(&1) and &1["ref"] == ref))
+    content = obs["content"] || %{}
+
+    matches =
+      if kind == "outline" do
+        content["tool"] == "read_archive" and content["facet"] == "outline" and
+          content["target_ref"] == ref and get_in(obs, ["versions", observation_ref]) == version
+      else
+        is_map(source) and source["material_version"] == version and
+          material_kind(content) == kind
+      end
+
+    if matches and obs["status"] in ["ok", "partial", "truncated"] do
+      {text, context} = evidence_text(kind, ref, source, content)
+
+      if is_binary(text) do
+        %{
+          kind: kind,
+          available: true,
+          label: if(source, do: source["label"]),
+          read_status: obs["status"],
+          coverage: Map.take(obs["coverage"] || %{}, ~w(offset returned total)),
+          text: text,
+          chapter_context: context
+        }
+      else
+        %{kind: kind, available: false}
+      end
+    else
+      %{kind: kind, available: false}
+    end
+  end
+
+  defp evidence_text("chapter", _ref, _source, content) do
+    segments = content["segments"] || []
+    {Enum.map_join(segments, "", & &1["text"]), content["summary"]}
+  end
+
+  defp evidence_text("search_excerpt", ref, _source, content) do
+    hit = Enum.find(content["hits"] || [], &(&1["ref"] == ref))
+    {if(hit, do: hit["snippet"]), nil}
+  end
+
+  defp evidence_text("outline", _ref, _source, content), do: {content["summary"], nil}
+
+  defp evidence_text(_kind, _ref, %{"byte_range" => %{"start" => start, "end" => stop}}, %{
+         "summary" => text
+       })
+       when is_binary(text) and is_integer(start) and is_integer(stop) and
+              start >= 0 and stop >= start and stop <= byte_size(text),
+       do: {binary_part(text, start, stop - start), nil}
+
+  defp evidence_text(_, _, _, _), do: {nil, nil}
 
   defp selection_basis(
          work,

@@ -10,6 +10,7 @@ import {
   sendAuthorAction,
   getToc,
   getChapterContent,
+  getCandidateMaterials,
   getWorkStats,
   exportWork,
 } from "../socket";
@@ -44,6 +45,31 @@ function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unkn
 }
 
 describe("socket client", () => {
+  it("reads only the requested candidate material and rejects mismatched responses", async () => {
+    const reply = {
+      work_id: "work-1",
+      artifact_id: "art-1",
+      evidence: [
+        {
+          available: true,
+          kind: "chapter",
+          label: "第二章",
+          read_status: "partial",
+          coverage: { offset: 0, returned: 5, total: 20 },
+          text: "原文片段",
+          chapter_context: "摘要",
+        },
+      ],
+    };
+    const { channel, pushes } = mockChannel("ok", reply);
+    expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
+    expect(pushes).toEqual([
+      { event: "get_candidate_materials", payload: { work_id: "work-1", artifact_id: "art-1" } },
+    ]);
+    const wrong = mockChannel("ok", { ...reply, artifact_id: "art-2" });
+    await expect(getCandidateMaterials(wrong.channel, "work-1", "art-1")).rejects.toThrow();
+  });
+
   it("sendMessage pushes user_message with work_id, session_id, and turn_id", async () => {
     const { channel, pushes } = mockChannel("ok", {
       received: true,

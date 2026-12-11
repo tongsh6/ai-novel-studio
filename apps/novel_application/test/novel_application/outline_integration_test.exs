@@ -397,12 +397,17 @@ defmodule NovelApplication.OutlineIntegrationTest do
         end
 
       proposal =
-        AgentTools.execute("propose_character", args, ID.unique("call"), %{
-          work_id: work.id,
-          session_id: session.id,
-          turn_id: ID.unique("turn"),
-          actual_request: request
-        })
+        AgentTools.execute(
+          "propose_character",
+          Map.put(args, "used_materials", []),
+          ID.unique("call"),
+          %{
+            work_id: work.id,
+            session_id: session.id,
+            turn_id: ID.unique("turn"),
+            actual_request: request
+          }
+        )
 
       assert proposal.artifact["artifact_type"] == "character_seed"
 

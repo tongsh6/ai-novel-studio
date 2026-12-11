@@ -164,7 +164,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "call-c1",
                  name: "propose_character",
-                 arguments: %{"name" => "舍弃角色", "summary" => "不会入库"}
+                 arguments: %{"name" => "舍弃角色", "summary" => "不会入库", "used_materials" => []}
                }
              ]
            }}
@@ -258,7 +258,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "candidate-a",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "第一版人物"}
+                 arguments: %{"name" => "沈砚", "summary" => "第一版人物", "used_materials" => []}
                }
              ]
            }}
@@ -279,7 +279,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "candidate-b",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "第二版人物"}
+                 arguments: %{"name" => "沈砚", "summary" => "第二版人物", "used_materials" => []}
                }
              ]
            }}

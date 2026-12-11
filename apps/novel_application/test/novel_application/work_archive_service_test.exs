@@ -21,7 +21,12 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     {:ok, _} =
       adopt_fixture(other.id, %{
         artifact_type: "world_setting",
-        payload: %{"title" => "外部秘密", "content" => "不应跨作品可见", "category" => "foreshadowing"}
+        payload: %{
+          "title" => "外部秘密",
+          "content" => "不应跨作品可见",
+          "category" => "foreshadowing",
+          "material_basis" => []
+        }
       })
 
     {:ok, _} =
@@ -29,6 +34,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
         artifact_type: "character_seed",
         payload: %{
           "mode" => "create",
+          "material_basis" => [],
           "name" => "周明",
           "role" => "法医",
           "summary" => "敏锐冷静",
@@ -39,13 +45,23 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "world_setting",
-        payload: %{"title" => "雨夜线索", "content" => "凶器是一把旧怀表", "category" => "foreshadowing"}
+        payload: %{
+          "title" => "雨夜线索",
+          "content" => "凶器是一把旧怀表",
+          "category" => "foreshadowing",
+          "material_basis" => []
+        }
       })
 
     {:ok, _} =
       adopt_fixture(work.id, %{
         artifact_type: "world_setting",
-        payload: %{"title" => "叙事约束", "content" => "保持冷峻克制", "category" => "style_rule"}
+        payload: %{
+          "title" => "叙事约束",
+          "content" => "保持冷峻克制",
+          "category" => "style_rule",
+          "material_basis" => []
+        }
       })
 
     volume = attach(work.id, :volume, {:work, work.id}, "卷")

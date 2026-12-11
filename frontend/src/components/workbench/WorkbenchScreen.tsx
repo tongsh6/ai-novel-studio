@@ -573,6 +573,8 @@ export function WorkbenchScreen() {
       <div className={styles.mainArea} data-archive-open={drawerOpen ? "true" : undefined}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
+            channel={channel}
+            workId={workId}
             key={JSON.stringify([workId, sessionId, aroundTurnId])}
             followLatestRequest={followLatestRequest}
             workTitle={activeWork?.title ?? null}

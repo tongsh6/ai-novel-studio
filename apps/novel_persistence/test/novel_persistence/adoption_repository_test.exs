@@ -129,6 +129,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                artifact_type: "character_seed",
                payload: %{
                  "mode" => "create",
+                 "material_basis" => [],
                  "name" => "林舟",
                  "role" => "轮机长",
                  "narrative_role" => "PROTAGONIST",
@@ -143,6 +144,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                artifact_type: "world_setting",
                payload: %{
                  "title" => "跃迁代价",
+                 "material_basis" => [],
                  "content" => "每次跃迁消耗一年记忆",
                  "category" => "world_rule"
                }
@@ -179,7 +181,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         artifact_type: "character_seed",
         title: "沈砚",
         source_tool_result_ref: "proposal-call",
-        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁"}
+        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁", "material_basis" => []}
       })
 
     {:ok, operation_session} = WorkSessionRepo.create_active(%{work_id: work.id, title: "作者裁决"})
@@ -275,7 +277,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         artifact_type: "character_seed",
         title: "沈砚",
         source_tool_result_ref: "actual-call",
-        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁"}
+        payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁", "material_basis" => []}
       })
 
     # This represents an already stored actual discard, whose original
