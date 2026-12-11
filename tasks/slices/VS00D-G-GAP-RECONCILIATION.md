@@ -242,6 +242,15 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 完整证据：`artifacts/slice-verify/p1-scenes-20261210/fifth-candidate-revision-evidence.json`（252344 bytes，SHA256 `99d039274f8de880b388d671243bac03c9443b391c8d1f6c0da1fa59e921d8fb`），原始两个 canonical runs、五次实际请求哈希/供应索引/裁决字节等价、两候选实际身份/来源、四份正式正文哈希及摘要。此轮只有正常合成书稿作者操作与只读取证，保留既有应用/模型资源，未改生产代码、不新库/worktree、不重跑无关场景、不标任何独立任务完成。
 
+#### 待采纳普通正文定向修订实施检查点（2026-12-11，doing）
+
+受测代码 `a8736890952224b27df4c99e86c049500fcf4cf9`。作者同意开工。Contract：VS-04 原候选保全与真实裁决；Invariant：同对象/同当前读源 hash、只改实际供应的选段、范围外字节不动、原合法写入计划及原材料依据保留、候选生成不写 canon；Boundary：复用唯一 AdoptionRepository 读取现 TENTATIVE → ProseTool/ProseRevision/ProseCandidate → AgentTools 现候选交付 → 原 ProseRepository 采纳；Consumer：真实主 Agent 原生工具目录、现正文卡片、后继正式读取；Proof：现源区间与结构计划直接正反例、真实当前稿件纯函数验证、下一原生实际交付及采纳；Acceptance Driver：当前 Mac Tauri 同一合成书稿；Exploration：当代实际读取/供应/版本资格及来源关联，不将候选作为正式文学材料。未另建实体、存储、Agent 或兼容协议。
+
+- 现役新增 `read_prose_candidate/v1`，按实际 artifact ref、工作作品与来源会话读取当前普通待采纳 body，原文字符分页及真实段 ref、body SHA256 走 Observation 版本资格；已决来源拒绝。现 `propose_prose/v6` 扩展 `revise_candidate_segments` 与 `replace_candidate` 两种候选生成方式，不扩正式写入 mode。局部必须有本轮同候选/源回执/哈希/选段供应，整稿替换须本轮实际读全。应用机械组合原文并保留未修改字节，拒绝整稿变空及无变化；候选局部删除合法。原候选及正式对象不变；保留原计划、原已选材料依据并核版本、追加真实新材料；不继承模型修改后的 author_verbatim 标识。新候选沿原交付并记录 `revision_of` 源身份、内容 hash 与实际观察；正文卡标题标识修订稿，读取工具用现显示名。结构/正式正文版本门禁不改，竞争候选同一拟建对象，不能重新分配身份；原稿舍弃不撤销独立派生候选。
+- **直接测试 PASS，非事务或模型实测**：`mix run --no-start` 加载 ProseRevisionTest、StructureToolTest、CreativeMaterialBasisTest 三个现役无库测试文件，24/24；覆盖原正式正文行为、真实创建计划派生、两种候选任一先物化导致另一计划过期、错作品/源候选/会话、已舍弃、旧 hash、前轮或未供应区间、重复段、全稿未读全、局部删除、空正文/无变化及候选不可作为正式文学材料。严格编译、格式、compile-connected 0 cycles、arch_check、diff check 均通过。未以替身模拟完整事务。
+- **真实稿件只读纯能力验证 PASS**：通过 SQLite `mode=ro` 提取现《雾渡》实际待采纳候选 `art_mxijy55l_j0z`（2890 字符、185 段），在 `mix run --no-start` 使用生产 candidate_observation、RequestIR.select_supply、prepare_candidate_revision 执行独立构造的单句修订输入；真实 s33 将“前日我在坡上，看你在坑边蹲着帮人递锹”替换为“今日我在河埠，看你数砖”，结果 2883 字符，与独立原文字符串精确替换期望相等，原结构、计划、material_basis 全等；无模型调用、无候选落库或正式写入。本次 probe 首次 stdin JSON 中文传输未匹配（修正为 ASCII JSON 转义后通过），非候选段算法失败。DatabaseResource 固定现有 mode=rw，未为补验绕开资源边界启动 Repo。
+- **剩余义务与边界**：当前同来源会话普通单 body（create/append/replace_scope）实现，跨会话继承材料依据的真实证据定位及 replace_segments 结构化候选内容尚需核定，不宣称完整 U2-C 已完成。现 dev 关闭 code_reloader；原作者工作台进程仍是旧代码，未擅自重启或新建任何数据库/worktree。需在明确允许的现有应用重载/真实原生验证条件下，从第五章自然修改实际走新读/工具请求/候选交付、对照未选字节，核真实事务采纳竞争和后继正式读取，再继续创作；需额外数据库测试另获明确授权。两份第五章仍待作者裁决；不将纯验证结果当作已写入稿，不因模型文学问题扩张系统。P1、VS-00G、B67、B42 原任务状态不变。
+
 #### I10 人工盲评安排
 
 - 状态：**deferred（2026-10-30 C08=B；人工评审延期至 B39 第一批真实样本之后，尚无人工评审或文学收益结论）**。
