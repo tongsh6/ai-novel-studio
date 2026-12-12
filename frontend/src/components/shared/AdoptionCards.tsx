@@ -444,6 +444,7 @@ function AdoptionCard({
     ? WORKBENCH.adoptionClosed
     : occupiedReference ? WORKBENCH.adoptionOccupiedReference
     : deferred ? WORKBENCH.adoptionDeferred
+    : staleCharacter ? WORKBENCH.adoptionPendingDiscussion
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);

@@ -188,6 +188,8 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([original], false, compact);
       expect(html).toContain("人物档案已变");
+      expect(html).toContain("待重新讨论");
+      expect(html).not.toContain("待采纳");
       expect(html).toContain("提案时的档案");
       expect(html).toContain("送信人");
       expect(html).toContain("你的原句");

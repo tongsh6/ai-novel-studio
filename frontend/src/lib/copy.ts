@@ -206,6 +206,7 @@ export const WORKBENCH = {
   adoptionInvalidProse: "该正文候选缺少有效修改范围，请舍弃后重新生成。",
   adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
   adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
+  adoptionPendingDiscussion: "待重新讨论",
   characterRevisionStale: "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
   characterAtProposal: "提案时的档案",
   characterOriginalWords: "你的原句",
