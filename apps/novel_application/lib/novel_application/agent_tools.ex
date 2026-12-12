@@ -923,8 +923,9 @@ defmodule NovelApplication.AgentTools do
         artifact
       end
 
+    # Who supplied the words is independent of which discussion produced the proposal.
     artifact =
-      if is_nil(source) and artifact_type in ["prose_fragment", "character_seed", "world_setting"] do
+      if artifact_type in ["prose_fragment", "character_seed", "world_setting"] do
         case SessionHistory.supplied_reconsideration(context[:actual_request]) do
           %{"work_id" => work, "session_id" => session, "turn_ref" => turn} = origin
           when work == context.work_id and session == context.session_id and

@@ -145,6 +145,77 @@ defmodule NovelApplication.AdoptionServiceTest do
     Agent.stop(step_counter)
   end
 
+  test "a literal successor keeps both author bytes and the discussion it can resolve", %{
+    work: work
+  } do
+    alias NovelPersistence.{AdoptionRepository, DataCase}
+
+    Stub.set_handler(fn _ -> {:ok, %{content: "名字先留在讨论里。", tool_calls: []}} end)
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "名字我选“周苇”。"})
+
+    # A retained idea without a current execution basis can still be discussed.
+    DataCase.propose_fixture(work.id, %{
+      artifact_type: "character_seed",
+      title: "送信人",
+      payload: %{"name" => "送信人"}
+    })
+
+    [idea] = AdoptionRepository.inbox(work.id).pending_adoptions
+    discuss = Enum.find(idea["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+
+    call = %{
+      id: "literal-name",
+      name: "register_author_content",
+      arguments: %{
+        "artifact_type" => "character_seed",
+        "author_content_source_ref" => "author_input:" <> turn.turn_id,
+        "source_fields" => %{"name" => %{"quote" => "周苇"}},
+        "payload" => %{}
+      }
+    }
+
+    step = :atomics.new(1, [])
+
+    Stub.set_handler(fn _ ->
+      case :atomics.add_get(step, 1, 1) do
+        1 -> {:ok, %{content: "", tool_calls: [call]}}
+        _ -> {:ok, %{content: "请核对名字。", tool_calls: []}}
+      end
+    end)
+
+    handle = &AdoptionService.handle_action(work.id, turn.session_id, &1)
+    action = Map.put(discuss, "discussion_submission_id", "discuss-name")
+    assert {:ok, %{action_status: "discussion_started"}} = handle.(action)
+    assert_receive {:turn_result, %{"turn_id" => "discuss-name", "status" => "completed"}}, 5_000
+
+    inbox = AdoptionRepository.inbox(work.id)
+
+    [successor] =
+      Enum.filter(inbox.pending_adoptions, &(&1["source_turn_ref"] == "discuss-name"))
+
+    assert successor["payload"]["name"] == "周苇"
+    assert successor["payload"]["author_source"]["ref"] == "author_input:" <> turn.turn_id
+
+    original = fn ->
+      Enum.find(AdoptionRepository.inbox(work.id).pending_adoptions, fn entry ->
+        entry["artifact_id"] == idea["artifact_id"]
+      end)
+    end
+
+    close = fn ->
+      Enum.find(original.()["available_actions"], &(&1["action_type"] == "close_candidate"))
+    end
+
+    refute close.()
+    accept = Enum.find(successor["available_actions"], &(&1["action_type"] == "accept"))
+    assert {:ok, %{action_status: "adopted", decision_ref: receipt}} = handle.(accept)
+    assert %{"solution" => %{"decision_ref" => ^receipt}} = closure = close.()
+    assert closure["solution"]["artifact_ref"] == "artifact:" <> successor["artifact_id"]
+    assert {:ok, %{action_status: "closed"}} = handle.(closure)
+    assert original.()["payload"] == idea["payload"]
+    assert original.()["attention_reason"] == "author_resolved_by_successor"
+  end
+
   test "edit_then_accept saves author edited content and discard writes nothing to canon", %{
     work: work
   } do

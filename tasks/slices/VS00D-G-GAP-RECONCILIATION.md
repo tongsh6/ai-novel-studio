@@ -400,6 +400,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 复用现有主 Agent、实际供给、档案和候选卡、唯一采纳事务。正式桌面取证用外部 macOS 辅助功能操作真实 Tauri 控件和独立合成场景，重议时核真实请求、来源及作者可见结果。生产代码不感知验收。不新增小说要素，材料仍从真实观察进入请求。执行 `mix compile --warnings-as-errors`、`mix format --check-formatted`、`mix xref graph --format cycles --label compile-connected --fail-above 0`、`mix run --no-start scripts/arch_check.exs`。需完整后端验证时仅在当次获批临时库执行 `MIX_ENV=test mix test`，前端执行 `pnpm typecheck`、`pnpm lint`、`pnpm test -- --run`、`pnpm build`。
 
+**沿同一原句核重议后的去向（2026-12-12，进行中）。** 干净基线 `f392e87f716d4dc1126fd5a66a07d76970afb632`。外部操作合成《纸桥》时，已采纳的新版原句 `art_mxkj1gui_12` 逐字来源完整，却因 `AgentTools.exec_propose` 仅给生成稿绑定重议来源，原件 `art_mxkiwdyj_1y` 无法按后继回执结束。相反同一会话里按作者编辑另拟的小传有真实重议来源。按 VS-04 与 CP4 现有非写入动作核对两种来源，限同一次决策的后果，不推进独立的历史管理。先用实际会话与采纳测试复现，再以同一人物的另一份原话重测。不得事后补关系或扩大写入资格。
+
 #### 领域对象与模型请求结构保真治理（2026-12-11，doing）
 
 **起因与已证边界**：CP5开启时真实Mac窗口不存在、4657/5768空闲，先前桌面启动被安全检查拦截，未绕行或取得第七章原生证据。第六章采纳证据 sixth-adopted-cp1-20261211.json SHA256 1976baea234003a494fa9225654d47e45e67955b9fffbe95370cfdafc02fac46，正式6章、原50候选、45当前/5历史不变；章摘要把尚未决定船期写成已暂缓，B90局部修订丢LF仍是真实反例。原CRLF故障定位 WorkArchiveService.page_stop 将条目末CR+拼接LF误算为两个grapheme，导致短条目被分割且不能完整授ref；两文件未提交补丁在当时78项无库测试通过（非主线已修证据），作者随后确认先治理过早降维和组件职责，不单独提交补丁。现补丁精确 diff SHA256 db327b04f1cd07400e623a549fa8774efe708a49dfe767b9b2c16e880ac14eb4 保留，不混入设计提交。
