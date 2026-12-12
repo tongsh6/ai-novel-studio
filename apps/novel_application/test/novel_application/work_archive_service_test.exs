@@ -2,7 +2,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.{WorkArchiveService, WorkService}
+  alias NovelApplication.{AgentTools, WorkArchiveService, WorkService}
   alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
   alias NovelPersistence.{Repo, WorkStructureRepo}
   alias NovelPersistence.Schemas.Draft
@@ -135,11 +135,25 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
     assert profile["title"] == "档案测试"
 
-    assert {:ok, %{facts: [%{"data" => character}]}} =
+    assert {:ok, %{facts: [%{"ref" => ref, "data" => character}]}} =
              WorkArchiveService.read(work.id, "characters")
 
     assert character["name"] == "周明"
     assert character["narrative_role"] == "SUPPORTING"
+
+    # A real character reference identifies a revision target, not an archive selector.
+    args = %{"facet" => "characters", "target_ref" => ref}
+    rejected = AgentTools.execute("read_archive", args, "targeted", %{work_id: work.id})
+    assert rejected.artifact == nil
+    assert rejected.observation.status == "unavailable"
+    assert rejected.observation.source_refs == []
+    assert rejected.observation.content["error_code"] == "invalid_archive_target"
+    refute rejected.observation.content["summary"] =~ "outline"
+
+    corrected =
+      AgentTools.execute("read_archive", %{"facet" => "characters"}, "page", %{work_id: work.id})
+
+    assert [%{"ref" => ^ref, "data" => ^character}] = corrected.observation.content["facts"]
 
     assert {:ok, %{facts: [%{"data" => foreshadowing}]}} =
              WorkArchiveService.read(work.id, "foreshadowing")

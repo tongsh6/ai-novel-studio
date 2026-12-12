@@ -374,6 +374,9 @@ defmodule NovelApplication.AgentTools do
       {:error, {:unknown_facet, _, _} = reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}", :unknown_facet)
 
+      {:error, :invalid_archive_target} ->
+        error_result(call_id, "该档案类别不支持这个目标引用。可省略 target_ref 分页核对实际对象。", :invalid_archive_target)
+
       {:error, reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}")
     end

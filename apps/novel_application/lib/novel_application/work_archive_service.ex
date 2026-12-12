@@ -101,7 +101,8 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
-  def read(_, _, _, _), do: {:error, :outline_target_unavailable}
+  def read(_, facet, _, _) when facet in @facets, do: {:error, :invalid_archive_target}
+  def read(_, facet, _, _), do: {:error, {:unknown_facet, facet, @facets}}
 
   def position_page(snapshot, nil, offset), do: fact_page(chapter_entries(snapshot), offset)
 
