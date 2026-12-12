@@ -441,7 +441,7 @@ export function WorkbenchScreen() {
         !readOnlySession && !runtime.runtimeState?.runtime_live && !sending && !inputText.trim()
           ? newUserMessageId()
           : undefined;
-      const notice = await submitAuthorDecision(
+      const feedback = await submitAuthorDecision(
         queryClient,
         { channel, workId, sessionId, aroundTurnId },
         action,
@@ -449,9 +449,9 @@ export function WorkbenchScreen() {
         owner.controller.signal,
         discussionSubmissionId,
       );
-      if (notice && !owner.controller.signal.aborted && navigation.current === request) {
-        setStatusNotice(notice);
-        if (notice === WORKBENCH.adoptionDiscussionStarted) {
+      if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
+        setStatusNotice(feedback.notice);
+        if (feedback.followDiscussion) {
           setDrawerOpen(false);
           setFollowLatestRequest((value) => value + 1);
         }

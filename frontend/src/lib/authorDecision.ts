@@ -1,10 +1,10 @@
-// Design: 07 §2.6 / B46. A local wait consumes the existing committed facts;
-// it is neither another adoption state nor permission to replay a command.
+// Design: docs/design/07-workbench-ui-contract.md §2.6、VS-04。
+// 等待当前裁决的回执或已提交事实，断线后不重放指令。
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import type { AdoptionEdit, AuthorActionResult, AuthorDecisionAction, TocData } from "./schemas";
+import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, TocData } from "./schemas";
 import {
   refreshSessionFacts,
   sessionFactsQuery,
@@ -23,32 +23,100 @@ type DecisionScope = {
 type TransportResult = { receipt: AuthorActionResult } | { reason: string };
 type SessionPages = InfiniteData<WorkspaceSessionSnapshot | WorkspaceSessionTranscriptPage>;
 
-function receiptNotice(result: TransportResult, correction: boolean): string {
-  if ("reason" in result) {
-    return correction
-      ? WORKBENCH.structureCorrectionFailureNotice(result.reason)
-      : WORKBENCH.adoptionFailureNotice(result.reason);
-  }
-  if (!result.receipt.received)
-    return correction ? WORKBENCH.structureCorrectionUnknown : WORKBENCH.adoptionUnknownNotice;
-  const status = result.receipt.action_status;
-  if (correction)
-    return status === "corrected"
-      ? WORKBENCH.structureCorrectionSucceeded
-      : WORKBENCH.structureCorrectionUnknown;
-  if (status === "adopted") return WORKBENCH.adoptionAdoptedNotice;
-  if (status === "discarded") return WORKBENCH.adoptionDiscardedNotice;
-  if (status === "deferred") return WORKBENCH.adoptionDeferredNotice;
-  if (status === "resumed") return WORKBENCH.adoptionResumedNotice;
-  if (status === "closed") return WORKBENCH.adoptionClosedNotice;
-  if (status === "discussion_required") return WORKBENCH.adoptionDiscussionRequired;
-  if (status === "discussion_started") return WORKBENCH.adoptionDiscussionStarted;
-  return status === "already_resolved"
-    ? WORKBENCH.adoptionAlreadyResolvedNotice
-    : WORKBENCH.adoptionUnknownNotice;
+type DecisionFeedback = { notice: string; followDiscussion: boolean };
+
+function noticeOnly(notice: string): DecisionFeedback {
+  return { notice, followDiscussion: false };
 }
 
-/** Wait for this actual decision or the authoritative read that supersedes its transport wait. */
+function adoptionFeedback(status: AuthorActionResult["action_status"]): DecisionFeedback {
+  if (status === "discussion_started") {
+    return { notice: WORKBENCH.adoptionDiscussionStarted, followDiscussion: true };
+  }
+  const notices = {
+    adopted: WORKBENCH.adoptionAdoptedNotice,
+    discarded: WORKBENCH.adoptionDiscardedNotice,
+    deferred: WORKBENCH.adoptionDeferredNotice,
+    resumed: WORKBENCH.adoptionResumedNotice,
+    closed: WORKBENCH.adoptionClosedNotice,
+    discussion_required: WORKBENCH.adoptionDiscussionRequired,
+    already_resolved: WORKBENCH.adoptionAlreadyResolvedNotice,
+    corrected: WORKBENCH.adoptionUnknownNotice,
+  };
+  return noticeOnly(notices[status]);
+}
+
+// 目录里原动作消失，只证明不能再操作。只有本次成功回执能说明是谁改了目录。
+function correctionFeedback(result: TransportResult | null, unavailable: boolean): DecisionFeedback {
+  const fallback = unavailable
+    ? WORKBENCH.structureCorrectionUnavailable
+    : WORKBENCH.structureCorrectionUnknown;
+  if (result && "reason" in result) {
+    return noticeOnly(WORKBENCH.structureCorrectionFailureNotice(result.reason) ?? fallback);
+  }
+  const corrected = result?.receipt.received && result.receipt.action_status === "corrected";
+  return noticeOnly(corrected ? WORKBENCH.structureCorrectionSucceeded : fallback);
+}
+
+function receiptFeedback(result: TransportResult, correction: boolean): DecisionFeedback {
+  if (correction) return correctionFeedback(result, false);
+  if ("reason" in result) return noticeOnly(WORKBENCH.adoptionFailureNotice(result.reason));
+  return result.receipt.received
+    ? adoptionFeedback(result.receipt.action_status)
+    : noticeOnly(WORKBENCH.adoptionUnknownNotice);
+}
+
+function recoveredAdoption(
+  snapshot: WorkspaceSessionSnapshot,
+  action: AdoptionAction,
+  editedContent: AdoptionEdit | undefined,
+  discussionSubmissionId?: string,
+): DecisionFeedback | null {
+  // 转入对话保留原候选。核对实际提交与作者手改内容，不能只看对话里出现的提示。
+  if (discussionSubmissionId && snapshot.transcript.some((entry) => {
+    const intent = entry.author_adoption_intent;
+    return entry.role === "user" &&
+      entry.turn_id === discussionSubmissionId &&
+      entry.submission_id === discussionSubmissionId &&
+      Boolean(entry.agent_run_id) &&
+      intent?.candidate_ref === "artifact:" + action.target_ref &&
+      intent.source_turn_ref === action.source_turn_ref &&
+      intent.action_id === action.action_id &&
+      intent.action_type === action.action_type &&
+      (typeof editedContent === "string"
+        ? intent.author_edit?.edited_content === editedContent
+        : editedContent === undefined && intent.author_edit === undefined);
+  })) {
+    return adoptionFeedback("discussion_started");
+  }
+
+  const matches = (entry: AdoptionInboxEntry) =>
+    entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
+  if (action.action_type === "defer_candidate" || action.action_type === "resume_candidate" ||
+      action.action_type === "close_candidate") {
+    const attention = snapshot.inbox_pending_adoptions.find(matches)?.author_attention;
+    if (attention?.session_id === snapshot.session.id &&
+        attention.action_id === action.action_id &&
+        attention.action_type === action.action_type &&
+        attention.deferred === (action.action_type === "defer_candidate") &&
+        (action.action_type !== "close_candidate" ||
+          (attention.solution?.artifact_ref === action.solution?.artifact_ref &&
+            attention.solution?.decision_ref === action.solution?.decision_ref))) {
+      if (action.action_type === "close_candidate") return adoptionFeedback("closed");
+      return adoptionFeedback(attention.deferred ? "deferred" : "resumed");
+    }
+  }
+
+  const resolved = snapshot.inbox_resolved_adoptions.find(matches);
+  if (!resolved) return null;
+  switch (resolved.adoption_status) {
+    case "ACCEPTED": return adoptionFeedback("adopted");
+    case "EDITED_ACCEPTED": return noticeOnly(WORKBENCH.adoptionEditedNotice);
+    case "DISCARDED": return adoptionFeedback("discarded");
+    default: return adoptionFeedback("already_resolved");
+  }
+}
+
 export function submitAuthorDecision(
   client: QueryClient,
   scope: DecisionScope,
@@ -56,7 +124,7 @@ export function submitAuthorDecision(
   editedContent: AdoptionEdit | undefined,
   signal: AbortSignal,
   discussionSubmissionId?: string,
-): Promise<string | null> {
+): Promise<DecisionFeedback | null> {
   if (signal.aborted) return Promise.resolve(null);
   const { channel, workId, sessionId, aroundTurnId } = scope;
   const correction = action.action_type === "remove_empty_chapter";
@@ -74,13 +142,13 @@ export function submitAuthorDecision(
     let readInvalidated = false;
     let unsubscribe = () => {};
 
-    const finish = (notice: string | null) => {
+    const finish = (feedback: DecisionFeedback | null) => {
       if (finished) return;
       finished = true;
       unsubscribe();
       signal.removeEventListener("abort", abandon);
       transport.abort();
-      resolve(notice);
+      resolve(feedback);
     };
     const abandon = () => finish(null);
 
@@ -103,81 +171,18 @@ export function submitAuthorDecision(
               ),
             )
           ) {
-            // The current directory proves the old action has ended, not who
-            // changed it. Only a real successful receipt proves this correction.
-            const notice = result
-              ? receiptNotice(result, true)
-              : WORKBENCH.structureCorrectionUnknown;
-            finish(
-              notice === WORKBENCH.structureCorrectionUnknown
-                ? WORKBENCH.structureCorrectionUnavailable
-                : notice,
-            );
+            finish(correctionFeedback(result, true));
             return;
           }
         } else {
           const head = client.getQueryData<SessionPages>(sessionKey)?.pages[0];
-          const snapshot = head && "inbox_resolved_adoptions" in head ? head : null;
-          // A transferred adoption is a committed author input, not a resolved candidate.
-          if (
-            discussionSubmissionId &&
-            snapshot?.work_id === workId &&
-            snapshot.session.id === sessionId &&
-            snapshot.transcript.some((entry) => {
-              const intent = entry.author_adoption_intent;
-              return (
-                entry.role === "user" &&
-                entry.turn_id === discussionSubmissionId &&
-                entry.submission_id === discussionSubmissionId &&
-                Boolean(entry.agent_run_id) &&
-                intent != null &&
-                intent.candidate_ref === "artifact:" + action.target_ref &&
-                intent.source_turn_ref === action.source_turn_ref &&
-                intent.action_id === action.action_id &&
-                intent.action_type === action.action_type &&
-                (typeof editedContent === "string"
-                  ? intent.author_edit?.edited_content === editedContent
-                  : editedContent === undefined && intent.author_edit === undefined)
-              );
-            })
-          ) {
-            finish(WORKBENCH.adoptionDiscussionStarted);
-            return;
-          }
-          // A real attention receipt is distinct from the literary decision.
-          if (action.action_type === "defer_candidate" || action.action_type === "resume_candidate" || action.action_type === "close_candidate") {
-            const attention = snapshot?.inbox_pending_adoptions.find(
-              (entry) => entry.artifact_id === action.target_ref &&
-                entry.source_turn_ref === action.source_turn_ref,
-            )?.author_attention;
-            if (snapshot?.work_id === workId && snapshot.session.id === sessionId &&
-                attention?.session_id === sessionId && attention.action_id === action.action_id &&
-                attention.action_type === action.action_type &&
-                attention.deferred === (action.action_type === "defer_candidate") &&
-                (action.action_type !== "close_candidate" ||
-                  (attention.solution?.artifact_ref === action.solution?.artifact_ref &&
-                   attention.solution?.decision_ref === action.solution?.decision_ref))) {
-              finish(action.action_type === "close_candidate" ? WORKBENCH.adoptionClosedNotice
-                : attention.deferred ? WORKBENCH.adoptionDeferredNotice : WORKBENCH.adoptionResumedNotice);
+          if (head && "inbox_resolved_adoptions" in head &&
+              head.work_id === workId && head.session.id === sessionId) {
+            const feedback = recoveredAdoption(head, action, editedContent, discussionSubmissionId);
+            if (feedback) {
+              finish(feedback);
               return;
             }
-          }
-          const resolved = snapshot?.inbox_resolved_adoptions.find(
-            (entry) =>
-              entry.artifact_id === action.target_ref &&
-              entry.source_turn_ref === action.source_turn_ref,
-          );
-          if (snapshot?.work_id === workId && snapshot.session.id === sessionId && resolved) {
-            finish(
-              resolved.adoption_status === "ACCEPTED"
-                ? WORKBENCH.adoptionAdoptedNotice
-                : resolved.adoption_status === "EDITED_ACCEPTED"
-                  ? WORKBENCH.adoptionEditedNotice
-                  : resolved.adoption_status === "DISCARDED"
-                    ? WORKBENCH.adoptionDiscardedNotice
-                    : WORKBENCH.adoptionAlreadyResolvedNotice,
-            );
-            return;
           }
         }
       }
@@ -190,7 +195,7 @@ export function submitAuthorDecision(
           state.fetchStatus === "idle" &&
           state.errorUpdateCount > errorVersion)
       ) {
-        finish(receiptNotice(result, correction));
+        finish(receiptFeedback(result, correction));
       }
     };
 

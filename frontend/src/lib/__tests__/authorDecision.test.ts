@@ -195,7 +195,10 @@ describe("author decision wait follows real scoped facts", () => {
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionClosedNotice);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionClosedNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -222,7 +225,10 @@ describe("author decision wait follows real scoped facts", () => {
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionDeferredNotice);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionDeferredNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -236,7 +242,10 @@ describe("author decision wait follows real scoped facts", () => {
       received: true, action_status: "discussion_started", duplicate: false,
       receipt_id: "message-review", turn_id: "message-review", run_id: "run-review",
     });
-    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionDiscussionStarted,
+      followDiscussion: true,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -255,12 +264,19 @@ describe("author decision wait follows real scoped facts", () => {
       received: true, action_status: "discussion_started", duplicate: false,
       receipt_id: "message-edited", turn_id: "message-edited", run_id: "run-edited",
     });
-    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionDiscussionStarted,
+      followDiscussion: true,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
   it("distinguishes a deferred handoff from an adoption and does not send another request", async () => {
     const { w, start } = setup();
+    // 两种结果即便使用相同文案，也只有真正发起重议时才能切换到对话。
+    const previous = WORKBENCH.adoptionDiscussionRequired;
+    cleanup.push(() => Object.assign(WORKBENCH, { adoptionDiscussionRequired: previous }));
+    Object.assign(WORKBENCH, { adoptionDiscussionRequired: WORKBENCH.adoptionDiscussionStarted });
     const result = start(action("a", "edit_then_accept"), new AbortController(), "作者编辑");
     expect(w.actionFrames()[0].payload).toMatchObject({
       action: { action_type: "edit_then_accept", payload: { edited_content: "作者编辑" } },
@@ -270,7 +286,10 @@ describe("author decision wait follows real scoped facts", () => {
       received: true, action_status: "discussion_required", duplicate: false,
       receipt_id: "receipt-deferred",
     });
-    expect(await result).toBe(WORKBENCH.adoptionDiscussionRequired);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionDiscussionRequired,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -292,7 +311,10 @@ describe("author decision wait follows real scoped facts", () => {
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionDiscussionStarted);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionDiscussionStarted,
+      followDiscussion: true,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -310,7 +332,10 @@ describe("author decision wait follows real scoped facts", () => {
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionUnknownNotice);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionUnknownNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -324,12 +349,18 @@ describe("author decision wait follows real scoped facts", () => {
     setServer(snapshot("ACCEPTED"));
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await first).toBe(WORKBENCH.adoptionAdoptedNotice);
+    expect(await first).toEqual({
+      notice: WORKBENCH.adoptionAdoptedNotice,
+      followDiscussion: false,
+    });
     const second = start(action("b", "discard"));
     w.reply(0, "timeout", {}); // an old transport callback cannot own the next wait
     setServer(snapshot("ACCEPTED", "DISCARDED"));
     w.reply(1, "ok", ack("discarded"));
-    expect(await second).toBe(WORKBENCH.adoptionDiscardedNotice);
+    expect(await second).toEqual({
+      notice: WORKBENCH.adoptionDiscardedNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(2);
     expect(w.bindings.size).toBe(0);
   });
@@ -343,7 +374,10 @@ describe("author decision wait follows real scoped facts", () => {
     });
     setServer(snapshot("EDITED_ACCEPTED"));
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionEditedNotice);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionEditedNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
     expect(w.bindings.size).toBe(0);
   });
@@ -355,7 +389,10 @@ describe("author decision wait follows real scoped facts", () => {
     await Promise.resolve();
     w.rejoin();
     await refreshSessionFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.adoptionUnknownNotice);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionUnknownNotice,
+      followDiscussion: false,
+    });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -363,7 +400,10 @@ describe("author decision wait follows real scoped facts", () => {
     const { w, start } = setup();
     const result = start(action("a"));
     w.reply(0, "error", { reason: "adoption_edit_unavailable" });
-    expect(await result).toBe(WORKBENCH.adoptionEditRejected);
+    expect(await result).toEqual({
+      notice: WORKBENCH.adoptionEditRejected,
+      followDiscussion: false,
+    });
     const scope = new AbortController();
     const abandoned = start(action("b"), scope);
     scope.abort();
@@ -373,7 +413,13 @@ describe("author decision wait follows real scoped facts", () => {
     expect(w.actionFrames()).toHaveLength(2);
   });
 
-  it("uses the actual directory after correction loss without claiming the request succeeded", async () => {
+  it.each([
+    ["corrected", false, WORKBENCH.structureCorrectionSucceeded],
+    ["slot_binding_stale", false, WORKBENCH.structureCorrectionFailureNotice("slot_binding_stale")],
+    ["directory_first", false, WORKBENCH.structureCorrectionUnavailable],
+    ["disconnected", false, WORKBENCH.structureCorrectionUnavailable],
+    ["disconnected", true, WORKBENCH.structureCorrectionUnknown],
+  ] as const)("移除空章后依据回执 %s 和原动作是否可用 %s 给出反馈", async (reply, offered, notice) => {
     const { w, client, start } = setup();
     const correction: StructureCorrectionAction = {
       action_id: "correct:c1",
@@ -425,24 +471,28 @@ describe("author decision wait follows real scoped facts", () => {
     const observer = new QueryObserver(client, options);
     cleanup.push(observer.subscribe(() => {}));
     const result = start(correction);
-    w.disconnect();
-    await Promise.resolve();
-    w.setToc({
-      ...initial,
-      known_chapter_positions: 0,
-      volumes: [
-        {
-          ...initial.volumes[0],
-          occupancy: "occupied",
-          id: "v1",
-          children_known: true,
-          chapters: [],
-        },
-      ],
-    });
-    w.rejoin();
-    await refreshWorkFacts(client, "w1");
-    expect(await result).toBe(WORKBENCH.structureCorrectionUnavailable);
+    if (!offered) {
+      w.setToc({
+        ...initial,
+        known_chapter_positions: 0,
+        volumes: [{ ...initial.volumes[0], chapters: [] }],
+      });
+    }
+    if (reply === "corrected") {
+      w.reply(0, "ok", ack("corrected"));
+    } else if (reply === "slot_binding_stale") {
+      w.reply(0, "error", { reason: reply });
+    } else if (reply === "directory_first") {
+      // 目录通知可能先于操作回执。已结束的等待不能再被迟到的回执改成成功。
+      await refreshWorkFacts(client, "w1");
+      w.reply(0, "ok", ack("corrected"));
+    } else {
+      w.disconnect();
+      await Promise.resolve();
+      w.rejoin();
+      await refreshWorkFacts(client, "w1");
+    }
+    expect(await result).toEqual({ notice, followDiscussion: false });
     expect(w.actionFrames()).toHaveLength(1);
   });
 });

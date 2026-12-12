@@ -296,7 +296,7 @@ export const WORKBENCH = {
   structureCorrectionSucceeded: "已将所选空章移出当前目录，原章节资产与历史仍保留。",
   structureCorrectionUnavailable: "目录已更新，原操作已不可用，请查看最新目录。",
   structureCorrectionUnknown: "暂时无法确认目录操作是否已完成，请查看最新目录。",
-  structureCorrectionFailureNotice: (reason: string): string => {
+  structureCorrectionFailureNotice: (reason: string): string | undefined => {
     switch (reason.replace(/^:/, "")) {
       case "slot_binding_stale":
       case "chapter_correction_unavailable":
@@ -307,7 +307,7 @@ export const WORKBENCH = {
       case "submission_conflict":
         return "本次操作与已提交记录不一致，请查看最新目录。";
       default:
-        return WORKBENCH.structureCorrectionUnknown;
+        return undefined;
     }
   },
   adoptionStalePosition: "实际创作位置或相关前后关系已变化，请重新读取并生成候选。",
