@@ -71,7 +71,11 @@ defmodule NovelPersistence.AdoptionRepository do
   @doc "Work-wide decisions and current attention, in one authoritative read snapshot."
   def inbox(work_id) do
     read = fn ->
-      entries = Enum.map(adoption_records(work_id), fn {_row, entry} -> entry end)
+      entries =
+        work_id
+        |> adoption_records()
+        |> Enum.map(fn {_row, entry} -> entry end)
+        |> project_creative_reviews(work_id)
 
       occupied =
         if Enum.any?(entries, fn entry ->
@@ -779,32 +783,12 @@ defmodule NovelPersistence.AdoptionRepository do
           {:error, :adoption_action_unavailable}
 
         action_type == "discuss_candidate" ->
-          if is_nil(field(action, :payload)) do
-            reason =
-              offered["discussion_reason"] || entry["attention_reason"] ||
-                "candidate_execution_unqualified"
+          reason =
+            offered["discussion_reason"] || entry["attention_reason"] ||
+              "candidate_execution_unqualified"
 
-            details =
-              case reason do
-                "prose_base_changed" ->
-                  %{"chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"]}
-
-                "prose_creation_target_occupied" ->
-                  %{
-                    "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
-                    "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
-                  }
-
-                "author_resolved_by_successor" ->
-                  %{"previous_closure" => entry["author_attention"]}
-
-                _ ->
-                  %{}
-              end
-
+          with {:ok, details} <- discussion_details(reason, row, entry, field(action, :payload)) do
             discussion_required(work_id, row, entry, action_id, action_type, reason, details)
-          else
-            {:error, :adoption_action_unavailable}
           end
 
         action_type == "discard" ->
@@ -824,6 +808,9 @@ defmodule NovelPersistence.AdoptionRepository do
           with :ok <- verify_author_source(work_id, entry),
                {:ok, effective, status, extra} <- adoption_input(entry, action),
                :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type, extra),
+               true <-
+                 is_nil(field(action, :discussion_reason)) ||
+                   {:error, :adoption_action_unavailable},
                {:ok, effect} <- adopt_effect(work_id, effective, status) do
             commit_decision(
               work_id,
@@ -901,8 +888,59 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # An occupied exact target proves only that the original create cannot run.
-  # The author action may express a new authoring goal, not a canon write.
+  # 一次读取当前正式作品，预告每份模型人物和设定的采纳意图如何处理。
+  # 只读投影不授予写入资格，点击时仍由裁决事务复核。
+  defp project_creative_reviews(entries, work_id) do
+    {projected, _} =
+      Enum.map_reduce(entries, nil, fn entry, current ->
+        if needs_context_check?(entry) do
+          snapshot = current || CreativeMaterialRepo.formal_context_basis(work_id)
+          {review_actions(entry, context_review(entry, snapshot)), snapshot}
+        else
+          {entry, current}
+        end
+      end)
+
+    projected
+  end
+
+  defp review_actions(entry, nil), do: entry
+
+  defp review_actions(entry, review) do
+    actions =
+      Enum.map(entry["available_actions"], fn
+        %{"action_type" => kind} = action when kind in ["accept", "edit_then_accept"] ->
+          Map.merge(action, review)
+
+        action ->
+          action
+      end)
+
+    Map.put(entry, "available_actions", actions)
+  end
+
+  defp needs_context_check?(entry) do
+    entry["artifact_type"] in @structured_creative_types and
+      get_in(entry, ["payload", "origin"]) != "author_verbatim" and
+      Enum.any?(
+        entry["available_actions"],
+        &(&1["action_type"] in ["accept", "edit_then_accept"])
+      )
+  end
+
+  defp context_review(entry, current) do
+    case CreativeMaterialRepo.formal_context_changes(entry["formal_context_basis"], current) do
+      :unchanged ->
+        nil
+
+      {:changed, scopes} ->
+        %{"discussion_reason" => "formal_context_basis_changed", "changed_scopes" => scopes}
+
+      :unknown ->
+        %{"discussion_reason" => "formal_context_basis_unknown", "changed_scopes" => []}
+    end
+  end
+
   defp reconsideration_gate(
          work_id,
          row,
@@ -952,17 +990,11 @@ defmodule NovelPersistence.AdoptionRepository do
       current = CreativeMaterialRepo.formal_context_basis(work_id)
       recorded = entry["formal_context_basis"]
 
-      case CreativeMaterialRepo.formal_context_changes(recorded, current) do
-        :unchanged ->
+      case context_review(entry, current) do
+        nil ->
           :ok
 
-        status ->
-          {reason, scopes} =
-            case status do
-              {:changed, changed} -> {"formal_context_basis_changed", changed}
-              :unknown -> {"formal_context_basis_unknown", []}
-            end
-
+        %{"discussion_reason" => reason, "changed_scopes" => scopes} ->
           details = %{
             "previous_formal_context_basis" => recorded,
             "current_formal_context_basis" =>
@@ -982,6 +1014,40 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp reconsideration_gate(_, _, _, _, _, _), do: :ok
+
+  # 写入资格已失效，仍按原交付的编辑范围核对作者手改。只传递实际输入。
+  defp discussion_details("prose_base_changed", row, entry, input) do
+    details = %{"chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"]}
+
+    if is_nil(input) do
+      {:ok, details}
+    else
+      original = available_actions(row.content["turn_result"], entry, row.turn_id)
+
+      with true <-
+             Enum.any?(original, &(&1["action_type"] == "edit_then_accept")) ||
+               {:error, :adoption_action_unavailable},
+           {:ok, _, edit} <- edited_input(entry, input) do
+        {:ok, Map.put(details, "author_edit", edit)}
+      end
+    end
+  end
+
+  defp discussion_details(_, _, _, input) when not is_nil(input),
+    do: {:error, :adoption_action_unavailable}
+
+  defp discussion_details("prose_creation_target_occupied", _, entry, nil) do
+    {:ok,
+     %{
+       "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
+       "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
+     }}
+  end
+
+  defp discussion_details("author_resolved_by_successor", _, entry, nil),
+    do: {:ok, %{"previous_closure" => entry["author_attention"]}}
+
+  defp discussion_details(_, _, _, nil), do: {:ok, %{}}
 
   defp discussion_required(work_id, row, entry, action_id, action_type, reason, details) do
     source = %{
@@ -1048,65 +1114,68 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp verify_author_source(_, _), do: :ok
 
-  defp adoption_input(
+  defp adoption_input(entry, action) do
+    if field(action, :action_type) == "edit_then_accept" do
+      with {:ok, revised, edit} <- edited_input(entry, field(action, :payload)) do
+        {:ok, revised, AdoptionStatus.edited_accepted(), edit}
+      end
+    else
+      {:ok, entry, AdoptionStatus.accepted(), %{}}
+    end
+  end
+
+  defp edited_input(
          %{
            "artifact_type" => "prose_fragment",
            "payload" => %{"mode" => "replace_segments", "items" => items} = payload
          } = entry,
-         action
-       ) do
-    if field(action, :action_type) == "edit_then_accept" do
-      edited = field(field(action, :payload), :edited_items)
+         input
+       )
+       when is_map(input) do
+    edited = field(input, :edited_items)
 
-      with true <- is_nil(field(field(action, :payload), :edited_content)),
-           true <- is_list(edited) and length(edited) == length(items),
-           true <-
-             Enum.all?(edited, fn item ->
-               is_map(item) and
-                 Enum.sort(Enum.map(Map.keys(item), &to_string/1)) == ["body", "item_id"] and
-                 is_binary(field(item, :item_id)) and is_binary(field(item, :body))
-             end),
-           ids = Enum.map(edited, &field(&1, :item_id)),
-           true <- Enum.sort(ids) == Enum.sort(Enum.map(items, & &1["item_id"])),
-           bodies = Map.new(edited, &{field(&1, :item_id), field(&1, :body)}),
-           true <- map_size(bodies) == length(items),
-           replacements = Enum.map(items, &Map.put(&1, "body", Map.fetch!(bodies, &1["item_id"]))),
-           true <-
-             Enum.all?(replacements, fn item ->
-               NovelDomain.ProseDocument.replacement_allowed?(
-                 item["operation"],
-                 item["before"],
-                 item["body"]
-               )
-             end) do
-        revised = Map.put(entry, "payload", Map.put(payload, "items", replacements))
-        edits = Enum.map(replacements, &Map.take(&1, ["item_id", "body"]))
-        {:ok, revised, AdoptionStatus.edited_accepted(), %{"edited_items" => edits}}
-      else
-        _ -> {:error, :adoption_edit_unavailable}
-      end
+    with true <- map_size(input) == 1,
+         true <- is_list(edited) and length(edited) == length(items),
+         true <-
+           Enum.all?(edited, fn item ->
+             is_map(item) and
+               Enum.sort(Enum.map(Map.keys(item), &to_string/1)) == ["body", "item_id"] and
+               is_binary(field(item, :item_id)) and is_binary(field(item, :body))
+           end),
+         ids = Enum.map(edited, &field(&1, :item_id)),
+         true <- Enum.sort(ids) == Enum.sort(Enum.map(items, & &1["item_id"])),
+         bodies = Map.new(edited, &{field(&1, :item_id), field(&1, :body)}),
+         true <- map_size(bodies) == length(items),
+         replacements = Enum.map(items, &Map.put(&1, "body", Map.fetch!(bodies, &1["item_id"]))),
+         true <-
+           Enum.all?(replacements, fn item ->
+             NovelDomain.ProseDocument.replacement_allowed?(
+               item["operation"],
+               item["before"],
+               item["body"]
+             )
+           end) do
+      revised = Map.put(entry, "payload", Map.put(payload, "items", replacements))
+      edits = Enum.map(replacements, &Map.take(&1, ["item_id", "body"]))
+      {:ok, revised, %{"edited_items" => edits}}
     else
-      {:ok, entry, AdoptionStatus.accepted(), %{}}
+      _ -> {:error, :adoption_edit_unavailable}
     end
   end
 
-  defp adoption_input(entry, action) do
-    if field(action, :action_type) == "edit_then_accept" do
-      text = field(field(action, :payload), :edited_content)
+  defp edited_input(entry, input) when is_map(input) and map_size(input) == 1 do
+    text = field(input, :edited_content)
 
-      with key when is_binary(key) <- editable_field(entry),
-           true <- is_binary(text) and String.trim(text) != "" do
-        payload = Map.put(entry["payload"] || %{}, key, text)
-
-        {:ok, Map.put(entry, "payload", payload), AdoptionStatus.edited_accepted(),
-         %{"edited_content" => text}}
-      else
-        _ -> {:error, :adoption_edit_unavailable}
-      end
+    with key when is_binary(key) <- editable_field(entry),
+         true <- is_binary(text) and String.trim(text) != "" do
+      payload = Map.put(entry["payload"] || %{}, key, text)
+      {:ok, Map.put(entry, "payload", payload), %{"edited_content" => text}}
     else
-      {:ok, entry, AdoptionStatus.accepted(), %{}}
+      _ -> {:error, :adoption_edit_unavailable}
     end
   end
+
+  defp edited_input(_, _), do: {:error, :adoption_edit_unavailable}
 
   defp adoption_records(work_id, turn_refs \\ nil) do
     work_id |> delivery_records(turn_refs) |> project_revision_targets(work_id)

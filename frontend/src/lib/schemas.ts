@@ -33,6 +33,9 @@ const AdoptedSolutionSchema = z.object({
   source_delivered_at: z.iso.datetime(),
   decision_ref: z.string().min(1),
 });
+const ContextReviewSchema = z.enum(["formal_context_basis_changed", "formal_context_basis_unknown"]);
+const ChangedScopeSchema = z.enum(["prose", "profile", "characters", "rules", "foreshadowing", "outline"]);
+export type ChangedScope = z.infer<typeof ChangedScopeSchema>;
 export const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
   action_type: z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "defer_candidate", "resume_candidate", "close_candidate"]),
@@ -41,7 +44,9 @@ export const AdoptionActionSchema = z.object({
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
   solution: AdoptedSolutionSchema.optional(),
+  changed_scopes: z.array(ChangedScopeSchema).optional(),
   discussion_reason: z.enum([
+    ...ContextReviewSchema.options,
     "character_revision_target_changed",
     "prose_base_changed",
     "setting_category_required",
@@ -57,6 +62,11 @@ export const EditedProseItemSchema = z.object({
 });
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
+const AuthorEditSchema = z.union([
+  z.object({ edited_content: z.string() }),
+  z.object({ edited_items: z.array(EditedProseItemSchema).min(1) }),
+]);
+export type AuthorEdit = z.infer<typeof AuthorEditSchema>;
 export const AdoptionPreviewSchema = z.object({ preview: z.string() });
 export const MaterialBasisSchema = z.array(
   z.object({
@@ -493,18 +503,20 @@ const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
   action_type: true,
   discussion_reason: true,
+  changed_scopes: true,
 });
 const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("accept"),
+    discussion_reason: ContextReviewSchema.optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("discuss_candidate"),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
-    payload: z.undefined().optional(),
+    payload: AuthorEditSchema.optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("defer_candidate"),
@@ -525,11 +537,9 @@ const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal("edit_then_accept"),
+    discussion_reason: ContextReviewSchema.optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
-    payload: z.union([
-      z.object({ edited_content: z.string() }),
-      z.object({ edited_items: z.array(EditedProseItemSchema).min(1) }),
-    ]),
+    payload: AuthorEditSchema,
   }),
 ]);
 export const AuthorDecisionCommandSchema = z.union([

@@ -174,6 +174,32 @@ describe("AdoptionCards", () => {
     expect(summaries[1][1]).toContain("她看见了一只纸船。");
   });
 
+  it("人物提案之后规则变化，先说明还要讨论，作者仍能修改小传", () => {
+    const old = AdoptionInboxEntrySchema.parse({
+      ...candidate, artifact_type: "character_seed", title: "阿芦",
+      payload: { name: "阿芦", mode: "create", summary: "她还欠着一条命。" },
+      available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
+        ...candidate.available_actions[0], action_type, action_id: action_type + ":art-1",
+        discussion_reason: "formal_context_basis_changed", changed_scopes: ["rules", "prose"],
+      })),
+    });
+    const html = markup([old]);
+    expect(html).toContain("正文");
+    expect(html).toContain("设定");
+    expect(html).toContain("重新讨论");
+    expect(html).toContain("先修改再讨论");
+    expect(html).not.toContain("修改后采纳");
+    expect(html).not.toContain("将新建人物");
+    expect(html).not.toContain(">采纳</button>");
+    expect(markup([old], true)).not.toContain("<button");
+    const pending = renderToStaticMarkup(createElement(AdoptionCards, {
+      entries: [old], onAction: vi.fn(),
+      editing: { draftFor: () => undefined, change: vi.fn(), discussionBlock: "这轮正在等你回答" },
+    }));
+    expect(pending).toMatch(/<button[^>]*disabled[^>]*>重新讨论<\/button>/);
+    expect(pending).not.toMatch(/<button[^>]*disabled[^>]*>[^]*?先修改再讨论/);
+  });
+
   it("正文版本变化时保留原稿和重议入口，撤下原来的写入承诺", () => {
     const older = AdoptionInboxEntrySchema.parse({
       ...candidate,
@@ -194,6 +220,21 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain(">采纳</button>");
     expect(html).not.toContain("修改后采纳");
     expect(markup([older], true)).not.toContain("<button");
+
+    const editing = (discussionBlock: string | null) => renderToStaticMarkup(createElement(AdoptionCards, {
+      entries: [older], onAction: vi.fn(),
+      editing: { draftFor: () => "她收起了船票。", change: vi.fn(), discussionBlock },
+    }));
+    const ready = editing(null);
+    expect(ready).toContain("她收起了船票。");
+    expect(ready).toContain("带着修改讨论");
+    expect(ready).not.toContain("保存修改并采纳");
+    expect(ready).not.toContain("disabled");
+    const waiting = editing("这轮创作还没结束");
+    expect(waiting).toContain("这轮创作还没结束");
+    expect(waiting).toContain("她收起了船票。");
+    expect(waiting).toMatch(/<button[^>]*disabled[^>]*>[^]*?带着修改讨论/);
+    expect(waiting).not.toContain("readOnly");
   });
 
   it("编辑中的原句只在仍有修改权限时可以提交，失去资格后仍可复制", () => {

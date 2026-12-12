@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
-import { submitAuthorDecision } from "../authorDecision";
+import { closureAfterAdoption, submitAuthorDecision } from "../authorDecision";
 import { WORKBENCH } from "../copy";
 import { workTocQuery } from "../readingProjectionQuery";
 import type {
   AdoptionAction,
+  AdoptionEdit,
   AdoptionInboxEntry,
   StructureCorrectionAction,
   TocData,
@@ -150,7 +151,7 @@ function setup() {
   const start = (
     a: AdoptionAction | StructureCorrectionAction,
     controller = new AbortController(),
-    editedContent?: string,
+    editedContent?: AdoptionEdit,
     discussionSubmissionId?: string,
   ) => submitAuthorDecision(client, scope, a, editedContent, controller.signal, discussionSubmissionId);
   return {
@@ -176,6 +177,10 @@ describe("author decision wait follows real scoped facts", () => {
     const solution = { artifact_ref: "artifact:new", title: "新方案",
       decision_ref: "interaction:adopted", source_delivered_at: "2026-12-11T12:00:00Z" };
     const close = { ...action("a", "close_candidate"), solution };
+    const original = { ...entry("a", "TENTATIVE"), title: "同名", available_actions: [close] };
+    const other = { ...entry("b", "TENTATIVE"), title: "同名" };
+    expect(closureAfterAdoption([other, original], "new")).toEqual({ original, action: close });
+    expect(closureAfterAdoption([other, original], "b")).toBeUndefined();
     const result = start(close);
     expect(w.actionFrames()[0].payload).toMatchObject({ action: {
       action_id: close.action_id, action_type: close.action_type,
@@ -234,9 +239,14 @@ describe("author decision wait follows real scoped facts", () => {
 
   it("receives a dialogue handoff without treating the still-pending candidate as adopted", async () => {
     const { w, start } = setup();
-    const result = start(action("a"), new AbortController(), undefined, "message-review");
+    const result = start({
+      ...action("a"), discussion_reason: "formal_context_basis_changed", changed_scopes: ["rules"],
+    }, new AbortController(), undefined, "message-review");
     expect(w.actionFrames()[0].payload).toMatchObject({
-      action: { action_type: "accept", target_ref: "a", discussion_submission_id: "message-review" },
+      action: {
+        action_type: "accept", target_ref: "a", discussion_submission_id: "message-review",
+        discussion_reason: "formal_context_basis_changed",
+      },
     });
     w.reply(0, "ok", {
       received: true, action_status: "discussion_started", duplicate: false,
@@ -268,6 +278,39 @@ describe("author decision wait follows real scoped facts", () => {
       notice: WORKBENCH.adoptionDiscussionStarted,
       followDiscussion: true,
     });
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
+  it.each([
+    ["整段", true], ["局部", true], ["整段", false], ["局部", false],
+  ] as const)("重连核对%s修改与实际提交是否相同（%s），不重发", async (kind, same) => {
+    const { w, start, setServer, client } = setup();
+    const edited = kind === "整段" ? "她倚着桥栏。\r\n\r\n风停了。 " :
+      [{ item_id: "one", body: "她倚着桥栏。" }, { item_id: "two", body: "" }];
+    const payload = typeof edited === "string" ? { edited_content: edited } : { edited_items: edited };
+    const command = action("a", "discuss_candidate");
+    const result = start(command, new AbortController(), edited, "talk-about-edit");
+    expect(w.actionFrames()[0].payload).toMatchObject({
+      action: { action_type: "discuss_candidate", target_ref: "a", payload },
+    });
+    w.disconnect();
+    await Promise.resolve();
+    const current = snapshot();
+    current.transcript = [{
+      id: "edited-discussion", turn_id: "talk-about-edit", submission_id: "talk-about-edit",
+      role: "user", text: "带着修改讨论", agent_run_id: "run-edit", turn_result: null,
+      author_adoption_intent: {
+        candidate_ref: "artifact:a", source_turn_ref: command.source_turn_ref,
+        action_id: command.action_id, action_type: "discuss_candidate",
+        author_edit: same ? payload : typeof edited === "string"
+          ? { edited_content: edited.trim() }
+          : { edited_items: [{ ...edited[0], body: "她离开了桥栏。" }, edited[1]] },
+      },
+    }];
+    setServer(current);
+    w.rejoin();
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toMatchObject({ followDiscussion: same });
     expect(w.actionFrames()).toHaveLength(1);
   });
 
@@ -351,6 +394,7 @@ describe("author decision wait follows real scoped facts", () => {
     await refreshSessionFacts(client, "w1");
     expect(await first).toEqual({
       notice: WORKBENCH.adoptionAdoptedNotice,
+      resolved: "adopted",
       followDiscussion: false,
     });
     const second = start(action("b", "discard"));
@@ -359,6 +403,7 @@ describe("author decision wait follows real scoped facts", () => {
     w.reply(1, "ok", ack("discarded"));
     expect(await second).toEqual({
       notice: WORKBENCH.adoptionDiscardedNotice,
+      resolved: "discarded",
       followDiscussion: false,
     });
     expect(w.actionFrames()).toHaveLength(2);
@@ -376,6 +421,7 @@ describe("author decision wait follows real scoped facts", () => {
     await refreshSessionFacts(client, "w1");
     expect(await result).toEqual({
       notice: WORKBENCH.adoptionEditedNotice,
+      resolved: "adopted",
       followDiscussion: false,
     });
     expect(w.actionFrames()).toHaveLength(1);

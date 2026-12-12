@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, TocData } from "./schemas";
+import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, AuthorEdit, TocData } from "./schemas";
 import {
   refreshSessionFacts,
   sessionFactsQuery,
@@ -23,7 +23,20 @@ type DecisionScope = {
 type TransportResult = { receipt: AuthorActionResult } | { reason: string };
 type SessionPages = InfiniteData<WorkspaceSessionSnapshot | WorkspaceSessionTranscriptPage>;
 
-type DecisionFeedback = { notice: string; followDiscussion: boolean };
+type DecisionFeedback = {
+  notice: string;
+  followDiscussion: boolean;
+  resolved?: "adopted" | "discarded" | "already_resolved";
+};
+
+// 采纳回执只定位新稿。结束原事项的权限仍来自当前原稿交付的动作。
+export function closureAfterAdoption(pending: AdoptionInboxEntry[], adoptedId: string) {
+  for (const original of pending) {
+    const action = original.available_actions.find((item) =>
+      item.action_type === "close_candidate" && item.solution?.artifact_ref === "artifact:" + adoptedId);
+    if (action) return { original, action };
+  }
+}
 
 function noticeOnly(notice: string): DecisionFeedback {
   return { notice, followDiscussion: false };
@@ -43,7 +56,11 @@ function adoptionFeedback(status: AuthorActionResult["action_status"]): Decision
     already_resolved: WORKBENCH.adoptionAlreadyResolvedNotice,
     corrected: WORKBENCH.adoptionUnknownNotice,
   };
-  return noticeOnly(notices[status]);
+  const feedback = noticeOnly(notices[status]);
+  if (status === "adopted" || status === "already_resolved" || status === "discarded") {
+    feedback.resolved = status;
+  }
+  return feedback;
 }
 
 // 目录里原动作消失，只证明不能再操作。只有本次成功回执能说明是谁改了目录。
@@ -66,6 +83,16 @@ function receiptFeedback(result: TransportResult, correction: boolean): Decision
     : noticeOnly(WORKBENCH.adoptionUnknownNotice);
 }
 
+function sameAuthorEdit(sent?: AdoptionEdit, received?: AuthorEdit): boolean {
+  if (sent === undefined || !received) return sent === undefined && received === undefined;
+  if (typeof sent === "string") return "edited_content" in received && received.edited_content === sent;
+  return "edited_items" in received && sent.length === received.edited_items.length &&
+    sent.every((item, index) => {
+      const saved = received.edited_items[index];
+      return saved.item_id === item.item_id && saved.body === item.body;
+    });
+}
+
 function recoveredAdoption(
   snapshot: WorkspaceSessionSnapshot,
   action: AdoptionAction,
@@ -83,9 +110,7 @@ function recoveredAdoption(
       intent.source_turn_ref === action.source_turn_ref &&
       intent.action_id === action.action_id &&
       intent.action_type === action.action_type &&
-      (typeof editedContent === "string"
-        ? intent.author_edit?.edited_content === editedContent
-        : editedContent === undefined && intent.author_edit === undefined);
+      sameAuthorEdit(editedContent, intent.author_edit);
   })) {
     return adoptionFeedback("discussion_started");
   }
@@ -111,7 +136,7 @@ function recoveredAdoption(
   if (!resolved) return null;
   switch (resolved.adoption_status) {
     case "ACCEPTED": return adoptionFeedback("adopted");
-    case "EDITED_ACCEPTED": return noticeOnly(WORKBENCH.adoptionEditedNotice);
+    case "EDITED_ACCEPTED": return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
     case "DISCARDED": return adoptionFeedback("discarded");
     default: return adoptionFeedback("already_resolved");
   }

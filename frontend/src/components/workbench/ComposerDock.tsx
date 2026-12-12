@@ -18,6 +18,7 @@ export interface ComposerDockProps {
   creationTarget: CreationTarget | null;
   onInputChange: (value: string) => void;
   statusNotice: string | null;
+  onCloseOriginal?: () => void;
   runtimeNotice: string | null;
   onDismissStatusNotice: () => void;
   openQuestions: {
@@ -52,6 +53,7 @@ export function ComposerDock({
   creationTarget,
   onInputChange,
   statusNotice,
+  onCloseOriginal,
   runtimeNotice,
   onDismissStatusNotice,
   openQuestions,
@@ -89,6 +91,11 @@ export function ComposerDock({
         {notice && (
           <Banner
             tone={runtimeNotice && !statusNotice ? "danger" : "info"}
+            action={onCloseOriginal && (
+              <Button size="sm" variant="secondary" onClick={onCloseOriginal}>
+                {WORKBENCH.closeOriginal}
+              </Button>
+            )}
             onDismiss={statusNotice ? onDismissStatusNotice : undefined}
             dismissLabel={COMMON.dismissNotice}
           >

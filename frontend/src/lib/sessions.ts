@@ -1,7 +1,8 @@
 import { apiBaseUrl } from "./env";
 import { parseIncomingTurnResult, type WireTurnResult } from "./turnResultWire";
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
-import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "./schemas";
+import { AdoptionInboxEntrySchema, type AdoptionInboxEntry, type AuthorEdit } from "./schemas";
+import { WORKBENCH } from "./copy";
 
 export interface WorkSessionDto {
   id: string;
@@ -28,7 +29,7 @@ export interface SessionTranscriptEntry {
     source_turn_ref: string;
     action_id: string;
     action_type: "accept" | "edit_then_accept" | "discuss_candidate";
-    author_edit?: { edited_content: string };
+    author_edit?: AuthorEdit;
   } | null;
   agent_run_id?: string | null;
   turn_result: Record<string, unknown> | null;
@@ -250,8 +251,7 @@ export function transcriptToChatMessages(
       clientMessageId: entry.submission_id ?? undefined,
       role: entry.role as "user" | "assistant",
       text: entry.author_adoption_intent?.author_edit
-        ? entry.text + "\n\n【作者实际编辑内容】\n" +
-          entry.author_adoption_intent.author_edit.edited_content
+        ? entry.text + "\n\n" + WORKBENCH.submittedEdit(entry.author_adoption_intent.author_edit)
         : entry.text,
       turnId: entry.turn_id,
       agentRunId: entry.agent_run_id ?? null,

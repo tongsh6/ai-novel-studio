@@ -78,10 +78,18 @@ defmodule NovelApplication.AuthoringAgent do
          {:ok, session_id} <- resolve_session_id(work_id, session_id) do
       # This is the visible action label, not a fabricated free-text instruction.
       label =
-        case source["action_type"] do
-          "edit_then_accept" -> "修改后采纳"
-          "discuss_candidate" -> "重新讨论"
-          _ -> "采纳"
+        cond do
+          is_map(source["author_edit"]) ->
+            "带着修改讨论"
+
+          source["action_type"] == "discuss_candidate" ->
+            "重新讨论"
+
+          source["reason"] in ["formal_context_basis_changed", "formal_context_basis_unknown"] ->
+            "重新讨论"
+
+          true ->
+            "采纳"
         end
 
       text = "【候选操作】#{label}：" <> source["title"]

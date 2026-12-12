@@ -56,6 +56,15 @@ const terminal = (result: Compaction["operation_result"]) =>
   });
 
 describe("ComposerDock live questions", () => {
+  it("采纳后的提示允许单独结束原事项，也可以只关掉提示继续写", () => {
+    const props = { statusNotice: "新方案已采纳。原稿还在。", inputText: "阿芦继续往前走。" };
+    expect(render(null, false, props)).not.toContain("结束原事项");
+    const html = render(null, false, { ...props, onCloseOriginal: () => {} });
+    expect(html).toContain("结束原事项");
+    expect(html).toContain("关闭提示");
+    expect(html).toContain("阿芦继续往前走。");
+  });
+
   it("renders two independent question replies and keeps the explicit supplement and stop controls", () => {
     const question = (ref: string, text: string): WireTurnResult => ({
       turn_id: "turn-1",

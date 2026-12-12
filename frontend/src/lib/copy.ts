@@ -1,5 +1,10 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
-import type { CreationTarget, WorkProfile, WorkStats } from "./schemas";
+import type { AuthorEdit, ChangedScope, CreationTarget, WorkProfile, WorkStats } from "./schemas";
+
+const scopeNames: Record<ChangedScope, string> = {
+  prose: "正文", profile: "作品概况", characters: "人物档案", rules: "设定",
+  foreshadowing: "伏笔与剧情事实", outline: "大纲",
+};
 
 export function profileValue(field: string, value: unknown): string | null {
   const text = typeof value === "number" ? value.toLocaleString("zh-CN") : value;
@@ -196,7 +201,22 @@ export const WORKBENCH = {
   adoptionEditedNotice: "该候选已修改后采纳，实际内容见最新记录。",
   adoptionDiscardedNotice: "已舍弃该候选。",
   adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
-  adoptionDiscussionRequired: "该候选需要重新讨论，尚未采纳。请在当前对话空闲、处理未发草稿后，再次操作。",
+  adoptionDiscussionRequired: "这份稿需要先讨论，尚未采纳。等当前对话空闲、处理好未发草稿后，可以再试。",
+  discussionBusy: "这轮创作结束后可以再讨论，不会自动发送。",
+  discussionWaiting: "助手在等你回答下方的问题。这轮结束后可以再讨论。",
+  discussionHasDraft: "输入框里还有未发的内容。处理好后再讨论。",
+  adoptionDiscussEdit: "带着修改讨论",
+  adoptionEditBeforeDiscussion: "先修改再讨论",
+  adoptionDiscussEditHint: "把下面的修改发给助手一起商量。不会直接改写作品。",
+  contextChanged: (scopes: ChangedScope[]) =>
+    `从构思这版到现在，${scopes.map((scope) => scopeNames[scope]).join("、")}有了变化。先讨论一下是否还合适。`,
+  submittedEdit: (edit: AuthorEdit) => {
+    const body = "edited_content" in edit
+      ? edit.edited_content
+      : edit.edited_items.map((item, index) =>
+          `修改内容 ${index + 1}\n${item.body || "（删除分隔）"}`).join("\n\n");
+    return "【作者实际编辑内容】\n" + body;
+  },
   adoptionDiscussionStarted: "已将该候选及你的处理意愿带入对话，尚未采纳。",
   adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
   adoptionDefaultType: "创作候选",
@@ -219,6 +239,9 @@ export const WORKBENCH = {
   adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
   adoptionClosed: "事项已结束 · 原稿保留",
   adoptionClosedNotice: "已按你选择的已采纳方案结束原事项，原候选与裁决状态保留。",
+  closeOriginal: "结束原事项",
+  originalAfterAdoption: (title: string, deliveredAt: string) =>
+    `新方案已采纳。结束《${title}》（${deliveryTime(deliveredAt)} 交付）的原事项后，原稿仍可查阅。`,
   adoptionCloseWith: (title: string, deliveredAt: string) =>
     `以《${title}》（${deliveryTime(deliveredAt)}）结束原事项`,
   adoptionClosedEffect: (title: string, deliveredAt: string) =>
@@ -238,8 +261,10 @@ export const WORKBENCH = {
   adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
   adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
   adoptionPendingDiscussion: "待重新讨论",
-  adoptionUnsentEdit: "下方是你尚未提交的修改。请先复制需要保留的文字，再取消编辑，重新讨论原稿。",
+  adoptionUnsentEdit: "下方是你尚未提交的修改。",
   discussionReasons: {
+    formal_context_basis_changed: "作品有了变化。先讨论一下这份稿是否还合适。",
+    formal_context_basis_unknown: "还不能确认这份稿是否适用于现在的作品，可以先和助手核对。",
     prose_base_changed: "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
     work_profile_review_required: "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
     setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",

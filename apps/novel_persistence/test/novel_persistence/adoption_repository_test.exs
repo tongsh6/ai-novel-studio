@@ -307,6 +307,24 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert {:ok, ^before} = CreativeMaterialRepo.formal_context_basis(work.id)
 
+    [unchanged | _] = AdoptionRepository.inbox(work.id).pending_adoptions
+    refute Enum.any?(unchanged["available_actions"], &Map.has_key?(&1, "discussion_reason"))
+
+    # 旧画面只承诺讨论。作品改回原名时不能把这次点击变成写入。
+    {:ok, renamed} = WorkRepo.rename(work, "暂用书名")
+
+    [changed] =
+      AdoptionRepository.inbox(work.id).pending_adoptions
+      |> Enum.filter(&(&1["artifact_id"] == action["target_ref"]))
+
+    discussion = Enum.find(changed["available_actions"], &(&1["action_type"] == "accept"))
+    assert discussion["changed_scopes"] == ["profile"]
+    {:ok, _} = WorkRepo.rename(renamed, work.title)
+    assert {:ok, ^before} = CreativeMaterialRepo.formal_context_basis(work.id)
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, row.session_id, discussion)
+
     assert {:ok, %{action_status: "adopted"}} =
              AdoptionRepository.decide(work.id, fresh_row.session_id, fresh_action)
 
@@ -314,6 +332,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              AdoptionRepository.decide(work.id, row.session_id, action)
 
     assert changed_rule["changed_scopes"] == ["rules"]
+
+    [remaining] = AdoptionRepository.inbox(work.id).pending_adoptions
+    review = Enum.find(remaining["available_actions"], &(&1["action_type"] == "accept"))
+    assert review["discussion_reason"] == "formal_context_basis_changed"
+    assert review["changed_scopes"] == ["rules"]
 
     assert {:ok, _} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "后文", "新的正式事实。"))
@@ -883,7 +906,26 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert Repo.get!(Draft, other_draft.id) == other_draft
     assert Enum.map(revised.scenes, & &1.id) == Enum.map(base.scenes, & &1.id)
 
-    assert {:error, :adoption_action_unavailable} = adopt_fixture(work.id, candidate)
+    {original, prior_edit} = propose_fixture(work.id, candidate, "edit_then_accept")
+    [item] = local["items"]
+    edits = [%{"item_id" => item["item_id"], "body" => "他拢住衣领。"}]
+    hand_edit = %{"edited_items" => edits}
+    decide = &AdoptionRepository.decide(work.id, original.session_id, &1)
+
+    assert {:error, :adoption_action_unavailable} =
+             decide.(Map.put(prior_edit, "payload", hand_edit))
+
+    current = AdoptionRepository.inbox(work.id)
+    old = Enum.find(current.pending_adoptions, &(&1["artifact_id"] == prior_edit["target_ref"]))
+    discuss = Enum.find(old["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+    request = Map.put(discuss, "payload", hand_edit)
+
+    assert {:error, {:adoption_discussion_required, %{"author_edit" => ^hand_edit}}} =
+             decide.(request)
+
+    wrong = put_in(request, ["payload", "edited_items", Access.at(0), "item_id"], "other")
+    assert {:error, :adoption_edit_unavailable} = decide.(wrong)
+    assert AdoptionRepository.inbox(work.id) == current
 
     for selection <- [prior, fresh] do
       assert {:error, :creative_material_stale} =
@@ -907,7 +949,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         plan = Map.merge(append, %{"mode" => mode, "body" => "另一个结尾。"})
 
         {row, action} =
-          propose_fixture(work.id, %{artifact_type: "prose_fragment", payload: plan})
+          propose_fixture(
+            work.id,
+            %{artifact_type: "prose_fragment", payload: plan},
+            "edit_then_accept"
+          )
 
         {row, action, plan}
       end
@@ -948,6 +994,17 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
       assert source["chapter_ref"] == "chapter:" <> chapter_id
       assert source["candidate_ref"] == "artifact:" <> old_click["target_ref"]
+      refute Map.has_key?(source, "author_edit")
+      edit = %{"edited_content" => "她把船票揣好。\r\n\r\n沿岸走了三里。 "}
+
+      assert {:error, {:adoption_discussion_required, edited}} =
+               AdoptionRepository.decide(
+                 work.id,
+                 row.session_id,
+                 Map.put(discuss, "payload", edit)
+               )
+
+      assert edited == Map.put(source, "author_edit", edit)
     end
 
     appended = expected <> "\n\n后续。"

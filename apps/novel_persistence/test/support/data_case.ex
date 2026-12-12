@@ -36,7 +36,7 @@ defmodule NovelPersistence.DataCase do
     end
   end
 
-  def propose_fixture(work_id, artifact) do
+  def propose_fixture(work_id, artifact, action_type \\ "accept") do
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
     turn_id = ID.unique("turn")
     artifact_id = ID.unique("art")
@@ -63,8 +63,8 @@ defmodule NovelPersistence.DataCase do
       end
 
     action = %{
-      "action_id" => "accept:#{artifact_id}",
-      "action_type" => "accept",
+      "action_id" => "#{action_type}:#{artifact_id}",
+      "action_type" => action_type,
       "source_turn_ref" => turn_id,
       "target_ref" => artifact_id,
       "enabled" => true

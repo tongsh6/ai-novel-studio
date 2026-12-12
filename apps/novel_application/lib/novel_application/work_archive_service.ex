@@ -343,7 +343,7 @@ defmodule NovelApplication.WorkArchiveService do
   # 模型可知作者有哪些选择，无需界面提交用的动作身份和幂等键。
   defp author_options(actions) do
     actions
-    |> Enum.map(&Map.take(&1, ["action_type", "discussion_reason"]))
+    |> Enum.map(&Map.take(&1, ["action_type", "discussion_reason", "changed_scopes"]))
     |> Enum.uniq()
   end
 

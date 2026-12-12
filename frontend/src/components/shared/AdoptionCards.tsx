@@ -26,7 +26,14 @@ import { Badge, Button, Textarea, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import styles from "./AdoptionCards.module.css";
 
+export interface CandidateEditing {
+  draftFor: (id: string) => AdoptionEdit | undefined;
+  change: (id: string, draft: AdoptionEdit | null) => void;
+  discussionBlock: string | null;
+}
+
 interface AdoptionCardCallbacks {
+  editing?: CandidateEditing;
   channel?: Channel | null;
   workId?: string | null;
 
@@ -60,7 +67,7 @@ export function AdoptionCards({
   );
 }
 
-// 同组暂缓或恢复一稿时，保持其他卡片的挂载位置，保留作者尚未提交的编辑。
+// 版本增减时保持展开状态，避免打断同组正在进行的编辑。
 function DecisionVersions({
   entries,
   ...props
@@ -410,6 +417,8 @@ export function AdoptionEditor({
   items,
   onChange,
   onSave,
+  onDiscuss,
+  discussionBlock,
   actionInProgress,
   busy,
 }: {
@@ -417,13 +426,17 @@ export function AdoptionEditor({
   items: RevisionItems | null;
   onChange: (value: AdoptionEdit | null) => void;
   onSave?: () => void;
+  onDiscuss?: () => void;
+  discussionBlock?: string | null;
   actionInProgress: boolean;
   busy: boolean;
 }) {
-  const readOnly = !onSave;
+  const submit = onSave ?? onDiscuss;
+  const readOnly = !submit;
   return (
     <div className={styles.body}>
       {readOnly && <div className={styles.effect}>{WORKBENCH.adoptionUnsentEdit}</div>}
+      {onDiscuss && <div className={styles.effect}>{discussionBlock ?? WORKBENCH.adoptionDiscussEditHint}</div>}
       {Array.isArray(draft) ? (
         draft.map((item, index) => {
           const original = items?.find((value) => value.item_id === item.item_id);
@@ -462,16 +475,16 @@ export function AdoptionEditor({
         <Button variant="secondary" size="sm" disabled={actionInProgress} onClick={() => onChange(null)}>
           {WORKBENCH.adoptionCancelEdit}
         </Button>
-        {onSave && (
+        {submit && (
           <Button
             variant="accent"
             size="sm"
             loading={busy}
-            disabled={actionInProgress || !validEdit(draft, items)}
+            disabled={actionInProgress || Boolean(onDiscuss && discussionBlock) || !validEdit(draft, items)}
             leadingIcon={<Check size={14} aria-hidden="true" />}
-            onClick={onSave}
+            onClick={submit}
           >
-            {WORKBENCH.adoptionSaveAndAccept}
+            {onDiscuss ? WORKBENCH.adoptionDiscussEdit : WORKBENCH.adoptionSaveAndAccept}
           </Button>
         )}
       </div>
@@ -481,6 +494,7 @@ export function AdoptionEditor({
 
 function AdoptionCard({
   entry,
+  editing,
   busy,
   actionInProgress,
   readOnly = false,
@@ -516,7 +530,8 @@ function AdoptionCard({
         }))
       : null;
   const effect = proseMode ? WORKBENCH.adoptionProseEffects[proseMode] : undefined;
-  const [draft, setDraft] = useState<AdoptionEdit | null>(null);
+  const draft = editing?.draftFor(entry.artifact_id) ?? null;
+  const setDraft = (value: AdoptionEdit | null) => editing?.change(entry.artifact_id, value);
   const characterMode =
     entry.artifact_type === "character_seed" &&
     (entry.payload?.mode === "create" || entry.payload?.mode === "revise")
@@ -535,13 +550,15 @@ function AdoptionCard({
   const characterFields = characterMode && characterProfile.success ? characterProfile.data : null;
   const actionable = !readOnly && onAction;
   const actions = actionable ? entry.available_actions : [];
-  const accept = actions.find((action) => action.action_type === "accept");
+  const accept = actions.find((action) => action.action_type === "accept" && !action.discussion_reason);
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
   const discard = actions.find((action) => action.action_type === "discard");
-  const discussion = entry.available_actions.find((action) => action.action_type === "discuss_candidate");
+  const discussion = entry.available_actions.find((action) => action.action_type === "discuss_candidate" ||
+    (action.action_type === "accept" && action.discussion_reason));
   const discuss = actionable ? discussion : undefined;
   const reason = discussion?.discussion_reason;
   const staleProse = reason === "prose_base_changed";
+  const discussEdit = edit?.discussion_reason ? edit : staleProse ? discuss : undefined;
   const staleCharacter = reason === "character_revision_target_changed";
   const staleSetting = reason === "setting_revision_target_changed";
   const attention = actions.find((action) =>
@@ -567,7 +584,8 @@ function AdoptionCard({
     entry.adoption_status === "TENTATIVE" &&
     entry.requires_adoption &&
     !entry.available_actions.some(
-      (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
+      (action) => !action.discussion_reason &&
+        (action.action_type === "accept" || action.action_type === "edit_then_accept"),
     );
   const settingEffect =
     entry.artifact_type === "world_setting" && !replacement && !historical &&
@@ -617,9 +635,10 @@ function AdoptionCard({
         )}
       {!historical && executionUnavailable && (
         <div className={styles.effect}>
-          {reason
-            ? WORKBENCH.discussionReasons[reason]
-            : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable}
+          {discussion?.changed_scopes?.length
+            ? WORKBENCH.contextChanged(discussion.changed_scopes)
+            : reason ? WORKBENCH.discussionReasons[reason]
+              : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable}
         </div>
       )}
       {entry.artifact_type === "prose_fragment" && structurePreview && (
@@ -639,7 +658,7 @@ function AdoptionCard({
       )}
       {replacement && (
         <div className={styles.body}>
-          {!staleSetting && (
+          {!executionUnavailable && (
             <div className={styles.effect}>
               {entry.adopted_effect?.supersedes_ref
                 ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
@@ -657,7 +676,7 @@ function AdoptionCard({
       )}
       {characterFields && (
         <div className={styles.body}>
-          {!staleCharacter && (
+          {!executionUnavailable && (
             <div className={styles.effect}>
               {characterMode === "revise"
                 ? WORKBENCH.characterRevisionEffect
@@ -692,12 +711,14 @@ function AdoptionCard({
           })}
         </div>
       )}
-      {draft !== null && (edit || staleProse) ? (
+      {draft !== null && entry.adoption_status === "TENTATIVE" ? (
         <AdoptionEditor
           draft={draft}
           items={items}
           onChange={setDraft}
-          onSave={edit ? () => onAction?.(edit, draft) : undefined}
+          onSave={edit && !discussEdit ? () => onAction?.(edit, draft) : undefined}
+          onDiscuss={discussEdit ? () => onAction?.(discussEdit, draft) : undefined}
+          discussionBlock={editing?.discussionBlock}
           actionInProgress={actionInProgress}
           busy={busy}
         />
@@ -743,6 +764,7 @@ function AdoptionCard({
               )}
             </div>
           )}
+          {discuss && editing?.discussionBlock && <div className={styles.effect}>{editing.discussionBlock}</div>}
           {(accept || edit || discard || discuss || attention || closureActions.length > 0) && (
             <div className={styles.actions}>
               {accept && (
@@ -773,7 +795,7 @@ function AdoptionCard({
                     )
                   }
                 >
-                  {WORKBENCH.adoptionEditThenAccept}
+                  {discussEdit ? WORKBENCH.adoptionEditBeforeDiscussion : WORKBENCH.adoptionEditThenAccept}
                 </Button>
               )}
               {discuss && (
@@ -781,7 +803,7 @@ function AdoptionCard({
                   variant="accent"
                   size="sm"
                   loading={busy}
-                  disabled={actionInProgress}
+                  disabled={actionInProgress || Boolean(editing?.discussionBlock)}
                   onClick={() => onAction?.(discuss)}
                 >
                   {WORKBENCH.adoptionDiscussCandidate}

@@ -10,7 +10,7 @@ import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
 import { WORKBENCH } from "../../lib/copy";
-import { AdoptionCards } from "../shared/AdoptionCards";
+import { AdoptionCards, type CandidateEditing } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import { Banner, Button, EmptyState } from "../ui";
 import { TranscriptCompactionNotice } from "./TranscriptCompactionNotice";
@@ -46,6 +46,7 @@ export interface ConversationTimelineProps {
   messages: ChatMessageFromTranscript[];
   adoptionsByInteraction: Map<string, AdoptionInboxEntry[]>;
   pendingActionKey: string | null;
+  editing?: CandidateEditing;
   isRunning: boolean;
   runtimeRunId: string | null;
   runtimeEvents: AgentEventData[];
@@ -78,6 +79,7 @@ export function ConversationTimeline({
   messages,
   adoptionsByInteraction,
   pendingActionKey,
+  editing,
   isRunning,
   runtimeRunId,
   runtimeEvents,
@@ -250,6 +252,7 @@ export function ConversationTimeline({
               )}
             </div>
             <AdoptionCards
+              editing={editing}
               entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
               channel={channel}
               workId={workId}

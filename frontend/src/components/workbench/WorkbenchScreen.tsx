@@ -34,7 +34,7 @@ import {
 } from "../../lib/works";
 import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
-import { submitAuthorDecision } from "../../lib/authorDecision";
+import { closureAfterAdoption, submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
@@ -45,6 +45,7 @@ import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
 import { useWorkspaceConnection } from "../../hooks/useWorkspaceConnection";
 import { ArchiveDrawer } from "../archive/ArchiveDrawer";
+import type { CandidateEditing } from "../shared/AdoptionCards";
 import { ProviderSettingsDialog } from "../settings/ProviderSettingsDialog";
 import { ExportBookDialog } from "../shared/ExportBookDialog";
 import { ComposerDock } from "./ComposerDock";
@@ -74,7 +75,7 @@ export function WorkbenchScreen() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [compactionExpanded, setCompactionExpanded] = useState(false);
   const [followLatestRequest, setFollowLatestRequest] = useState(0);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | { message: string; adoptedId: string } | null>(null);
 
   // Work management dialogs
   const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
@@ -88,6 +89,7 @@ export function WorkbenchScreen() {
 
   // Scoped drafts & submission state
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [candidateEdits, setCandidateEdits] = useState<Record<string, AdoptionEdit>>({});
   const [sendingScopes, setSendingScopes] = useState<string[]>([]);
   const [pendingActions, setPendingActions] = useState<Record<string, AuthorDecisionAction>>({});
   const decisionOwners = useRef(
@@ -155,6 +157,33 @@ export function WorkbenchScreen() {
   const sending = sendingScopes.includes(draftKey);
   const pendingAction = workId ? pendingActions[workId] : undefined;
   const pendingActionKey = pendingAction?.target_ref ?? null;
+
+  // 作者编辑属于作品中的原稿。档案和对话里的同一份稿件共享改句。
+  const editKey = (id: string) => JSON.stringify([workId, id]);
+  const discussionBlock = runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
+    ? WORKBENCH.discussionWaiting
+    : runtime.runtimeState?.runtime_live || sending
+      ? WORKBENCH.discussionBusy
+      : inputText.trim() ? WORKBENCH.discussionHasDraft : null;
+  const editing: CandidateEditing = {
+    draftFor: (id) => candidateEdits[editKey(id)],
+    change: (id, draft) => {
+      const key = editKey(id);
+      setCandidateEdits((previous) => {
+        const next = { ...previous };
+        if (draft === null) delete next[key];
+        else next[key] = draft;
+        return next;
+      });
+    },
+    discussionBlock,
+  };
+  const closure = statusNotice && typeof statusNotice !== "string" && factsReady && !readOnlySession
+    ? closureAfterAdoption(pendingAdoptions, statusNotice.adoptedId) : undefined;
+  const offer = closure && editing.draftFor(closure.original.artifact_id) === undefined ? closure : undefined;
+  const notice = offer
+    ? WORKBENCH.originalAfterAdoption(offer.original.title || WORKBENCH.adoptionDefaultType, offer.original.source_delivered_at)
+    : typeof statusNotice === "string" ? statusNotice : statusNotice?.message ?? null;
 
   // A directory correction must reconcile even if the drawer closes. This is
   // the same authoritative TOC query as the drawer, not another projection.
@@ -438,7 +467,7 @@ export function WorkbenchScreen() {
       const discussionSubmissionId =
         (action.action_type === "accept" || action.action_type === "edit_then_accept" ||
           action.action_type === "discuss_candidate") &&
-        !readOnlySession && !runtime.runtimeState?.runtime_live && !sending && !inputText.trim()
+        !readOnlySession && !discussionBlock
           ? newUserMessageId()
           : undefined;
       const feedback = await submitAuthorDecision(
@@ -449,8 +478,19 @@ export function WorkbenchScreen() {
         owner.controller.signal,
         discussionSubmissionId,
       );
+      if (feedback && editedContent !== undefined && (feedback.followDiscussion || feedback.resolved)) {
+        const key = editKey(action.target_ref);
+        setCandidateEdits((previous) => {
+          if (previous[key] !== editedContent) return previous;
+          const next = { ...previous };
+          delete next[key];
+          return next;
+        });
+      }
       if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
-        setStatusNotice(feedback.notice);
+        setStatusNotice(feedback.resolved === "adopted"
+          ? { message: feedback.notice, adoptedId: action.target_ref }
+          : feedback.notice);
         if (feedback.followDiscussion) {
           setDrawerOpen(false);
           setFollowLatestRequest((value) => value + 1);
@@ -603,6 +643,7 @@ export function WorkbenchScreen() {
             messages={messages}
             adoptionsByInteraction={adoptionsByInteraction}
             pendingActionKey={pendingActionKey}
+            editing={readOnlySession ? undefined : editing}
             isRunning={runtime.isRunning}
             runtimeRunId={runtime.agentRunState?.run_id ?? null}
             runtimeEvents={runtime.agentEvents}
@@ -632,7 +673,8 @@ export function WorkbenchScreen() {
             inputText={inputText}
             creationTarget={activeTarget}
             onInputChange={setInputText}
-            statusNotice={statusNotice}
+            statusNotice={notice}
+            onCloseOriginal={offer ? () => void handleAuthorDecision(offer.action) : undefined}
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
             openQuestions={openQuestions}
@@ -664,9 +706,10 @@ export function WorkbenchScreen() {
             pendingAdoptions={pendingAdoptions}
             pendingDecisionCount={pendingDecisionCount}
             adoptionReady={factsReady}
+            editing={readOnlySession ? undefined : editing}
             structureActionsReady={factsReady && !readOnlySession}
             pendingActionKey={pendingActionKey}
-            onAdoption={(action, body) => void handleAuthorDecision(action, body)}
+            onAdoption={readOnlySession ? undefined : (action, body) => void handleAuthorDecision(action, body)}
             onCorrectChapter={(action) => void handleAuthorDecision(action)}
           />
         )}
