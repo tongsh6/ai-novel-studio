@@ -394,6 +394,12 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **下一步 CP1、CP2。** 三份修改指向同一初始人物版本，两份助手改稿的六域版本相同，来源轮次不同。核对原人物及整组人物版本与交付一致后，按 `Character.changeset` 在内存分别应用三份改稿。固定其他五域，三次均返回人物域变化。先改身份会保留小传原字，但按 `reconsideration_gate`，旧的助手小传会转重议。先改小传会保留身份原字，作者原句版跳过语义重议，仍会因整个人物版本已变被拒绝（`creative_material_stale`）。两版身份互相竞争，身份与小传则修改不同字段。接下来核实际选择顺序对作者体验的影响、旧稿与编辑值能否保留、发生变化时是否准确解释并允许继续。此处未执行采纳事务，版本变化本身不足以认定文学冲突，禁止自动合并或刷新依据。CP3 首次要求对照却未交付及自然重复仍待后续真实场景复核，CP4、CP5 继续按原判据。
 
+###### CP1、CP2 同一人物连续裁决（2026-12-12，进行中）
+
+开工基线 `develop/dialogue-based-novel-workbench` / `3b06c6366a38266365378ecfc92587c670c8db8e`，工作区干净。沿 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#创作决策生命周期与采纳意图分流2026-12-11-作者确认方向)、[07 §2.5](../../docs/design/07-workbench-ui-contract.md) 和上文九项判据。先用原三份待定稿在外层回滚事务对照两种顺序、同字段竞争和作者编辑。要求作者明确且仍合法的原文操作保真，助手原判断依据变化时能回到原对话，旧稿不能覆盖已改内容，相关失败不丢失原选择。核实际身份、当前档案、授权字段、来源与回执，未授权不得永久改动《雾渡》。核清实现与预期的差异后决定改动。
+
+复用现有主 Agent、实际供给、档案和候选卡、唯一采纳事务。正式桌面取证用外部 macOS 辅助功能操作真实 Tauri 控件和独立合成场景，重议时核真实请求、来源及作者可见结果。生产代码不感知验收。不新增小说要素，材料仍从真实观察进入请求。执行 `mix compile --warnings-as-errors`、`mix format --check-formatted`、`mix xref graph --format cycles --label compile-connected --fail-above 0`、`mix run --no-start scripts/arch_check.exs`。需完整后端验证时仅在当次获批临时库执行 `MIX_ENV=test mix test`，前端执行 `pnpm typecheck`、`pnpm lint`、`pnpm test -- --run`、`pnpm build`。
+
 #### 领域对象与模型请求结构保真治理（2026-12-11，doing）
 
 **起因与已证边界**：CP5开启时真实Mac窗口不存在、4657/5768空闲，先前桌面启动被安全检查拦截，未绕行或取得第七章原生证据。第六章采纳证据 sixth-adopted-cp1-20261211.json SHA256 1976baea234003a494fa9225654d47e45e67955b9fffbe95370cfdafc02fac46，正式6章、原50候选、45当前/5历史不变；章摘要把尚未决定船期写成已暂缓，B90局部修订丢LF仍是真实反例。原CRLF故障定位 WorkArchiveService.page_stop 将条目末CR+拼接LF误算为两个grapheme，导致短条目被分割且不能完整授ref；两文件未提交补丁在当时78项无库测试通过（非主线已修证据），作者随后确认先治理过早降维和组件职责，不单独提交补丁。现补丁精确 diff SHA256 db327b04f1cd07400e623a549fa8774efe708a49dfe767b9b2c16e880ac14eb4 保留，不混入设计提交。
