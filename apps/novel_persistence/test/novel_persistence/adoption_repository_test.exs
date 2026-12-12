@@ -742,7 +742,13 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, %{action_status: "already_resolved"}} =
              AdoptionRepository.decide(work.id, row.session_id, action)
 
-    assert {:error, :stale_prose_base} = adopt_fixture(work.id, artifact)
+    assert {:error, :adoption_action_unavailable} = adopt_fixture(work.id, artifact)
+    assert [old_preview] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert Enum.any?(
+             old_preview["available_actions"],
+             &(&1["discussion_reason"] == "prose_base_changed")
+           )
   end
 
   test "local adoption preserves other scenes and invalidates selected material only on actual revision" do
@@ -877,7 +883,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert Repo.get!(Draft, other_draft.id) == other_draft
     assert Enum.map(revised.scenes, & &1.id) == Enum.map(base.scenes, & &1.id)
 
-    assert {:error, :stale_prose_base} = adopt_fixture(work.id, candidate)
+    assert {:error, :adoption_action_unavailable} = adopt_fixture(work.id, candidate)
 
     for selection <- [prior, fresh] do
       assert {:error, :creative_material_stale} =
@@ -896,8 +902,53 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                []
              )
 
+    alternatives =
+      for mode <- ["append", "replace_scope"] do
+        plan = Map.merge(append, %{"mode" => mode, "body" => "另一个结尾。"})
+
+        {row, action} =
+          propose_fixture(work.id, %{artifact_type: "prose_fragment", payload: plan})
+
+        {row, action, plan}
+      end
+
+    before = AdoptionRepository.inbox(work.id)
+
+    for {_, action, _} <- alternatives do
+      entry = Enum.find(before.pending_adoptions, &(&1["artifact_id"] == action["target_ref"]))
+      assert action in entry["available_actions"]
+    end
+
     assert {:ok, %{kind: :prose, chapter_id: ^chapter_id}} =
              adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: append})
+
+    inbox = AdoptionRepository.inbox(work.id)
+
+    for {row, old_click, payload} <- alternatives do
+      entry = Enum.find(inbox.pending_adoptions, &(&1["artifact_id"] == old_click["target_ref"]))
+      assert entry["payload"] == payload
+
+      refute Enum.any?(
+               entry["available_actions"],
+               &(&1["action_type"] in ["accept", "edit_then_accept"])
+             )
+
+      discuss = Enum.find(entry["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+      assert discuss["discussion_reason"] == "prose_base_changed"
+
+      assert {:error, :adoption_action_unavailable} =
+               AdoptionRepository.decide(work.id, row.session_id, old_click)
+
+      assert {:error, {:adoption_discussion_required, source}} =
+               AdoptionRepository.decide(
+                 work.id,
+                 row.session_id,
+                 Map.drop(discuss, ["enabled", "discussion_reason"])
+               )
+
+      assert source["chapter_ref"] == "chapter:" <> chapter_id
+      assert source["candidate_ref"] == "artifact:" <> old_click["target_ref"]
+    end
 
     appended = expected <> "\n\n后续。"
 

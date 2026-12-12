@@ -43,9 +43,10 @@ export const AdoptionActionSchema = z.object({
   solution: AdoptedSolutionSchema.optional(),
   discussion_reason: z.enum([
     "character_revision_target_changed",
+    "prose_base_changed",
     "setting_category_required",
     "setting_revision_target_changed",
-      "work_profile_review_required",
+    "work_profile_review_required",
   ]).optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;

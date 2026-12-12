@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { AdoptionCards, AdoptionDecisionInbox } from "./AdoptionCards";
+import { AdoptionCards, AdoptionDecisionInbox, AdoptionEditor } from "./AdoptionCards";
 import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/schemas";
 
 const candidate: AdoptionInboxEntry = {
@@ -122,6 +122,7 @@ describe("AdoptionCards", () => {
     const sibling: AdoptionInboxEntry = {
       ...candidate,
       artifact_id: "art-sibling",
+      title: "第一章 寒夜（修订稿）",
       payload: { ...candidate.payload, body: "独立修订稿。" },
       available_actions: [{ ...candidate.available_actions[0], action_id: "accept:art-sibling", target_ref: "art-sibling" }],
     };
@@ -146,13 +147,98 @@ describe("AdoptionCards", () => {
     expect(html).toContain("同名独立创意。");
     expect(html).toContain("历史参考（1 份）");
     expect(html).toContain("旧稿仍保留。");
-    expect(html.match(/<details\b/g)).toHaveLength(2);
-    expect(html).not.toMatch(/<details[^>]*\bopen=/);
+    const collapsed = [...html.matchAll(/<details(?![^>]*\bopen\b)[^>]*><summary>([^<]+)/g)];
+    expect(collapsed.map((match) => match[1])).toEqual(["第一章 寒夜（2 个版本）", "历史参考（1 份）"]);
+    expect(html).not.toContain("（1 个版本）");
+    expect(html).toMatch(/<details open=""><summary hidden=""><\/summary>[^]*?同名独立创意。/);
     const reference = markup([historical]);
     expect(reference).toContain("历史参考 · 尚未采纳");
     expect(reference).toContain("重新讨论");
     expect(reference).not.toContain("创建本章正文。");
     expect(reference.match(/<button\b/g)).toHaveLength(1);
+  });
+
+  it("同名分组折叠时可以从各自的稿件开头分辨", () => {
+    const entries = ["她把铜钱递过去。", "她看见了一只纸船。"].flatMap((body, group) =>
+      [body, "另一版。"].map((text, version) => ({
+        ...candidate,
+        artifact_id: "art-" + group + "-" + version,
+        decision_group_ref: "artifact:art-" + group + "-0",
+        payload: { ...candidate.payload, body: text },
+      })),
+    );
+    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, { entries }));
+    const summaries = [...html.matchAll(/<summary>(.*?)<\/summary>/g)];
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0][1]).toContain("她把铜钱递过去。");
+    expect(summaries[1][1]).toContain("她看见了一只纸船。");
+  });
+
+  it("正文版本变化时保留原稿和重议入口，撤下原来的写入承诺", () => {
+    const older = AdoptionInboxEntrySchema.parse({
+      ...candidate,
+      payload: { ...candidate.payload, mode: "append" },
+      available_actions: [{
+        ...candidate.available_actions[0],
+        action_type: "discuss_candidate",
+        action_id: "discuss_candidate:art-1",
+        discussion_reason: "prose_base_changed",
+      }],
+    });
+    const html = markup([older]);
+    expect(html).toContain("雪落无声。");
+    expect(html).toContain("待重新讨论");
+    expect(html).toContain("原稿所依据的正文版本");
+    expect(html).toContain(">重新讨论</button>");
+    expect(html).not.toContain("追加到当前正文末尾");
+    expect(html).not.toContain(">采纳</button>");
+    expect(html).not.toContain("修改后采纳");
+    expect(markup([older], true)).not.toContain("<button");
+  });
+
+  it("编辑中的原句只在仍有修改权限时可以提交，失去资格后仍可复制", () => {
+    const props = {
+      draft: "芦花里传来她的乳名。",
+      items: null,
+      onChange: vi.fn(),
+      actionInProgress: false,
+      busy: false,
+    };
+    const editing = renderToStaticMarkup(createElement(AdoptionEditor, { ...props, onSave: vi.fn() }));
+    expect(editing).toContain(props.draft);
+    expect(editing).toContain("保存修改并采纳");
+    expect(editing).not.toContain("disabled");
+    expect(editing).not.toContain("readOnly");
+    expect(editing).not.toContain("尚未提交的修改");
+
+    const retained = renderToStaticMarkup(createElement(AdoptionEditor, props));
+    expect(retained).toContain(props.draft);
+    expect(retained).toContain("readOnly");
+    expect(retained).toContain("尚未提交的修改");
+    expect(retained).toContain("取消编辑");
+    expect(retained).not.toContain("保存修改并采纳");
+  });
+
+  it("局部编辑按原修改范围判断能否保存，允许删掉纯分隔，不能把改字变成换段", () => {
+    const items = [
+      { item_id: "word", scene_seq: 1, target_segment_refs: ["t1"], operation: "replace_text" as const, before: "她低头。", body: "她停住。" },
+      { item_id: "gap", scene_seq: 1, target_segment_refs: ["b1"], operation: "replace_range" as const, before: "\n\n", body: "" },
+    ];
+    const editor = (text: string, before = "\n\n", body = "") => renderToStaticMarkup(createElement(AdoptionEditor, {
+      items: [items[0], { ...items[1], before }],
+      draft: [{ item_id: "word", body: text }, { item_id: "gap", body }],
+      onChange: vi.fn(), onSave: vi.fn(), actionInProgress: false, busy: false,
+    }));
+    const valid = editor("她驻足。");
+    expect(valid).toContain("她低头。");
+    expect(valid).toContain("她驻足。");
+    expect(valid).toContain("修改内容 1 · 仅改文字，保留分隔");
+    expect(valid).toContain("修改内容 2</span>");
+    expect(valid).not.toContain("disabled");
+    expect(editor("她驻足。\n船开了。")).toContain("disabled");
+    expect(editor(" ")).toContain("disabled");
+    expect(editor("她驻足。", "船开了。")).toContain("disabled");
+    expect(editor("她驻足。", "船开了。", "船离了岸。")).not.toContain("disabled");
   });
 
   it("identifies the intended setting before adoption and the actual receipt afterwards", () => {

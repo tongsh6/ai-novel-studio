@@ -915,6 +915,16 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     refute ProseCandidate.qualified?(Map.put(candidate, "formatting_preview", "换字"))
     refute ProseCandidate.qualified?(Map.put(candidate, "body", "换字"))
 
+    entry = %{"artifact_id" => "layout", "title" => "换行", "payload" => candidate}
+    assert {:ok, left} = ProseTool.candidate_observation(entry, "preview-1", 0)
+    assert {:ok, right} = ProseTool.candidate_observation(entry, "preview-2", left.next_offset)
+    assert left.content["mode"] == "format_only"
+
+    assert Enum.map_join(left.content["segments"] ++ right.content["segments"], & &1["text"]) ==
+             expected
+
+    assert {:error, :candidate_revision_unavailable} = ProseCandidate.revision_body(candidate)
+
     assert nil ==
              NovelPersistence.AdoptionRepository.editable_field(%{
                "artifact_type" => "prose_fragment",

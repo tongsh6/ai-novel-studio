@@ -60,8 +60,33 @@ export function AdoptionCards({
   );
 }
 
-// Archive grouping consumes the server's decision identity; it does not
-// infer a revision relationship or suppress any individual author decision.
+// 同组暂缓或恢复一稿时，保持其他卡片的挂载位置，保留作者尚未提交的编辑。
+function DecisionVersions({
+  entries,
+  ...props
+}: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
+  const single = entries.length === 1;
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details
+      className={single ? undefined : styles.decisionGroup}
+      open={single || expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary hidden={single}>
+        {!single && (
+          <>
+            {ARCHIVE.decisionVersions(entries[0].title || WORKBENCH.adoptionDefaultType, entries.length)}
+            <span className={styles.decisionExcerpt}>{ARCHIVE.decisionExcerpt(candidateBody(entries[0]))}</span>
+          </>
+        )}
+      </summary>
+      <AdoptionCards entries={entries} {...props} />
+    </details>
+  );
+}
+
+// 只按服务端确认的修订关系分组，每份稿件保留独立的裁决入口。
 export function AdoptionDecisionInbox({
   entries,
   ...props
@@ -77,16 +102,9 @@ export function AdoptionDecisionInbox({
       family.push(item);
       byDecision.set(item.decision_group_ref, family);
     }
-    return [...byDecision.entries()].map(([key, family]) =>
-      family.length === 1 ? (
-        <AdoptionCards key={key} entries={family} {...props} />
-      ) : (
-        <details key={key} className={styles.decisionGroup}>
-          <summary>{ARCHIVE.decisionVersions(family[0].title || WORKBENCH.adoptionDefaultType, family.length)}</summary>
-          <AdoptionCards entries={family} {...props} />
-        </details>
-      ),
-    );
+    return [...byDecision.entries()].map(([key, family]) => (
+      <DecisionVersions key={key} entries={family} {...props} />
+    ));
   };
 
   return (
@@ -373,6 +391,94 @@ function CandidateMaterialDisclosure({
   );
 }
 
+type RevisionItems = ReturnType<typeof ProseRevisionItemsSchema.parse>;
+
+function validEdit(draft: AdoptionEdit, items: RevisionItems | null) {
+  if (typeof draft === "string") return draft.trim() !== "";
+  return draft.every((item) => {
+    const original = items?.find((value) => value.item_id === item.item_id);
+    if (original?.operation === "replace_text")
+      return item.body.trim() !== "" && !/[\r\n]/.test(item.body);
+    return item.body.trim() !== "" ||
+      (original?.operation === "replace_range" && /^[\r\n]+$/.test(original.before));
+  });
+}
+
+// 修改资格在编辑中途失效时，让作者仍能看到并复制自己的原稿。
+export function AdoptionEditor({
+  draft,
+  items,
+  onChange,
+  onSave,
+  actionInProgress,
+  busy,
+}: {
+  draft: AdoptionEdit;
+  items: RevisionItems | null;
+  onChange: (value: AdoptionEdit | null) => void;
+  onSave?: () => void;
+  actionInProgress: boolean;
+  busy: boolean;
+}) {
+  const readOnly = !onSave;
+  return (
+    <div className={styles.body}>
+      {readOnly && <div className={styles.effect}>{WORKBENCH.adoptionUnsentEdit}</div>}
+      {Array.isArray(draft) ? (
+        draft.map((item, index) => {
+          const original = items?.find((value) => value.item_id === item.item_id);
+          const label = WORKBENCH.adoptionRevisionItem(index + 1);
+          return (
+            <div key={item.item_id} className={styles.revisionItem}>
+              <span className={styles.revisionLabel}>
+                {label}
+                {original?.operation === "replace_text" && ` · ${WORKBENCH.adoptionRevisionText}`}
+              </span>
+              <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+              <div className={styles.proseText}>{original?.before}</div>
+              <Textarea
+                value={item.body}
+                readOnly={readOnly}
+                onChange={(event) => {
+                  const body = event.target.value;
+                  onChange(draft.map((value) => value.item_id === item.item_id ? { ...value, body } : value));
+                }}
+                rows={5}
+                aria-label={label}
+              />
+            </div>
+          );
+        })
+      ) : (
+        <Textarea
+          value={draft}
+          readOnly={readOnly}
+          onChange={(event) => onChange(event.target.value)}
+          rows={8}
+          aria-label={WORKBENCH.adoptionEditAriaLabel}
+        />
+      )}
+      <div className={styles.editActions}>
+        <Button variant="secondary" size="sm" disabled={actionInProgress} onClick={() => onChange(null)}>
+          {WORKBENCH.adoptionCancelEdit}
+        </Button>
+        {onSave && (
+          <Button
+            variant="accent"
+            size="sm"
+            loading={busy}
+            disabled={actionInProgress || !validEdit(draft, items)}
+            leadingIcon={<Check size={14} aria-hidden="true" />}
+            onClick={onSave}
+          >
+            {WORKBENCH.adoptionSaveAndAccept}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AdoptionCard({
   entry,
   busy,
@@ -435,6 +541,7 @@ function AdoptionCard({
   const discussion = entry.available_actions.find((action) => action.action_type === "discuss_candidate");
   const discuss = actionable ? discussion : undefined;
   const reason = discussion?.discussion_reason;
+  const staleProse = reason === "prose_base_changed";
   const staleCharacter = reason === "character_revision_target_changed";
   const staleSetting = reason === "setting_revision_target_changed";
   const attention = actions.find((action) =>
@@ -498,7 +605,7 @@ function AdoptionCard({
         <div className={styles.effect}>{WORKBENCH.adoptionClosedEffect(entry.author_attention.solution.title,
           entry.author_attention.solution.source_delivered_at)}</div>
       )}
-      {!closed && entry.artifact_type === "prose_fragment" && (
+      {!closed && !staleProse && entry.artifact_type === "prose_fragment" && (
         <div className={styles.effect}>{occupiedReference
           ? WORKBENCH.adoptionOccupiedEffect
           : effect ?? WORKBENCH.adoptionInvalidProse}</div>
@@ -585,74 +692,15 @@ function AdoptionCard({
           })}
         </div>
       )}
-      {draft !== null && edit ? (
-        <div className={styles.body}>
-          {Array.isArray(draft) ? (
-            draft.map((item, index) => (
-              <div key={item.item_id} className={styles.revisionItem}>
-                <span className={styles.revisionLabel}>
-                  {WORKBENCH.adoptionRevisionItem(index + 1)}
-                  {items?.find((original) => original.item_id === item.item_id)?.operation === "replace_text" && ` · ${WORKBENCH.adoptionRevisionText}`}
-                </span>
-                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
-                <div className={styles.proseText}>
-                  {items?.find((original) => original.item_id === item.item_id)?.before}
-                </div>
-                <Textarea
-                  value={item.body}
-                  onChange={(event) => {
-                    const text = event.target.value;
-                    setDraft((current) =>
-                      Array.isArray(current)
-                        ? current.map((value) =>
-                            value.item_id === item.item_id ? { ...value, body: text } : value,
-                          )
-                        : current,
-                    );
-                  }}
-                  rows={5}
-                  aria-label={WORKBENCH.adoptionRevisionItem(index + 1)}
-                />
-              </div>
-            ))
-          ) : (
-            <Textarea
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              rows={8}
-              aria-label={WORKBENCH.adoptionEditAriaLabel}
-            />
-          )}
-          <div className={styles.editActions}>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={actionInProgress}
-              onClick={() => setDraft(null)}
-            >
-              {WORKBENCH.adoptionCancelEdit}
-            </Button>
-            <Button
-              variant="accent"
-              size="sm"
-              loading={busy}
-              disabled={
-                actionInProgress ||
-                (typeof draft === "string"
-                  ? draft.trim() === ""
-                  : draft.some((item) => {
-                      const original = items?.find((value) => value.item_id === item.item_id);
-                      if (original?.operation === "replace_text") return item.body.trim() === "" || /[\r\n]/.test(item.body);
-                      return item.body.trim() === "" && !(original?.operation === "replace_range" && /^[\r\n]+$/.test(original.before));
-                    }))
-              }
-              leadingIcon={<Check size={14} aria-hidden="true" />}
-              onClick={() => onAction?.(edit, draft)}
-            >
-              {WORKBENCH.adoptionSaveAndAccept}
-            </Button>
-          </div>
-        </div>
+      {draft !== null && (edit || staleProse) ? (
+        <AdoptionEditor
+          draft={draft}
+          items={items}
+          onChange={setDraft}
+          onSave={edit ? () => onAction?.(edit, draft) : undefined}
+          actionInProgress={actionInProgress}
+          busy={busy}
+        />
       ) : (
         <>
           {!characterFields && (

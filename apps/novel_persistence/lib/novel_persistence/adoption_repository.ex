@@ -241,7 +241,7 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp readable_reference?(%{"artifact_type" => "prose_fragment", "payload" => payload}),
-    do: match?({:ok, _}, ProseCandidate.revision_body(payload))
+    do: ProseCandidate.qualified?(payload)
 
   defp readable_reference?(%{"artifact_type" => type, "payload" => payload}),
     do: type in @pending_archive_types and is_map(payload)
@@ -500,9 +500,11 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp candidate_record(work_id, artifact_id) do
-    Enum.find(adoption_records(work_id), fn {_row, entry} ->
-      entry["artifact_id"] == artifact_id
-    end)
+    work_id
+    |> delivery_records()
+    |> Enum.filter(fn {_row, entry} -> entry["artifact_id"] == artifact_id end)
+    |> project_revision_targets(work_id)
+    |> List.first()
   end
 
   @doc "Supply actual committed actions and known resolutions for visible, exactly bound proposals."
@@ -540,7 +542,7 @@ defmodule NovelPersistence.AdoptionRepository do
     turn_refs = Enum.map(proposals, & &1.source_turn_ref) |> Enum.uniq()
     bindings = MapSet.new(proposals, &proposal_binding/1)
 
-    for {row, entry} <- adoption_records(work_id, turn_refs),
+    for {row, entry} <- delivery_records(work_id, turn_refs),
         entry["adoption_status"] in [
           AdoptionStatus.accepted(),
           AdoptionStatus.edited_accepted(),
@@ -784,6 +786,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
             details =
               case reason do
+                "prose_base_changed" ->
+                  %{"chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"]}
+
                 "prose_creation_target_occupied" ->
                   %{
                     "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
@@ -1103,10 +1108,12 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # New exchanges deliver each candidate once. Existing author history may
-  # contain repeated deliveries; keep its recorded resolution authoritative.
-  # Both the inbox and the transaction use this single projection.
   defp adoption_records(work_id, turn_refs \\ nil) do
+    work_id |> delivery_records(turn_refs) |> project_revision_targets(work_id)
+  end
+
+  # 先按实际交付去重，已裁决记录优先。定点读取只核所选原稿的当前目标。
+  defp delivery_records(work_id, turn_refs \\ nil) do
     query = from(i in Interaction, where: i.workspace_id == ^work_id and i.role == "assistant")
     query = if is_nil(turn_refs), do: query, else: where(query, [i], i.turn_id in ^turn_refs)
 
@@ -1137,7 +1144,6 @@ defmodule NovelPersistence.AdoptionRepository do
       end)
     end)
     |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
-    |> project_revision_targets(work_id)
   end
 
   # Resolve the exact target of an offered write once per archive, including
@@ -1153,6 +1159,8 @@ defmodule NovelPersistence.AdoptionRepository do
           into: %{},
           do: {entry["artifact_id"], target}
 
+    chapter_ids = for {_, {"prose", id, _}} <- targets, do: id
+    chapters = ReadingProjectionRepo.chapter_base_hashes(work_id, chapter_ids)
     rule_ids = for {_, {"memory", id, _}} <- targets, do: id
     rules = Map.new(WorkArchiveRepo.current_world_rules(work_id, rule_ids), &{&1.id, &1})
 
@@ -1168,6 +1176,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
     Enum.map(records, fn {row, entry} = record ->
       case targets[entry["artifact_id"]] do
+        {"prose", id, version} ->
+          {row, compare_revision(entry, chapters[id], version, "prose_base_changed")}
+
         {"profile", _, version} ->
           {row, compare_revision(entry, profile_version, version, "work_profile_review_required")}
 
@@ -1184,6 +1195,13 @@ defmodule NovelPersistence.AdoptionRepository do
       end
     end)
   end
+
+  # 创建稿的空场资格由原占用规则处理。其余正文操作依赖原章版本。
+  defp revision_target(%{
+         "artifact_type" => "prose_fragment",
+         "payload" => %{"mode" => mode, "chapter_id" => id, "base_hash" => version}
+       })
+       when mode != "create", do: {"prose", id, version}
 
   defp revision_target(%{
          "artifact_type" => "world_setting",

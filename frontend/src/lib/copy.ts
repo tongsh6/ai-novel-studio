@@ -238,7 +238,9 @@ export const WORKBENCH = {
   adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
   adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
   adoptionPendingDiscussion: "待重新讨论",
+  adoptionUnsentEdit: "下方是你尚未提交的修改。请先复制需要保留的文字，再取消编辑，重新讨论原稿。",
   discussionReasons: {
+    prose_base_changed: "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
     work_profile_review_required: "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
     setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
     setting_revision_target_changed: "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
@@ -562,6 +564,10 @@ export const ARCHIVE = {
   referenceCandidates: (count: number) => `历史参考（${count} 份）`,
   deferredCandidates: (count: number) => `已暂缓（${count} 份）`,
   decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
+  decisionExcerpt: (body: string) => {
+    const text = Array.from(body.trim().replace(/\s+/g, " "));
+    return text.length > 24 ? text.slice(0, 24).join("") + "…" : text.join("");
+  },
 } as const;
 
 export const SETTINGS = {

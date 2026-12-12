@@ -43,7 +43,7 @@ defmodule NovelApplication.WorkArchiveService do
 
       {:ok,
        Map.merge(overview, %{
-         pending_candidates: inbox.current_decision_count,
+         pending_decision_groups: inbox.current_decision_count,
          reference_candidates: inbox.reference_candidate_count,
          deferred_candidates: inbox.deferred_candidate_count
        })}

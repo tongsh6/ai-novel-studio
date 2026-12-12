@@ -608,7 +608,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         profile_configured: false,
         characters: 2,
         memory_items: 2,
-        pending_candidates: 45
+        pending_decision_groups: 45
       })
 
     run = %{
@@ -654,7 +654,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "profile_configured" => false,
              "characters" => 2,
              "memory_items" => 2,
-             "pending_candidates" => 45
+             "pending_decision_groups" => 45
            }
 
     assert block.content["operation_materials"] == %{}

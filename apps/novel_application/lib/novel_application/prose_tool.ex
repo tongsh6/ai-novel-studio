@@ -204,7 +204,7 @@ defmodule NovelApplication.ProseTool do
       name: "read_prose_candidate",
       schema_version: "read_prose_candidate/v3",
       description:
-        "按实际 artifact:ref 读取本作品待采纳正文。普通稿按 segments 读取，text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效，整稿替换须本轮读全。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读，只供比较，不可作整稿修订来源。两类均按 next_offset 续读，均未写入正式稿。",
+        "按实际 artifact:ref 读取本作品待采纳正文。普通稿按 segments 读取，text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效，整稿替换须本轮读全。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
       input_schema:
         object(
           %{
@@ -246,6 +246,14 @@ defmodule NovelApplication.ProseTool do
 
       facts = [%{"ref" => "artifact:" <> entry["artifact_id"], "data" => changes}]
       {:ok, {:changes, facts}, MaterialPage.version(facts)}
+    else
+      {:error, :invalid_prose_candidate}
+    end
+  end
+
+  defp candidate_material(%{"payload" => %{"mode" => "format_only"} = payload}) do
+    if ProseCandidate.qualified?(payload) do
+      {:ok, {:preview, payload["formatting_preview"]}, payload["preview_hash"]}
     else
       {:error, :invalid_prose_candidate}
     end
@@ -303,6 +311,13 @@ defmodule NovelApplication.ProseTool do
          "facts" => page.entries,
          "summary" => "待采纳局部试稿《#{title}》。before 为提案时的原文，body 为拟改文字。当前正文另查。"
        }}
+    end
+  end
+
+  defp candidate_page({:preview, preview}, offset, hash, title) do
+    with {:ok, page, content} <- candidate_page({:body, preview}, offset, hash, title) do
+      {:ok, page,
+       Map.merge(content, %{"mode" => "format_only", "summary" => "《#{title}》提案时的排版预览，仅供对照。"})}
     end
   end
 
