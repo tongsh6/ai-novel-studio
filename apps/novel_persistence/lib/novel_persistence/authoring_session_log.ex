@@ -121,6 +121,17 @@ defmodule NovelPersistence.AuthoringSessionLog do
     )
   end
 
+  @doc "按原会话回查工具记录及其记录时间，不把回查元数据带入创作请求。"
+  @spec fetch_tool_records(String.t(), [String.t()]) :: %{String.t() => [map()]}
+  def fetch_tool_records(work_id, session_ids) do
+    AuthoringSessionMessage
+    |> where([m], m.work_id == ^work_id and m.session_id in ^session_ids and m.role == "tool")
+    |> order_by([m], asc: m.sequence)
+    |> select([m], {m.session_id, m.message, m.inserted_at})
+    |> Repo.all()
+    |> Enum.group_by(&elem(&1, 0), fn {_, message, at} -> Map.put(message, :recorded_at, at) end)
+  end
+
   @doc "读取完整历史，并从已持久化的行与执行段恢复真实归属。"
   @spec fetch_session_messages(String.t(), String.t()) :: [map()]
   def fetch_session_messages(work_id, session_id) do

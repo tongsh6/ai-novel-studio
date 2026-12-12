@@ -745,6 +745,39 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                m.canonical_ref.run_status == "completed"
            end)
   end
+
+  test "material records retain the original tool time within the selected work and sessions" do
+    {:ok, work} = WorkRepo.create(%{title: "取材"})
+    session = Ecto.UUID.generate()
+    run = Ecto.UUID.generate()
+    scope = %{work_id: work.id, session_id: session, run_id: run, parent_turn_ref: "turn"}
+
+    assert {:ok, 2} =
+             AuthoringSessionLog.append_messages(
+               scope,
+               [
+                 %{role: "user", provenance: "author", blocks: [%{type: "text", text: "看看前文"}]},
+                 %{
+                   role: "tool",
+                   provenance: "tool_result",
+                   blocks: [%{type: "observation", call_id: "read"}]
+                 }
+               ],
+               %{status: "completed"}
+             )
+
+    row =
+      NovelPersistence.Repo.get_by!(NovelPersistence.Schemas.AuthoringSessionMessage,
+        run_id: run,
+        role: "tool"
+      )
+
+    assert %{^session => [record]} = AuthoringSessionLog.fetch_tool_records(work.id, [session])
+    assert record.recorded_at == row.inserted_at
+    assert Map.delete(record, :recorded_at) == row.message
+    assert AuthoringSessionLog.fetch_tool_records(Ecto.UUID.generate(), [session]) == %{}
+    assert AuthoringSessionLog.fetch_tool_records(work.id, [Ecto.UUID.generate()]) == %{}
+  end
 end
 
 # A real transaction must commit or roll back outside the enclosing SQL

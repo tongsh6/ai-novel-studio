@@ -87,6 +87,7 @@ export const CandidateMaterialsSchema = z.object({
       z.object({
         available: z.literal(true),
         kind: z.string(),
+        recorded_at: z.iso.datetime(),
         label: z.string().nullable(),
         read_status: z.enum(["ok", "partial", "truncated"]),
         coverage: z.object({

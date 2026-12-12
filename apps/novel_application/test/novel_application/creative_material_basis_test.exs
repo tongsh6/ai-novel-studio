@@ -430,6 +430,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {"read_archive", _, _, obs} = hd(reads)
 
     record = %{
+      :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [RequestIR.json_value(RequestIR.observation_block("profile", obs))]
@@ -508,6 +509,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     end
 
     record = %{
+      :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [RequestIR.json_value(RequestIR.observation_block("assets", obs))]
@@ -634,6 +636,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.bind("work", selected, [selection("search", "chapter:a")])
 
     record = %{
+      :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [
@@ -665,6 +668,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.bind("work", selected, [selection("chapter", "chapter:c")])
 
     record = %{
+      :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [
@@ -1304,8 +1308,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert revised["revision_of"]["source_session_id"] == "old-session"
     assert original["body"] == body
 
-    record = fn observation ->
+    record = fn observation, at ->
       %{
+        :recorded_at => at,
         "role" => "tool",
         "provenance" => "tool_result",
         "blocks" => [
@@ -1314,13 +1319,18 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       }
     end
 
+    first = ~U[2026-12-11 01:00:00Z]
+    second = ~U[2026-12-12 12:50:02Z]
+
     rows = %{
-      "old-session" => [record.(old_observation)],
-      "new-session" => [record.(new_observation)]
+      "old-session" => [record.(old_observation, first)],
+      "new-session" => [record.(new_observation, second)]
     }
 
-    assert [%{available: true, text: "从前的雨打船篷。"}, %{available: true, text: "今夜的灯影。"}] =
-             CreativeMaterialBasis.evidence(revised["material_basis"], rows)
+    assert [
+             %{available: true, text: "从前的雨打船篷。", recorded_at: ^first},
+             %{available: true, text: "今夜的灯影。", recorded_at: ^second}
+           ] = CreativeMaterialBasis.evidence(revised["material_basis"], rows)
 
     assert [%{available: false}, %{available: true, text: "今夜的灯影。"}] =
              CreativeMaterialBasis.evidence(

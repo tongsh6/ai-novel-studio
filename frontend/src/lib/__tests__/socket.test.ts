@@ -53,11 +53,22 @@ describe("socket client", () => {
         {
           available: true,
           kind: "chapter",
+          recorded_at: "2026-12-10T05:30:22.013901Z",
           label: "第二章",
           read_status: "partial",
           coverage: { offset: 0, returned: 5, total: 20 },
           text: "原文片段",
           chapter_context: "摘要",
+        },
+        {
+          available: true,
+          kind: "chapter",
+          recorded_at: "2026-12-12T12:50:02.742905Z",
+          label: "第二章",
+          read_status: "ok",
+          coverage: { offset: 0, returned: 20, total: 20 },
+          text: "原文片段与后来补全的内容",
+          chapter_context: "《第二章》",
         },
       ],
     };
@@ -77,6 +88,7 @@ describe("socket client", () => {
     }];
     const evidence = {
       available: true, kind: "character", label: null, read_status: "ok",
+      recorded_at: "2026-12-10T12:00:00Z",
       coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
       facts, chapter_context: null,
     };
@@ -101,6 +113,7 @@ describe("socket client", () => {
     const reply = {
       work_id: "work-1", artifact_id: "art-1",
       evidence: [{ available: true, kind: "outline", label: null, read_status: "ok",
+        recorded_at: "2026-12-11T12:00:00Z",
         coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
         facts, chapter_context: null }],
     };

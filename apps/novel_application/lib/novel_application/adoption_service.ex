@@ -62,13 +62,8 @@ defmodule NovelApplication.AdoptionService do
     with {:ok, session, bases} <- AdoptionRepository.candidate_materials(work_id, artifact_id) do
       bases = CreativeMaterialBasis.with_source_session(bases, session)
 
-      rows_by_session =
-        bases
-        |> Enum.map(& &1["source_session_id"])
-        |> Enum.uniq()
-        |> Map.new(fn source_session ->
-          {source_session, AuthoringSessionLog.fetch_session_messages(work_id, source_session)}
-        end)
+      sessions = bases |> Enum.map(& &1["source_session_id"]) |> Enum.uniq()
+      rows_by_session = AuthoringSessionLog.fetch_tool_records(work_id, sessions)
 
       evidence = CreativeMaterialBasis.evidence(bases, rows_by_session)
 

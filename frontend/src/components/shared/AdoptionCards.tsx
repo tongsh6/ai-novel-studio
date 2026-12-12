@@ -1,4 +1,4 @@
-// Design: docs/design/ui/42-card-system.md §4.4, 48-design-system-and-tokens.md §4–§5
+// Design: docs/design/ui/42-card-system.md §4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -19,6 +19,7 @@ import {
   type AdoptionEdit,
   type AdoptionInboxEntry,
   type ArchiveAssetFact,
+  type CandidateMaterials,
 } from "../../lib/schemas";
 import { ARCHIVE, WORKBENCH } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
@@ -206,51 +207,66 @@ function CandidateMaterialDetails({
     <div className={styles.body}>
       <div className={styles.effect}>{WORKBENCH.adoptionMaterialHistorical}</div>
       {query.data.evidence.map((source, index) => (
-        <div key={index} className={styles.revisionItem}>
-          <div className={styles.revisionLabel}>
-            {WORKBENCH.adoptionMaterialKinds[source.kind] ?? WORKBENCH.adoptionDefaultType}
-            {source.available && source.label ? ` · ${source.label}` : ""}
-          </div>
-          {source.available ? (
-            <>
-              {source.read_status !== "ok" && (
-                <div className={styles.effect}>{WORKBENCH.adoptionMaterialPartial}</div>
-              )}
-              {source.facts ? (
-                <ArchiveEvidenceFacts facts={source.facts} />
-              ) : (
-                <>
-                  {source.coverage.offset !== undefined &&
-                    source.coverage.returned !== undefined &&
-                    source.coverage.total !== undefined && (
-                      <div className={styles.effect}>
-                        {WORKBENCH.adoptionMaterialRange(
-                          source.coverage.offset,
-                          source.coverage.returned,
-                          source.coverage.total,
-                        )}
-                      </div>
-                    )}
-                  <div className={styles.proseText}>
-                    {source.text || WORKBENCH.adoptionMaterialChapterEmpty}
-                  </div>
-                </>
-              )}
-              {source.chapter_context && (
-                <>
-                  <div className={styles.revisionLabel}>
-                    {WORKBENCH.adoptionMaterialChapterContext}
-                  </div>
-                  <div className={styles.proseText}>{source.chapter_context}</div>
-                </>
-              )}
-            </>
-          ) : (
-            <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>
-          )}
-        </div>
+        <MaterialRecord key={index} source={source} />
       ))}
     </div>
+  );
+}
+
+function MaterialRecord({ source }: { source: CandidateMaterials["evidence"][number] }) {
+  const kind = WORKBENCH.adoptionMaterialKinds[source.kind] ?? WORKBENCH.adoptionDefaultType;
+  if (!source.available) {
+    return (
+      <div className={styles.revisionItem}>
+        <div className={styles.revisionLabel}>{kind}</div>
+        <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>
+      </div>
+    );
+  }
+
+  const { offset, returned, total } = source.coverage;
+  const heading = (
+    <>
+      {kind}{source.label ? ` · ${source.label}` : ""}
+      <time className={styles.recordTime} dateTime={source.recorded_at}>
+        {WORKBENCH.adoptionMaterialRecordedAt(source.recorded_at)}
+      </time>
+      {source.read_status !== "ok" && (
+        <span className={styles.effect}> · {WORKBENCH.adoptionMaterialPartial}</span>
+      )}
+      {!source.facts && offset !== undefined && returned !== undefined && total !== undefined && (
+        <span className={styles.recordRange}>
+          {WORKBENCH.adoptionMaterialRange(offset, returned, total)}
+        </span>
+      )}
+    </>
+  );
+  const content = source.facts ? (
+    <ArchiveEvidenceFacts facts={source.facts} />
+  ) : (
+    <div className={styles.proseText}>{source.text || WORKBENCH.adoptionMaterialChapterEmpty}</div>
+  );
+
+  if (source.kind !== "chapter") {
+    return (
+      <div className={styles.revisionItem}>
+        <div className={styles.revisionLabel}>{heading}</div>
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <details className={styles.materialRecord}>
+      <summary>{heading}</summary>
+      {source.chapter_context && (
+        <details className={styles.chapterNote}>
+          <summary>{WORKBENCH.adoptionMaterialChapterContext}</summary>
+          <div className={styles.proseText}>{source.chapter_context}</div>
+        </details>
+      )}
+      {content}
+    </details>
   );
 }
 

@@ -83,16 +83,22 @@ defmodule NovelApplication.CreativeMaterialBasis do
   def evidence(bases, rows_by_session) when is_map(rows_by_session) do
     observations =
       for {session, rows} <- rows_by_session,
-          %{"role" => "tool", "provenance" => "tool_result", "blocks" => blocks} <- rows,
+          %{"role" => "tool", "provenance" => "tool_result", "blocks" => blocks} = row <- rows,
           %{"type" => "observation"} = block <- blocks,
           into: %{},
-          do: {{session, Observation.identity(block)}, block}
+          do: {{session, Observation.identity(block)}, {block, row.recorded_at}}
 
     Enum.flat_map(bases, fn basis ->
       Enum.map(basis["observation_refs"], fn observation_ref ->
         case Map.get(observations, {basis["source_session_id"], observation_ref}) do
-          nil -> %{kind: basis["kind"], available: false}
-          observation -> evidence_page(basis, observation_ref, observation)
+          nil ->
+            %{kind: basis["kind"], available: false}
+
+          {observation, at} ->
+            case evidence_page(basis, observation_ref, observation) do
+              %{available: true} = page -> Map.put(page, :recorded_at, at)
+              missing -> missing
+            end
         end
       end)
     end)

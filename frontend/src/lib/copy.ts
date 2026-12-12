@@ -214,16 +214,20 @@ export const WORKBENCH = {
   adoptionMaterialHide: "收起实际依据",
   adoptionMaterialLoading: "正在读取创作时的材料…",
   adoptionMaterialUnavailable: "原始材料暂不可回查，不能据此核实出处。",
-  adoptionMaterialHistorical: "以下为生成时实际供应的材料，不代表当前版本或提炼结论一定正确。",
+  adoptionMaterialHistorical: "修订时可沿用前稿的取材记录。请对照原文判断，章节说明可能有误。",
+  adoptionMaterialRecordedAt: (value: string) => `记录于 ${deliveryTime(value)}`,
   adoptionMaterialEdited: "这些是原提案的依据，不是作者编辑后文字的逐字出处。",
-  adoptionMaterialPartial: "部分供应",
+  adoptionMaterialPartial: "仅读取部分内容",
   adoptionAssetPart: (index: number, total: number) => ` · 对象片段 ${index}/${total}`,
-  adoptionMaterialRange: (offset: number, returned: number, total: number) =>
-    `读取范围：偏移 ${offset}，取得 ${returned}，共 ${total} 字符`,
-  adoptionMaterialChapterContext: "生成候选时的章节说明（不属于正文）",
-  adoptionMaterialChapterEmpty: "本次未供应正文片段。",
+  adoptionMaterialRange: (offset: number, returned: number, total: number) => {
+    if (returned === 0) return `未读取正文，共 ${total} 个字符`;
+    if (offset === 0 && returned === total) return `全文共 ${total} 个字符`;
+    return `第 ${offset + 1}–${offset + returned} 个字符，共 ${total} 个`;
+  },
+  adoptionMaterialChapterContext: "取材时的章节说明（仅供回查）",
+  adoptionMaterialChapterEmpty: "这次取材没有正文片段。",
   adoptionMaterialKinds: {
-    chapter: "章节正文及信息",
+    chapter: "章节正文",
     search_excerpt: "正文检索片段",
     character: "人物档案",
     rules: "规则与约束",
