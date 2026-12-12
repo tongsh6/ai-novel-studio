@@ -146,6 +146,26 @@ describe("AdoptionCards", () => {
     expect(reference.match(/<button\b/g)).toHaveLength(1);
   });
 
+  it("identifies the intended setting before adoption and the actual receipt afterwards", () => {
+    const entry: AdoptionInboxEntry = {
+      ...candidate,
+      artifact_type: "world_setting",
+      payload: { category: "foreshadowing", content: "城里的钟倒着走。" },
+    };
+    for (const compact of [false, true]) {
+      expect(markup([entry], false, compact)).toContain("采纳后记为伏笔");
+      const accepted: AdoptionInboxEntry = {
+        ...entry,
+        adoption_status: "ACCEPTED",
+        adopted_effect: { type: "PLOT_FACT" },
+        available_actions: [],
+      };
+      const html = markup([accepted], true, compact);
+      expect(html).toContain("已记为剧情事实");
+      expect(html).not.toContain("采纳后记为伏笔");
+    }
+  });
+
   it("shows a real discussion action for an unqualified idea without inventing adoption", () => {
     const idea: AdoptionInboxEntry = {
       ...candidate,
@@ -155,6 +175,7 @@ describe("AdoptionCards", () => {
       available_actions: [{
         action_id: "discuss_candidate:art-1",
         action_type: "discuss_candidate",
+        discussion_reason: "setting_category_required",
         enabled: true,
         source_turn_ref: "turn-1",
         target_ref: "art-1",
@@ -163,7 +184,7 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([idea], false, compact);
       expect(html).toContain("原始创意保留。");
-      expect(html).toContain("暂无直接采纳资格");
+      expect(html).toContain("设定类别未明确");
       expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
       expect(html.match(/<button\b/g)).toHaveLength(1);
       expect(markup([idea], true, compact)).not.toContain("<button");
@@ -304,7 +325,7 @@ describe("AdoptionCards", () => {
     const entry: AdoptionInboxEntry = {
       ...candidate,
       artifact_type: "world_setting",
-      payload: { content: after, replacement: { before, version: 1 } },
+      payload: { content: after, category: "world_rule", material_basis: [], replacement: { before, version: 1 } },
     };
     for (const compact of [false, true]) {
       const html = markup([entry], false, compact);
@@ -312,6 +333,23 @@ describe("AdoptionCards", () => {
       expect(html).toContain(before);
       expect(html).toContain(after);
       expect(html).toContain("旧版保留为历史");
+      expect(html).not.toContain("未绑定已有作品材料");
+
+      const stale = markup([{
+        ...entry,
+        available_actions: [{
+          ...candidate.available_actions[0],
+          action_id: "discuss_candidate:art-1",
+          action_type: "discuss_candidate",
+          discussion_reason: "setting_revision_target_changed",
+        }],
+      }], false, compact);
+      expect(stale).toContain("原规则已变化");
+      expect(stale).toContain("重新讨论");
+      expect(stale).toContain(before);
+      expect(stale).toContain(after);
+      expect(stale).toContain("提案时的规则（第1版）");
+      expect(stale).not.toContain("旧版保留为历史");
     }
   });
 

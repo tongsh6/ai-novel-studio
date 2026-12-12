@@ -170,6 +170,69 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              inbox.pending_adoptions
   end
 
+  test "an unclassified setting stays readable and an old accept cannot make it a rule" do
+    {:ok, work} = WorkRepo.create(%{title: "钟楼"})
+    payload = %{"content" => "传闻城里的钟倒着走。", "material_basis" => []}
+    {row, accept} = propose_fixture(work.id, %{artifact_type: "world_setting", payload: payload})
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, row.session_id, accept)
+
+    assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert entry["payload"] == payload
+    assert [discuss, defer] = entry["available_actions"]
+    assert defer["action_type"] == "defer_candidate"
+    assert discuss["action_type"] == "discuss_candidate"
+    assert discuss["discussion_reason"] == "setting_category_required"
+    command = Map.drop(discuss, ["enabled", "discussion_reason"])
+
+    assert {:error, {:adoption_discussion_required, source}} =
+             AdoptionRepository.decide(work.id, row.session_id, command)
+
+    assert source["reason"] == "setting_category_required"
+    assert WorkArchiveRepo.rules(work.id) == []
+    assert WorkArchiveRepo.foreshadowing(work.id) == []
+  end
+
+  test "replacing one rule keeps the other draft for discussion without offering its stale write" do
+    alias NovelPersistence.CreativeMaterialRepo
+
+    {:ok, work} = WorkRepo.create(%{title: "渡口"})
+    original = "每逢月末，渡口停船一夜。"
+    base = %{"category" => "world_rule", "content" => original, "material_basis" => []}
+    {:ok, _} = adopt_fixture(work.id, %{artifact_type: "world_setting", payload: base})
+    [rule] = WorkArchiveRepo.rules(work.id)
+
+    basis = %{
+      "kind" => "rules",
+      "ref" => "memory:" <> rule.id,
+      "version" => CreativeMaterialRepo.version("memory", rule)
+    }
+
+    replacement = %{"basis" => basis, "before" => original, "version" => rule.version}
+
+    proposal = fn text ->
+      payload = Map.merge(base, %{"content" => text, "replacement" => replacement})
+      propose_fixture(work.id, %{artifact_type: "world_setting", payload: payload})
+    end
+
+    {row, first} = proposal.("停船两夜。")
+    {_, old} = proposal.("停船三夜。")
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, row.session_id, first)
+
+    assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert entry["payload"]["content"] == "停船三夜。"
+    assert [discuss, _defer] = entry["available_actions"]
+    assert discuss["discussion_reason"] == "setting_revision_target_changed"
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, row.session_id, old)
+
+    assert [%{content: "停船两夜。", version: 2}] = WorkArchiveRepo.rules(work.id)
+  end
+
   test "later formal prose requires renewed judgment even when selected creative material still matches" do
     alias NovelPersistence.CreativeMaterialRepo
 

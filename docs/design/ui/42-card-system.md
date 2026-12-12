@@ -75,6 +75,8 @@ UI 场景中谈论的“确认卡”“候选卡”“恢复卡”等，必须�
 不得映射为创作方向的 choose_candidate。对话中的修订/放弃按 ADR-0027 D5 绑定已有对象；
 修订产生独立待采纳版本，不能把“修改”解释为“修改后采纳”。
 
+**设定采纳卡（2026-12-13）**。对话与创作决策共用[采纳边界](../contracts/VS-04-adoption-boundary-contract-pack.md)。新增稿在决定前展示 `payload.category` 对应的拟入档类别，采纳后按 `adopted_effect.type` 呈现实际结果。替换稿展示原规则版本、内容对照和沿用项。类别未定或目标已变化时，按 `discuss_candidate` 的 `discussion_reason` 说明原因，保留原稿，按已提供的动作显示重新讨论等入口。材料面板区分档案事实与章节说明，类别和范围只转换结构化字段的显示名称，不改原文。
+
 动作的标签文案可以本地化为符合网文语境的中文（参考 `47-ui-copy-guidelines.md`），但底层的 API 调用和 `action_type` 必须遵循 Contract。
 
 历史或口语化说法必须映射到 canonical `action_type`：

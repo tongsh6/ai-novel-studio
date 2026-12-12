@@ -26,13 +26,30 @@ defmodule NovelApplication.AgentTools do
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
   alias NovelPersistence.Schemas.Character
 
-  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal}
+  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorldSetting}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
   def specs do
+    setting_metadata = %{
+      "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
+      "replacement" => %{
+        "type" => "object",
+        "description" => "仅用于明确替换同一全书世界规则；标题、标签与适用范围继承原设定。",
+        "properties" => %{
+          "observation_ref" => %{"type" => "string"},
+          "source_ref" => %{
+            "type" => "string",
+            "description" => "实际 rules 观察供应的 memory:ref"
+          }
+        },
+        "required" => ["observation_ref", "source_ref"],
+        "additionalProperties" => false
+      }
+    }
+
     [
       %{
         name: "read_archive",
@@ -169,33 +186,18 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "propose_world_setting",
         description:
-          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增不带 replacement；明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。used_materials 声明实际采用的材料；依据正文提炼须读实际原文并选择真实观察，不把目录、摘要或未采纳候选当作正文。作者主动设定和自由设计未采用旧材料时填空数组，未解之事保持未定。",
+          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。used_materials 声明实际采用的材料；依据正文提炼须读实际原文并选择真实观察，不把目录、摘要或未采纳候选当作正文。作者主动设定和自由设计未采用旧材料时填空数组，未解之事保持未定。",
         input_schema: %{
           "type" => "object",
-          "properties" => %{
-            "title" => %{"type" => "string"},
-            "content" => %{"type" => "string"},
-            "category" => %{
-              "type" => "string",
-              "enum" => ["world_rule", "foreshadowing", "plot_fact", "style_rule", "constraint"]
-            },
-            "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
-            "used_materials" => CreativeMaterialBasis.selection_schema(),
-            "replacement" => %{
-              "type" => "object",
-              "description" => "仅用于明确替换同一全书世界规则；标题、标签与适用范围继承原设定。",
-              "properties" => %{
-                "observation_ref" => %{"type" => "string"},
-                "source_ref" => %{
-                  "type" => "string",
-                  "description" => "实际 rules 观察供应的 memory:ref"
-                }
-              },
-              "required" => ["observation_ref", "source_ref"],
-              "additionalProperties" => false
-            }
-          },
+          "properties" =>
+            Map.merge(setting_metadata, %{
+              "title" => %{"type" => "string"},
+              "content" => %{"type" => "string"},
+              "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
+              "used_materials" => CreativeMaterialBasis.selection_schema()
+            }),
           "required" => ["content", "used_materials"],
+          "anyOf" => [%{"required" => ["category"]}, %{"required" => ["replacement"]}],
           "additionalProperties" => false
         }
       },
@@ -216,7 +218,7 @@ defmodule NovelApplication.AgentTools do
           }
         }
       },
-      AuthorContentTool.spec(),
+      AuthorContentTool.spec(setting_metadata),
       %{
         name: "ask_author",
         description: "向作者提出真实问题并交付可选答案，不暂停执行。可在同一工具组提出多个问题；仍有独立工作时继续执行。回执返回 question_ref。",
@@ -1144,6 +1146,13 @@ defmodule NovelApplication.AgentTools do
             )
         end
 
+      is_nil(WorldSetting.memory_type(args)) ->
+        error_result(
+          call_id,
+          "未生成设定候选。新增设定须明确 category（#{Enum.join(WorldSetting.categories(), "、")}）。用途未定时保留原文，先与作者讨论。",
+          :setting_category_required
+        )
+
       true ->
         exec_propose(
           "world_setting",
@@ -1322,6 +1331,13 @@ defmodule NovelApplication.AgentTools do
               true ->
                 exec_propose(type, payload, call_id, context, source)
             end
+
+          {:error, :invalid_author_registration_fields = reason} ->
+            error_result(
+              call_id,
+              "登记字段位置有误。顶层只接受 artifact_type、author_content_source_ref、source_fields 与 payload。原文选择放在 source_fields，目标和类别放在 payload。",
+              reason
+            )
 
           {:error, reason} ->
             error_result(call_id, "原文登记未完成：请提供本次实际供应的作者消息来源及明确的原文范围，不能以模型生成内容代替原文。", reason)

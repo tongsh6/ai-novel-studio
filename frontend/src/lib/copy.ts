@@ -13,6 +13,19 @@ function deliveryTime(value: string): string {
   });
 }
 
+const settingCategories = new Map([
+  ["world_rule", "全书世界规则"],
+  ["foreshadowing", "伏笔"],
+  ["plot_fact", "剧情事实"],
+  ["style_rule", "风格规则"],
+  ["constraint", "创作约束"],
+]);
+
+// Confirmed memories and adoption receipts carry the archive type.
+export function settingTypeName(type: unknown) {
+  return typeof type === "string" ? settingCategories.get(type.toLowerCase()) : undefined;
+}
+
 export const COMMON = {
   cancel: "取消",
   confirm: "确认",
@@ -207,7 +220,11 @@ export const WORKBENCH = {
   adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
   adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
   adoptionPendingDiscussion: "待重新讨论",
-  characterRevisionStale: "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
+  discussionReasons: {
+    setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
+    setting_revision_target_changed: "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
+    character_revision_target_changed: "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
+  },
   characterAtProposal: "提案时的档案",
   characterOriginalWords: "你的原句",
   adoptionMaterialCount: (count: number) => `已绑定 ${count} 项创作材料`,
@@ -218,7 +235,8 @@ export const WORKBENCH = {
   adoptionMaterialHide: "收起实际依据",
   adoptionMaterialLoading: "正在读取创作时的材料…",
   adoptionMaterialUnavailable: "原始材料暂不可回查，不能据此核实出处。",
-  adoptionMaterialHistorical: "修订时可沿用前稿的取材记录。请对照原文判断，章节说明可能有误。",
+  adoptionMaterialHistorical: "这里保留了当时读取的材料，后续改动不会改写这份记录。",
+  adoptionMaterialChapterCaution: "章节说明可能有误，请对照原文判断。",
   adoptionMaterialRecordedAt: (value: string) => `记录于 ${deliveryTime(value)}`,
   adoptionMaterialEdited: "这些是原提案的依据，不是作者编辑后文字的逐字出处。",
   adoptionMaterialPartial: "仅读取部分内容",
@@ -259,7 +277,18 @@ export const WORKBENCH = {
     ["aliases", "别名"],
   ] as const,
   characterFieldEmpty: "未设置",
-  settingReplacementEffect: "此候选用于替代同一条设定，旧版保留为历史。",
+  settingEffect: (category: unknown, receipt: Record<string, unknown> | null | undefined) => {
+    if (receipt) {
+      const name = settingTypeName(receipt.type);
+      return name ? `已记为${name}。` : null;
+    }
+    const name = typeof category === "string" ? settingCategories.get(category) : undefined;
+    return name ? `采纳后记为${name}，收入作品档案。` : null;
+  },
+  settingReplacementEffect: "只替换这条全书世界规则的内容，沿用名称和标签，旧版保留为历史。",
+  settingReplaced: "已替换全书世界规则的内容，旧版保留为历史。",
+  settingAtProposal: (version: number) => `提案时的规则（第${version}版）`,
+  settingProposedText: "当时的替换稿",
   settingReplacementBefore: (version: number) => `替代目标（第${version}版）`,
   adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
   adoptionStaleMaterial: "创作时采用的材料已变化，本次未采纳。请重新核对材料并生成候选。",
@@ -490,6 +519,8 @@ export const ARCHIVE = {
   foreshadowingUnavailable: "暂时无法读取伏笔。",
   foreshadowingEmpty: "暂无已确认伏笔或剧情事实。",
 
+  settingName: (name: string) => `沿用名称 · ${name}`,
+  currentSetting: (version: number) => `当前内容（第${version}版）`,
   rulesHeading: "世界观规则与风格约束",
   rulesLoading: "正在读取作品设定…",
   rulesUnavailable: "暂时无法读取作品设定。",

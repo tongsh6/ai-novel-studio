@@ -175,6 +175,14 @@ defmodule NovelApplication.AuthorContentToolTest do
         "replacement" => target
       })
 
+    misplaced =
+      input
+      |> Map.put("replacement", target)
+      |> Map.update!("payload", &Map.delete(&1, "replacement"))
+
+    assert {:error, :invalid_author_registration_fields} =
+             AuthorContentTool.materialize(misplaced, source, text, "work", "session")
+
     assert {:ok, payload, proof} =
              AuthorContentTool.materialize(input, source, text, "work", "session")
 

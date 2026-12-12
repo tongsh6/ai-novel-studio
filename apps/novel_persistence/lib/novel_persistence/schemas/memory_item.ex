@@ -18,7 +18,7 @@ defmodule NovelPersistence.Schemas.MemoryItem do
     field(:chapter_id, Ecto.UUID)
     field(:content, :string)
     field(:summary, :string)
-    field(:type, :string, default: MemoryType.world_rule())
+    field(:type, :string)
     field(:scope, :string, default: MemoryScope.work())
     field(:status, :string, default: MemoryStatus.confirmed())
     field(:source_type, :string)

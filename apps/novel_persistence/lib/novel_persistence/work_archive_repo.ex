@@ -5,15 +5,13 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
   import Ecto.Query
 
-  alias NovelDomain.{Outline, ProseWordCount}
+  alias NovelDomain.{Outline, ProseWordCount, WorldSetting}
   alias NovelFoundation.Enums.{AdoptionStatus, MemoryScope, MemoryStatus, MemoryType}
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Character, Draft, MemoryItem, Work}
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
   @confirmed_memory_statuses [MemoryStatus.confirmed(), MemoryStatus.stabilized()]
-  @foreshadowing_types [MemoryType.foreshadowing(), MemoryType.plot_fact()]
-  @rule_types [MemoryType.world_rule(), MemoryType.constraint(), MemoryType.style_rule()]
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id) do
@@ -105,11 +103,11 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
   @spec foreshadowing(String.t(), String.t() | nil) :: [map()]
   def foreshadowing(work_id, id \\ nil) when is_binary(work_id),
-    do: memory_items(work_id, @foreshadowing_types, id)
+    do: memory_items(work_id, WorldSetting.foreshadowing_types(), id)
 
   @spec rules(String.t(), String.t() | nil) :: [map()]
   def rules(work_id, id \\ nil) when is_binary(work_id),
-    do: memory_items(work_id, @rule_types, id)
+    do: memory_items(work_id, WorldSetting.rule_types(), id)
 
   @doc "Current navigation facts without loading prose bodies or treating a written chapter as complete."
   def creation_overview(work_id) do
@@ -237,17 +235,21 @@ defmodule NovelPersistence.WorkArchiveRepo do
     }
   end
 
-  @doc "A current, unbounded whole-work rule, eligible as the target of a content replacement."
-  def current_world_rule(work_id, id) when is_binary(id) do
-    with_uuid(work_id, nil, fn uuid ->
+  @doc "Current unbounded whole-work rules eligible for a content replacement."
+  def current_world_rules(_work_id, []), do: []
+
+  def current_world_rules(work_id, ids) do
+    ids = for id <- ids, {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
+
+    with_uuid(work_id, [], fn uuid ->
       current_memory_query(uuid)
       |> where(
         [m],
         m.type == ^MemoryType.world_rule() and m.scope == ^MemoryScope.work() and
           is_nil(m.valid_from) and is_nil(m.valid_until) and is_nil(m.expire_condition)
       )
-      |> filter_id(id)
-      |> Repo.one()
+      |> where([m], m.id in ^ids)
+      |> Repo.all()
     end)
   end
 

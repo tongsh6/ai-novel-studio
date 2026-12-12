@@ -41,7 +41,11 @@ export const AdoptionActionSchema = z.object({
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
   solution: AdoptedSolutionSchema.optional(),
-  discussion_reason: z.literal("character_revision_target_changed").optional(),
+  discussion_reason: z.enum([
+    "character_revision_target_changed",
+    "setting_category_required",
+    "setting_revision_target_changed",
+  ]).optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 

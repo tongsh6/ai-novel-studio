@@ -21,7 +21,7 @@ import {
   type ArchiveAssetFact,
   type CandidateMaterials,
 } from "../../lib/schemas";
-import { ARCHIVE, WORKBENCH } from "../../lib/copy";
+import { ARCHIVE, COMMON, WORKBENCH, settingTypeName } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import styles from "./AdoptionCards.module.css";
@@ -205,7 +205,11 @@ function CandidateMaterialDetails({
     return <div className={styles.effect}>{WORKBENCH.adoptionMaterialUnavailable}</div>;
   return (
     <div className={styles.body}>
-      <div className={styles.effect}>{WORKBENCH.adoptionMaterialHistorical}</div>
+      <div className={styles.effect}>
+        {WORKBENCH.adoptionMaterialHistorical}
+        {query.data.evidence.some((source) => source.available && source.chapter_context) &&
+          WORKBENCH.adoptionMaterialChapterCaution}
+      </div>
       {query.data.evidence.map((source, index) => (
         <MaterialRecord key={index} source={source} />
       ))}
@@ -242,7 +246,7 @@ function MaterialRecord({ source }: { source: CandidateMaterials["evidence"][num
     </>
   );
   const content = source.facts ? (
-    <ArchiveEvidenceFacts facts={source.facts} />
+    <ArchiveEvidenceFacts kind={source.kind} facts={source.facts} />
   ) : (
     <div className={styles.proseText}>{source.text || WORKBENCH.adoptionMaterialChapterEmpty}</div>
   );
@@ -280,8 +284,13 @@ const assetFieldLabels: Record<string, string> = {
   tags: "标签",
 };
 
-function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
-  const showValue = (value: unknown): React.ReactNode => {
+function ArchiveEvidenceFacts({ kind, facts }: { kind: string; facts: ArchiveAssetFact[] }) {
+  const setting = kind === "rules" || kind === "foreshadowing";
+  const showValue = (value: unknown, field?: string): React.ReactNode => {
+    if (setting && field === "scope" && value === "WORK") return COMMON.fullBookScope;
+    if (setting && field === "type" && typeof value === "string") {
+      return settingTypeName(value) ?? value;
+    }
     if (Array.isArray(value)) {
       return value.length ? value.map((item, index) => <div key={index}>{showValue(item)}</div>) : "（空列表）";
     }
@@ -305,7 +314,7 @@ function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
           {"data" in fact ? Object.entries(fact.data).map(([field, value]) => (
             <div key={field}>
               <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
-              <div className={styles.proseText}>{showValue(value)}</div>
+              <div className={styles.proseText}>{showValue(value, field)}</div>
             </div>
           )) : (
             <>
@@ -314,7 +323,10 @@ function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
                 {fact.path.slice(1).map((part) => typeof part === "number" ? ` · 第${part + 1}项` : ` · ${part}`)}
                 {WORKBENCH.adoptionAssetPart(fact.part_index + 1, fact.part_count)}
               </div>
-              <div className={styles.proseText}>{showValue(fact.value)}</div>
+              <div className={styles.proseText}>
+                {showValue(fact.value, fact.path.length === 1 && fact.text_offset === undefined
+                  ? String(fact.path[0]) : undefined)}
+              </div>
             </>
           )}
         </div>
@@ -325,10 +337,12 @@ function ArchiveEvidenceFacts({ facts }: { facts: ArchiveAssetFact[] }) {
 
 function CandidateMaterialDisclosure({
   entry,
+  hasTarget,
   channel,
   workId,
 }: {
   entry: AdoptionInboxEntry;
+  hasTarget: boolean;
   channel?: Channel | null;
   workId?: string | null;
 }) {
@@ -343,7 +357,7 @@ function CandidateMaterialDisclosure({
         {basis.success
           ? basis.data.length > 0
             ? WORKBENCH.adoptionMaterialCount(basis.data.length)
-            : original
+            : original || hasTarget
               ? null
               : WORKBENCH.adoptionMaterialNone
           : WORKBENCH.adoptionMaterialHistoricalUnknown}
@@ -430,7 +444,9 @@ function AdoptionCard({
   const discard = actions.find((action) => action.action_type === "discard");
   const discussion = entry.available_actions.find((action) => action.action_type === "discuss_candidate");
   const discuss = actionable ? discussion : undefined;
-  const staleCharacter = discussion?.discussion_reason === "character_revision_target_changed";
+  const reason = discussion?.discussion_reason;
+  const staleCharacter = reason === "character_revision_target_changed";
+  const staleSetting = reason === "setting_revision_target_changed";
   const attention = actions.find((action) =>
     action.action_type === "defer_candidate" || action.action_type === "resume_candidate");
   const closureActions = actions.filter((action) => action.action_type === "close_candidate" && action.solution);
@@ -444,7 +460,7 @@ function AdoptionCard({
     ? WORKBENCH.adoptionClosed
     : occupiedReference ? WORKBENCH.adoptionOccupiedReference
     : deferred ? WORKBENCH.adoptionDeferred
-    : staleCharacter ? WORKBENCH.adoptionPendingDiscussion
+    : reason ? WORKBENCH.adoptionPendingDiscussion
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
@@ -456,6 +472,11 @@ function AdoptionCard({
     !entry.available_actions.some(
       (action) => action.action_type === "accept" || action.action_type === "edit_then_accept",
     );
+  const settingEffect =
+    entry.artifact_type === "world_setting" && !replacement && !historical &&
+    ((entry.adoption_status === "TENTATIVE" && !executionUnavailable) || entry.adopted_effect)
+      ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
+      : null;
   const tone = historical || deferred ? "muted" : cardTone(entry.adoption_status);
 
   return (
@@ -499,8 +520,8 @@ function AdoptionCard({
         )}
       {!historical && executionUnavailable && (
         <div className={styles.effect}>
-          {staleCharacter
-            ? WORKBENCH.characterRevisionStale
+          {reason
+            ? WORKBENCH.discussionReasons[reason]
             : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable}
         </div>
       )}
@@ -510,17 +531,31 @@ function AdoptionCard({
           <MarkdownText text={structurePreview} />
         </div>
       )}
+      {settingEffect && <div className={styles.effect}>{settingEffect}</div>}
       {(entry.artifact_type === "prose_fragment" || entry.artifact_type === "character_seed" || entry.artifact_type === "world_setting") && (
-        <CandidateMaterialDisclosure entry={entry} channel={channel} workId={workId} />
+        <CandidateMaterialDisclosure
+          entry={entry}
+          hasTarget={replacement !== null || characterBefore !== null}
+          channel={channel}
+          workId={workId}
+        />
       )}
       {replacement && (
         <div className={styles.body}>
-          <div className={styles.effect}>{WORKBENCH.settingReplacementEffect}</div>
+          {!staleSetting && (
+            <div className={styles.effect}>
+              {entry.adopted_effect?.supersedes_ref
+                ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
+            </div>
+          )}
           <div className={styles.revisionLabel}>
-            {WORKBENCH.settingReplacementBefore(replacement.version)}
+            {staleSetting ? WORKBENCH.settingAtProposal(replacement.version)
+              : WORKBENCH.settingReplacementBefore(replacement.version)}
           </div>
           <div className={styles.proseText}>{replacement.before}</div>
-          <div className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</div>
+          <div className={styles.revisionLabel}>
+            {staleSetting ? WORKBENCH.settingProposedText : WORKBENCH.adoptionRevisionAfter}
+          </div>
         </div>
       )}
       {characterFields && (

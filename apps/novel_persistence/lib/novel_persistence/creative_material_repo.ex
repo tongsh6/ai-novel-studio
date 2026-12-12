@@ -187,7 +187,7 @@ defmodule NovelPersistence.CreativeMaterialRepo do
         "version" => expected
       })
       when is_binary(expected) do
-    with %{id: ^id} = rule <- WorkArchiveRepo.current_world_rule(work_id, id),
+    with [%{id: ^id} = rule] <- WorkArchiveRepo.current_world_rules(work_id, [id]),
          ^expected <- version("memory", rule) do
       {:ok, rule}
     else

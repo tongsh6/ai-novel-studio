@@ -15,6 +15,35 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     %{work: work}
   end
 
+  test "the same sentence can be proposed and filed for different purposes", %{work: work} do
+    text = "城里的钟倒着走。"
+    context = %{work_id: work.id, turn_id: "turn"}
+
+    for {category, type, facet} <- [
+          {"world_rule", "WORLD_RULE", "rules"},
+          {"foreshadowing", "FORESHADOWING", "foreshadowing"},
+          {"plot_fact", "PLOT_FACT", "foreshadowing"},
+          {"style_rule", "STYLE_RULE", "rules"},
+          {"constraint", "CONSTRAINT", "rules"}
+        ] do
+      args = %{"content" => text, "category" => category, "used_materials" => []}
+      proposal = AgentTools.execute("propose_world_setting", args, "new", context)
+      assert %{"artifact_type" => kind, "payload" => payload} = proposal.artifact
+      assert payload["category"] == category
+
+      assert {:ok, %{type: ^type, memory_id: id}} =
+               adopt_fixture(work.id, %{artifact_type: kind, payload: payload})
+
+      assert {:ok, %{facts: facts}} = WorkArchiveService.read(work.id, facet)
+      ref = "memory:" <> id
+
+      assert Enum.any?(
+               facts,
+               &match?(%{"ref" => ^ref, "data" => %{"type" => ^type, "content" => ^text}}, &1)
+             )
+    end
+  end
+
   test "reads all archive facets with pagination and strict work_id isolation", %{work: work} do
     {:ok, other} = WorkService.create(%{title: "无关作品"})
 

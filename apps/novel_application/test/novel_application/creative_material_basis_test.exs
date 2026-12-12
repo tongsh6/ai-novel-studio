@@ -326,6 +326,17 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert revise.observation.content["error_code"] == "character_revision_source_required"
   end
 
+  test "a new setting needs a supported category even when the prose names a world rule" do
+    args = %{"content" => "她说：“这可是全城的规矩。”", "used_materials" => []}
+    context = %{work_id: "work", turn_id: "turn"}
+
+    for extra <- [%{}, %{"category" => "idea"}, %{"category" => "不确定"}] do
+      result = AgentTools.execute("propose_world_setting", Map.merge(args, extra), "new", context)
+      assert result.artifact == nil
+      assert result.observation.content["error_code"] == "setting_category_required"
+    end
+  end
+
   test "new customs and people can be proposed without any prior novel text, but not with invented evidence" do
     context = %{work_id: "work", turn_id: "turn"}
 

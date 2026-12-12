@@ -10,8 +10,7 @@ defmodule NovelPersistence.AdoptionRepository do
     AdoptionStatus,
     MemoryScope,
     MemorySourceType,
-    MemoryStatus,
-    MemoryType
+    MemoryStatus
   }
 
   alias NovelDomain.{
@@ -19,7 +18,8 @@ defmodule NovelPersistence.AdoptionRepository do
     AuthorLiteral,
     OutlineProposal,
     ProseCandidate,
-    StructureProposal
+    StructureProposal,
+    WorldSetting
   }
 
   alias NovelPersistence.{
@@ -1135,52 +1135,83 @@ defmodule NovelPersistence.AdoptionRepository do
       end)
     end)
     |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
-    |> project_literal_revisions(work_id)
+    |> project_revision_targets(work_id)
   end
 
-  # Bind the old comparison to the same literary version used by adopt_character.
-  # Load the archive once, only if there is a literal revision with a write action.
-  defp project_literal_revisions(records, work_id) do
-    {projected, _} =
-      Enum.map_reduce(records, nil, fn {row, entry} = record, characters ->
-        case literal_revision_target(entry) do
-          {id, version} ->
-            characters = characters || Map.new(WorkArchiveRepo.characters(work_id), &{&1.id, &1})
-            current = CreativeMaterialRepo.version("character", characters[id])
-            projected = if current == version, do: entry, else: reconsider_literal(entry)
-            {{row, projected}, characters}
+  # Resolve the exact target of an offered write once per archive, including
+  # competing drafts from different sessions. A change elsewhere is not proof.
+  defp project_revision_targets(records, work_id) do
+    targets =
+      for {_, entry} <- records,
+          Enum.any?(
+            entry["available_actions"],
+            &(&1["action_type"] in ["accept", "edit_then_accept"])
+          ),
+          target = revision_target(entry),
+          into: %{},
+          do: {entry["artifact_id"], target}
 
-          nil ->
-            {record, characters}
-        end
-      end)
+    rule_ids = for {_, {"memory", id, _}} <- targets, do: id
+    rules = Map.new(WorkArchiveRepo.current_world_rules(work_id, rule_ids), &{&1.id, &1})
 
-    projected
+    characters =
+      if Enum.any?(targets, fn {_, {kind, _, _}} -> kind == "character" end) do
+        Map.new(WorkArchiveRepo.characters(work_id), &{&1.id, &1})
+      end
+
+    Enum.map(records, fn {row, entry} = record ->
+      case targets[entry["artifact_id"]] do
+        {"memory", id, version} ->
+          current = CreativeMaterialRepo.version("memory", rules[id])
+          {row, compare_revision(entry, current, version, "setting_revision_target_changed")}
+
+        {"character", id, version} ->
+          current = CreativeMaterialRepo.version("character", characters[id])
+          {row, compare_revision(entry, current, version, "character_revision_target_changed")}
+
+        nil ->
+          record
+      end
+    end)
   end
 
-  defp literal_revision_target(%{
+  defp revision_target(%{
+         "artifact_type" => "world_setting",
+         "payload" => %{
+           "replacement" => %{
+             "basis" => %{
+               "kind" => "rules",
+               "ref" => "memory:" <> id,
+               "version" => version
+             }
+           }
+         }
+       })
+       when is_binary(version), do: {"memory", id, version}
+
+  defp revision_target(%{
          "artifact_type" => "character_seed",
-         "payload" => %{"origin" => "author_verbatim", "mode" => "revise"} = payload,
-         "available_actions" => actions
-       }) do
-    with true <- Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])),
-         %{"kind" => "character", "ref" => "character:" <> id, "version" => version}
-         when is_binary(version) <- get_in(payload, ["revision", "basis"]) do
-      {id, version}
-    else
-      _ -> nil
-    end
-  end
+         "payload" => %{
+           "origin" => "author_verbatim",
+           "mode" => "revise",
+           "revision" => %{
+             "basis" => %{
+               "kind" => "character",
+               "ref" => "character:" <> id,
+               "version" => version
+             }
+           }
+         }
+       })
+       when is_binary(version), do: {"character", id, version}
 
-  defp literal_revision_target(_), do: nil
+  defp revision_target(_), do: nil
 
-  defp reconsider_literal(entry) do
-    action =
-      entry
-      |> discussion_action(entry["source_turn_ref"])
-      |> Map.put("discussion_reason", "character_revision_target_changed")
+  defp compare_revision(entry, version, version, _reason), do: entry
 
-    offer_discussion(entry, action)
+  defp compare_revision(entry, _, _, reason) do
+    action = discussion_action(entry, entry["source_turn_ref"])
+    offer_discussion(entry, Map.put(action, "discussion_reason", reason))
   end
 
   defp available_actions(
@@ -1188,6 +1219,10 @@ defmodule NovelPersistence.AdoptionRepository do
          %{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry,
          turn_id
        ) do
+    missing_category =
+      entry["artifact_type"] == "world_setting" and
+        is_nil(WorldSetting.memory_type(entry["payload"]))
+
     actions =
       Enum.filter(result["available_actions"] || [], fn action ->
         action["enabled"] == true and
@@ -1208,15 +1243,21 @@ defmodule NovelPersistence.AdoptionRepository do
           (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
              get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
           (action["action_type"] == "discard" or
-             entry["artifact_type"] not in ["character_seed", "world_setting"] or
-             is_list(get_in(entry, ["payload", "material_basis"]))) and
+             entry["artifact_type"] not in @structured_creative_types or
+             (not missing_category and is_list(get_in(entry, ["payload", "material_basis"])))) and
           (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
       end)
 
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
          is_binary(entry["artifact_id"]) and
          not Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])) do
-      [discussion_action(entry, turn_id) | actions]
+      discuss = discussion_action(entry, turn_id)
+
+      if missing_category do
+        [Map.put(discuss, "discussion_reason", "setting_category_required") | actions]
+      else
+        [discuss | actions]
+      end
     else
       actions
     end
@@ -1373,7 +1414,7 @@ defmodule NovelPersistence.AdoptionRepository do
     if String.trim(content) == "" do
       {:error, :empty_setting_content}
     else
-      type = normalize_memory_type(field(payload, :category) || field(payload, :type))
+      type = WorldSetting.memory_type(payload)
       summary = field(payload, :title) || field(payload, :summary)
       tags = normalize_string_list(field(payload, :tags))
 
@@ -1440,28 +1481,6 @@ defmodule NovelPersistence.AdoptionRepository do
     with {:ok, committed} <- WorkStructureRepo.adopt_structure(work_id, payload),
          do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
   end
-
-  defp normalize_memory_type(val) when is_binary(val) do
-    case String.downcase(String.trim(val)) do
-      "foreshadowing" ->
-        MemoryType.foreshadowing()
-
-      "plot_fact" ->
-        MemoryType.plot_fact()
-
-      "style_rule" ->
-        MemoryType.style_rule()
-
-      "constraint" ->
-        MemoryType.constraint()
-
-      other ->
-        up = String.upcase(other)
-        if MemoryType.valid?(up), do: up, else: MemoryType.world_rule()
-    end
-  end
-
-  defp normalize_memory_type(_), do: MemoryType.world_rule()
 
   defp normalize_string_list(list) when is_list(list) do
     list

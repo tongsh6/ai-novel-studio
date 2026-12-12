@@ -19,7 +19,7 @@ import type {
   AdoptionInboxEntry,
   StructureCorrectionAction,
 } from "../../lib/schemas";
-import { ARCHIVE, COMMON } from "../../lib/copy";
+import { ARCHIVE, COMMON, settingTypeName } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery, worksQuery } from "../../lib/works";
@@ -39,6 +39,24 @@ import {
   TabsTrigger,
 } from "../ui";
 import styles from "./ArchiveDrawer.module.css";
+
+function settingCard(item: MemoryItemData) {
+  const category = settingTypeName(item.type);
+  const version = item.version;
+  const revised = version !== undefined && version > 1;
+  return (
+    <div key={item.id} className={styles.cardNormal}>
+      {category && <div className={styles.cardMeta}>{category}</div>}
+      {item.summary && (
+        <div className={revised ? styles.cardDesc : styles.cardTitle}>
+          {revised ? ARCHIVE.settingName(item.summary) : item.summary}
+        </div>
+      )}
+      {revised && <div className={styles.cardTitle}>{ARCHIVE.currentSetting(version)}</div>}
+      <div className={styles.cardDesc}>{item.content}</div>
+    </div>
+  );
+}
 
 export interface ArchiveDrawerProps {
   channel: Channel | null;
@@ -247,12 +265,7 @@ export function ArchiveDrawer({
                     : ARCHIVE.foreshadowingUnavailable}
                 </div>
               ) : foreshadowingQuery.data.length > 0 ? (
-                foreshadowingQuery.data.map((item: MemoryItemData) => (
-                  <div key={item.id} className={styles.cardNormal}>
-                    {item.summary && <div className={styles.cardTitle}>{item.summary}</div>}
-                    <div className={styles.cardDesc}>{item.content}</div>
-                  </div>
-                ))
+                foreshadowingQuery.data.map(settingCard)
               ) : (
                 <div className={styles.cardDesc}>{ARCHIVE.foreshadowingEmpty}</div>
               )}
@@ -269,12 +282,7 @@ export function ArchiveDrawer({
                   {rulesQuery.isFetching ? ARCHIVE.rulesLoading : ARCHIVE.rulesUnavailable}
                 </div>
               ) : rulesQuery.data.length > 0 ? (
-                rulesQuery.data.map((item: MemoryItemData) => (
-                  <div key={item.id} className={styles.cardNormal}>
-                    {item.summary && <div className={styles.cardTitle}>{item.summary}</div>}
-                    <div className={styles.cardDesc}>{item.content}</div>
-                  </div>
-                ))
+                rulesQuery.data.map(settingCard)
               ) : (
                 <div className={styles.cardDesc}>{ARCHIVE.rulesEmpty}</div>
               )}
