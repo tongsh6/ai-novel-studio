@@ -370,6 +370,8 @@ fn submission_dir(
 }
 
 fn write_submission(dir: &Path, message: &serde_json::Value) -> Result<(), String> {
+    use std::io::Write;
+
     let turn_id = submission_component(message["turn_id"].as_str().ok_or("missing turn_id")?)?;
     let path = dir.join(format!("{turn_id}.json"));
     if path.exists() {
@@ -397,12 +399,13 @@ fn write_submission(dir: &Path, message: &serde_json::Value) -> Result<(), Strin
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let temporary = dir.join(format!("{turn_id}.tmp"));
     let contents = serde_json::to_vec(message).map_err(|e| e.to_string())?;
-    std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+    // Windows 同步文件需要写权限。写入和同步使用同一句柄，关闭后再发布。
+    let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
     restrict_secret_file_permissions(&temporary)?;
-    std::fs::write(&temporary, contents).map_err(|e| e.to_string())?;
-    std::fs::File::open(&temporary)
-        .and_then(|f| f.sync_all())
+    file.write_all(&contents)
+        .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
+    drop(file);
     std::fs::rename(&temporary, &path).map_err(|e| e.to_string())
 }
 
@@ -1748,6 +1751,8 @@ mod tests {
     #[test]
     fn provider_secrets_round_trip_through_local_file() {
         let (_guard, path) = temp_secrets_path("round-trip");
+        // 与桌面命令一样持锁写入，避免抢占其他偏好写入正在使用的暂存序号。
+        let _lock = PREFERENCES_LOCK.lock().unwrap();
 
         // 缺文件视为空：判断"是否已配置"绝不读不存在的密钥，也绝不报错。
         let empty = read_provider_secrets_at(&path).expect("missing file reads as empty");
@@ -1801,6 +1806,7 @@ mod tests {
     #[test]
     fn openai_api_key_and_subscription_secrets_are_isolated_per_auth_method() {
         let (_guard, path) = temp_secrets_path("openai-auth-methods");
+        let _lock = PREFERENCES_LOCK.lock().unwrap();
 
         let mut secrets = ProviderSecrets::default();
         secrets.api_keys.insert("openai".into(), "sk-api".into());
@@ -1831,6 +1837,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let (_guard, path) = temp_secrets_path("perms");
+        let _lock = PREFERENCES_LOCK.lock().unwrap();
         write_provider_secrets_at(&path, &ProviderSecrets::default()).expect("write secrets");
 
         let mode = std::fs::metadata(&path)
