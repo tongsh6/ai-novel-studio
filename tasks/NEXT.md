@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》正式6章6场，原50未裁决及第7章两份TENTATIVE（《秤》、同计划修订稿），原生档案46。S0–S4对象化/结构保真机制通过；S4a实际历史工具及14组真实材料三wire补证通过；S5 f583bdee 真实Tauri启动、两轮10次真实Splash续写与局部修订已验，未选7571字节完整保留。B54 CP0 done；CP1a StoryTimeline/analyze_story_time/v2、复合源失效、分量冲突、统一材料预算机制及163业务/104传输/119前端通过；[CP1a §7.3](slices/B54-continuity-time-and-state.md#73-cp1a-真实原生实模消费验收2026-12-12f77efdc6未通过) 两轮真实消费未通过。**当前继续 [B54 §7.4](slices/B54-continuity-time-and-state.md#74-统一创作-agent-的续写依据2026-12-12进行中)**，已取消写后自动章摘要，已补局部试稿跨会话原文查阅。《雾渡》两稿只读核定，均待作者裁决。合成稿一次跨会话试读通过，另一次反复查阅后主动停止。下一步按作品版本和叙述位置核《谢》《秤》及回看《还》时的续写依据。保留 CP1a 未通过、S5 真实采纳/阅读和第 8 章至 10–20 章义务。暂停 [B102 通用机制实验](slices/B102-application-capability-consumption.md)。CP1–4、B90 原生排版、其他实模协议及既有 Runner 停止孤儿问题仍开放，B101 独立后置，B95 延期。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
+| P1 · 当前桌面连续创作 10–20 章 | 《雾渡》正式6章6场，原50未裁决及第7章两份TENTATIVE（《秤》、同计划修订稿），原生档案46。S0–S4对象化/结构保真机制通过；S4a实际历史工具及14组真实材料三wire补证通过；S5 f583bdee 真实Tauri启动、两轮10次真实Splash续写与局部修订已验，未选7571字节完整保留。B54 CP0 done；CP1a StoryTimeline/analyze_story_time/v2、复合源失效、分量冲突、统一材料预算机制及163业务/104传输/119前端通过；[CP1a §7.3](slices/B54-continuity-time-and-state.md#73-cp1a-真实原生实模消费验收2026-12-12f77efdc6未通过) 两轮真实消费未通过。[B54 §7.4](slices/B54-continuity-time-and-state.md#74-统一创作-agent-的续写依据2026-12-12进行中) 已撤自动章摘要并补局部试稿跨会话查阅。合成稿试读一次完成、一次停止。[§7.5](slices/B54-continuity-time-and-state.md#75-雾渡三处试读) 三处实读原文相符，改期请求被说成已落实。**下一步回到 S5 审读第七章**，对照《归》空包与老鲁留布，保留人物说法和船期疑问，待作者裁决。保留 CP1a 未通过、S5 真实采纳/阅读和第 8 章至 10–20 章义务。暂停 [B102 通用机制实验](slices/B102-application-capability-consumption.md)。CP1–4、B90 原生排版、其他实模协议及既有 Runner 停止孤儿问题仍开放，B101 独立后置，B95 延期。 | [P1 当前架构连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) |
 
 ## 后续候选
 
