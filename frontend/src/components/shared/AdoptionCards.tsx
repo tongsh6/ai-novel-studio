@@ -423,11 +423,14 @@ function AdoptionCard({
   );
   const characterBefore = characterRevision.success ? characterRevision.data.before : null;
   const characterFields = characterMode && characterProfile.success ? characterProfile.data : null;
-  const actions = !readOnly && onAction ? entry.available_actions : [];
+  const actionable = !readOnly && onAction;
+  const actions = actionable ? entry.available_actions : [];
   const accept = actions.find((action) => action.action_type === "accept");
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
   const discard = actions.find((action) => action.action_type === "discard");
-  const discuss = actions.find((action) => action.action_type === "discuss_candidate");
+  const discussion = entry.available_actions.find((action) => action.action_type === "discuss_candidate");
+  const discuss = actionable ? discussion : undefined;
+  const staleCharacter = discussion?.discussion_reason === "character_revision_target_changed";
   const attention = actions.find((action) =>
     action.action_type === "defer_candidate" || action.action_type === "resume_candidate");
   const closureActions = actions.filter((action) => action.action_type === "close_candidate" && action.solution);
@@ -495,9 +498,9 @@ function AdoptionCard({
         )}
       {!historical && executionUnavailable && (
         <div className={styles.effect}>
-          {entry.available_actions.some((action) => action.action_type === "discuss_candidate")
-            ? WORKBENCH.adoptionNeedsDiscussion
-            : WORKBENCH.adoptionNotExecutable}
+          {staleCharacter
+            ? WORKBENCH.characterRevisionStale
+            : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable}
         </div>
       )}
       {entry.artifact_type === "prose_fragment" && structurePreview && (
@@ -521,11 +524,13 @@ function AdoptionCard({
       )}
       {characterFields && (
         <div className={styles.body}>
-          <div className={styles.effect}>
-            {characterMode === "revise"
-              ? WORKBENCH.characterRevisionEffect
-              : WORKBENCH.characterCreateEffect}
-          </div>
+          {!staleCharacter && (
+            <div className={styles.effect}>
+              {characterMode === "revise"
+                ? WORKBENCH.characterRevisionEffect
+                : WORKBENCH.characterCreateEffect}
+            </div>
+          )}
           {WORKBENCH.characterProfileFields.map(([key, label]) => {
             if (!(key in characterFields)) return null;
             return (
@@ -533,14 +538,18 @@ function AdoptionCard({
                 <div className={styles.revisionLabel}>{label}</div>
                 {characterBefore && (
                   <>
-                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+                    <span className={styles.revisionLabel}>
+                      {staleCharacter ? WORKBENCH.characterAtProposal : WORKBENCH.adoptionRevisionBefore}
+                    </span>
                     <div className={styles.proseText}>
                       {characterFieldValue(key, characterBefore[key])}
                     </div>
-                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
+                    <span className={styles.revisionLabel}>
+                      {staleCharacter ? WORKBENCH.characterOriginalWords : WORKBENCH.adoptionRevisionAfter}
+                    </span>
                   </>
                 )}
-                {!(draft !== null && key === "summary") && (
+                {!(draft !== null && edit && key === "summary") && (
                   <div className={styles.proseText}>
                     {characterFieldValue(key, characterFields[key])}
                   </div>

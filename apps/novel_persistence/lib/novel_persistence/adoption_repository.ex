@@ -29,6 +29,7 @@ defmodule NovelPersistence.AdoptionRepository do
     ProseRepository,
     ReadingProjectionRepo,
     Repo,
+    WorkArchiveRepo,
     WorkStructureRepo
   }
 
@@ -356,11 +357,14 @@ defmodule NovelPersistence.AdoptionRepository do
   # The historical card must offer a discussion action, not a renamed write
   # command. If the target changes before the click, it must never write canon.
   defp reference_projection(entry, reason \\ "prose_creation_target_occupied") do
-    actions = Enum.filter(entry["available_actions"] || [], &(&1["action_type"] == "discard"))
-
     entry
     |> Map.put("attention_reason", reason)
-    |> Map.put("available_actions", [discussion_action(entry, entry["source_turn_ref"]) | actions])
+    |> offer_discussion(discussion_action(entry, entry["source_turn_ref"]))
+  end
+
+  defp offer_discussion(entry, action) do
+    actions = Enum.filter(entry["available_actions"] || [], &(&1["action_type"] == "discard"))
+    Map.put(entry, "available_actions", [action | actions])
   end
 
   defp revision_root(ref, sources, seen) do
@@ -755,6 +759,11 @@ defmodule NovelPersistence.AdoptionRepository do
             entry
         end
 
+      offered =
+        Enum.find(entry["available_actions"], fn available ->
+          available["action_id"] == action_id and available["action_type"] == action_type
+        end)
+
       cond do
         entry["adoption_status"] != "TENTATIVE" ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
@@ -762,14 +771,14 @@ defmodule NovelPersistence.AdoptionRepository do
         action_type in @attention_actions ->
           decide_attention(work_id, session_id, row, entry, action, attention, receipt)
 
-        not Enum.any?(entry["available_actions"], fn available ->
-          available["action_id"] == action_id and available["action_type"] == action_type
-        end) ->
+        is_nil(offered) ->
           {:error, :adoption_action_unavailable}
 
         action_type == "discuss_candidate" ->
           if is_nil(field(action, :payload)) do
-            reason = entry["attention_reason"] || "candidate_execution_unqualified"
+            reason =
+              offered["discussion_reason"] || entry["attention_reason"] ||
+                "candidate_execution_unqualified"
 
             details =
               case reason do
@@ -1126,6 +1135,52 @@ defmodule NovelPersistence.AdoptionRepository do
       end)
     end)
     |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
+    |> project_literal_revisions(work_id)
+  end
+
+  # Bind the old comparison to the same literary version used by adopt_character.
+  # Load the archive once, only if there is a literal revision with a write action.
+  defp project_literal_revisions(records, work_id) do
+    {projected, _} =
+      Enum.map_reduce(records, nil, fn {row, entry} = record, characters ->
+        case literal_revision_target(entry) do
+          {id, version} ->
+            characters = characters || Map.new(WorkArchiveRepo.characters(work_id), &{&1.id, &1})
+            current = CreativeMaterialRepo.version("character", characters[id])
+            projected = if current == version, do: entry, else: reconsider_literal(entry)
+            {{row, projected}, characters}
+
+          nil ->
+            {record, characters}
+        end
+      end)
+
+    projected
+  end
+
+  defp literal_revision_target(%{
+         "artifact_type" => "character_seed",
+         "payload" => %{"origin" => "author_verbatim", "mode" => "revise"} = payload,
+         "available_actions" => actions
+       }) do
+    with true <- Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])),
+         %{"kind" => "character", "ref" => "character:" <> id, "version" => version}
+         when is_binary(version) <- get_in(payload, ["revision", "basis"]) do
+      {id, version}
+    else
+      _ -> nil
+    end
+  end
+
+  defp literal_revision_target(_), do: nil
+
+  defp reconsider_literal(entry) do
+    action =
+      entry
+      |> discussion_action(entry["source_turn_ref"])
+      |> Map.put("discussion_reason", "character_revision_target_changed")
+
+    offer_discussion(entry, action)
   end
 
   defp available_actions(

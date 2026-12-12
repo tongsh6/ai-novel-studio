@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { AdoptionCards, AdoptionDecisionInbox } from "./AdoptionCards";
-import type { AdoptionInboxEntry } from "../../lib/schemas";
+import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/schemas";
 
 const candidate: AdoptionInboxEntry = {
   artifact_id: "art-1",
@@ -167,6 +167,36 @@ describe("AdoptionCards", () => {
       expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
       expect(html.match(/<button\b/g)).toHaveLength(1);
       expect(markup([idea], true, compact)).not.toContain("<button");
+    }
+  });
+
+  it("keeps the author's exact words and identifies the old comparison after a profile change", () => {
+    const original = AdoptionInboxEntrySchema.parse({
+      ...candidate,
+      artifact_type: "character_seed",
+      title: "周苇的身份",
+      payload: {
+        mode: "revise", origin: "author_verbatim", role: "渡口最后一名邮差",
+        revision: { target_name: "周苇", before: { role: "送信人" } },
+      },
+      available_actions: [{
+        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
+        source_turn_ref: "turn-1", target_ref: "art-1", enabled: true,
+        discussion_reason: "character_revision_target_changed",
+      }],
+    });
+    for (const compact of [false, true]) {
+      const html = markup([original], false, compact);
+      expect(html).toContain("人物档案已变");
+      expect(html).toContain("提案时的档案");
+      expect(html).toContain("送信人");
+      expect(html).toContain("你的原句");
+      expect(html).toContain("渡口最后一名邮差");
+      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
+      expect(html.match(/<button\b/g)).toHaveLength(1);
+      const history = markup([original], true, compact);
+      expect(history).toContain("人物档案已变");
+      expect(history).not.toContain("<button");
     }
   });
 

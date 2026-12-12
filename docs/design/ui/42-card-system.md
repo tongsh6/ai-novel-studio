@@ -144,6 +144,8 @@ UI 不得把 `next_action`、`action_type` 和按钮中文文案混成同一个�
 - 该交互对应 Pencil 原型
   `novel-studio.pen → 42§4-adoption-card-exclusive-choice (IIPsi)`。
 
+人物原句修订沿 [VS-04](../contracts/VS-04-adoption-boundary-contract-pack.md) 的现行动作投影。原目标版本已变化时，在原卡标明原提案中的档案内容与作者原句，说明档案变化且原句保留，提供「重新讨论」。仅按后端实际动作显示，保留已提供的暂放或恢复、舍弃等选择。只读仍见说明及原文，无写入入口。不得将原对照当作现行档案。
+
 ### 4.4 具有明确修改范围的正文候选编辑
 
 **2026-12-08 当前收敛架构实施裁决**：正文候选消费 VS-00M §6.2 的实际 `payload.mode`；`replace_segments` 的 `items` 带服务端派生的 `before`、`scene_seq`、唯一 item_id、目标引用和 replacement body。复用现 AdoptionCards 内联编辑、共享工作台/档案动作，不恢复旧 Dialog/卡片类型；每项显示实际原文和替换文本，操作范围按 mode 明示，局部项目一次原子采纳。编辑仅提交 `edited_items` 的原 item_id/body，其他三种 mode 及普通候选沿 `edited_content`；机器范围与版本不可编辑。未声明合法操作的历史候选不允许采纳，保留原文和舍弃。原始段落/换行通过正文文本呈现，内部引用不出现在作者标签。旧设计形状以下保留历史依据，不要求恢复旧模块、布局或字段。

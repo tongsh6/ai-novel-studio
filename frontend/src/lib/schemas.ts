@@ -41,6 +41,7 @@ export const AdoptionActionSchema = z.object({
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
   solution: AdoptedSolutionSchema.optional(),
+  discussion_reason: z.literal("character_revision_target_changed").optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 
@@ -485,6 +486,7 @@ export type StructureCorrectionAction = z.infer<typeof StructureCorrectionAction
 const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
   action_type: true,
+  discussion_reason: true,
 });
 const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [

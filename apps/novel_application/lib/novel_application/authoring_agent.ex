@@ -624,6 +624,10 @@ defmodule NovelApplication.AuthoringAgent do
   defp adoption_discussion_effect("prose_creation_target_occupied"),
     do: "所选候选拟创建的场已存在正式正文，原采纳未执行。按需读取原候选与当前正式章，协作处理采用意愿；不得重复创建或把待采纳稿当正式事实。"
 
+  defp adoption_discussion_effect("character_revision_target_changed"),
+    do:
+      "作者要求重新讨论原句。提案对应的人物档案版本已不匹配，原句未写入。按 candidate_ref 查阅原件，按原目标身份核对当前人物档案。保留作者原话，旧对照不能作为当前档案，讨论不授权写入。"
+
   defp adoption_discussion_effect("candidate_execution_unqualified"),
     do:
       "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_archive 的 pending 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"

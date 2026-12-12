@@ -254,6 +254,104 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
   end
 
+  test "a changed biography preserves a literal role for discussion without reauthorizing it" do
+    alias NovelDomain.AuthorLiteral
+    alias NovelPersistence.{CreativeMaterialRepo, InteractionRepo, WorkSessionRepo}
+
+    {:ok, work} = WorkRepo.create(%{title: "纸桥"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    person = %{"mode" => "create", "name" => "周苇", "role" => "送信人", "material_basis" => []}
+    {:ok, _} = adopt_fixture(work.id, %{artifact_type: "character_seed", payload: person})
+    [old] = WorkArchiveRepo.characters(work.id)
+    ref = "character:" <> old.id
+    target = %{"observation_ref" => "observation:person", "source_ref" => ref}
+
+    basis = %{
+      "kind" => "character",
+      "ref" => ref,
+      "version" => CreativeMaterialRepo.version("character", old)
+    }
+
+    revision = %{"basis" => basis, "target_name" => old.name}
+    line = "渡口  最后一名邮差"
+    text = "周苇的身份改成：“#{line}”"
+
+    {:ok, _} =
+      InteractionRepo.record_user_message(%{
+        work_id: work.id,
+        session_id: session.id,
+        turn_id: "original",
+        text: text
+      })
+
+    {:ok, fields, spans} =
+      AuthorLiteral.materialize(
+        "character_seed",
+        %{"revision" => target},
+        %{"role" => %{"quote" => line}},
+        text
+      )
+
+    literal =
+      Map.merge(fields, %{
+        "mode" => "revise",
+        "revision" => Map.put(revision, "before", %{"role" => old.role}),
+        "material_basis" => [],
+        "origin" => "author_verbatim",
+        "author_source" => %{
+          "ref" => "author_input:original",
+          "version" => 1,
+          "session_id" => session.id,
+          "work_id" => work.id,
+          "message_hash" => AuthorLiteral.hash(text),
+          "spans" => spans
+        }
+      })
+
+    {row, accept} = propose_fixture(work.id, %{artifact_type: "character_seed", payload: literal})
+    other = %{person | "name" => "陆鸣"}
+    {:ok, _} = adopt_fixture(work.id, %{artifact_type: "character_seed", payload: other})
+    [unchanged] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert accept in unchanged["available_actions"]
+
+    bio = %{
+      "mode" => "revise",
+      "revision" => Map.put(revision, "before", %{"summary" => old.summary}),
+      "material_basis" => [],
+      "summary" => "他从不拆开退信。"
+    }
+
+    {:ok, _} = adopt_fixture(work.id, %{artifact_type: "character_seed", payload: bio})
+    inbox = AdoptionRepository.inbox(work.id)
+    assert inbox.current_decision_count == 1
+    assert [entry] = inbox.pending_adoptions
+    assert entry["payload"] == literal
+    assert [discuss, defer] = entry["available_actions"]
+    assert discuss["action_type"] == "discuss_candidate"
+    assert defer["action_type"] == "defer_candidate"
+    assert discuss["discussion_reason"] == "character_revision_target_changed"
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, session.id, accept)
+
+    assert {:ok, %{action_status: "deferred"}} =
+             AdoptionRepository.decide(work.id, session.id, defer)
+
+    deferred = AdoptionRepository.inbox(work.id)
+    assert deferred.deferred_candidate_count == 1
+
+    command = Map.drop(discuss, ["enabled", "discussion_reason"])
+
+    assert {:error, {:adoption_discussion_required, source}} =
+             AdoptionRepository.decide(work.id, session.id, command)
+
+    assert source["reason"] == "character_revision_target_changed"
+    assert source["candidate_ref"] == "artifact:" <> accept["target_ref"]
+    assert source["source_turn_ref"] == row.turn_id
+    assert AdoptionRepository.inbox(work.id) == deferred
+    assert [%{role: "送信人", summary: "他从不拆开退信。"}] = WorkArchiveRepo.characters(work.id, old.id)
+  end
+
   test "proposal reuse resolves only the exact pending source and never a decided candidate" do
     {:ok, work} = WorkRepo.create(%{title: "重复提案来源"})
 
