@@ -1,6 +1,6 @@
 # B102 · 应用确定性能力的实际消费机制
 
-- 状态：**todo（2026-12-12，作者要求独立登记；CP0 实验设计与职责核定待启动）**。不是已冻结的新执行架构。
+- 状态：**暂停（2026-12-12 作者确认）**。保留原始失败和以下候选思路，暂不启动 CP0。先沿 B54 验证写作位置、原文和作者选择。其他领域出现可复现的共同应用缺口时再判断是否重启，不以调用率验收。
 - 来源：[B54 §7.3 真实原生/实模消费失败](B54-continuity-time-and-state.md#73-cp1a-真实原生实模消费验收2026-12-12f77efdc6未通过)，随后对真实请求、主 Agent、工具契约及完成语义的只读复核（基线 `cc735a8f`）。
 - 上游：[愿景与元原则](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[VS-00L](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md)、[B39](B39-evidence-seeking-authoring.md)、[B42](B42-model-behavior-evidence-tier.md)、[B91](B91-agent-turn-step-execution.md)、[B92](B92-creative-capability-effectiveness-audit.md)。排期唯一入口 [NEXT](../NEXT.md)。
 
@@ -43,4 +43,4 @@ B102 仅承接跨领域的**应用操作选择与实际结果消费**缺口。B5
 
 ## 6. 排期
 
-作者于2026-12-12要求登记并给编号，故立项 B102。P1 仍为唯一当前主线；B102 CP0/最小消费验证承接 B54 CP1a 已证阻断的下一步，完成必要证据后回 B54 实际时间消费及 CP1b 设计核定，再沿 S5 原义务推进；不将 B102 全批设为 P1 前置。其它独立候选和 B95 延期不变。此次只登记及建立交接，不启动 CP0 实验，不改生产代码、作品、模型配置，不新建数据库/工作树或启动桌面/模型。
+P1 为当前主线。B54 继续负责时间与场景的真实写作验收，本任务保留为独立研究候选，不阻塞后续创作。

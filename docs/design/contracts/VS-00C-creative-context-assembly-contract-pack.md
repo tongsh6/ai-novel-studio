@@ -2,6 +2,8 @@
 
 > 状态：draft for review（2026-06-13，rev3：要素模型上游接入 + 预算 profile 化 + VS-00D message layer 对齐）
 >
+> **2026-12-12 现行口径**　续写和回改依 §5。下文早期预算、注入模板及 CP2 方案保留设计沿革，写后章摘要已退役。已采纳正文、章纲、待采纳稿和历史回顾各自保留来源。
+>
 > 角色：本文是创作执行（写章/续写/重写等 prose_writing 类动作）上下文组装的 contract pack，关闭 `VS-00B-dialogue-context-grounding-contract-pack.md` §6 显式遗留的「上下文排序、去重和 token 打包策略」延期项。上游：`VS-00D-ai-guided-authoring-contract-pack.md`（AI 引导式创作三层 + message contract）与 `../08-novel-element-model.md`（小说要素模型）——上下文组装是要素模型四个消费面之一（上下文 = 要素模型在当前写作坐标上的投影）。本文不是 implementation plan，不直接授权代码实现；实现须按 §8 分期拆为 `tasks/slices/v3/` 下的 slice。
 >
 > 缘起：P1 狗粮长跑中「续写前文注入超出小上下文窗口模型 n_ctx」被以"尾部裁剪 2000 字"修复（`turn_execution_service.ex` `@prior_prose_max_chars`）。该修复方向部分符合设计（见 §3.4），但缺策略层、缺省略可解释性、缺 summary 替代——本文把"生成一章内容需要哪些元素组装给 AI"归正为设计驱动的契约。
@@ -28,7 +30,7 @@
 | `VS-00D` §4 | AIMessageEnvelope 按 call_site 投影 NovelLayer / WorkState / TurnGuidance；`prose_writing` 只展开写作坐标相关原则、作品状态和输出契约 | 本文的 CreativeDecisionPacket 是 `call_site=:prose_writing` 的专项 envelope，不是另一套总架构 |
 | `AU-03` SC-F1 | 长会话只带"最近 turn + session summary"，token 长度可控 | 会话维度的压缩已有最小实现（session summary）；本契约处理的是**作品正文维度**的同构问题 |
 | `AU-09` I3/I5/I6 | 只有 confirmed/stabilized 且 recallable 的记忆进普通召回；按当前 Work 隔离；有效期窗口影响召回 | 连续性层中 memory 部分沿用既有 recall 主链，不另起一套 |
-| `08-novel-element-model.md`（v3 上游） | 要素 × 层级 × 三态模型；上下文 = 要素模型在写作坐标上的投影；章计划/章摘要必须按要素分维度；分期依据是数据依赖与杠杆 | §3.1 分层的元素来源；CP2 摘要四栏与 CP4 章计划结构化的契约依据 |
+| `08-novel-element-model.md` | 按写作位置区分要素、层级和状态 | 章计划结构化与连续性依据见 §3.1、§5 |
 | `SU-01` SU-I2/SU-I4 | provider 选择经 Gateway；切换供应商不破坏已有对话和作品上下文 | 组装语义必须 provider 无关（VS00C-I7）；预算 profile 对接 provider registry |
 
 ### 1.2 v2 补充结论（v3 未展开处的细则）
@@ -42,8 +44,7 @@
 | `domain/26-context-assembly-policy.md` §14.4 | 禁止降级项：当前 target object、必要 worldrules、active brief、blocking behavior context | 任务元信息与目标章身份永不被预算挤掉 |
 | `domain/26-context-assembly-policy.md` §15.4 / §27.3 | 执行消费者默认权重 `structured objects > summaries > raw text excerpts` | 分层进入顺序与预算挤压顺序的依据 |
 | `domain/26-context-assembly-policy.md` §25 | 持久化要求：context assembly summary、selected/omitted source refs、downgrade notes；事件 `context_assembled` / `context_downgraded` | OmissionNote 留痕与业务日志事件命名依据 |
-| `domain/22-continuity-model.md` §10 | `chapter_summary` 是独立连续性/memory 对象（"对某一章内容的高信息密度压缩总结，用于检索、连续性维护和长跑续接"），**不是 chapter 偷塞一个 summary 字段**；adoption 7 态；maintenance → tentative → adoption → authoritative | §5 新对象的定义依据；与现有 `chapters.summary`（**计划摘要**）必须区分 |
-| `domain/22-continuity-model.md` §16/§17 | 连续性对象（chapter_summary 等）对续写/long-run resume 比原始对话历史更重要；resume 不依赖全量旧正文 | 跨章上下文以章摘要为主、原文 excerpt 为辅 |
+| `domain/22-continuity-model.md` §10、§16、§17 | 作者可按需回顾。跨章续写依赖指定版本的材料和实际覆盖 | §5 取代早期自动章摘要窗口 |
 | `domain/23-style-and-author-intent.md` §9 | 风格层优先级 `feedback_patch > local brief > parent brief > writing_preferences > style_sample derived cues` | 本期不建模风格对象（§9 defer），但分层顺序中保留风格层空位 |
 
 ### 1.3 两版关系判定
@@ -100,7 +101,7 @@ WorkspaceContext.context_fetcher_with_query/0   (persistence)
 | G2 | 前文裁剪预算 `@prior_prose_max_chars 2000` 写死在实现里 | v3 06 §5.3（token_budget 是 envelope 字段）、v2 26 §14 |
 | G3 | 被裁掉的前文凭空消失，无 summary 替代 | v2 26 §14.3（降级路径：原文 → summary） |
 | G4 | 省略不留痕：无 omission_notes、无 `context_downgraded` 事件、trace 不可解释 | v3 06 §5.3/§5.5/§7、`00c` #13、v2 26 §25 |
-| G5 | 无 `chapter_summary` 连续性对象（写后内容压缩）；跨章写作时模型对前面各章**写了什么**一无所知，只知道标题 | v2 22 §10/§16/§17 |
+| G5 | 早期跨章写作只能看到标题，无法知道前文写了什么。现按需查原文，记录实际范围 | §5、22 §10 |
 | G6 | 结构对象只进了标题列表（`current_chapters: [String.t()]`）；目标章的计划摘要（`chapters.summary`）、卷内位置（seq、前后章）未进入创作上下文 | v2 26 §8.2（结构对象优先）、21 对象模型 |
 | G7 | 无风格层对象（writing_preferences / brief / feedback_patch）；仅 work snapshot 的 `tone_preference` 字段间接进入 | v2 23（defer，见 §9） |
 | G8 | 组装策略八维度仅 relevance（memory recall 关键词）半落地 | v3 06 §5.4（defer 大部分，见 §9） |
@@ -116,7 +117,7 @@ WorkspaceContext.context_fetcher_with_query/0   (persistence)
 按 v2 26 §8.5/§15.3，续写时注入"本章尾部原文 excerpt"**正是设计要求的形态**——原文片段的职责就是局部文脉与上下句承接，"不是整本书"。该修复不是方向错误，而是缺三件设计件：
 
 1. **预算来自策略而非常量**（G2）；
-2. **被省略部分以 summary 替代**而非消失（G3 → 依赖 G5 的 chapter_summary）；
+2. 记录实际覆盖及未读部分，保留继续查阅原文的入口（G3、G5）。
 3. **省略可解释**：omission note + 降级事件 + trace（G4）。
 
 ---
@@ -148,7 +149,7 @@ CreativeDecisionPacket
 渲染规则：
 
 1. AI 只需要看到 author-safe 的文本投影；`packet_id`、`trace_ref`、`context_refs` 可只进入 trace，不必逐字塞进 prompt。
-2. `design_state_packet` 表示写前设计态（章计划、结构方向、作者意图）；`implemented_state_packet` 表示已采纳正文提炼出的事实态（章摘要、人物状态、连续性）；`progress_state_packet` 表示进度态（伏笔账、情绪曲线、承诺账的当前位置）。三者不得混成一段不可追溯文本。
+2. `design_state_packet` 表示写前设计态（章计划、结构方向、作者意图）；`implemented_state_packet` 表示已采纳正文及其有出处的事实、人物状态与连续性判断；`progress_state_packet` 表示进度态（伏笔账、情绪曲线、承诺账的当前位置）。三者不得混成一段不可追溯文本。
 3. `missing_policy_result` 必须先于 provider 调用产生。若结果为 block，则不得调用 AI；若为 degrade，则必须带 `omission_notes`。
 4. 现阶段实现可以仍然把各 packet 渲染为 `context_text`，但 contract 层必须按上述信封推演和验收。
 
@@ -211,7 +212,7 @@ WritingCoordinate
 
 当前实际缺口由 VS-00G 首例确认：`RequestIR.Observation` 已保留实际来源、版本、覆盖、原观察与供给资格；`CreativeMaterialBasis.bind` 已从实际供应的 `observation_ref/source_ref` 取得 `kind/ref/version/observation_refs`，`CreativeMaterialRepo.verify` 已按同作品当前材料 owner 校验局部版本；`AuthorContentTool`/`AuthorLiteral` 已证明作者实际原文的选择与复制；`AdoptionRepository` 已保存候选原件、裁决与实际对象 effect。新建 `propose_character` / `propose_world_setting` 却只有生成回执关联，没有所用文学材料的绑定。最小增量是将正文已有 `used_materials` 选择形状及 APP 派生 `material_basis` 复用于这两个现役候选工具，现有 create/revise、普通新增/replacement 和作者原文登记均沿原入口、原候选类型、原裁决事务。普通提案明确提供实际采用的来源选择，无需旧材料时为 `[]`；作者原文登记由原应用链提供真实 author_source，未使用其他材料无需模型代填依据。修订/替代的目标基线独立于生成依据，不能用其中一种代替另一种。具体共享 schema 复用及调用者收敛在实施时核全现役消费者；不接受模型自报版本、持久化依据或伪造 author_source。
 
-来源资格和披露：仅对真实本次可用观察中实际供应的内容取得依据，未读、过期、异作品、只有目录/摘要/候选回执的内容不冒充已读正文；`read_chapter` 有实际正文 segments、也可能含摘要和大纲，提炼声称依据原文时须对应实际原文覆盖；`search_prose` 仅证明实际命中片段，不能升格为全章。复用实际观察记录的范围与版本，候选可展示实际选择的章名、材料版本/覆盖和可回查的原观察片段；尚无绑定时诚实显示没有已绑定材料，不从生成 turn 或自由文本引述推导出处。可确认作者原文的内容另按现 author_source 保真；自由创作、作者口述后的整理或推断可以是未附旧材料依据的待采纳候选，不因缺少已写正文阻止创作。材料绑定证明真实供应和明确选择，不证明模型的解释、推理或全文每句均正确，不以词表、引文匹配硬猜作者意图或增加强制盘点模式；有事实和推断混合的提案必须让作者能区别，未定谜底不冒充事实。
+来源资格和披露：仅对真实本次可用观察中实际供应的内容取得依据，未读、过期、异作品、只有目录/摘要/候选回执的内容不冒充已读正文；`read_chapter` 按页提供实际正文 segments 和可选章纲，提炼声称依据原文时须对应实际原文覆盖；`search_prose` 仅证明实际命中片段，不能升格为全章。复用实际观察记录的范围与版本，候选可展示实际选择的章名、材料版本/覆盖和可回查的原观察片段；尚无绑定时诚实显示没有已绑定材料，不从生成 turn 或自由文本引述推导出处。可确认作者原文的内容另按现 author_source 保真；自由创作、作者口述后的整理或推断可以是未附旧材料依据的待采纳候选，不因缺少已写正文阻止创作。材料绑定证明真实供应和明确选择，不证明模型的解释、推理或全文每句均正确，不以词表、引文匹配硬猜作者意图或增加强制盘点模式；有事实和推断混合的提案必须让作者能区别，未定谜底不冒充事实。
 
 采纳语义见 [VS-04 现行采纳](VS-04-adoption-boundary-contract-pack.md#现行采纳重传与替代)：APP 在候选准备及实际写入前复用既有材料版本复核；失效保留原提案/证据，明确需重新核实，不静默移除依据、换绑新版本或覆盖作者原文。作者可独立确认新的虚构设定，不需要借失效引用取得权威。来源是生成时的证据关系，不是永久依附源正文的身份；正式设定之后与正文发生矛盾，依真实修订与 B67 既有责任核对，不自动降级、删除、重写或扩散版本锁。实际候选及采纳记录是来源历史的已有 owner，利用实际 adopted_effect 的对象身份回查原记录，先核现有历史读取和档案展示是否满足作者复核，不默认给 Character/MemoryItem 再复制来源字段、建新表或全局依赖图。
 
@@ -340,8 +341,8 @@ ReaderEffectBrief
 | severity | 含义 | 例子 | 处理 |
 |---|---|---|---|
 | `block` | 缺失会导致写错对象或静默污染权威状态 | 重写但目标章不存在；确认执行但找不到原计划/原作者输入 | 不调用 AI，返回可解释失败或请求作者确认 |
-| `high_risk_confirm` | 可继续但需要作者知道风险 | 世界规则冲突、必要前文摘要 stale、续写目标正文为空但章已标记有正文 | 进入确认/澄清路径，trace 记录风险 |
-| `degrade_with_note` | 可降级执行且有替代物 | 原文超预算，以 chapter_summary 替代；旧对话被 session summary 替代 | 调用 AI，写 OmissionNote + replacement |
+| `high_risk_confirm` | 可继续但需要作者知道风险 | 世界规则冲突、所依据的前文版本已变化、续写目标正文为空但章已标记有正文 | 进入确认/澄清路径，trace 记录风险 |
+| `degrade_with_note` | 有限覆盖也足以完成当前任务 | 原文分页，已标明实读范围和未读部分 | 保留真实范围及后续读页入口 |
 | `omit_with_trace` | 低风险省略 | 无关记忆、过期运行态、debug-only 材料 | 调用 AI，写 OmissionNote |
 | `design_missing`（VS-00G 扩展） | 承重设计态对象"该建未建"（非"作品还没写到"，是系统级从未物化） | 已写数十章但无 PROTAGONIST 角色；无全书骨架 | 按 manifest 处置：缺席守则注入 / 暂用态注入 / 记 design_missing 供负债规则消费；不阻断但留痕 |
 
@@ -371,17 +372,17 @@ CreativeOutputSelfReport
 |---|---|---|
 | L1 任务元信息 | `WritingCoordinate` + creative_brief：动作摘要 + 目标字数 + 作者输入原文 | creative_brief【已有】；坐标【新】CP0 |
 | L2 目标结构对象与方向 | 目标章 title + seq + **计划摘要**（`chapters.summary`）+ 卷内位置（前一章/后一章标题）；章计划结构化（CP4）后，计划摘要升级为要素四件套方向信息（章功能 / 目标四件套 / 情绪定位 / 断章要求，`08` E18-E22）；并投影 `ReaderEffectBrief` 的章级目标 | 【新】CP3 / CP4 / CP5 |
-| L3 连续性层 | (a) 目标章之前最近 N 章的 `chapter_summary`（写后内容压缩，N 由策略定，CP2 当前默认 15），作为跨章实现态窗口；(b) 相关 confirmed/recallable memory（伏笔/规则/设定）；按设计态/实现态/进度态拆分渲染，不混为一段"背景" | (a)【新】CP2；(b)【已有】AU-09 recall 主链 |
+| L3 连续性层 | 按实际位置和当前目标查证章节、设定、人物、伏笔和已确认决定。原文、计划、试稿及推断分别说明 | §5 |
 | L4 风格与作者意图层 | 作品 snapshot 风格字段（tone_preference 等）；写作守则（provider 层 `@prose_writing_guidelines`）；后续 style 对象补齐时挂接 style_intent_packet | 【已有最小形态】；style 对象【空位】§9 |
-| L5 局部原文 excerpt | 仅 continuation/rewrite：目标章已采纳正文**尾部 excerpt**，预算由策略给出；超预算部分以该章 `chapter_summary` 替代并产生 OmissionNote | 裁剪【已有】→ 策略化 CP1；summary 替代 CP2 |
+| L5 局部原文 excerpt | 续写或修订时按需读取所指版本的原文，保留实际页范围和后续定位 | §5 |
 | L6 近期运行态 | conversation_summary（含 session 早期摘要）、open_behavior_summary | 【已有】 |
 
 挤压规则（预算不足时，对齐 v2 26 §14.2/§14.3/§15.4）：
 
 - 优先保全：L1、L2（目标章身份与计划摘要永不挤掉——26 §14.4 禁降级项）；
-- 先挤 L5（原文 excerpt 缩短 → 由 L3(a) summary 兜底）；
+- 缩短 L5 时保留原文定位和实际范围。
 - 再挤 L6（近期对话直接省略，记 OmissionNote）；
-- L3 summary 只可整条省略不可截断（截断的摘要比没有更危险），省略记 OmissionNote。
+- 缺少必要材料时按需回查，不用回顾代替未取得的原文。
 
 ### 3.2 AssemblyPolicy（最小冻结字段，预算按 provider profile 参数化）
 
@@ -392,17 +393,16 @@ AssemblyPolicy
   policy_id            : string（trace 引用用，如 "prose_writing/floor_v2"、"prose_writing/large_v2"）
   consumer             : :tool | :planner（本期只冻结 :tool 的 prose_writing profile）
   excerpt_budget_chars : integer（L5 预算）
-  summary_window       : integer（L3(a) 最近 N 章）
   context_budget_chars : integer | nil（context_text 总预算上限；nil = 不设全局上限）
 ```
 
 profile 矩阵（初始档位，数值属"暂不冻结"内容，落地时按 provider 实测调整）：
 
-| 档位 | 适用 provider | excerpt_budget_chars | summary_window |
-|---|---|---|---|
-| floor（地板档） | lmstudio / deterministic provider | 2000（迁移自 `@prior_prose_max_chars`，作为档位参数而非设计常量） | 15 |
-| standard | 中等窗口 | 整章或 8000+ | 15 |
-| large | anthropic / deepseek 大窗口 | 整章全文 | 15 |
+| 档位 | 适用 provider | excerpt_budget_chars |
+|---|---|---|
+| floor（地板档） | lmstudio / deterministic provider | 2000（迁移自 `@prior_prose_max_chars`，作为档位参数而非设计常量） |
+| standard | 中等窗口 | 整章或 8000+ |
+| large | anthropic / deepseek 大窗口 | 整章全文 |
 
 规则：
 
@@ -417,7 +417,7 @@ profile 矩阵（初始档位，数值属"暂不冻结"内容，落地时按 pro
 OmissionNote
   source      : string（被省略对象，如 "prior_prose:第三章"、"conversation_summary"）
   reason      : :budget_limited | :irrelevant | :stale（v3 06 §5.5 枚举子集）
-  replacement : string | nil（替代物描述，如 "chapter_summary:第三章"；nil = 无替代直接省略）
+  replacement : string | nil（如有替代材料，记录其实际来源与适用范围）
 ```
 
 去向：
@@ -538,15 +538,17 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 pending 目录保持真实交付/当前注意力顺序、候选 identity/type/adoption_status、真实修订来源、提案位置、决策组、实际关注原因与已采纳后继方案；仅供应必要字段，禁止混入正文或完整 payload。空目录无虚构 ref；不存在作品不可用。定点详情直接供应现 pending_creative_candidate 的原件对象，嵌套字段/数组依现事实分片规则，不编码再截 JSON；候选身份、真实来源及原文学内容不变。目录及详情无 material_version、无正式文学资格，重新讨论不复活旧操作资格；继续使用 VS-04 采纳/重议边界。保留既有历史证据中实际原文和 byte_range 的只读展示；无旧新生产兼容分支，不迁造历史事实。退役字符页/page_stop 与只验证其人为分隔/偏移的旧测试和未提交 CRLF 补丁，迁移独立判据到真实 facts：同名/身份、原文含 CRLF/Unicode/标记、短对象完整分页、长对象同版连续供给、局部版本/快照变更、错 selector、真实旧证据、目录不授资格；不得删其它正文/作者原文/搜索的真实文本范围。沿用18000字节 facts 数组预算，不另造容量/存储机制。
 
+正文试稿沿 [VS-04](VS-04-adoption-boundary-contract-pack.md) 的 `read_prose_candidate/v3`。普通候选保留原文分页。局部替换只供应原提案中的改动，按既有 MaterialPage 分页，保留源章基线、原始范围、改前和改后文字。作者可比较试稿，正式正文须独立取得。
+
 ## 4. 不变量（本契约保护的）
 
 | 编号 | 不变量 | 来源 |
 |---|---|---|
-| VS00C-I1 | 创作上下文不是全量 dump：任何单轮 prose_writing 的 context_text 不包含整本书正文；跨章信息只能以 summary/结构对象形态进入 | v3 06 §18、`00c` #13 |
+| VS00C-I1 | 仅按需要供应实际材料，跨章节可按页查原文，记录真实来源、版本与覆盖 | 愿景 §2.4、§5 |
 | VS00C-I2 | 省略必须可解释：凡是"存在但未进入上下文"的目标章正文/近期对话，必有 OmissionNote + 降级事件，trace 可回答"为什么没带" | v3 06 §5.3/§5.5、v2 26 §19/§25 |
 | VS00C-I3 | 预算策略驱动：上下文长度控制只能经 AssemblyPolicy，实现内不得再出现裁剪 magic number | v3 06 §5.3、v2 26 §14 |
-| VS00C-I4 | structured > summary > excerpt：预算挤压先挤原文、后挤摘要，永不挤掉目标章身份与计划摘要 | v2 26 §15.4/§14.4 |
-| VS00C-I5 | chapter_summary 是写后压缩的独立对象，走 tentative → adoption → authoritative；未采纳的摘要不进入普通创作上下文 | v2 22 §10/§14、v3 ADR-0010 采纳边界 |
+| VS00C-I4 | 写作位置、版本与实际读到的文字不得混淆。省略时保留未覆盖范围和续读入口 | §5 |
+| VS00C-I5 | 采纳不触发写后章摘要。旧观察按原样回看，历史版本不能证明现行正文 | §5、22 §10 |
 | VS00C-I6 | 既有 I1/I2/I3 场景不变量与 real.ex 三锚点（用户创作简述：/上下文：/重要：）不被破坏：本契约只改 context_text **内容**，不改 prompt 模板锚点结构 | AGENTS.md 场景化验收不变量 |
 | VS00C-I7 | 组装语义与 provider 无关：分层结构、挤压顺序、权威性过滤对所有 provider 一致；profile 只参数化预算与渲染。切换 provider 不改变"带什么、按什么顺序、谁先被挤掉"，只改变裁切线位置 | SU-01 SU-I4、`08` §2.2 |
 | VS00C-I8 | 写作坐标先于上下文：prose_writing 调用必须先确定 WritingCoordinate，再按坐标投影要素；不得从 prompt 文本临时猜目标 | `08` §7、v2 28、v3 01 |
@@ -589,8 +591,8 @@ pending 目录保持真实交付/当前注意力顺序、候选 identity/type/ad
 ## 7. 与既有机制的关系
 
 - **AU-03 长会话压缩（SC-F1）**：会话维度的"最近 turn + session 早期摘要"已有最小实现；本契约是**作品正文维度**的同构治理，复用其"摘要是派生物、原文仍可查"原则，不动其实现。
-- **AU-09 memory recall**：L3(b) 直接沿用 `context_fetcher_with_query` 召回主链与 reference log；chapter_summary **不进** memory_items（它是连续性对象，22 §16 中是 warm tier 的*来源*，不是治理记忆本身），避免双轨。
-- **VS-00B**：ContextSourceRef/trace 绑定机制沿用；chapter_summary 进入上下文时产生 `source_type: :current_work`（或经 ADR 评审新增 `:continuity`——见 §10）。
+- **AU-09 memory recall**　已确认记忆保留原有范围和来源，旧自动章摘要不转入记忆。
+- **VS-00B**　保留作品来源与覆盖。对前文的判断可追溯到相应版本。
 - **导出/阅读投影**：`ReadingProjectionRepo.accepted_chapter_prose/2` 仍是正文单一源；摘要绝不反向污染正文投影。
 
 ---
@@ -599,7 +601,7 @@ pending 目录保持真实交付/当前注意力顺序、候选 identity/type/ad
 
 > 每个 CP 须按承重七问补 slice 设计后才可编码；本节冻结范围与验收方向，不替代 slice 文档。
 >
-> 分期依据是**数据依赖与杠杆率**（`08` §8 同一原则），与当前接入模型的能力无关：CP0 先冻结坐标与缺失策略；CP1 不引入新对象先把既有裁剪策略化；CP2 依赖采纳链路产出摘要数据；CP3 依赖 fetcher 结构化；CP4 依赖规划链路改造；CP5 把读者效果与质量预检接入创作输出闭环。
+> 分期依据是**数据依赖与杠杆率**（`08` §8 同一原则），与当前接入模型的能力无关：CP0 先冻结坐标与缺失策略；CP1 不引入新对象先把既有裁剪策略化；CP2 自动章摘要已退役；CP3 依赖 fetcher 结构化；CP4 依赖规划链路改造；CP5 把读者效果与质量预检接入创作输出闭环。
 
 ### CP0 — WritingCoordinate + MissingPolicyResult（先把"这一轮到底在写哪里"固化）
 
@@ -609,16 +611,13 @@ pending 目录保持真实交付/当前注意力顺序、候选 identity/type/ad
 
 ### CP1 — 策略化省略 + 预算 profile 化 + 缺失上下文归正（零新对象，把"补丁"升级为设计件）
 
-- **范围**：AssemblyPolicy/OmissionNote struct；`@prior_prose_max_chars` 迁入 policy 并落为 §3.2 profile 矩阵（profile 由 application 从 Gateway provider registry 的当前 provider/model 解析，地板档初值 2000）；tail_slice 截断产生 OmissionNote（reason=:budget_limited，replacement=nil——本期尚无摘要）；`context.downgrade.done` 事件 + trace_summary 透出；`context.assemble.done` 增加 omission_count/assembly_policy_id；**确认派发路径与正常路径同源组装**（`handle_confirmation_dispatch` 重新组装 DialogueContext、注入 chapter_prose_reader、恢复原轮作者输入——恢复来源由 slice 设计定，关 G9）；**fetcher 异常 fallback 为明确空上下文 + trace warning**（关 G10 / AU-03 GAP-08）。
+- **范围**：AssemblyPolicy/OmissionNote struct；`@prior_prose_max_chars` 迁入 policy 并落为 §3.2 profile 矩阵（profile 由 application 从 Gateway provider registry 的当前 provider/model 解析，地板档初值 2000）；tail_slice 截断产生 OmissionNote（reason=:budget_limited，replacement=nil）；`context.downgrade.done` 事件 + trace_summary 透出；`context.assemble.done` 增加 omission_count/assembly_policy_id；**确认派发路径与正常路径同源组装**（`handle_confirmation_dispatch` 重新组装 DialogueContext、注入 chapter_prose_reader、恢复原轮作者输入——恢复来源由 slice 设计定，关 G9）；**fetcher 异常 fallback 为明确空上下文 + trace warning**（关 G10 / AU-03 GAP-08）。
 - **Proof**：单测断言截断必产 note/事件、不截断不产；不同 provider 配置下解析出不同 policy_id 且写入 trace（VS00C-I7 的最小证明）；确认路径执行的 prompt 含与直接路径同源的上下文段（重写已有正文章时 prior_prose 非空）；fetcher 抛错时 turn 不崩且回复诚实说明读不到背景；确定性 provider 全链路跑 I1/I2/I3 不破；外部 driver 从日志/trace 断言降级事件出现在真实 wire。
-- **Gap 关闭**：G2、G4、G9、G10（G3 留待 CP2 填 replacement）。
+- **Gap 关闭**　G2、G4、G9、G10。G3 现按 §5 核实读范围。
 
-### CP2 — chapter_summary 对象与续写摘要兜底
+### CP2 — 自动章摘要方案退役（2026-12-12）
 
-- **范围**：schema/migration/repo/领域状态流转；正文采纳后 maintenance 产 tentative → 采纳路径（按 ADR-0010 定自动/确认档位）；L5 截断时 replacement 填该章摘要、L3(a) 注入目标章之前最近 N 章摘要；fetcher 扩展。
-- **Proof**：续写一个 >预算 长章时 prompt 含「摘要 + 尾部 excerpt + OmissionNote(replacement=摘要)」三件套；写作目标章前存在已采纳章节摘要时，prompt 含 L3(a) 连续性窗口（CP2 当前默认最近 15 章，不能把后章或当前章摘要带入，窗口值必须来自 `AssemblyPolicy.summary_window`）；正文重写后旧摘要 SUPERSEDED；摘要生成失败不阻断采纳；dogfood 长跑在当前 provider 上下文容量配置下连续累积超长章不再 HTTP 400 且衔接质量可人工抽查。
-- **诚实边界**：CP2 只解决“前面已写了什么”的实现态连续性，不证明写第 N 章首稿已经有完整创作方向。首稿完备上下文还依赖 CP3 的目标章计划摘要/卷内位置、CP4 的 E18-E22 结构化章方向，以及 CP5 的 ReaderEffectBrief。
-- **Gap 关闭**：G3、G5。
+此前希望用自动压缩替代未读正文。现以 §5 规定的按需回查、可见版本与覆盖履行 G3、G5。旧稿实际选择的材料仍按原版本核对。真实作者体验由 [B54 §7.4](../../../tasks/slices/B54-continuity-time-and-state.md) 跟踪。
 
 ### CP3 — 结构对象分层进入创作上下文
 
@@ -646,7 +645,7 @@ pending 目录保持真实交付/当前注意力顺序、候选 identity/type/ad
 |---|---|
 | 风格层对象（style_sample / writing_preferences / brief / feedback_patch） | 后续独立 contract pack（v2 23 全文为依据）。defer 理由：独立的对象体系、优先级规则与采纳路径，超出上下文组装单一消费面——**不是**因当前模型能力或"质量后置"（该排期决策不构成设计约束） |
 | state_snapshot / timeline_event / foreshadowing 独立对象 | 22 其余对象；伏笔/规则现以 memory_items 承载已满足 P1 |
-| 五本账对象化（弧光/冲突/信息/情绪曲线/承诺）与三态对账机制 | `08` NEM-GAP-05/06，独立 contract pack（依赖 CP2/CP4 的提炼与规划数据基础） |
+| 五本账对象化（弧光/冲突/信息/情绪曲线/承诺）与三态对账机制 | `08` NEM-GAP-05/06，独立 contract pack（依实际作品来源与规划数据核定） |
 | 场级 craft 槽（场景目标/出场人物议程/情绪） | `08` NEM-GAP-04，接续既有创作槽位方向（目标字数槽同型），属规划/槽捕获链路而非上下文组装 |
 | 组装八维度中 relevance ranking（embedding）、sensitivity、risk 完整落地 | memory/context policy 后续 slice（VS-00B §6 同源延期） |
 | per-consumer ContextPacket 全集与 planner_context 重构 | v3 06 §20 ADR 候选成熟后 |
@@ -658,31 +657,13 @@ pending 目录保持真实交付/当前注意力顺序、候选 identity/type/ad
 ## 10. ADR 候选
 
 1. **DialogueContext v3 envelope**（v3 06 §20 已列）：omission_notes / assembly_policy_ref 字段进入 envelope 的正式冻结——CP1 落地后提。
-2. **ContextSourceRef.source_type 是否新增 `:continuity`**：chapter_summary 进上下文时归 `:current_work` 还是独立来源类型——CP2 slice 设计时定，倾向新增（作者可见 why 面板能区分"作品背景"与"前章摘要"）。
-3. **chapter_summary 的采纳档位**（自动采纳 vs 并入正文采纳回执 vs 独立确认）：CP2 slice 按 ADR-0010 边界提案。
+2. 原第 2、3 项有关自动章摘要的来源类型与采纳档位随 CP2 退役。
 4. **WritingCoordinate 成为 DialogueFrame 一等字段**：坐标由 Planner 产出还是 ContextAssembler 推导，需在 CP0 slice 后冻结。
 5. **CreativeDecisionPacket / CreativeOutputSelfReport**：是否升级为 schema SSOT，及哪些字段进入 provider JSON contract，需在 CP5 前提 ADR。
 6. **MissingPolicyResult 严重度枚举**：block / confirm / degrade / omit 是否作为跨 capability 通用枚举，需与 v3 06 context policy 对齐。
 
 ---
 
-## 11. 验收命令方向（slice 落地时具体化）
+## 11. 验收入口
 
-```bash
-# CP0
-mix test apps/novel_application/test/novel_application/dialogue_gateway_test.exs
-mix test apps/novel_application/test/novel_application/context_assembler_test.exs
-
-# CP1
-mix test apps/novel_application/test/novel_application/context_assembler_test.exs
-mix test apps/novel_application/test/novel_application/turn_execution_service_test.exs
-MIX_ENV=test mix run scripts/scenario_invariants/run_i{1,2,3}_*.exs
-
-# CP2/CP3：外部自动化驱动真实页面（场景化验收红线）
-bash scripts/tauri_slice_verify.sh <cp2-continuation-summary-slice>
-bash scripts/dogfood_run.sh --resume --target-words ...   # 长章续写不再受 n_ctx 限制的真实证据
-
-# CP5
-mix test apps/novel_application/test/novel_application/creative_decision_packet_test.exs
-bash scripts/tauri_slice_verify.sh <cp5-reader-effect-brief-slice>
-```
+按仓库现役验证入口执行。原文分页、有效来源、跨会话候选、作者裁决及回看由实际产品测试直接验证。桌面使用外部操作真实 Tauri 窗口，核对候选和正式稿、实际请求、阅读反馈与后续创作。实测边界及未完成项见 [B54 §7.4](../../../tasks/slices/B54-continuity-time-and-state.md#74-统一创作-agent-的续写依据2026-12-12进行中)。
