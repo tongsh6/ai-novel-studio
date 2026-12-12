@@ -1512,17 +1512,20 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_readiness_probe_detects_listening_and_closed_ports() {
+    fn sidecar_readiness_probe_requires_a_listening_port() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
+        let addr = listener.local_addr().expect("addr");
+        // 已连接的客户端持有本端端口但不监听。释放监听端口后，原编号可能被复用。
+        let client = std::net::TcpStream::connect(addr).expect("connect");
+        let client_port = client.local_addr().expect("client addr").port();
         assert!(
-            super::wait_for_sidecar_port(port, std::time::Duration::from_secs(1)).is_ok(),
+            super::wait_for_sidecar_port(addr.port(), std::time::Duration::from_secs(1)).is_ok(),
             "listening port should be ready"
         );
-        drop(listener);
-
-        let closed = super::wait_for_sidecar_port(port, std::time::Duration::from_millis(300));
-        assert!(closed.is_err(), "closed port must not report ready");
+        assert!(
+            super::wait_for_sidecar_port(client_port, std::time::Duration::from_millis(300)).is_err(),
+            "a non-listening port must not report ready"
+        );
     }
 
     #[test]
