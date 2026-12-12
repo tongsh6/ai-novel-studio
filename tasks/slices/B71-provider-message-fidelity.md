@@ -11,6 +11,10 @@
 
 SessionHistory → RequestIR → Gateway/三类协议投影 → AuthoringAgent 提交 → ConversationTimeline。区分同调用的公开叙事预览接管、真正不同调用的同文内容以及工具候选正文。12 月 9 日同源接管专项另见 R19 末节，原生与 SQLite 事务证据以该节的真实进度为准。B71 保留工具正文预览、观察消费和 CP5 等独有义务，G3/G5 与官方传输由 B82 负责，不能把 UI 文本相同当重复投递。
 
+**2026-12-13 [P1 文本判断复核](VS00D-G-GAP-RECONCILIATION.md#从作者要做的决定复核采纳流程)，基线 `539080f5`。** `AuthorProseStream.feed` 在字节流中找首个 `"body"`。无库传入 `{"extra":{"body":"题注"},"body":"正文"}` 得“题注”，传入普通叙述 `这段样例写着 "body":"草稿"。` 得“草稿”，只有简单对照 `{"body":"正文"}` 得到预期。`SSEStream` 和 `AdapterExecution` 仍构造 `author_content_delta`，当前 `AuthoringAgent.call_provider` 取的是 `author_narrative_delta`。已证提取不可靠，未证桌面曾误显。随本节工具正文预览先核事件及计时的真实消费者。无用途则移除该提取及专属资产，有用途则绑定真实调用、产物与字段，按协议结构读取。核嵌套字段、引用示例和跨块交付，真实桌面预览须与所选正文一致，公开叙事不得受影响。
+
+同次纯函数复核中，`AgentEvent.new` 与 `ProviderEvent.new` 均将显式 `visibility: "unknown"` 解释为 `:author`，`"internal"` 则保留内部范围。构造时的归一化先于校验。当前生产者使用已知值或既定缺省，未见有错值输入并外显的证据。随事件可见性核查区分省略与非法值，显式非法值不得扩大可见范围。针对结构化载荷键的检查可保留，不扫描作者正文推断可见性。
+
 **2026-12-10 治理关联发现（静态证据，未做真实运行复现）**：现 AuthoringAgent.handle_model_result 从实际 Result.tool_calls 另行构造 call block，未显式转交 adapter 已给出的 raw_arguments/provider_call_id；旧 RequestIR.append_assistant_result 的参数保真及身份归一仅由测试调用，不足以证明真实主链持久化。现开发库只读统计有14个带 raw_arguments 的历史工具块，不能删除历史读取契约。承接本卡原始参数、调用关联及后续请求保真义务；核现役传输生产者、真实可达的重复/缺失原生ID、参数拒绝与持久回放后，裁定复用还是退役旧构造机制。暂不据静态差异宣称复现失败，不新增数据库或测试框架。
 
 **2026-12-10 关联治理实施（局部验证通过，真实事务仍待验）**：AuthoringAgent 实际响应复用 ToolCalls.blocks/3，完整历史保证调用身份唯一，实际供应定义决定工具版本；执行与持久化共用同一块，保留原始参数、原生 ID 映射、pcall/prun 和 provider_state。SessionHistory hydrate 保留 provider_call_id。非法 JSON 解析为 nil 后直接返回 invalid_tool_arguments，不进入工具业务；不同错误原文不冒充相同拒绝。现役 SSE 拒绝缺失/非法及同响应重复 ID，退役旧 append_assistant_result 和独立结果归一。Job wc_job_MPK06mSKSBOmmCdC：Common 91/91、Agent 132/132；Application SessionHistory 12/12、直接拒绝 nil 参数通过。另实际组合 native_tool_call → ToolCalls.blocks → AgentTools.execute → select_supply → Chat 投影，核原始错误参数、对应拒绝与 call_id，Repo 未启动，exit 0。已有 AuthoringAgent 纠正场景更新为复用原生 ID 与持久回查，仅编译，未获建库批准不执行。未调用真实模型或重验桌面；B71/B82/R19 原取证义务不冒签。

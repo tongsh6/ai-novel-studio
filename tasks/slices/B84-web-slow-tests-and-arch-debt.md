@@ -125,6 +125,13 @@
 
 **2026-12-10 任务池转交（作者确认）**：第十三、十四批发现的独立产品问题已有唯一执行落点：[SU01 保存与恢复](SU01-file-level-closure.md#现役模型配置保存与恢复)、[SU03 昵称必要性](SU03-file-level-closure.md#助手昵称的现役产品必要性)、[SU04 启动反馈](SU04-desktop-sidecar-packaging.md#现役启动失败反馈)。已按现有 NEXT 与全任务池索引补位，分别明确 B85/B88 协作边界；原 B91 当前选择保留。后续状态和关闭证据只回对应责任卡，不在 B84 新建实施批次或镜像状态；转交不等于修复。
 
+## 文本匹配与现役消费者复核
+
+2026-12-13 [P1 全面检查](VS00D-G-GAP-RECONCILIATION.md#从作者要做的决定复核采纳流程)，基线 `539080f5`。下列发现随相应组件和验证资产治理核销，不改变先前批次结论。
+
+- `AuthorVisible.Text.validate_narrative` 按禁用词表和模式检查整段文字。无库传入“他的暗号是 chapter:secret。”会返回 `:author_visible_narrative_invalid`。现役生产代码未找到该函数或 `NovelFoundation.parse_ordinal` 的调用，未证小说被过滤。`transcriptCompactionView` 的两条正则只处理来源名称，当前 `AuthoringAgent` 提供固定名称“已查阅的创作资料”。清理前核公共导出和事件来源，退役无消费者的专用规则与陈旧说明，保留现役名称映射及真实的来源保护。
+- `authoring_agent_test.exs` 和 `gateway_test.exs` 分别在序列化后的整组消息或请求体中找“不用打斗，改用对话”“原始较长窗口”来决定模拟回复或计数。历史引用同句也可能命中。前者另有用户消息块断言，不能据此宣判测试无效。随对应资产复核时用旧轮同词、新轮改述作反例，核实际用户块、选中窗口与交付事件。保留验证原文逐字保真的断言。
+
 ## 延期部分的资源与证明
 
 原批次证据按原平台保留。当前业务测试只验证实际产品，真实 Tauri、sidecar、数据库各按明确 owner 和本次授权释放；不为旧 driver/fixture 增建自测或历史库。Windows/Linux、打包、外部 CI 及独立工程债仍按原条件分别留缺口。
