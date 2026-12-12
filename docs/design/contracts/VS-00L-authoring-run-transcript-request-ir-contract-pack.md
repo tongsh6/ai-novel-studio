@@ -495,7 +495,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 ### 16.6 独立计划与使命的同一会话边界
 
 - **2026-11-08 ADR-0035 落地说明（判据不变）**：canonical 会话边界的作用域是**会话**（session）：同 session 跨 turn 连续运行历史是唯一上下文主体，AgentRun 是该历史中的执行段。独立计划/使命与判断仍写入**同一会话 canonical 历史**（消息以 `run_id` 归因到执行段）；「已有会话保留全部消息」在会话级成立；新阶段必须追加该角色完整规则、scope 与工具目录的规则不变。实施待 B81 CP1–CP6；未实现前不代签。
-- [`RequestIR.Operation`](../../../apps/novel_common/lib/novel_common/request_ir/operation.ex) 是计划、使命、创作与评审共用的纯阶段构造器，将稳定角色/规则/输出契约与动态目标/材料分开。[`AuthoringOperation`](../../../apps/novel_application/lib/novel_application/authoring_operation.ex) 负责从真实 run/snapshot 派生 IR、补当前权限/预算及领域校验结果。已有会话保留全部消息，新阶段必须追加该角色完整规则（不能依赖首阶段恰好是同一角色），并追加 scope 与工具目录；没有会话时仅明确提供的作者原话可独立成为 user，应用目标不冒充作者消息。
+- 统一主 Agent 通过 SessionHistory 准备真实作者输入和作用范围。自动章摘要退出后，删除专用独立文本请求构造器。操作作用域及历史记录仍沿各自契约处理。
 - 独立 draft/revise 与 chapter/planning mission 复用 `NativeToolExchange`；每次响应、原始参数、原生校验及实际调用数同源。计划的传输重试与结构纠正共享一次额度，使命保留既有“传输失败直接返回、结构错误最多纠正一次”语义；不得用重新拼接 user 文本的第二协议重试。
 - 计划/使命的领域校验成功后，应用追加 passed validation（非执行授权、非采纳），成功与失败 meta 均携带更新的 canonical transcript 与实际 provider_call_count。预检未发请求为零，传输失败同样记真实调用。
 - AgentRun 在执行后续 step **之前**将规划结果的会话放入同一快照；step 结果只在缺少更新会话时继承此前会话，禁止旧 planner meta 覆盖新 writer/mission 历史。终局、预算停止与失败亦须保存已发生的计划事实。
@@ -1053,6 +1053,6 @@ Session canonical（完整原始历史、实际观察、已提交 checkpoint）
 
 **2026-12-10 作者裁决：过时会话退出，不保留旧回执兼容。** 真实工具成功/失败统一使用 observation；旧 validation_result block、无工具响应拒收专用绑定、历史 hydration 和三 wire 兼容退役。application_notice 仅为 Compaction/Scope 在本次工作集派生的应用文本，不再是合法 canonical role。实际清理唯一含两条旧回执的 B94 合成验收会话，其余作品、稿件及会话原数据不变，原始日志和截图保留。此前 R08 旧协议和证据是历史事实，不再要求历史兼容或专属矩阵；现行工具身份、作者控制、材料资格与合法压缩保护仍由实际生产路径承担。详 B84 第九批。
 
-**2026-12-10 现役构造与材料职责收敛**：当前 SessionHistory 装配实际创作 Run，已无旧专业阶段 Operation.prepare、旧 run envelope 续接、旧 Scope append/revision 及工具追加生产者；同步退役这些接口。独立应用文本请求继续服务实际章摘要维护，不伪造作者输入。used_refs 在当前生产请求恒空且现行段头无此字段，删除旧声明与其专属验证；实际 Base 绑定、Observation 可见性/资格、候选材料真实校验以及实际请求引用审计继续沿现责任。讨论摘要生成输入、独立来源编码和范围计算等无消费者接口退出；当前仅保留对有效 v3 摘要的实际验证与读取，不恢复生成流水线。现库唯一 v3 形状记录的原文回查成功，但实际响应 hash 不符且段头缺少 run 状态，不将其认定为有效当前摘要，不为其补写兼容。该历史合成会话按 AGENTS 清理边界另核。
+**2026-12-10 现役构造与材料职责收敛**：当前 SessionHistory 装配实际创作 Run，已无旧专业阶段 Operation.prepare、旧 run envelope 续接、旧 Scope append/revision 及工具追加生产者；同步退役这些接口。2026-12-12 取消写后自动章摘要及其独立应用文本请求，保留作者原话、会话整理及回查。used_refs 在当前生产请求恒空且现行段头无此字段，删除旧声明与其专属验证；实际 Base 绑定、Observation 可见性/资格、候选材料真实校验以及实际请求引用审计继续沿现责任。讨论摘要生成输入、独立来源编码和范围计算等无消费者接口退出；当前仅保留对有效 v3 摘要的实际验证与读取，不恢复生成流水线。现库唯一 v3 形状记录的原文回查成功，但实际响应 hash 不符且段头缺少 run 状态，不将其认定为有效当前摘要，不为其补写兼容。该历史合成会话按 AGENTS 清理边界另核。
 
 **2026-12-10 旧讨论摘要协议完全退出**：第十批关于 C8 存量摘要 hash 不符的判断经直接原始字节复核纠正：存储响应 hash 实际相符；问题是旧段头结构缺少现役 status，实际 SessionHistory.load_messages 后 Compaction.validate 返回 checkpoint_protected_or_repeated_message。按作者过时会话退出裁决精确回收该已退出合成会话，保留原始证据与其它作者资产。现有 20 个 checkpoint 均为 call_ids 原生工具覆盖，未有讨论覆盖或摘要存量；无现役生成者或读取消费者，故旧 DiscussionSummary 模块、discussion 字段、assistant 消息选择器、摘要原文分片与投影整体退出。保留实际作者及模型原文、完整只读工具组、适格旧 Scope 的独立覆盖与真实材料资格/原文回查。当前作者可见 checkpoint_created 事件的 covered_counts 仅含 tool_exchanges、scope_updates，不再表达没有来源的 discussion_messages；运行事件由当前 owner 发送，不加旧事件兼容。上文旧摘要协议的写入、读取及专属验收矩阵仅为历史设计，不再作为现役要求；B95 独立的长期供给、未解除责任与原文保护义务不变。详 B84 第十一批。

@@ -26,7 +26,7 @@ defmodule NovelApplication.ReadingProjectionService do
       {chapter.base_hash, chapter.seq, Map.get(chapter, :chapter_seq_complete),
        Map.get(chapter, :slot_ref), Map.get(chapter, :volume_ref),
        Map.get(chapter, :scene_positions), chapter.title, chapter.summary,
-       chapter.chapter_summary, Enum.map(chapter.scenes, &{&1.id, &1.seq})}
+       Enum.map(chapter.scenes, &{&1.id, &1.seq})}
 
     :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
     |> Base.encode16(case: :lower)

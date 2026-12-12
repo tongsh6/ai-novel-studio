@@ -2,7 +2,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   @moduledoc """
   同一正式阅读事实源：由实际卷章场位置决定归属、可达性和顺序，
   由实际 scene_id 的最高已采纳 draft 决定正文。目录、阅读、检索、
-  摘要及导出消费同一投影；空位置不是内容对象。
+  导出消费同一投影。空位置没有内容对象。
   """
 
   import Ecto.Query
@@ -19,7 +19,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.{Repo, WorkStructureRepo}
-  alias NovelPersistence.Schemas.{ChapterSummary, Draft, Work}
+  alias NovelPersistence.Schemas.{Draft, Work}
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
 
@@ -28,11 +28,9 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     read_transaction(fn ->
       with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
            {:ok, directory} <- WorkStructure.slot_directory(state) do
-        chapters = reachable_chapter_ids(directory)
         drafts = latest_drafts(state.work_id, reachable_scene_ids(directory))
-        summaries = accepted_summaries(state.work_id, chapters)
         work = Repo.get!(Work, state.work_id)
-        project(state, drafts, summaries, work.title)
+        project(state, drafts, work.title)
       end
     end)
   end
@@ -61,8 +59,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
         slots = scene_slots(state, id)
         scene_ids = slots |> Enum.map(& &1.object_id) |> Enum.reject(&is_nil/1)
         drafts = latest_drafts(state.work_id, scene_ids)
-        summaries = accepted_summaries(state.work_id, [id])
-        {:ok, chapter_projection(state, chapter, position, slots, drafts, summaries)}
+        {:ok, chapter_projection(state, chapter, position, slots, drafts)}
       else
         :error -> {:error, :not_found}
         nil -> {:error, :not_found}
@@ -141,13 +138,6 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     )
     |> Repo.all()
     |> Map.new(&{&1.scene_id, &1})
-  end
-
-  defp reachable_chapter_ids(directory) do
-    for v <- directory.volumes,
-        c <- v.children || [],
-        c.object_ref != nil,
-        do: elem(c.object_ref, 1)
   end
 
   defp reachable_scene_ids(directory) do
@@ -332,88 +322,12 @@ defmodule NovelPersistence.ReadingProjectionRepo do
          do: verify_position_basis(snapshot, basis)
   end
 
-  @doc "Actual structure commit effect with only changed, nonempty chapter-body versions to maintain."
-  def structure_effect(%{before: before, next: after_state, slot_changes: changes} = committed) do
-    ids = affected_chapter_ids(changes)
+  @doc "Return the committed structure changes without loading chapter bodies."
+  def structure_effect(%{before: before} = committed),
+    do: StructureProposal.effect(before, committed)
 
-    scene_ids =
-      for state <- [before, after_state],
-          id <- ids,
-          slot <- scene_slots(state, id),
-          slot.object_id != nil,
-          uniq: true,
-          do: slot.object_id
-
-    drafts = latest_drafts(before.work_id, scene_ids)
-    summaries = accepted_summaries(before.work_id, ids)
-
-    StructureProposal.effect(before, committed)
-    |> Map.put(:summary_targets, structure_summary_targets(committed, drafts, summaries))
-  end
-
-  @doc "Changed scene-slot owners only; compare actual canonical body hashes, not slot or chapter ordinals."
-  def structure_summary_targets(
-        %{before: before, next: after_state, slot_changes: changes},
-        drafts,
-        summaries
-      ) do
-    for id <- affected_chapter_ids(changes),
-        %{} = chapter <- [Enum.find(after_state.chapters, &(&1.id == id))],
-        old <- [Enum.find(before.chapters, &(&1.id == id))],
-        current <- [
-          chapter_projection(
-            after_state,
-            chapter,
-            nil,
-            scene_slots(after_state, id),
-            drafts,
-            summaries
-          )
-        ],
-        prior <- [
-          if(old, do: chapter_projection(before, old, nil, scene_slots(before, id), drafts, %{}))
-        ],
-        target <- summary_targets(prior, current),
-        do: target
-  end
-
-  defp affected_chapter_ids(changes) do
-    for change <- changes,
-        row <- [change.before, change.after],
-        is_map(row),
-        row.kind == :scene,
-        uniq: true,
-        do: row.owner_id
-  end
-
-  @doc "The same body-version comparison drives every adoption that can change prose."
-  def summary_targets(before, after_chapter) do
-    if (is_nil(before) or before.source_hash != after_chapter.source_hash) and
-         after_chapter.has_prose and is_nil(after_chapter.chapter_summary) do
-      [%{chapter_id: after_chapter.id, source_hash: after_chapter.source_hash}]
-    else
-      []
-    end
-  end
-
-  defp accepted_summaries(_work, []), do: %{}
-
-  defp accepted_summaries(work, ids) do
-    from(s in ChapterSummary,
-      where: s.work_id == ^work and s.chapter_id in ^ids and s.status in ^@accepted_statuses,
-      order_by: [desc: s.inserted_at, desc: s.id],
-      select: %{
-        chapter_id: s.chapter_id,
-        revision_base: s.revision_base,
-        summary_text: s.summary_text
-      }
-    )
-    |> Repo.all()
-    |> Enum.group_by(& &1.chapter_id)
-  end
-
-  @doc "同一实际目录投影；输入为真实结构及已按现采纳规则选出的 draft/摘要。"
-  def project(state, drafts, summaries, work_title) do
+  @doc "按实际目录、场次与已采纳稿件组装阅读投影。"
+  def project(state, drafts, work_title) do
     with {:ok, directory} <- WorkStructure.slot_directory(state) do
       volume_by_id = Map.new(state.volumes, &{&1.id, &1})
       chapter_by_id = Map.new(state.chapters, &{&1.id, &1})
@@ -431,7 +345,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
                 id = elem(c.object_ref, 1)
                 object = Map.fetch!(chapter_by_id, id)
                 slots = Map.get(groups, id, []) |> Enum.sort_by(& &1.seq)
-                body = chapter_projection(state, object, c, slots, drafts, summaries)
+                body = chapter_projection(state, object, c, slots, drafts)
                 {chapter_toc(c, object, body), [body | acc]}
               else
                 {chapter_toc(c, nil, nil), acc}
@@ -490,7 +404,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     |> Enum.sort_by(& &1.seq)
   end
 
-  defp chapter_projection(state, chapter, position, slots, drafts, summaries) do
+  defp chapter_projection(state, chapter, position, slots, drafts) do
     scene_by_id = Map.new(state.scenes, &{&1.id, &1})
 
     scene_positions =
@@ -529,9 +443,6 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     content = ProseText.join(scenes)
     source_hash = :crypto.hash(:sha256, content) |> Base.encode16(case: :lower)
 
-    summary =
-      summaries |> Map.get(chapter.id, []) |> Enum.find(&(&1.revision_base == source_hash))
-
     base_hash =
       :crypto.hash(
         :sha256,
@@ -556,7 +467,6 @@ defmodule NovelPersistence.ReadingProjectionRepo do
       has_prose: content != "",
       status: chapter.status,
       summary: Map.get(chapter, :summary),
-      chapter_summary: if(summary, do: summary.summary_text),
       content: content,
       word_count: ProseWordCount.count(content),
       scenes: scenes,

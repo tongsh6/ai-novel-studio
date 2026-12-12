@@ -12,15 +12,12 @@ defmodule NovelWeb.WorkspaceChannelTest do
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
     prev_provider = Application.get_env(:novel_agent, :provider)
-    prev_sync = Application.get_env(:novel_application, :sync_chapter_summary_maintenance)
     Application.put_env(:novel_agent, :provider, default: :stub)
-    Application.put_env(:novel_application, :sync_chapter_summary_maintenance, true)
     Stub.clear_handler()
 
     on_exit(fn ->
       Stub.clear_handler()
       if prev_provider, do: Application.put_env(:novel_agent, :provider, prev_provider)
-      Application.put_env(:novel_application, :sync_chapter_summary_maintenance, prev_sync)
       Sandbox.stop_owner(pid)
     end)
 
@@ -254,7 +251,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
       ids = RequestIR.call_ids(ir.messages)
 
       if call in ids do
-        assert [%{content: %{"creation_target" => target}, source_refs: [position]}] =
+        assert [%{content: %{"creation_target" => target, "facts" => [%{"data" => position}]}}] =
                  for(
                    obs <- RequestIR.usable_observations(ir),
                    target = obs.content["creation_target"],
@@ -264,7 +261,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
         assert target["basis"]["object_ref"] == "chapter:" <> chapter
         assert target["goal_source_ref"] == goal["source_ref"]
-        facts = RequestIR.json_value(position)["relative_position"]
+        facts = position["relative_position"]
         assert facts["following_with_prose"] == if(version == 1, do: 1, else: 0)
         assert facts["prior_unwritten"] == 0
         if version == 1, do: assert(facts["nearest_following_prose"]["position_label"] == "第2章")
@@ -450,9 +447,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
           end
 
           {:ok, %{content: "第一章正文候选已生成，请审阅。", tool_calls: []}}
-
-        _ ->
-          {:ok, %{content: "北境雪夜哨塔铜铃示警。", tool_calls: []}}
       end
     end)
 
@@ -517,6 +511,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
     assert {:ok, finished} = WorkSessionService.show(work.id, session_id)
     assert finished.inbox_pending_adoptions == []
+    assert Agent.get(step_counter, & &1) == 3
 
     assert [%{"artifact_id" => ^art_id, "adoption_status" => "ACCEPTED"}] =
              finished.inbox_resolved_adoptions

@@ -1,10 +1,10 @@
 defmodule NovelApplication.AdoptionService do
   @moduledoc """
   作者采纳门禁。消费真实候选动作，由 AdoptionRepository 在一个事务内
-  提交作品事实与候选裁决；提交成功后才执行派生维护和返回回执。
+  提交作品事实与候选裁决；返回已提交的实际裁决结果。
   """
 
-  alias NovelApplication.{AuthoringAgent, ChapterSummaryMaintenance, CreativeMaterialBasis}
+  alias NovelApplication.{AuthoringAgent, CreativeMaterialBasis}
   alias NovelFoundation.ID
   alias NovelPersistence.{AdoptionRepository, AuthoringSessionLog}
 
@@ -13,8 +13,6 @@ defmodule NovelApplication.AdoptionService do
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     case AdoptionRepository.decide(work_id, session_id, action) do
       {:ok, receipt} ->
-        if receipt.action_status == "adopted", do: maybe_schedule_summary(work_id, receipt.effect)
-
         {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
 
       {:error, {:adoption_discussion_required, source}} ->
@@ -77,12 +75,4 @@ defmodule NovelApplication.AdoptionService do
       {:ok, %{work_id: work_id, artifact_id: artifact_id, evidence: evidence}}
     end
   end
-
-  defp maybe_schedule_summary(work_id, %{summary_targets: targets}) do
-    Enum.each(targets, fn target ->
-      ChapterSummaryMaintenance.schedule(Map.put(target, :work_id, work_id))
-    end)
-  end
-
-  defp maybe_schedule_summary(_work_id, _effect), do: :ok
 end

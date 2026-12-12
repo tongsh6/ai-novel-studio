@@ -166,19 +166,6 @@ defmodule NovelCommon.RequestIR do
   @spec application_base_text() :: String.t()
   defdelegate application_base_text(), to: SystemEnvelope
 
-  @doc "只从显式原文/输入引用配对构造作者消息；不从运行或材料来源补值。"
-  @spec author_input_messages(String.t() | nil, String.t() | nil) ::
-          {:ok, [map()]} | {:error, :invalid_author_input}
-  def author_input_messages(nil, nil), do: {:ok, []}
-
-  def author_input_messages(text, ref) do
-    if Enum.all?([text, ref], &(is_binary(&1) and String.trim(&1) != "")) do
-      {:ok, [message(:user, :author, [text_block(text)], %{source_refs: [%{ref: ref}]})]}
-    else
-      {:error, :invalid_author_input}
-    end
-  end
-
   @doc "从运行快照提取 canonical 身份与目标；不携带运行时 struct、策略或执行函数。"
   @spec run_envelope(map()) :: map()
   def run_envelope(run) when is_map(run) do

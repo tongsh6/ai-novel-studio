@@ -3,7 +3,6 @@ defmodule NovelDomain.CoreDomainTest do
 
   alias NovelDomain.{
     AdoptionStatus,
-    ChapterSummary,
     ExportDocument,
     ProseWordCount
   }
@@ -51,18 +50,5 @@ defmodule NovelDomain.CoreDomainTest do
     refute doc =~ "内部场名甲"
     refute doc =~ "内部场名乙"
     refute doc =~ "未写场名"
-  end
-
-  test "chapter summary transitions from tentative to accepted" do
-    summary =
-      ChapterSummary.new(%{
-        work_id: "w1",
-        chapter_id: "c1",
-        summary_text: "主角雪夜入城。"
-      })
-
-    assert summary.status == "TENTATIVE"
-    assert {:ok, accepted} = ChapterSummary.accept(summary)
-    assert accepted.status == "ACCEPTED"
   end
 end

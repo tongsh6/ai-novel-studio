@@ -1,9 +1,7 @@
 defmodule NovelApplication do
   @moduledoc """
-  Application 层根模块：Provider 运行时配置外观与后台任务调度。
+  Application 层根模块，提供 Provider 运行时配置入口。
   """
-
-  require NovelTelemetry.LogEmit
 
   alias NovelAgent.Provider.Gateway
   alias NovelApplication.AuthorVisible.Presenter
@@ -42,37 +40,4 @@ defmodule NovelApplication do
   @spec provider_models(map()) ::
           {:ok, %{provider: atom(), models: [map()]}} | {:error, map()}
   def provider_models(attrs) when is_map(attrs), do: Gateway.provider_models(attrs)
-
-  @doc "失败容忍的后台任务执行（如正文采纳后自动生成章摘要）。"
-  @spec start_background_task((-> any())) :: :ok
-  def start_background_task(task) when is_function(task, 0) do
-    observed = fn ->
-      try do
-        task.()
-      rescue
-        error ->
-          NovelTelemetry.LogEmit.emit(:background_task, :run, :error, %{reason: inspect(error)})
-          :error
-      end
-    end
-
-    case Process.whereis(NovelApplication.BackgroundTaskSupervisor) do
-      nil ->
-        _ = observed.()
-        :ok
-
-      _pid ->
-        case Task.Supervisor.start_child(NovelApplication.BackgroundTaskSupervisor, observed) do
-          {:ok, _pid} ->
-            :ok
-
-          {:error, reason} ->
-            NovelTelemetry.LogEmit.emit(:background_task, :start, :error, %{
-              reason: inspect(reason)
-            })
-
-            :ok
-        end
-    end
-  end
 end

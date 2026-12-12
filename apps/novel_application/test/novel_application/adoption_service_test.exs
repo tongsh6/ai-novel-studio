@@ -16,15 +16,12 @@ defmodule NovelApplication.AdoptionServiceTest do
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
     prev_provider = Application.get_env(:novel_agent, :provider)
-    prev_sync = Application.get_env(:novel_application, :sync_chapter_summary_maintenance)
     Application.put_env(:novel_agent, :provider, default: :stub)
-    Application.put_env(:novel_application, :sync_chapter_summary_maintenance, true)
     Stub.clear_handler()
 
     on_exit(fn ->
       Stub.clear_handler()
       if prev_provider, do: Application.put_env(:novel_agent, :provider, prev_provider)
-      Application.put_env(:novel_application, :sync_chapter_summary_maintenance, prev_sync)
       Sandbox.stop_owner(pid)
     end)
 
@@ -33,9 +30,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     %{work: work}
   end
 
-  test "accept adopts prose atomically, triggers chapter summary, and is idempotent", %{
-    work: work
-  } do
+  test "accept makes the author's prose immediately readable and replay needs no provider call",
+       %{
+         work: work
+       } do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
 
     Stub.set_handler(fn _ir ->
@@ -66,9 +64,6 @@ defmodule NovelApplication.AdoptionServiceTest do
 
         3 ->
           {:ok, %{content: "请审阅第一章正文候选。", tool_calls: []}}
-
-        _ ->
-          {:ok, %{content: "陆沉在浓雾中提灯前往码头钟楼。", tool_calls: []}}
       end
     end)
 
@@ -114,10 +109,26 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert receipt.duplicate == false
     chapter_id = receipt.effect.chapter_id
 
-    assert {:ok, %{content: "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。", chapter_summary: summary}} =
-             ReadingProjectionService.chapter_content(chapter_id, work.id)
+    assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
+    assert chapter.content == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
+    assert receipt.effect.source_hash == chapter.source_hash
+    refute Map.has_key?(receipt.effect, :summary_targets)
 
-    assert is_binary(summary) and summary =~ "陆沉"
+    %{observation: page} =
+      NovelApplication.AgentTools.execute(
+        "read_chapter",
+        %{"chapter_id" => chapter_id},
+        "read",
+        %{
+          work_id: work.id
+        }
+      )
+
+    assert page.status == "ok"
+    assert page.content["summary"] =~ "初入雾港"
+    refute page.content["summary"] =~ "【章摘要】"
+    assert Enum.map_join(page.content["segments"], "", & &1["text"]) == chapter.content
+    assert NovelCommon.RequestIR.Observation.usable?(page)
 
     # 幂等重放
     assert {:ok, replay} =
@@ -130,6 +141,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert replay.action_status == "already_resolved"
     assert replay.duplicate == true
+    assert Agent.get(step_counter, & &1) == 3
     Agent.stop(step_counter)
   end
 
@@ -171,9 +183,6 @@ defmodule NovelApplication.AdoptionServiceTest do
 
         3 ->
           {:ok, %{content: "已生成两项候选。", tool_calls: []}}
-
-        _ ->
-          {:ok, %{content: "作者精修后的章节摘要。", tool_calls: []}}
       end
     end)
 
@@ -221,6 +230,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert edited_fact["adopted_effect"]["chapter_id"] == edited.effect.chapter_id
     refute Map.has_key?(edited_fact["adopted_effect"], "prose_text")
     assert by_status["DISCARDED"]["adopted_effect"] == nil
+    assert Agent.get(step_counter, & &1) == 3
 
     # Actual later provider preparation consumes the committed decisions,
     # not a new model inference about the original proposal.

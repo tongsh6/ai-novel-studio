@@ -40,7 +40,7 @@ be found at <https://hexdocs.pm/novel_persistence>.
 ## B44 持久化 adoption 转换边界
 
 - [status_transition.ex](lib/novel_persistence/status_transition.ex)：持久化 changeset 的状态转换守卫，矩阵策略由调用方注入（adoption 走 `NovelDomain.AdoptionStatus`；维护类走 `NovelDomain.MaintenanceArtifactStatus`），非法转换 error、同态 no-op 合法。
-- [chapter_summary_repo.ex](lib/novel_persistence/chapter_summary_repo.ex)：章摘要全部写路径经 ADR-0019 矩阵守卫；`supersede_prior_accepted/2` 逐行 changeset + 事务更新，无 `update_all` 绕过。
+- [creative_material_repo.ex](lib/novel_persistence/creative_material_repo.ex) 按候选选定的实际来源核对版本。旧章摘要只用于复原尚待裁决稿件的原校验值，不再生成或参与新读章。
 - [reconciliation_report_repo.ex](lib/novel_persistence/reconciliation_report_repo.ex)：审读报告维护类替换（新报告 SUPERSEDE 旧 TENTATIVE）逐行 changeset + 事务；`update_all` 已移除，stale 报告不可再裁决翻成 ACCEPTED。
 - 完整切片：`tasks/slices/B44-persistence-transition-boundary.md`。
 

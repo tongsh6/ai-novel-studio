@@ -353,33 +353,7 @@ worldrule 一旦 superseded，不代表旧版本没有历史意义，因此不�
 
 ## 10. chapter_summary
 
-`chapter_summary` 是连续性模型与 memory 模型之间的重要桥梁。
-
-### 10.1 定义
-
-它表达：
-
-**“对某一章内容的高信息密度压缩总结，用于后续检索、连续性维护和长跑续接。”**
-
-### 10.2 chapter_summary 不是 chapter 字段偷懒
-
-如果把摘要只做成 `chapter.summary` 字段：
-
-- 无法表达版本
-- 无法表达来源
-- 无法表达 adoption
-- 无法表达 fidelity level
-
-因此应视为独立对象或独立 summary record。
-
-### 10.3 chapter_summary 的用途
-
-至少包括：
-
-- warm memory retrieval
-- long-run checkpoint resume
-- current state summarization
-- reading-side快速回顾
+**2026-12-12 续写依据裁决。** 早期摘要用于长篇检索、连续性维护和长跑续接。统一创作 Agent 后，自动章摘要随读章页重复出现，可能把人物犹豫概括为已做决定。停止采纳后生成及当前读章附送，章纲、原文、已确认设定和候选各有独立来源。下文关于自动维护与优先召回的旧设想退役。真实写作按所指稿件与场景求证，前情回顾可应作者要求提供。旧证据留存与材料复核依 [VS-00C §5](../contracts/VS-00C-creative-context-assembly-contract-pack.md)。
 
 ### 10.4 chapter_summary 与 timeline / snapshot 的关系
 
@@ -405,7 +379,7 @@ worldrule 一旦 superseded，不代表旧版本没有历史意义，因此不�
 
 ### 11.2 chapter_summary -> event / snapshot / foreshadowing
 
-章节摘要常是后续 maintenance 的分析入口。
+从实际指定的正文取得依据，历史回顾不得直接升级为事件、人物状态或伏笔事实。
 
 ### 11.3 worldrule -> consistency guard
 

@@ -35,7 +35,6 @@ defmodule NovelPersistence.ProseRepository do
          structure_effect: structure_effect,
          chapter_title: chapter.title,
          draft_ids: Enum.map(drafts, & &1.id),
-         summary_targets: ReadingProjectionRepo.summary_targets(before, after_commit),
          source_hash: after_commit.source_hash
        }}
     end

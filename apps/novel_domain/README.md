@@ -27,7 +27,7 @@ be found at <https://hexdocs.pm/novel_domain>.
 
 ## B44 维护类 artifact 生命周期
 
-- [MaintenanceArtifactStatus](lib/novel_domain/maintenance_artifact_status.ex)：维护类 artifact 替换（`TENTATIVE→SUPERSEDED`）的 canonical 声明，= `AdoptionStatus.transition_allowed?/2` ∪ 单条替换规则；通用 adoption 矩阵不变，不作用于 Draft/ChapterSummary。
+- 已停用自动章摘要，章节设计与正文独立保留。采纳状态变更由 `AdoptionStatus` 约束。
 - [测试](test/novel_domain/maintenance_artifact_status_test.exs)：通用矩阵仍合法/仍非法、仅新增一条、无循环依赖由 xref 门禁覆盖。
 
 ## B47 对象级 canon freshness

@@ -86,7 +86,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     x = fixture()
 
     assert {:ok, %{toc: toc, chapters: [a, b]}} =
-             ReadingProjectionRepo.project(x.state, x.drafts, %{}, "雨渡")
+             ReadingProjectionRepo.project(x.state, x.drafts, "雨渡")
 
     [gap, volume] = toc.volumes
     assert gap.id == nil and gap.children_known == false and gap.chapters == []
@@ -113,7 +113,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
            end) ==
              %{x.a.id => {false, a.content}, x.b.id => {false, b.content}}
 
-    assert a.chapter_summary == nil and b.chapter_summary == nil
+    assert {a.summary, b.summary} == {"发现线索", "追问证人"}
 
     md =
       ExportDocument.render("雨渡", toc.volumes, Map.new([a, b], &{&1.id, &1.scenes}), %{
@@ -159,15 +159,12 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
       )
       |> Base.encode16(case: :lower)
 
-    summaries = %{x.a.id => [%{revision_base: source_hash, summary_text: "既有摘要"}]}
-
     assert {:ok, %{chapters: [a, b]}} =
-             ReadingProjectionRepo.project(x.state, drafts, summaries, "雨渡")
+             ReadingProjectionRepo.project(x.state, drafts, "雨渡")
 
     assert a.content == body
     assert a.source_hash == source_hash
     assert a.base_hash == base_hash
-    assert a.chapter_summary == "既有摘要"
     assert hd(a.scenes).document == doc
 
     # A pure storage cutover must not revoke existing source fingerprints.
@@ -211,7 +208,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
              ])
 
     assert {:ok, %{toc: toc, chapters: [a, empty, b]}} =
-             ReadingProjectionRepo.project(state, x.drafts, %{}, "雨渡")
+             ReadingProjectionRepo.project(state, x.drafts, "雨渡")
 
     [_, %{chapters: [first, middle, last]}] = toc.volumes
     assert first.available_actions == [] and last.available_actions == []
@@ -237,7 +234,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
       })
 
     assert {:ok, %{chapters: [_, written, _]}} =
-             ReadingProjectionRepo.project(state, drafts, %{}, "雨渡")
+             ReadingProjectionRepo.project(state, drafts, "雨渡")
 
     assert written.has_prose
     assert AuthorActionInput.empty_chapter_action(written) == nil
@@ -253,7 +250,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     assert Enum.any?(corrected.slots, &(&1.id == elem(scene_slot, 2)))
 
     assert {:ok, %{toc: after_toc, chapters: [new_a, new_b]}} =
-             ReadingProjectionRepo.project(corrected, x.drafts, %{}, "雨渡")
+             ReadingProjectionRepo.project(corrected, x.drafts, "雨渡")
 
     assert Enum.map(new_a.scenes, & &1.draft_id) == Enum.map(a.scenes, & &1.draft_id)
     assert {new_a.base_hash, new_b.base_hash} == {a.base_hash, b.base_hash}
@@ -276,7 +273,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
       |> put_in([x.s3.id, :document], ProseDocument.from_text(blank))
 
     assert {:ok, %{toc: toc, chapters: [a, b]} = actual} =
-             ReadingProjectionRepo.project(x.state, drafts, %{}, "雨渡")
+             ReadingProjectionRepo.project(x.state, drafts, "雨渡")
 
     [_, volume] = toc.volumes
     assert Enum.map(volume.chapters, & &1.has_prose) == [true, nil, false]
@@ -313,7 +310,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
         {id, Map.put(draft, :inserted_at, ~U[2026-12-09 00:00:00Z])}
       end)
 
-    {:ok, reading} = ReadingProjectionRepo.project(x.state, drafts, %{}, "雨渡")
+    {:ok, reading} = ReadingProjectionRepo.project(x.state, drafts, "雨渡")
     stats = NovelPersistence.WorkArchiveRepo.reading_stats(reading, today)
     assert stats.volumes == 1 and stats.volume_positions == 2
     assert stats.chapters == 2 and stats.chapter_positions == 3
@@ -337,94 +334,16 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     assert Enum.map(a.scene_positions, & &1.has_prose) == [true, false, false]
     assert Enum.all?(a.scene_positions, &(not Map.has_key?(&1, :content)))
     assert {:ok, %{next: detached}} = WorkStructure.apply_slots(x.state, [{:detach, x.vol}])
-    {:ok, hidden} = ReadingProjectionRepo.project(detached, drafts, %{}, "雨渡")
+    {:ok, hidden} = ReadingProjectionRepo.project(detached, drafts, "雨渡")
     hidden_stats = NovelPersistence.WorkArchiveRepo.reading_stats(hidden, today)
     assert hidden_stats.words_total == 0 and hidden_stats.drafts_accepted == 0
     assert hidden_stats.chapters == 0 and hidden_stats.chapter_positions == 0
     assert hidden_stats.unknown_volume_positions == 2
   end
 
-  test "structure maintenance is driven by actual changed chapter-body versions, not position or artifact type" do
+  test "moving a scene changes chapter material without altering the original draft" do
     x = fixture()
-    {:ok, %{chapters: [a, b]}} = ReadingProjectionRepo.project(x.state, x.drafts, %{}, "雨渡")
-
-    prior = %{
-      a.id => [%{revision_base: a.source_hash, summary_text: "A"}],
-      b.id => [%{revision_base: b.source_hash, summary_text: "B"}]
-    }
-
-    assert {:ok, move} =
-             WorkStructure.apply_slots(x.state, [
-               {:move_slot, x.second, {:chapter, x.b.id}, {:before, x.third}}
-             ])
-
-    moved = Map.put(move, :before, x.state)
-
-    {:ok, %{chapters: [new_a, new_b]}} =
-      ReadingProjectionRepo.project(move.next, x.drafts, prior, "雨渡")
-
-    assert MapSet.new(ReadingProjectionRepo.structure_summary_targets(moved, x.drafts, prior)) ==
-             MapSet.new([
-               %{chapter_id: a.id, source_hash: new_a.source_hash},
-               %{chapter_id: b.id, source_hash: new_b.source_hash}
-             ])
-
-    assert ReadingProjectionRepo.structure_summary_targets(moved, x.drafts, %{
-             a.id => [%{revision_base: new_a.source_hash, summary_text: "当前有效A"}]
-           }) ==
-             [%{chapter_id: b.id, source_hash: new_b.source_hash}]
-
-    assert {:ok, empty_move} =
-             WorkStructure.apply_slots(x.state, [
-               {:move_slot, x.empty_scene, {:chapter, x.b.id}, :last}
-             ])
-
-    assert ReadingProjectionRepo.structure_summary_targets(
-             Map.put(empty_move, :before, x.state),
-             x.drafts,
-             prior
-           ) == []
-
-    assert {:ok, detach_volume} = WorkStructure.apply_slots(x.state, [{:detach, x.vol}])
-
-    assert ReadingProjectionRepo.structure_summary_targets(
-             Map.put(detach_volume, :before, x.state),
-             x.drafts,
-             prior
-           ) == []
-
-    assert {:ok, emptied} =
-             WorkStructure.apply_slots(x.state, [
-               {:move_slot, x.first, {:chapter, x.b.id}, :last},
-               {:move_slot, x.second, {:chapter, x.b.id}, :last}
-             ])
-
-    assert [%{chapter_id: id}] =
-             ReadingProjectionRepo.structure_summary_targets(
-               Map.put(emptied, :before, x.state),
-               x.drafts,
-               prior
-             )
-
-    assert id == b.id
-    assert ReadingProjectionRepo.summary_targets(a, a) == []
-
-    assert ReadingProjectionRepo.summary_targets(a, new_a) == [
-             %{chapter_id: a.id, source_hash: new_a.source_hash}
-           ]
-  end
-
-  test "moving a scene changes chapter material and summary eligibility without altering the original draft" do
-    x = fixture()
-    {:ok, %{chapters: [a, b]}} = ReadingProjectionRepo.project(x.state, x.drafts, %{}, "雨渡")
-
-    summaries = %{
-      a.id => [%{revision_base: a.source_hash, summary_text: "原摘要A"}],
-      b.id => [%{revision_base: b.source_hash, summary_text: "原摘要B"}]
-    }
-
-    {:ok, %{chapters: before}} = ReadingProjectionRepo.project(x.state, x.drafts, summaries, "雨渡")
-    assert Enum.map(before, & &1.chapter_summary) == ["原摘要A", "原摘要B"]
+    {:ok, %{chapters: [a, b] = before}} = ReadingProjectionRepo.project(x.state, x.drafts, "雨渡")
 
     assert {:ok, %{next: moved}} =
              WorkStructure.apply_slots(
@@ -433,11 +352,10 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
              )
 
     {:ok, %{chapters: [new_a, new_b]}} =
-      ReadingProjectionRepo.project(moved, x.drafts, summaries, "雨渡")
+      ReadingProjectionRepo.project(moved, x.drafts, "雨渡")
 
     assert new_a.content == "雨落渡口。"
     assert new_b.content == "打开旧账。\n\n证人开口。"
-    assert new_a.chapter_summary == nil and new_b.chapter_summary == nil
     assert new_a.source_hash != a.source_hash and new_b.source_hash != b.source_hash
     assert hd(new_b.scenes).id == x.s2.id
     assert hd(new_b.scenes).draft_id == x.drafts[x.s2.id].id
@@ -448,7 +366,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
     assert {:ok, %{next: detached}} = WorkStructure.apply_slots(moved, [{:detach, x.vol}])
 
     assert {:ok, %{chapters: [], toc: %{total_word_count: 0}}} =
-             ReadingProjectionRepo.project(detached, x.drafts, summaries, "雨渡")
+             ReadingProjectionRepo.project(detached, x.drafts, "雨渡")
 
     assert detached.chapters == x.state.chapters
     assert detached.scenes == x.state.scenes

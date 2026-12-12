@@ -286,9 +286,9 @@ stateDiagram-v2
 | writing coordinate | 当前 work / volume / chapter / scene / lifecycle / mode | 先于上下文选择产生；不能让 AI 从自由文本里静默猜成事实 |
 | chapter state | 章节标题、顺序、计划摘要、前后章位置 | 目标章身份和相邻关系优先级高于普通背景材料 |
 | prior prose excerpt | 已采纳正文相邻片段 | 只带与坐标强相关片段；超预算必须有 omission note |
-| chapter summary | 已采纳正文的高信息密度压缩 | 缺失时显式缺失；不得用计划摘要冒充实现态摘要 |
+| 作者要求的回顾 | 基于指定版本按需讨论 | 取消写后自动章摘要。回顾不授予原文资格，章纲仍表示设计 |
 | character state | 人物当前动机、关系、伤势、立场、弧光阶段 | tentative / confirmed / canonical 必须分开 |
-| continuity ledgers | 伏笔、信息、情绪、承诺、冲突进度 | 无对象化账本时可以降级为摘要，但不能伪造账本存在 |
+| 连续性依据 | 正文、人物、规则、伏笔与作者决定 | 按写作位置核对，不推断存在独立账本，不自动以摘要补齐 |
 | style intent | 作者偏好、风格样本、feedback patch、局部 brief | 与作品事实分层，不得改写 canon |
 
 缺失处理：

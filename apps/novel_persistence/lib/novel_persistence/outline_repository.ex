@@ -32,7 +32,6 @@ defmodule NovelPersistence.OutlineRepository do
          changes: OutlineProposal.effects(plan.changes),
          structure_changes: if(structural, do: structural.structure_changes, else: []),
          structure_effect: structural,
-         summary_targets: if(structural, do: structural.summary_targets, else: []),
          material_versions: refs
        }}
     end

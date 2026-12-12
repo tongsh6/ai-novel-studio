@@ -202,7 +202,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       title: "渡口",
       base_hash: "real-body-and-draft-version",
       summary: "抵达渡口",
-      chapter_summary: "雨夜登船",
       reachable: true,
       seq: 3,
       position_label: "第3章"
@@ -213,9 +212,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert CreativeMaterialRepo.version("chapter", %{chapter | seq: 8, position_label: "第8章"}) ==
              original
 
+    assert CreativeMaterialRepo.version("chapter", Map.put(chapter, :chapter_summary, "雨夜登船")) ==
+             original
+
     for {key, value} <- [
           base_hash: "revised-body",
-          chapter_summary: "改为白昼",
+          title: "另一处渡口",
           summary: "留在客栈",
           reachable: false
         ] do
@@ -716,7 +718,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       seq: 3,
       base_hash: "actual-chapter-base",
       summary: nil,
-      chapter_summary: nil,
       content: text,
       scenes: [
         %{
@@ -815,7 +816,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       seq: 3,
       base_hash: "current",
       summary: nil,
-      chapter_summary: nil,
       content: text,
       scenes: [
         %{

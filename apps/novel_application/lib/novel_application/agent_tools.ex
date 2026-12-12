@@ -74,7 +74,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "read_chapter",
         description:
-          "读取当前作品指定章节已采纳正文与章摘要。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取当前作品指定章节已采纳正文。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -492,7 +492,6 @@ defmodule NovelApplication.AgentTools do
          {:ok, page} <- ProseRevision.page(ch, offset) do
       header =
         "《#{ch.position_label} #{ch.title}》" <>
-          if(ch.chapter_summary, do: "\n【章摘要】#{ch.chapter_summary}", else: "") <>
           if(ch.summary, do: "\n【大纲】#{ch.summary}", else: "")
 
       summary =
@@ -842,7 +841,7 @@ defmodule NovelApplication.AgentTools do
 
   def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
 
-  @doc "正文观察版本覆盖实际供应的正文、场序、标题、大纲及章摘要。"
+  @doc "正文观察版本覆盖实际供应的正文、位置、场序、标题及大纲。"
   defdelegate chapter_material_version(chapter),
     to: ReadingProjectionService,
     as: :material_version

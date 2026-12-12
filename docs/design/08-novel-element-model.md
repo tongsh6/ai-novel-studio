@@ -191,7 +191,7 @@
 | E10 / E11 叙述与语言 | writing_preferences / style_sample / brief / feedback_patch | 23 |
 | E03 / E04 类型与定位（最小） | work 元信息（genre / target_reader / core_selling_point / tone_preference） | 现实现 |
 | 网文打法素材 | strategy_artifact（爽点模板、留存策略）槽位 | 26 §5.10 |
-| 压缩记忆 | chapter_summary（VS-00C CP2 落地） | 22 §10 |
+| 前情回顾 | 作者按需讨论，保留原始出处与版本。取消写后自动摘要 | 22 §10、VS-00C §5 |
 | 反馈回路 | feedback_patch + experience rules + quality findings | 23 / 26 §5.9 / 31 |
 
 ### 6.2 缺口（编号 NEM-GAP，供后续 contract pack 引用）

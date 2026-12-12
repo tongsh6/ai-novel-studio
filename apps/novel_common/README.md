@@ -64,7 +64,6 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
   （闭合工具组与精确消息覆盖共用唯一入口；原始消息永不删除）。VS-00L §16.2/§16.2.1。
 - [request_ir/message_coverage.ex](lib/novel_common/request_ir/message_coverage.ex)：既有 run/message 坐标的纯来源核验、Scope 与作者回合保护、精确选择规则，不读库。
 - [request_ir/compaction_test.exs](test/novel_common/request_ir/compaction_test.exs)：实际覆盖与来源、当前回合/外运行保护、作者和模型原文及三类 wire 投影，不用被测投影反推预期。
-- [request_ir/operation.ex](lib/novel_common/request_ir/operation.ex)：当前章摘要维护实际使用的独立应用文本请求构造。
 - [system_identity.ex](lib/novel_common/system_identity.ex)：VS-00H 系统身份消息唯一代码真源
   （文本 / `version` / `content_hash` / `identity_ref`）；文本变更必须递增 `@version`。
 

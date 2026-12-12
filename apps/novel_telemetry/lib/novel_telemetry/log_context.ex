@@ -69,9 +69,7 @@ defmodule NovelTelemetry.LogContext do
   end
 
   @doc """
-  Set `current_step` — 当前 LLM 调用所属的语义步骤（如 `form_frame` / `form_micro_plan`
-  / `tool.plot_outline` / `chapter_summary`）。被 `LLMLog.record/5` 读取，用来区分
-  一次 provider 调用是哪一步发起的。
+  `current_step` 记录此次模型调用所属的语义步骤，供 `LLMLog.record/5` 区分调用来源。
 
   写入 `Logger.metadata` 而非进程字典，因此能随 `snapshot/0` + `restore/1` 或 OTP Task
   继承跨进程传递——工具执行常在 `Task` 中发生，这是 `step` 不丢失的关键。

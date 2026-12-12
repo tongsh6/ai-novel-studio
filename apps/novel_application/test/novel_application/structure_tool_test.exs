@@ -126,7 +126,7 @@ defmodule NovelApplication.StructureToolTest do
     scene = p["scene_id"]
 
     assert {:ok, %{chapters: [prior]}} =
-             NovelPersistence.ReadingProjectionRepo.project(state, %{}, %{}, "作品")
+             NovelPersistence.ReadingProjectionRepo.project(state, %{}, "作品")
 
     args = %{
       "mode" => "create",
@@ -155,7 +155,7 @@ defmodule NovelApplication.StructureToolTest do
     }
 
     assert {:ok, %{chapters: [occupied]}} =
-             NovelPersistence.ReadingProjectionRepo.project(state, %{scene => draft}, %{}, "作品")
+             NovelPersistence.ReadingProjectionRepo.project(state, %{scene => draft}, "作品")
 
     assert {:error, :stale_prose_base} =
              NovelDomain.ProseCreation.prepare(

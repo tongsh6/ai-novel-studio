@@ -5,13 +5,16 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   numbering, directory pagination and the candidate's own write target.
   """
 
+  import Ecto.Query, only: [from: 2]
+
   alias NovelDomain.Outline
+  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkArchiveRepo}
   alias NovelPersistence.Schemas.Character
 
   @profile_fields ~w(id title genre core_selling_point premise theme main_goal target_reader tone_preference)a
   @memory_fields ~w(id type scope summary content version)a
-  @chapter_fields ~w(id title base_hash summary chapter_summary reachable)a
+  @chapter_fields ~w(id title base_hash summary reachable)a
 
   @doc "The profile facts covered by its existing literary version, excluding identity."
   def profile_values(profile), do: Map.take(profile, @profile_fields -- [:id])
@@ -27,7 +30,7 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   def version("chapter", %{id: id, base_hash: hash} = chapter)
       when is_binary(id) and is_binary(hash),
-      do: digest(Map.take(chapter, @chapter_fields))
+      do: "chapter/v2:" <> digest(Map.take(chapter, @chapter_fields))
 
   def version("search_excerpt", %{chapter_title: title, source_hash: hash})
       when is_binary(title) and is_binary(hash),
@@ -214,9 +217,9 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   @doc "Recheck only the selected facts, inside the existing adoption transaction when committing."
   def verify(work_id, bases) when is_list(bases) do
     Enum.reduce_while(bases, :ok, fn
-      %{"kind" => kind, "ref" => ref, "version" => expected}, :ok
+      %{"kind" => _, "ref" => _, "version" => expected} = basis, :ok
       when is_binary(expected) ->
-        case current_version(work_id, kind, ref) do
+        case current_basis_version(work_id, basis) do
           {:ok, ^expected} -> {:cont, :ok}
           _ -> {:halt, {:error, :creative_material_stale}}
         end
@@ -227,6 +230,39 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   end
 
   def verify(_, _), do: {:error, :creative_material_stale}
+
+  # Only an existing selection can carry the old untagged SHA-256. Reproduce
+  # its entire original basis, never substitute a fresh version or rewrite it.
+  # Remove this read when no undecided manuscript refers to that evidence.
+  defp current_basis_version(work, %{
+         "kind" => "chapter",
+         "ref" => "chapter:" <> id,
+         "version" => version,
+         "observation_refs" => [_ | _]
+       })
+       when byte_size(version) == 64 do
+    with {:ok, chapter} <- ReadingProjectionRepo.chapter_content(id, work) do
+      statuses = [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
+
+      historical =
+        Repo.one(
+          from(s in "chapter_summaries",
+            where:
+              s.work_id == ^chapter.work_id and s.chapter_id == ^chapter.id and
+                s.status in ^statuses and s.revision_base == ^chapter.source_hash,
+            order_by: [desc: s.inserted_at, desc: s.id],
+            limit: 1,
+            select: s.summary_text
+          )
+        )
+
+      fields = Map.take(chapter, @chapter_fields)
+      {:ok, digest(Map.put(fields, :chapter_summary, historical))}
+    end
+  end
+
+  defp current_basis_version(work, %{"kind" => kind, "ref" => ref}),
+    do: current_version(work, kind, ref)
 
   defp current_version(work, "profile", "archive:profile"),
     do: available(version("profile", WorkArchiveRepo.profile(work)))

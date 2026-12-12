@@ -57,7 +57,6 @@ config :novel_agent, NovelAgent.Provider.LMStudio,
   timeout: System.get_env("NOVEL_LMSTUDIO_TIMEOUT_MS", "5000") |> String.to_integer()
 
 config :novel_application, sync_memory_reference_log: true
-config :novel_application, sync_chapter_summary_maintenance: true
 
 # 请求前自动维护在 test 默认关闭；直接维护测试局部开启（prepared_maintenance_test.exs）。
 config :novel_application, :auto_maintenance, enabled: false, keep_recent_turns: 4

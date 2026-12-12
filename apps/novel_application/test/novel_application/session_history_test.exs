@@ -318,107 +318,6 @@ defmodule NovelApplication.SessionHistoryTest do
     assert AgentTools.mutable_source(result.observation) == nil
   end
 
-  test "summary maintenance reads the actual committed version and skips obsolete, empty and already summarized bodies" do
-    alias NovelApplication.ChapterSummaryMaintenance
-
-    chapter = %{
-      id: "actual",
-      title: "渡口",
-      source_hash: "current",
-      content: "  原文。\r\n",
-      chapter_summary: nil
-    }
-
-    assert {:ok, %{prose_text: "  原文。\r\n", source_hash: "current", source_ref: "chapter:actual"}} =
-             ChapterSummaryMaintenance.maintenance_input(chapter, "current")
-
-    assert {:error, :stale_prose_base} =
-             ChapterSummaryMaintenance.maintenance_input(chapter, "old")
-
-    assert {:error, :summary_already_current} =
-             ChapterSummaryMaintenance.maintenance_input(
-               %{chapter | chapter_summary: "已有效"},
-               "current"
-             )
-
-    assert {:error, :empty_prose} =
-             ChapterSummaryMaintenance.maintenance_input(
-               %{chapter | content: "\r\n  "},
-               "current"
-             )
-  end
-
-  test "automatic chapter summary is an application task, not a fabricated author message" do
-    alias NovelApplication.ChapterSummaryMaintenance
-
-    prose = "沈砚读信。\r\n原文保留 ref、[id=合法设定]。"
-    hash = :crypto.hash(:sha256, prose) |> Base.encode16(case: :lower)
-
-    request =
-      ChapterSummaryMaintenance.summary_request(%{
-        chapter_title: "渡口",
-        prose_text: prose,
-        source_ref: "chapter:actual",
-        source_hash: hash
-      })
-
-    assert request.context_scope == :operation
-    assert request.run[:profile_ref] == "chapter_summarizer"
-    refute Map.has_key?(request.run, :run_id)
-
-    assert [
-             %{
-               role: "scope_update",
-               provenance: "application",
-               blocks: [%{type: "scope", content: material}],
-               source_refs: refs,
-               base_refs: refs
-             }
-           ] = request.messages
-
-    assert refs == [%{ref: "chapter:actual", label: "渡口", version: hash}]
-
-    assert material == %{
-             "facts" => %{
-               "chapters" => [
-                 %{
-                   "ref" => "chapter:actual",
-                   "title" => "渡口",
-                   "source_hash" => hash,
-                   "prose_text" => prose
-                 }
-               ]
-             },
-             "coverage" => %{"chapter:actual" => %{"status" => "complete"}}
-           }
-
-    assert request.tools == []
-    assert :ok = RequestIR.validate(request)
-    assert {:ok, selected} = RequestIR.select_supply(request)
-
-    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-      assert {:error, :unselected_request} = RequestIR.Projection.project(request, target)
-      assert {:ok, wire} = RequestIR.Projection.project(selected, target)
-      assert {:ok, ^wire} = RequestIR.Projection.project(selected, target)
-
-      [item] =
-        case target do
-          "chat_completions" -> Enum.filter(wire.messages, &(&1.role == "user"))
-          "anthropic_messages" -> wire.messages
-          "responses_api" -> wire.input
-        end
-
-      text =
-        case item.content do
-          text when is_binary(text) -> text
-          [%{text: text}] -> text
-        end
-
-      assert text =~ "应用数据"
-      assert Jason.decode!(List.last(String.split(text, "\n"))) == material
-    end
-  end
-
   test "chapter observation version includes supplied metadata, not just prose bytes" do
     alias NovelApplication.AgentTools
 
@@ -427,16 +326,17 @@ defmodule NovelApplication.SessionHistoryTest do
       seq: 1,
       title: "旧账",
       summary: "旧纲",
-      chapter_summary: "旧摘要",
       scenes: [%{id: "scene1", seq: 1}]
     }
 
     baseline = AgentTools.chapter_material_version(chapter)
 
+    assert AgentTools.chapter_material_version(Map.put(chapter, :chapter_summary, "推测他已改期")) ==
+             baseline
+
     for {key, value} <- [
           {:title, "新名"},
           {:summary, "新纲"},
-          {:chapter_summary, "新摘要"},
           {:seq, 2},
           {:base_hash, "draft-v2"},
           {:scenes, [%{id: "scene1", seq: 2}]}

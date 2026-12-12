@@ -554,8 +554,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:error, :stale_prose_base} = adopt_fixture(work.id, artifact)
   end
 
-  test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
-    alias NovelPersistence.{ChapterSummaryRepo, Repo}
+  test "local adoption preserves other scenes and invalidates selected material only on actual revision" do
+    alias NovelPersistence.{CreativeMaterialRepo, Repo}
     alias NovelPersistence.Schemas.Draft
 
     {:ok, work} = WorkRepo.create(%{title: "区间修订"})
@@ -600,14 +600,48 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert base.content == original <> "\n\n" <> other
     [first, _second] = base.scenes
 
-    assert {:ok, _} =
-             ChapterSummaryRepo.replace_if_current(
-               work.id,
-               chapter_id,
-               base.source_hash,
-               "chapter:#{chapter_id}",
-               "旧摘要"
-             )
+    # A still pending manuscript selected this exact chapter before auto-recaps retired.
+    historical_fields = %{
+      id: chapter_id,
+      title: "渡口",
+      base_hash: base.base_hash,
+      summary: base.summary,
+      chapter_summary: "旧摘要",
+      reachable: true
+    }
+
+    old_version =
+      :crypto.hash(:sha256, :erlang.term_to_binary(historical_fields, [:deterministic]))
+      |> Base.encode16(case: :lower)
+
+    prior = %{
+      "kind" => "chapter",
+      "ref" => "chapter:#{chapter_id}",
+      "version" => old_version,
+      "observation_refs" => ["observation:prior"]
+    }
+
+    fresh = %{prior | "version" => CreativeMaterialRepo.version("chapter", base)}
+    assert :ok = CreativeMaterialRepo.verify(work.id, [fresh])
+    assert {:error, :creative_material_stale} = CreativeMaterialRepo.verify(work.id, [prior])
+
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.to_iso8601()
+
+    Repo.insert_all("chapter_summaries", [
+      %{
+        id: Ecto.UUID.bingenerate(),
+        work_id: work.id,
+        chapter_id: chapter_id,
+        status: "ACCEPTED",
+        summary_text: "旧摘要",
+        revision_base: base.source_hash,
+        inserted_at: now,
+        updated_at: now
+      }
+    ])
+
+    assert {:ok, ^base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    assert :ok = CreativeMaterialRepo.verify(work.id, [prior, fresh])
 
     assert {:ok, local} =
              ProseCandidate.build(
@@ -643,7 +677,6 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert {:ok, revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert revised.content == expected
-    assert revised.chapter_summary == nil
     assert revised.base_hash != base.base_hash
 
     assert NovelDomain.ProseDocument.to_text(Repo.get!(Draft, first.draft_id).document) ==
@@ -655,26 +688,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert {:error, :stale_prose_base} = adopt_fixture(work.id, candidate)
 
-    assert {:error, :stale_prose_base} =
-             ChapterSummaryRepo.replace_if_current(
-               work.id,
-               chapter_id,
-               base.source_hash,
-               "chapter:#{chapter_id}",
-               "迟到旧摘要"
-             )
-
-    assert {:ok, _} =
-             ChapterSummaryRepo.replace_if_current(
-               work.id,
-               chapter_id,
-               revised.source_hash,
-               "chapter:#{chapter_id}",
-               "新摘要"
-             )
-
-    assert {:ok, %{content: ^expected, chapter_summary: "新摘要"}} =
-             ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    for selection <- [prior, fresh] do
+      assert {:error, :creative_material_stale} =
+               CreativeMaterialRepo.verify(work.id, [selection])
+    end
 
     assert {:ok, append} =
              ProseCandidate.build(
@@ -693,7 +710,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     appended = expected <> "\n\n后续。"
 
-    assert {:ok, %{content: ^appended, chapter_summary: nil}} =
+    assert {:ok, %{content: ^appended}} =
              ReadingProjectionRepo.chapter_content(chapter_id, work.id)
   end
 
