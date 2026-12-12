@@ -26,7 +26,7 @@ defmodule NovelApplication.AgentTools do
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
   alias NovelPersistence.Schemas.Character
 
-  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorldSetting}
+  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
 
@@ -55,7 +55,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: "read_archive/v7",
         description:
-          "按需读取作品档案。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 为待采纳目录，attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物/设定 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 为待采纳目录，available_actions 仅说明读取时作者能选的操作，不授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -67,7 +67,7 @@ defmodule NovelApplication.AgentTools do
             "target_ref" => %{
               "type" => "string",
               "description" =>
-                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用实际人物或设定候选 artifact:ref"
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用实际人物、设定或作品概况候选 artifact:ref"
             },
             "for_operation" => %{
               "type" => "string",
@@ -203,19 +203,22 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "propose_work_profile",
-        description: "提交作品概况（书名、题材、核心卖点、前提、主题、主线目标、基调等）候选供作者采纳。",
+        schema_version: "propose_work_profile/v2",
+        description:
+          "就作品概况或全书规划提出可采纳的修改，只提交拟变更的字段。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
         input_schema: %{
           "type" => "object",
-          "properties" => %{
-            "title" => %{"type" => "string"},
-            "genre" => %{"type" => "string"},
-            "core_selling_point" => %{"type" => "string"},
-            "premise" => %{"type" => "string"},
-            "theme" => %{"type" => "string"},
-            "main_goal" => %{"type" => "string"},
-            "target_reader" => %{"type" => "string"},
-            "tone_preference" => %{"type" => "string"}
-          }
+          "properties" =>
+            Map.new(WorkProfile.fields(), fn field ->
+              schema =
+                if WorkProfile.quantity?(field),
+                  do: %{"type" => "integer", "minimum" => 1},
+                  else: %{"type" => "string", "minLength" => 1}
+
+              {Atom.to_string(field), schema}
+            end),
+          "minProperties" => 1,
+          "additionalProperties" => false
         }
       },
       AuthorContentTool.spec(setting_metadata),
@@ -283,7 +286,7 @@ defmodule NovelApplication.AgentTools do
       "propose_structure" -> exec_propose_structure(args, call_id, context)
       "propose_character" -> exec_material_proposal("character_seed", args, call_id, context)
       "propose_world_setting" -> exec_material_proposal("world_setting", args, call_id, context)
-      "propose_work_profile" -> exec_propose("work_profile", args, call_id, context)
+      "propose_work_profile" -> propose_profile(args, call_id, context, nil)
       "register_author_content" -> exec_register_author_content(args, call_id, context)
       "ask_author" -> exec_ask_author(args, call_id)
       "wait_for_author" -> exec_wait_for_author(args, call_id, context)
@@ -915,7 +918,8 @@ defmodule NovelApplication.AgentTools do
     }
 
     artifact =
-      if artifact_type in ["character_seed", "world_setting"] and is_nil(source) do
+      if artifact_type == "work_profile" or
+           (artifact_type in ["character_seed", "world_setting"] and is_nil(source)) do
         Map.put(
           artifact,
           "formal_context_basis",
@@ -927,7 +931,7 @@ defmodule NovelApplication.AgentTools do
 
     # Who supplied the words is independent of which discussion produced the proposal.
     artifact =
-      if artifact_type in ["prose_fragment", "character_seed", "world_setting"] do
+      if artifact_type in ["prose_fragment", "character_seed", "world_setting", "work_profile"] do
         case SessionHistory.supplied_reconsideration(context[:actual_request]) do
           %{"work_id" => work, "session_id" => session, "turn_ref" => turn} = origin
           when work == context.work_id and session == context.session_id and
@@ -956,7 +960,7 @@ defmodule NovelApplication.AgentTools do
               "summary" =>
                 if(args["mode"] == "format_only",
                   do: "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。",
-                  else: "已生成候选「#{title}」，提交时为待采纳。作者可在界面中决定采纳、修改后采纳或舍弃；本回执仅描述生成动作。"
+                  else: "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"
                 )
             }
           },
@@ -1277,6 +1281,16 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
+  defp propose_profile(fields, call_id, context, source) do
+    case WorkProfile.changes(fields, if(source, do: :author, else: :model)) do
+      {:ok, _} ->
+        exec_propose("work_profile", fields, call_id, context, source)
+
+      {:error, reason} ->
+        error_result(call_id, "概况候选未生成。只填写要改的概况字段，预计卷数和目标字数用正整数，文字字段需有内容。未定字段请省略。", reason)
+    end
+  end
+
   defp exec_register_author_content(args, call_id, context) do
     type = args["artifact_type"]
 
@@ -1328,8 +1342,8 @@ defmodule NovelApplication.AgentTools do
                   source
                 )
 
-              true ->
-                exec_propose(type, payload, call_id, context, source)
+              type == "work_profile" ->
+                propose_profile(payload, call_id, context, source)
             end
 
           {:error, :invalid_author_registration_fields = reason} ->

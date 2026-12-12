@@ -6,6 +6,7 @@ import { ArchiveDrawer } from "../../components/archive/ArchiveDrawer";
 import type { Channel } from "phoenix";
 import type { TocData, TocChapter, StructureCorrectionAction } from "../schemas";
 import { workTocQuery } from "../readingProjectionQuery";
+import { workFactsKey } from "../works";
 
 describe("ArchiveDrawer", () => {
   it("renders archive tabs and pending adoption count badge", () => {
@@ -111,6 +112,11 @@ describe("ArchiveDrawer", () => {
       ],
     };
     client.setQueryData(workTocQuery(channel, "w1").queryKey, toc);
+    const facts = workFactsKey("w1");
+    client.setQueryData([...facts, "stats"], { volumes: 1, words_total: 0 });
+    client.setQueryData([...facts, "profile"], {
+      planned_volumes: 3, target_length: 160000, serial_form: "短篇连作",
+    });
     const markup = (ready: boolean) =>
       renderToStaticMarkup(
         createElement(
@@ -129,9 +135,16 @@ describe("ArchiveDrawer", () => {
         ),
       );
     const live = markup(true);
+    expect(live).toContain("预计 3 卷，已有 1 卷");
+    expect(live).toContain("目标 160,000 字，正文 0 字");
+    expect(live).toContain("短篇连作");
     expect(live).toContain("另一空章");
     expect(live.match(/移出目录/g)).toHaveLength(1);
-    expect(markup(false)).not.toContain("移出目录");
+    client.setQueryData([...facts, "profile"], { planned_volumes: null, target_length: null, serial_form: null });
+    const unplanned = markup(false);
+    expect(unplanned).not.toContain("移出目录");
+    expect(unplanned).not.toContain("预计");
+    expect(unplanned).not.toContain("目标");
     client.clear();
   });
 });

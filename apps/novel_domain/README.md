@@ -1,5 +1,7 @@
 # NovelDomain
 
+- [WorkProfile](lib/novel_domain/work_profile.ex) 统一作品概况和全书规划的提案、采纳字段和版本范围。
+
 **TODO: Add description**
 
 ## Installation

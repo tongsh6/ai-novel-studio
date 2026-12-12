@@ -34,6 +34,15 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("档案中的长概况完整披露规划值和单位，未给出的值不补造", () => {
+    const entry = { ...candidate, artifact_type: "work_profile", title: "全书规划",
+      payload: { premise: "伞柄上的字。".repeat(45), planned_volumes: 3, serial_form: "分卷连载" } };
+    const html = markup([entry], false, true);
+    expect(html).toContain("3 卷");
+    expect(html).toContain("分卷连载");
+    expect(html).not.toContain("目标篇幅");
+    expect(markup([{...entry, payload: {target_length: 180000}}])).toContain("180,000 字");
+  });
   it("shows an application-generated formatting preview without granting text editing", () => {
     const html = markup([{
       ...candidate,

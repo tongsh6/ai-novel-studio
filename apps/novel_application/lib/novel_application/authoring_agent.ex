@@ -628,6 +628,10 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "作者要求重新讨论原句。提案对应的人物档案版本已不匹配，原句未写入。按 candidate_ref 查阅原件，按原目标身份核对当前人物档案。保留作者原话，旧对照不能作为当前档案，讨论不授权写入。"
 
+  defp adoption_discussion_effect("work_profile_review_required"),
+    do:
+      "原作品概况或全书规划的版本已变化或无法核定，旧稿不能直接采纳。请从 read_archive 的 pending 读取原稿，对照 profile 当前概况讨论，未获得新的写入授权。"
+
   defp adoption_discussion_effect("setting_revision_target_changed"),
     do: "这份替换稿的目标已变化，未写入作品。按 candidate_ref 读取原件，核对当前有效规则，与作者讨论。旧稿保留，不能用旧目标覆盖新规则。"
 

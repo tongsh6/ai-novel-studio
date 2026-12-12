@@ -135,20 +135,7 @@ defmodule NovelApplication.WorkService do
       {k, v} when is_atom(k) -> {Atom.to_string(k), v}
       {k, v} -> {k, v}
     end)
-    |> Map.take([
-      "title",
-      "genre",
-      "core_selling_point",
-      "premise",
-      "theme",
-      "main_goal",
-      "target_length",
-      "planned_volumes",
-      "serial_form",
-      "target_reader",
-      "tone_preference",
-      "revision"
-    ])
+    |> Map.take(["revision" | NovelDomain.WorkProfile.keys()])
     |> normalize_title()
   end
 

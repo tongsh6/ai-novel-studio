@@ -12,6 +12,36 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     WorkRepo
   }
 
+  test "作者改名后旧概况和无来源旧稿保留原件，旧的采纳不能改名或部分写入卷数" do
+    {:ok, work} = WorkRepo.create(%{title: "纸桥"})
+    payload = %{"title" => "纸桥旧事", "planned_volumes" => 2}
+    proposal = %{artifact_type: "work_profile", payload: payload}
+    {row, accept} = propose_fixture(work.id, proposal)
+    {_, legacy} = propose_fixture(work.id, Map.put(proposal, :formal_context_basis, nil))
+
+    assert {:ok, renamed} = WorkRepo.rename(work, "桥畔")
+    assert %{pending_adoptions: drafts} = AdoptionRepository.inbox(work.id)
+    assert length(drafts) == 2
+
+    for draft <- drafts do
+      assert draft["payload"] == payload
+
+      assert Enum.any?(
+               draft["available_actions"],
+               &(&1["discussion_reason"] == "work_profile_review_required")
+             )
+
+      refute Enum.any?(draft["available_actions"], &(&1["action_type"] == "accept"))
+    end
+
+    for action <- [accept, legacy] do
+      assert {:error, :adoption_action_unavailable} =
+               AdoptionRepository.decide(work.id, row.session_id, action)
+    end
+
+    assert WorkRepo.get(work.id) == renamed
+  end
+
   test "adopts outline, prose (with supersede on replace), character, world_setting, and work_profile atomically" do
     {:ok, work} = WorkRepo.create(%{title: "旧书名"})
 

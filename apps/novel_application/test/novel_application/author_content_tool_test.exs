@@ -49,6 +49,34 @@ defmodule NovelApplication.AuthorContentToolTest do
     }
   end
 
+  test "全书规划保留作者数字原文，非法或混入未声明字段的提案不交付" do
+    text = "我打算写3卷。"
+    input = args("work_profile", %{"planned_volumes" => %{"quote" => "3"}}, %{})
+
+    assert {:ok, payload, proof} =
+             AuthorContentTool.materialize(
+               input,
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+
+    assert payload == %{"planned_volumes" => "3"}
+    assert :ok = AuthorLiteral.verify(payload, text, proof)
+
+    for invalid <- [
+          %{"planned_volumes" => 0},
+          %{"target_length" => 1.5},
+          %{"serial_form" => "  "},
+          %{"title" => "秋声", "volumes" => 2}
+        ] do
+      result = AgentTools.execute("propose_work_profile", invalid, "plan", @run)
+      assert result.artifact == nil
+      assert result.observation.content["error_code"] == "invalid_work_profile"
+    end
+  end
+
   test "materialize exact distinct chapter spans including CRLF, whitespace and the original last line" do
     text = "请登记两章\r\n  第一章正文🙂  \r\n\r\n第二章正文。\r\n末行 "
     {unsupplied, selected} = request([author(text)])

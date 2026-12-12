@@ -10,9 +10,7 @@ defmodule NovelDomain.AuthorLiteral do
        ~w(mode chapter_id chapter_ref scene_ref reservation_ref structure base_hash items)},
     "character_seed" => {~w(name role summary aliases), ~w(revision narrative_role)},
     "world_setting" => {~w(title content tags), ~w(category replacement)},
-    "work_profile" =>
-      {~w(title genre core_selling_point premise theme main_goal target_reader tone_preference),
-       []}
+    "work_profile" => {NovelDomain.WorkProfile.keys(), []}
   }
 
   def artifact_types, do: Map.keys(@contracts) |> Enum.sort()

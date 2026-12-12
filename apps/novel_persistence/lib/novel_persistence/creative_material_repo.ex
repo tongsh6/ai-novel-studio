@@ -7,20 +7,19 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   import Ecto.Query, only: [from: 2]
 
-  alias NovelDomain.Outline
+  alias NovelDomain.{Outline, WorkProfile}
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkArchiveRepo}
   alias NovelPersistence.Schemas.Character
 
-  @profile_fields ~w(id title genre core_selling_point premise theme main_goal target_reader tone_preference)a
   @memory_fields ~w(id type scope summary content version)a
   @chapter_fields ~w(id title base_hash summary reachable)a
 
   @doc "The profile facts covered by its existing literary version, excluding identity."
-  def profile_values(profile), do: Map.take(profile, @profile_fields -- [:id])
+  def profile_values(profile), do: Map.take(profile, WorkProfile.fields())
 
   def version("profile", %{id: id} = profile) when is_binary(id),
-    do: digest(Map.take(profile, @profile_fields))
+    do: digest(WorkProfile.version_values(profile))
 
   def version("character", %{id: id} = character) when is_binary(id),
     do: digest(Map.put(Character.profile_values(character), "id", id))

@@ -54,7 +54,7 @@ defmodule NovelPersistence.DataCase do
     # Transaction-only fixtures model a proposal with the current formal
     # context; explicit earlier or missing evidence is never filled in.
     entry =
-      if entry["artifact_type"] in ["character_seed", "world_setting"] and
+      if entry["artifact_type"] in ["character_seed", "world_setting", "work_profile"] and
            not Map.has_key?(entry, "formal_context_basis") do
         {:ok, basis} = NovelPersistence.CreativeMaterialRepo.formal_context_basis(work_id)
         Map.put(entry, "formal_context_basis", basis)

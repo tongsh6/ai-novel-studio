@@ -1,5 +1,23 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
-import type { CreationTarget } from "./schemas";
+import type { CreationTarget, WorkProfile, WorkStats } from "./schemas";
+
+export function profileValue(field: string, value: unknown): string | null {
+  const text = typeof value === "number" ? value.toLocaleString("zh-CN") : value;
+  if (typeof text !== "string" || !text.trim()) return null;
+  if (field === "target_length") return `${text} 字`;
+  if (field === "planned_volumes") return `${text} 卷`;
+  return text;
+}
+
+export function bookPlanSummary(profile: WorkProfile, stats: WorkStats): string {
+  const details: string[] = [];
+  if (profile.planned_volumes != null)
+    details.push(`预计 ${profile.planned_volumes} 卷，已有 ${stats.volumes} 卷`);
+  if (profile.target_length != null)
+    details.push(`目标 ${profileValue("target_length", profile.target_length)}，正文 ${profileValue("target_length", stats.words_total)}`);
+  if (profile.serial_form) details.push(profile.serial_form);
+  return details.join(" · ");
+}
 
 function deliveryTime(value: string): string {
   return new Date(value).toLocaleString("zh-CN", {
@@ -221,6 +239,7 @@ export const WORKBENCH = {
   adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
   adoptionPendingDiscussion: "待重新讨论",
   discussionReasons: {
+    work_profile_review_required: "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
     setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
     setting_revision_target_changed: "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
     character_revision_target_changed: "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
@@ -368,6 +387,7 @@ export const WORKBENCH = {
     ARCHIVED: "已归档",
   } as Record<string, string>,
   workProfileFields: [
+    ["title", "书名"],
     ["genre", "题材"],
     ["core_selling_point", "核心卖点"],
     ["premise", "前提"],
@@ -375,7 +395,10 @@ export const WORKBENCH = {
     ["main_goal", "主线目标"],
     ["target_reader", "目标读者"],
     ["tone_preference", "基调"],
-  ] as ReadonlyArray<readonly [string, string]>,
+    ["planned_volumes", "预计卷数"],
+    ["serial_form", "连载形态"],
+    ["target_length", "目标篇幅"],
+  ] as const,
 
   creationControlNotice: (reason: string, operation: "send" | "stop" | "restore") => {
     switch (reason) {
@@ -531,13 +554,7 @@ export const ARCHIVE = {
   statChapters: "章节数",
   statCharacters: "人物数",
   statConfirmedSettings: "确认设定",
-  profileTitle: "书名",
-  profileGenre: "题材",
-  profilePremise: "前提",
-  profileTheme: "主题",
-  profileMainGoal: "主线目标",
   profileMainOutline: "全书大纲",
-  profileTone: "基调",
 
   pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
   pendingEmptyTitle: "暂无待采纳候选",

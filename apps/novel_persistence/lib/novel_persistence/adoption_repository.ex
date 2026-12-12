@@ -19,6 +19,7 @@ defmodule NovelPersistence.AdoptionRepository do
     OutlineProposal,
     ProseCandidate,
     StructureProposal,
+    WorkProfile,
     WorldSetting
   }
 
@@ -44,6 +45,7 @@ defmodule NovelPersistence.AdoptionRepository do
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
   @attention_actions ["defer_candidate", "resume_candidate", "close_candidate"]
   @structured_creative_types ["character_seed", "world_setting"]
+  @pending_archive_types ["work_profile" | @structured_creative_types]
 
   @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
   def editable_field(%{
@@ -242,7 +244,7 @@ defmodule NovelPersistence.AdoptionRepository do
     do: match?({:ok, _}, ProseCandidate.revision_body(payload))
 
   defp readable_reference?(%{"artifact_type" => type, "payload" => payload}),
-    do: type in @structured_creative_types and is_map(payload)
+    do: type in @pending_archive_types and is_map(payload)
 
   defp readable_reference?(_), do: false
 
@@ -424,14 +426,14 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
-    case candidate_record(work_id, artifact_id) do
-      {_,
-       %{"artifact_type" => type, "adoption_status" => "TENTATIVE", "payload" => payload} = entry}
-      when type in @structured_creative_types and is_map(payload) ->
+    # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。
+    case Enum.find(inbox(work_id).pending_adoptions, &(&1["artifact_id"] == artifact_id)) do
+      %{"artifact_type" => type, "payload" => payload} = entry
+      when type in @pending_archive_types and is_map(payload) ->
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title adoption_status payload formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at)
+           ~w(artifact_id artifact_type title adoption_status payload formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions attention_reason)
          )}
 
       _ ->
@@ -1154,6 +1156,11 @@ defmodule NovelPersistence.AdoptionRepository do
     rule_ids = for {_, {"memory", id, _}} <- targets, do: id
     rules = Map.new(WorkArchiveRepo.current_world_rules(work_id, rule_ids), &{&1.id, &1})
 
+    profile_version =
+      if Enum.any?(targets, fn {_, {kind, _, _}} -> kind == "profile" end) do
+        CreativeMaterialRepo.version("profile", WorkArchiveRepo.profile(work_id))
+      end
+
     characters =
       if Enum.any?(targets, fn {_, {kind, _, _}} -> kind == "character" end) do
         Map.new(WorkArchiveRepo.characters(work_id), &{&1.id, &1})
@@ -1161,6 +1168,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
     Enum.map(records, fn {row, entry} = record ->
       case targets[entry["artifact_id"]] do
+        {"profile", _, version} ->
+          {row, compare_revision(entry, profile_version, version, "work_profile_review_required")}
+
         {"memory", id, version} ->
           current = CreativeMaterialRepo.version("memory", rules[id])
           {row, compare_revision(entry, current, version, "setting_revision_target_changed")}
@@ -1205,9 +1215,13 @@ defmodule NovelPersistence.AdoptionRepository do
        })
        when is_binary(version), do: {"character", id, version}
 
+  defp revision_target(%{"artifact_type" => "work_profile"} = entry) do
+    {"profile", "archive:profile", get_in(entry, ["formal_context_basis", "versions", "profile"])}
+  end
+
   defp revision_target(_), do: nil
 
-  defp compare_revision(entry, version, version, _reason), do: entry
+  defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
 
   defp compare_revision(entry, _, _, reason) do
     action = discussion_action(entry, entry["source_turn_ref"])
@@ -1439,29 +1453,23 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp adopt_work_profile(%Work{} = work, payload) do
-    attrs =
-      %{
-        title: field(payload, :title),
-        genre: field(payload, :genre),
-        premise: field(payload, :premise),
-        theme: field(payload, :theme),
-        main_goal: field(payload, :main_goal),
-        core_selling_point: field(payload, :core_selling_point),
-        target_reader: field(payload, :target_reader),
-        tone_preference: field(payload, :tone_preference),
-        status: AdoptionStatus.accepted(),
-        adopted_at: work.adopted_at || DateTime.utc_now()
-      }
-      |> Enum.reject(fn {_k, v} -> is_nil(v) or (is_binary(v) and String.trim(v) == "") end)
-      |> Map.new()
+    source = if payload["origin"] == "author_verbatim", do: :author, else: :model
+    fields = Map.drop(payload, ["origin", "author_source"])
 
-    if map_size(attrs) <= 2 do
-      {:error, :empty_profile_update}
-    else
-      case work |> Work.changeset(attrs) |> Repo.update() do
-        {:ok, updated} -> {:ok, %{kind: :work_profile, work_id: updated.id, title: updated.title}}
-        {:error, cs} -> {:error, cs}
-      end
+    with {:ok, changes} <- WorkProfile.changes(fields, source),
+         attrs =
+           Map.merge(changes, %{
+             status: AdoptionStatus.accepted(),
+             adopted_at: work.adopted_at || DateTime.utc_now()
+           }),
+         {:ok, updated} <- work |> Work.changeset(attrs) |> Repo.update() do
+      {:ok,
+       %{
+         kind: :work_profile,
+         work_id: updated.id,
+         title: updated.title,
+         profile: Map.take(updated, Map.keys(changes))
+       }}
     end
   end
 

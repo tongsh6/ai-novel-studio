@@ -55,6 +55,8 @@ UI 场景中谈论的“确认卡”“候选卡”“恢复卡”等，必须�
 
 ## 4. 卡片动作 (Actions) 约束
 
+**作品概况与全书规划（2026-12-13）**。按 [VS-00G](../contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#全书规划在现有概况中的交付2026-12-13)，同一概况卡完整展示将写入的字段，数量明确单位，不截去靠后的规划值。概况版本已变或缺失时按服务端实际资格说明需要重议，保留原文及现有可用动作。当前作品概览只消费正式值。
+
 卡片上的所有按钮或交互项必须来自同一 TurnResultViewModel 的 `available_actions`。UI 可以把 action 渲染在卡片附近，但不能从 `card_type`、按钮中文文案或 payload 字段推导可提交动作。
 
 当前 UI 可提交 action_type 集合来自 `../07-workbench-ui-contract.md` §5：

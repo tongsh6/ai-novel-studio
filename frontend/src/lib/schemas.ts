@@ -45,6 +45,7 @@ export const AdoptionActionSchema = z.object({
     "character_revision_target_changed",
     "setting_category_required",
     "setting_revision_target_changed",
+      "work_profile_review_required",
   ]).optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
@@ -613,6 +614,9 @@ export const WorkProfileSchema = z.object({
   core_selling_point: z.string().nullable(),
   target_reader: z.string().nullable(),
   tone_preference: z.string().nullable(),
+  planned_volumes: z.number().int().nullable(),
+  target_length: z.number().int().nullable(),
+  serial_form: z.string().nullable(),
   status: z.string(),
   revision: FactCountSchema,
   updated_at: z.string(),

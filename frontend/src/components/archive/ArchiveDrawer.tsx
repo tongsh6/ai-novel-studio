@@ -1,4 +1,4 @@
-// Design: docs/design/ui/43-structure-panel.md §3, 48-design-system-and-tokens.md §5
+// Design: docs/design/ui/43-structure-panel.md §3、§5.0.0, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -19,10 +19,10 @@ import type {
   AdoptionInboxEntry,
   StructureCorrectionAction,
 } from "../../lib/schemas";
-import { ARCHIVE, COMMON, settingTypeName } from "../../lib/copy";
+import { ARCHIVE, COMMON, WORKBENCH, bookPlanSummary, profileValue, settingTypeName } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
-import { workFactQuery, worksQuery } from "../../lib/works";
+import { workFactQuery } from "../../lib/works";
 import { AdoptionDecisionInbox } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import {
@@ -87,10 +87,11 @@ export function ArchiveDrawer({
     actionId: string;
   } | null>(null);
   const { openReading } = useAppStore();
-  const work = useQuery(worksQuery()).data?.find((item) => item.id === workId);
   const tocQuery = useQuery(workTocQuery(channel, workId));
   const profileQuery = useQuery(workFactQuery(channel, workId, "profile", getWorkProfile));
   const statsQuery = useQuery(workFactQuery(channel, workId, "stats", getWorkStats));
+  const profile = profileQuery.data;
+  const plan = profile && statsQuery.data ? bookPlanSummary(profile, statsQuery.data) : "";
   const charactersQuery = useQuery(workFactQuery(channel, workId, "characters", getCharacters));
   const foreshadowingQuery = useQuery(
     workFactQuery(channel, workId, "foreshadowing", getForeshadowing),
@@ -138,6 +139,7 @@ export function ArchiveDrawer({
 
         <div className={styles.content}>
           <TabsContent value="toc">
+            {plan && <div className={styles.cardDesc}>{plan}</div>}
             {!tocQuery.data ||
             tocQuery.isError ||
             (tocQuery.data.volumes.length === 0 && (!channel || tocQuery.isStale)) ? (
@@ -316,52 +318,23 @@ export function ArchiveDrawer({
               </div>
             )}
 
-            {profileQuery.data && (
+            {profile && (
               <dl className={styles.profileRows}>
-                {work?.title && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileTitle}</dt>
-                    <dd>{work.title}</dd>
-                  </div>
-                )}
-                {work?.genre && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileGenre}</dt>
-                    <dd>{work.genre}</dd>
-                  </div>
-                )}
-                {profileQuery.data.premise && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profilePremise}</dt>
-                    <dd>{profileQuery.data.premise}</dd>
-                  </div>
-                )}
-                {profileQuery.data.theme && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileTheme}</dt>
-                    <dd>
-                      <MarkdownText text={profileQuery.data.theme} />
-                    </dd>
-                  </div>
-                )}
-                {profileQuery.data.main_goal && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileMainGoal}</dt>
-                    <dd>{profileQuery.data.main_goal}</dd>
-                  </div>
-                )}
-                {profileQuery.data.main_outline_text && (
+                {WORKBENCH.workProfileFields.map(([key, label]) => {
+                  const value = profileValue(key, profile[key]);
+                  return value && (
+                    <div className={styles.profileRow} key={key}>
+                      <dt>{label}</dt>
+                      <dd>{key === "theme" ? <MarkdownText text={value} /> : value}</dd>
+                    </div>
+                  );
+                })}
+                {profile.main_outline_text && (
                   <div className={styles.profileRow}>
                     <dt>{ARCHIVE.profileMainOutline}</dt>
                     <dd>
-                      <MarkdownText text={profileQuery.data.main_outline_text} />
+                      <MarkdownText text={profile.main_outline_text} />
                     </dd>
-                  </div>
-                )}
-                {profileQuery.data.tone_preference && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileTone}</dt>
-                    <dd>{profileQuery.data.tone_preference}</dd>
                   </div>
                 )}
               </dl>

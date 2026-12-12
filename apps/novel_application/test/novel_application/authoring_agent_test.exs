@@ -1403,6 +1403,83 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "全书规划待作者采纳后才进入概况，旧备选不能覆盖新版", %{work: work} do
+    alias NovelPersistence.AdoptionRepository
+    plan = %{"planned_volumes" => 3, "serial_form" => "分卷连载", "target_length" => 180_000}
+
+    Stub.set_handler(fn request ->
+      if "plan" in NovelCommon.RequestIR.call_ids(request.messages) do
+        {:ok, %{content: "两份规划请分别审阅。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{name: "propose_work_profile", id: "plan", arguments: plan},
+             %{name: "propose_work_profile", id: "other", arguments: %{"planned_volumes" => 2}}
+           ]
+         }}
+      end
+    end)
+
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "给我三卷和两卷两种备选。"})
+    await_idle({work.id, turn.session_id})
+    assert %{planned_volumes: nil} = WorkArchiveService.profile(work.id)
+    pending = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert length(pending) == 2
+    accepted = Enum.find(pending, &(&1["payload"] == plan))
+    other = Enum.find(pending, &(&1["payload"]["planned_volumes"] == 2))
+    ref = "artifact:" <> other["artifact_id"]
+    assert {:ok, before} = WorkArchiveService.read(work.id, "pending", 0, ref)
+    [%{"data" => initial}] = before.facts
+
+    assert Enum.sort(Enum.map(initial["available_actions"], & &1["action_type"])) ==
+             ~w(accept defer_candidate discard)
+
+    accept = fn entry ->
+      Enum.find(entry["available_actions"], &(&1["action_type"] == "accept"))
+    end
+
+    decide = &AdoptionRepository.decide(work.id, turn.session_id, &1)
+    assert {:ok, %{action_status: "adopted"}} = decide.(accept.(accepted))
+    assert {:ok, %{action_status: "already_resolved"}} = decide.(accept.(accepted))
+    assert {:error, :adoption_action_unavailable} = decide.(accept.(other))
+
+    assert %{
+             title: "青冥纪",
+             genre: "仙侠",
+             planned_volumes: 3,
+             serial_form: "分卷连载",
+             target_length: 180_000
+           } = WorkArchiveService.profile(work.id)
+
+    assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(work.id, "profile")
+    assert Map.take(data, Map.keys(plan)) == plan
+    [old] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert Enum.any?(old["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+
+    assert {:ok, current} = WorkArchiveService.read(work.id, "pending", 0, ref)
+
+    assert [
+             %{
+               "data" => %{"payload" => %{"planned_volumes" => 2}, "available_actions" => actions}
+             }
+           ] = current.facts
+
+    assert Enum.sort(Enum.map(actions, & &1["action_type"])) ==
+             ~w(defer_candidate discard discuss_candidate)
+
+    assert %{
+             "action_type" => "discuss_candidate",
+             "discussion_reason" => "work_profile_review_required"
+           } in actions
+
+    refute current.source_version == before.source_version
+
+    assert {:ok, %{facts: [%{"data" => %{"available_actions" => ^actions}}]}} =
+             WorkArchiveService.read(work.id, "pending")
+  end
+
   test "actual owner revokes a previously read profile after author adoption and accepts a fresh read",
        %{work: work} do
     alias NovelCommon.RequestIR

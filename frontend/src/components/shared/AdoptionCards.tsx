@@ -1,4 +1,4 @@
-// Design: docs/design/ui/42-card-system.md §4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
+// Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -21,7 +21,7 @@ import {
   type ArchiveAssetFact,
   type CandidateMaterials,
 } from "../../lib/schemas";
-import { ARCHIVE, COMMON, WORKBENCH, settingTypeName } from "../../lib/copy";
+import { ARCHIVE, COMMON, WORKBENCH, profileValue, settingTypeName } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import styles from "./AdoptionCards.module.css";
@@ -157,15 +157,6 @@ function candidateBody(entry: AdoptionInboxEntry): string {
   if (entry.artifact_type === "outline" || entry.artifact_type === "chapter_plan") {
     return historicalOutlineText(payload.chapters) || WORKBENCH.adoptionNoDisplayableContent;
   }
-  if (entry.artifact_type === "work_profile") {
-    const lines = WORKBENCH.workProfileFields.flatMap(([key, label]) => {
-      const value = payload[key];
-      return typeof value === "string" && value.trim() !== ""
-        ? [`**${label}**：${value.trim()}`]
-        : [];
-    });
-    if (lines.length > 0) return lines.join("\n\n");
-  }
   return WORKBENCH.adoptionNoDisplayableContent;
 }
 
@@ -277,7 +268,6 @@ function MaterialRecord({ source }: { source: CandidateMaterials["evidence"][num
 const assetFieldLabels: Record<string, string> = {
   ...Object.fromEntries(WORKBENCH.characterProfileFields),
   ...Object.fromEntries(WORKBENCH.workProfileFields),
-  title: ARCHIVE.profileTitle,
   type: "类型",
   scope: "适用范围",
   content: "内容",
@@ -667,7 +657,17 @@ function AdoptionCard({
         <>
           {!characterFields && (
             <div className={styles.body}>
-              {items ? (
+              {entry.artifact_type === "work_profile" ? (
+                WORKBENCH.workProfileFields.map(([key, label]) => {
+                  const value = profileValue(key, entry.payload?.[key]);
+                  return value && (
+                    <div className={styles.revisionItem} key={key}>
+                      <span className={styles.revisionLabel}>{label}</span>
+                      <div className={styles.proseText}>{value}</div>
+                    </div>
+                  );
+                })
+              ) : items ? (
                 items.map((item, index) => (
                   <div key={item.item_id} className={styles.revisionItem}>
                     <span className={styles.revisionLabel}>

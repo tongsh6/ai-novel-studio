@@ -5,34 +5,22 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
   import Ecto.Query
 
-  alias NovelDomain.{Outline, ProseWordCount, WorldSetting}
+  alias NovelDomain.{Outline, ProseWordCount, WorkProfile, WorldSetting}
   alias NovelFoundation.Enums.{AdoptionStatus, MemoryScope, MemoryStatus, MemoryType}
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Character, Draft, MemoryItem, Work}
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
   @confirmed_memory_statuses [MemoryStatus.confirmed(), MemoryStatus.stabilized()]
+  @profile_columns [:id, :planning_direction, :status, :revision, :updated_at] ++
+                     WorkProfile.fields()
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id) do
     with_uuid(work_id, %{}, fn uuid ->
       Work
       |> where([w], w.id == ^uuid)
-      |> select([w], %{
-        id: w.id,
-        title: w.title,
-        genre: w.genre,
-        core_selling_point: w.core_selling_point,
-        premise: w.premise,
-        theme: w.theme,
-        main_goal: w.main_goal,
-        planning_direction: w.planning_direction,
-        target_reader: w.target_reader,
-        tone_preference: w.tone_preference,
-        status: w.status,
-        revision: w.revision,
-        updated_at: w.updated_at
-      })
+      |> select([w], map(w, ^@profile_columns))
       |> Repo.one()
       |> case do
         nil ->
@@ -122,14 +110,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
          |> Map.merge(%{
            title: profile.title,
            genre: profile.genre,
-           profile_configured:
-             Enum.any?(
-               ~w(genre core_selling_point premise theme main_goal target_reader tone_preference main_outline_text)a,
-               fn key ->
-                 value = Map.get(profile, key)
-                 is_binary(value) and String.trim(value) != ""
-               end
-             )
+           profile_configured: WorkProfile.configured?(profile)
          })}
       else
         {:error, _} = error -> error
