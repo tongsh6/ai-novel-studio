@@ -497,7 +497,7 @@ defmodule NovelApplication.AgentTools do
       summary =
         if page.segments == [],
           do: header <> "\n（本章暂无已采纳正文）",
-          else: header <> "\n【正文】按 segments 顺序读取原文。"
+          else: header
 
       %{
         observation: %{
@@ -830,11 +830,8 @@ defmodule NovelApplication.AgentTools do
          do: {:ok, chapter_material_version(chapter)}
   end
 
-  def source_version(work_id, {:prose_candidate, ref}) do
-    with {:ok, entry} <- ProseTool.candidate_source(work_id, ref),
-         {:ok, body} <- NovelDomain.ProseCandidate.revision_body(entry["payload"]),
-         do: {:ok, NovelDomain.ProseCandidate.body_hash(body)}
-  end
+  def source_version(work_id, {:prose_candidate, ref}),
+    do: ProseTool.candidate_version(work_id, ref)
 
   def source_version(work_id, {:story_time, dependencies}),
     do: StoryTimeTool.source_version(work_id, dependencies, &source_version/2)

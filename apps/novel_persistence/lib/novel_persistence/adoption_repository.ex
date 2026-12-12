@@ -464,7 +464,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  @doc "Current pending prose source from the same authoritative adoption record."
+  @doc "Resolve pending identity in the work. Reading changes and revising a body have different requirements."
   def pending_prose_candidate(work_id, artifact_id) do
     case candidate_record(work_id, artifact_id) do
       {_,
@@ -472,9 +472,9 @@ defmodule NovelPersistence.AdoptionRepository do
          "artifact_type" => "prose_fragment",
          "adoption_status" => "TENTATIVE",
          "payload" => payload
-       } = entry} ->
-        with {:ok, _body} <- ProseCandidate.revision_body(payload),
-             do: {:ok, Map.put(entry, "work_id", work_id)}
+       } = entry}
+      when is_map(payload) ->
+        {:ok, Map.put(entry, "work_id", work_id)}
 
       _ ->
         {:error, :candidate_revision_unavailable}

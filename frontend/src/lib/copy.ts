@@ -220,7 +220,7 @@ export const WORKBENCH = {
   adoptionAssetPart: (index: number, total: number) => ` · 对象片段 ${index}/${total}`,
   adoptionMaterialRange: (offset: number, returned: number, total: number) =>
     `读取范围：偏移 ${offset}，取得 ${returned}，共 ${total} 字符`,
-  adoptionMaterialChapterContext: "当时供应的章节信息（含摘要或大纲，非正文）",
+  adoptionMaterialChapterContext: "生成候选时的章节说明（不属于正文）",
   adoptionMaterialChapterEmpty: "本次未供应正文片段。",
   adoptionMaterialKinds: {
     chapter: "章节正文及信息",

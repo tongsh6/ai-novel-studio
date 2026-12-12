@@ -1576,6 +1576,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [
              %{
+               "artifact_id" => artifact_id,
+               "available_actions" => actions,
                "payload" => %{
                  "schema_version" => "prose-candidate/v3",
                  "mode" => "replace_segments",
@@ -1589,6 +1591,43 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert item["before"] == "重复。"
     assert item["body"] == "新句。"
     assert item["operation"] == "replace_text"
+
+    alias NovelApplication.{AdoptionService, AgentTools, WorkSessionService}
+    alias NovelCommon.RequestIR.Observation
+
+    await_idle({work.id, res.session_id})
+    assert {:ok, other} = WorkSessionService.create(work.id)
+    ref = "artifact:" <> artifact_id
+    args = %{"candidate_ref" => ref}
+    context = %{work_id: work.id, session_id: other.id}
+    assert other.id != res.session_id
+
+    assert %{observation: %{status: "ok"} = page} =
+             AgentTools.execute("read_prose_candidate", args, "compare", context)
+
+    assert page.content["source_session_id"] == res.session_id
+    assert page.content["material_kind"] == "pending_prose_changes"
+    assert [%{"ref" => ^ref, "data" => changes}] = page.content["facts"]
+    assert changes["chapter_id"] == chapter_id
+    assert changes["items"] == [item]
+    refute Map.has_key?(page.content, "segments")
+    refute Map.has_key?(page.content, "base_hash")
+    assert Observation.usable?(page)
+    version = Observation.source_version(NovelCommon.RequestIR.observation_block("compare", page))
+    source = AgentTools.mutable_source(page)
+    assert {:ok, ^version} = AgentTools.source_version(work.id, source)
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_prose_candidate", args, "foreign", %{
+               work_id: Ecto.UUID.generate()
+             })
+
+    discard = Enum.find(actions, &(&1["action_type"] == "discard"))
+    assert {:ok, _} = AdoptionService.handle_action(work.id, res.session_id, discard)
+    assert {:error, _} = AgentTools.source_version(work.id, source)
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_prose_candidate", args, "after-decision", context)
 
     assert {:ok, %{content: ^original}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)

@@ -7,6 +7,7 @@ defmodule NovelApplication.ProseTool do
   """
 
   alias NovelApplication.{
+    MaterialPage,
     ProseCreationTool,
     CreativeMaterialBasis,
     ReadingProjectionService,
@@ -192,7 +193,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  @doc "Read only the current pending candidate in the actual work."
+  @doc "Resolve identity and pending status. Each operation checks its own material requirements."
   def candidate_source(work_id, "artifact:" <> id) when id != "",
     do: AdoptionRepository.pending_prose_candidate(work_id, id)
 
@@ -201,9 +202,9 @@ defmodule NovelApplication.ProseTool do
   def candidate_read_spec do
     %{
       name: "read_prose_candidate",
-      schema_version: "read_prose_candidate/v2",
+      schema_version: "read_prose_candidate/v3",
       description:
-        "读取当前作品实际待采纳的普通正文候选原文，不是已采纳正文。使用实际artifact:ref，按next_offset续读。segments的text与line_break是独立内容/分隔，t和b引用仅当前基线有效。局部修改按实际segments.ref、base_hash与明确operation；replace_text只改字不改分隔，结构改写使用replace_range；整稿替换须本轮读全。已裁决或结构化替换项不可作普通候选来源。",
+        "按实际 artifact:ref 读取本作品待采纳正文。普通稿按 segments 读取，text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效，整稿替换须本轮读全。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读，只供比较，不可作整稿修订来源。两类均按 next_offset 续读，均未写入正式稿。",
       input_schema:
         object(
           %{
@@ -224,41 +225,109 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  @doc "Project the real candidate body without creating a synthetic chapter or draft."
-  def candidate_observation(entry, call_id, offset) do
+  @doc "Recheck the original proposal, independently of a later revision of the formal chapter."
+  def candidate_version(work_id, ref) do
+    with {:ok, entry} <- candidate_source(work_id, ref),
+         {:ok, _, version} <- candidate_material(entry),
+         do: {:ok, version}
+  end
+
+  defp candidate_material(%{"payload" => %{"mode" => "replace_segments"} = payload} = entry) do
+    if ProseCandidate.qualified?(payload) do
+      changes = %{
+        "chapter_id" => payload["chapter_id"],
+        "chapter_base_hash" => payload["base_hash"],
+        "items" =>
+          Enum.map(
+            payload["items"],
+            &Map.take(&1, ~w(item_id scene_seq operation target_segment_refs before body))
+          )
+      }
+
+      facts = [%{"ref" => "artifact:" <> entry["artifact_id"], "data" => changes}]
+      {:ok, {:changes, facts}, MaterialPage.version(facts)}
+    else
+      {:error, :invalid_prose_candidate}
+    end
+  end
+
+  defp candidate_material(entry) do
     with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         {:ok, page} <- ProseRevision.page(body, offset) do
+         do: {:ok, {:body, body}, ProseCandidate.body_hash(body)}
+  end
+
+  @doc "Read the original proposal without inventing a chapter or granting write coordinates."
+  def candidate_observation(entry, call_id, offset) do
+    with {:ok, material, version} <- candidate_material(entry),
+         {:ok, page, content} <- candidate_page(material, offset, version, entry["title"]) do
       ref = "artifact:" <> entry["artifact_id"]
-      hash = ProseCandidate.body_hash(body)
 
       {:ok,
-       %{
+       Map.merge(page, %{
          call_id: call_id,
-         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
          source_refs: [%{ref: ref, label: entry["title"]}],
-         versions: RequestIR.Observation.version_binding(call_id, hash),
+         versions: RequestIR.Observation.version_binding(call_id, version),
+         content:
+           Map.merge(content, %{
+             "tool" => "read_prose_candidate",
+             "candidate_ref" => ref,
+             "source_session_id" => entry["source_session_id"],
+             "source_turn_ref" => entry["source_turn_ref"],
+             "source_tool_result_ref" => entry["source_tool_result_ref"]
+           })
+       })}
+    end
+  end
+
+  defp candidate_page(_, offset, _, _) when not is_integer(offset) or offset < 0,
+    do: {:error, :invalid_prose_offset}
+
+  # The persisted before/after pairs are the evidence. They do not form a
+  # single body, even when this particular proposal has only one change.
+
+  defp candidate_page({:changes, facts}, offset, _version, title) do
+    with {:ok, page} <- MaterialPage.page(facts, offset) do
+      {:ok,
+       %{
+         status: page.status,
+         coverage: %{
+           "kind" => "candidate_change_range",
+           "offset" => page.offset,
+           "returned" => page.returned,
+           "total" => page.total
+         },
+         next_offset: page.next_offset
+       },
+       %{
+         "material_kind" => "pending_prose_changes",
+         "facts" => page.entries,
+         "summary" => "待采纳局部试稿《#{title}》。before 为提案时的原文，body 为拟改文字。当前正文另查。"
+       }}
+    end
+  end
+
+  defp candidate_page({:body, body}, offset, hash, title) do
+    with {:ok, page} <- ProseRevision.page(body, offset) do
+      {:ok,
+       %{
+         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
          coverage: %{
            "kind" => "character_range",
            "offset" => page.offset,
            "returned" => (page.next_offset || page.total_chars) - page.offset,
            "total" => page.total_chars
          },
-         next_offset: page.next_offset,
-         content: %{
-           "tool" => "read_prose_candidate",
-           "material_kind" => "pending_prose",
-           "candidate_ref" => ref,
-           "base_hash" => hash,
-           "source_session_id" => entry["source_session_id"],
-           "source_turn_ref" => entry["source_turn_ref"],
-           "source_tool_result_ref" => entry["source_tool_result_ref"],
-           "segments" =>
-             RequestIR.json_value(Enum.map(page.segments, &Map.take(&1, [:ref, :kind, :text]))),
-           "offset" => page.offset,
-           "total_chars" => page.total_chars,
-           "next_offset" => page.next_offset,
-           "summary" => "待采纳正文《#{entry["title"]}》；按 segments 读取实际原文，不是作品事实。"
-         }
+         next_offset: page.next_offset
+       },
+       %{
+         "material_kind" => "pending_prose",
+         "base_hash" => hash,
+         "segments" =>
+           RequestIR.json_value(Enum.map(page.segments, &Map.take(&1, [:ref, :kind, :text]))),
+         "offset" => page.offset,
+         "total_chars" => page.total_chars,
+         "next_offset" => page.next_offset,
+         "summary" => "待采纳正文《#{title}》。"
        }}
     end
   end

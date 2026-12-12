@@ -916,6 +916,73 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert result.observation.content["error_code"] == "invalid_prose_input"
   end
 
+  test "pending local prose pages preserve the exact proposed text without granting whole-body editing" do
+    alias NovelApplication.ProseTool
+    alias NovelDomain.ProseCandidate
+
+    body = String.duplicate("渡口。", 2400)
+
+    item = %{
+      "item_id" => "item-1",
+      "operation" => "replace_text",
+      "target_segment_refs" => ["t1"],
+      "before" => "船开了。",
+      "body" => body
+    }
+
+    plan = %{
+      "mode" => "replace_segments",
+      "chapter_id" => "c",
+      "base_hash" => "prior",
+      "observation_refs" => ["observation:formal"],
+      "items" => [item]
+    }
+
+    assert {:ok, payload} = ProseCandidate.build(plan, [])
+
+    entry = %{
+      "artifact_id" => "edit",
+      "artifact_type" => "prose_fragment",
+      "title" => "渡铃",
+      "adoption_status" => "TENTATIVE",
+      "work_id" => "work",
+      "payload" => payload
+    }
+
+    assert {:ok, first} = ProseTool.candidate_observation(entry, "first", 0)
+    assert first.status == "partial"
+    assert {:ok, last} = ProseTool.candidate_observation(entry, "last", first.next_offset)
+    assert last.status == "partial"
+    assert is_nil(last.next_offset)
+    assert first.versions["observation:first"] == last.versions["observation:last"]
+
+    assert for(
+             %{"path" => ["items", 0, "body"], "value" => part} <-
+               first.content["facts"] ++ last.content["facts"],
+             into: "",
+             do: part
+           ) == body
+
+    assert {:error, :invalid_prose_offset} = ProseTool.candidate_observation(entry, "bad", -1)
+
+    {_, supplied} =
+      request([
+        {"read_prose_candidate", %{"candidate_ref" => "artifact:edit"}, "read_prose_candidate/v3",
+         first}
+      ])
+
+    attempt = %{
+      "mode" => "replace_candidate",
+      "candidate_ref" => "artifact:edit",
+      "candidate_base_hash" => "prior",
+      "body" => "另写一章。",
+      "used_materials" => []
+    }
+
+    assert {:error, :candidate_revision_unavailable} =
+             ProseTool.prepare_candidate_revision(attempt, entry, supplied, [])
+  end
+
   test "pending-body revision binds same-work, exact candidate and current supplied segments" do
     alias NovelApplication.ProseTool
     alias NovelDomain.{ProseCandidate, ProseRevision}
@@ -955,7 +1022,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     read =
       {"read_prose_candidate", %{"candidate_ref" => "artifact:pending-a"},
-       "read_prose_candidate/v2", obs}
+       "read_prose_candidate/v3", obs}
 
     {unsupplied, supplied} = request([read])
 
@@ -1108,7 +1175,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     read = fn o ->
       {"read_prose_candidate",
        %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
-       "read_prose_candidate/v2", o}
+       "read_prose_candidate/v3", o}
     end
 
     {_, partial} = request([read.(last)])
@@ -1207,7 +1274,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     reads = [
       {"read_prose_candidate", %{"candidate_ref" => "artifact:old-candidate"},
-       "read_prose_candidate/v2", obs},
+       "read_prose_candidate/v3", obs},
       {"search_prose", %{"query" => "灯"}, "tools/v1", new_observation}
     ]
 
@@ -1277,7 +1344,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       request(
         [
           {"read_prose_candidate", %{"candidate_ref" => "artifact:new-candidate"},
-           "read_prose_candidate/v2", obs2}
+           "read_prose_candidate/v3", obs2}
         ],
         [],
         third_run

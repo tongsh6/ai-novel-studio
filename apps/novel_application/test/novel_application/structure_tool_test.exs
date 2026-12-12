@@ -765,7 +765,7 @@ defmodule NovelApplication.StructureToolTest do
               "read_prose_candidate",
               %{"candidate_ref" => "artifact:pending"},
               "candidate-read",
-              "read_prose_candidate/v2"
+              "read_prose_candidate/v3"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [
