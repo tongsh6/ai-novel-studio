@@ -50,7 +50,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert res.turn_result["adoption_state"]["pending"] == []
 
     history = SessionHistory.load_messages(work.id, res.session_id)
-    assert Enum.map(history, & &1.canonical_ref.run_sequence) == [1, 2, 3, 4, 5]
+    assert Enum.map(history, & &1.canonical_ref.run_sequence) == Enum.to_list(1..length(history))
+
+    assert [%{blocks: [%{content: %{"formal_context_basis" => %{"chapter_count" => 0}}}]}] =
+             Enum.filter(history, fn message ->
+               get_in(message, [:versions, "change_reason"]) == "formal_context_basis_committed"
+             end)
 
     assert Enum.all?(
              history,
@@ -891,14 +896,18 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{source_refs: [], content: %{"matches" => [_ | _]}}} =
              SessionHistory.read_history(work.id, first.session_id, %{"query" => "查一下概况"})
 
-    assert {:ok, %{status: "ok", source_refs: [%{ref: ref}], content: %{"summary" => text}}} =
+    assert {:ok, %{status: "ok", source_refs: [%{ref: ref}], content: %{"entries" => entries}}} =
              SessionHistory.read_history(work.id, first.session_id, %{
                "run_id" => first.run_id,
                "run_sequence" => 3
              })
 
     assert ref == "session_message:#{first.run_id}:3"
-    assert text =~ "查一下概况"
+
+    assert [
+             %{"kind" => "record", "data" => %{"role" => "user", "provenance" => "author"}},
+             %{"kind" => "block", "data" => %{"type" => "text", "text" => "查一下概况并给出人物候选"}}
+           ] = entries
   end
 
   test "provider output truncation keeps the actual partial reply and ends with a separate system failure",
@@ -1145,7 +1154,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     test_pid = self()
 
     count_provider(fn body ->
-      contains_original = Jason.encode!(body) =~ marker
+      contains_original = contains_lookup?(body.messages, marker)
       send(test_pid, {:measured_original, contains_original})
       {:ok, 200, %{"input_tokens" => if(contains_original, do: 2000, else: 1000)}}
     end)
@@ -1218,7 +1227,15 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     Stub.set_handler(fn ir ->
       encoded = Jason.encode!(ir.messages)
-      refute encoded =~ marker
+      refute contains_lookup?(ir.messages, marker)
+
+      assert Enum.any?(ir.messages, fn message ->
+               message.role == "scope_update" and
+                 Enum.any?(message.blocks, fn block ->
+                   Jason.encode!(block.content["author_decisions"]) =~ marker
+                 end)
+             end)
+
       assert encoded =~ "查一下人物档案"
       refute encoded =~ "\"covered_sources\":"
       assert encoded =~ "继续讨论"
@@ -1236,7 +1253,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     test_pid = self()
 
     count_provider(fn body ->
-      if Jason.encode!(body) =~ marker do
+      if contains_lookup?(body.messages, marker) do
         send(test_pid, {:count_waiting, self()})
 
         receive do
@@ -1276,6 +1293,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:error, :session_read_only} = AuthoringAgent.start_compaction(work_id, sid)
   end
 
+  # The same character trait also occurs in the committed author decision.
+  # Only the old read exchange may leave the supplied window.
+  defp contains_lookup?(messages, marker) do
+    Enum.any?(messages, &(&1.role == "tool" and Jason.encode!(&1) =~ marker))
+  end
+
   defp compaction_history(work) do
     old = Application.get_env(:novel_application, :auto_maintenance)
     old_splash = Application.get_env(:novel_agent, NovelAgent.Provider.Splash)
@@ -1293,7 +1316,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       keep_recent_turns: 1
     )
 
-    marker = "只有旧人物查阅才能取得的完整材料"
+    marker = "沈砚每逢落雨都要去渡口等一封信"
 
     {:ok, _} =
       adopt_fixture(work.id, %{
@@ -1397,7 +1420,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  Observation.usable_observations(request)
 
         assert is_binary(Observation.source_version(old))
-        assert old.content["summary"] =~ "三条驿道"
+        assert [%{"data" => %{"premise" => "青松渡旧地图记载三条驿道。"}}] = old.content["facts"]
         {:ok, %{content: "已查阅旧概况。", tool_calls: []}}
       else
         {:ok,
@@ -1436,14 +1459,14 @@ defmodule NovelApplication.AuthoringAgentTest do
       old = Enum.find(observations, &(&1.call_id == "qualification-old"))
       assert old.status == "stale"
       assert old.content["material_kind"] == "historical_reference"
-      refute old.content["summary"] =~ "三条驿道"
+      refute Jason.encode!(old.content) =~ "三条驿道"
       assert Observation.source_version(old) == old_version
 
       if "qualification-new" in RequestIR.call_ids(request.messages) do
         assert [%{call_id: "qualification-new", status: "ok"} = fresh] =
                  Observation.usable_observations(request)
 
-        assert fresh.content["summary"] =~ "两条驿道"
+        assert [%{"data" => %{"premise" => "青松渡现行地图记载两条驿道。"}}] = fresh.content["facts"]
         refute Observation.source_version(fresh) == old_version
         {:ok, %{content: "已核对现行概况。", tool_calls: []}}
       else

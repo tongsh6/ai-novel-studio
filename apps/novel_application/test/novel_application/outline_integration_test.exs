@@ -1033,7 +1033,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     action = persist(work, session, artifact)
     assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
-    assert Enum.map(entry["available_actions"], & &1["action_type"]) == ["discard"]
+
+    assert Enum.sort(Enum.map(entry["available_actions"], & &1["action_type"])) ==
+             ["defer_candidate", "discard"]
 
     assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, session.id, action)
