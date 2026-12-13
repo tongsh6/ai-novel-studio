@@ -8,20 +8,6 @@
   margin-top: var(--space-1-5);
 }
 
-.decisionGroup {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-}
-
-.decisionGroup > summary {
-  cursor: pointer;
-  color: var(--fg-primary);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 .decisionExcerpt {
   display: block;
   margin-top: var(--space-1);
@@ -31,9 +17,23 @@
   line-height: var(--leading-normal);
 }
 
-.decisionEmpty {
-  color: var(--fg-muted);
+.draftOrigin {
+  border-left: 2px solid var(--border-default);
+  padding-left: var(--space-3);
+}
+
+.draftOrigin > summary {
+  color: var(--fg-secondary);
   font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.originalText {
+  display: block;
+  margin-top: var(--space-2);
+  line-height: var(--leading-prose);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .card {
@@ -106,17 +106,12 @@
   min-width: 0;
 }
 
-.actions,
-.editActions {
+.actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
   padding-top: var(--space-1);
-}
-
-.editActions {
-  justify-content: flex-end;
 }
 
 .effect,
@@ -138,55 +133,4 @@
 .proseText {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.materialRecord {
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-
-.materialRecord summary {
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-  color: var(--fg-primary);
-}
-
-.materialRecord summary:hover {
-  color: var(--accent-primary);
-}
-
-.materialRecord summary:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: var(--space-1);
-}
-
-.recordTime,
-.recordRange {
-  display: inline-block;
-  margin-inline-start: var(--space-3);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-weight: 400;
-}
-
-.chapterNote {
-  margin-block: var(--space-2);
-  background: var(--surface-subtle);
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-
-.chapterNote > summary {
-  color: var(--fg-muted);
-  font-weight: 400;
-}
-
-.materialRecord .proseText {
-  margin-top: var(--space-2);
 }

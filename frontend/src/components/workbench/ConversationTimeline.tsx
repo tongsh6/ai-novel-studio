@@ -47,6 +47,7 @@ export interface ConversationTimelineProps {
   adoptionsByInteraction: Map<string, AdoptionInboxEntry[]>;
   pendingActionKey: string | null;
   editing?: CandidateEditing;
+  draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   isRunning: boolean;
   runtimeRunId: string | null;
   runtimeEvents: AgentEventData[];
@@ -80,6 +81,7 @@ export function ConversationTimeline({
   adoptionsByInteraction,
   pendingActionKey,
   editing,
+  draftSources,
   isRunning,
   runtimeRunId,
   runtimeEvents,
@@ -252,6 +254,7 @@ export function ConversationTimeline({
               )}
             </div>
             <AdoptionCards
+              draftSources={draftSources}
               editing={editing}
               entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
               channel={channel}

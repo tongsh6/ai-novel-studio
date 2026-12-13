@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { AdoptionCards, AdoptionDecisionInbox, AdoptionEditor } from "./AdoptionCards";
+import { AdoptionCards } from "./AdoptionCards";
+import { AdoptionEditor } from "./AdoptionEditor";
+import { AdoptionDecisionInbox } from "./AdoptionDecisionInbox";
 import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/schemas";
 
 const candidate: AdoptionInboxEntry = {
@@ -172,6 +174,41 @@ describe("AdoptionCards", () => {
     expect(summaries).toHaveLength(2);
     expect(summaries[0][1]).toContain("她把铜钱递过去。");
     expect(summaries[1][1]).toContain("她看见了一只纸船。");
+  });
+
+  it("可以展开上一个版本，讨论中顺带出现的想法单列", () => {
+    const parent = { ...candidate, title: "阿芦", artifact_type: "character_seed",
+      payload: { summary: "她欠一笔旧债。", mode: "create" } };
+    const source = { artifact_ref: "artifact:" + parent.artifact_id, title: parent.title,
+      source_delivered_at: parent.source_delivered_at };
+    const versions = ["替父还债。", "她欠的是一条命。"].map((summary, i) => ({
+      ...parent, artifact_id: "draft-" + i, payload: { summary, mode: "create" }, revision_source: source,
+    }));
+    const related = { ...parent, artifact_id: "other", decision_group_ref: "artifact:other",
+      payload: { summary: "她会吹骨笛。", mode: "create" }, discussion_source: source };
+    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
+      entries: [...versions, related], draftSources: new Map([[source.artifact_ref, parent]]),
+    }));
+    expect(html).toContain("从同一稿改出的 2 种写法");
+    expect(html).toContain("修订自《阿芦》");
+    expect(html).toContain("她欠一笔旧债。");
+    expect(html).toContain("讨论《阿芦》时提出，单独考虑");
+    expect(html).not.toContain("3 个版本");
+  });
+
+  it("追问后只有作者能决定是否一起比较，原件仍可对照", () => {
+    const item = AdoptionInboxEntrySchema.parse({
+      ...candidate,
+      comparison_source: { artifact_ref: "artifact:prior", title: "阿芦" },
+      available_actions: [{
+        ...candidate.available_actions[0], action_type: "join_revision", action_id: "link",
+      }],
+    });
+    const html = markup([item]);
+    expect(html).toContain("一起比较");
+    expect(html).toContain("可对照《阿芦》");
+    expect(html).not.toContain("修订自");
+    expect(markup([item], true)).not.toContain("<button");
   });
 
   it("人物提案之后规则变化，先说明还要讨论，作者仍能修改小传", () => {

@@ -238,10 +238,23 @@ export const WORKBENCH = {
   adoptionDeferredNotice: "已暂缓该候选，未改变作品或采纳状态。",
   adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
   adoptionClosed: "事项已结束 · 原稿保留",
-  adoptionClosedNotice: "已按你选择的已采纳方案结束原事项，原候选与裁决状态保留。",
-  closeOriginal: "结束原事项",
-  originalAfterAdoption: (title: string, deliveredAt: string) =>
-    `新方案已采纳。结束《${title}》（${deliveryTime(deliveredAt)} 交付）的原事项后，原稿仍可查阅。`,
+  adoptionClosedNotice: "选中的旧稿已收进历史，仍可查看和重新讨论。",
+  closeOriginal: "收起这份旧稿",
+  originalAfterAdoption: (title: string, excerpt: string) =>
+    `新方案已采纳。可把旧稿《${title}》收进历史。${excerpt ? "「" + excerpt + "」" : ""}`,
+  originalsAfterAdoption: (count: number) => `这版已采纳。之前的 ${count} 份旧稿可以留着比较，也可以收进历史。`,
+  reviewOriginals: (count: number) => `查看旧稿（${count}）`,
+  originalSelection: "把哪些旧稿收进历史？",
+  originalSelectionHint: "这里只列出这一版的前稿。收起后仍能查阅原文，没选的和其他写法留在原处。",
+  keepOriginals: "先留着",
+  confirmOriginals: (count: number) => count ? `收起选中的 ${count} 份` : "收起选中的旧稿",
+  discussionSource: (title: string) => `讨论《${title}》时提出，单独考虑`,
+  comparisonSource: (title: string) => `可对照《${title}》的另一稿`,
+  joinRevision: "一起比较",
+  separateRevision: "单独考虑",
+  joinedRevision: "已放到同一组比较。每一稿都还在，可以分别决定。",
+  separatedRevision: "这条写法已单独列出，原文和其他稿件都没有改动。",
+  branchCount: (count: number) => `从同一稿改出的 ${count} 种写法`,
   adoptionCloseWith: (title: string, deliveredAt: string) =>
     `以《${title}》（${deliveryTime(deliveredAt)}）结束原事项`,
   adoptionClosedEffect: (title: string, deliveredAt: string) =>
@@ -273,6 +286,10 @@ export const WORKBENCH = {
   },
   characterAtProposal: "提案时的档案",
   characterOriginalWords: "你的原句",
+  emptyList: "（空列表）",
+  emptyObject: "（空对象）",
+  emptyString: "（空字符串）",
+  itemPosition: (position: number) => ` · 第${position}项`,
   adoptionMaterialCount: (count: number) => `已绑定 ${count} 项创作材料`,
   adoptionMaterialNone: "未绑定已有作品材料，可由作者确认此构想。",
   adoptionMaterialHistoricalUnknown: "此历史候选没有可核实的材料绑定。",
@@ -662,3 +679,12 @@ export const READING = {
   exportCloseLabel: "关闭",
   exportConfirmLabel: "确定",
 } as const;
+
+export const assetFieldLabels: Record<string, string> = {
+  ...Object.fromEntries(WORKBENCH.characterProfileFields),
+  ...Object.fromEntries(WORKBENCH.workProfileFields),
+  type: "类型",
+  scope: "适用范围",
+  content: "内容",
+  tags: "标签",
+};

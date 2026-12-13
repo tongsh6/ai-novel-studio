@@ -925,10 +925,101 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     independent =
       Map.merge(entry, %{"artifact_id" => "independent", "source_interaction_id" => "other-row"})
 
-    solutions = %{"artifact:old" => [solution]}
+    source = %{
+      "candidate_ref" => "artifact:old",
+      "source_interaction_ref" => "interaction:row",
+      "source_session_id" => "session",
+      "source_turn_ref" => "turn",
+      "action_id" => "discuss_candidate:old",
+      "action_type" => "discuss_candidate"
+    }
+
+    submitted = %{
+      {"book", "next", "review"} => %{
+        "agent_run_id" => "run",
+        "submission" => %{
+          "kind" => "adoption_reconsideration",
+          "source" => Map.put(source, "work_id", "book")
+        }
+      }
+    }
+
+    successor = %{
+      "artifact_id" => "new",
+      "title" => "已采纳方案",
+      "artifact_type" => "world_setting",
+      "payload" => %{"content" => "新方案。"},
+      "adoption_status" => "ACCEPTED",
+      "source_session_id" => "next",
+      "source_interaction_id" => "proposal",
+      "source_turn_ref" => "review",
+      "source_tool_result_ref" => "call",
+      "source_delivered_at" => "2026-12-11T12:00:00Z",
+      "reconsideration_context" => %{
+        "work_id" => "book",
+        "session_id" => "next",
+        "turn_ref" => "review",
+        "run_id" => "run",
+        "source" => source
+      }
+    }
+
+    decisions = %{
+      "artifact:new" => %{
+        "decision_id" => "adopted",
+        "action_type" => "accept",
+        "adoption_status" => "ACCEPTED",
+        "source_session_id" => "next",
+        "source_interaction_id" => "proposal",
+        "source_turn_ref" => "review",
+        "source_tool_result_ref" => "call",
+        "adopted_effect" => %{"kind" => "world_setting"}
+      }
+    }
+
+    records = [entry, independent, successor]
+    missing = AdoptionRepository.inbox_projection(records, MapSet.new(), %{}, %{}, decisions)
+
+    refute Enum.any?(
+             hd(missing.pending_adoptions)["available_actions"],
+             &(&1["action_type"] == "close_candidate")
+           )
 
     before =
-      AdoptionRepository.inbox_projection([entry, independent], MapSet.new(), %{}, solutions)
+      AdoptionRepository.inbox_projection(records, MapSet.new(), %{}, submitted, decisions)
+
+    assert [reviewed] = before.resolved_adoptions
+    assert reviewed["discussion_source"]["artifact_ref"] == "artifact:old"
+    assert reviewed["decision_group_ref"] == "artifact:new"
+    refute reviewed["revision_source"]
+
+    # 讨论规则时顺带形成的人物创意有讨论来历，不能用它的采纳回执结束规则。
+    character =
+      Map.merge(successor, %{
+        "artifact_type" => "character_seed",
+        "payload" => %{"name" => "守桥人", "mode" => "create"}
+      })
+
+    character_receipt =
+      put_in(decisions, ["artifact:new", "adopted_effect"], %{"kind" => "character"})
+
+    related =
+      AdoptionRepository.inbox_projection(
+        [entry, character],
+        MapSet.new(),
+        %{},
+        submitted,
+        character_receipt
+      )
+
+    assert [person] = related.resolved_adoptions
+    assert person["discussion_source"]["artifact_ref"] == "artifact:old"
+    assert person["decision_group_ref"] == "artifact:new"
+
+    refute Enum.any?(
+             hd(related.pending_adoptions)["available_actions"],
+             &(&1["action_type"] == "close_candidate")
+           )
 
     assert before.current_decision_count == 2
     [offered, other] = before.pending_adoptions
@@ -956,15 +1047,16 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     after_close =
       AdoptionRepository.inbox_projection(
-        [entry, independent],
+        records,
         MapSet.new(),
         %{"artifact:old" => closure},
-        solutions
+        submitted,
+        decisions
       )
 
     assert after_close.current_decision_count == 1
     assert after_close.reference_candidate_count == 1
-    assert after_close.resolved_adoptions == []
+    assert after_close.resolved_adoptions == [reviewed]
     [closed, unaffected] = after_close.pending_adoptions
     assert closed["adoption_status"] == "TENTATIVE"
     assert closed["attention_reason"] == "author_resolved_by_successor"
@@ -985,6 +1077,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
           "artifact_id" => "candidate-#{i}",
           "artifact_type" => "prose_fragment",
           "adoption_status" => "TENTATIVE",
+          "available_actions" => [],
           "title" => "还",
           "source_delivered_at" =>
             DateTime.to_iso8601(DateTime.add(~U[2026-12-11 04:32:00Z], i, :second)),
@@ -1002,14 +1095,35 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         }
       end
 
-    original = Enum.at(records, 0)
+    original =
+      hd(records)
+      |> Map.put("source_tool_result_ref", "first-call")
+      |> Map.put("payload", %{
+        "schema_version" => "prose-candidate/v3",
+        "mode" => "append",
+        "chapter_seq" => 5,
+        "chapter_seq_complete" => true,
+        "chapter_title" => "还",
+        "material_basis" => [],
+        "observation_refs" => ["observation:read"],
+        "chapter_id" => "chapter",
+        "base_hash" => "first-version",
+        "body" => "未定稿。"
+      })
 
     revised =
       records
       |> Enum.at(1)
-      |> put_in(["payload", "revision_of"], %{"artifact_ref" => "artifact:candidate-1"})
+      |> Map.put("payload", Map.put(original["payload"], "body", "另一版。"))
+      |> put_in(["payload", "revision_of"], %{
+        "artifact_ref" => "artifact:candidate-1",
+        "base_hash" => NovelDomain.ProseCandidate.body_hash("未定稿。"),
+        "source_session_id" => original["source_session_id"],
+        "source_turn_ref" => original["source_turn_ref"],
+        "source_tool_result_ref" => "first-call"
+      })
 
-    records = List.replace_at(records, 1, revised)
+    records = [original, revised | Enum.drop(records, 2)]
     inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
     [first, second, third | _] = inbox.pending_adoptions
     refute Map.has_key?(first, "revision_source")

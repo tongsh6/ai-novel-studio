@@ -1,5 +1,14 @@
 # AI Novel Studio Frontend
 
+## 创作决策与稿件对照
+
+- [candidateDecision.ts](src/lib/candidateDecision.ts) 从 [schemas.ts](src/lib/schemas.ts) 的类型化动作和投影计算卡片、比较分组与可编辑内容。
+- [AdoptionCards](src/components/shared/AdoptionCards.tsx) 和[样式](src/components/shared/AdoptionCards.module.css) 展示单稿、来源和作者可选操作。
+- [AdoptionDecisionInbox](src/components/shared/AdoptionDecisionInbox.tsx) 和[样式](src/components/shared/AdoptionDecisionInbox.module.css) 展示当前版本组、暂缓与历史。
+- [AdoptionEditor](src/components/shared/AdoptionEditor.tsx) 和[样式](src/components/shared/AdoptionEditor.module.css) 处理整段及局部手改。
+- [CandidateMaterialDisclosure](src/components/shared/CandidateMaterialDisclosure.tsx) 和[样式](src/components/shared/CandidateMaterialDisclosure.module.css) 按需查询并展示提案时的实际材料。
+- [OriginalDrafts](src/components/shared/OriginalDrafts.tsx) 和[样式](src/components/shared/OriginalDrafts.module.css) 供作者在采纳后选择收起的旧稿。[authorDecision.ts](src/lib/authorDecision.ts) 负责发送真实动作与核验回执。
+
 This frontend is part of the AI Novel Studio Tauri desktop application.
 
 ## Run

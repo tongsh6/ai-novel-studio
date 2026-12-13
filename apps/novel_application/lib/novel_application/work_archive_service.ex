@@ -358,7 +358,7 @@ defmodule NovelApplication.WorkArchiveService do
       data =
         candidate
         |> Map.take(
-          ~w(artifact_type adoption_status title source_session_id source_turn_ref source_delivered_at attention_reason revision_source)
+          ~w(artifact_type adoption_status title source_session_id source_turn_ref source_delivered_at attention_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "available_actions" => author_options(candidate["available_actions"]),

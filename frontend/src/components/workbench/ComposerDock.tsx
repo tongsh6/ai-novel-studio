@@ -1,6 +1,8 @@
 // Design: docs/design/ui/41-workbench-layout.md §6.3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
 import { useId, type RefObject } from "react";
+import type { OriginalOffer } from "../../lib/authorDecision";
+import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
 import { Send, Square } from "lucide-react";
 import type { AgentRuntimeState, CreationTarget } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
@@ -18,7 +20,8 @@ export interface ComposerDockProps {
   creationTarget: CreationTarget | null;
   onInputChange: (value: string) => void;
   statusNotice: string | null;
-  onCloseOriginal?: () => void;
+  originals?: OriginalOffer[];
+  onCloseOriginals?: (selection: OriginalOffer[]) => void;
   runtimeNotice: string | null;
   onDismissStatusNotice: () => void;
   openQuestions: {
@@ -53,7 +56,8 @@ export function ComposerDock({
   creationTarget,
   onInputChange,
   statusNotice,
-  onCloseOriginal,
+  originals = [],
+  onCloseOriginals,
   runtimeNotice,
   onDismissStatusNotice,
   openQuestions,
@@ -79,7 +83,8 @@ export function ComposerDock({
     : compactionState?.operation_result
       ? WORKBENCH.compactSessionResults[compactionState.operation_result]
       : null;
-  const notice = statusNotice ?? compactionNotice ?? runtimeNotice;
+  const review = statusNotice && originals.length > 0 ? onCloseOriginals : undefined;
+  const notice = review ? <OriginalDraftsNotice offers={originals} /> : statusNotice ?? compactionNotice ?? runtimeNotice;
   const positionHint = creationTarget
     ? WORKBENCH.creationPositionHint(creationTarget.relative_position)
     : null;
@@ -91,11 +96,7 @@ export function ComposerDock({
         {notice && (
           <Banner
             tone={runtimeNotice && !statusNotice ? "danger" : "info"}
-            action={onCloseOriginal && (
-              <Button size="sm" variant="secondary" onClick={onCloseOriginal}>
-                {WORKBENCH.closeOriginal}
-              </Button>
-            )}
+            action={review ? <OriginalDraftsAction offers={originals} onClose={review} /> : null}
             onDismiss={statusNotice ? onDismissStatusNotice : undefined}
             dismissLabel={COMMON.dismissNotice}
           >

@@ -1,12 +1,7 @@
 // 手写精简的前端 wire Zod Schema 与类型（原 JSON Schema / codegen 管线已退役）。
 import { z } from "zod";
 
-export const ArtifactAdoptionEntrySchema = z
-  .object({
-    artifact_id: z.string(),
-    artifact_type: z.string(),
-    title: z.string().optional(),
-    adoption_status: z.enum([
+const CandidateStatusSchema = z.enum([
       "TENTATIVE",
       "ACCEPTED",
       "EDITED_ACCEPTED",
@@ -14,7 +9,19 @@ export const ArtifactAdoptionEntrySchema = z
       "SUPERSEDED",
       "INVALIDATED",
       "ARCHIVED",
-    ]),
+    ]);
+const CandidateFocusSchema = z.enum(["prose_creation_target_occupied", "author_deferred", "author_resolved_by_successor"]);
+const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "defer_candidate", "resume_candidate", "close_candidate", "join_revision", "separate_revision"]);
+export const CandidateStatus = CandidateStatusSchema.enum;
+export const CandidateFocus = CandidateFocusSchema.enum;
+export const CandidateAction = CandidateActionSchema.enum;
+
+export const ArtifactAdoptionEntrySchema = z
+  .object({
+    artifact_id: z.string(),
+    artifact_type: z.string(),
+    title: z.string().optional(),
+    adoption_status: CandidateStatusSchema,
     requires_adoption: z.boolean(),
     revision_base: z.string().nullable().optional(),
     supersedes_artifact_id: z.string().nullable().optional(),
@@ -33,26 +40,40 @@ const AdoptedSolutionSchema = z.object({
   source_delivered_at: z.iso.datetime(),
   decision_ref: z.string().min(1),
 });
+const OriginalIdentitySchema = z.object({
+  target_ref: z.string().min(1),
+  source_turn_ref: z.string().min(1),
+  action_id: z.string().min(1),
+});
+const DraftSourceSchema = z.object({
+  artifact_ref: z.string().min(1),
+  title: z.string().optional(),
+  source_delivered_at: z.iso.datetime().optional(),
+});
 const ContextReviewSchema = z.enum(["formal_context_basis_changed", "formal_context_basis_unknown"]);
 const ChangedScopeSchema = z.enum(["prose", "profile", "characters", "rules", "foreshadowing", "outline"]);
 export type ChangedScope = z.infer<typeof ChangedScopeSchema>;
-export const AdoptionActionSchema = z.object({
-  action_id: z.string().min(1),
-  action_type: z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "defer_candidate", "resume_candidate", "close_candidate"]),
-  source_turn_ref: z.string().min(1),
-  target_ref: z.string().min(1),
-  enabled: z.literal(true),
-  idempotency_key: z.string().optional(),
-  solution: AdoptedSolutionSchema.optional(),
-  changed_scopes: z.array(ChangedScopeSchema).optional(),
-  discussion_reason: z.enum([
+const DiscussionReasonSchema = z.enum([
     ...ContextReviewSchema.options,
     "character_revision_target_changed",
     "prose_base_changed",
     "setting_category_required",
     "setting_revision_target_changed",
     "work_profile_review_required",
-  ]).optional(),
+  ]);
+export const DiscussionReason = DiscussionReasonSchema.enum;
+
+export const AdoptionActionSchema = z.object({
+  action_id: z.string().min(1),
+  action_type: CandidateActionSchema,
+  source_turn_ref: z.string().min(1),
+  target_ref: z.string().min(1),
+  enabled: z.literal(true),
+  idempotency_key: z.string().optional(),
+  solution: AdoptedSolutionSchema.optional(),
+  also_close: z.array(OriginalIdentitySchema).min(1).optional(),
+  changed_scopes: z.array(ChangedScopeSchema).optional(),
+  discussion_reason: DiscussionReasonSchema.optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 
@@ -95,6 +116,8 @@ const ArchiveAssetFactSchema = z.union([
 ]);
 export type ArchiveAssetFact = z.infer<typeof ArchiveAssetFactSchema>;
 
+const MaterialReadStatusSchema = z.enum(["ok", "partial", "truncated"]);
+export const MaterialReadStatus = MaterialReadStatusSchema.enum;
 export const CandidateMaterialsSchema = z.object({
   work_id: z.string().min(1),
   artifact_id: z.string().min(1),
@@ -106,7 +129,7 @@ export const CandidateMaterialsSchema = z.object({
         kind: z.string(),
         recorded_at: z.iso.datetime(),
         label: z.string().nullable(),
-        read_status: z.enum(["ok", "partial", "truncated"]),
+        read_status: MaterialReadStatusSchema,
         coverage: z.object({
           kind: z.string().optional(),
           offset: z.number().int().nonnegative().optional(),
@@ -167,23 +190,19 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_turn_ref: z.string().min(1),
   source_delivered_at: z.iso.datetime(),
   decision_group_ref: z.string().min(1),
-  attention_reason: z.enum(["prose_creation_target_occupied", "author_deferred", "author_resolved_by_successor"]).optional(),
+  attention_reason: CandidateFocusSchema.optional(),
   author_attention: z.object({
     action_id: z.string(),
-    action_type: z.enum(["defer_candidate", "resume_candidate", "close_candidate"]),
+    action_type: CandidateActionSchema.extract(["defer_candidate", "resume_candidate", "close_candidate", "join_revision", "separate_revision"]),
     solution: AdoptedSolutionSchema.optional(),
     deferred: z.boolean(),
     revision: z.number().int().positive(),
     decision_ref: z.string(),
     session_id: z.string(),
   }).optional(),
-  revision_source: z
-    .object({
-      artifact_ref: z.string().min(1),
-      title: z.string().optional(),
-      source_delivered_at: z.iso.datetime().optional(),
-    })
-    .optional(),
+  revision_source: DraftSourceSchema.optional(),
+  discussion_source: DraftSourceSchema.optional(),
+  comparison_source: DraftSourceSchema.optional(),
   available_actions: z.array(AdoptionActionSchema),
   edited_content: z.string().optional(),
   edited_items: z.array(EditedProseItemSchema).optional(),
@@ -423,7 +442,7 @@ export const AuthorActionResultSchema = z
     received: z.boolean(),
     action_status: z.enum([
       "adopted", "discarded", "already_resolved", "corrected",
-      "discussion_required", "discussion_started", "deferred", "resumed", "closed",
+      "discussion_required", "discussion_started", "deferred", "resumed", "closed", "joined", "separated",
     ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
@@ -501,6 +520,7 @@ export type StructureCorrectionAction = z.infer<typeof StructureCorrectionAction
 // One outbound author-decision contract, with distinct actual source identities.
 const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
+  also_close: true,
   action_type: true,
   discussion_reason: true,
   changed_scopes: true,
@@ -508,35 +528,40 @@ const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
 const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("accept"),
+    action_type: z.literal(CandidateAction.accept),
     discussion_reason: ContextReviewSchema.optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("discuss_candidate"),
+    action_type: z.literal(CandidateAction.discuss_candidate),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: AuthorEditSchema.optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("defer_candidate"),
+    action_type: z.literal(CandidateAction.defer_candidate),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("resume_candidate"),
+    action_type: z.literal(CandidateAction.resume_candidate),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("close_candidate"),
+    action_type: z.enum([CandidateAction.join_revision, CandidateAction.separate_revision]),
+    payload: z.undefined().optional(),
+  }),
+  CandidateDecisionIdentitySchema.extend({
+    action_type: z.literal(CandidateAction.close_candidate),
     solution: AdoptedSolutionSchema,
+    also_close: AdoptionActionSchema.shape.also_close,
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("discard"),
+    action_type: z.literal(CandidateAction.discard),
     payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal("edit_then_accept"),
+    action_type: z.literal(CandidateAction.edit_then_accept),
     discussion_reason: ContextReviewSchema.optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: AuthorEditSchema,

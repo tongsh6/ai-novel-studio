@@ -89,7 +89,7 @@
 | 大纲规划 | Outline、OutlineProposal、OutlineRepository；outline tool/目录/章设计 | 复用 design_content、node_specs、patch，保留 owner/node/顺序/局部版本；render_design 是展示，不是文学材料真源 |
 | 人物与叙事资产 | Character/MemoryItem、WorkArchiveRepo、CreativeMaterialRepo、AdoptionRepository；人物/设定提案、证据 | 身份、作者确认业务字段、合法修订、适用范围及局部版本归现实体与能力；不因字段文本化新造资产模型 |
 | 作品概况 | Work、WorkRepo、WorkArchiveRepo；profile 工具/界面 | 供真实属性、版本和明确变更，不先渲染为标签和值 |
-| 候选与创作决策 | ProseCandidate/OutlineProposal 等、AdoptionRepository/InteractionRepo、AdoptionService、AdoptionCards | 保留 CP1–4、合法候选行为、来源、事务和注意力/退出；不复制采纳状态机，不把关注状态当文学裁决 |
+| 候选与创作决策 | ProseCandidate/OutlineProposal 等、CandidateVersion、CandidateLineage、CandidateAttention、AdoptionRepository/InteractionRepo、AdoptionService、前端 candidateDecision 与各卡片组件 | 版本核对真实交付、手改与采纳凭据，关系对象区分实际修订路径和比较组，关注选择对象核定每稿的动作和重传。事务与身份留在持久化边界，展示模型消费实际可用动作。关注不改变文学裁决，比较不改写来源。 |
 | 事实维护与阅读/导出 | ChapterSummaryMaintenance/Repo、ReadingProjectionRepo/Service、ExportDocument/Service | 正式版本和派生事实分责；同一权威内容的阅读/导出；摘要不能覆盖原文或把推断变成事实 |
 | 材料读取与历史 | WorkArchiveService、CreativeMaterialBasis、SessionHistory、MessageCoverage；AgentTools/证据 UI | 对象级内容、来源、版本、覆盖、历史定位；重构过早文本化及逆向消费，不新增领域对象基类或材料库 |
 | 模型请求与通信 | RequestIR/Observation/Scope、SessionHistory、Projection、Provider Execution/InferenceParams/HTTP | 沿 VS-00L §4.1 收敛 App 已准备业务信息与 API 传输，Provider 不依赖 domain；序列化不决策 |

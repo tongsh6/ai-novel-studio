@@ -23,7 +23,8 @@ import { ARCHIVE, COMMON, WORKBENCH, bookPlanSummary, profileValue, settingTypeN
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery } from "../../lib/works";
-import { AdoptionDecisionInbox, type CandidateEditing } from "../shared/AdoptionCards";
+import { AdoptionDecisionInbox } from "../shared/AdoptionDecisionInbox";
+import type { CandidateEditing } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import {
   Button,
@@ -68,6 +69,7 @@ export interface ArchiveDrawerProps {
   onCorrectChapter?: (action: StructureCorrectionAction) => void;
   pendingActionKey: string | null;
   editing?: CandidateEditing;
+  draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
@@ -81,6 +83,7 @@ export function ArchiveDrawer({
   onCorrectChapter,
   pendingActionKey,
   editing,
+  draftSources,
   onAdoption,
 }: ArchiveDrawerProps) {
   const [tab, setTab] = useState("toc");
@@ -347,6 +350,7 @@ export function ArchiveDrawer({
             {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
             {pendingAdoptions.length > 0 ? (
               <AdoptionDecisionInbox
+                draftSources={draftSources}
                 editing={editing}
                 entries={pendingAdoptions}
                 channel={channel}

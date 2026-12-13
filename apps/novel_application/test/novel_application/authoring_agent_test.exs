@@ -1403,6 +1403,212 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "追问后原句相同仍由作者选择是否一起比较，暂缓恢复不改变选择", %{work: work} do
+    alias NovelApplication.AdoptionService
+    alias NovelPersistence.AdoptionRepository
+
+    draft = fn id, text, attrs ->
+      Stub.set_handler(fn request ->
+        if id in NovelCommon.RequestIR.call_ids(request.messages) do
+          {:ok, %{content: "请看小传。", tool_calls: []}}
+        else
+          args = Map.merge(%{"name" => "阿芦", "summary" => text, "used_materials" => []}, attrs)
+
+          {:ok,
+           %{content: "", tool_calls: [%{id: id, name: "propose_character", arguments: args}]}}
+        end
+      end)
+
+      {:ok, turn} = run_turn(%{work_id: work.id, text: text})
+      await_idle({work.id, turn.session_id})
+      turn
+    end
+
+    turn = draft.("ferry", "阿芦每晚点灯。", %{"aliases" => []})
+    submit = &AdoptionService.handle_action(work.id, turn.session_id, &1)
+    inbox = fn -> AdoptionRepository.inbox(work.id) end
+    {:ok, _} = WorkService.rename(work.id, %{title: "河上旧灯"})
+    [first] = inbox.().pending_adoptions
+    edited = "她等十年前出船的父亲。"
+    Stub.set_handler(fn _ -> {:ok, %{content: "要不要保留手艺描写？", tool_calls: []}} end)
+    edit = Enum.find(first["available_actions"], &(&1["action_type"] == "edit_then_accept"))
+
+    assert {:ok, %{action_status: "discussion_started"}} =
+             submit.(
+               Map.merge(edit, %{
+                 "discussion_submission_id" => "question",
+                 "payload" => %{"edited_content" => edited}
+               })
+             )
+
+    assert_receive {:turn_result, %{"turn_id" => "question", "status" => "completed"}}, 5_000
+    await_idle({work.id, turn.session_id})
+    next = draft.("quoted", edited, %{})
+    assert next.session_id == turn.session_id
+
+    latest = fn ->
+      Enum.find(inbox.().pending_adoptions, &(&1["source_turn_ref"] == next.turn_id))
+    end
+
+    action = fn type ->
+      Enum.find(latest.()["available_actions"], &(&1["action_type"] == type))
+    end
+
+    assert inbox.().current_decision_count == 2
+    refute latest.()["revision_source"]
+    assert latest.()["comparison_source"]["artifact_ref"] == "artifact:" <> first["artifact_id"]
+    together = action.("join_revision")
+    assert {:ok, %{action_status: "joined"}} = submit.(together)
+    assert inbox.().current_decision_count == 1
+    refute latest.()["revision_source"]
+    assert latest.()["comparison_source"]["artifact_ref"] == "artifact:" <> first["artifact_id"]
+    assert {:ok, _} = submit.(action.("defer_candidate"))
+    assert {:ok, _} = submit.(action.("resume_candidate"))
+    assert inbox.().current_decision_count == 1
+    assert {:ok, %{action_status: "separated"}} = submit.(action.("separate_revision"))
+    assert {:error, :adoption_action_unavailable} = submit.(together)
+    assert inbox.().current_decision_count == 2
+    assert WorkArchiveService.characters(work.id) == []
+
+    # 作者同意把两份稿放在一起看，不等于同意用其中一份的采纳结束另一份。
+    assert {:ok, %{action_status: "joined"}} = submit.(action.("join_revision"))
+    assert {:ok, %{action_status: "adopted"}} = submit.(action.("accept"))
+    assert [kept] = inbox.().pending_adoptions
+    assert kept["artifact_id"] == first["artifact_id"]
+    refute Enum.any?(kept["available_actions"], &(&1["action_type"] == "close_candidate"))
+  end
+
+  test "沿人物手改追到原稿，采纳后只结束明确选中的上游版本", %{work: work} do
+    alias NovelApplication.AdoptionService
+    alias NovelPersistence.AdoptionRepository
+
+    propose = fn id, summary ->
+      Stub.set_handler(fn request ->
+        if id in NovelCommon.RequestIR.call_ids(request.messages) do
+          {:ok, %{content: "请看这份小传。", tool_calls: []}}
+        else
+          call = %{
+            id: id,
+            name: "propose_character",
+            arguments: %{
+              "name" => "阿芦",
+              "summary" => summary,
+              "used_materials" => []
+            }
+          }
+
+          {:ok, %{content: "", tool_calls: [call]}}
+        end
+      end)
+    end
+
+    pending = fn -> AdoptionRepository.inbox(work.id).pending_adoptions end
+    by_text = fn text -> Enum.find(pending.(), &(&1["payload"]["summary"] == text)) end
+
+    action = fn entry, type ->
+      Enum.find(entry["available_actions"], &(&1["action_type"] == type))
+    end
+
+    original = "阿芦欠一笔旧债。"
+    propose.("first", original)
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "拟一份阿芦的小传。"})
+    scope = {work.id, turn.session_id}
+    await_idle(scope)
+    submit = &AdoptionService.handle_action(work.id, turn.session_id, &1)
+    root = by_text.(original)
+
+    revise = fn from, id, text ->
+      propose.(id, text)
+
+      command =
+        action.(by_text.(from), "edit_then_accept")
+        |> Map.put("discussion_submission_id", id)
+        |> Map.put("payload", %{"edited_content" => text})
+
+      assert {:ok, %{action_status: "discussion_started"}} = submit.(command)
+      assert_receive {:turn_result, %{"turn_id" => ^id, "status" => "completed"}}, 5_000
+      await_idle(scope)
+    end
+
+    {:ok, _} = WorkService.rename(work.id, %{title: "雨桥"})
+    branch = "她欠救命恩人一条命。"
+    father = "她替父亲还债。"
+    final = "她替父亲还债，只认得恩人的字。"
+    revise.(original, "her-debt", branch)
+    revise.(original, "his-debt", father)
+    {:ok, _} = WorkService.rename(work.id, %{title: "归信"})
+    revise.(father, "handwriting", final)
+
+    separate = "她守夜时会吹一支骨笛。"
+    propose.("another", separate)
+    {:ok, _} = run_turn(%{work_id: work.id, session_id: turn.session_id, text: "再单独想一版阿芦。"})
+    await_idle(scope)
+    assert length(pending.()) == 5
+    assert {:ok, %{pending_decision_groups: 2}} = WorkArchiveService.creation_overview(work.id)
+
+    for text <- [branch, father, final] do
+      assert by_text.(text)["decision_group_ref"] == "artifact:" <> root["artifact_id"]
+    end
+
+    refute by_text.(separate)["revision_source"]
+
+    assert by_text.(final)["revision_source"]["artifact_ref"] ==
+             "artifact:" <> by_text.(father)["artifact_id"]
+
+    assert {:ok, %{action_status: "adopted"}} = submit.(action.(by_text.(final), "accept"))
+    close = fn text -> action.(by_text.(text), "close_candidate") end
+    refute close.(branch)
+    refute close.(separate)
+    assert close.(father)["solution"] == close.(original)["solution"]
+
+    together = fn ->
+      Map.put(close.(father), "also_close", [
+        Map.take(close.(original), ~w(action_id source_turn_ref target_ref))
+      ])
+    end
+
+    stale = together.()
+
+    assert {:ok, %{action_status: "deferred"}} =
+             submit.(action.(by_text.(original), "defer_candidate"))
+
+    assert {:error, :adoption_action_unavailable} = submit.(stale)
+    refute by_text.(father)["attention_reason"]
+
+    assert {:ok, %{action_status: "resumed"}} =
+             submit.(action.(by_text.(original), "resume_candidate"))
+
+    selected = together.()
+    side = by_text.(branch)
+    [identity] = selected["also_close"]
+
+    moved = %{
+      identity
+      | "target_ref" => side["artifact_id"],
+        "source_turn_ref" => side["source_turn_ref"]
+    }
+
+    assert {:error, :adoption_action_unavailable} =
+             submit.(Map.put(selected, "also_close", [moved]))
+
+    refute by_text.(father)["attention_reason"]
+
+    assert {:ok, %{action_status: "closed"}} = submit.(selected)
+    assert {:ok, %{duplicate: true}} = submit.(selected)
+
+    for text <- [original, father] do
+      assert by_text.(text)["attention_reason"] == "author_resolved_by_successor"
+    end
+
+    for text <- [branch, separate], do: refute(by_text.(text)["attention_reason"])
+    refute action.(by_text.(branch), "separate_revision")
+
+    assert by_text.(branch)["revision_source"]["artifact_ref"] ==
+             "artifact:" <> root["artifact_id"]
+
+    assert [%{summary: ^final}] = WorkArchiveService.characters(work.id)
+  end
+
   test "全书规划待作者采纳后才进入概况，旧备选不能覆盖新版", %{work: work} do
     alias NovelPersistence.AdoptionRepository
     plan = %{"planned_volumes" => 3, "serial_form" => "分卷连载", "target_length" => 180_000}

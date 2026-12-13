@@ -1,0 +1,83 @@
+/* Design: docs/design/ui/42-card-system.md §3, 48-design-system-and-tokens.md §3–§4 */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  color: var(--fg-primary);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  min-width: 0;
+}
+
+.effect,
+.revisionLabel {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.revisionItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.proseText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.materialRecord {
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.materialRecord summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--fg-primary);
+}
+
+.materialRecord summary:hover {
+  color: var(--accent-primary);
+}
+
+.materialRecord summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: var(--space-1);
+}
+
+.recordTime,
+.recordRange {
+  display: inline-block;
+  margin-inline-start: var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.chapterNote {
+  margin-block: var(--space-2);
+  background: var(--surface-subtle);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.chapterNote > summary {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+
+.materialRecord .proseText {
+  margin-top: var(--space-2);
+}

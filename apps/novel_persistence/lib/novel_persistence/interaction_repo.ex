@@ -10,6 +10,21 @@ defmodule NovelPersistence.InteractionRepo do
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
 
+  @doc "只取本作品实际重议提交，保留作者手改的来源与发生时点。"
+  def reconsideration_submissions(work_id) do
+    from(i in Interaction,
+      where: i.workspace_id == ^work_id and i.role == "user",
+      where:
+        fragment("json_extract(?, '$.submission.kind')", i.content) == "adoption_reconsideration",
+      select: {i.session_id, i.turn_id, i.content, i.inserted_at}
+    )
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {session, turn, data, at}, acc ->
+      content = Map.put(data, "submitted_at", DateTime.to_iso8601(at))
+      Map.update(acc, {work_id, session, turn}, content, fn _ -> :ambiguous end)
+    end)
+  end
+
   @doc "Look up the committed author input at its actual session-scoped identity."
   def author_submission({work_id, session_id}, turn_id) do
     rows =
@@ -149,32 +164,15 @@ defmodule NovelPersistence.InteractionRepo do
     record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
   end
 
-  @doc "Persist an author attention choice, separately from literary adoption."
-  def record_candidate_attention(work_id, session_id, source, entry, action, revision) do
-    fact = %{
-      "material_kind" => "committed_candidate_attention",
-      "artifact_ref" => "artifact:" <> entry["artifact_id"],
-      "source_interaction_id" => source.id,
-      "source_session_id" => source.session_id,
-      "source_turn_ref" => source.turn_id,
-      "action_id" => action["action_id"],
-      "action_type" => action["action_type"],
-      "deferred" => action["action_type"] == "defer_candidate",
-      "revision" => revision
-    }
-
-    fact =
-      if action["action_type"] == "close_candidate",
-        do: Map.put(fact, "solution", Map.fetch!(action, "solution")),
-        else: fact
-
+  @doc "仅在裁决事务中落下作者本次关注选择，原稿和作品内容不变。"
+  def record_candidate_attention(work_id, session_id, %NovelDomain.CandidateAttention{} = choice) do
     record_author_decision(
       work_id,
       session_id,
-      action["action_id"],
+      choice.action_id,
       "audit_event",
-      fact["artifact_ref"],
-      fact
+      choice.source.ref,
+      NovelDomain.CandidateAttention.record(choice)
     )
   end
 
@@ -314,13 +312,29 @@ defmodule NovelPersistence.InteractionRepo do
 
   @doc "Committed actions in this session, plus actions affecting actually supplied proposals."
   def committed_adoption_decisions(work_id, session_id, artifact_refs, delivered_refs) do
-    Interaction
-    |> where(
-      [i],
-      i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
-    )
+    adoption_decisions(work_id)
     |> where([i], i.session_id == ^session_id or i.source_ref in ^artifact_refs)
     |> where([i], i.source_ref not in ^delivered_refs)
+    |> decision_facts()
+  end
+
+  def adopted_solutions(_, []), do: %{}
+
+  def adopted_solutions(work_id, refs) do
+    adoption_decisions(work_id)
+    |> where([i], i.source_ref in ^refs)
+    |> decision_facts()
+    |> Map.new(&{&1["artifact_ref"], &1})
+  end
+
+  defp adoption_decisions(work_id) do
+    from(i in Interaction,
+      where: i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
+    )
+  end
+
+  defp decision_facts(query) do
+    query
     |> order_by([i], asc: i.inserted_at, asc: i.id)
     |> Repo.all()
     |> Enum.flat_map(fn row ->

@@ -1,5 +1,6 @@
 // Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+import { canStartDiscussion } from "../../lib/candidateDecision";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,7 +35,7 @@ import {
 } from "../../lib/works";
 import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
-import { closureAfterAdoption, submitAuthorDecision } from "../../lib/authorDecision";
+import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
@@ -124,7 +125,7 @@ export function WorkbenchScreen() {
   const facts = useInfiniteQuery(
     sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
   );
-  const { snapshot, messages, pendingAdoptions, pendingDecisionCount, adoptionsByInteraction } = useMemo(
+  const { snapshot, messages, pendingAdoptions, pendingDecisionCount, adoptionsByInteraction, draftSources } = useMemo(
     () => sessionFactsView(facts.data?.pages),
     [facts.data],
   );
@@ -178,12 +179,9 @@ export function WorkbenchScreen() {
     },
     discussionBlock,
   };
-  const closure = statusNotice && typeof statusNotice !== "string" && factsReady && !readOnlySession
-    ? closureAfterAdoption(pendingAdoptions, statusNotice.adoptedId) : undefined;
-  const offer = closure && editing.draftFor(closure.original.artifact_id) === undefined ? closure : undefined;
-  const notice = offer
-    ? WORKBENCH.originalAfterAdoption(offer.original.title || WORKBENCH.adoptionDefaultType, offer.original.source_delivered_at)
-    : typeof statusNotice === "string" ? statusNotice : statusNotice?.message ?? null;
+  const originals = statusNotice && typeof statusNotice !== "string" && factsReady && !readOnlySession
+    ? closuresAfterAdoption(pendingAdoptions, statusNotice.adoptedId, editing.draftFor) : [];
+  const notice = typeof statusNotice === "string" ? statusNotice : statusNotice?.message ?? null;
 
   // A directory correction must reconcile even if the drawer closes. This is
   // the same authoritative TOC query as the drawer, not another projection.
@@ -465,8 +463,7 @@ export function WorkbenchScreen() {
     setStatusNotice(null);
     try {
       const discussionSubmissionId =
-        (action.action_type === "accept" || action.action_type === "edit_then_accept" ||
-          action.action_type === "discuss_candidate") &&
+        canStartDiscussion(action) &&
         !readOnlySession && !discussionBlock
           ? newUserMessageId()
           : undefined;
@@ -642,6 +639,7 @@ export function WorkbenchScreen() {
             fetchingOlder={facts.isFetchingNextPage}
             messages={messages}
             adoptionsByInteraction={adoptionsByInteraction}
+            draftSources={draftSources}
             pendingActionKey={pendingActionKey}
             editing={readOnlySession ? undefined : editing}
             isRunning={runtime.isRunning}
@@ -674,7 +672,8 @@ export function WorkbenchScreen() {
             creationTarget={activeTarget}
             onInputChange={setInputText}
             statusNotice={notice}
-            onCloseOriginal={offer ? () => void handleAuthorDecision(offer.action) : undefined}
+            originals={originals}
+            onCloseOriginals={(selected) => void handleAuthorDecision(closeOriginals(selected))}
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
             openQuestions={openQuestions}
@@ -704,6 +703,7 @@ export function WorkbenchScreen() {
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
+            draftSources={draftSources}
             pendingDecisionCount={pendingDecisionCount}
             adoptionReady={factsReady}
             editing={readOnlySession ? undefined : editing}

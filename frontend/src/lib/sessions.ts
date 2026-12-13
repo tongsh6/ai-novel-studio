@@ -313,11 +313,13 @@ export function sessionFactsView(
   const head = pages[0];
   const snapshot = head && "inbox_pending_adoptions" in head ? head : null;
   const adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>();
+  const draftSources = new Map<string, AdoptionInboxEntry>();
   for (const entry of [
     ...(snapshot?.inbox_pending_adoptions ?? []),
     ...(snapshot?.inbox_resolved_adoptions ?? []),
   ]) {
     const entries = adoptionsByInteraction.get(entry.source_interaction_id) ?? [];
+    draftSources.set("artifact:" + entry.artifact_id, entry);
     entries.push(entry);
     adoptionsByInteraction.set(entry.source_interaction_id, entries);
   }
@@ -330,5 +332,6 @@ export function sessionFactsView(
     pendingAdoptions: snapshot?.inbox_pending_adoptions ?? [],
     pendingDecisionCount: snapshot?.inbox_current_decision_count ?? 0,
     adoptionsByInteraction,
+    draftSources,
   };
 }
