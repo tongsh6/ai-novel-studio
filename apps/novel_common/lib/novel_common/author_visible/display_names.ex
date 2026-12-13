@@ -90,6 +90,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "read_archive" => "查阅作品档案",
       "read_chapter" => "阅读章节正文",
       "read_prose_candidate" => "阅读待采纳正文",
+      "identify_author_decisions" => "核对作者取舍",
       "register_author_content" => "登记作者原文",
       "search_prose" => "检索已采纳正文"
     },

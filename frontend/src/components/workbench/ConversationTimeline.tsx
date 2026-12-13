@@ -1,5 +1,7 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.2, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+import type { DecisionView } from "../../hooks/useWorkDecisions";
+import { WorkDecisions } from "../shared/WorkDecisions";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { narrativePreviews } from "../../lib/agentRunStateWire";
 import { Feather, Loader2 } from "lucide-react";
@@ -28,6 +30,7 @@ function readingAnchor(area: HTMLDivElement) {
 }
 
 export interface ConversationTimelineProps {
+  decisions?: DecisionView;
   channel?: Channel | null;
   workId?: string | null;
 
@@ -71,6 +74,7 @@ export function ConversationTimeline({
   sessionId,
   aroundTurnId,
   followLatestRequest,
+  decisions,
   readOnlySession,
   factsReady,
   factsLoading,
@@ -234,7 +238,7 @@ export function ConversationTimeline({
               <div className={styles.role}>
                 {msg.role === "user"
                   ? WORKBENCH.authorRoleLabel
-                  : msg.turnResult?.status === "failed" ||
+                  : (msg.turnResult?.work_decisions && !msg.text) || msg.turnResult?.status === "failed" ||
                       msg.turnResult?.status === "cancelled" ||
                       (msg.turnResult?.agent_run?.transition_reason &&
                         !msg.turnResult.assistant_message.provider_call_ref)
@@ -246,6 +250,7 @@ export function ConversationTimeline({
                   <MarkdownText text={msg.text} />
                 </div>
               )}
+              {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
               {msg.turnResult?.author_question?.status === "answered" && (
                 <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
               )}

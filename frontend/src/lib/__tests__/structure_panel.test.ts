@@ -50,7 +50,27 @@ describe("ArchiveDrawer", () => {
     expect(html).toContain("目录");
     expect(html).toContain("人物");
     expect(html).toContain("设定与伏笔");
-    expect(html).toContain("创作决策 (1)");
+    expect(html).toContain("创作决策 · 待选 1");
+  });
+
+  it("没有待选时仍能找到创作决策，避免用零掩盖已定取舍", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ArchiveDrawer, {
+          channel: null,
+          workId: "w1",
+          pendingAdoptions: [],
+          pendingDecisionCount: 0,
+          adoptionReady: true,
+          structureActionsReady: false,
+          pendingActionKey: null,
+        }),
+      ),
+    );
+    expect(html).toContain(">创作决策</button>");
+    expect(html).not.toContain("待选 0");
   });
 
   it("offers only the actual directory action and does not infer permission from an empty body", () => {
@@ -115,7 +135,9 @@ describe("ArchiveDrawer", () => {
     const facts = workFactsKey("w1");
     client.setQueryData([...facts, "stats"], { volumes: 1, words_total: 0 });
     client.setQueryData([...facts, "profile"], {
-      planned_volumes: 3, target_length: 160000, serial_form: "短篇连作",
+      planned_volumes: 3,
+      target_length: 160000,
+      serial_form: "短篇连作",
     });
     const markup = (ready: boolean) =>
       renderToStaticMarkup(
@@ -140,7 +162,11 @@ describe("ArchiveDrawer", () => {
     expect(live).toContain("短篇连作");
     expect(live).toContain("另一空章");
     expect(live.match(/移出目录/g)).toHaveLength(1);
-    client.setQueryData([...facts, "profile"], { planned_volumes: null, target_length: null, serial_form: null });
+    client.setQueryData([...facts, "profile"], {
+      planned_volumes: null,
+      target_length: null,
+      serial_form: null,
+    });
     const unplanned = markup(false);
     expect(unplanned).not.toContain("移出目录");
     expect(unplanned).not.toContain("预计");

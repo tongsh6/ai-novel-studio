@@ -1,6 +1,9 @@
 // Design: docs/design/ui/43-structure-panel.md §3、§5.0.0, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
 import { useState } from "react";
+import type { WorkDecisionsController } from "../../hooks/useWorkDecisions";
+import { DecisionLookup } from "../../lib/workDecisions";
+import { DecisionShelf, DecisionSearch, RelatedDecisions } from "./DecisionShelf";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Users } from "lucide-react";
 import type { Channel } from "phoenix";
@@ -9,6 +12,7 @@ import {
   getForeshadowing,
   getRules,
   getWorkProfile,
+  getMainOutline,
   getWorkStats,
   type CharacterData,
   type MemoryItemData,
@@ -19,7 +23,15 @@ import type {
   AdoptionInboxEntry,
   StructureCorrectionAction,
 } from "../../lib/schemas";
-import { ARCHIVE, COMMON, WORKBENCH, bookPlanSummary, profileValue, settingTypeName } from "../../lib/copy";
+import {
+  ARCHIVE,
+  COMMON,
+  WORKBENCH,
+  WORK_DECISIONS,
+  bookPlanSummary,
+  profileValue,
+  settingTypeName,
+} from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery } from "../../lib/works";
@@ -41,7 +53,7 @@ import {
 } from "../ui";
 import styles from "./ArchiveDrawer.module.css";
 
-function settingCard(item: MemoryItemData) {
+function settingCard(item: MemoryItemData, decisions?: WorkDecisionsController) {
   const category = settingTypeName(item.type);
   const version = item.version;
   const revised = version !== undefined && version > 1;
@@ -55,11 +67,18 @@ function settingCard(item: MemoryItemData) {
       )}
       {revised && <div className={styles.cardTitle}>{ARCHIVE.currentSetting(version)}</div>}
       <div className={styles.cardDesc}>{item.content}</div>
+      {decisions && (
+        <RelatedDecisions
+          controller={decisions}
+          lookup={DecisionLookup.setting(item.id, item.summary)}
+        />
+      )}
     </div>
   );
 }
 
 export interface ArchiveDrawerProps {
+  decisions?: WorkDecisionsController;
   channel: Channel | null;
   workId: string | null;
   pendingAdoptions: AdoptionInboxEntry[];
@@ -73,7 +92,38 @@ export interface ArchiveDrawerProps {
   onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
+function MainOutline({ channel, workId }: Pick<ArchiveDrawerProps, "channel" | "workId">) {
+  const [open, setOpen] = useState(false);
+  const outline = useQuery(
+    workFactQuery(open ? channel : null, workId, "main_outline", getMainOutline),
+  );
+  return (
+    <div className={styles.profileRow}>
+      <dt>{ARCHIVE.profileMainOutline}</dt>
+      <dd>
+        <details
+          className={styles.volumeBlueprint}
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
+          <summary>{ARCHIVE.outlineExpand}</summary>
+          {open &&
+            (outline.isError ? (
+              <Button variant="ghost" onClick={() => void outline.refetch()}>
+                {ARCHIVE.outlineFailed}
+              </Button>
+            ) : outline.data ? (
+              <MarkdownText text={outline.data} />
+            ) : (
+              ARCHIVE.outlineLoading
+            ))}
+        </details>
+      </dd>
+    </div>
+  );
+}
+
 export function ArchiveDrawer({
+  decisions,
   channel,
   workId,
   pendingAdoptions,
@@ -92,16 +142,20 @@ export function ArchiveDrawer({
     actionId: string;
   } | null>(null);
   const { openReading } = useAppStore();
-  const tocQuery = useQuery(workTocQuery(channel, workId));
+  const tocQuery = useQuery(workTocQuery(tab === "toc" ? channel : null, workId));
   const profileQuery = useQuery(workFactQuery(channel, workId, "profile", getWorkProfile));
   const statsQuery = useQuery(workFactQuery(channel, workId, "stats", getWorkStats));
   const profile = profileQuery.data;
   const plan = profile && statsQuery.data ? bookPlanSummary(profile, statsQuery.data) : "";
-  const charactersQuery = useQuery(workFactQuery(channel, workId, "characters", getCharacters));
-  const foreshadowingQuery = useQuery(
-    workFactQuery(channel, workId, "foreshadowing", getForeshadowing),
+  const charactersQuery = useQuery(
+    workFactQuery(tab === "characters" ? channel : null, workId, "characters", getCharacters),
   );
-  const rulesQuery = useQuery(workFactQuery(channel, workId, "rules", getRules));
+  const foreshadowingQuery = useQuery(
+    workFactQuery(tab === "settings" ? channel : null, workId, "foreshadowing", getForeshadowing),
+  );
+  const rulesQuery = useQuery(
+    workFactQuery(tab === "settings" ? channel : null, workId, "rules", getRules),
+  );
 
   const canCorrect =
     structureActionsReady &&
@@ -131,14 +185,16 @@ export function ArchiveDrawer({
           <TabsTrigger value="toc">{ARCHIVE.tabToc}</TabsTrigger>
           <TabsTrigger value="characters">
             {ARCHIVE.tabCharacters}
-            {charactersQuery.data && !charactersQuery.isStale && !charactersQuery.isError
-              ? ` (${charactersQuery.data.length})`
+            {statsQuery.data && !statsQuery.isStale && !statsQuery.isError
+              ? ` (${statsQuery.data.characters})`
               : ""}
           </TabsTrigger>
           <TabsTrigger value="settings">{ARCHIVE.tabSettings}</TabsTrigger>
-          <TabsTrigger value="pending" accent={pendingDecisionCount > 0}>
+          <TabsTrigger value="pending" accent={adoptionReady && pendingDecisionCount > 0}>
             {ARCHIVE.tabPending}
-            {adoptionReady ? ` (${pendingDecisionCount})` : ""}
+            {adoptionReady && pendingDecisionCount > 0
+              ? ` · ${WORK_DECISIONS.pending(pendingDecisionCount)}`
+              : ""}
           </TabsTrigger>
         </TabsList>
 
@@ -186,6 +242,12 @@ export function ArchiveDrawer({
                         {ch.summary && <div className={styles.cardSummaryClamp}>{ch.summary}</div>}
                         {ch.plan_text && <div className={styles.cardDesc}>{ch.plan_text}</div>}
                       </button>
+                      {decisions && ch.id && (
+                        <RelatedDecisions
+                          controller={decisions}
+                          lookup={DecisionLookup.chapter(ch.id)}
+                        />
+                      )}
                       <div className={styles.chapterFooter}>
                         <span className={styles.cardMeta}>
                           {ch.id === null
@@ -224,6 +286,7 @@ export function ArchiveDrawer({
           </TabsContent>
 
           <TabsContent value="characters">
+            {decisions && <DecisionSearch controller={decisions} byName />}
             {!charactersQuery.data ||
             charactersQuery.isError ||
             (charactersQuery.data.length === 0 && (!channel || charactersQuery.isStale)) ? (
@@ -246,6 +309,12 @@ export function ArchiveDrawer({
                   </div>
                   {char.role && <div className={styles.cardMeta}>{char.role}</div>}
                   {char.summary && <div className={styles.cardDesc}>{char.summary}</div>}
+                  {decisions && (
+                    <RelatedDecisions
+                      controller={decisions}
+                      lookup={DecisionLookup.character(char.id, char.name)}
+                    />
+                  )}
                 </div>
               ))
             ) : (
@@ -272,7 +341,7 @@ export function ArchiveDrawer({
                     : ARCHIVE.foreshadowingUnavailable}
                 </div>
               ) : foreshadowingQuery.data.length > 0 ? (
-                foreshadowingQuery.data.map(settingCard)
+                foreshadowingQuery.data.map((item) => settingCard(item, decisions))
               ) : (
                 <div className={styles.cardDesc}>{ARCHIVE.foreshadowingEmpty}</div>
               )}
@@ -289,7 +358,7 @@ export function ArchiveDrawer({
                   {rulesQuery.isFetching ? ARCHIVE.rulesLoading : ARCHIVE.rulesUnavailable}
                 </div>
               ) : rulesQuery.data.length > 0 ? (
-                rulesQuery.data.map(settingCard)
+                rulesQuery.data.map((item) => settingCard(item, decisions))
               ) : (
                 <div className={styles.cardDesc}>{ARCHIVE.rulesEmpty}</div>
               )}
@@ -327,42 +396,39 @@ export function ArchiveDrawer({
               <dl className={styles.profileRows}>
                 {WORKBENCH.workProfileFields.map(([key, label]) => {
                   const value = profileValue(key, profile[key]);
-                  return value && (
-                    <div className={styles.profileRow} key={key}>
-                      <dt>{label}</dt>
-                      <dd>{key === "theme" ? <MarkdownText text={value} /> : value}</dd>
-                    </div>
+                  return (
+                    value && (
+                      <div className={styles.profileRow} key={key}>
+                        <dt>{label}</dt>
+                        <dd>{key === "theme" ? <MarkdownText text={value} /> : value}</dd>
+                      </div>
+                    )
                   );
                 })}
-                {profile.main_outline_text && (
-                  <div className={styles.profileRow}>
-                    <dt>{ARCHIVE.profileMainOutline}</dt>
-                    <dd>
-                      <MarkdownText text={profile.main_outline_text} />
-                    </dd>
-                  </div>
-                )}
+                {profile.has_main_outline && <MainOutline channel={channel} workId={workId} />}
               </dl>
             )}
           </TabsContent>
 
           <TabsContent value="pending">
-            {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
-            {pendingAdoptions.length > 0 ? (
-              <AdoptionDecisionInbox
-                draftSources={draftSources}
-                editing={editing}
-                entries={pendingAdoptions}
-                channel={channel}
-                workId={workId}
-                compact
-                readOnly={!adoptionReady}
-                pendingActionKey={pendingActionKey}
-                onAction={onAdoption}
-              />
-            ) : adoptionReady ? (
-              <EmptyState compact title={ARCHIVE.pendingEmptyTitle} />
-            ) : null}
+            <DecisionShelf controller={decisions} hasProposals={pendingAdoptions.length > 0}>
+              {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
+              {pendingAdoptions.length > 0 ? (
+                <AdoptionDecisionInbox
+                  draftSources={draftSources}
+                  editing={editing}
+                  entries={pendingAdoptions}
+                  channel={channel}
+                  workId={workId}
+                  compact
+                  readOnly={!adoptionReady}
+                  pendingActionKey={pendingActionKey}
+                  onAction={onAdoption}
+                />
+              ) : adoptionReady ? (
+                <EmptyState compact title={ARCHIVE.pendingEmptyTitle} />
+              ) : null}
+            </DecisionShelf>
           </TabsContent>
         </div>
       </Tabs>

@@ -15,11 +15,32 @@ defmodule NovelApplication.WorkArchiveService do
     WorkStructureRepo
   }
 
-  @facets ~w(profile structure chapters characters foreshadowing rules stats outline pending)
+  alias NovelDomain.WorkDecision
+  alias NovelPersistence.WorkDecisionRepo
+  @decisions WorkDecision.facet()
+  @facets [
+    @decisions
+    | ~w(profile structure chapters characters foreshadowing rules stats outline pending)
+  ]
   @asset_facets ~w(characters rules foreshadowing)
 
   @spec facets() :: [String.t()]
   def facets, do: @facets
+
+  @doc "当前有效的作者决定，历史会话只能查看。"
+  def decisions(work_id, session_id, selection) do
+    writable =
+      match?(
+        %{status: "ACTIVE"},
+        NovelPersistence.WorkSessionRepo.get_by_work(work_id, session_id)
+      )
+
+    WorkDecisionRepo.read(work_id, selection, writable)
+  end
+
+  def decision_source(work_id, revision), do: WorkDecisionRepo.source(work_id, revision)
+
+  def overview(work_id), do: WorkArchiveRepo.profile(work_id, :overview)
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id), do: WorkArchiveRepo.profile(work_id)
@@ -40,6 +61,7 @@ defmodule NovelApplication.WorkArchiveService do
   def creation_overview(work_id) do
     with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
       inbox = AdoptionRepository.inbox(work_id)
+      overview = Map.put(overview, :active_work_decisions, WorkDecisionRepo.count(work_id))
 
       {:ok,
        Map.merge(overview, %{
@@ -90,6 +112,13 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, snapshot} <- ReadingProjectionService.position_snapshot(work_id),
          {:ok, page} <- position_page(snapshot, target_ref, offset) do
       {:ok, Map.merge(page, %{facet: "chapters", work_id: work_id, target_ref: target_ref})}
+    end
+  end
+
+  def read(work_id, @decisions, offset, target) when is_binary(target) do
+    with {:ok, items} <- WorkDecisionRepo.selected(work_id, target),
+         {:ok, page} <- fact_page(Enum.map(items, &WorkDecision.material/1), offset) do
+      {:ok, Map.merge(page, %{facet: @decisions, work_id: work_id, target_ref: target})}
     end
   end
 
@@ -184,6 +213,10 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, page} <- read(work_id, "chapters", 0, target_ref), do: {:ok, page.source_version}
   end
 
+  def source_version(work_id, @decisions, target) when is_binary(target) do
+    with {:ok, page} <- read(work_id, @decisions, 0, target), do: {:ok, page.source_version}
+  end
+
   def source_version(work_id, "pending", "artifact:" <> _ = target_ref) do
     with {:ok, page} <- read(work_id, "pending", 0, target_ref), do: {:ok, page.source_version}
   end
@@ -201,6 +234,9 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
+      @decisions ->
+        {:ok, Enum.map(WorkDecisionRepo.all(work_id), &WorkDecision.material/1)}
+
       f when f in @asset_facets ->
         rows =
           case f do

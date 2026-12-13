@@ -16,7 +16,9 @@ defmodule NovelPersistence.WorkArchiveRepo do
                      WorkProfile.fields()
 
   @spec profile(String.t()) :: map()
-  def profile(work_id) when is_binary(work_id) do
+  def profile(work_id), do: profile(work_id, :full)
+
+  def profile(work_id, view) when is_binary(work_id) do
     with_uuid(work_id, %{}, fn uuid ->
       Work
       |> where([w], w.id == ^uuid)
@@ -30,11 +32,12 @@ defmodule NovelPersistence.WorkArchiveRepo do
           {direction, profile} = Map.pop(row, :planning_direction)
           design = get_in(direction || %{}, ["main_outline"]) || %{}
 
-          Map.put(
-            profile,
-            :main_outline_text,
-            Outline.render_design(Outline.design_content(design, :main))
-          )
+          content = Outline.design_content(design, :main)
+
+          case view do
+            :overview -> Map.put(profile, :has_main_outline, map_size(content) > 0)
+            :full -> Map.put(profile, :main_outline_text, Outline.render_design(content))
+          end
       end
     end)
   end

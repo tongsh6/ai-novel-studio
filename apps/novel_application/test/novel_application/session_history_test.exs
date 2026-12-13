@@ -315,7 +315,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert result.observation.content["status"] == "tentative_created"
     refute Map.has_key?(result.observation.content, "tool")
     refute result.observation.content["summary"] =~ id
-    assert AgentTools.mutable_source(result.observation) == nil
+    assert NovelApplication.MaterialSource.key(result.observation) == nil
   end
 
   test "chapter observation version includes supplied metadata, not just prose bytes" do
@@ -611,6 +611,10 @@ defmodule NovelApplication.SessionHistoryTest do
     assert_receive {:commit, next_tail, basis_message}
     assert next_tail == tail + 1
 
+    assert hd(qualifier.blocks).content["reread"] == [
+             %{"tool" => "search_prose", "arguments" => %{"query" => "某人"}}
+           ]
+
     assert hd(qualifier.blocks).content["coverage"] == %{
              "observation:old" => %{"status" => "stale"},
              "observation:missing" => %{"status" => "unavailable"},
@@ -630,6 +634,7 @@ defmodule NovelApplication.SessionHistoryTest do
       encoded = Jason.encode!(wire)
       assert encoded =~ "observation:old"
       assert encoded =~ "stale"
+      assert encoded =~ "reread"
       refute encoded =~ "旧年龄35"
       assert encoded =~ "当前年龄42"
     end

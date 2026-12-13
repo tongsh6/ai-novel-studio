@@ -105,6 +105,9 @@ defmodule NovelPersistence.AuthoringSessionLog do
         end
 
         Enum.each(List.wrap(interaction), fn
+          {:work_decisions, items} ->
+            NovelPersistence.WorkDecisionRepo.commit!(work_id, session_id, items)
+
           {:author, attrs} ->
             attrs |> InteractionRepo.record_user_message() |> written()
 

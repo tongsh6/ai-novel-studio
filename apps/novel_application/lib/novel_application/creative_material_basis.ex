@@ -7,18 +7,21 @@ defmodule NovelApplication.CreativeMaterialBasis do
   alias NovelApplication.ArchiveReadBasis
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
+  @decision_facet NovelDomain.WorkDecision.facet()
 
   @doc "Shared model input for explicitly used, actually supplied literary materials."
   def selection_schema do
     %{
       "type" => "array",
+      "description" => "逐项选择本稿实际采用的已读依据，包括限制写法的作者取舍、排除方向和明确留白。只读过而没有采用的内容不选。独立构思未用已有材料才填空数组。",
       "items" => %{
         "type" => "object",
         "properties" => %{
           "observation_ref" => %{"type" => "string", "description" => "实际供应的文学材料观察回执。"},
           "source_ref" => %{
             "type" => "string",
-            "description" => "实际供应的对象ref；人物/设定的完整事实或全部同版字段片段，不能自造ref。"
+            "description" =>
+              "从同一观察的 source_refs 选实际对象 ref。档案对象须已读完整或已收齐同版片段。作者取舍先通过 read_archive 的 decisions 核实，操作回执不授权使用。"
           }
         },
         "required" => ~w(observation_ref source_ref),
@@ -109,7 +112,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
          _observation_ref,
          %{"content" => %{"facts" => facts} = content} = obs
        )
-       when kind in ["character", "rules", "foreshadowing", "profile", "outline"] and
+       when kind in ["character", "rules", "foreshadowing", "profile", "outline", @decision_facet] and
               is_list(facts) do
     matching = Enum.filter(facts, &(&1["ref"] == ref and &1["material_version"] == version))
 
@@ -206,7 +209,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
         {:error, :outline_target_required}
 
       %{content: %{"tool" => "read_archive", "facet" => facet}} = observation
-      when facet in ["characters", "rules", "foreshadowing", "profile"] ->
+      when facet in ["characters", "rules", "foreshadowing", "profile", @decision_facet] ->
         with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
           {:ok, basis(material_kind(observation.content), source, version, refs)}
         end
@@ -269,7 +272,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
   defp material_kind(%{"tool" => "read_archive", "facet" => "characters"}), do: "character"
 
   defp material_kind(%{"tool" => "read_archive", "facet" => facet})
-       when facet in ["profile", "rules", "foreshadowing"],
+       when facet in ["profile", "rules", "foreshadowing", @decision_facet],
        do: facet
 
   defp material_kind(_), do: nil

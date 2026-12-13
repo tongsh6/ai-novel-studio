@@ -34,6 +34,7 @@ defmodule NovelPersistence.AdoptionRepository do
     ReadingProjectionRepo,
     Repo,
     WorkArchiveRepo,
+    WorkDecisionRepo,
     WorkStructureRepo
   }
 
@@ -348,7 +349,9 @@ defmodule NovelPersistence.AdoptionRepository do
       direct =
         InteractionRepo.committed_structure_corrections(work_id, session_id, delivered_refs)
 
-      Enum.sort_by(actions ++ direct, &{&1["occurred_at"], &1["decision_id"]}) ++
+      changes = WorkDecisionRepo.changes(work_id, session_id, delivered_refs)
+
+      Enum.sort_by(actions ++ direct ++ changes, &{&1["occurred_at"], &1["decision_id"]}) ++
         recorded_resolutions(work_id, remaining)
     end)
   end
@@ -405,6 +408,12 @@ defmodule NovelPersistence.AdoptionRepository do
           type = field(action, :action_type)
 
           cond do
+            NovelDomain.WorkDecisionAction.supports?(type) ->
+              WorkDecisionRepo.act(
+                session,
+                InteractionRepo.stringify_keys(action)
+              )
+
             type == AuthorActionInput.remove_empty_chapter_type() ->
               correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
 
@@ -1045,16 +1054,34 @@ defmodule NovelPersistence.AdoptionRepository do
   # Resolve the exact target of an offered write once per archive, including
   # competing drafts from different sessions. A change elsewhere is not proof.
   defp project_revision_targets(records, work_id) do
-    targets =
+    offered =
       for {_, entry} <- records,
           Enum.any?(
             entry["available_actions"],
             &(&1["action_type"] in ["accept", "edit_then_accept"])
           ),
+          do: entry
+
+    affected = WorkDecisionRepo.affected_proposals(work_id, offered)
+
+    targets =
+      for entry <- offered,
           target = revision_target(entry),
           into: %{},
           do: {entry["artifact_id"], target}
 
+    records
+    |> Enum.map(fn {row, entry} ->
+      if MapSet.member?(affected, entry["artifact_id"]) do
+        {row, require_review(entry, NovelDomain.WorkDecision.review_reason())}
+      else
+        {row, entry}
+      end
+    end)
+    |> compare_targets(work_id, targets)
+  end
+
+  defp compare_targets(records, work_id, targets) do
     chapter_ids = for {_, {"prose", id, _}} <- targets, do: id
     chapters = ReadingProjectionRepo.chapter_base_hashes(work_id, chapter_ids)
     rule_ids = for {_, {"memory", id, _}} <- targets, do: id
@@ -1137,7 +1164,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
 
-  defp compare_revision(entry, _, _, reason) do
+  defp compare_revision(entry, _, _, reason), do: require_review(entry, reason)
+
+  defp require_review(entry, reason) do
     action = discussion_action(entry, entry["source_turn_ref"])
     offer_discussion(entry, Map.put(action, "discussion_reason", reason))
   end

@@ -1,3 +1,4 @@
+import type { DecisionSelection } from "./workDecisions";
 import { canStartDiscussion } from "./candidateDecision";
 import { Socket, Channel } from "phoenix";
 import { z } from "zod";
@@ -19,6 +20,7 @@ import {
   type WorkProfile,
   type WorkStats,
   type AgentRunState,
+  WorkDecisionsReplySchema, WorkDecisionMutationSchema, type WorkDecisionAction, DecisionSourceSchema, MainOutlineSchema,
   type AuthorActionResult,
   type UserMessageSubmission,
 } from "./schemas";
@@ -382,7 +384,7 @@ export function sendAuthorAction(
 }
 
 export interface SessionFactsChanged {
-  kind: "author_input" | "result" | "adoption";
+  kind: "author_input" | "result" | "adoption" | "work_decisions";
   session_id?: string;
 }
 
@@ -533,6 +535,73 @@ export interface CharacterData {
   summary: string | null;
   status?: string;
   updated_at?: string | null;
+}
+
+export async function getWorkDecisions(
+  channel: Channel,
+  workId: string,
+  sessionId: string,
+  selection: DecisionSelection,
+) {
+  const result = await readFact(
+    channel,
+    "get_work_decisions",
+    { work_id: workId, session_id: sessionId, selection },
+    WorkDecisionsReplySchema,
+  );
+  if (result.work_id !== workId || result.session_id !== sessionId)
+    throw new AgentCommandError("scope_mismatch");
+  return result;
+}
+
+export async function getDecisionSource(channel: Channel, workId: string, revision: string) {
+  const source = await readFact(
+    channel,
+    "get_work_decision_source",
+    { work_id: workId, revision_ref: revision },
+    DecisionSourceSchema,
+  );
+  if (source.work_id !== workId || source.revision_ref !== revision)
+    throw new AgentCommandError("scope_mismatch");
+  return source.original;
+}
+
+export async function getMainOutline(channel: Channel, workId: string) {
+  const outline = await readFact(
+    channel,
+    "get_main_outline",
+    { work_id: workId },
+    MainOutlineSchema,
+  );
+  if (outline.id !== workId) throw new AgentCommandError("scope_mismatch");
+  return outline.main_outline_text;
+}
+
+export async function changeWorkDecision(
+  channel: Channel,
+  workId: string,
+  sessionId: string,
+  action: WorkDecisionAction,
+  submissionId: string,
+  text?: string,
+) {
+  if (channel.state !== "joined") throw new AgentCommandError("connection_lost");
+  const result = await readFact(
+    channel,
+    "author_action",
+    {
+      action: {
+        ...action,
+        work_id: workId,
+        session_id: sessionId,
+        submission_id: submissionId,
+        ...(text === undefined ? {} : { text }),
+      },
+    },
+    WorkDecisionMutationSchema,
+  );
+  if (result.decision_ref !== action.target_ref) throw new AgentCommandError("scope_mismatch");
+  return result;
 }
 
 export function getCharacters(channel: Channel, workId: string): Promise<CharacterData[]> {

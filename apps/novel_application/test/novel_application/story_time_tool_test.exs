@@ -189,7 +189,7 @@ defmodule NovelApplication.StoryTimeToolTest do
     assert hd(last["evidence"])["source_kind"] == "pending_prose"
     assert hd(last["evidence"])["base_hash"] == "base-v2"
     block = RequestIR.observation_block("analysis", observation)
-    assert {:story_time, deps} = AgentTools.mutable_source(block)
+    assert {:story_time, deps} = NovelApplication.MaterialSource.key(block)
     assert {:ok, version} = StoryTimeTool.source_version("work", deps, &resolve/2)
     assert Observation.source_version(block) == version
 

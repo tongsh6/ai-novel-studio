@@ -2,39 +2,11 @@ defmodule NovelApplication.AuthorContentTool do
   @moduledoc "Register only explicit selections of real, actually supplied, committed author input."
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelApplication.AuthorInput
   alias NovelDomain.AuthorLiteral
-  alias NovelPersistence.InteractionRepo
 
   def spec(setting_metadata) do
-    selector = %{
-      "anyOf" => [
-        %{
-          "type" => "object",
-          "properties" => %{"whole" => %{"const" => true}},
-          "required" => ["whole"],
-          "additionalProperties" => false
-        },
-        %{
-          "type" => "object",
-          "properties" => %{"lines" => range_schema(1)},
-          "required" => ["lines"],
-          "additionalProperties" => false
-        },
-        %{
-          "type" => "object",
-          "properties" => %{"quote" => %{"type" => "string", "minLength" => 1}},
-          "required" => ["quote"],
-          "additionalProperties" => false
-        },
-        %{
-          "type" => "object",
-          "properties" => %{"byte_range" => range_schema(0)},
-          "required" => ["byte_range"],
-          "additionalProperties" => false
-        }
-      ]
-    }
+    selector = AuthorInput.selector_schema()
 
     %{
       name: "register_author_content",
@@ -63,23 +35,9 @@ defmodule NovelApplication.AuthorContentTool do
     }
   end
 
-  defp range_schema(minimum),
-    do: %{
-      "type" => "array",
-      "items" => %{"type" => "integer", "minimum" => minimum},
-      "minItems" => 2,
-      "maxItems" => 2
-    }
-
-  def prepare(args, %{work_id: work, session_id: session, actual_request: %RequestIR{} = request}) do
-    with true <-
-           (request.run[:work_id] == work and request.run[:session_id] == session) ||
-             {:error, :author_source_required},
-         {:ok, source} <- supplied_source(request, args["author_content_source_ref"]),
-         "author_input:" <> turn <- source.ref,
-         %{content: %{"text" => committed}} <-
-           InteractionRepo.author_submission({work, session}, turn),
-         {:ok, payload, proof} <- materialize(args, source, committed, work, session) do
+  def prepare(args, %{work_id: work, session_id: session, actual_request: %RequestIR{}} = context) do
+    with {:ok, source, _row} <- AuthorInput.committed(context, args["author_content_source_ref"]),
+         {:ok, payload, proof} <- materialize(args, source, source.text, work, session) do
       {:ok, payload, proof}
     else
       {:error, _} = error -> error
@@ -89,32 +47,7 @@ defmodule NovelApplication.AuthorContentTool do
 
   def prepare(_, _), do: {:error, :author_source_required}
 
-  @doc "Use the actual selected RequestIR, never the full unsupplied session or an assistant quote."
-  def supplied_source(
-        %RequestIR{supply: %{}, context_scope: :session} = request,
-        "author_input:" <> turn = ref
-      )
-      when turn != "" do
-    direct =
-      RequestIR.supplied_messages(request)
-      |> Enum.flat_map(fn message ->
-        case MessageCoverage.author_source(message, request.run) do
-          %{ref: ^ref} = source -> [source]
-          _ -> []
-        end
-      end)
-
-    sources =
-      (direct ++ NovelApplication.SessionHistory.supplied_author_sources(request, ref))
-      |> Enum.uniq()
-
-    case sources do
-      [source] -> {:ok, source}
-      _ -> {:error, :author_source_required}
-    end
-  end
-
-  def supplied_source(_, _), do: {:error, :author_source_required}
+  defdelegate supplied_source(request, ref), to: AuthorInput
 
   @doc "Exact submitted bytes, explicit selectors and the current target request form the source proof."
   def materialize(args, %{ref: ref, text: supplied}, committed, work, session) do

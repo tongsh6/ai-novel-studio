@@ -44,6 +44,7 @@ import { currentCreationTarget } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
+import { useWorkDecisions,useDecisionReceipts } from "../../hooks/useWorkDecisions";
 import { useWorkspaceConnection } from "../../hooks/useWorkspaceConnection";
 import { ArchiveDrawer } from "../archive/ArchiveDrawer";
 import type { CandidateEditing } from "../shared/AdoptionCards";
@@ -149,6 +150,8 @@ export function WorkbenchScreen() {
   const factsReady =
     socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
 
+  const decisions = useWorkDecisions(channel,workId,sessionId,factsReady && !readOnlySession);
+  const receiptDecisions=useDecisionReceipts(decisions,messages);
   const draftKey = JSON.stringify([workId, sessionId]);
   const inputText = drafts[draftKey] ?? "";
   const setInputText = useCallback(
@@ -622,6 +625,7 @@ export function WorkbenchScreen() {
       <div className={styles.mainArea} data-archive-open={drawerOpen ? "true" : undefined}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
+            decisions={receiptDecisions}
             channel={channel}
             workId={workId}
             key={JSON.stringify([workId, sessionId, aroundTurnId])}
@@ -700,6 +704,7 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
+            decisions={decisions}
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}

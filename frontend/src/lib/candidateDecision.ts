@@ -1,11 +1,11 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.6, docs/design/ui/42-card-system.md §4
 // 界面只解读服务端交付的稿件、裁决和操作；选择按钮不能授予新的权限。
-import { ARCHIVE, COMMON, WORKBENCH, settingTypeName } from "./copy";
+import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
   CandidateAction, CandidateStatus, CandidateFocus, DiscussionReason,
   AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema,
   CharacterRevisionSchema, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
-  WorldSettingReplacementSchema, MaterialBasisSchema,
+  WorldSettingReplacementSchema, MaterialBasisSchema, WorkDecisionSubjectSchema, WorkDecisionScopeSchema,
   type AdoptionInboxEntry, type AdoptionEdit, type AuthorDecisionAction, type AdoptionAction,
 } from "./schemas";
 
@@ -23,9 +23,24 @@ export const CHARACTER_BIOGRAPHY = "summary";
 const WORK_SCOPE = "WORK";
 const ASSET_SCOPE = "scope";
 const ASSET_TYPE = "type";
-export const MaterialKind = { chapter: "chapter", rules: "rules", foreshadowing: "foreshadowing" } as const;
+const DECISION_SUBJECT = "subject";
+export const MaterialKind = { decisions:"decisions", chapter: "chapter", rules: "rules", foreshadowing: "foreshadowing" } as const;
+
+function decisionEvidence(field: string | undefined, value: unknown) {
+  if (field === ASSET_SCOPE) {
+    const scope = WorkDecisionScopeSchema.safeParse(value).data;
+    if (!scope) return WORKBENCH.characterFieldEmpty;
+    return scope.kind === "work" ? COMMON.fullBookScope : WORK_DECISIONS.chapterScope(scope.title);
+  }
+  if (field === DECISION_SUBJECT) {
+    const subject = WorkDecisionSubjectSchema.safeParse(value).data;
+    return subject?.name ?? (subject?.ref ? WORK_DECISIONS.linked : WORK_DECISIONS.unspecified);
+  }
+  return value;
+}
 
 export function evidenceValue(kind: string, field: string | undefined, value: unknown) {
+  if (kind === MaterialKind.decisions) return decisionEvidence(field, value);
   if (kind !== MaterialKind.rules && kind !== MaterialKind.foreshadowing) return value;
   if (field === ASSET_SCOPE && value === WORK_SCOPE) return COMMON.fullBookScope;
   if (field === ASSET_TYPE && typeof value === "string") return settingTypeName(value) ?? value;

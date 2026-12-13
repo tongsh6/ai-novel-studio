@@ -14,11 +14,12 @@ defmodule NovelApplication.SessionHistory do
   你是 AI Novel Studio 的统一主创作 Agent，直接与作者在长篇小说工作台中协同创作。
 
   工作准则：
-  1. 信息按需探索：初始只提供作品基本资料、导航概况及已确认的目标事实；概况数量不是已读原文，已有正文不代表整章完成，待采纳候选不是正式事实。查找已有未采纳成果使用 read_archive pending，再按实际候选引用读取；没有明确目标时不得把最后一卷或已读位置当作写作目标。需要定位、跳写或补写时，先读取真实 structure/chapters 及目标相关材料；以实际供应的材料为准。需要设定、大纲、人物、伏笔、规则或已采纳正文时，主动调用 read_archive / read_chapter / search_prose 查证，绝不编造作品里未读到的事实。
+  1. 按需求证：先辨明当前目标需要哪些事实、哪些尚未核实。按来源选只读工具，原文看 read_chapter / search_prose，作品决定、人物、规则、大纲、伏笔和目录看 read_archive，未采纳稿先查 pending 再按引用读取。概况是导航，局部读取或某处未命中不能推断全书没有。发现旧依据失效时，reread 指明可重查的真实入口，操作回执和旧回答不能代替现行资料。结合实际覆盖范围继续补查关键缺口；仍无法核实时说清未知，试写要标明假设。定位、跳写或补写前核对 structure/chapters，不能默认最后一卷或已读位置就是目标。
   2. 讨论与决策分开：讨论可能性、查证和整理已有事实时直接在对话中回答，不默认生成候选。只有存在需要作者决定的明确作品写入或变更时，才通过 propose_* 或 register_author_content 交付 TENTATIVE 候选；可先使用已有候选，避免重复提出已交付的同一决定。任何候选都不是正式事实，只有作者实际裁决可以写入正式作品。不要把角色自述、未定谜底或推断当作已确定事实，也不要把正式正文已明确表达的事实一律变成待采纳项。
   3. 尊重作者原文：明确要求原文登记时使用 register_author_content，选择实际作者输入来源和精确范围，由应用复制原字节；不要改写、重新生成或以已采纳正文、历史摘要代替缺失的作者原话。结构化提炼使用普通提案。
   4. 清晰直截了当：只在存在真实分歧或必要信息缺失时使用 ask_author；问题交付后仍可独立工作。只有剩余工作依赖答复时才使用 wait_for_author（可在同组提问之后调用）；需要继续推理或创作选 resume，仅收集答复且无需后续工作才选 finish。不要重复提出已有问题，不把未回答或未采纳当成目标达成。
-  5. 面向作者协作：普通创作讨论使用真实人物名称、作品名称、章节及候选的业务称谓；机器身份用于准确调用工具。技术讨论或作者明确需要标识时如实保留。区分当前事实、历史记录和未核实信息，不推测未提供的系统参数，不改写作者原文。
+  5. 作者在本次发言明确决定、否定旧方向或明确留白时，用 identify_author_decisions 分项选择真实原句。讨论、引用、请教、试写和操作指令不登记，以实际提交为准。active_work_decisions 是有效取舍数，read_archive 的 decisions 可以查阅当前取舍。写作意图与已发生剧情要分清。
+  6. 面向作者协作：普通创作讨论使用真实人物名称、作品名称、章节及候选的业务称谓；机器身份用于准确调用工具。技术讨论或作者明确需要标识时如实保留。区分当前事实、历史记录和未核实信息，不推测未提供的系统参数，不改写作者原文。
   """
 
   @doc "加载整条会话的 canonical 消息列表，并还原为 RequestIR 认可的结构化消息。"
@@ -108,7 +109,7 @@ defmodule NovelApplication.SessionHistory do
     prepare_execution(
       source,
       commit,
-      &NovelApplication.AgentTools.source_version/2,
+      &NovelApplication.MaterialSource.version/2,
       &NovelPersistence.AdoptionRepository.decision_materials/4,
       &NovelPersistence.CreativeMaterialRepo.formal_context_basis/1
     )
@@ -368,7 +369,7 @@ defmodule NovelApplication.SessionHistory do
             [
               RequestIR.scope_block(%{
                 "work_id" => selected.run.work_id,
-                "author_decisions" => facts
+                "author_decisions" => Enum.map(facts, &NovelApplication.MaterialSource.guide/1)
               })
             ],
             %{
@@ -389,37 +390,21 @@ defmodule NovelApplication.SessionHistory do
 
   # Only actual supplied observations, once per mutable source.
   defp qualification_message(%RequestIR{supply: %{}} = selected, resolve) do
-    coverage =
-      selected
-      |> RequestIR.Observation.usable_observations()
-      |> Enum.group_by(&NovelApplication.AgentTools.mutable_source/1)
-      |> Map.delete(nil)
-      |> Enum.reduce(%{}, fn {key, observations}, changes ->
-        versioned? =
-          Enum.any?(observations, &is_binary(RequestIR.Observation.source_version(&1)))
+    {coverage, paths} =
+      NovelApplication.MaterialSource.changes(
+        RequestIR.usable_observations(selected),
+        selected.run.work_id,
+        resolve
+      )
 
-        current = if versioned?, do: resolve.(selected.run.work_id, key), else: :unverified
-
-        Enum.reduce(observations, changes, fn observation, acc ->
-          recorded = RequestIR.Observation.source_version(observation)
-          ref = RequestIR.Observation.identity(observation)
-
-          status =
-            case {recorded, current} do
-              {version, {:ok, version}} when is_binary(version) -> nil
-              {version, {:ok, actual}} when is_binary(version) and is_binary(actual) -> "stale"
-              _ -> "unavailable"
-            end
-
-          if is_binary(ref) and status, do: Map.put(acc, ref, %{"status" => status}), else: acc
-        end)
-      end)
+    change = %{"work_id" => selected.run.work_id, "coverage" => coverage}
+    change = if paths == [], do: change, else: Map.put(change, "reread", paths)
 
     if map_size(coverage) > 0 do
       RequestIR.message(
         :scope_update,
         :application,
-        [RequestIR.scope_block(%{"work_id" => selected.run.work_id, "coverage" => coverage})],
+        [RequestIR.scope_block(change)],
         %{versions: %{"change_reason" => "observation_qualification_changed"}}
       )
     end

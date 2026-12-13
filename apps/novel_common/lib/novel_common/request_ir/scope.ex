@@ -234,7 +234,7 @@ defmodule NovelCommon.RequestIR.Scope do
         } = message
       ) do
     message
-    |> Map.put(:blocks, [%{block | content: Map.take(content, ["work_id", "coverage"])}])
+    |> Map.put(:blocks, [%{block | content: Map.take(content, ["work_id", "coverage", "reread"])}])
     |> Map.delete(:base_refs)
   end
 

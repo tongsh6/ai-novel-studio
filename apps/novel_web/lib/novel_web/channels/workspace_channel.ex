@@ -106,6 +106,13 @@ defmodule NovelWeb.WorkspaceChannel do
     {:noreply, socket}
   end
 
+  def handle_info({:work_decisions_changed, work}, socket) do
+    if elem(scope(socket), 0) == work,
+      do: push(socket, "session_facts_changed", %{kind: "work_decisions"})
+
+    {:noreply, socket}
+  end
+
   def handle_info({:session_facts_changed, sid}, socket) do
     push(socket, "session_facts_changed", %{kind: "author_input", session_id: sid})
     {:noreply, socket}
@@ -282,7 +289,38 @@ defmodule NovelWeb.WorkspaceChannel do
 
   def handle_in("get_work_profile", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
-      {:reply, {:ok, WorkArchiveService.profile(work_id)}, socket}
+      {:reply, {:ok, WorkArchiveService.overview(work_id)}, socket}
+    end
+  end
+
+  def handle_in("get_main_outline", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      outline = WorkArchiveService.profile(work_id) |> Map.take([:id, :main_outline_text])
+      {:reply, {:ok, outline}, socket}
+    end
+  end
+
+  def handle_in("get_work_decisions", payload, socket) do
+    {_, session_id} = scope(socket)
+
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         {:ok, page} <- WorkArchiveService.decisions(work_id, session_id, payload["selection"]) do
+      {:reply, {:ok, Map.merge(page, %{work_id: work_id, session_id: session_id})}, socket}
+    else
+      {:reply, _, _} = error -> error
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
+  def handle_in("get_work_decision_source", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         {:ok, original} <- WorkArchiveService.decision_source(work_id, payload["revision_ref"]) do
+      {:reply,
+       {:ok, %{work_id: work_id, revision_ref: payload["revision_ref"], original: original}},
+       socket}
+    else
+      {:reply, _, _} = error -> error
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
     end
   end
 

@@ -60,6 +60,7 @@ const DiscussionReasonSchema = z.enum([
     "setting_category_required",
     "setting_revision_target_changed",
     "work_profile_review_required",
+    "work_decision_changed",
   ]);
 export const DiscussionReason = DiscussionReasonSchema.enum;
 
@@ -307,11 +308,78 @@ export const SessionCompactionStateSchema = z.object({
 export const AgentRuntimeStateSchema = z.union([SessionCompactionStateSchema, AgentRunStateSchema]);
 export type AgentRuntimeState = z.infer<typeof AgentRuntimeStateSchema>;
 
+export const WorkDecisionActionKindSchema = z.enum([
+  "adjust_work_decision",
+  "withdraw_work_decision",
+]);
+export const WorkDecisionActionKind = WorkDecisionActionKindSchema.enum;
+const WorkDecisionActionSchema = z.object({
+  action_type: WorkDecisionActionKindSchema,
+  action_id: z.string().min(1),
+  revision_ref: z.string().min(1),
+  target_ref: z.string().min(1),
+});
+export const WorkDecisionSubjectSchema = z
+  .object({ name: z.string().optional(), ref: z.string().optional() })
+  .nullable();
+export const WorkDecisionScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("work") }),
+  z.object({ kind: z.literal("chapter"), ref: z.string(), title: z.string().optional() }),
+]);
+const WorkDecisionValuesSchema = z.object({
+  decision_ref: z.string().min(1),
+  revision_ref: z.string().min(1),
+  statement: z.string(),
+  operation: z.enum(["record", "adjust", "withdraw"]),
+  subject: WorkDecisionSubjectSchema,
+  scope: WorkDecisionScopeSchema,
+});
+export const WorkDecisionSchema = WorkDecisionValuesSchema.extend({
+  has_original: z.boolean(),
+  available_actions: z.array(WorkDecisionActionSchema),
+}).refine((item) =>
+  item.available_actions.every(
+    (action) =>
+      action.revision_ref === item.revision_ref && action.target_ref === item.decision_ref,
+  ),
+);
+export const WorkDecisionReceiptSchema = z.discriminatedUnion("outcome", [
+  WorkDecisionValuesSchema.extend({
+    outcome: z.enum(["committed", "replayed"]),
+    active: z.boolean(),
+  }),
+  z.object({ outcome: z.literal("unresolved"), reason: z.string() }),
+]);
+export const WorkDecisionsReplySchema = z.object({
+  work_id: z.string(),
+  session_id: z.string(),
+  decisions: z.array(WorkDecisionSchema),
+  more: z.boolean(),
+});
+export const DecisionSourceSchema = z.object({
+  work_id: z.string(),
+  revision_ref: z.string(),
+  original: z.string(),
+});
+export const MainOutlineSchema = z.object({ id: z.string(), main_outline_text: z.string() });
+export const WorkDecisionMutationSchema = z.object({
+  received: z.literal(true),
+  action_status: z.literal("work_decision"),
+  receipt_id: z.string(),
+  decision_ref: z.string(),
+  duplicate: z.boolean(),
+  current: WorkDecisionValuesSchema.nullable(),
+});
+export type WorkDecisionAction = z.infer<typeof WorkDecisionActionSchema>;
+export type WorkDecision = z.infer<typeof WorkDecisionSchema>;
+export type WorkDecisionReceipt = z.infer<typeof WorkDecisionReceiptSchema>;
+
 export const TurnResultV3Schema = z
   .object({
     schema_version: z.string().optional(),
     turn_id: z.string().min(1),
     interaction_id: z.string().min(1).optional(),
+    work_decisions:z.array(WorkDecisionReceiptSchema).optional(),
     phase: z.string(),
     status: z.string(),
     assistant_message: z.object({
@@ -646,7 +714,7 @@ export const WorkProfileSchema = z.object({
   premise: z.string().nullable(),
   theme: z.string().nullable(),
   main_goal: z.string().nullable(),
-  main_outline_text: z.string(),
+  has_main_outline: z.boolean(),
   core_selling_point: z.string().nullable(),
   target_reader: z.string().nullable(),
   tone_preference: z.string().nullable(),

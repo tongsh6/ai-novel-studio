@@ -53,7 +53,7 @@ defmodule NovelDomain.AuthorLiteral do
     |> Enum.reduce_while({:ok, [], []}, fn {selector, index}, {:ok, values, spans} ->
       path = if key == "items", do: [key, index, "body"], else: [key, index]
 
-      case select(text, selector, path) do
+      case NovelDomain.AuthorSelection.select(text, selector, path) do
         {:ok, value, proof} -> {:cont, {:ok, values ++ [value], spans ++ [proof]}}
         error -> {:halt, error}
       end
@@ -61,64 +61,11 @@ defmodule NovelDomain.AuthorLiteral do
   end
 
   defp select_field(key, selector, text) when key not in ["aliases", "tags", "items"] do
-    with {:ok, value, proof} <- select(text, selector, [key]),
+    with {:ok, value, proof} <- NovelDomain.AuthorSelection.select(text, selector, [key]),
          do: {:ok, value, [proof]}
   end
 
   defp select_field(_, _, _), do: {:error, :invalid_author_selection}
-
-  defp select(text, selector, path) do
-    with {:ok, {start, length}} <- span(text, selector),
-         value <- binary_part(text, start, length),
-         true <- String.valid?(value) and String.trim(value) != "" do
-      {:ok, value, %{"path" => path, "start_byte" => start, "end_byte" => start + length}}
-    else
-      _ -> {:error, :invalid_author_selection}
-    end
-  end
-
-  defp span(text, %{"whole" => true} = selector) when map_size(selector) == 1,
-    do: {:ok, {0, byte_size(text)}}
-
-  defp span(text, %{"lines" => [first, last]} = selector)
-       when map_size(selector) == 1 and is_integer(first) and is_integer(last) and first > 0 and
-              last >= first do
-    # Keep line terminators, including CRLF, blank lines and a final line
-    # without a terminator. Regex offsets are byte coordinates.
-    lines =
-      Regex.scan(~r/[^\r\n]*(?:\r\n|\r|\n|$)/, text, return: :index)
-      |> Enum.map(&hd/1)
-      |> Enum.reject(fn {_, length} -> length == 0 end)
-
-    with {start, _} <- Enum.at(lines, first - 1),
-         {finish, length} <- Enum.at(lines, last - 1) do
-      {:ok, {start, finish + length - start}}
-    else
-      _ -> {:error, :invalid_author_selection}
-    end
-  end
-
-  defp span(text, %{"quote" => quote} = selector)
-       when map_size(selector) == 1 and is_binary(quote) and quote != "" do
-    case :binary.match(text, quote) do
-      {start, length} ->
-        tail = start + 1
-
-        if :binary.match(text, quote, scope: {tail, byte_size(text) - tail}) == :nomatch,
-          do: {:ok, {start, length}},
-          else: {:error, :ambiguous_author_selection}
-
-      :nomatch ->
-        {:error, :invalid_author_selection}
-    end
-  end
-
-  defp span(text, %{"byte_range" => [start, finish]} = selector)
-       when map_size(selector) == 1 and is_integer(start) and is_integer(finish) and
-              start >= 0 and finish > start and finish <= byte_size(text),
-       do: {:ok, {start, finish - start}}
-
-  defp span(_, _), do: {:error, :invalid_author_selection}
 
   defp compose(
          "prose_fragment",

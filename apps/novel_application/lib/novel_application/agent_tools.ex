@@ -28,7 +28,12 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
+  alias NovelApplication.MaterialSource
   alias NovelCommon.RequestIR.Observation
+  alias NovelApplication.{WorkDecisionBatch, WorkDecisionTool}
+  @decision_tool NovelDomain.WorkDecision.tool()
+  @decision_facet NovelDomain.WorkDecision.facet()
+  @archive_version "read_archive/v8"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
@@ -53,9 +58,9 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        schema_version: "read_archive/v7",
+        schema_version: @archive_version,
         description:
-          "按需读取作品档案。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -67,7 +72,7 @@ defmodule NovelApplication.AgentTools do
             "target_ref" => %{
               "type" => "string",
               "description" =>
-                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用实际人物、设定或作品概况候选 artifact:ref"
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用实际人物、设定或作品概况候选 artifact:ref。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
             },
             "for_operation" => %{
               "type" => "string",
@@ -221,6 +226,7 @@ defmodule NovelApplication.AgentTools do
           "additionalProperties" => false
         }
       },
+      WorkDecisionTool.spec(),
       AuthorContentTool.spec(setting_metadata),
       %{
         name: "ask_author",
@@ -275,22 +281,61 @@ defmodule NovelApplication.AgentTools do
     work_id = context.work_id
 
     case name do
-      "read_archive" -> exec_declared_archive(work_id, args, call_id, context)
-      "read_chapter" -> exec_read_chapter(work_id, args, call_id)
-      "read_prose_candidate" -> exec_read_prose_candidate(args, call_id, context)
-      "search_prose" -> exec_search_prose(work_id, args, call_id)
-      "session_message_read" -> exec_history_read(context, args, call_id)
-      "analyze_story_time" -> exec_story_time(args, call_id, context)
-      "propose_prose" -> exec_propose_prose(args, call_id, context)
-      "propose_outline" -> exec_propose_outline(args, call_id, context)
-      "propose_structure" -> exec_propose_structure(args, call_id, context)
-      "propose_character" -> exec_material_proposal("character_seed", args, call_id, context)
-      "propose_world_setting" -> exec_material_proposal("world_setting", args, call_id, context)
-      "propose_work_profile" -> propose_profile(args, call_id, context, nil)
-      "register_author_content" -> exec_register_author_content(args, call_id, context)
-      "ask_author" -> exec_ask_author(args, call_id)
-      "wait_for_author" -> exec_wait_for_author(args, call_id, context)
-      other -> error_result(call_id, "未知工具：#{other}", :unknown_tool)
+      @decision_tool ->
+        batch =
+          Map.get_lazy(context, :decision_batch, fn ->
+            WorkDecisionBatch.prepare([%{name: name, call_id: call_id, arguments: args}], context)
+          end)
+
+        WorkDecisionBatch.tool_result(batch, call_id)
+
+      "read_archive" ->
+        exec_declared_archive(work_id, args, call_id, context)
+
+      "read_chapter" ->
+        exec_read_chapter(work_id, args, call_id)
+
+      "read_prose_candidate" ->
+        exec_read_prose_candidate(args, call_id, context)
+
+      "search_prose" ->
+        exec_search_prose(work_id, args, call_id)
+
+      "session_message_read" ->
+        exec_history_read(context, args, call_id)
+
+      "analyze_story_time" ->
+        exec_story_time(args, call_id, context)
+
+      "propose_prose" ->
+        exec_propose_prose(args, call_id, context)
+
+      "propose_outline" ->
+        exec_propose_outline(args, call_id, context)
+
+      "propose_structure" ->
+        exec_propose_structure(args, call_id, context)
+
+      "propose_character" ->
+        exec_material_proposal("character_seed", args, call_id, context)
+
+      "propose_world_setting" ->
+        exec_material_proposal("world_setting", args, call_id, context)
+
+      "propose_work_profile" ->
+        propose_profile(args, call_id, context, nil)
+
+      "register_author_content" ->
+        exec_register_author_content(args, call_id, context)
+
+      "ask_author" ->
+        exec_ask_author(args, call_id)
+
+      "wait_for_author" ->
+        exec_wait_for_author(args, call_id, context)
+
+      other ->
+        error_result(call_id, "未知工具：#{other}", :unknown_tool)
     end
   end
 
@@ -300,7 +345,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_story_time(args, call_id, context) do
-    case StoryTimeTool.analyze(args, call_id, context, &source_version/2) do
+    case StoryTimeTool.analyze(args, call_id, context, &MaterialSource.version/2) do
       {:ok, observation} -> %{observation: observation, artifact: nil, question: nil}
       {:error, reason} -> error_result(call_id, StoryTimeTool.error_message(reason), reason)
     end
@@ -347,7 +392,7 @@ defmodule NovelApplication.AgentTools do
   # New structure/targeted position reads use the actual supplied tool contract.
   defp exec_declared_archive(work_id, %{"facet" => facet} = args, call_id, context)
        when facet in ["structure", "chapters"] do
-    if declared_version?(context, "read_archive", "read_archive/v7") do
+    if declared_version?(context, "read_archive", @archive_version) do
       exec_read_archive(work_id, args, call_id, context)
     else
       error_result(call_id, "本次实际工具契约尚未提供结构位置读取。", :unknown_tool)
@@ -378,6 +423,9 @@ defmodule NovelApplication.AgentTools do
     else
       {:error, {:unknown_facet, _, _} = reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}", :unknown_facet)
+
+      {:error, :decision_inactive} ->
+        error_result(call_id, "本书没有这项仍有效的决定。旧版不能继续作为依据，可重新查阅本书取舍。", :decision_inactive)
 
       {:error, :invalid_archive_target} ->
         error_result(call_id, "该档案类别不支持这个目标引用。可省略 target_ref 分页核对实际对象。", :invalid_archive_target)
@@ -488,6 +536,9 @@ defmodule NovelApplication.AgentTools do
       "material_kind" =>
         if(page[:target_ref], do: "candidate_detail", else: "candidate_directory")
     }
+
+  defp archive_material_metadata(%{facet: @decision_facet} = page),
+    do: %{"target_ref" => page[:target_ref], "material_kind" => NovelDomain.WorkDecision.kind()}
 
   defp archive_material_metadata(_), do: %{}
 
@@ -659,37 +710,6 @@ defmodule NovelApplication.AgentTools do
 
   # Current source qualification uses the same owners as the actual read,
   # never model-supplied refs or a second version registry.
-  @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
-  def mutable_source(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
-      when facet in ["outline", "structure", "chapters"],
-      do: {:archive, facet, content["target_ref"]}
-
-  def mutable_source(%{
-        content: %{
-          "tool" => "read_archive",
-          "facet" => "pending",
-          "target_ref" => "artifact:" <> _ = ref
-        }
-      }),
-      do: {:archive, "pending", ref}
-
-  def mutable_source(%{content: %{"tool" => "read_archive", "facet" => facet}}),
-    do: {:archive, facet}
-
-  def mutable_source(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}),
-    do: {:chapter, id}
-
-  def mutable_source(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
-    do: {:prose_candidate, ref}
-
-  def mutable_source(%{
-        content: %{"tool" => "analyze_story_time", "source_dependencies" => dependencies}
-      }),
-      do: {:story_time, dependencies}
-
-  def mutable_source(%{content: %{"tool" => "search_prose"}}), do: :prose_search
-  def mutable_source(_), do: nil
-
   @doc """
   Compare only with the immediately preceding native exchange actually supplied to
   this invocation. A confirmation is allowed. Stop evidence requires that the
@@ -799,7 +819,7 @@ defmodule NovelApplication.AgentTools do
         "unchanged_proposal"
 
       Observation.usable?(a) and Observation.usable?(b) and
-        mutable_source(a) != nil and mutable_source(a) == mutable_source(b) and
+        MaterialSource.key(a) != nil and MaterialSource.key(a) == MaterialSource.key(b) and
         is_binary(Observation.source_version(a)) and
         Observation.source_version(a) != "" and
         Observation.source_version(a) == Observation.source_version(b) and
@@ -821,30 +841,6 @@ defmodule NovelApplication.AgentTools do
 
     material.(a) == material.(b)
   end
-
-  @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
-  def source_version(work_id, {:archive, facet, target_ref})
-      when facet in ["outline", "structure", "chapters"],
-      do: WorkArchiveService.source_version(work_id, facet, target_ref)
-
-  def source_version(work_id, {:archive, "pending", "artifact:" <> _ = ref}),
-    do: WorkArchiveService.source_version(work_id, "pending", ref)
-
-  def source_version(work_id, {:archive, facet}),
-    do: WorkArchiveService.source_version(work_id, facet)
-
-  def source_version(work_id, {:chapter, id}) do
-    with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
-         do: {:ok, chapter_material_version(chapter)}
-  end
-
-  def source_version(work_id, {:prose_candidate, ref}),
-    do: ProseTool.candidate_version(work_id, ref)
-
-  def source_version(work_id, {:story_time, dependencies}),
-    do: StoryTimeTool.source_version(work_id, dependencies, &source_version/2)
-
-  def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
 
   @doc "正文观察版本覆盖实际供应的正文、位置、场序、标题及大纲。"
   defdelegate chapter_material_version(chapter),

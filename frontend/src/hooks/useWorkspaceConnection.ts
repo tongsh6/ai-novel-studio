@@ -77,7 +77,7 @@ export function useWorkspaceConnection({
     onSessionFactsChanged(ch, (change) => {
       if (!current) return;
       void refreshSessionFacts(queryClient, workId);
-      if (change.kind === "adoption") {
+      if (change.kind === "adoption" || change.kind === "work_decisions") {
         void refreshWorkFacts(queryClient, workId);
       }
     });

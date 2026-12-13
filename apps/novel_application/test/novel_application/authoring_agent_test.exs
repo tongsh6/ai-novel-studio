@@ -1898,8 +1898,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute Map.has_key?(page.content, "base_hash")
     assert Observation.usable?(page)
     version = Observation.source_version(NovelCommon.RequestIR.observation_block("compare", page))
-    source = AgentTools.mutable_source(page)
-    assert {:ok, ^version} = AgentTools.source_version(work.id, source)
+    source = NovelApplication.MaterialSource.key(page)
+    assert {:ok, ^version} = NovelApplication.MaterialSource.version(work.id, source)
 
     assert %{observation: %{status: "unavailable"}} =
              AgentTools.execute("read_prose_candidate", args, "foreign", %{
@@ -1908,7 +1908,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     discard = Enum.find(actions, &(&1["action_type"] == "discard"))
     assert {:ok, _} = AdoptionService.handle_action(work.id, res.session_id, discard)
-    assert {:error, _} = AgentTools.source_version(work.id, source)
+    assert {:error, _} = NovelApplication.MaterialSource.version(work.id, source)
 
     assert %{observation: %{status: "unavailable"}} =
              AgentTools.execute("read_prose_candidate", args, "after-decision", context)

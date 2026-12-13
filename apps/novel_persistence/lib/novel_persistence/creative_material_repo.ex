@@ -8,6 +8,7 @@ defmodule NovelPersistence.CreativeMaterialRepo do
   import Ecto.Query, only: [from: 2]
 
   alias NovelDomain.{Outline, WorkProfile}
+  @decision_facet NovelDomain.WorkDecision.facet()
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkArchiveRepo}
   alias NovelPersistence.Schemas.Character
@@ -265,6 +266,13 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   defp current_version(work, "profile", "archive:profile"),
     do: available(version("profile", WorkArchiveRepo.profile(work)))
+
+  defp current_version(work, @decision_facet, ref) do
+    case NovelPersistence.WorkDecisionRepo.find(work, ref) do
+      nil -> {:error, :creative_material_stale}
+      item -> {:ok, item.version}
+    end
+  end
 
   defp current_version(work, "character", "character:" <> id),
     do: one_version("character", WorkArchiveRepo.characters(work, id))

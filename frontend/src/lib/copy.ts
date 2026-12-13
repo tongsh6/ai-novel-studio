@@ -279,6 +279,7 @@ export const WORKBENCH = {
     formal_context_basis_changed: "作品有了变化。先讨论一下这份稿是否还合适。",
     formal_context_basis_unknown: "还不能确认这份稿是否适用于现在的作品，可以先和助手核对。",
     prose_base_changed: "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
+    work_decision_changed: "这份稿采用的取舍已变。原稿已保留，可以对照现在的想法重新讨论。",
     work_profile_review_required: "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
     setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
     setting_revision_target_changed: "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
@@ -312,6 +313,7 @@ export const WORKBENCH = {
   adoptionMaterialChapterContext: "取材时的章节说明（仅供回查）",
   adoptionMaterialChapterEmpty: "这次取材没有正文片段。",
   adoptionMaterialKinds: {
+    decisions: "作者取舍",
     chapter: "章节正文",
     search_excerpt: "正文检索片段",
     character: "人物档案",
@@ -545,6 +547,44 @@ export const WORKBENCH = {
   sessionArchive: "归档会话",
 } as const;
 
+export const WORK_DECISIONS = {
+  title: "已定取舍",
+  linked: "已关联档案",
+  unspecified: "未指定",
+  mentioned: "原话提及，尚未确认归属",
+  previous: "上一页",
+  next: "下一页",
+  choices: "待选方案",
+  related: "相关取舍",
+  mentions: (name: string) => `原话提到“${name}”`,
+  find: "查找已定取舍",
+  byName: "用名字查找作者原话",
+  noMatch: "没有找到相关取舍。",
+  pending: (count: number) => `待选 ${count}`,
+  feedback: "本次取舍",
+  remembered: (count: number) => `已记住 ${count} 项取舍`,
+  chapterScope: (title?: string) => (title ? `仅《${title}》` : "仅限指定章节"),
+  active: "已记住",
+  changed: "后来已调整",
+  withdrawn: "已撤销",
+  unknown: "当前状态待核实",
+  unresolved: "这项取舍还没有记下，请再明确一下原话或范围。",
+  loading: "正在读取本书的取舍…",
+  failed: "暂时无法读取本书的取舍。",
+  original: "查看原话",
+  adjust: "调整",
+  withdraw: "撤销",
+  cancel: "取消",
+  save: "保存调整",
+  retry: "重新读取",
+  editLabel: "调整这项取舍",
+  conflict: "这项取舍已变化，请核对最新内容。你的修改仍保留在这里。",
+  error: "还无法确认是否保存，请核对最新结果。",
+  scope: "本书",
+  chapter: "仅限指定章节",
+  empty: "尚无已记住的取舍。",
+} as const;
+
 export const ARCHIVE = {
   panelLabel: "作品档案",
   tabOverview: "概览",
@@ -596,9 +636,12 @@ export const ARCHIVE = {
   overviewUnavailable: "暂未取得完整作品概况。",
   statTotalWords: "已采纳总字数",
   statChapters: "章节数",
-  statCharacters: "人物数",
+  statCharacters: "人物档案",
   statConfirmedSettings: "确认设定",
   profileMainOutline: "全书大纲",
+  outlineLoading:"正在读取全书大纲…",
+  outlineExpand:"查看大纲全文",
+  outlineFailed:"读取失败，点此重试",
 
   pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
   pendingEmptyTitle: "暂无待采纳候选",
@@ -681,6 +724,7 @@ export const READING = {
 } as const;
 
 export const assetFieldLabels: Record<string, string> = {
+  statement: "作者原话", subject: "相关对象",
   ...Object.fromEntries(WORKBENCH.characterProfileFields),
   ...Object.fromEntries(WORKBENCH.workProfileFields),
   type: "类型",

@@ -364,6 +364,25 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("取舍改口后说明旧稿的依据已变，保留重新讨论", () => {
+    const prior = AdoptionInboxEntrySchema.parse({
+      ...candidate, artifact_type: "character_seed", title: "沈怀舟",
+      payload: {mode: "create", name: "沈怀舟", summary: "渡口的旧事，他从不辩白。"},
+      available_actions: [{
+        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
+        source_turn_ref: "turn-1", target_ref: "art-1", enabled: true,
+        discussion_reason: "work_decision_changed",
+      }],
+    });
+    for (const compact of [false, true]) {
+      const html = markup([prior], false, compact);
+      expect(html).toContain("渡口的旧事，他从不辩白。");
+      expect(html).toContain("这份稿采用的取舍已变");
+      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
+      expect(html).not.toMatch(/<button[^>]*>[^<]*>采纳/);
+    }
+  });
+
   it("keeps the author's exact words and identifies the old comparison after a profile change", () => {
     const original = AdoptionInboxEntrySchema.parse({
       ...candidate,

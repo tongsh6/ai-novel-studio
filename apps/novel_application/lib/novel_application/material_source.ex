@@ -1,0 +1,142 @@
+defmodule NovelApplication.MaterialSource do
+  @moduledoc "一项真实材料的身份、当前版本和重新读取的路径。只有应用做过的只读查询可以生成导航。"
+  alias NovelApplication.{
+    WorkArchiveService,
+    WorkDecisionBatch,
+    ProseTool,
+    StoryTimeTool,
+    ReadingProjectionService
+  }
+
+  alias NovelPersistence.ProseSearchRepo
+  alias NovelDomain.WorkDecision
+  alias NovelCommon.RequestIR.Observation
+  @decision_tool WorkDecision.tool()
+  @decision_facet WorkDecision.facet()
+  @kind WorkDecision.kind()
+
+  @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
+  def key(%{content: %{"tool" => @decision_tool}, source_refs: [_ | _] = refs}),
+    do: {:work_decisions, Enum.map(refs, & &1["ref"])}
+
+  def key(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
+      when facet in ["outline", "structure", "chapters", @decision_facet],
+      do: {:archive, facet, content["target_ref"]}
+
+  def key(%{
+        content: %{
+          "tool" => "read_archive",
+          "facet" => "pending",
+          "target_ref" => "artifact:" <> _ = ref
+        }
+      }),
+      do: {:archive, "pending", ref}
+
+  def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
+    do: {:archive, facet}
+
+  def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}),
+    do: {:chapter, id}
+
+  def key(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
+    do: {:prose_candidate, ref}
+
+  def key(%{
+        content: %{"tool" => "analyze_story_time", "source_dependencies" => dependencies}
+      }),
+      do: {:story_time, dependencies}
+
+  def key(%{content: %{"tool" => "search_prose"}}), do: :prose_search
+  def key(_), do: nil
+
+  @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
+  def version(work_id, {:work_decisions, refs}),
+    do: WorkDecisionBatch.source_version(work_id, refs)
+
+  def version(work_id, {:archive, facet, target_ref})
+      when facet in ["outline", "structure", "chapters", @decision_facet],
+      do: WorkArchiveService.source_version(work_id, facet, target_ref)
+
+  def version(work_id, {:archive, "pending", "artifact:" <> _ = ref}),
+    do: WorkArchiveService.source_version(work_id, "pending", ref)
+
+  def version(work_id, {:archive, facet}),
+    do: WorkArchiveService.source_version(work_id, facet)
+
+  def version(work_id, {:chapter, id}) do
+    with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
+         do: {:ok, ReadingProjectionService.material_version(chapter)}
+  end
+
+  def version(work_id, {:prose_candidate, ref}),
+    do: ProseTool.candidate_version(work_id, ref)
+
+  def version(work_id, {:story_time, dependencies}),
+    do: StoryTimeTool.source_version(work_id, dependencies, &version/2)
+
+  def version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
+
+  @doc "版本变化提示来自实际观察。已有同源新版时，不再引导重复查询。"
+  def changes(messages, work, resolve) do
+    messages
+    |> Enum.group_by(&key/1)
+    |> Map.delete(nil)
+    |> Enum.reduce({%{}, []}, fn {source, readings}, {coverage, routes} ->
+      current =
+        if Enum.any?(readings, &is_binary(Observation.source_version(&1))),
+          do: resolve.(work, source),
+          else: :unverified
+
+      revoked =
+        for read <- readings,
+            status = status(read, current),
+            ref = Observation.identity(read),
+            into: %{},
+            do: {ref, %{"status" => status}}
+
+      paths =
+        if map_size(revoked) == length(readings) and match?({:ok, _}, current),
+          do: Enum.flat_map(readings, &reread(source, &1.content)),
+          else: []
+
+      {Map.merge(coverage, revoked), Enum.uniq(paths ++ routes)}
+    end)
+  end
+
+  defp status(read, {:ok, current}) when is_binary(current) do
+    case Observation.source_version(read) do
+      ^current -> nil
+      prior when is_binary(prior) -> "stale"
+      _ -> "unavailable"
+    end
+  end
+
+  defp status(_, _), do: "unavailable"
+
+  @doc "已提交的作者动作只说明变化；当前内容由普通档案读取提供。"
+  def guide(%{"material_kind" => @kind} = fact),
+    do: Map.put(fact, "reread", archive(WorkDecision.facet()))
+
+  def guide(fact), do: fact
+
+  defp reread({:archive, facet}, _), do: [archive(facet)]
+  defp reread({:archive, facet, nil}, _), do: [archive(facet)]
+
+  defp reread({:archive, facet, target}, _),
+    do: [path("read_archive", %{"facet" => facet, "target_ref" => target})]
+
+  defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
+  defp reread({:chapter, id}, _), do: [path("read_chapter", %{"chapter_id" => id})]
+
+  defp reread({:prose_candidate, ref}, _),
+    do: [path("read_prose_candidate", %{"candidate_ref" => ref})]
+
+  defp reread(:prose_search, %{"query" => query}), do: [path("search_prose", %{"query" => query})]
+  defp reread({:story_time, deps}, _), do: Enum.flat_map(deps, &dependency/1)
+  defp reread(_, _), do: []
+  defp dependency("chapter:" <> id), do: reread({:chapter, id}, %{})
+  defp dependency("artifact:" <> _ = ref), do: reread({:prose_candidate, ref}, %{})
+  defp dependency(_), do: []
+  defp archive(facet), do: path("read_archive", %{"facet" => facet})
+  defp path(tool, args), do: %{"tool" => tool, "arguments" => args}
+end

@@ -1,0 +1,308 @@
+defmodule NovelPersistence.WorkDecisionRepo do
+  @moduledoc "按作品保存作者决定。每次变更追加一条有前序的记录，撤销也参与当前版本选择。"
+  import Ecto.Query
+  alias NovelDomain.{WorkDecision, WorkDecisionAction}
+  alias NovelPersistence.{Repo, WorkSessionRepo}
+  alias NovelPersistence.Schemas.Interaction
+
+  @kind WorkDecision.kind()
+  @system "system"
+  @audit "audit_event"
+  @withdraw WorkDecision.withdraw_operation()
+
+  defp records(work) do
+    from(i in Interaction,
+      where: i.workspace_id == ^work and i.role == @system and i.source_type == @audit,
+      where: fragment("json_extract(?, '$.author_decision.material_kind')", i.content) == @kind
+    )
+  end
+
+  defp heads(work) do
+    successors =
+      from(later in records(work),
+        where: later.scope_ref == parent_as(:revision).scope_ref,
+        where:
+          fragment(
+            "json_extract(?, '$.author_decision.previous_ref') = json_extract(?, '$.author_decision.revision_ref')",
+            later.content,
+            parent_as(:revision).content
+          )
+      )
+
+    from(i in records(work),
+      as: :revision,
+      where: not exists(subquery(successors)),
+      order_by: [asc: i.inserted_at, asc: i.id]
+    )
+  end
+
+  defp current(work) do
+    from(i in heads(work),
+      where: fragment("json_extract(?, '$.author_decision.operation')", i.content) != @withdraw
+    )
+  end
+
+  @doc "只推送当前会话尚未收到的调整和撤销。新会话仍按作品查阅。"
+  def changes(work, session, delivered) do
+    query =
+      from(i in heads(work),
+        where:
+          i.session_id == ^session and
+            not is_nil(fragment("json_extract(?, '$.author_decision.previous_ref')", i.content))
+      )
+
+    for row <- Repo.all(query),
+        fact = WorkDecision.committed_change(restore(row)),
+        fact["decision_ref"] not in delivered,
+        do: Map.put(fact, "occurred_at", DateTime.to_iso8601(row.inserted_at))
+  end
+
+  defp restore(nil), do: nil
+  defp restore(row), do: WorkDecision.restore(row.content["author_decision"], row.turn_id)
+
+  def all(work), do: current(work) |> Repo.all() |> Enum.map(&restore/1)
+
+  @doc "模型按已确认的档案引用读取。名称命中仅供作者查找，不转成对象关联。"
+  def selected(work, target) do
+    cond do
+      WorkDecision.reference?(target) ->
+        case find(work, target) do
+          nil -> {:error, :decision_inactive}
+          item -> {:ok, [item]}
+        end
+
+      String.starts_with?(target, ~w(character: memory: chapter:)) ->
+        {:ok, query} = filter(current(work), %{"target" => target})
+        {:ok, Enum.map(Repo.all(query), &restore/1)}
+
+      true ->
+        {:error, :invalid_archive_target}
+    end
+  end
+
+  @doc "一次批量比较本页各稿依赖的取舍版本。撤销和调整都会使原依据失效。"
+  def affected_proposals(work, entries) do
+    dependencies =
+      for entry <- entries,
+          {ref, version} <- WorkDecision.dependencies(entry["payload"]),
+          do: {entry["artifact_id"], ref, version}
+
+    refs = Enum.uniq(for {_, ref, _} <- dependencies, do: ref)
+    versions = current_versions(work, refs)
+    for {id, ref, version} <- dependencies, versions[ref] != version, into: MapSet.new(), do: id
+  end
+
+  defp current_versions(_, []), do: %{}
+
+  defp current_versions(work, refs) do
+    current(work)
+    |> where([i], i.scope_ref in ^refs)
+    |> select([i], {i.scope_ref, i.id})
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  @page_size 10
+
+  @doc "过程按可见回执核对，档案按对象或作者搜索分页查。两者都不读取整段来源。"
+  def read(work, %{"refs" => refs}, writable) when is_list(refs) do
+    if Enum.all?(refs, &is_binary/1) do
+      rows = current(work) |> where([i], i.scope_ref in ^refs) |> Repo.all()
+      present(rows, false, writable)
+    else
+      {:error, :invalid_decision_query}
+    end
+  end
+
+  def read(work, %{"page" => page} = selection, writable)
+      when is_integer(page) and page >= 0 do
+    with {:ok, query} <- filter(current(work), selection) do
+      {rows, more} =
+        query
+        |> offset(^(page * @page_size))
+        |> limit(^(@page_size + 1))
+        |> Repo.all()
+        |> Enum.split(@page_size)
+
+      present(rows, more != [], writable)
+    end
+  end
+
+  def read(_, _, _), do: {:error, :invalid_decision_query}
+
+  defp present(rows, more, writable) do
+    decisions = Enum.map(rows, &WorkDecisionAction.view(restore(&1), writable))
+    {:ok, %{decisions: decisions, more: more}}
+  end
+
+  defp filter(query, %{"search" => ""}), do: {:ok, query}
+
+  defp filter(query, %{"search" => text}) when is_binary(text) do
+    {:ok,
+     where(
+       query,
+       [i],
+       fragment(
+         "instr(lower(json_extract(?, '$.author_decision.statement')), lower(?)) > 0",
+         i.content,
+         ^text
+       )
+     )}
+  end
+
+  defp filter(query, %{"target" => target} = selection) when is_binary(target) do
+    linked =
+      dynamic(
+        [i],
+        fragment(
+          "json_extract(?, '$.author_decision.subject.ref') = ? OR json_extract(?, '$.author_decision.scope.ref') = ?",
+          i.content,
+          ^target,
+          i.content,
+          ^target
+        )
+      )
+
+    match =
+      case selection["mention"] do
+        name when is_binary(name) and name != "" ->
+          dynamic(
+            [i],
+            ^linked or
+              fragment(
+                "json_extract(?, '$.author_decision.subject.ref') IS NULL AND instr(json_extract(?, '$.author_decision.statement'), ?) > 0",
+                i.content,
+                i.content,
+                ^name
+              )
+          )
+
+        _ ->
+          linked
+      end
+
+    {:ok, where(query, ^match)}
+  end
+
+  defp filter(_, _), do: {:error, :invalid_decision_query}
+
+  @doc "从该版本已绑定的输入回查作者原话，不能由客户端指定任意消息。"
+  def source(work, revision) do
+    with {:ok, id} <- Ecto.UUID.cast(revision),
+         %Interaction{} = row <- records(work) |> where([i], i.id == ^id) |> Repo.one(),
+         %{"input_id" => ref} <- restore(row).source,
+         %{"text" => original} <-
+           Repo.one(
+             from(i in Interaction,
+               where: i.workspace_id == ^work and i.role == "user" and i.id == ^ref,
+               select: i.content
+             )
+           ) do
+      {:ok, original}
+    else
+      _ -> {:error, :decision_not_found}
+    end
+  end
+
+  def count(work), do: Repo.aggregate(current(work), :count)
+
+  def find(work, ref),
+    do: current(work) |> where([i], i.scope_ref == ^ref) |> Repo.one() |> restore()
+
+  defp previous(work, key),
+    do: records(work) |> where([i], i.turn_id == ^key) |> Repo.one() |> restore()
+
+  defp overlapping?(work, %{source: %{"input_id" => id}} = item) do
+    records(work)
+    |> where([i], i.source_ref == ^id)
+    |> Repo.all()
+    |> Enum.any?(&WorkDecision.overlaps?(item, restore(&1)))
+  end
+
+  defp overlapping?(_, _), do: false
+
+  @doc "准备时只读。提交时在实际写事务内再次核定。"
+  def prepare(work, %WorkDecision{} = item) do
+    case previous(work, item.key) do
+      nil ->
+        cond do
+          overlapping?(work, item) -> {:error, :overlapping_decision}
+          WorkDecision.current?(item, find(work, item.ref)) -> {:ok, item, :committed}
+          true -> {:error, :work_decision_changed}
+        end
+
+      old ->
+        if WorkDecision.same_change?(old, item),
+          do: {:ok, old, :replayed},
+          else: {:error, :submission_conflict}
+    end
+  end
+
+  defp insert!(work, session, item) do
+    %Interaction{id: item.version}
+    |> Interaction.changeset(%{
+      workspace_id: work,
+      session_id: session,
+      role: @system,
+      source_type: @audit,
+      turn_id: item.key,
+      scope_ref: item.ref,
+      source_ref: item.source["input_id"] || item.source["action_id"],
+      content: %{"author_decision" => WorkDecision.fact(item)}
+    })
+    |> Repo.insert()
+    |> case do
+      {:ok, _} -> :ok
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  def commit!(work, session, items) do
+    case WorkSessionRepo.get_by_work(work, session) do
+      %{status: "ACTIVE"} -> Enum.each(items, &commit_one!(work, session, &1))
+      _ -> Repo.rollback(:session_read_only)
+    end
+  end
+
+  defp commit_one!(work, session, item) do
+    case prepare(work, item) do
+      {:ok, ^item, :committed} -> insert!(work, session, item)
+      {:ok, ^item, :replayed} -> :ok
+      _ -> Repo.rollback(:work_decision_changed)
+    end
+  end
+
+  @doc "调用者已持有作者动作写事务。按所见版本核对动作，旧操作重放只恢复回执。"
+  def act(
+        %{status: "ACTIVE", work_id: work, id: session},
+        %{"revision_ref" => version, "target_ref" => ref} = action
+      )
+      when is_binary(ref) do
+    with {:ok, uuid} <- Ecto.UUID.cast(version),
+         %Interaction{scope_ref: ^ref} = row <-
+           records(work) |> where([i], i.id == ^uuid) |> Repo.one(),
+         {:ok, item} <- WorkDecisionAction.action(restore(row), action, session),
+         {:ok, saved, status} <- prepare(work, item) do
+      if status == :committed, do: insert!(work, session, saved)
+
+      {:ok,
+       %{
+         action_status: "work_decision",
+         duplicate: status == :replayed,
+         receipt_id: saved.version,
+         decision_ref: saved.ref,
+         current: current_view(work, saved.ref)
+       }}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :work_decision_changed}
+    end
+  end
+
+  def act(%{status: "ACTIVE"}, _), do: {:error, :invalid_work_decision_action}
+  def act(_, _), do: {:error, :session_read_only}
+
+  defp current_view(work, ref) do
+    if item = find(work, ref), do: WorkDecisionAction.view(item)
+  end
+end

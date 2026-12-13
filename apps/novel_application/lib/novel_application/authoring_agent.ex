@@ -16,13 +16,14 @@ defmodule NovelApplication.AuthoringAgent do
 
   alias NovelAgent.Provider.{CancellationToken, Execution, InferenceParams}
   alias NovelApplication.AuthorVisible.Presenter
-  alias NovelApplication.{AgentTools, SessionHistory, WorkSessionService}
+  alias NovelApplication.{AgentTools, SessionHistory, WorkSessionService, WorkDecisionBatch}
   alias NovelCommon.Contracts.AgentEvent
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.ToolCalls
   alias NovelFoundation.ID
   alias NovelPersistence.InteractionRepo
 
+  @decision_review NovelDomain.WorkDecision.review_reason()
   @awaiting_author_timeout_ms 30 * 60 * 1_000
 
   defstruct [
@@ -640,6 +641,10 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "作者要求重新讨论原句。提案对应的人物档案版本已不匹配，原句未写入。按 candidate_ref 查阅原件，按原目标身份核对当前人物档案。保留作者原话，旧对照不能作为当前档案，讨论不授权写入。"
 
+  defp adoption_discussion_effect(@decision_review),
+    do:
+      "这份稿件实际采用的取舍已调整或撤销。保留原稿，按 candidate_ref 查原稿和取材依据，通过 read_archive 的 decisions 对照当前有效项。结合作者意图讨论是否另拟，未执行采纳。"
+
   defp adoption_discussion_effect("work_profile_review_required"),
     do:
       "原作品概况或全书规划的版本已变化或无法核定，旧稿不能直接采纳。请从 read_archive 的 pending 读取原稿，对照 profile 当前概况讨论，未获得新的写入授权。"
@@ -852,6 +857,13 @@ defmodule NovelApplication.AuthoringAgent do
          actual_request,
          assistant_msg
        ) do
+    batch =
+      WorkDecisionBatch.prepare(call_blocks, %{
+        work_id: state.work_id,
+        session_id: state.session_id,
+        actual_request: actual_request
+      })
+
     {state, obs_blocks, artifacts, questions, wait} =
       Enum.reduce(call_blocks, {state, [], [], [], nil}, fn tc,
                                                             {acc_state, obs, arts, qs, wait} ->
@@ -863,6 +875,7 @@ defmodule NovelApplication.AuthoringAgent do
             work_id: acc_state.work_id,
             session_id: acc_state.session_id,
             actual_request: actual_request,
+            decision_batch: batch,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
@@ -902,7 +915,7 @@ defmodule NovelApplication.AuthoringAgent do
     has_narration = String.trim(content) != ""
 
     delivery =
-      if has_narration or artifacts != [] do
+      if has_narration or artifacts != [] or batch.receipts != [] do
         build_turn_result(next, %{
           status: "running",
           phase: "thinking",
@@ -911,6 +924,7 @@ defmodule NovelApplication.AuthoringAgent do
           artifacts: artifacts,
           runtime_live: true
         })
+        |> WorkDecisionBatch.attach(batch)
       end
 
     question_results =
@@ -926,10 +940,11 @@ defmodule NovelApplication.AuthoringAgent do
       end)
 
     deliveries = List.wrap(delivery) ++ question_results
+    effects = WorkDecisionBatch.effects(batch)
 
     cond do
       wait ->
-        paused = pause_for_author(next, wait, messages, deliveries)
+        paused = pause_for_author(next, wait, messages, deliveries, effects)
 
         if paused.status == "awaiting_author",
           do: {:awaiting_author, paused},
@@ -939,7 +954,7 @@ defmodule NovelApplication.AuthoringAgent do
         {:done, finalize_failed(next, {:no_progress, no_progress}, messages, [])}
 
       true ->
-        interactions = Enum.map(deliveries, &result_interaction(next, &1))
+        interactions = effects ++ Enum.map(deliveries, &result_interaction(next, &1))
 
         case persist_facts(next, messages, interactions) do
           {:ok, _} ->
@@ -952,7 +967,7 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp pause_for_author(state, wait, messages, deliveries) do
+  defp pause_for_author(state, wait, messages, deliveries, effects) do
     state = %{state | waiting: wait}
 
     result =
@@ -970,7 +985,8 @@ defmodule NovelApplication.AuthoringAgent do
       :awaiting_author,
       "等待作者答复。",
       {:author_decision_required, wait},
-      deliveries
+      deliveries,
+      effects
     )
   end
 
@@ -1161,6 +1177,9 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp publish_delivery(state, turn_result) do
+    if Map.has_key?(turn_result, "work_decisions"),
+      do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+
     state
     |> mark_narration_committed(turn_result)
     |> broadcast_turn_result(turn_result)
