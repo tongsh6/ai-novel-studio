@@ -54,6 +54,8 @@ B29 主业务 done 不能重开，T2 也不能记 PASS。任何硬化都不能�
 
 ## 现行人物选择
 
+**2026-12-13 已确定同名人物的后续操作。** [《北岸来信》实际核验](VS-00G-fact-inventory-run.md#人物身份与小传的实际核验)给两位都叫“阿青”的人物分别建立编号，凭作者给出的职业区分，跨会话只改修伞姑娘、只给送信人补小传。继续核对两人的称呼和线索均不足时能否只问必要问题并保持零误写。既有无变化、跨轮消歧、按原文纠错与撤销义务仍保留。
+
 **todo，2026-12-08 重新核对 CP3。** 工具允许按 `character_id` 指定人物，也允许只给名字。现行采纳路径缺 ID 时按本作品名称查询并取一行，作品与姓名的组合索引允许重名。先核真实作者能建立或读到哪些同名对象、候选卡怎样表达目标，再判定具体需要修改什么。已指定的人物应只更新该对象。仅有名字而确有多种匹配时，作者应能消歧。已消歧或实际无变化时，核反馈及零重复效果。本次为源码线索，没有记录新的误写事故。[人物工具](../../apps/novel_application/lib/novel_application/agent_tools.ex) · [采纳查询](../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex) · [人物索引](../../apps/novel_persistence/priv/repo/migrations/20260430000001_create_domain_core_objects.exs)
 
 ## 4. 非目标
