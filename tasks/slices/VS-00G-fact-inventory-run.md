@@ -9,9 +9,11 @@
 
 ## 从书稿整理设定
 
+本轮优先验证[随创作吸收与待办退出](VS00D-G-GAP-RECONCILIATION.md#随创作消化待采纳项)。本任务负责从有效出处形成人物小传、标明归纳范围、纠正和后继读取。旧方案是否仍需作者选择、是否已满足整份采纳条件，由 P1 统一核对。未实施部分按[人物小传随创作形成](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#人物小传随创作形成)与[桌面验收判据](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#随创作形成档案和结束待办)接续。
+
 档案为空时，正文里仍可能已经写清人物关系、世界规则、伏笔、文风或写作约束。作者有权自由开写，也有权要求 AI 从已写内容整理出可用档案，区分有出处的提炼、全书规划建议和待作者决定的假定。要求作者先填完设定，或把模型为续写所作的猜测当成确认事实，都会妨碍这一创作方式。[愿景 §2.2](../../docs/design/00-vision-and-engineering-roadmap.md#22-ai-引导式创作) · [VS-00G 的作者问题与裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#1-范围与真实作者问句)
 
-首例取同一书稿中一条明确写出的设定和一个正文未交代的动机。作者说“整理一下这几章的人物和设定”，创作伙伴按需读原文，列出处和未覆盖范围，供作者逐项采纳、编辑或舍弃。作者要带着暂定动机继续试写时，应能看到其暂定性质和依据。否决后，下一轮写作不能把它当成既定事实或自动重提，已确认的其他设定继续有效。保留作者主动盘点、因审读发现缺口而整理、对话内适时提议且可关闭的需求。分级暂用及三类产出的原裁决见契约 §8。先用一个作者动作核效果，专用运行角色、固定全量材料包、按章数催办的必要性另以作者负担和漏项判断。[AU-14 作者场景](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#1-我能做什么) · [暂定设定与作者裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#8-裁决记录2026-07-22-用户拍板--建议默认)
+首例取同一书稿中一条明确写出的设定和一个正文未交代的动机。作者说“整理一下这几章的人物和设定”，创作伙伴按需读原文，列出处和未覆盖范围。已写清的设定直接整理，未交代的动机保留未知，真正要改变作品的选择才请作者处理。作者要带着暂定动机继续试写时，应能看到其暂定性质和依据。否决后，下一轮写作不能把它当成既定事实或自动重提，已确认的其他设定继续有效。保留作者主动盘点、因审读发现缺口而整理、对话内适时提议且可关闭的需求。分级暂用及三类产出的原裁决见契约 §8。先用一个作者动作核效果，专用运行角色、固定全量材料包、按章数催办的必要性另以作者负担和漏项判断。[AU-14 作者场景](../../docs/design/acceptance/author/AU-14-provisioning-and-assumptions.md#1-我能做什么) · [暂定设定与作者裁决](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#8-裁决记录2026-07-22-用户拍板--建议默认)
 
 当前工具分工和待核的读写边界见 [VS-00G 的统一主 Agent 盘点路径](../../docs/design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#统一主-agent-下的盘点路径)。本轮首例同时对照模型实际读到的原文与作者处理后的档案。
 
