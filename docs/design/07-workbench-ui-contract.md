@@ -145,6 +145,8 @@ Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，�
 
 ### 2.5 统一主 Agent 产品交互（2026-12-02，作者确认 U3）
 
+**对话中已决定的事（2026-12-13）。** 按 [06 §4.5.5](06-memory-context-and-trace.md#455-对话中的作者决定)，在原对话中轻量展示应用实际记住的取舍和适用范围。一次说定多件事，可合并展示、分别查看原话、调整或撤销。作者重开作品后也能从相关档案查看和处理。只有实际提交成功才能显示“已记住”，未成功的部分不能由助手口头承诺代替。保留未发输入，不要求作者清空待办才能继续写。
+
 以 [愿景 §2.1–2.4](00-vision-and-engineering-roadmap.md) 和 [VS-00M §2.1](contracts/VS-00M-model-interaction-request-response-contract-pack.md) 为共同上位依据。前后端共同服务作者的创作目标；旧 UI、旧 profile、旧测试以及当前后端实现均不是新设计的约束。保留真实作者能力，而非保留历史交互形式。产品形态仍为对话创作空间、按需作品档案、独立阅读空间，不新增模式或页面体系。
 
 | 作者可观察行为 | 唯一业务语义与现有承载 | 不得发生 |
@@ -194,6 +196,7 @@ Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，�
 | 作品及已采纳内容、阅读、档案 | 现 WorkService / AdoptionService / Repository 与 ReadingProjectionService | 作品身份键下的 TanStack Query 服务端事实；作者采纳后按真实提交刷新相应视图 |
 | [人物查阅和选段](adr/ADR-0040-character-passages-and-drafts.md) | 当前正式阅读投影、已提交且出处仍有效的整理、人物档案和原稿操作 | 按作品、字样、当前来源和真实身份分别查找。打开和查询不启动模型，准备整理保留作者输入。只在已提交后显示实际选段，未定稿不提升为正式档案 |
 | 作者原话、正式讨论回复、交付候选及当前采纳裁决 | 已提交 Interaction / canonical 会话记录，WorkSessionService 当前 snapshot/transcript 与作品待采纳投影 | work_id + session_id 作用域下权威快照及分页；以真实 interaction/submission/artifact 身份读取，不从收到事件次数或文本相等推断事实 |
+| [对话中生效的作者决定](06-memory-context-and-trace.md#456-作者决定怎样进入现有创作链) | 会话展示当时的原话和结果，作品提供该项当前效力。两者引用同一决定 | 原对话、相关档案共用逐项查看与操作。调整或撤销后刷新两处，重开先取当前结果。未建小传时仍能从本书档案查看。不得把作品取舍算入待采纳数，不能凭消息送达、通知或文字相同认定成功 |
 | 当前目标、等待/运行/停止能力、进行中的回复 | 唯一 AuthoringAgent owner 及真实 AgentRunState/AgentEvent，run_id + owner 分配的 sequence | 当前作用域的实时投影；owner 存活及最新状态决定控制权，已提交结果替代临时生成内容；不把历史 running 当 live |
 | 尚未送达的作者输入、界面选择 | 现桌面输入及 Outbox 的实际提交身份；本地草稿与导航选择 | 本地状态，不冒充已提交记录，不复制第二份服务端事实 |
 | 连接、设置、抽屉及当前浏览位置 | 当前 Channel 连接及本地 UI | Zustand 或组件局部 UI 状态；连接成功不等于业务状态就绪 |
@@ -313,7 +316,10 @@ UI 展示 trace summary，而不是内部 trace。
 | S5 | 质量发现重写 | `quality_review` | `revise_from_findings` | 已落地 |
 | S6 | 运行中控制 | `agent_run_state` + AgentEvent 流 | pause / resume / cancel / steer | 已落地（ADR-0021/0022） |
 | S7 | 运行恢复（awaiting_author） | TurnResult（待补） | steer / resume / cancel 语义动作 | 缺口（ADR-0024 CP3） |
+| S10 | 查看、调整或撤销对话中已生效的单项决定 | `work_decisions` 交付当次结果，作品档案提供当前效力 | 经 `author_action` 提交服务端交付的 `adjust_work_decision` 或 `withdraw_work_decision` | [ADR-0038](adr/ADR-0038-work-author-decisions.md) 已确定。首次表达沿原对话，不新增采纳卡 |
 | S11 | [作者编辑作品概览](adr/ADR-0039-author-work-profile-editing.md) | `get_work_profile` 按当前会话给出作品版本与操作，封面按需查 `get_work_cover` | `author_action` 提交服务端的 `edit_work_profile`、作品、会话、所见版本、提交号与字段差异 | [B101 概览](../../tasks/slices/B101-author-direct-work-asset-editing.md#24-作品概览的作者操作2026-12-13-确认方向)。明确保存直接写入，创作提议仍待采纳 |
+
+S8、S9 的既有编号见 [ADR-0024 注册表](adr/ADR-0024-decision-surface-registry-v3.md)。S10 的实际资格由当前服务端版本交付。按 [UI43 §4.1](ui/43-structure-panel.md#41-l1-概览-overview)，过程留在原对话，作品概览不展示取舍数量或入口。“创作决策”仅在真实待选数大于零时标明待选数。已定项单独查找，相关人物、章节和设定可就地查看。稿件使用的已绑定取舍后来发生变化时，保留旧稿和取材依据，按 `work_decision_changed` 提供重新讨论。
 
 新增决策时刻必须先入册（新 ADR 或 ADR-0024 修订），才能出现对应字段、动作或 UI。
 

@@ -136,6 +136,12 @@ CandidateDirection。流程建议沿模型回复说明；产物的 accept/discar
 
 ---
 
+### 4.4 单项作者决定的反馈和回查（提议）
+
+按 [ADR-0038](../adr/ADR-0038-work-author-decisions.md) 与 [07 §4.1](../07-workbench-ui-contract.md#41-决策面注册表) 交付 S10。对话中一条消息可展示多项实际结果，每项独立定位、调整和撤销。历史结果不授予当前写权限。断线后按原提交核实结果，动作版本变化时保留输入并展示当前项。候选采纳、回答问题与既有决定的变更各自核定，不从回复文案派生可用动作。
+
+---
+
 ## 5. TraceSummaryView Redaction Policy
 
 VS-05 only freezes author-visible redaction.

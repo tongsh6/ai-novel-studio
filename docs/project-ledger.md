@@ -8,6 +8,18 @@
 
 > 2026-12-13 [作品概览分区保存与重开](../tasks/slices/B101-author-direct-work-asset-editing.md#分区保存与重开) 已用合成作品在真实桌面验证。直接编辑资料、选择封面、修改目标与方向不启动模型，待选规划和已保存资料可区分。实际请求复核包含改口、同书另开和清空资料。原有作者记录核对无变化。
 
+> 2026-12-13 [ADR-0038 对话中的作品决定](design/adr/ADR-0038-work-author-decisions.md) 首步完成一次合成作品桌面核对。真实窗口验证同句三项、同书另开、单项改口撤销、取舍变化后的旧稿重议及概况采纳前后对照。[实际请求、截图、未闭环场景与回收记录](../tasks/slices/VS-00G-fact-inventory-run.md#取舍与概览的桌面核对)。[概览、过程与创作决策](design/ui/43-structure-panel.md#41-l1-概览-overview) 分开，概览不显示取舍入口或数量。
+
+> 2026-12-13 作者确认[对话中的明确创作决定在本书内直接生效](design/06-memory-context-and-trace.md#455-对话中的作者决定)。应用保留原话和适用范围，展示实际结果，支持调整与撤销。模型提案和正式改稿仍遵守采纳边界。[《雾渡》历史取材对照](../tasks/slices/VS-00G-fact-inventory-run.md#对话决定的跨会话使用)
+
+> 2026-12-13 作者确认[AI 可以纠正自己整理错的一处人物归属](design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#纠正一处人物归属)。只限原文明确且不违背作者判断的情况，显示依据、允许撤销、不打断写作。正式人物和书稿保持不变。
+
+> 2026-12-13 作者确认[书中称呼与长期别名](design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#书中称呼与长期别名)的边界。AI 可按需整理有原文出处的称呼并保留语境，长期别名和写作约束由作者明确决定。
+
+> 2026-12-13 作者确认采用[统一人物列表](design/ui/43-structure-panel.md#52-人物档案与书中经历)。人物同列，详情区分作者设定、正文经历与 AI 解读。同步更新[查人](design/ui/exports/png/wxnp9.png)、[详情](design/ui/exports/png/YuHsU.png)和[工作台](design/ui/exports/png/aPNQT.png)三张 Pencil 评审图。本次为设计裁决。
+
+> 2026-12-13 作者确认[作品档案随创作按需整理](design/contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#作品档案随创作按需整理)。采纳后原文立即可查，查看档案复用已有结果，未读范围可见且可主动补齐。此次为产品裁决。[《雾渡》验收场景](../tasks/slices/VS-00G-fact-inventory-run.md#从人物页查回书稿)
+
 > 2026-12-13 [P1 两种身世和一盏灯](../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#两种身世和一盏灯)。`12d29aa3` 区分真实稿件来历和作者比较选择。真实桌面从四份章末稿采纳其中一份，作者明确收起两份前稿，保留另一条写法。新会话仍能读到两组选择及两份历史原件。开发库按合成作品回收，38 张表指纹保持一致。
 
 > 2026-12-13 [P1 创作中改稿与再次决定](../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#创作中改稿与再次决定)。`5f96150f` 支持跨对话与档案保留改稿、带修改讨论、决定前显示作品变化、凭后继采纳回执就地结束对应原事项。开发库合成作品《过桥人》验证重议期间规划改变、保留两个未决创意仍可续写，以及作者指出信囊位置矛盾后在原决策组交付修订版。原有 38 张表内容比对一致。

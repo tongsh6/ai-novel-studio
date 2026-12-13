@@ -28,6 +28,8 @@
 
 - [ADR-0036：同源流式接管与只读 Markdown 展示](ADR-0036-streaming-markdown-presentation.md)：2026-11-17 作者批准，修复流式空白丢失、来源接管与 Markdown 渲染；实施/验收见 B87 §14.10。
 - [ADR-0037：代码必要性收敛与统一单主 Agent 架构](ADR-0037-codebase-necessity-convergence-and-unified-agent.md)：2026-12-07 Accepted，完整记录 2026-11-29 ~ 2026-12-07 从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮收敛前因后果、节点实测表、统一单主 Agent 架构边界，以及被取代的 Gen1/Gen2 与未证重型业务/审计旧 ADR（ADR-0001~0009/0011~0017/0020/0022~0026/0028~0029/0031）。
+
+- [ADR-0038：对话中的作品决定](ADR-0038-work-author-decisions.md) · 2026-12-13 Accepted。区分真实作者输入、按项生效、模型取材与正式作品写入。
 - [ADR-0039 作品概览的作者直接编辑](ADR-0039-author-work-profile-editing.md) · 2026-12-13 Accepted。分开作者保存、模型提议和作品资料读取。
 - [ADR-0040 人物原文、书中经历与未定稿](ADR-0040-character-passages-and-drafts.md) · 2026-12-13 Accepted。让书中经历独立于人物稿采纳，按有效原文重新核对。
 
@@ -290,6 +292,7 @@ ADR-0005-execution-gate-order-v3.md
 
 | 编号 | 文件 | 状态 | 主题 | 来源 | 阻塞内容 |
 |---|---|---|---|---|---|
+| ADR-0038 | [ADR-0038-work-author-decisions.md](ADR-0038-work-author-decisions.md) | Accepted | 作品决定的来源、提交与读取 | 00c §6.5、06 §4.5.5、07 §2.5 | VS-00G 跨会话决定、逐项调整与撤销 |
 | ADR-0039 | [ADR-0039-author-work-profile-editing.md](ADR-0039-author-work-profile-editing.md) | Accepted | 作者直接编辑作品概览 | 00c §8.2、07 §4.1、UI43 §4.1 | B101 分区保存与重开 |
 | ADR-0040 | [ADR-0040-character-passages-and-drafts.md](ADR-0040-character-passages-and-drafts.md) | Accepted | 人物选段和稿件资格 | 00c §8.2、UI43 §5.2、VS-00G | 无小传查人、原文依据与跨会话取材 |
 | ADR-0006 | `ADR-0006-turn-phase-status-v3.md` | Accepted | TurnPhase / TurnStatus v3 | `05`, `00c`, `contracts/VS-03-behavior-lifecycle-contract-pack.md` | UI action / behavior slice |

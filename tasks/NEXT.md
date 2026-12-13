@@ -1,6 +1,6 @@
 # NEXT
 
-> 只维护当前选择、候选顺序与启动条件。任务状态读原任务；全量历史去向见[全任务池复核 §19](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，本轮排期依据见[§21](2026-10-27-design-to-execution-reconciliation.md#21-采纳项重构排期复核)。
+> 只维护当前选择、候选顺序与启动条件。任务状态读原任务。全量历史去向见[全任务池复核 §19](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，排期依据见[采纳项重构 §21](2026-10-27-design-to-execution-reconciliation.md#21-采纳项重构排期复核)与[人物档案和作者决定 §22](2026-10-27-design-to-execution-reconciliation.md#22-人物档案和作者决定的任务衔接)。
 
 ## 当前任务
 
@@ -15,13 +15,13 @@
 | 顺位 | 任务 | 下一步与排在这里的原因 |
 |---|---|---|
 | 1 | [VS-00G · 人物档案与作者决定](slices/VS-00G-fact-inventory-run.md#从书稿整理设定) | 随 P1 核人物小传如何形成、回改和跨会话使用。身份纠错遇到实际问题再接 B48。保留按人物补查、限章和重试、旧稿未申报依据、空规划与跨次暂用。 |
-| 2 | [AU11 · 创作伙伴的自然引导](slices/AU11-creative-partner-conversational-voice.md#自然对话的真实交付) | 沿早期自然开场与明确修改要求核引导、对象及实际交付。区分提供灵感、替作者定案和把未采纳稿说成正式事实。 |
+| 2 | [AU11 · 创作伙伴的自然引导](slices/AU11-creative-partner-conversational-voice.md#自然对话的真实交付) | 对照聊天、试写、作者说定和要求改稿，核自然回应与实际提交。沿用早期自然开场及明确要求未交付的反例。 |
 | 3 | [B67 · 旧章修订后有效依据](slices/B67-revision-aware-ledger-maintenance.md#修订后的有效依据) | 核旧章修订后的原文、独立来源及下游判断，保留原作者裁决。旧自动章摘要仅供历史核对。 |
 | 4 | [B54 · 故事时间与时点状态](slices/B54-continuity-time-and-state.md#75-雾渡三处试读) | 从卖秤、交接与改期反例核叙述位置、原文和未决事实。仅对已证应用缺口推进，不以时间工具调用率验收。 |
 | 5 | [B42 · 模型是否真的查证](slices/B42-model-behavior-evidence-tier.md#真实观察的取证链) | 对照实际请求、读取与交付，区分已提供、实际查阅、声明依据和文学效果。复用已有记录，不做模型能力评测。 |
 | 6 | [B101 · 档案作者操作与创作协作闭环](slices/B101-author-direct-work-asset-editing.md) | 沿[概览核对](slices/B101-author-direct-work-asset-editing.md#分区保存与重开)保留并发及旧稿判据，继续依实际校稿需求核正文直接修正和其他档案操作。 |
 | 7 | [B64 · 指定章节的事实窗口](slices/B64-coordinate-aware-memory-consumption.md#指定章节的事实窗口) | 在回写旧章且存在实际时效规则时核目标章适用性及来源；缺乏本轮对应实证不预建时点模型；确证错误事实供给则即时前移。 |
-| 8 | [B48 · 修订正确的人物](slices/B48-character-revision-noop-and-ambiguity.md#现行人物选择) | 按真实同名、无变化及身份消歧场景验证独立义务；人物编辑相关必要问题随 B101/P1 解决，不重开 B47。 |
+| 8 | [B48 · 修订正确的人物](slices/B48-character-revision-noop-and-ambiguity.md#现行人物选择) | 核同名、跨轮已辨明、无变化及修订目标。认错一处、撤销与重整随人物经历验证，正式人物操作沿 B101/P1 核定。 |
 | 9 | [VS-00F · 长篇审读与作者裁决](slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决) | 用同书已积累的实际偏差对照设计、实现、进度及真实原文，作者决定改设计或改正文；不恢复五套账本状态机。 |
 | 10 | [B57 · 作品材料与写入权限](slices/B57-sec-injection-boundary.md) | 先核现有工具/直接作者写权/来源边界及真实可达反例，再核补证条件；需新受控库另获授权，不恢复旧 harness。实际越权风险即按主线优先处理。 |
 | 11 | [AU08 · 阅读失败与恢复](slices/AU08-file-level-closure.md#阅读失败与重读) | 当前独立小节 todo；核真实空态、读取失败、重连回同一书和章，和 B101 阅读消费者共享证据。 |

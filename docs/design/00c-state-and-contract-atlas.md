@@ -321,6 +321,7 @@ UI 消费 trace summary，不直接消费内部 trace schema。
 
 | Contract | 定义位置 | 首个消费者 | 必须证明 |
 |---|---|---|---|
+| 对话中的作品决定 | [06 §4.5.5](06-memory-context-and-trace.md#455-对话中的作者决定)、[ADR-0038](adr/ADR-0038-work-author-decisions.md) | 工作台、作品档案、下一次创作请求 | 作者原句、逐项提交与当前效力可区分，同书跨会话可用，撤销后旧依据不复活 |
 | `MemoryItem` | `06` | Context Assembler | memory provenance 和稳定性可追踪 |
 | `DialogueContext` | `06` | Planner | context 是最小可解释包 |
 | `DecisionTrace` | `06` | replay / audit | 能解释为什么执行或没有执行 |
@@ -408,6 +409,7 @@ UI 消费 trace summary，不直接消费内部 trace schema。
 
 | ADR 候选 | 状态 | 来源 | 为什么优先 | 阻塞内容 |
 |---|---|---|---|---|
+| 作品内的作者决定 | [ADR-0038](adr/ADR-0038-work-author-decisions.md) · Accepted | 06 §4.5.5、07 §2.5、VS-04、VS-00G | 明确取舍应跨会话生效，不能把旧聊天或模型复述当授权 | 作者来源、逐项提交、调整撤销、按需读取 |
 | 作者编辑作品概览 | [ADR-0039](adr/ADR-0039-author-work-profile-editing.md) · Accepted | 07 §4.1、UI43 §4.1、VS-04、B101 | 作者直接保存不依赖模型，旧方案不得覆盖新值 | 活跃会话操作、字段来源、版本与后继取材 |
 | 人物原文、经历与未定稿 | [ADR-0040](adr/ADR-0040-character-passages-and-drafts.md) · Accepted | UI43 §5.2、VS-00G | 找人不应依赖先选一份小传，原句和推断须可区分 | 目录查阅、来源核定、跨会话重读 |
 | TurnPhase / TurnStatus v3 | Accepted：`adr/ADR-0006-turn-phase-status-v3.md`；VS-03 contract pack：`contracts/VS-03-behavior-lifecycle-contract-pack.md` | `05` | UI 和 replay 都要消费 | UI action / behavior slice |
@@ -668,6 +670,10 @@ ADR 状态建议先使用：
 | 阶段 1 SQLite/Tauri：作者可检查并恢复的本地工作区快照 | [B66](../../tasks/slices/B66-local-workspace-backup-restore.md)，先 CP0 具体契约 |
 | VS-00F/ADR-0026/生命周期：修订和旧贡献失效后脉络与审读仍依据当前有效正文 | [B67](../../tasks/slices/B67-revision-aware-ledger-maintenance.md) |
 | domain/33：从真实经验来源到审阅、规则治理和后续可解释消费，先保持条件触发 | [B68](../../tasks/slices/B68-experience-rule-governance.md) |
+
+### 9.15 VS-00G 对话决定的跨会话使用
+
+首例取作者已明确否定某个创作方向、人物尚无小传的场景。核对同一决定从原话到作品生效、下一会话实际取材和单项撤销。沿 [ADR-0038](adr/ADR-0038-work-author-decisions.md)、[AU-09](acceptance/author/AU-09-story-memory.md#对话中的作者决定跨会话生效) 与 [VS-00G 原任务](../../tasks/slices/VS-00G-fact-inventory-run.md#对话决定的跨会话使用) 承接。
 
 ## 10. Umbrella 边界索引
 

@@ -95,7 +95,7 @@ AI 引导式创作的含义：
 - AI 能根据当前作品状态主动指出"现在更应该规划、续写、重写、修订还是维护"；
 - 系统把 AI 的引导结果结构化为 DialogueFrame / MicroPlan / CreativeDecisionPacket / TurnResult，而不是让作者直接面对 schema。
 
-边界同样明确：AI 可以引导、建议、整理、生成候选与暴露风险，但不能替作者静默决定作品权威状态。写入、采纳、高风险改动和长期记忆进入权威层，仍必须经过 Execution Orchestrator、policy、confirmation/adoption 和 trace。
+AI 可以引导、建议、整理、生成候选与暴露风险，但不能替作者静默决定作品权威状态。写入、采纳、高风险改动和长期记忆仍由 Execution Orchestrator 按 policy 核验授权与执行范围并留下 trace。作者在对话中已明确作出的[创作决定](06-memory-context-and-trace.md#455-对话中的作者决定)可以在本书内直接生效，应用展示结果并允许调整、撤销。模型提案与修改正式作品仍遵守各自的采纳和确认边界。
 
 **随创作减少重复决定（2026-12-13 作者确认）。** 作者在对话里说定、在正文里写明的内容，应用应当随创作吸收。既有提案只把仍需作者亲自判断或授权的差异留在当前事项里，全部内容与预期效果均已成立时可以自动采纳。作者能查到依据、纠正归纳、找回旧想法。具体边界见 [VS-04](contracts/VS-04-adoption-boundary-contract-pack.md#随创作吸收信息与结束待办)。
 
