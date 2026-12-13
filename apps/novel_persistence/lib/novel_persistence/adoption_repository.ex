@@ -1,7 +1,7 @@
 defmodule NovelPersistence.AdoptionRepository do
   @moduledoc """
   作者采纳边界的唯一持久化事务层。
-  只有作者明确采纳（ACCEPTED / EDITED_ACCEPTED）的候选才由此进入作品权威表。
+  只有作者明确采纳的候选才由此写入作品权威表。已有成果与提案完全一致时，只记录实际依据。
   """
 
   import Ecto.Query
@@ -19,6 +19,7 @@ defmodule NovelPersistence.AdoptionRepository do
     CandidateAttention,
     CandidateLineage,
     CandidateVersion,
+    FulfilledProposal,
     OutlineProposal,
     ProseCandidate,
     StructureProposal,
@@ -45,6 +46,7 @@ defmodule NovelPersistence.AdoptionRepository do
     Work
   }
 
+  @tentative AdoptionStatus.tentative()
   @decision_actions ["accept", "edit_then_accept", "discard"]
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
   @attention_actions CandidateAttention.actions()
@@ -937,6 +939,67 @@ defmodule NovelPersistence.AdoptionRepository do
            ) do
       {:ok, Map.put(receipt, :decision_ref, "interaction:#{decision.id}")}
     end
+  end
+
+  @doc "在队列的完成事务内复核作者已做的改动。只记录已实现的效果，不再执行候选写入。"
+  def reconcile_fulfilled(work, sources) do
+    relevant =
+      for row <- sources,
+          {object, fields} <- [
+            FulfilledProposal.change(row.content["author_decision"])
+          ],
+          do: {object, fields, row}
+
+    if relevant == [], do: [], else: match_changes(work, relevant)
+  end
+
+  defp match_changes(work, relevant) do
+    current =
+      Map.new(Enum.uniq(Enum.map(relevant, &elem(&1, 0))), fn
+        :profile ->
+          {:profile,
+           WorkArchiveRepo.profile(work)
+           |> Map.take(WorkProfile.fields())
+           |> InteractionRepo.stringify_keys()}
+
+        {:character, id} = key ->
+          [character] = WorkArchiveRepo.characters(work, id)
+          {key, Character.profile_values(character)}
+      end)
+
+    choices = InteractionRepo.candidate_attentions(work)
+
+    for {row, %{"adoption_status" => @tentative} = entry} <- delivery_records(work),
+        Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
+        not Map.has_key?(choices, CandidateVersion.reference(entry["artifact_id"])),
+        effect = matched_effect(row, entry, relevant, current),
+        :ok == verify_author_source(work, entry),
+        :ok ==
+          CreativeMaterialRepo.verify(work, get_in(entry, ["payload", "material_basis"]) || []) do
+      # 同一轮可能交付多稿，逐笔读取已去掉上一份的最新原件。
+      source = Repo.get!(Interaction, row.id)
+
+      {:ok, _, _} =
+        InteractionRepo.update_artifact_status(
+          source,
+          entry["artifact_id"],
+          AdoptionStatus.accepted(),
+          %{"adopted_effect" => effect}
+        )
+
+      entry["artifact_id"]
+    end
+  end
+
+  defp matched_effect(row, proposal, changes, current) do
+    Enum.find_value(changes, fn {key, fields, source} ->
+      if DateTime.compare(row.inserted_at, source.inserted_at) == :lt do
+        case FulfilledProposal.match(proposal, key, fields, current[key]) do
+          nil -> nil
+          effect -> Map.put(effect, "fulfilled_by", source.id)
+        end
+      end
+    end)
   end
 
   defp verify_author_source(

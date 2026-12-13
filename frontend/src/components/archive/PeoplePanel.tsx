@@ -51,7 +51,7 @@ function SearchNames({ view }: { view: PeopleView }) {
 }
 
 function rowSummary(person: CharacterEntry) {
-  if (!hasProfile(person)) return person.preview;
+  if (!hasProfile(person)) return person.sketch ?? person.preview;
   const role = person.narrative_role && ARCHIVE.narrativeRoleLabels[person.narrative_role];
   return person.role || person.summary || role;
 }
@@ -154,14 +154,14 @@ function Directory({ view }: { view: PeopleView }) {
   );
 }
 
-function Biography({ summary }: { summary: string }) {
+function Biography({ summary, derived = false }: { summary: string; derived?: boolean }) {
   const [open, setOpen] = useState(false);
   const long = summary.length > 90;
   return (
     <div className={styles.bio}>
       <div className={styles.title}>
         <strong>
-          {copy.profile} · {copy.confirmed}
+          {copy.profile} · {derived ? copy.automatic : copy.confirmed}
         </strong>
         {long && (
           <Button variant="ghost" size="sm" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -245,7 +245,14 @@ function Selected({ view }: { view: PeopleView }) {
       ) : (
         <div className={styles.profile}>
           <h3>{view.term}</h3>
-          <span className={styles.muted}>{sourceHint(view)}</span>
+          {view.person?.sketch ? (
+            <>
+              <Biography summary={view.person.sketch} derived />
+              <span className={styles.muted}>{copy.sketchSource(view.person.count)}</span>
+            </>
+          ) : (
+            <span className={styles.muted}>{sourceHint(view)}</span>
+          )}
         </div>
       )}
     </>

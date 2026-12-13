@@ -58,6 +58,9 @@ config :novel_agent, NovelAgent.Provider.LMStudio,
 
 config :novel_application, sync_memory_reference_log: true
 
+# Sandbox 事务由各用例持有。用例在同一事务内显式领取和执行核对。
+config :novel_application, :review_dispatch, :manual
+
 # 请求前自动维护在 test 默认关闭；直接维护测试局部开启（prepared_maintenance_test.exs）。
 config :novel_application, :auto_maintenance, enabled: false, keep_recent_turns: 4
 

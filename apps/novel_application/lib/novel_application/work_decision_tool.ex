@@ -19,7 +19,8 @@ defmodule NovelApplication.WorkDecisionTool do
           "new_person" => %{
             "type" => "string",
             "minLength" => 1,
-            "description" => "仅首次引入新人物时选择原文中的姓名或称呼原字，身份说明留在 statement。同一人多项选择同一处。"
+            "description" =>
+              "仅首次引入新人物时选择原文中的姓名或称呼原字，身份说明留在 statement。同一人多项选择同一处有辨识度的称呼，代词沿用所指人物，不能用代词新建人。"
           },
           "occurrence" => %{
             "type" => "integer",

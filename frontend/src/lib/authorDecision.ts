@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import { CandidateAction, CandidateStatus } from "./schemas";
+import { CandidateAction, CandidateStatus, fulfilledByWork } from "./schemas";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, AuthorEdit, TocData } from "./schemas";
 import {
   refreshSessionFacts,
@@ -169,6 +169,7 @@ function recoveredAdoption(
 
   const resolved = snapshot.inbox_resolved_adoptions.find(matches);
   if (!resolved) return null;
+  if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
   switch (resolved.adoption_status) {
     case CandidateStatus.ACCEPTED: return adoptionFeedback("adopted");
     case CandidateStatus.EDITED_ACCEPTED: return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };

@@ -13,6 +13,10 @@ defmodule NovelApplication.AdoptionService do
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     case AdoptionRepository.decide(work_id, session_id, action) do
       {:ok, receipt} ->
+        if !receipt.duplicate and
+             receipt.action_status in ["adopted", "work_decision", "profile_saved", "corrected"],
+           do: NovelApplication.ReviewDispatch.wake()
+
         {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
 
       {:error, {:adoption_discussion_required, source}} ->

@@ -561,6 +561,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp continue_run({:awaiting_author, state}) do
+    NovelApplication.ReviewDispatch.waiting()
     tag = make_ref()
     timer = Process.send_after(self(), {:author_wait_timeout, tag}, @awaiting_author_timeout_ms)
     {:noreply, %{state | wait_timer: {timer, tag}}}
@@ -682,6 +683,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp start_task(state, phase, fun) do
+    NovelApplication.ReviewDispatch.foreground()
     {:ok, token} = CancellationToken.start_link(%{run_id: state.run_id})
     task = Task.Supervisor.async(NovelApplication.BackgroundTaskSupervisor, fn -> fun.(token) end)
 

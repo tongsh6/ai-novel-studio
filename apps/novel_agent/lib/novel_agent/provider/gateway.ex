@@ -218,6 +218,23 @@ defmodule NovelAgent.Provider.Gateway do
       ) do
     provider_name = Keyword.get(opts, :provider, default_provider())
     route = execution_route(provider_name, model, opts)
+
+    if Keyword.get(opts, :local_only, false) and not local_route?(provider_name, route) do
+      {:error, %{error: %{type: :local_provider_required}}}
+    else
+      dispatch(provider_name, route, ir, params, opts)
+    end
+  end
+
+  # 后台整理仅借用作者选中的本机端点，与实际发送共用同一次解析结果。
+  defp local_route?(provider, {:ok, %{state: %{endpoint: url}}})
+       when provider in [:splash, :lmstudio, :strata] and is_binary(url) do
+    URI.parse(url).host in ["127.0.0.1", "localhost", "::1"]
+  end
+
+  defp local_route?(_, _), do: false
+
+  defp dispatch(provider_name, route, ir, params, opts) do
     ctx = request_context(provider_name, route, ir, opts)
     started = System.monotonic_time(:millisecond)
 

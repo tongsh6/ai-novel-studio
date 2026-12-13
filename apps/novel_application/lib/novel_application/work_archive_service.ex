@@ -338,11 +338,14 @@ defmodule NovelApplication.WorkArchiveService do
 
     identities =
       for row <- settings, not MapSet.member?(profiled, row.id) do
-        fact(NovelDomain.WorkDecisionSubject.character_ref(row.id), %{
+        data = %{
           "name" => row.name,
           "profile_state" => "unwritten",
           "decision_count" => row.count
-        })
+        }
+
+        data = if row.sketch, do: Map.put(data, "derived_summary", row.sketch), else: data
+        fact(NovelDomain.WorkDecisionSubject.character_ref(row.id), data)
       end
 
     asset_entries("characters", profiles) ++ identities

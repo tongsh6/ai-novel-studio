@@ -1788,6 +1788,54 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{"observation:qualification-old" => %{"status" => "stale"}}
   end
 
+  test "采纳正文和打开档案不会自行调用模型，续写读到该章才允许补查，未供给的段落不能入档", %{work: work} do
+    alias NovelPersistence.WorkReviewQueue, as: Queue
+    alias NovelApplication.WorkReview
+
+    assert {:ok, %{chapter_id: id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "岸", "沈砚走了。"))
+
+    assert {:ok, []} = WorkArchiveService.character_passages(work.id)
+    Queue.resume()
+    refute Queue.claim()
+    read = %{name: "read_chapter", id: "source", arguments: %{"chapter_id" => id, "offset" => 0}}
+
+    Stub.set_handler(fn ir ->
+      calls = if "source" in NovelCommon.RequestIR.call_ids(ir.messages), do: [], else: [read]
+      {:ok, %{content: if(calls == [], do: "接下来写雨天。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "接着岸边的剧情往下想。"})
+    await_idle({work.id, turn.session_id})
+    assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
+
+    Stub.set_handler(fn ir ->
+      call =
+        if "source" in NovelCommon.RequestIR.call_ids(ir.messages) do
+          %{
+            name: "submit_review",
+            id: "save",
+            arguments: %{
+              "passages" => [
+                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t2"}
+              ]
+            }
+          }
+        else
+          read
+        end
+
+      {:ok, %{content: "", tool_calls: [call]}}
+    end)
+
+    assert {:ok, [:retry]} =
+             WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+
+    assert {:ok, []} = WorkArchiveService.character_passages(work.id)
+    refute Queue.claim()
+    assert %{jobs: [%{attempts: 1}]} = Queue.claim(Queue.next_time())
+  end
+
   test "只按实际读到的正文整理人物，未建小传也能跨会话查回原句", %{work: work} do
     original = "夜潮渐退。\n沈砚把旧信收进口袋。"
 
@@ -1839,6 +1887,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, turn.session_id})
     assert_receive {:returned, observations}
     assert Enum.any?(observations, &(&1.content["tool"] == "record_character_passage"))
+    refute NovelPersistence.WorkReviewQueue.claim()
 
     assert {:ok, [row]} = WorkArchiveService.character_passages(work.id)
 

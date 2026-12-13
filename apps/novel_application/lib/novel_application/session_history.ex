@@ -36,8 +36,23 @@ defmodule NovelApplication.SessionHistory do
           {:ok, non_neg_integer()} | {:error, term()}
   def persist_messages(scope, messages, header, interaction \\ nil) do
     stripped = Enum.map(messages, &MessageCoverage.strip/1)
-    AuthoringSessionLog.append_messages(scope, stripped, header, interaction)
+
+    with {:ok, _} = result <-
+           AuthoringSessionLog.append_messages(scope, stripped, header, interaction) do
+      if Enum.any?(List.wrap(interaction), &review_source?/1) or
+           Enum.any?(stripped, &(&1.role == "tool")),
+         do: NovelApplication.ReviewDispatch.wake()
+
+      result
+    end
   end
+
+  defp review_source?({:work_decisions, [_ | _]}), do: true
+
+  defp review_source?({:result, %{turn_result: %{"adoption_state" => %{"pending" => [_ | _]}}}}),
+    do: true
+
+  defp review_source?(_), do: false
 
   @doc "最小可信底座：当前作品身份、实际导航概况，文学材料按需读取。"
   @spec minimal_base_messages(String.t(), String.t()) :: [map()]

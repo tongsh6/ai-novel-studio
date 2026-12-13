@@ -84,6 +84,250 @@ defmodule NovelApplication.WorkDecisionsTest do
     rows
   end
 
+  test "作者采纳了同一人物的职业改动，另一份只改职业的稿子随之完成。保留同名者、暂缓及另写小传的稿子", %{work: work} do
+    alias NovelPersistence.{AdoptionRepository, WorkReviewQueue}
+    alias NovelApplication.WorkReview
+    import NovelPersistence.DataCase, only: [adopt_fixture: 2]
+
+    for text <- ["留在渡口。", "去了府城。"] do
+      assert {:ok, _} =
+               adopt_fixture(work, %{
+                 artifact_type: "character_seed",
+                 payload: %{
+                   "name" => "沈砚",
+                   "summary" => text,
+                   "mode" => "create",
+                   "material_basis" => []
+                 }
+               })
+    end
+
+    [one, other] = WorkArchiveService.characters(work)
+
+    {session, _} =
+      play(
+        work,
+        "核对两个人的档案。",
+        [%{name: "read_archive", arguments: %{"facet" => "characters"}, id: "two"}],
+        "people"
+      )
+
+    revise = fn who, attrs, id ->
+      target = %{"observation_ref" => "observation:two", "source_ref" => "character:" <> who.id}
+
+      %{
+        name: "propose_character",
+        id: id,
+        arguments:
+          Map.merge(%{"revision" => target, "used_materials" => [], "role" => "捕快"}, attrs)
+      }
+    end
+
+    draft = fn person, patch, id ->
+      play(work, "再拟一种职业改法。", [revise.(person, patch, id)], id)
+
+      entry =
+        Enum.find(
+          AdoptionRepository.inbox(work).pending_adoptions,
+          &(&1["source_turn_ref"] == id)
+        )
+
+      assert entry
+      entry
+    end
+
+    action = fn entry, type ->
+      command = Enum.find(entry["available_actions"], &(&1["action_type"] == type))
+      assert {:ok, _} = AdoptionService.handle_action(work, session, command)
+    end
+
+    exact = draft.(one, %{}, "exact")
+    same_name = draft.(other, %{}, "other")
+    mixed = draft.(one, %{"summary" => "他扔掉了旧信。"}, "mixed")
+    held = draft.(one, %{}, "held")
+    action.(held, "defer_candidate")
+    saved = draft.(one, %{}, "saved")
+    action.(saved, "accept")
+    assert {:ok, _} = WorkReview.run(WorkReviewQueue.claim())
+    inbox = AdoptionRepository.inbox(work)
+
+    assert Enum.sort(Enum.map(inbox.pending_adoptions, & &1["artifact_id"])) ==
+             Enum.sort(Enum.map([mixed, held, same_name], & &1["artifact_id"]))
+
+    assert inbox.deferred_candidate_count == 1
+
+    assert %{"adopted_effect" => %{"fulfilled_by" => source}} =
+             Enum.find(inbox.resolved_adoptions, &(&1["artifact_id"] == exact["artifact_id"]))
+
+    assert is_binary(source)
+    [changed] = NovelPersistence.WorkArchiveRepo.characters(work, one.id)
+    assert changed.summary == one.summary and changed.role == "捕快"
+    assert [^other] = NovelPersistence.WorkArchiveRepo.characters(work, other.id)
+    refute WorkReviewQueue.claim()
+  end
+
+  test "后台拒绝非本机路由，同书一人核对失败不拖累另一人", %{work: work} do
+    alias NovelApplication.WorkReview
+    alias NovelPersistence.WorkReviewQueue, as: Queue
+
+    items = [
+      person("柳三娘在渡口长大", "柳三娘"),
+      person("早年离乡", "柳三娘"),
+      person("沈砚在府城长大", "沈砚"),
+      person("从未离乡", "沈砚")
+    ]
+
+    play(work, "柳三娘在渡口长大，早年离乡。沈砚在府城长大，从未离乡。", [identify("pair", items)], "pair")
+    assert %{jobs: [_, _, _, _]} = batch = Queue.claim()
+    assert {:ok, [:offline, :offline]} = WorkReview.run(batch)
+    refute Queue.claim()
+    Queue.resume()
+    batch = Queue.claim()
+    first = batch.jobs |> Enum.map(& &1.target) |> Enum.min()
+    {:ok, [item | _]} = WorkDecisionRepo.selected(work, first)
+    failed = item.statement
+
+    Stub.set_handler(fn ir ->
+      case NovelCommon.RequestIR.usable_observations(ir) do
+        [] ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{name: "read_character_settings", id: "read", arguments: %{}}]
+           }}
+
+        [%{content: %{"facts" => facts}}] ->
+          if failed in facts do
+            {:ok, %{content: "还没核完", tool_calls: []}}
+          else
+            {:ok,
+             %{
+               content: "",
+               tool_calls: [
+                 %{
+                   name: "submit_review",
+                   id: "note",
+                   arguments: %{"summary" => Enum.join(facts, "，")}
+                 }
+               ]
+             }}
+          end
+      end
+    end)
+
+    assert {:ok, [:updated, :retry]} =
+             WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+
+    refute Queue.claim()
+
+    assert [%{sketch: summary}] =
+             Enum.filter(WorkArchiveService.character_directory(work).settings, & &1.sketch)
+
+    refute summary =~ failed
+    retried = Queue.claim(Queue.next_time())
+    assert [%{target: ^first, attempts: 1}, %{target: ^first, attempts: 1}] = retried.jobs
+  end
+
+  test "后台只用当前人物的原话整理小传，不插入聊天或新增待选。改口使旧结果立即失效", %{work: work} do
+    alias NovelApplication.WorkReview
+    alias NovelPersistence.WorkReviewQueue, as: Queue
+    age = "沈砚十六岁离家"
+    job = "他在府城当捕快"
+
+    {s, _} =
+      play(
+        work,
+        age <> "，" <> job,
+        [identify("review", [person(age, "沈砚"), person(job, "沈砚")])],
+        "review"
+      )
+
+    [first | _] = visible(work, s)
+    ref = first["subject"]["ref"]
+    {:ok, before} = WorkSessionService.show(work, s)
+    batch = Queue.claim()
+    assert length(batch.jobs) == 2
+    parent = self()
+    text = "沈砚十六岁离家，在府城当捕快。"
+
+    Stub.set_handler(fn request ->
+      send(parent, {:background, request})
+
+      case NovelCommon.RequestIR.usable_observations(request) do
+        [] ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 name: "read_character_settings",
+                 id: "review-read",
+                 arguments: %{}
+               }
+             ]
+           }}
+
+        [_] ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "submit_review", id: "review-submit", arguments: %{"summary" => text}}
+             ]
+           }}
+      end
+    end)
+
+    execute = fn ir -> NovelAgent.Provider.Execution.execute(ir, purpose: :tool) end
+    assert {:ok, _} = WorkReview.run(batch, execute)
+    assert_receive {:background, base}
+    refute inspect(base.messages) =~ age
+    assert_receive {:background, actual}
+    refute inspect(actual.messages) =~ ref
+    refute inspect(actual.messages) =~ first["decision_ref"]
+    assert [%{content: %{"facts" => facts}}] = NovelCommon.RequestIR.usable_observations(actual)
+    assert Enum.sort(facts) == Enum.sort([age, job])
+
+    assert %{basis: %{"source_refs" => refs}} =
+             NovelPersistence.ReviewFindings.for_target(work, ref)
+
+    assert first["decision_ref"] in Enum.map(refs, & &1["ref"])
+    assert [%{sketch: ^text}] = WorkArchiveService.character_directory(work).settings
+
+    assert {:ok, %{facts: [%{"data" => %{"derived_summary" => ^text}}]}} =
+             WorkArchiveService.read(work, "characters")
+
+    assert {:ok, after_review} = WorkSessionService.show(work, s)
+    assert before.transcript == after_review.transcript
+    assert after_review.inbox_current_decision_count == 0
+    refute Queue.claim()
+
+    change = fn row, value, key ->
+      AdoptionService.handle_action(
+        work,
+        s,
+        Map.merge(hd(row["available_actions"]), %{"text" => value, "submission_id" => key})
+      )
+    end
+
+    assert {:ok, _} = change.(first, "十七岁才离开。", "move")
+    refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
+    late = Queue.claim()
+
+    assert {:ok, _} =
+             WorkReview.run(late, fn ir ->
+               if NovelCommon.RequestIR.usable_observations(ir) != [] do
+                 new = Enum.find(visible(work, s), &(&1["decision_ref"] == first["decision_ref"]))
+                 assert {:ok, _} = change.(new, "十九岁离家。", "later")
+               end
+
+               execute.(ir)
+             end)
+
+    refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
+    assert %{jobs: [_]} = Queue.claim()
+  end
+
   test "开写前对话设定能按人找回，不建人物或增加待选；同句未定物件不能变成人", %{work: work} do
     age = "沈砚十六岁离家，三十四岁回来"
     mail = "他一直给父亲寄信。"

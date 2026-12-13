@@ -324,6 +324,7 @@ defmodule NovelPersistence.InteractionRepo do
       content: %{"author_decision" => fact}
     })
     |> Repo.insert()
+    |> NovelPersistence.WorkReviewQueue.record()
   end
 
   @doc "The actual stored resolution; absent action metadata must remain unknown."

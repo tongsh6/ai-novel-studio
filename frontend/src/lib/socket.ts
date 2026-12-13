@@ -385,7 +385,7 @@ export function sendAuthorAction(
 }
 
 export interface SessionFactsChanged {
-  kind: "author_input" | "result" | "adoption" | "work_decisions";
+  kind: "author_input" | "result" | "adoption" | "work_decisions" | "work_review";
   session_id?: string;
 }
 

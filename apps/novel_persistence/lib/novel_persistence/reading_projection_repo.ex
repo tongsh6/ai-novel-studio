@@ -92,7 +92,10 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   @doc "按当前书稿倒序重核选段。查过名字不算整理过，未挂接章节不进入书中经历。"
   def character_passages(work_id) do
     read_transaction(fn ->
-      notes = NovelPersistence.AuthoringSessionLog.character_passages(work_id)
+      notes =
+        NovelPersistence.AuthoringSessionLog.character_passages(work_id) ++
+          NovelPersistence.ReviewFindings.passages(work_id)
+
       current_passages(work_id, Enum.group_by(notes, & &1["chapter_id"]))
     end)
   end

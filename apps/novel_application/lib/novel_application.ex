@@ -31,7 +31,12 @@ defmodule NovelApplication do
 
   @spec configure_provider(map()) ::
           {:ok, %{provider: atom(), model: String.t() | nil}} | {:error, map()}
-  def configure_provider(attrs) when is_map(attrs), do: Gateway.configure_provider(attrs)
+  def configure_provider(attrs) when is_map(attrs) do
+    with {:ok, _} = result <- Gateway.configure_provider(attrs) do
+      NovelApplication.ReviewDispatch.configured()
+      result
+    end
+  end
 
   @spec test_provider(map()) ::
           {:ok, %{provider: atom(), model: String.t() | nil}} | {:error, map()}

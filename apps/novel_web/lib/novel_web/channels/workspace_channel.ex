@@ -106,6 +106,13 @@ defmodule NovelWeb.WorkspaceChannel do
     {:noreply, socket}
   end
 
+  def handle_info({:work_reviewed, work}, socket) do
+    if work == socket.assigns.work_id,
+      do: push(socket, "session_facts_changed", %{kind: "work_review"})
+
+    {:noreply, socket}
+  end
+
   def handle_info({:work_decisions_changed, work}, socket) do
     if elem(scope(socket), 0) == work,
       do: push(socket, "session_facts_changed", %{kind: "work_decisions"})

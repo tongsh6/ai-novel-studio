@@ -36,6 +36,19 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {
+    const entry = AdoptionInboxEntrySchema.parse({
+      ...candidate, artifact_type: "work_profile", title: "全书规划",
+      payload: { planned_volumes: 2 }, adoption_status: "ACCEPTED",
+      adopted_effect: {kind: "work_profile", fulfilled_by: "saved-record"},
+      available_actions: [],
+    });
+    const html = markup([entry]);
+    expect(html).toContain("已随创作采纳");
+    expect(html).toContain("已保存的作品资料");
+    expect(html).not.toContain("saved-record");
+    expect(html).not.toMatch(/<button[^>]*>采纳/);
+  });
   it("档案中的长概况完整披露规划值和单位，未给出的值不补造", () => {
     const entry = { ...candidate, artifact_type: "work_profile", title: "全书规划",
       payload: { premise: "伞柄上的字。".repeat(45), planned_volumes: 3, serial_form: "分卷连载" } };

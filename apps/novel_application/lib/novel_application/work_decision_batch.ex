@@ -80,6 +80,20 @@ defmodule NovelApplication.WorkDecisionBatch do
           do: %{"ref" => ref, "material_version" => version}
 
     data = %{"tool" => @tool, "facts" => results}
+
+    data =
+      case results do
+        [%{"reason" => "invalid_decision_call"}] ->
+          Map.put(
+            data,
+            "summary",
+            "本次调用格式有误。顶层只填 author_content_source_ref 和 items。items 是数组，operation、scope、statement 和所指放在每个条目内。"
+          )
+
+        _ ->
+          data
+      end
+
     obs = %{call_id: id, content: data, source_refs: refs, status: "ok"}
 
     obs =

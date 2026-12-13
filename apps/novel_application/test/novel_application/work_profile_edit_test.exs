@@ -4,6 +4,8 @@ defmodule NovelApplication.WorkProfileEditTest do
   alias NovelApplication.{AdoptionService, WorkArchiveService, WorkService, WorkSessionService}
   alias NovelPersistence.{Repo, CreativeMaterialRepo}
   alias NovelDomain.WorkProfile
+  alias NovelPersistence.WorkReviewQueue, as: Queue
+  alias NovelApplication.WorkReview
 
   @cover "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
   setup do
@@ -134,6 +136,77 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert Enum.any?(actions.(), &(&1["discussion_reason"] == "work_profile_review_required"))
     assert {:error, :adoption_action_unavailable} = AdoptionService.handle_action(w, s, accept)
     assert %{planned_volumes: 3, synopsis: nil} = WorkArchiveService.profile(w)
+  end
+
+  test "改动和队列一起提交。回滚、重传不增加工作，失去领取权的结果不能覆盖后来修改", %{work: w} = env do
+    action = edit(env, %{"style_summary" => "雨声里少说话"}, "rain")
+
+    assert {:error, :cancelled} =
+             Repo.transaction(fn ->
+               assert {:ok, _} = save(env, action)
+               assert %{work_id: ^w} = Queue.claim(100)
+               Repo.rollback(:cancelled)
+             end)
+
+    assert Queue.claim(100) == nil
+    assert {:ok, _} = save(env, action)
+    assert {:ok, %{duplicate: true}} = save(env, action)
+    assert {:ok, _} = save(env, edit(env, %{"pen_name" => "江南"}, "author-only"))
+    now = System.system_time(:millisecond)
+    first = Queue.claim(now)
+    assert [%{kind: :profile}] = first.jobs
+    assert {:ok, _} = save(env, edit(env, %{"style_summary" => "隔着雨声说话"}, "later"))
+    assert Queue.claim(now + 1) == nil
+    next = Queue.claim(first.expires_at + 1)
+    assert length(next.jobs) == 2
+    assert {:error, :lease_lost} = Queue.finish(first, fn -> flunk("旧任务已失效") end)
+    assert {:ok, :finished} = Queue.finish(next, fn -> :finished end)
+    assert Queue.claim(next.expires_at + 1) == nil
+    assert %{style_summary: "隔着雨声说话"} = WorkArchiveService.profile(w)
+  end
+
+  test "作者分次亲自保存了整份规划，系统只核对已实现的效果，不重复写入或冒充作者", %{work: w, session: s} = env do
+    alias NovelAgent.Provider.Stub
+    alias NovelApplication.AuthoringAgent
+    {:ok, _} = AuthoringAgent.subscribe(w)
+    on_exit(fn -> Stub.clear_handler() end)
+
+    Stub.set_handler(fn req ->
+      if "plan" in NovelCommon.RequestIR.call_ids(req.messages) do
+        {:ok, %{content: "供你选择。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "plan",
+               name: "propose_work_profile",
+               arguments: %{"planned_volumes" => 2, "synopsis" => "雨落南岸。"}
+             }
+           ]
+         }}
+      end
+    end)
+
+    {:ok, _} = AuthoringAgent.start_turn(%{work_id: w, text: "给我一份规划参考。"})
+    assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+    assert {:ok, _} = save(env, edit(env, %{"planned_volumes" => 2}, "volumes"))
+    batch = Queue.claim()
+    assert [%{kind: :profile}] = batch.jobs
+    assert {:ok, _} = WorkReview.run(batch)
+    assert {:ok, %{inbox_current_decision_count: 1}} = WorkSessionService.show(w, s)
+    {:ok, %{receipt_id: receipt}} = save(env, edit(env, %{"synopsis" => "雨落南岸。"}, "title"))
+    before = WorkArchiveService.overview(w, s)
+    assert {:ok, _} = WorkReview.run(Queue.claim())
+    assert {:ok, view} = WorkSessionService.show(w, s)
+    assert view.inbox_current_decision_count == 0
+
+    assert [%{"adoption_status" => "ACCEPTED", "adopted_effect" => %{"fulfilled_by" => ^receipt}}] =
+             view.inbox_resolved_adoptions
+
+    assert WorkArchiveService.overview(w, s) == before
+    refute Queue.claim()
   end
 
   test "只读会话、跨书、非法字段与非法数值不写入", %{work: w, session: s} = env do

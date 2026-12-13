@@ -465,6 +465,17 @@ describe("author decision wait follows real scoped facts", () => {
     expect(w.bindings.size).toBe(0);
   });
 
+  it("断线期间由其他保存完成的方案不能当作本次提交成功", async () => {
+    const { w, client, start, setServer } = setup();
+    const result = start(action("a"));
+    const state = snapshot("ACCEPTED");
+    state.inbox_resolved_adoptions[0].adopted_effect = { fulfilled_by: "other" };
+    setServer(state);
+    await refreshSessionFacts(client, "w1");
+    expect(await result).toMatchObject({ resolved: "already_resolved", followDiscussion: false });
+    expect(w.actionFrames()).toHaveLength(1);
+  });
+
   it("a fresh still-pending fact after interruption is unknown, not a failure or a replay", async () => {
     const { w, client, start } = setup();
     const result = start(action("a"));

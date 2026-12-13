@@ -54,7 +54,9 @@
 
 ### 随创作形成档案和结束待办
 
-2026-12-13 新增产品判据，尚未验收。沿 [VS-04](../../contracts/VS-04-adoption-boundary-contract-pack.md#随创作吸收信息与结束待办) 与 [VS-00G](../../contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#人物小传随创作形成) 区分可直接使用的信息、可纠正的归纳、工作假定和需要作者决定的新方案。下方历史验收只覆盖当时的场景。保留主动盘点、暂用及否决的原有能力。已由书稿解决的内容无需再走逐项确认，工作假定不会因为反复使用就变成事实。
+2026-12-14 [P1 首批验证](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#随创作消化待采纳项)覆盖同一人物多项决定、实际读章后整理、改口及重开、作者已保存完整规划。混合旧稿、跨章归纳和其他写入效果仍须按下表核对。
+
+沿 [VS-04](../../contracts/VS-04-adoption-boundary-contract-pack.md#随创作吸收信息与结束待办) 与 [VS-00G](../../contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#人物小传随创作形成) 区分可直接使用的信息、可纠正的归纳、工作假定和需要作者决定的新方案。下方历史验收只覆盖当时的场景。保留主动盘点、暂用及否决的原有能力。已由书稿解决的内容无需再走逐项确认，工作假定不会因为反复使用就变成事实。
 
 | 在真实工作台上做什么 | 如何判定 |
 |---|---|

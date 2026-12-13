@@ -125,6 +125,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   @doc "按人物编号读取有效作者设定。姓名用来提示作者，不参与归属。"
   def person_settings(work) do
+    sketches = NovelPersistence.ReviewFindings.sketches(work)
+
     rows =
       from(i in named_people(current(work)),
         select:
@@ -143,7 +145,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
         id: NovelDomain.WorkDecisionSubject.character_id(ref),
         name: name,
         count: length(entries),
-        preview: preview
+        preview: preview,
+        sketch: sketches[ref]
       }
     end)
     |> Enum.sort_by(&{&1.name, &1.id})
@@ -328,6 +331,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
       content: %{"author_decision" => WorkDecision.fact(item)}
     })
     |> Repo.insert()
+    |> NovelPersistence.WorkReviewQueue.record()
     |> case do
       {:ok, _} -> :ok
       {:error, reason} -> Repo.rollback(reason)

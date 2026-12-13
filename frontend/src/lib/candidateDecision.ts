@@ -2,7 +2,7 @@
 // 界面只解读服务端交付的稿件、裁决和操作；选择按钮不能授予新的权限。
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
-  CandidateAction, CandidateStatus, CandidateFocus, DiscussionReason,
+  CandidateAction, CandidateStatus, CandidateFocus, DiscussionReason, fulfilledByWork,
   AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema, CharacterDraftSchema,
   type CharacterDraftData, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
   WorldSettingReplacementSchema, MaterialBasisSchema, WorkDecisionSubjectSchema, WorkDecisionScopeSchema,
@@ -269,7 +269,8 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
       : null;
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
-  const statusLabel = closed
+  const fulfilled = fulfilledByWork(entry);
+  const statusLabel = fulfilled ? WORKBENCH.fulfilled : closed
     ? WORKBENCH.adoptionClosed
     : occupiedReference ? WORKBENCH.adoptionOccupiedReference
     : deferred ? WORKBENCH.adoptionDeferred
@@ -299,6 +300,9 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     : characterFields ? (characterFields.summary ?? "") : body;
   return {
     header: { statusLabel, typeLabel, tone, closed, deferred },
+    fulfillment: fulfilled
+      ? entry.artifact_type === Kind.work_profile ? WORKBENCH.fulfilledProfile : WORKBENCH.fulfilledCharacter
+      : null,
     actions: rights.actions,
     staleCharacter: rights.staleCharacter, staleSetting: rights.staleSetting,
     notice: !historical && executionUnavailable

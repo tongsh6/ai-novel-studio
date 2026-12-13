@@ -70,6 +70,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> written()
           end)
 
+        NovelPersistence.WorkReviewQueue.observed(work_id, inserted)
         total_count = run_existing + length(inserted)
         first_seq = if inserted != [], do: hd(inserted).sequence, else: nil
         last_seq = if inserted != [], do: List.last(inserted).sequence, else: nil
@@ -112,7 +113,10 @@ defmodule NovelPersistence.AuthoringSessionLog do
             attrs |> InteractionRepo.record_user_message() |> written()
 
           {:result, attrs} ->
-            attrs |> InteractionRepo.record_turn_result() |> written()
+            attrs
+            |> InteractionRepo.record_turn_result()
+            |> NovelPersistence.WorkReviewQueue.record()
+            |> written()
 
           {:question_resolutions, attrs} ->
             attrs |> InteractionRepo.resolve_author_questions() |> written()

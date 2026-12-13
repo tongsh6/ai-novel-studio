@@ -237,6 +237,9 @@ export const WORKBENCH = {
   adoptionResume: "恢复待处理",
   adoptionDeferredNotice: "已暂缓该候选，未改变作品或采纳状态。",
   adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
+  fulfilled: "已随创作采纳",
+  fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
+  fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
   adoptionClosed: "事项已结束 · 原稿保留",
   adoptionClosedNotice: "选中的旧稿已收进历史，仍可查看和重新讨论。",
   closeOriginal: "收起这份旧稿",
@@ -673,6 +676,8 @@ export const PEOPLE = {
   fromAuthor: (count: number) => "对话已定 " + count + " 项",
   settings: "对话中已定",
   settingsHint: "已有对话设定，尚未采纳小传。",
+  automatic: "AI 整理",
+  sketchSource: (count: number) => "根据下方 " + count + " 项对话设定整理，可在原话处调整。",
   unbound: "按原文字样查阅，整理内容不会自动写入小传。",
   outlinePrompt: (name: string) =>
     "请从已采纳正文中整理“" +

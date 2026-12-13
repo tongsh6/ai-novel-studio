@@ -96,7 +96,7 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const {
-    header: { statusLabel, typeLabel, tone, closed, deferred },
+    header: { statusLabel, typeLabel, tone, closed, deferred }, fulfillment,
     actions: { accept, edit, discard, discuss, discussEdit, attention, comparison, closureActions, deferredAction, joining },
     staleCharacter, staleSetting, pending, notice, proseNotice,
     executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
@@ -122,6 +122,7 @@ function AdoptionCard({
           {WORKBENCH.adoptionDeliveredAt(entry.source_delivered_at)}
         </time>
       </div>
+      {fulfillment && <div className={styles.effect}>{fulfillment}</div>}
       {deferred && <div className={styles.effect}>{WORKBENCH.adoptionDeferredEffect}</div>}
       <DraftOrigin entry={entry} sources={draftSources} />
       {comparison && draft === null && (
@@ -166,7 +167,7 @@ function AdoptionCard({
       )}
       {characterFields && (
         <div className={styles.body}>
-          {!executionUnavailable && (
+          {!executionUnavailable && !fulfillment && (
             <div className={styles.effect}>
               {characterEffect}
             </div>

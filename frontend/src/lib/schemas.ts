@@ -16,6 +16,10 @@ export const CandidateStatus = CandidateStatusSchema.enum;
 export const CandidateFocus = CandidateFocusSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
 
+export function fulfilledByWork(entry: AdoptionInboxEntry) {
+  return entry.adoption_status === CandidateStatus.ACCEPTED && typeof entry.adopted_effect?.fulfilled_by === "string";
+}
+
 export const ArtifactAdoptionEntrySchema = z
   .object({
     artifact_id: z.string(),
@@ -177,6 +181,7 @@ const PersonSettingSchema = z.object({
   name: z.string().min(1),
   count: z.number().int().positive(),
   preview: z.string().min(1),
+  sketch: z.string().min(1).nullish(),
 });
 export type PersonSetting = z.infer<typeof PersonSettingSchema>;
 export const PeopleSchema = z.object({
