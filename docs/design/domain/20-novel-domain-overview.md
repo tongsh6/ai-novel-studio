@@ -567,26 +567,11 @@ Foundation 定义了行为协议，小说层定义在小说场景中这些行为
 
 ### 13.2 维护的基本方向
 
-至少包括：
+随着创作推进，按需核对人物、状态、伏笔和时间关系。正文沿当前已采纳版本回查，旧稿和作者取舍各自保留出处。
 
-- summarize chapter
-- update state snapshot
-- scan new foreshadowing
-- detect foreshadow resolution
-- record timeline events
+### 13.3 作品变化后的维护
 
-### 13.3 维护应默认走 post-hook + adoption
-
-维护不应要求作者每次显式发命令，但维护结果也不能静默写 production。
-
-因此默认路径应为：
-
-```text
-execution complete
-  -> maintenance hook
-  -> pending artifacts
-  -> adoption
-```
+P1 采用[作品变化任务队列](25-maintenance-hooks.md#作品变化任务队列)的设计。变化随业务提交入队，提交后的 Hook 唤醒消费者。应用能直接核实的部分先处理，需要理解文意时再调度模型。按[采纳边界](../contracts/VS-04-adoption-boundary-contract-pack.md#随创作吸收信息与结束待办)处理档案与历史方案，只有仍须作者决定的差异进入当前待选。
 
 ---
 

@@ -13,7 +13,7 @@
 | `22-continuity-model.md` | 连续性模型（state_snapshot/timeline_event/foreshadowing/worldrule/chapter_summary） |
 | `23-style-and-author-intent.md` | 风格与作者意志（style_sample/writing_preferences/brief/feedback_patch） |
 | `24-novel-intent-catalog.md` | 小说层意图目录 |
-| `25-maintenance-hooks.md` | 维护钩子（从正文提炼连续性对象） |
+| [25-maintenance-hooks.md](25-maintenance-hooks.md#作品变化任务队列) | 作品变化任务队列、提交后唤醒、按需分析与恢复的设计 |
 | `26-context-assembly-policy.md` | 上下文组装策略（消费者分型、组装顺序、降级路径） |
 | `27-reading-projection.md` | 阅读投影对象族 |
 | `28-authoring-lifecycle.md` | 创作生命周期 |
