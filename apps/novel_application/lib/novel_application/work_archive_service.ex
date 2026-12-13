@@ -68,7 +68,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   defdelegate character_passages(work_id), to: NovelPersistence.ReadingProjectionRepo
 
-  @doc "人物入口同时展示已有档案与作者说定的姓名线索。正式人物的读取及身份资格保持独立。"
+  @doc "作者和模型共用已确认的人物编号。正式小传独立读取。"
   def character_directory(work_id) do
     %{
       work_id: work_id,
@@ -275,16 +275,16 @@ defmodule NovelApplication.WorkArchiveService do
         {:ok, Enum.map(WorkDecisionRepo.all(work_id), &WorkDecision.material/1)}
 
       f when f in @asset_facets ->
-        rows =
+        entries =
           case f do
-            "characters" -> characters(work_id)
-            "rules" -> rules(work_id)
-            "foreshadowing" -> foreshadowing(work_id)
+            "characters" -> character_entries(character_directory(work_id))
+            "rules" -> asset_entries(f, rules(work_id))
+            "foreshadowing" -> asset_entries(f, foreshadowing(work_id))
           end
 
-        if rows == [] and not match?(%{id: ^work_id}, profile(work_id)),
+        if entries == [] and not match?(%{id: ^work_id}, profile(work_id)),
           do: {:error, :work_not_found},
-          else: {:ok, asset_entries(f, rows)}
+          else: {:ok, entries}
 
       "profile" ->
         case profile(work_id) do
@@ -332,6 +332,21 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   defp fact(ref, data), do: %{"ref" => ref, "data" => RequestIR.json_value(data)}
+
+  defp character_entries(%{profiles: profiles, settings: settings}) do
+    profiled = MapSet.new(profiles, & &1.id)
+
+    identities =
+      for row <- settings, not MapSet.member?(profiled, row.id) do
+        fact(NovelDomain.WorkDecisionSubject.character_ref(row.id), %{
+          "name" => row.name,
+          "profile_state" => "unwritten",
+          "decision_count" => row.count
+        })
+      end
+
+    asset_entries("characters", profiles) ++ identities
+  end
 
   @doc "Project the actual approved asset fields and their existing literary versions."
   def asset_entries("characters", rows) do

@@ -113,22 +113,66 @@ defmodule NovelPersistence.WorkDecisionRepo do
     )
   end
 
-  @doc "人物名单只取本书每个称呼的一句预览和项数，完整原句与动作按页读取。"
+  @doc "只用于导航数量，不将设定正文加载到概况。"
+  def person_ids(work) do
+    from(i in named_people(current(work)),
+      distinct: true,
+      select: fragment("json_extract(?, '$.author_decision.subject.ref')", i.content)
+    )
+    |> Repo.all()
+    |> Enum.map(&NovelDomain.WorkDecisionSubject.character_id/1)
+  end
+
+  @doc "按人物编号读取有效作者设定。姓名用来提示作者，不参与归属。"
   def person_settings(work) do
     rows =
       from(i in named_people(current(work)),
         select:
-          {fragment("json_extract(?, '$.author_decision.subject.name')", i.content),
+          {fragment("json_extract(?, '$.author_decision.subject.ref')", i.content),
+           fragment("json_extract(?, '$.author_decision.subject.name')", i.content),
            fragment("substr(json_extract(?, '$.author_decision.statement'), 1, 96)", i.content)}
       )
 
     rows
     |> Repo.all()
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {name, statements} ->
-      %{name: name, count: length(statements), preview: List.last(statements)}
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.map(fn {ref, entries} ->
+      {_, name, preview} = List.last(entries)
+
+      %{
+        id: NovelDomain.WorkDecisionSubject.character_id(ref),
+        name: name,
+        count: length(entries),
+        preview: preview
+      }
     end)
-    |> Enum.sort_by(& &1.name)
+    |> Enum.sort_by(&{&1.name, &1.id})
+  end
+
+  @doc "从已核验的决定取首次小传的目标和出处，不能仅凭同名或模型填的编号指定写入。"
+  def profile_sources(work, bases) do
+    versions =
+      for {_, version} <- WorkDecision.material_refs(bases), do: version
+
+    profile_sources_for_versions(work, versions)
+  end
+
+  defp profile_sources_for_versions(_, []), do: %{}
+
+  defp profile_sources_for_versions(work, versions) do
+    from(i in named_people(current(work)), where: i.id in ^versions)
+    |> Repo.all()
+    |> Map.new(fn row ->
+      item = restore(row)
+      ref = item.subject["ref"]
+
+      {ref,
+       %{
+         "ref" => ref,
+         "name" => item.subject["name"],
+         "preview" => String.slice(item.statement, 0, 96)
+       }}
+    end)
   end
 
   @page_size 10
@@ -162,15 +206,6 @@ defmodule NovelPersistence.WorkDecisionRepo do
   defp present(rows, more, writable) do
     decisions = Enum.map(rows, &WorkDecisionAction.view(restore(&1), writable))
     {:ok, %{decisions: decisions, more: more}}
-  end
-
-  defp filter(query, %{"person_name" => name}) when is_binary(name) and name != "" do
-    {:ok,
-     where(
-       named_people(query),
-       [i],
-       fragment("json_extract(?, '$.author_decision.subject.name')", i.content) == ^name
-     )}
   end
 
   defp filter(query, %{"search" => ""}), do: {:ok, query}

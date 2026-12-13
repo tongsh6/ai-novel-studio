@@ -26,14 +26,14 @@ const current = WorkDecisionSchema.parse({
 });
 
 describe("作品取舍", () => {
-  it("省略主语的原话仍看得出说的是谁，按姓名查阅不会变成按身份绑定", () => {
+  it("省略主语的原话仍看得出说的是谁，开写前已按人物编号查阅", () => {
     const item = WorkDecisionSchema.parse({
       ...current,
-      subject: { kind: "character", name: "沈砚" },
+      subject: { kind: "character", name: "沈砚", ref: "character:a" },
       statement: "他一直给父亲寄信。",
     });
-    const name = DecisionLookup.personName("沈砚");
-    expect(name.page(0)).toEqual({ person_name: "沈砚", page: 0 });
+    const name = DecisionLookup.character("a");
+    expect(name.page(0)).toEqual({ target: "character:a", page: 0 });
     const book = new WorkDecisionBook([item]);
     expect(book.entries(name)).toMatchObject([
       { person: "沈砚", statement: "他一直给父亲寄信。", mentioned: false },
@@ -42,9 +42,7 @@ describe("作品取舍", () => {
     expect(named.entries(name)[0].person).toBeUndefined();
     const unnamed = new WorkDecisionBook([{ ...item, subject: null }]);
     expect(unnamed.entries(name)[0].person).toBeUndefined();
-    expect(book.entries(DecisionLookup.character("other", "沈砚"))).toMatchObject([
-      { mentioned: true },
-    ]);
+    expect(DecisionLookup.character("a", "沈砚").mentionedOnly(item)).toBe(false);
   });
   it("稿件依据只展示作者能核对的取舍、对象与范围", () => {
     expect(evidenceValue("decisions", "scope", saved.scope)).toBe("全书");

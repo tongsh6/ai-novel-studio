@@ -3,8 +3,8 @@
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
   CandidateAction, CandidateStatus, CandidateFocus, DiscussionReason,
-  AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema,
-  CharacterRevisionSchema, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
+  AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema, CharacterDraftSchema,
+  type CharacterDraftData, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
   WorldSettingReplacementSchema, MaterialBasisSchema, WorkDecisionSubjectSchema, WorkDecisionScopeSchema,
   type AdoptionInboxEntry, type AdoptionEdit, type AuthorDecisionAction, type AdoptionAction,
 } from "./schemas";
@@ -14,7 +14,7 @@ const Kind = {
   work_profile: "work_profile", outline: "outline", chapter_plan: "chapter_plan",
 } as const;
 const Mode = {
-  create: "create", revise: "revise", replace_segments: "replace_segments", format_only: "format_only",
+  replace_segments: "replace_segments", format_only: "format_only",
   replace_text: "replace_text", replace_range: "replace_range",
 } as const;
 const AUTHOR_WORDS = "author_verbatim";
@@ -160,40 +160,48 @@ function proseView(entry: AdoptionInboxEntry) {
   return { items, effect, formatting: proseMode === Mode.format_only };
 }
 
-// 新建稿只能提供姓名线索。修改稿依据服务端核定的原目标，不能靠标题或新姓名推断。
-export function characterDraftTarget(entry:AdoptionInboxEntry){
-  if(entry.artifact_type!==Kind.character_seed)return null;
-  const payload=entry.payload;
-  if(payload?.mode===Mode.create){
-    const profile=CharacterProfileFieldsSchema.safeParse(payload);
-    const name=profile.data?.name?.trim();
-    return name?{name}:null;
+// 人物页的稿件归属与采纳卡的实际效果共用同一个目标。只有独立新稿按字样查找。
+export class CharacterDraft {
+  private readonly data: CharacterDraftData;
+  private readonly entry: AdoptionInboxEntry;
+  private constructor(entry: AdoptionInboxEntry, data: CharacterDraftData) {
+    this.entry = entry;
+    this.data = data;
   }
-  if(payload?.mode===Mode.revise){
-    const basis=CharacterRevisionSchema.safeParse(payload.revision).data?.basis;
-    if(basis?.kind==="character")return {ref:basis.ref};
-  }
-  return null;
-}
 
-function characterView(entry: AdoptionInboxEntry) {
-  const characterMode =
-    entry.artifact_type === Kind.character_seed &&
-    (entry.payload?.mode === Mode.create || entry.payload?.mode === Mode.revise)
-      ? entry.payload.mode
-      : null;
-  const committedCharacterChanges = CharacterChangesSchema.safeParse(entry.adopted_effect?.changes);
-  const characterRevision = CharacterRevisionSchema.safeParse(entry.payload?.revision);
-  const characterProfile = CharacterProfileFieldsSchema.safeParse(
-    characterMode === Mode.revise && committedCharacterChanges.success
-      ? committedCharacterChanges.data.after
-      : characterMode === Mode.create && entry.adopted_effect?.profile
-        ? entry.adopted_effect.profile
-        : entry.payload,
-  );
-  const characterBefore = characterRevision.success ? characterRevision.data.before : null;
-  const characterFields = characterMode && characterProfile.success ? characterProfile.data : null;
-  return { characterFields, characterBefore, revising: characterMode === Mode.revise };
+  static from(entry: AdoptionInboxEntry) {
+    if (entry.artifact_type !== Kind.character_seed) return null;
+    const result = CharacterDraftSchema.safeParse(entry.payload);
+    return result.success ? new CharacterDraft(entry, result.data) : null;
+  }
+
+  get target(): { name?: string; ref?: string } | null {
+    if (this.data.mode === "create") {
+      const origin = this.data.profile_for;
+      return origin ? { ref: origin.ref } : { name: this.data.name };
+    }
+    const basis = this.data.revision.basis;
+    return basis?.kind === "character" ? { ref: basis.ref } : null;
+  }
+
+  private get effect() {
+    if (this.data.mode === "revise") return WORKBENCH.characterRevisionEffect;
+    const origin = this.data.profile_for;
+    return origin
+      ? WORKBENCH.characterFirstProfile(origin.name, origin.preview)
+      : WORKBENCH.characterCreateEffect;
+  }
+
+  view() {
+    const adopted = this.entry.adopted_effect;
+    const revise = this.data.mode === "revise";
+    const actual = revise ? CharacterChangesSchema.safeParse(adopted?.changes).data?.after : adopted?.profile;
+    return {
+      characterFields: CharacterProfileFieldsSchema.safeParse(actual ?? this.entry.payload).data ?? null,
+      characterBefore: this.data.mode === "revise" ? this.data.revision.before : null,
+      characterEffect: this.effect,
+    };
+  }
 }
 
 export function canStartDiscussion(action: AuthorDecisionAction) {
@@ -247,7 +255,8 @@ export function attentionView(entry: AdoptionInboxEntry) {
 }
 
 export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean) {
-  const { characterFields, characterBefore, revising } = characterView(entry);
+  const { characterFields, characterBefore, characterEffect } = CharacterDraft.from(entry)?.view()
+    ?? { characterFields: null, characterBefore: null, characterEffect: null };
   const { items, effect, formatting } = proseView(entry);
   const rights = permissions(entry, actionable);
   const { discussion, reason, unavailable: executionUnavailable } = rights;
@@ -302,7 +311,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
       ? occupiedReference ? WORKBENCH.adoptionOccupiedEffect : effect ?? WORKBENCH.adoptionInvalidProse
       : null,
     pending,
-    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, revising,
+    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
     replacement, body, items, formatting, isProse, materials, editValue,
     isProfile: entry.artifact_type === Kind.work_profile,
     hasReservation: !historical && isProse && pending && typeof entry.payload?.reservation_ref === "string",

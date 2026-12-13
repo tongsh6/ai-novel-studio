@@ -333,6 +333,8 @@ export const WORKBENCH = {
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
   characterCreateEffect: "此候选将新建人物，不修改已有档案。",
+  characterFirstProfile: (name: string, preview: string) =>
+    "采纳后为" + name + "补上小传。作者原话 · " + preview,
   characterRevisionEffect: "此候选修订现有人物，仅修改以下字段。",
   characterProfileFields: [
     ["name", "姓名"],
@@ -630,7 +632,6 @@ export const WORK_DECISIONS = {
   next: "下一页",
   choices: "待选方案",
   related: "相关取舍",
-  mentions: (name: string) => `与“${name}”有关的取舍`,
   find: "查找已定取舍",
   noMatch: "没有找到相关取舍。",
   pending: (count: number) => `待选 ${count}`,
@@ -671,7 +672,7 @@ export const PEOPLE = {
   fromText: "书中提及",
   fromAuthor: (count: number) => "对话已定 " + count + " 项",
   settings: "对话中已定",
-  settingsHint: "按对话中的称呼查阅，设定与小传分开保留。",
+  settingsHint: "已有对话设定，尚未采纳小传。",
   unbound: "按原文字样查阅，整理内容不会自动写入小传。",
   outlinePrompt: (name: string) =>
     "请从已采纳正文中整理“" +
@@ -684,7 +685,7 @@ export const PEOPLE = {
   clues: "未定稿中的名字",
   clueHint: "点名字查原文。未采纳的内容不会写进小传。",
   drafts: (n: number) => n + " 份人物稿",
-  edits: (n: number) => n + " 份改稿",
+  edits: (n: number) => n + " 份相关稿",
   sameName: (n: number) => "同名新建稿 " + n + " 份",
   draftHeading: (name: string) => "“" + name + "”的人物稿",
   draftsOnly: "只按稿件中的姓名查找，未认定为同一个人。",

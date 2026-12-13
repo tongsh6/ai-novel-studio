@@ -1,5 +1,12 @@
 defmodule NovelDomain.AuthorSelection do
   @moduledoc "在作者原文中定位连续片段，统一候选登记和作品决定的字节语义。"
+  @doc "按原句取一项决定。整条或整行收录属于作者原稿登记。"
+  def excerpt(text, selector)
+      when is_map_key(selector, "quote") or is_map_key(selector, "byte_range"),
+      do: select(text, selector, [])
+
+  def excerpt(_, _), do: {:error, :invalid_author_selection}
+
   @doc "从实际原文选择连续字节，返回原句和可重核的半开区间。"
   def select(text, selector, path) do
     with {:ok, {start, length}} <- span(text, selector),

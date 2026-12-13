@@ -10,23 +10,29 @@ defmodule NovelApplication.WorkDecisionTool do
   @operations WorkDecision.operations()
 
   def spec do
-    selector = AuthorInput.selector_schema()
+    selector = AuthorInput.excerpt_schema()
     selection = CreativeMaterialBasis.selection_schema()["items"]
 
     person =
       object(
         %{
-          "person_name" => %{
+          "new_person" => %{
             "type" => "string",
             "minLength" => 1,
-            "description" => "本次作者发言实际出现的人物姓名或称呼原字。即使决定中写的是他或她，也选同一次发言里的姓名，不填代词。"
+            "description" => "仅首次引入新人物时选择原文中的姓名或称呼原字，身份说明留在 statement。同一人多项选择同一处。"
+          },
+          "occurrence" => %{
+            "type" => "integer",
+            "minimum" => 1,
+            "description" => "原句不能唯一定位称呼，或同一人的多项设定要共用某一次称呼时，选本条发言中第几处该称呼，从 1 开始。"
           }
         },
-        ["person_name"]
+        ["new_person"]
       )
 
     common = %{
-      "statement" => Map.put(selector, "description", "当前作者原话中的一项完整取舍，保留主语、否定和适用条件。优先用唯一 quote。"),
+      "statement" =>
+        Map.put(selector, "description", "取可独立改口的一项原话。不同人物分项，保留区分人物的上下文、否定与适用条件，排除讨论和操作要求。"),
       "scope" =>
         object(%{"kind" => %{"enum" => ["work", "chapter"]}, "chapter" => selection}, ["kind"])
     }
@@ -36,7 +42,8 @@ defmodule NovelApplication.WorkDecisionTool do
         "operation" => %{"enum" => [@record]},
         "subject" => %{
           "anyOf" => [person, selection],
-          "description" => "新增人物设定优先选已读人物编号或已读决定沿用的所指。尚未建小传且首次出现时选原话中的 person_name。规则、伏笔用已读档案引用。"
+          "description" =>
+            "已有角色补设定，从 read_archive 的 characters 或 decisions 选已读人物编号和所在观察。只有作者明确引入新人，才选择原话中的 new_person。人物归属不清先问。"
         }
       })
 
@@ -56,7 +63,7 @@ defmodule NovelApplication.WorkDecisionTool do
 
     %{
       name: @tool,
-      schema_version: @tool <> "/v2",
+      schema_version: @tool <> "/v3",
       description:
         "作者明确说定、纠正、否定或留白时，逐项选择真实原话。每项新的人物设定都要带 subject，无需另拟小传。record 新增，改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
       input_schema:
@@ -87,11 +94,11 @@ defmodule NovelApplication.WorkDecisionTool do
          :ok <- current_author(row, context.actual_request.run) do
       Enum.map(items, &select_item(&1, input, row, context))
     else
-      _ -> [{[], {:error, :author_source_required}}]
+      _ -> [{nil, {:error, :author_source_required}}]
     end
   end
 
-  def select(_, _), do: [{[], {:error, :invalid_decision_input}}]
+  def select(_, _), do: [{nil, {:error, :invalid_decision_call}}]
 
   defp current_author(
          %{content: %{"agent_run_id" => id, "submission" => %{"kind" => kind} = sub} = data},
@@ -126,7 +133,7 @@ defmodule NovelApplication.WorkDecisionTool do
        )
        when op in @operations do
     with true <- Map.keys(item) -- ~w(statement operation subject scope target) == [],
-         {:ok, statement, span} <- AuthorSelection.select(input.text, selector, []) do
+         {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
       source =
         Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
           "work_id" => context.work_id,
@@ -144,13 +151,13 @@ defmodule NovelApplication.WorkDecisionTool do
           _ -> {:error, :invalid_decision_input}
         end
 
-      {WorkDecision.receipt_refs(source, item["target"]), outcome}
+      {WorkDecision.receipt_source(source, item["target"]), outcome}
     else
-      _ -> {[], {:error, :invalid_decision_input}}
+      _ -> {nil, {:error, :invalid_decision_input}}
     end
   end
 
-  defp select_item(_, _, _, _), do: {[], {:error, :invalid_decision_input}}
+  defp select_item(_, _, _, _), do: {nil, {:error, :invalid_decision_input}}
 
   defp resolve_scope(%{"kind" => "work"} = area, _) when map_size(area) == 1, do: {:ok, area}
 
@@ -166,6 +173,16 @@ defmodule NovelApplication.WorkDecisionTool do
   defp subject(nil, _, _), do: {:ok, nil}
 
   defp subject(%{"source_ref" => _} = choice, _, %{work_id: work} = context) do
+    case NovelApplication.ArchiveReadBasis.person(context.actual_request, work, choice) do
+      nil -> material_subject(work, choice, context)
+      person -> {:ok, person}
+    end
+  end
+
+  defp subject(choice, {text, source}, _),
+    do: WorkDecisionSubject.from_input(text, source, choice)
+
+  defp material_subject(work, choice, context) do
     with {:ok, target} <- resolve(choice, [@facet | ~w(character rules foreshadowing)], context) do
       case target do
         %{"kind" => @facet, "ref" => ref, "version" => version} ->
@@ -177,8 +194,6 @@ defmodule NovelApplication.WorkDecisionTool do
       end
     end
   end
-
-  defp subject(choice, text, _), do: WorkDecisionSubject.from_input(text, choice)
 
   defp resolve(choice, kinds, %{work_id: work, actual_request: request}) do
     with {:ok, [basis]} <- CreativeMaterialBasis.bind(work, request, [choice]),
@@ -192,9 +207,10 @@ defmodule NovelApplication.WorkDecisionTool do
 
   defp change(@record, item, text, area, source, input, context) do
     with false <- Map.has_key?(item, "target"),
-         {:ok, subject} <- subject(item["subject"], input, context) do
+         {:ok, subject} <- subject(item["subject"], {input, source}, context) do
       {:ok, WorkDecision.record(text, subject, area, source)}
     else
+      {:error, :ambiguous_person_name} = error -> error
       _ -> {:error, :invalid_decision_input}
     end
   end

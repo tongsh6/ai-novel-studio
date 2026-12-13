@@ -7,7 +7,7 @@ import type { WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { ARCHIVE, COMMON, PEOPLE as copy, WORK_DECISIONS } from "../../lib/copy";
 import type { Person, CharacterPassage } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
-import { TextLocation } from "../../lib/people";
+import { hasProfile, TextLocation, type CharacterEntry } from "../../lib/people";
 import { DecisionLookup } from "../../lib/workDecisions";
 import { Button, EmptyState, IconButton, Input } from "../ui";
 import { DecisionResults } from "./DecisionShelf";
@@ -50,9 +50,14 @@ function SearchNames({ view }: { view: PeopleView }) {
   );
 }
 
-function ProfileRow({ person, view }: { person: Person; view: PeopleView }) {
+function rowSummary(person: CharacterEntry) {
+  if (!hasProfile(person)) return person.preview;
   const role = person.narrative_role && ARCHIVE.narrativeRoleLabels[person.narrative_role];
-  const description = person.role || person.summary || role;
+  return person.role || person.summary || role;
+}
+
+function ProfileRow({ person, view }: { person: CharacterEntry; view: PeopleView }) {
+  const description = rowSummary(person);
   const revisions = view.directory.forCharacter(person.id);
   return (
     <button
@@ -62,6 +67,7 @@ function ProfileRow({ person, view }: { person: Person; view: PeopleView }) {
     >
       <div>
         <strong>{person.name}</strong>
+        {!hasProfile(person) && <small>{copy.fromAuthor(person.count)}</small>}
         {!!revisions.length && <small>{copy.edits(revisions.length)}</small>}
         {description && <span>{description}</span>}
       </div>
@@ -91,13 +97,12 @@ function NameClues({ view }: { view: PeopleView }) {
 }
 
 function DiscoveredRow({ view, name }: { view: PeopleView; name: string }) {
-  const author = view.directory.settingsFor(name);
   return (
     <button type="button" className={styles.row} onClick={() => view.select({ name })}>
       <div>
         <strong>{name}</strong>
-        <small>{author ? copy.fromAuthor(author.count) : copy.fromText}</small>
-        <span>{author?.preview ?? view.directory.passages(name)[0].event}</span>
+        <small>{copy.fromText}</small>
+        <span>{view.directory.passages(name)[0].event}</span>
       </div>
       <ChevronRight size={16} />
     </button>
@@ -212,9 +217,9 @@ function DraftLinks({ view, openDrafts }: Pick<Props, "view" | "openDrafts">) {
   );
 }
 
-function sourceHint({ selection, directory, term }: PeopleView) {
+function sourceHint({ selection, directory, term, person }: PeopleView) {
+  if (person) return copy.settingsHint;
   if (selection?.characterId) return copy.noEntry;
-  if (directory.settingsFor(term)) return copy.settingsHint;
   if (directory.passages(term).length) return copy.unbound;
   return directory.forName(term).length ? copy.draftsOnly : copy.noEntry;
 }
@@ -235,7 +240,7 @@ function Selected({ view }: { view: PeopleView }) {
       >
         {copy.back}
       </Button>
-      {view.person ? (
+      {view.person && hasProfile(view.person) ? (
         <Profile person={view.person} />
       ) : (
         <div className={styles.profile}>
@@ -248,30 +253,20 @@ function Selected({ view }: { view: PeopleView }) {
 }
 
 function PersonDecisions({
-  view,
+  person,
   controller,
 }: {
-  view: PeopleView;
+  person: CharacterEntry;
   controller: WorkDecisionsController;
 }) {
-  const { person, term, directory, selection } = view;
-  if (person) {
-    return (
-      <DecisionResults
-        controller={controller}
-        empty={null}
-        lookup={DecisionLookup.character(person.id, person.name)}
-        label={WORK_DECISIONS.related}
-      />
-    );
-  }
-  const byName = selection && directory.settingsFor(term);
+  const profiled = hasProfile(person);
+  const lookup = DecisionLookup.character(person.id, profiled ? person.name : undefined);
   return (
     <DecisionResults
       controller={controller}
-      lookup={byName ? DecisionLookup.personName(term) : DecisionLookup.search(term)}
       empty={null}
-      label={byName ? copy.settings : WORK_DECISIONS.mentions(term)}
+      lookup={lookup}
+      label={profiled ? WORK_DECISIONS.related : copy.settings}
     />
   );
 }
@@ -322,7 +317,9 @@ function PeopleResources({ view, openDrafts, decisions, prepareDiscussion, hasDr
   const { term } = view;
   return (
     <>
-      {decisions && <PersonDecisions key={term} view={view} controller={decisions} />}
+      {decisions && view.person && (
+        <PersonDecisions key={view.person.id} person={view.person} controller={decisions} />
+      )}
       <DraftLinks view={view} openDrafts={openDrafts} />
       <InBook key={term} view={view} />
       {prepareDiscussion && (

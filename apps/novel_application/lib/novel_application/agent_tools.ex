@@ -11,6 +11,7 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelApplication.{
     AuthorContentTool,
+    CharacterProposal,
     CreativeMaterialBasis,
     OutlineTool,
     ProseTool,
@@ -24,7 +25,6 @@ defmodule NovelApplication.AgentTools do
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.ID
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
-  alias NovelPersistence.Schemas.Character
 
   alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
@@ -34,7 +34,7 @@ defmodule NovelApplication.AgentTools do
   @decision_tool NovelDomain.WorkDecision.tool()
   @decision_facet NovelDomain.WorkDecision.facet()
   @passage_tool NovelDomain.CharacterPassage.tool()
-  @archive_version "read_archive/v9"
+  @archive_version "read_archive/v10"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
@@ -61,7 +61,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。characters 为已采纳档案。人物可能只在 decisions 有作者明确的设定，未建小传也可查阅，姓名只提示所指，不合并同名人物。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -157,38 +157,7 @@ defmodule NovelApplication.AgentTools do
       ProseTool.spec(),
       OutlineTool.spec(),
       StructureTool.spec(),
-      %{
-        name: "propose_character",
-        description:
-          "明确新建人物，或修改已采纳人物主档案。新建不带 revision 并提供 name；修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。used_materials 声明实际采用的材料，依据正文提炼须读取实际原文并选真实观察，摘要、未采纳候选不是已读正文。未采用旧材料的作者主动设定或自由设计填空数组，不强制正文先行。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "revision" => %{
-              "type" => "object",
-              "properties" => %{
-                "observation_ref" => %{"type" => "string"},
-                "source_ref" => %{
-                  "type" => "string",
-                  "description" => "实际 characters 观察供应的 character:ref"
-                }
-              },
-              "required" => ["observation_ref", "source_ref"],
-              "additionalProperties" => false
-            },
-            "name" => %{"type" => "string"},
-            "used_materials" => CreativeMaterialBasis.selection_schema(),
-            "role" => %{"type" => ["string", "null"]},
-            "narrative_role" => %{
-              "enum" => ["PROTAGONIST", "ANTAGONIST", "SUPPORTING", "MINOR", "ENSEMBLE_POV", nil]
-            },
-            "summary" => %{"type" => ["string", "null"]},
-            "aliases" => %{"type" => "array", "items" => %{"type" => "string"}}
-          },
-          "required" => ["used_materials"],
-          "additionalProperties" => false
-        }
-      },
+      CharacterProposal.spec(),
       %{
         name: "propose_world_setting",
         description:
@@ -1062,55 +1031,9 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_propose_character(args, call_id, context, source, materials) do
-    with true <- Map.keys(args) -- (Character.profile_keys() ++ ["revision"]) == [],
-         {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),
-         true <- map_size(patch) > 0 do
-      if Map.has_key?(args, "revision") do
-        with {:ok, [basis]} <-
-               CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [
-                 args["revision"]
-               ]),
-             {:ok, old} <- CreativeMaterialRepo.character_target(context.work_id, basis),
-             before = Map.take(Character.profile_values(old), Map.keys(patch)),
-             true <- before != patch do
-          payload =
-            Map.merge(patch, %{
-              "mode" => "revise",
-              "revision" => %{"basis" => basis, "before" => before, "target_name" => old.name}
-            })
-
-          exec_propose(
-            "character_seed",
-            Map.put(payload, "material_basis", materials),
-            call_id,
-            context,
-            source
-          )
-        else
-          false ->
-            error_result(call_id, "人物档案已是该内容，无需修改。", :character_revision_unchanged)
-
-          _ ->
-            error_result(
-              call_id,
-              "人物修订未形成候选：请重新读取当前人物完整档案并选择实际 observation_ref、character:source_ref，只提交作者要求改变的字段。",
-              :character_revision_source_required
-            )
-        end
-      else
-        if Map.has_key?(patch, "name"),
-          do:
-            exec_propose(
-              "character_seed",
-              Map.merge(patch, %{"mode" => "create", "material_basis" => materials}),
-              call_id,
-              context,
-              source
-            ),
-          else: error_result(call_id, "新建人物必须有名称。已有角色请绑定实际人物来源。", :character_name_required)
-      end
-    else
-      _ -> error_result(call_id, "人物提案字段不符合当前契约，请明确新建或真实来源修订。", :invalid_character_fields)
+    case CharacterProposal.prepare(args, materials, context) do
+      {:ok, payload} -> exec_propose("character_seed", payload, call_id, context, source)
+      {:error, code, message} -> error_result(call_id, message, code)
     end
   end
 

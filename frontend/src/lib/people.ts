@@ -8,17 +8,22 @@ import type {
   MentionHit,
   CharacterPassage,
 } from "./schemas";
-import { characterDraftTarget } from "./candidateDecision";
+import { CharacterDraft } from "./candidateDecision";
 import { characterRef } from "./workDecisions";
 
-// 已定人物按身份读取。未定稿只按字样提供查找入口，不建立人物关系、修订链或采纳资格。
+export type CharacterEntry = Person | PersonSetting;
+
+export function hasProfile(entry: CharacterEntry): entry is Person {
+  return "aliases" in entry;
+}
+
+// 人物编号贯穿设定和小传。未确认归属的稿件和原文仍只提供字面查找。
 export class CharacterIndex {
-  readonly people: Person[];
-  private readonly settings: Map<string, PersonSetting>;
+  readonly people: CharacterEntry[];
   private readonly discoveredNames: string[];
   readonly clues: string[];
   private readonly names = new Map<string, AdoptionInboxEntry[]>();
-  private readonly revisions = new Map<string, AdoptionInboxEntry[]>();
+  private readonly targeted = new Map<string, AdoptionInboxEntry[]>();
 
   private readonly excerpts = new Map<string, CharacterPassage[]>();
   constructor(
@@ -27,19 +32,18 @@ export class CharacterIndex {
     passages: CharacterPassage[] = [],
     settings: PersonSetting[] = [],
   ) {
-    this.settings = new Map(settings.map((row) => [row.name, row]));
+    const profiled = new Set(people.map((row) => row.id));
     for (const note of passages) this.collect(this.excerpts, note.name, note);
-    this.people = people;
-    const profileNames = new Set(people.map((p) => p.name));
-    const names = new Set([...this.settings.keys(), ...this.excerpts.keys()]);
-    this.discoveredNames = [...names].filter((name) => !profileNames.has(name));
+    this.people = [...people, ...settings.filter((entry) => !profiled.has(entry.id))];
+    const names = new Set(this.people.map((row) => row.name));
+    this.discoveredNames = [...this.excerpts.keys()].filter((name) => !names.has(name));
     for (const draft of drafts) {
-      const target = characterDraftTarget(draft);
+      const target = CharacterDraft.from(draft)?.target;
       if (target?.name) this.collect(this.names, target.name, draft);
-      if (target?.ref) this.collect(this.revisions, target.ref, draft);
+      if (target?.ref) this.collect(this.targeted, target.ref, draft);
     }
     this.clues = [...this.names.keys()].filter(
-      (name) => !names.has(name) && !profileNames.has(name),
+      (name) => !names.has(name) && !this.excerpts.has(name),
     );
   }
   private collect<T>(group: Map<string, T[]>, key: string, draft: T) {
@@ -54,9 +58,6 @@ export class CharacterIndex {
   get size() {
     return this.people.length + this.discoveredNames.length;
   }
-  settingsFor(name: string) {
-    return this.settings.get(name);
-  }
   passages(term: string) {
     return this.entries(this.excerpts, term);
   }
@@ -65,10 +66,13 @@ export class CharacterIndex {
   }
   find(text: string) {
     const term = text.trim();
-    return this.people.filter((p) => [p.name, ...p.aliases].some((name) => name.includes(term)));
+    return this.people.filter(
+      (p) =>
+        p.name.includes(term) || (hasProfile(p) && p.aliases.some((alias) => alias.includes(term))),
+    );
   }
   forCharacter(id: string) {
-    return this.entries(this.revisions, characterRef(id));
+    return this.entries(this.targeted, characterRef(id));
   }
   forName(name: string) {
     return this.entries(this.names, name);

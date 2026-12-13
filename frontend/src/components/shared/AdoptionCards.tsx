@@ -99,7 +99,7 @@ function AdoptionCard({
     header: { statusLabel, typeLabel, tone, closed, deferred },
     actions: { accept, edit, discard, discuss, discussEdit, attention, comparison, closureActions, deferredAction, joining },
     staleCharacter, staleSetting, pending, notice, proseNotice,
-    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, revising,
+    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
     replacement, body, items, formatting, isProse, materials, editValue,
     isProfile, hasReservation, replaced, preview,
   } = candidateDecision(entry, !readOnly && Boolean(onAction));
@@ -168,9 +168,7 @@ function AdoptionCard({
         <div className={styles.body}>
           {!executionUnavailable && (
             <div className={styles.effect}>
-              {revising
-                ? WORKBENCH.characterRevisionEffect
-                : WORKBENCH.characterCreateEffect}
+              {characterEffect}
             </div>
           )}
           {WORKBENCH.characterProfileFields.map(([key, label]) => {

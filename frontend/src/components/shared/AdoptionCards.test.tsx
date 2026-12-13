@@ -364,6 +364,23 @@ describe("AdoptionCards", () => {
     }
   });
 
+  it("首次小传展示对应的作者设定，同名或改名也能看出这份稿给谁", () => {
+    const entry = AdoptionInboxEntrySchema.parse({
+      ...candidate, artifact_type: "character_seed", title: "柳娘子",
+      payload: {
+        mode: "create", name: "柳娘子", summary: "她守着船。",
+        profile_for: { ref: "character:north", name: "柳三娘", preview: "北岸的柳三娘是船娘" },
+      },
+    });
+    for (const compact of [false, true]) {
+      const html = markup([entry], false, compact);
+      expect(html).toContain("北岸的柳三娘是船娘");
+      expect(html).toContain("柳娘子");
+      expect(html).not.toContain("新建人物");
+      expect(html).not.toContain("character:north");
+    }
+  });
+
   it("取舍改口后说明旧稿的依据已变，保留重新讨论", () => {
     const prior = AdoptionInboxEntrySchema.parse({
       ...candidate, artifact_type: "character_seed", title: "沈怀舟",

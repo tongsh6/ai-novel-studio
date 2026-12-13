@@ -166,12 +166,20 @@ defmodule NovelPersistence.WorkArchiveRepo do
     }
   end
 
+  defp character_count(work) do
+    ids =
+      from(c in Character,
+        where: c.work_id == ^work and c.status in ^@accepted_statuses,
+        select: c.id
+      )
+      |> Repo.all()
+
+    MapSet.size(MapSet.new(ids ++ NovelPersistence.WorkDecisionRepo.person_ids(work)))
+  end
+
   defp asset_counts(uuid) do
     %{
-      characters:
-        Character
-        |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
-        |> Repo.aggregate(:count),
+      characters: character_count(uuid),
       memory_items: current_memory_query(uuid) |> Repo.aggregate(:count)
     }
   end

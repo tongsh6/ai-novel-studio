@@ -8,12 +8,23 @@ defmodule NovelFoundation.ID do
   @doc "生成一个 v4 UUID 格式字符串。"
   @spec uuid() :: String.t()
   def uuid do
-    hex = :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
+    format(:crypto.strong_rand_bytes(16), 4)
+  end
+
+  @doc "从调用方指定的稳定来源派生 UUIDv8。同一来源重试得到同一编号。"
+  @spec derived_uuid(term()) :: String.t()
+  def derived_uuid(source) do
+    bytes = :crypto.hash(:sha256, :erlang.term_to_binary(source, [:deterministic]))
+    format(binary_part(bytes, 0, 16), 8)
+  end
+
+  defp format(bytes, version) do
+    hex = Base.encode16(bytes, case: :lower)
 
     <<p1::binary-size(8), p2::binary-size(4), _v::binary-size(1), p3::binary-size(3),
       _variant::binary-size(1), p4::binary-size(3), p5::binary-size(12)>> = hex
 
-    "#{p1}-#{p2}-4#{p3}-8#{p4}-#{p5}"
+    "#{p1}-#{p2}-#{version}#{p3}-8#{p4}-#{p5}"
   end
 
   @doc """

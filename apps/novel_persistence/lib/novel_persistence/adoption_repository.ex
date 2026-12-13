@@ -1148,6 +1148,12 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp revision_target(%{
          "artifact_type" => "character_seed",
+         "payload" => %{"mode" => "create", "profile_for" => %{"ref" => "character:" <> id}}
+       }),
+       do: {"character", id, :first_profile}
+
+  defp revision_target(%{
+         "artifact_type" => "character_seed",
          "payload" => %{
            "origin" => "author_verbatim",
            "mode" => "revise",
@@ -1168,6 +1174,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp revision_target(_), do: nil
 
+  defp compare_revision(entry, nil, :first_profile, _), do: entry
   defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
 
   defp compare_revision(entry, _, _, reason), do: require_review(entry, reason)
@@ -1267,11 +1274,14 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp new_profile(%{"profile_for" => %{"ref" => "character:" <> id}}), do: %Character{id: id}
+  defp new_profile(_), do: %Character{}
+
   defp adopt_character(%Work{} = work, %{"mode" => "create"} = payload, status) do
     with {:ok, %{"name" => _} = attrs} <-
            Character.profile_patch(Map.take(payload, Character.profile_keys())),
          {:ok, char} <-
-           %Character{}
+           new_profile(payload)
            |> Character.changeset(
              attrs
              |> CandidateVersion.new_character_fields()

@@ -19,11 +19,13 @@ defmodule NovelDomain.WorkDecision do
   def review_reason, do: "work_decision_changed"
 
   @doc "只核对稿件真正选用的作者取舍，旧稿中的提名、同名和未使用的资料不构成依赖。"
-  def dependencies(%{"material_basis" => bases}) when is_list(bases) do
+  def dependencies(%{"material_basis" => bases}) when is_list(bases), do: material_refs(bases)
+  def dependencies(_), do: []
+
+  def material_refs(bases) do
     for %{"kind" => @facet, "ref" => ref, "version" => version} <- bases, do: {ref, version}
   end
 
-  def dependencies(_), do: []
   def reference?(@prefix <> _), do: true
   def reference?(_), do: false
   def facet, do: @facet
@@ -75,14 +77,20 @@ defmodule NovelDomain.WorkDecision do
   end
 
   @doc "同次提交的原话或改口目标只用于收拢回执，不代替提交和取材资格。"
-  def receipt_refs(source, target) do
-    clause = source_key(source)
+  def receipt_source(source, target) do
+    location = Map.take(source, ~w(input_id start_byte end_byte))
 
     case target do
-      %{"source_ref" => @prefix <> _ = ref} -> [clause, key({:revision, source["input_id"], ref})]
-      _ -> [clause]
+      %{"source_ref" => @prefix <> _ = ref} -> Map.put(location, "target", ref)
+      _ -> location
     end
   end
+
+  # 与写入时的互斥规则相同。重选同一处原话时，模型可能改变句首或句尾。
+  def same_selection?(%{"target" => ref} = a, %{"target" => ref} = b),
+    do: a["input_id"] == b["input_id"]
+
+  def same_selection?(a, b), do: overlaps?(%{source: a}, %{source: b})
 
   defp source_key(%{"input_id" => id, "start_byte" => start, "end_byte" => stop}),
     do: key({:author, id, start, stop})

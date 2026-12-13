@@ -2,7 +2,7 @@ defmodule NovelPersistence.WorkDecisionTranscript do
   @moduledoc "分页前按同次提交的原话或改口目标收拢重试。历史消息与实际工具交换保持原样。"
 
   def visible(rows) do
-    {visible, _} = List.foldr(rows, {[], MapSet.new()}, &include/2)
+    {visible, _} = List.foldr(rows, {[], %{}}, &include/2)
     visible
   end
 
@@ -20,16 +20,26 @@ defmodule NovelPersistence.WorkDecisionTranscript do
 
   defp include(row, {visible, seen}), do: {[row | visible], seen}
 
-  defp receipt(%{"selection_refs" => keys} = entry, {rows, seen}) do
-    if Enum.any?(keys, &MapSet.member?(seen, &1)) do
-      {rows, seen}
-    else
-      seen = if entry["outcome"] == "unresolved", do: seen, else: Enum.into(keys, seen)
-      {[Map.delete(entry, "selection_refs") | rows], seen}
+  defp receipt(entry, {rows, seen}) do
+    case Map.pop(entry, "selection") do
+      {nil, receipt} ->
+        {[receipt | rows], seen}
+
+      {%{"input_id" => id} = source, receipt} ->
+        settled = Map.get(seen, id, [])
+
+        cond do
+          Enum.any?(settled, &NovelDomain.WorkDecision.same_selection?(source, &1)) ->
+            {rows, seen}
+
+          receipt["outcome"] == "unresolved" ->
+            {[receipt | rows], seen}
+
+          true ->
+            {[receipt | rows], Map.put(seen, id, [source | settled])}
+        end
     end
   end
-
-  defp receipt(entry, {rows, seen}), do: {[entry | rows], seen}
 
   # 同一次交付还可能带助手的说明或待选稿。
   defp project(

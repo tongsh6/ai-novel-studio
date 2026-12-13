@@ -45,7 +45,7 @@ export function characterRef(id: string) {
   return "character:" + id;
 }
 
-type Search = { person_name: string } | { search: string } | { target: string; mention?: string };
+type Search = { search: string } | { target: string; mention?: string };
 export type DecisionSelection = { refs: string[] } | (Search & { page: number });
 
 // 引用可以确认对象，称呼只能帮助查找。两种结果在同一位置分开标识。
@@ -57,11 +57,8 @@ export class DecisionLookup {
   static search(text: string) {
     return new DecisionLookup({ search: text.trim() });
   }
-  static personName(name: string) {
-    return new DecisionLookup({ person_name: name });
-  }
-  static character(id: string, name: string) {
-    return new DecisionLookup({ target: characterRef(id), mention: name.trim() });
+  static character(id: string, mention?: string) {
+    return new DecisionLookup({ target: characterRef(id), mention: mention?.trim() });
   }
   static chapter(id: string) {
     return new DecisionLookup({ target: "chapter:" + id });

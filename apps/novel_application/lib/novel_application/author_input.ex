@@ -27,19 +27,28 @@ defmodule NovelApplication.AuthorInput do
 
   def selector_schema do
     %{
+      "anyOf" =>
+        [
+          %{
+            "type" => "object",
+            "properties" => %{"whole" => %{"const" => true}},
+            "required" => ["whole"],
+            "additionalProperties" => false
+          },
+          %{
+            "type" => "object",
+            "properties" => %{"lines" => range_schema(1)},
+            "required" => ["lines"],
+            "additionalProperties" => false
+          }
+        ] ++ excerpt_schema()["anyOf"]
+    }
+  end
+
+  @doc "一次只取明确的一处原文。重复引文可用实际字节范围消歧。"
+  def excerpt_schema do
+    %{
       "anyOf" => [
-        %{
-          "type" => "object",
-          "properties" => %{"whole" => %{"const" => true}},
-          "required" => ["whole"],
-          "additionalProperties" => false
-        },
-        %{
-          "type" => "object",
-          "properties" => %{"lines" => range_schema(1)},
-          "required" => ["lines"],
-          "additionalProperties" => false
-        },
         %{
           "type" => "object",
           "properties" => %{"quote" => %{"type" => "string", "minLength" => 1}},

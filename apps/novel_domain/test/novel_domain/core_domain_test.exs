@@ -4,8 +4,33 @@ defmodule NovelDomain.CoreDomainTest do
   alias NovelDomain.{
     AdoptionStatus,
     ExportDocument,
-    ProseWordCount
+    ProseWordCount,
+    WorkDecisionSubject
   }
+
+  test "原话中指明新人物的那一处确定编号，重试不变，同名不合并" do
+    text = "北岸的柳三娘是船娘，南岸的柳三娘是掌柜。"
+    name = %{"new_person" => "柳三娘"}
+
+    source = %{"input_id" => "a", "start_byte" => 0, "end_byte" => byte_size(text)}
+
+    choose = fn input, ordinal ->
+      WorkDecisionSubject.from_input(
+        text,
+        %{source | "input_id" => input},
+        Map.put(name, "occurrence", ordinal)
+      )
+    end
+
+    assert {:error, :ambiguous_person_name} = WorkDecisionSubject.from_input(text, source, name)
+    assert {:ok, %{"ref" => "character:" <> _} = north} = choose.("a", 1)
+    assert {:ok, ^north} = choose.("a", 1)
+    assert {:ok, south} = choose.("a", 2)
+    assert {:ok, other} = choose.("b", 1)
+    assert Enum.uniq_by([north, south, other], & &1["ref"]) == [north, south, other]
+    assert {:error, :missing_person_name} = choose.("a", 3)
+    assert {:ok, ^north} = WorkDecisionSubject.inherit(north)
+  end
 
   test "adoption status transitions protect tentative -> accepted/discarded boundary" do
     assert AdoptionStatus.transition_allowed?("TENTATIVE", "ACCEPTED")

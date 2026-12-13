@@ -52,7 +52,7 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
   const filtered = focus ? focusedDrafts(focus, directory) : entries;
   function returnFromDrafts() {
     focusDrafts(null);
-    if (!selection || selection.characterId || directory.settingsFor(selection.name)) return;
+    if (!selection || selection.characterId) return;
     setText(selection.name);
     select(null);
   }

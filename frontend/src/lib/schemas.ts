@@ -167,7 +167,13 @@ export const PersonSchema = CharacterProfileFieldsSchema.extend({
   narrative_role: z.string().nullable(),
 });
 export type Person = z.infer<typeof PersonSchema>;
+const FirstProfileTargetSchema = z.object({
+  ref: z.string().startsWith("character:"),
+  name: z.string().min(1),
+  preview: z.string().min(1),
+});
 const PersonSettingSchema = z.object({
+  id: z.string().min(1),
   name: z.string().min(1),
   count: z.number().int().positive(),
   preview: z.string().min(1),
@@ -194,11 +200,16 @@ export const CharacterPassagesSchema = z.object({
   work_id: z.string(),
   entries: z.array(CharacterPassageSchema),
 });
-export const CharacterRevisionSchema = z.object({
+const CharacterRevisionSchema = z.object({
   target_name: z.string(),
   before: CharacterProfileFieldsSchema,
   basis: z.object({ kind: z.string(), ref: z.string() }).optional(),
 });
+export const CharacterDraftSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("create"), name: z.string().trim().min(1), profile_for: FirstProfileTargetSchema.optional() }),
+  z.object({ mode: z.literal("revise"), revision: CharacterRevisionSchema }),
+]);
+export type CharacterDraftData = z.infer<typeof CharacterDraftSchema>;
 export const CharacterChangesSchema = z.object({
   before: CharacterProfileFieldsSchema,
   after: CharacterProfileFieldsSchema,

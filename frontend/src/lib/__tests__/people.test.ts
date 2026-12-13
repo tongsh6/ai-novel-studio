@@ -38,16 +38,36 @@ function draft(id: string, name: string, target?: string) {
   });
 }
 describe("人物页中的姓名、设定与稿件", () => {
-  const author = { name: "沈砚", preview: "他一直给父亲寄信。", count: 2 };
+  const author = { id: "a", name: "沈砚", preview: "他一直给父亲寄信。", count: 2 };
   it("开写前就能按姓名找到对话设定，不需要先采纳小传", () => {
     const index = new CharacterIndex([], [], [], [author]);
-    expect(index.discovered("沈")).toEqual(["沈砚"]);
-    expect(index.discovered("柳")).toEqual([]);
-    expect(index.settingsFor("沈砚")).toEqual(author);
-    expect(index.settingsFor("沈")).toBeUndefined();
-    expect(index.people).toEqual([]);
+    expect(index.find("沈")).toEqual([author]);
+    expect(index.find("柳")).toEqual([]);
+    expect(index.people).toEqual([author]);
     expect(index.size).toBe(1);
     expect(index.clues).toEqual([]);
+  });
+  it("小传前后按编号接续，两位同名人物只展示各自的稿件", () => {
+    const other = { ...author, id: "b", preview: "他三十六岁回乡。" };
+    const entry = draft("bio", "沈二郎");
+    const bio = {
+      ...entry,
+      payload: {
+        ...entry.payload,
+        profile_for: { ref: "character:a", name: "沈砚", preview: author.preview },
+      },
+    };
+    const before = new CharacterIndex([], [bio], [], [author, other]);
+    expect(before.find("沈砚")).toEqual([author, other]);
+    expect(before.forCharacter("a")).toEqual([bio]);
+    expect(before.forCharacter("b")).toEqual([]);
+    expect(before.forName("沈二郎")).toEqual([]);
+    const renamed = profile("a", "沈二郎");
+    const after = new CharacterIndex([renamed], [bio], [], [author, other]);
+    expect(after.find("沈砚")).toEqual([other]);
+    expect(after.find("沈二郎")).toEqual([renamed]);
+    expect(after.size).toBe(2);
+    expect(after.forCharacter("a")).toEqual([bio]);
   });
   it("设定、同名稿与同名人物独立，一项撤销后只保留仍有来源的入口", () => {
     const proposal = draft("one", "沈砚");
@@ -123,9 +143,10 @@ describe("人物选段", () => {
       [],
       [],
       [note],
-      [{ name: "沈砚", preview: "他从没拆信。", count: 1 }],
+      [{ id: "a", name: "沈砚", preview: "他从没拆信。", count: 1 }],
     );
-    expect(both.discovered("")).toEqual(["沈砚"]);
+    expect(both.discovered("")).toEqual([]);
+    expect(both.size).toBe(1);
     expect(both.passages("沈砚")).toEqual([note]);
     const known = new CharacterIndex([profile("id", "沈砚")], [], [note, other]);
     expect(known.discovered("")).toEqual(["柳娘子"]);

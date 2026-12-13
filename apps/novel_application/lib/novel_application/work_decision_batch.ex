@@ -11,13 +11,13 @@ defmodule NovelApplication.WorkDecisionBatch do
   def prepare(calls, context) do
     selected =
       for %{name: @tool, call_id: id, arguments: args} <- calls,
-          {sources, item} <- WorkDecisionTool.select(args, context),
-          do: {id, sources, item}
+          {selection, item} <- WorkDecisionTool.select(args, context),
+          do: {id, selection, item}
 
     items = for {_, _, {:ok, item}} <- selected, do: item
 
-    Enum.reduce(selected, %__MODULE__{}, fn {id, sources, result}, batch ->
-      append(batch, id, resolve(result, items, context.work_id), sources)
+    Enum.reduce(selected, %__MODULE__{}, fn {id, selection, result}, batch ->
+      append(batch, id, resolve(result, items, context.work_id), selection)
     end)
   end
 
@@ -29,7 +29,7 @@ defmodule NovelApplication.WorkDecisionBatch do
       else: WorkDecisionRepo.prepare(work, item)
   end
 
-  defp append(batch, id, {:ok, item, status}, sources) do
+  defp append(batch, id, {:ok, item, status}, selection) do
     current =
       case status do
         :committed -> item
@@ -45,22 +45,25 @@ defmodule NovelApplication.WorkDecisionBatch do
       })
 
     state = if status == :committed, do: %{batch | changes: [item | batch.changes]}, else: batch
-    register(state, id, receipt, sources)
+    register(state, id, receipt, selection)
   end
 
-  defp append(batch, id, {:error, reason}, sources) do
-    register(batch, id, %{"outcome" => "unresolved", "reason" => Atom.to_string(reason)}, sources)
+  defp append(batch, id, {:error, reason}, selection) do
+    receipt = %{"outcome" => "unresolved", "reason" => Atom.to_string(reason)}
+    # 调用格式错误时模型自行纠正，没有可请作者处理的选择。
+    if reason == :invalid_decision_call,
+      do: reply(batch, id, receipt),
+      else: register(batch, id, receipt, selection)
   end
 
   # 关联重试只用于组装作者的消息，不能成为模型的取材引用。
-  defp register(batch, id, receipt, sources) do
-    entry = Map.put(receipt, "selection_refs", sources)
+  defp register(batch, id, receipt, selection) do
+    entry = Map.put(receipt, "selection", selection)
+    reply(%{batch | receipts: batch.receipts ++ [entry]}, id, receipt)
+  end
 
-    %{
-      batch
-      | receipts: batch.receipts ++ [entry],
-        by_call: Map.update(batch.by_call, id, [receipt], &(&1 ++ [receipt]))
-    }
+  defp reply(batch, id, receipt) do
+    %{batch | by_call: Map.update(batch.by_call, id, [receipt], &(&1 ++ [receipt]))}
   end
 
   def effects(%__MODULE__{changes: []}), do: []

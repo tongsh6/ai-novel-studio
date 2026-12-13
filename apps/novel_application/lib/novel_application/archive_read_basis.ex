@@ -3,6 +3,27 @@ defmodule NovelApplication.ArchiveReadBasis do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
 
+  @doc "在本次请求的有效档案观察中选取人物身份。已读设定中出现的所指可定位人物，不取得原决定的改写权。"
+  def person(
+        %RequestIR{supply: %{}, run: %{work_id: work}} = request,
+        work,
+        %{"source_ref" => "character:" <> _ = ref, "observation_ref" => origin} = choice
+      )
+      when map_size(choice) == 2 do
+    with %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}}
+         when facet in ["decisions", "characters"] <-
+           Enum.find(
+             RequestIR.usable_observations(request),
+             &(Observation.identity(&1) == origin)
+           ) do
+      Enum.find_value(facts, &NovelDomain.WorkDecisionSubject.identity(&1, ref))
+    else
+      _ -> nil
+    end
+  end
+
+  def person(_, _, _), do: nil
+
   @doc "Resolve an actual whole asset or all its supplied same-snapshot field fragments."
   def asset_refs(%RequestIR{supply: %{}} = request, selected, source) do
     content = selected.content
