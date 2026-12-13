@@ -167,7 +167,7 @@ sequenceDiagram
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://localhost:4657 http://127.0.0.1:4657 ws://localhost:4657 ws://127.0.0.1:4657 http://localhost:4658 http://127.0.0.1:4658 ws://localhost:4658 ws://127.0.0.1:4658",
+      "csp": "default-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:4657 http://127.0.0.1:4657 ws://localhost:4657 ws://127.0.0.1:4657 http://localhost:4658 http://127.0.0.1:4658 ws://localhost:4658 ws://127.0.0.1:4658",
       "capabilities": ["main-capability"]
     }
   },
@@ -286,6 +286,8 @@ Tauri ↔ Sidecar 之间通过两条通道：
 - 没有特殊 IPC，就是 localhost HTTP
 
 ### 5.2 Tauri Command（系统级操作）
+
+**作品封面（B101，2026-12-13）。** [原生选图](../../../frontend/src-tauri/src/lib.rs)通过现有 dialog 插件由用户在系统选择器指定一张 PNG、JPEG 或 WebP，返回原件字节，取消返回空值。单张上限 5 MiB，编码后适配现有工作台消息容量。命令不接收任意文件路径。前端在本地核对可解码和预览，保存时才发给本机后端。应用校验类型、大小和版本，原件随作品存储。CSP 仅在图片源允许本地 data URL，其他来源沿原约束。创作请求、作品列表及普通档案查询不携带封面字节。
 
 部分操作前端不通过 Phoenix，直接调 Tauri Rust：
 

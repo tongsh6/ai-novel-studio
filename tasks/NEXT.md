@@ -19,7 +19,7 @@
 | 3 | [B67 · 旧章修订后有效依据](slices/B67-revision-aware-ledger-maintenance.md#修订后的有效依据) | 核旧章修订后的原文、独立来源及下游判断，保留原作者裁决。旧自动章摘要仅供历史核对。 |
 | 4 | [B54 · 故事时间与时点状态](slices/B54-continuity-time-and-state.md#75-雾渡三处试读) | 从卖秤、交接与改期反例核叙述位置、原文和未决事实。仅对已证应用缺口推进，不以时间工具调用率验收。 |
 | 5 | [B42 · 模型是否真的查证](slices/B42-model-behavior-evidence-tier.md#真实观察的取证链) | 对照实际请求、读取与交付，区分已提供、实际查阅、声明依据和文学效果。复用已有记录，不做模型能力评测。 |
-| 6 | [B101 · 档案作者操作与创作协作闭环](slices/B101-author-direct-work-asset-editing.md) | CP0 沿现有概况版本保护核作者操作，再按实际校稿需求核正式正文直接修正。出现危险写入立即处理。 |
+| 6 | [B101 · 档案作者操作与创作协作闭环](slices/B101-author-direct-work-asset-editing.md) | 沿[概览核对](slices/B101-author-direct-work-asset-editing.md#分区保存与重开)保留并发及旧稿判据，继续依实际校稿需求核正文直接修正和其他档案操作。 |
 | 7 | [B64 · 指定章节的事实窗口](slices/B64-coordinate-aware-memory-consumption.md#指定章节的事实窗口) | 在回写旧章且存在实际时效规则时核目标章适用性及来源；缺乏本轮对应实证不预建时点模型；确证错误事实供给则即时前移。 |
 | 8 | [B48 · 修订正确的人物](slices/B48-character-revision-noop-and-ambiguity.md#现行人物选择) | 按真实同名、无变化及身份消歧场景验证独立义务；人物编辑相关必要问题随 B101/P1 解决，不重开 B47。 |
 | 9 | [VS-00F · 长篇审读与作者裁决](slices/VS-00F-five-ledgers-three-state.md#长篇审读与裁决) | 用同书已积累的实际偏差对照设计、实现、进度及真实原文，作者决定改设计或改正文；不恢复五套账本状态机。 |

@@ -406,6 +406,7 @@ UI 消费 trace summary，不直接消费内部 trace schema。
 
 | ADR 候选 | 状态 | 来源 | 为什么优先 | 阻塞内容 |
 |---|---|---|---|---|
+| 作者编辑作品概览 | [ADR-0039](adr/ADR-0039-author-work-profile-editing.md) · Accepted | 07 §4.1、UI43 §4.1、VS-04、B101 | 作者直接保存不依赖模型，旧方案不得覆盖新值 | 活跃会话操作、字段来源、版本与后继取材 |
 | TurnPhase / TurnStatus v3 | Accepted：`adr/ADR-0006-turn-phase-status-v3.md`；VS-03 contract pack：`contracts/VS-03-behavior-lifecycle-contract-pack.md` | `05` | UI 和 replay 都要消费 | UI action / behavior slice |
 | NextAction / AvailableAction v3 | Accepted：`adr/ADR-0007-next-action-available-action-v3.md`；VS-03 contract pack：`contracts/VS-03-behavior-lifecycle-contract-pack.md` | `05`, `07` | 前后端动作回传必须稳定 | UI roundtrip slice |
 | BehaviorState v3 | Accepted：`adr/ADR-0008-behavior-state-v3.md`；VS-03 contract pack：`contracts/VS-03-behavior-lifecycle-contract-pack.md` | `05` | durable 等待态是跨 turn 核心 | clarification / confirmation slice |

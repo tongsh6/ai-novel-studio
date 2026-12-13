@@ -312,6 +312,7 @@ UI 展示 trace summary，而不是内部 trace。
 | S5 | 质量发现重写 | `quality_review` | `revise_from_findings` | 已落地 |
 | S6 | 运行中控制 | `agent_run_state` + AgentEvent 流 | pause / resume / cancel / steer | 已落地（ADR-0021/0022） |
 | S7 | 运行恢复（awaiting_author） | TurnResult（待补） | steer / resume / cancel 语义动作 | 缺口（ADR-0024 CP3） |
+| S11 | [作者编辑作品概览](adr/ADR-0039-author-work-profile-editing.md) | `get_work_profile` 按当前会话给出作品版本与操作，封面按需查 `get_work_cover` | `author_action` 提交服务端的 `edit_work_profile`、作品、会话、所见版本、提交号与字段差异 | [B101 概览](../../tasks/slices/B101-author-direct-work-asset-editing.md#24-作品概览的作者操作2026-12-13-确认方向)。明确保存直接写入，创作提议仍待采纳 |
 
 新增决策时刻必须先入册（新 ADR 或 ADR-0024 修订），才能出现对应字段、动作或 UI。
 
