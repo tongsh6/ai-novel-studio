@@ -1852,11 +1852,44 @@ mod tests {
     }
 }
 
+// 仅允许读取作者在系统选择器里亲自选中的图片。不接受前端传入的路径。
+// 5 MiB 原件经 Base64 编码后仍留有工作台消息空间。
+#[tauri::command]
+async fn pick_work_cover(
+    app: tauri::AppHandle,
+    title: String,
+) -> Result<tauri::ipc::Response, String> {
+    use std::io::Read;
+    use tauri_plugin_dialog::DialogExt;
+
+    const LIMIT: u64 = 5 * 1024 * 1024;
+    let Some(selected) = app
+        .dialog()
+        .file()
+        .set_title(&title)
+        .add_filter(title.clone(), &["jpg", "jpeg", "png", "webp"])
+        .blocking_pick_file()
+    else {
+        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+    };
+    let path = selected.into_path().map_err(|_| "invalid_cover")?;
+    let file = std::fs::File::open(path).map_err(|_| "cover_unreadable")?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cover_unreadable")?;
+    if bytes.is_empty() || bytes.len() as u64 > LIMIT {
+        return Err("invalid_cover".into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            pick_work_cover,
             save_user_message,
             list_user_messages,
             remove_user_message,

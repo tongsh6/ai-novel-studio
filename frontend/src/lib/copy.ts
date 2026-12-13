@@ -1,5 +1,5 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
-import type { AuthorEdit, ChangedScope, CreationTarget, WorkProfile, WorkStats } from "./schemas";
+import {ProfileKey, type AuthorEdit, type ChangedScope, type CreationTarget, type WorkProfile, type WorkStats} from "./schemas";
 
 const scopeNames: Record<ChangedScope, string> = {
   prose: "正文", profile: "作品概况", characters: "人物档案", rules: "设定",
@@ -9,8 +9,8 @@ const scopeNames: Record<ChangedScope, string> = {
 export function profileValue(field: string, value: unknown): string | null {
   const text = typeof value === "number" ? value.toLocaleString("zh-CN") : value;
   if (typeof text !== "string" || !text.trim()) return null;
-  if (field === "target_length") return `${text} 字`;
-  if (field === "planned_volumes") return `${text} 卷`;
+  if (field === ProfileKey.target_length) return `${text} 字`;
+  if (field === ProfileKey.planned_volumes) return `${text} 卷`;
   return text;
 }
 
@@ -19,19 +19,19 @@ export function bookPlanSummary(profile: WorkProfile, stats: WorkStats): string 
   if (profile.planned_volumes != null)
     details.push(`预计 ${profile.planned_volumes} 卷，已有 ${stats.volumes} 卷`);
   if (profile.target_length != null)
-    details.push(`目标 ${profileValue("target_length", profile.target_length)}，正文 ${profileValue("target_length", stats.words_total)}`);
+    details.push(`目标 ${profileValue(ProfileKey.target_length, profile.target_length)}，正文 ${profileValue(ProfileKey.target_length, stats.words_total)}`);
   if (profile.serial_form) details.push(profile.serial_form);
   return details.join(" · ");
 }
 
-function deliveryTime(value: string): string {
+function deliveryTime(value: string, seconds=true): string {
   return new Date(value).toLocaleString("zh-CN", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
+    second: seconds?"2-digit":undefined,
     hourCycle: "h23",
   });
 }
@@ -435,6 +435,9 @@ export const WORKBENCH = {
   workProfileFields: [
     ["title", "书名"],
     ["genre", "题材"],
+    ["tags","标签"],
+    ["style_summary","写作风格"],
+    ["synopsis","作品简介"],
     ["core_selling_point", "核心卖点"],
     ["premise", "前提"],
     ["theme", "主题"],
@@ -547,6 +550,77 @@ export const WORKBENCH = {
   sessionArchive: "归档会话",
 } as const;
 
+export const PROFILE = {
+  basic: "基本资料",
+  plan: "创作进度",
+  direction: "创作方向",
+  editBasic: "编辑资料",
+  editPlan: "设置目标",
+  editDirection: "编辑方向",
+  labels: {
+    ...Object.fromEntries(WORKBENCH.workProfileFields),
+    pen_name: "署名",
+    writing_status: "创作状态",
+  } as Record<ProfileKey, string>,
+  hints: {
+    pen_name: "作者名或笔名",
+    genre: "如历史悬疑",
+    tags: "用顿号分隔",
+    style_summary: "如白描、短句、少议论",
+    tone_preference: "如冷峻、克制",
+    synopsis: "向读者介绍这部作品",
+    serial_form: "如连载、短篇",
+    writing_status: "如构思中、连载中、修订中",
+    main_goal: "主线最终要走向哪里",
+    premise: "故事从怎样的局面开始",
+    theme: "想通过这个故事表达什么",
+    core_selling_point: "故事最吸引读者的地方",
+    target_reader: "希望谁来读",
+    planned_volumes: "卷",
+    target_length: "字",
+  } as Partial<Record<ProfileKey, string>>,
+  missing: "未填写",
+  noBasics: "可补充署名、题材、文风和简介。",
+  noDirection: "可记录故事前提、主题和主线目标。",
+  noTime: "暂无创作记录",
+  cover: "作品封面",
+  addCover: "添加封面",
+  chooseCover: "选择封面",
+  replaceCover: "更换封面",
+  removeCover: "移除封面",
+  imageHint: "PNG、JPG 或 WebP，最多 5 MB",
+  imageError: "这张图片无法使用，请选择 5 MB 以内的 PNG、JPG 或 WebP 图片。",
+  coverUnavailable: "封面读取失败",
+  retry: "重试",
+  loading: "正在读取作品资料…",
+  error: "作品资料暂时无法读取。",
+  saved: "已保存",
+  free: "按需填写，留空不设目标。",
+  conflict: "作品资料已有新版。你的输入已保留，请核对更改后再保存。",
+  recheck: "核对新版",
+  latest: "当前内容",
+  failed: "还无法确认保存结果，输入已保留，请重试。",
+  invalid: "请检查书名和目标数值，修改后再保存。",
+  badTitle: "书名需为 1 至 120 个字。",
+  badCount: "请输入正整数，或留空。",
+  progress: "正文",
+  chapters: "卷章",
+  recent: "最近创作",
+  timestamp: (date: string) => deliveryTime(date, false),
+  words: (n: number) => n.toLocaleString("zh-CN") + " 字",
+  volumes: (n: number) => n.toLocaleString("zh-CN") + " 卷",
+  chaptersCount: (n: number) => n.toLocaleString("zh-CN") + " 章",
+  proseChapters: (n: number) => n + " 章有正文",
+  target: (s: string) => "目标 " + s,
+  author: (name: string) => name + " 著",
+  more: "展开全文",
+  less: "收起",
+  discuss: "和助手梳理",
+  prompt:
+    "请结合这本书已有的作品资料和正文，和我一起梳理故事的核心卖点、前提、主题与主线目标。先讨论，不改作品。",
+  existingDraft: "输入区已有草稿，请先处理草稿。",
+} as const;
+
 export const WORK_DECISIONS = {
   title: "已定取舍",
   linked: "已关联档案",
@@ -634,13 +708,8 @@ export const ARCHIVE = {
   rulesEmpty: "暂无已确认规则或风格约束。",
 
   overviewUnavailable: "暂未取得完整作品概况。",
-  statTotalWords: "已采纳总字数",
-  statChapters: "章节数",
-  statCharacters: "人物档案",
-  statConfirmedSettings: "确认设定",
   profileMainOutline: "全书大纲",
   outlineLoading:"正在读取全书大纲…",
-  outlineExpand:"查看大纲全文",
   outlineFailed:"读取失败，点此重试",
 
   pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",

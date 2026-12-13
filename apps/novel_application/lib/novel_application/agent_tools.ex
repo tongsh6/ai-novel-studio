@@ -208,9 +208,9 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "propose_work_profile",
-        schema_version: "propose_work_profile/v2",
+        schema_version: "propose_work_profile/v3",
         description:
-          "就作品概况或全书规划提出可采纳的修改，只提交拟变更的字段。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
+          "就作品概况或全书规划提出可采纳的修改，只提交拟变更的字段。synopsis 为给读者的作品简介，tags 为标签文本，style_summary 为整体文风，具体规则另用设定。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
         input_schema: %{
           "type" => "object",
           "properties" =>

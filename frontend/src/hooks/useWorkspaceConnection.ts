@@ -8,7 +8,7 @@ import { AgentRuntimeStateSchema } from "../lib/schemas";
 import { refreshSessionFacts, sessionFactsKey } from "../lib/sessions";
 import { createSocket, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
 import { useAppStore } from "../lib/store";
-import { refreshWorkFacts, workFactsKey } from "../lib/works";
+import { refreshWorkFacts, refreshWorkProfile, workFactsKey } from "../lib/works";
 
 export interface WorkspaceConnectionParams {
   workId: string | null;
@@ -77,6 +77,7 @@ export function useWorkspaceConnection({
     onSessionFactsChanged(ch, (change) => {
       if (!current) return;
       void refreshSessionFacts(queryClient, workId);
+      if (change.kind === "author_input") void refreshWorkProfile(queryClient, workId);
       if (change.kind === "adoption" || change.kind === "work_decisions") {
         void refreshWorkFacts(queryClient, workId);
       }

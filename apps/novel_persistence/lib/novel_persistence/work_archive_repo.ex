@@ -18,11 +18,19 @@ defmodule NovelPersistence.WorkArchiveRepo do
   @spec profile(String.t()) :: map()
   def profile(work_id), do: profile(work_id, :full)
 
+  @doc "封面只在作者查看时读取，不随目录或创作请求附带。"
+  def cover(work_id) do
+    from(w in Work, where: w.id == ^work_id, select: w.cover)
+    |> Repo.one()
+    |> NovelDomain.WorkCover.encode()
+  end
+
   def profile(work_id, view) when is_binary(work_id) do
     with_uuid(work_id, %{}, fn uuid ->
       Work
       |> where([w], w.id == ^uuid)
       |> select([w], map(w, ^@profile_columns))
+      |> include_author_fields(view)
       |> Repo.one()
       |> case do
         nil ->
@@ -40,6 +48,14 @@ defmodule NovelPersistence.WorkArchiveRepo do
           end
       end
     end)
+  end
+
+  defp include_author_fields(query, :full), do: query
+
+  defp include_author_fields(query, :overview) do
+    query
+    |> select_merge([w], map(w, ^WorkProfile.author_fields()))
+    |> select_merge([w], %{has_cover: not is_nil(w.cover)})
   end
 
   @doc "同一真实作品的设计与目录快照；不读取正文、不写入数据。"
@@ -160,6 +176,12 @@ defmodule NovelPersistence.WorkArchiveRepo do
     }
   end
 
+  # 页签只计两栏真正能看见的对象，独立于可召回记忆总量。
+  defp setting_count(work) do
+    types = WorldSetting.rule_types() ++ WorldSetting.foreshadowing_types()
+    current_memory_query(work) |> where([m], m.type in ^types) |> Repo.aggregate(:count)
+  end
+
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id) do
     read = fn ->
@@ -170,6 +192,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
         {:ok,
          reading
          |> Map.merge(asset_counts(uuid))
+         |> Map.put(:settings, setting_count(uuid))
          |> Map.put(:drafts_total, count_for(Draft, uuid))}
       else
         :error -> {:error, :work_not_found}

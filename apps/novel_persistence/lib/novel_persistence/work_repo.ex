@@ -6,10 +6,11 @@ defmodule NovelPersistence.WorkRepo do
   discard），不让 web 层直接触碰 schema。
   """
 
-  import Ecto.Query, only: [order_by: 3, where: 3]
+  import Ecto.Query, only: [order_by: 3, where: 3, select_merge: 3]
 
   alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.Repo
+  alias NovelDomain.WorkProfileEdit
+  alias NovelPersistence.{Repo, InteractionRepo}
   alias NovelPersistence.Schemas.Work
 
   @inactive_statuses [AdoptionStatus.discarded(), AdoptionStatus.archived()]
@@ -61,6 +62,48 @@ defmodule NovelPersistence.WorkRepo do
   def get(id) when is_binary(id) do
     Repo.get(Work, id)
   end
+
+  @doc "沿作者操作的即时写事务更新当前资料并记录对应版本。"
+  def edit_profile(%{status: "ACTIVE"} = session, input) do
+    with {:ok, edit} <- WorkProfileEdit.prepare(input) do
+      case InteractionRepo.profile_submission(session.work_id, session.id, edit.key) do
+        nil -> commit_edit(session, edit)
+        row -> replay_edit(row, edit)
+      end
+    end
+  end
+
+  def edit_profile(_, _), do: {:error, :session_read_only}
+
+  defp replay_edit(row, edit) do
+    if get_in(row.content, ["author_decision", "fingerprint"]) == edit.fingerprint,
+      do: saved(row, true),
+      else: {:error, :submission_conflict}
+  end
+
+  defp commit_edit(session, edit) do
+    query =
+      if Map.has_key?(edit.changes, :cover),
+        do: select_merge(Work, [w], %{cover: w.cover}),
+        else: Work
+
+    with %Work{} = work <- Repo.get(query, session.work_id),
+         :ok <- WorkProfileEdit.check(edit, work),
+         {:ok, updated} <-
+           work
+           |> Work.changeset(edit.changes)
+           |> Repo.update(stale_error_field: :revision, log: false),
+         {:ok, row} <- InteractionRepo.record_profile_edit(session, edit, work, updated) do
+      saved(row, false)
+    else
+      nil -> {:error, :work_not_found}
+      {:error, %Ecto.Changeset{}} -> {:error, :invalid_work_profile}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp saved(row, duplicate),
+    do: {:ok, %{action_status: "profile_saved", receipt_id: row.id, duplicate: duplicate}}
 
   @doc "Rename a work title."
   @spec rename(Work.t(), String.t()) :: {:ok, Work.t()} | {:error, Ecto.Changeset.t()}

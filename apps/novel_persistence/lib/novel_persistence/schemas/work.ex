@@ -25,6 +25,12 @@ defmodule NovelPersistence.Schemas.Work do
     field(:core_selling_point, :string)
     field(:target_reader, :string)
     field(:tone_preference, :string)
+    field(:pen_name, :string)
+    field(:tags, :string)
+    field(:style_summary, :string)
+    field(:synopsis, :string)
+    field(:writing_status, :string)
+    field(:cover, :binary, load_in_query: false, redact: true)
     # NEM-GAP-01（CA01/08 §8 序位4）：创作向顶层锚——前提/主题/主线目标
     field(:premise, :string)
     field(:theme, :string)
@@ -48,23 +54,11 @@ defmodule NovelPersistence.Schemas.Work do
   @doc false
   def changeset(work, attrs) do
     work
-    |> cast(attrs, [
-      :title,
-      :genre,
-      :status,
-      :core_selling_point,
-      :target_reader,
-      :tone_preference,
-      :premise,
-      :theme,
-      :main_goal,
-      :target_length,
-      :planned_volumes,
-      :serial_form,
-      :planning_direction,
-      :adopted_at,
-      :revision
-    ])
+    |> cast(
+      attrs,
+      NovelDomain.WorkProfile.editable_fields() ++
+        [:status, :planning_direction, :adopted_at, :revision]
+    )
     |> update_change(:title, &trim_title/1)
     |> maybe_optimistic_lock(work)
     |> validate_required([:title, :status])

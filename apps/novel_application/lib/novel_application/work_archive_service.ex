@@ -40,7 +40,21 @@ defmodule NovelApplication.WorkArchiveService do
 
   def decision_source(work_id, revision), do: WorkDecisionRepo.source(work_id, revision)
 
-  def overview(work_id), do: WorkArchiveRepo.profile(work_id, :overview)
+  def overview(work_id, session_id) do
+    profile = WorkArchiveRepo.profile(work_id, :overview)
+
+    actions =
+      case NovelPersistence.WorkSessionRepo.get_by_work(work_id, session_id) do
+        %{status: "ACTIVE"} -> [NovelDomain.WorkProfileEdit.offer(profile)]
+        _ -> []
+      end
+
+    profile
+    |> Map.put(:available_actions, actions)
+    |> Map.put(:last_created_at, NovelPersistence.InteractionRepo.last_creation(work_id))
+  end
+
+  def cover(work_id), do: WorkArchiveRepo.cover(work_id)
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id), do: WorkArchiveRepo.profile(work_id)

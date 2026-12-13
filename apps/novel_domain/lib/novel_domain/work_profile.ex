@@ -2,12 +2,19 @@ defmodule NovelDomain.WorkProfile do
   @moduledoc "作品概况和全书规划共用的可提议字段、可写内容与版本范围。"
 
   @text ~w(title genre core_selling_point premise theme main_goal target_reader tone_preference)a
+  @literary [:tags, :style_summary, :synopsis]
+  @author_only [:pen_name, :writing_status]
   @counts [:target_length, :planned_volumes]
   @planning [:serial_form | @counts]
-  @fields @text ++ @planning
+  @fields @text ++ @literary ++ @planning
   @keys Map.new(@fields, &{Atom.to_string(&1), &1})
   # 经过桌面 JSON 往返的数量必须仍是同一个整数。
   @max_exact_integer 9_007_199_254_740_991
+
+  @direct Map.new(@author_only ++ [:cover], &{Atom.to_string(&1), &1}) |> Map.merge(@keys)
+
+  def author_fields, do: @author_only
+  def editable_fields, do: Map.values(@direct)
 
   @spec fields() :: [atom()]
   def fields, do: @fields
@@ -28,12 +35,12 @@ defmodule NovelDomain.WorkProfile do
     end)
   end
 
-  @doc "未设规划不改变已有材料的内容身份，已设规划随概况一起核对。"
+  @doc "空规划和未填的补充资料不使旧稿失效。封面、署名与管理状态不参与文学材料版本。"
   @spec version_values(map()) :: map()
   def version_values(profile) do
     profile
     |> Map.take([:id | @fields])
-    |> Map.reject(fn {key, value} -> key in @planning and is_nil(value) end)
+    |> Map.reject(fn {key, value} -> key in (@planning ++ @literary) and is_nil(value) end)
   end
 
   @doc "一次裁决只包含明确提出的字段。作者数字选段在原候选中仍保留原文。"
@@ -50,6 +57,32 @@ defmodule NovelDomain.WorkProfile do
   end
 
   def changes(_, _), do: {:error, :invalid_work_profile}
+
+  @doc "直接保存允许作者清空可选字段。创作提案仍只提交具体值。"
+  def edit(fields) when is_map(fields) and map_size(fields) > 0 do
+    Enum.reduce_while(fields, {:ok, %{}}, fn {name, value}, {:ok, attrs} ->
+      key = @direct[name]
+
+      case edited_value(key, value) do
+        {:ok, normalized} -> {:cont, {:ok, Map.put(attrs, key, normalized)}}
+        :invalid -> {:halt, {:error, :invalid_work_profile}}
+      end
+    end)
+  end
+
+  def edit(_), do: {:error, :invalid_work_profile}
+
+  defp edited_value(nil, _), do: :invalid
+  defp edited_value(:title, nil), do: :invalid
+  defp edited_value(_, nil), do: {:ok, nil}
+  defp edited_value(:cover, value), do: NovelDomain.WorkCover.decode(value)
+
+  defp edited_value(key, value) do
+    case field_value(key, value, :direct) do
+      nil -> :invalid
+      normalized -> {:ok, normalized}
+    end
+  end
 
   defp field_value(nil, _, _), do: nil
 

@@ -39,7 +39,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
-import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
+import { COMMON, SETTINGS, WORKBENCH,PROFILE } from "../../lib/copy";
 import { currentCreationTarget } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
@@ -704,6 +704,18 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
+            readOnlySession={readOnlySession}
+            sessionId={sessionId}
+            hasDraft={!!inputText.trim()}
+            onDiscussProfile={
+              readOnlySession
+                ? undefined
+                : () => {
+                    if (inputText.trim()) return;
+                    setInputText(PROFILE.prompt);
+                    composerRef.current?.focus();
+                  }
+            }
             decisions={decisions}
             channel={channel}
             workId={activeWork?.id ?? null}
@@ -714,7 +726,11 @@ export function WorkbenchScreen() {
             editing={readOnlySession ? undefined : editing}
             structureActionsReady={factsReady && !readOnlySession}
             pendingActionKey={pendingActionKey}
-            onAdoption={readOnlySession ? undefined : (action, body) => void handleAuthorDecision(action, body)}
+            onAdoption={
+              readOnlySession
+                ? undefined
+                : (action, body) => void handleAuthorDecision(action, body)
+            }
             onCorrectChapter={(action) => void handleAuthorDecision(action)}
           />
         )}

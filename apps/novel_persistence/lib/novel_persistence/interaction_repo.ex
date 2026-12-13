@@ -276,6 +276,42 @@ defmodule NovelPersistence.InteractionRepo do
     end)
   end
 
+  @doc "最近一次实际作者输入或作品操作。只打开书或回看对话不产生创作记录。"
+  def last_creation(work) do
+    from(i in Interaction,
+      where: i.workspace_id == ^work,
+      where:
+        i.role == "user" or
+          (i.role == "system" and i.source_type in ["audit_event", "artifact"] and
+             not is_nil(fragment("json_extract(?, '$.author_decision')", i.content))),
+      select: max(i.inserted_at)
+    )
+    |> Repo.one()
+  end
+
+  def profile_submission(work, session, key) do
+    Repo.get_by(Interaction,
+      workspace_id: work,
+      session_id: session,
+      role: "system",
+      source_type: "audit_event",
+      turn_id: key
+    )
+  end
+
+  def record_profile_edit(session, edit, before, updated) do
+    fact = NovelDomain.WorkProfileEdit.record(edit, before, updated)
+
+    record_author_decision(
+      session.work_id,
+      session.id,
+      edit.key,
+      "audit_event",
+      "work:" <> session.work_id,
+      fact
+    )
+  end
+
   defp record_author_decision(work_id, session_id, action_id, source_type, source_ref, fact) do
     %Interaction{}
     |> Interaction.changeset(%{

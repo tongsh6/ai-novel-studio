@@ -180,7 +180,7 @@ config :novel_web, NovelWeb.Endpoint,
 
 config :phoenix,
   json_library: Jason,
-  filter_parameters: ["password", "api_key", "apiKey", "authorization", "secret"]
+  filter_parameters: ["password", "api_key", "apiKey", "authorization", "secret", "cover"]
 
 # Ecto: novel_persistence Repo 注册 + 默认 migrations 路径。
 # 数据库连接细节按环境拆到 dev.exs / test.exs / runtime.exs。

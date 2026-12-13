@@ -117,7 +117,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
   test "概览不读取取舍，过程只核当前回执，原话按版本取，跨作品不可取", %{work: work} do
     session = decide(work)
-    summary = WorkArchiveService.overview(work)
+    summary = WorkArchiveService.overview(work, session)
     refute Map.has_key?(summary, :active_work_decisions)
     assert WorkDecisionRepo.count(work) == 3
     refute Map.has_key?(summary, :main_outline_text)

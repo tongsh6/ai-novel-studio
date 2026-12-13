@@ -289,7 +289,14 @@ defmodule NovelWeb.WorkspaceChannel do
 
   def handle_in("get_work_profile", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
-      {:reply, {:ok, WorkArchiveService.overview(work_id)}, socket}
+      {_, session_id} = scope(socket)
+      {:reply, {:ok, WorkArchiveService.overview(work_id, session_id)}, socket}
+    end
+  end
+
+  def handle_in("get_work_cover", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, %{work_id: work_id, cover: WorkArchiveService.cover(work_id)}}, socket}
     end
   end
 

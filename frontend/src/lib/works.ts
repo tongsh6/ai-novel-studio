@@ -6,6 +6,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { apiBaseUrl } from "./env";
+import {getWorkProfile} from "./socket";
 
 export interface WorkDto {
   id: string;
@@ -118,6 +119,15 @@ export function workFactQuery<T>(
       return data;
     },
   });
+}
+
+// 作者输入会更新最近创作时间。只刷新这本书的概览，不触发正文和封面的重新读取。
+const PROFILE_FACET="profile";
+export function workProfileQuery(channel:Channel|null,workId:string|null,sessionId:string|null){
+  return workFactQuery(channel,workId,[PROFILE_FACET,sessionId],getWorkProfile);
+}
+export function refreshWorkProfile(client:QueryClient,workId:string){
+  return client.invalidateQueries({queryKey:[...workFactsKey(workId),PROFILE_FACET]});
 }
 
 export async function refreshWorkFacts(client: QueryClient, workId: string) {

@@ -408,6 +408,12 @@ defmodule NovelPersistence.AdoptionRepository do
           type = field(action, :action_type)
 
           cond do
+            type == NovelDomain.WorkProfileEdit.type() ->
+              NovelPersistence.WorkRepo.edit_profile(
+                session,
+                InteractionRepo.stringify_keys(action)
+              )
+
             NovelDomain.WorkDecisionAction.supports?(type) ->
               WorkDecisionRepo.act(
                 session,

@@ -313,6 +313,7 @@ describe("socket client", () => {
       drafts_accepted: 1,
       characters: 2,
       memory_items: 1,
+      settings: 1,
     });
     expect((await getWorkStats(statsMock.channel, "w1")).chapters).toBe(1);
 

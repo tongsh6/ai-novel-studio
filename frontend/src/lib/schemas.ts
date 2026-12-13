@@ -707,24 +707,57 @@ export const ChapterContentSchema = z.object({
 });
 export type ChapterContent = z.infer<typeof ChapterContentSchema>;
 
-export const WorkProfileSchema = z.object({
-  id: z.string().min(1),
+const EditableProfileSchema = z.object({
+  pen_name: z.string().nullable(),
+  synopsis: z.string().nullable(),
+  tags: z.string().nullable(),
+  style_summary: z.string().nullable(),
+  writing_status: z.string().nullable(),
   title: z.string(),
   genre: z.string().nullable(),
   premise: z.string().nullable(),
   theme: z.string().nullable(),
   main_goal: z.string().nullable(),
-  has_main_outline: z.boolean(),
   core_selling_point: z.string().nullable(),
   target_reader: z.string().nullable(),
   tone_preference: z.string().nullable(),
   planned_volumes: z.number().int().nullable(),
   target_length: z.number().int().nullable(),
   serial_form: z.string().nullable(),
+});
+export const ProfileKey = EditableProfileSchema.keyof().enum;
+export type ProfileKey = keyof typeof ProfileKey;
+export type ProfileChanges = Partial<z.infer<typeof EditableProfileSchema>> & {
+  cover?: string | null;
+};
+const EditProfileActionSchema = z.object({
+  action_type: z.literal("edit_work_profile"),
+  action_id: z.string().min(1),
+  revision: FactCountSchema,
+});
+export type EditProfileAction = z.infer<typeof EditProfileActionSchema>;
+export const ProfileReceiptSchema = z.object({
+  received: z.literal(true),
+  action_status: z.literal("profile_saved"),
+  receipt_id: z.string().min(1),
+  duplicate: z.boolean(),
+});
+export const CoverReplySchema = z.object({
+  work_id: z.string().min(1),
+  cover: z.string().nullable(),
+});
+export const WorkProfileSchema = EditableProfileSchema.extend({
+  id: z.string().min(1),
+  has_main_outline: z.boolean(),
+  has_cover: z.boolean(),
+  available_actions: z.array(EditProfileActionSchema),
+  last_created_at: z.iso.datetime().nullable(),
   status: z.string(),
   revision: FactCountSchema,
   updated_at: z.string(),
-});
+}).refine((profile) =>
+  profile.available_actions.every((action) => action.revision === profile.revision),
+);
 export type WorkProfile = z.infer<typeof WorkProfileSchema>;
 
 export const WorkStatsSchema = z.object({
@@ -739,6 +772,7 @@ export const WorkStatsSchema = z.object({
   chapters_with_prose: FactCountSchema,
   drafts_total: FactCountSchema,
   drafts_accepted: FactCountSchema,
+  settings:FactCountSchema,
   characters: FactCountSchema,
   memory_items: FactCountSchema,
 });

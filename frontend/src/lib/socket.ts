@@ -14,6 +14,7 @@ import {
   CandidateMaterialsSchema,
   type CandidateMaterials,
   WorkProfileSchema,
+  ProfileReceiptSchema, CoverReplySchema, type EditProfileAction, type ProfileChanges,
   WorkStatsSchema,
   type TocData,
   type ChapterContent,
@@ -644,6 +645,37 @@ export function getRules(channel: Channel, workId: string): Promise<MemoryItemDa
       .receive("error", (error) => reject(new Error(String(error))))
       .receive("timeout", () => reject(new Error("get_rules timeout")));
   });
+}
+
+export async function getWorkCover(channel: Channel, workId: string) {
+  const result = await readFact(channel, "get_work_cover", { work_id: workId }, CoverReplySchema);
+  if (result.work_id !== workId) throw new AgentCommandError("scope_mismatch");
+  return result.cover;
+}
+
+export function saveWorkProfile(
+  channel: Channel,
+  workId: string,
+  sessionId: string,
+  action: EditProfileAction,
+  submissionId: string,
+  fields: ProfileChanges,
+) {
+  if (channel.state !== "joined") throw new AgentCommandError("connection_lost");
+  return readFact(
+    channel,
+    "author_action",
+    {
+      action: {
+        ...action,
+        work_id: workId,
+        session_id: sessionId,
+        submission_id: submissionId,
+        fields,
+      },
+    },
+    ProfileReceiptSchema,
+  );
 }
 
 export function getWorkProfile(channel: Channel, workId: string): Promise<WorkProfile> {

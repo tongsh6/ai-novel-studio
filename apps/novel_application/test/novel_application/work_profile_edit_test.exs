@@ -1,0 +1,162 @@
+defmodule NovelApplication.WorkProfileEditTest do
+  use ExUnit.Case, async: false
+  alias Ecto.Adapters.SQL.Sandbox
+  alias NovelApplication.{AdoptionService, WorkArchiveService, WorkService, WorkSessionService}
+  alias NovelPersistence.{Repo, CreativeMaterialRepo}
+  alias NovelDomain.WorkProfile
+
+  @cover "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+  setup do
+    owner = Sandbox.start_owner!(Repo, shared: true)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
+    {:ok, work} = WorkService.create(%{title: "渡口", genre: "悬疑"})
+    {:ok, session} = WorkSessionService.ensure_active(work.id)
+    %{work: work.id, session: session.id}
+  end
+
+  defp edit(%{work: w, session: s}, fields, id) do
+    [action] = WorkArchiveService.overview(w, s).available_actions
+    Map.merge(action, %{"submission_id" => id, "fields" => fields})
+  end
+
+  defp save(%{work: w, session: s}, action), do: AdoptionService.handle_action(w, s, action)
+
+  test "作者直接保存只作用于差异，旧窗口和重试都不能覆盖后来的内容", %{work: w, session: s} = env do
+    initial = WorkArchiveService.overview(w, s)
+    assert is_nil(initial.last_created_at)
+
+    first =
+      edit(
+        env,
+        %{
+          "title" => "北岸",
+          "synopsis" => "第一行。\n第二行。",
+          "planned_volumes" => 2,
+          "style_summary" => "少用形容词",
+          "tags" => "渡口、旧案"
+        },
+        "a"
+      )
+
+    stale = edit(env, %{"genre" => "推理"}, "b")
+
+    assert {:ok, %{action_status: "profile_saved", duplicate: false, receipt_id: receipt}} =
+             save(env, first)
+
+    updated = WorkArchiveService.overview(w, s)
+
+    assert updated.revision == initial.revision + 1 and updated.title == "北岸" and
+             updated.genre == "悬疑"
+
+    assert updated.planned_volumes == 2 and updated.synopsis == "第一行。\n第二行。"
+    assert updated.status == initial.status
+    assert updated.last_created_at
+    assert {:ok, _} = WorkService.mark_opened(w)
+    assert updated.last_created_at == WorkArchiveService.overview(w, s).last_created_at
+    assert {:error, :revision_conflict} = save(env, stale)
+    assert {:ok, _} = save(env, edit(env, %{"synopsis" => nil}, "c"))
+    assert {:ok, %{duplicate: true, receipt_id: ^receipt}} = save(env, first)
+
+    assert {:error, :submission_conflict} =
+             save(env, Map.put(first, "fields", %{"genre" => "散文"}))
+
+    assert is_nil(WorkArchiveService.overview(w, s).synopsis)
+    assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(w, "profile")
+    assert data["style_summary"] == "少用形容词" and data["tags"] == "渡口、旧案"
+    assert {:ok, view} = WorkSessionService.show(w, s)
+    assert view.inbox_pending_adoptions == [] and view.transcript == []
+  end
+
+  test "封面、署名、创作状态只在作者侧生效，不能改变已有文学材料版本", %{work: w, session: s} = env do
+    version = fn -> CreativeMaterialRepo.version("profile", WorkArchiveService.profile(w)) end
+    before = version.()
+    attrs = %{"pen_name" => "南岸", "writing_status" => "修订中", "cover" => @cover}
+    assert {:ok, _} = save(env, edit(env, attrs, "cover"))
+
+    assert %{pen_name: "南岸", writing_status: "修订中", has_cover: true} =
+             WorkArchiveService.overview(w, s)
+
+    assert WorkArchiveService.cover(w) == @cover
+    assert version.() == before
+    assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(w, "profile")
+    refute Enum.any?(Map.keys(attrs), &Map.has_key?(data, &1))
+
+    for key <- Map.keys(attrs),
+        do:
+          assert(
+            {:error, :invalid_work_profile} == WorkProfile.changes(%{key => attrs[key]}, :model)
+          )
+
+    assert {:ok, _} = save(env, edit(env, %{"cover" => nil}, "clear"))
+    assert is_nil(WorkArchiveService.cover(w))
+    assert {:ok, _} = save(env, edit(env, %{"theme" => "遗忘"}, "theme"))
+    refute version.() == before
+  end
+
+  test "新署名不影响待选规划，作者改了规划后不能静默采纳旧版", %{work: w, session: s} = env do
+    alias NovelAgent.Provider.Stub
+    alias NovelApplication.AuthoringAgent
+    alias NovelPersistence.AdoptionRepository
+    {:ok, _} = AuthoringAgent.subscribe(w)
+    on_exit(fn -> Stub.clear_handler() end)
+
+    Stub.set_handler(fn request ->
+      if "plan" in NovelCommon.RequestIR.call_ids(request.messages) do
+        {:ok, %{content: "请核对规划。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "plan",
+               name: "propose_work_profile",
+               arguments: %{"planned_volumes" => 2, "synopsis" => "关于一场大雨的故事。"}
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, _} = AuthoringAgent.start_turn(%{work_id: w, text: "拟一份两卷规划与简介。"})
+    assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+
+    actions = fn ->
+      [pending] = AdoptionRepository.inbox(w).pending_adoptions
+      pending["available_actions"]
+    end
+
+    accept = Enum.find(actions.(), &(&1["action_type"] == "accept"))
+    assert accept
+    assert {:ok, _} = save(env, edit(env, %{"pen_name" => "南岸"}, "author"))
+    assert accept in actions.()
+    assert {:ok, _} = save(env, edit(env, %{"planned_volumes" => 3}, "plan"))
+    assert Enum.any?(actions.(), &(&1["discussion_reason"] == "work_profile_review_required"))
+    assert {:error, :adoption_action_unavailable} = AdoptionService.handle_action(w, s, accept)
+    assert %{planned_volumes: 3, synopsis: nil} = WorkArchiveService.profile(w)
+  end
+
+  test "只读会话、跨书、非法字段与非法数值不写入", %{work: w, session: s} = env do
+    initial = WorkArchiveService.overview(w, s)
+
+    for bad <- [
+          %{"status" => "ACCEPTED"},
+          %{"target_length" => -1},
+          %{"planned_volumes" => 1.2},
+          %{"title" => " "},
+          %{"cover" => "data:image/png;base64,AAAA"}
+        ] do
+      assert {:error, _} = save(env, edit(env, bad, "invalid"))
+    end
+
+    assert initial == WorkArchiveService.overview(w, s)
+    old = edit(env, %{"genre" => "科幻"}, "stale")
+    {:ok, another} = WorkService.create(%{title: "西山"})
+    {:ok, other} = WorkSessionService.ensure_active(another.id)
+    assert {:error, _} = AdoptionService.handle_action(another.id, other.id, old)
+    {:ok, _} = WorkSessionService.create(w)
+    assert WorkArchiveService.overview(w, s).available_actions == []
+    assert {:error, :session_read_only} = save(env, old)
+    assert WorkArchiveService.profile(w).genre == "悬疑"
+  end
+end

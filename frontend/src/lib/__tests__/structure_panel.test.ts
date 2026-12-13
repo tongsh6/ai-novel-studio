@@ -6,7 +6,7 @@ import { ArchiveDrawer } from "../../components/archive/ArchiveDrawer";
 import type { Channel } from "phoenix";
 import type { TocData, TocChapter, StructureCorrectionAction } from "../schemas";
 import { workTocQuery } from "../readingProjectionQuery";
-import { workFactsKey } from "../works";
+import { workFactsKey, workProfileQuery } from "../works";
 
 describe("ArchiveDrawer", () => {
   it("renders archive tabs and pending adoption count badge", () => {
@@ -133,8 +133,32 @@ describe("ArchiveDrawer", () => {
     };
     client.setQueryData(workTocQuery(channel, "w1").queryKey, toc);
     const facts = workFactsKey("w1");
+    const profile = {
+      id: "w1",
+      title: "渡口",
+      status: "TENTATIVE",
+      revision: 1,
+      updated_at: "2026-12-13T09:00:00Z",
+      genre: null,
+      pen_name: null,
+      synopsis: null,
+      style_summary: null,
+      tags: null,
+      writing_status: null,
+      premise: null,
+      theme: null,
+      main_goal: null,
+      core_selling_point: null,
+      target_reader: null,
+      tone_preference: null,
+      last_created_at: null,
+      has_main_outline: false,
+      has_cover: false,
+      available_actions: [],
+    };
     client.setQueryData([...facts, "stats"], { volumes: 1, words_total: 0 });
-    client.setQueryData([...facts, "profile"], {
+    client.setQueryData(workProfileQuery(channel, "w1", null).queryKey, {
+      ...profile,
       planned_volumes: 3,
       target_length: 160000,
       serial_form: "短篇连作",
@@ -162,7 +186,8 @@ describe("ArchiveDrawer", () => {
     expect(live).toContain("短篇连作");
     expect(live).toContain("另一空章");
     expect(live.match(/移出目录/g)).toHaveLength(1);
-    client.setQueryData([...facts, "profile"], {
+    client.setQueryData(workProfileQuery(channel, "w1", null).queryKey, {
+      ...profile,
       planned_volumes: null,
       target_length: null,
       serial_form: null,

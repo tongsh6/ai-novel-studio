@@ -1,6 +1,7 @@
 // Design: docs/design/ui/43-structure-panel.md §3、§5.0.0, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
 import { useState } from "react";
+import { WorkOverview } from "./WorkOverview";
 import type { WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { DecisionLookup } from "../../lib/workDecisions";
 import { DecisionShelf, DecisionSearch, RelatedDecisions } from "./DecisionShelf";
@@ -11,8 +12,6 @@ import {
   getCharacters,
   getForeshadowing,
   getRules,
-  getWorkProfile,
-  getMainOutline,
   getWorkStats,
   type CharacterData,
   type MemoryItemData,
@@ -26,15 +25,14 @@ import type {
 import {
   ARCHIVE,
   COMMON,
-  WORKBENCH,
+  PROFILE,
   WORK_DECISIONS,
   bookPlanSummary,
-  profileValue,
   settingTypeName,
 } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
-import { workFactQuery } from "../../lib/works";
+import { workFactQuery, workProfileQuery } from "../../lib/works";
 import { AdoptionDecisionInbox } from "../shared/AdoptionDecisionInbox";
 import type { CandidateEditing } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
@@ -81,6 +79,10 @@ export interface ArchiveDrawerProps {
   decisions?: WorkDecisionsController;
   channel: Channel | null;
   workId: string | null;
+  sessionId?: string | null;
+  readOnlySession?: boolean;
+  onDiscussProfile?: () => void;
+  hasDraft?: boolean;
   pendingAdoptions: AdoptionInboxEntry[];
   pendingDecisionCount: number;
   adoptionReady: boolean;
@@ -92,40 +94,14 @@ export interface ArchiveDrawerProps {
   onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
-function MainOutline({ channel, workId }: Pick<ArchiveDrawerProps, "channel" | "workId">) {
-  const [open, setOpen] = useState(false);
-  const outline = useQuery(
-    workFactQuery(open ? channel : null, workId, "main_outline", getMainOutline),
-  );
-  return (
-    <div className={styles.profileRow}>
-      <dt>{ARCHIVE.profileMainOutline}</dt>
-      <dd>
-        <details
-          className={styles.volumeBlueprint}
-          onToggle={(event) => setOpen(event.currentTarget.open)}
-        >
-          <summary>{ARCHIVE.outlineExpand}</summary>
-          {open &&
-            (outline.isError ? (
-              <Button variant="ghost" onClick={() => void outline.refetch()}>
-                {ARCHIVE.outlineFailed}
-              </Button>
-            ) : outline.data ? (
-              <MarkdownText text={outline.data} />
-            ) : (
-              ARCHIVE.outlineLoading
-            ))}
-        </details>
-      </dd>
-    </div>
-  );
-}
-
 export function ArchiveDrawer({
   decisions,
   channel,
   workId,
+  sessionId = null,
+  readOnlySession = false,
+  onDiscussProfile,
+  hasDraft,
   pendingAdoptions,
   pendingDecisionCount,
   adoptionReady,
@@ -143,9 +119,10 @@ export function ArchiveDrawer({
   } | null>(null);
   const { openReading } = useAppStore();
   const tocQuery = useQuery(workTocQuery(tab === "toc" ? channel : null, workId));
-  const profileQuery = useQuery(workFactQuery(channel, workId, "profile", getWorkProfile));
+  const profileQuery = useQuery(workProfileQuery(channel, workId, sessionId));
   const statsQuery = useQuery(workFactQuery(channel, workId, "stats", getWorkStats));
   const profile = profileQuery.data;
+  const counts = statsQuery.isSuccess && !statsQuery.isStale ? statsQuery.data : undefined;
   const plan = profile && statsQuery.data ? bookPlanSummary(profile, statsQuery.data) : "";
   const charactersQuery = useQuery(
     workFactQuery(tab === "characters" ? channel : null, workId, "characters", getCharacters),
@@ -185,11 +162,12 @@ export function ArchiveDrawer({
           <TabsTrigger value="toc">{ARCHIVE.tabToc}</TabsTrigger>
           <TabsTrigger value="characters">
             {ARCHIVE.tabCharacters}
-            {statsQuery.data && !statsQuery.isStale && !statsQuery.isError
-              ? ` (${statsQuery.data.characters})`
-              : ""}
+            {counts?.characters ? " " + counts.characters : ""}
           </TabsTrigger>
-          <TabsTrigger value="settings">{ARCHIVE.tabSettings}</TabsTrigger>
+          <TabsTrigger value="settings">
+            {ARCHIVE.tabSettings}
+            {counts?.settings ? " " + counts.settings : ""}
+          </TabsTrigger>
           <TabsTrigger value="pending" accent={adoptionReady && pendingDecisionCount > 0}>
             {ARCHIVE.tabPending}
             {adoptionReady && pendingDecisionCount > 0
@@ -366,47 +344,38 @@ export function ArchiveDrawer({
           </TabsContent>
 
           <TabsContent value="overview">
-            {(!statsQuery.data || !profileQuery.data) && (
-              <div className={styles.cardDesc}>{ARCHIVE.overviewUnavailable}</div>
-            )}
-            {statsQuery.data && (
-              <div className={styles.overview}>
-                <div className={styles.overviewItem}>
-                  <span className={styles.overviewLabel}>{ARCHIVE.statTotalWords}</span>
-                  <span className={styles.overviewValueAccent}>
-                    {statsQuery.data.words_total.toLocaleString()}
-                  </span>
-                </div>
-                <div className={styles.overviewItem}>
-                  <span className={styles.overviewLabel}>{ARCHIVE.statChapters}</span>
-                  <span className={styles.overviewValue}>{statsQuery.data.chapters}</span>
-                </div>
-                <div className={styles.overviewItem}>
-                  <span className={styles.overviewLabel}>{ARCHIVE.statCharacters}</span>
-                  <span className={styles.overviewValue}>{statsQuery.data.characters}</span>
-                </div>
-                <div className={styles.overviewItem}>
-                  <span className={styles.overviewLabel}>{ARCHIVE.statConfirmedSettings}</span>
-                  <span className={styles.overviewValue}>{statsQuery.data.memory_items}</span>
-                </div>
+            {profile ? (
+              <WorkOverview
+                key={JSON.stringify([workId, sessionId])}
+                book={profile}
+                stats={statsQuery.data}
+                channel={channel}
+                session={sessionId}
+                writable={!!sessionId && !readOnlySession}
+                ready={
+                  adoptionReady &&
+                  !profileQuery.isFetching &&
+                  !profileQuery.isStale &&
+                  !profileQuery.isError
+                }
+                onDiscuss={onDiscussProfile}
+                hasDraft={hasDraft}
+              />
+            ) : (
+              <div className={styles.cardDesc}>
+                {profileQuery.isPending ? PROFILE.loading : PROFILE.error}
               </div>
             )}
-
-            {profile && (
-              <dl className={styles.profileRows}>
-                {WORKBENCH.workProfileFields.map(([key, label]) => {
-                  const value = profileValue(key, profile[key]);
-                  return (
-                    value && (
-                      <div className={styles.profileRow} key={key}>
-                        <dt>{label}</dt>
-                        <dd>{key === "theme" ? <MarkdownText text={value} /> : value}</dd>
-                      </div>
-                    )
-                  );
-                })}
-                {profile.has_main_outline && <MainOutline channel={channel} workId={workId} />}
-              </dl>
+            {(profileQuery.isError || statsQuery.isError) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  void profileQuery.refetch();
+                  void statsQuery.refetch();
+                }}
+              >
+                {PROFILE.retry}
+              </Button>
             )}
           </TabsContent>
 

@@ -1,0 +1,130 @@
+/* Design: docs/design/ui/43-structure-panel.md §4.1，48-design-system-and-tokens.md §3–§4 */
+.overview {
+  display: grid;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--fg-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.overview section {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.overview section + section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.heading h3 {
+  font-size: var(--text-base);
+  font-weight: 600;
+  margin: 0;
+}
+.heading button {
+  color: var(--fg-accent);
+}
+.identity {
+  display: grid;
+  grid-template-columns: calc(var(--space-5) * 4) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: center;
+  width: 100%;
+}
+.cover,
+.identity .binding {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2/3;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+.cover {
+  background: var(--surface-subtle);
+  box-shadow: var(--shadow-sm);
+}
+.identity .binding {
+  padding: var(--space-1);
+  flex-direction: column;
+  border: 1px dashed var(--border-strong);
+  color: var(--fg-secondary);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.identity .binding:hover {
+  color: var(--fg-accent);
+  background: var(--surface-hover);
+}
+.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.info {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+  color: var(--fg-secondary);
+}
+.info h2 {
+  font: 600 var(--text-xl)/var(--leading-tight) var(--font-serif);
+  margin: 0 0 var(--space-1);
+  color: var(--fg-primary);
+}
+.tags,
+.goal,
+.saved {
+  color: var(--fg-accent);
+}
+.goal {
+  margin-left: var(--space-3);
+}
+.synopsis {
+  width: 100%;
+  line-height: var(--leading-prose);
+  font-size: var(--text-base);
+}
+.details {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  width: 100%;
+}
+.details > div {
+  display: contents;
+}
+.details dt,
+.hint {
+  color: var(--fg-secondary);
+  margin: 0;
+}
+.details dd {
+  margin: 0;
+  min-width: 0;
+}
+.clamp,
+.full {
+  white-space: pre-wrap;
+}
+.outline {
+  width: 100%;
+}
+.outline summary {
+  color: var(--fg-accent);
+  cursor: pointer;
+}
+.saved {
+  margin-right: auto;
+  padding-inline: var(--space-2);
+  font-size: var(--text-xs);
+}
