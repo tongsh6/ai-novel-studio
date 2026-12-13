@@ -145,6 +145,101 @@ defmodule NovelApplication.AdoptionServiceTest do
     Agent.stop(step_counter)
   end
 
+  test "a late reconsideration keeps its original basis and a busy retry consumes no edit", %{
+    work: work
+  } do
+    alias NovelApplication.{SessionHistory, WorkArchiveService}
+    alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, DataCase, InteractionRepo}
+
+    {row, _} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "character_seed",
+        title: "送信人",
+        payload: %{"name" => "送信人"}
+      })
+
+    inbox = fn -> AdoptionRepository.inbox(work.id).pending_adoptions end
+    [idea] = inbox.()
+
+    action = fn entry, type ->
+      Enum.find(entry["available_actions"], &(&1["action_type"] == type))
+    end
+
+    {_, profile} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "work_profile",
+        payload: %{"title" => "潮汐", "premise" => "镇上最后一班船停航了。"}
+      })
+
+    author = self()
+    step = :atomics.new(1, [])
+
+    Stub.set_handler(fn request ->
+      n = :atomics.add_get(step, 1, 1)
+
+      if n in [1, 2] do
+        send(author, {:waiting, n, self(), SessionHistory.supplied_formal_context_basis(request)})
+
+        receive do
+          :proceed -> :ok
+        after
+          5_000 -> flunk("author did not release request #{n}")
+        end
+      end
+
+      if n == 1 do
+        call = %{
+          id: "late-letter",
+          name: "propose_character",
+          arguments: %{"name" => "阿芦", "summary" => "每天搭船送信。", "used_materials" => []}
+        }
+
+        {:ok, %{content: "", tool_calls: [call]}}
+      else
+        {:ok, %{content: "送信人的去向留待商量。", tool_calls: []}}
+      end
+    end)
+
+    scope = {work.id, row.session_id}
+    handle = &AdoptionService.handle_action(work.id, row.session_id, &1)
+    discuss = Map.put(action.(idea, "discuss_candidate"), "discussion_submission_id", "review-1")
+    assert {:ok, %{action_status: "discussion_started", run_id: run}} = handle.(discuss)
+    assert_receive {:waiting, 1, first, basis}, 5_000
+    assert {:ok, %{action_status: "adopted"}} = handle.(profile)
+    current = CreativeMaterialRepo.formal_context_basis(work.id)
+    assert {:changed, ["profile"]} = CreativeMaterialRepo.formal_context_changes(basis, current)
+    send(first, :proceed)
+
+    assert_receive {:waiting, 2, second, _}, 5_000
+    pending = inbox.()
+    late = Enum.find(pending, &(&1["source_turn_ref"] == "review-1"))
+    assert late["formal_context_basis"] == basis
+    text = "雨里  灯亮了。\r\n她沿岸走了三十里。"
+    edit = Map.put(action.(late, "edit_then_accept"), "payload", %{"edited_content" => text})
+    retry = Map.put(edit, "discussion_submission_id", "review-2")
+    assert {_, ^run} = owner = AuthoringAgent.runtime_owner(scope)
+    assert {:ok, %{action_status: "discussion_required"}} = handle.(edit)
+    assert {:ok, %{action_status: "discussion_required"}} = handle.(retry)
+    assert {:ok, %{duplicate: true, run_id: ^run}} = handle.(discuss)
+    assert AuthoringAgent.runtime_owner(scope) == owner
+    assert InteractionRepo.author_submission(scope, "review-2") == nil
+    assert inbox.() == pending
+    assert WorkArchiveService.characters(work.id) == []
+    send(second, :proceed)
+    assert_receive {:turn_result, %{"turn_id" => "review-1", "status" => "completed"}}, 5_000
+
+    assert {:ok, %{action_status: "discussion_started", run_id: next}} = handle.(retry)
+    assert_receive {:turn_result, %{"turn_id" => "review-2", "status" => "completed"}}, 5_000
+    source = InteractionRepo.author_submission(scope, "review-2").content["submission"]["source"]
+    assert source["reason"] == "formal_context_basis_changed"
+    assert source["changed_scopes"] == ["profile"]
+    assert source["author_edit"] == %{"edited_content" => text}
+    assert {:ok, %{duplicate: true, run_id: ^next}} = handle.(retry)
+    changed = put_in(retry, ["payload", "edited_content"], "改稿")
+    assert {:error, :submission_conflict} = handle.(changed)
+    assert WorkArchiveService.characters(work.id) == []
+  end
+
   test "a literal successor keeps both author bytes and the discussion it can resolve", %{
     work: work
   } do
