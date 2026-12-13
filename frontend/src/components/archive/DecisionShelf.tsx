@@ -10,19 +10,19 @@ import styles from "./DecisionShelf.module.css";
 type Source = { controller: WorkDecisionsController };
 type Results = Source & { lookup: DecisionLookup };
 
-function DecisionResults({
+export function DecisionResults({
   controller,
   lookup,
   empty = copy.noMatch,
   label,
-}: Results & { empty?: string; label?: string }) {
+}: Results & { empty?: string | null; label?: string }) {
   const [page, setPage] = useState(0);
   const view = useDecisionView(controller, lookup.page(page));
   const rows = view.book.entries(lookup);
   return (
     <>
       <WorkDecisions controller={view} selection={rows} label={label} />
-      {!rows.length && !view.loading && !view.failed && <span>{empty}</span>}
+      {empty && !rows.length && !view.loading && !view.failed && <span>{empty}</span>}
       {(page > 0 || view.more) && (
         <div className={styles.pages}>
           <Button variant="ghost" size="sm" disabled={!page} onClick={() => setPage(page - 1)}>
@@ -47,10 +47,10 @@ export function RelatedDecisions({ controller, lookup }: Results) {
   );
 }
 
-export function DecisionSearch({ controller, byName = false }: Source & { byName?: boolean }) {
+function DecisionSearch({ controller }: Source) {
   const [query, setQuery] = useState("");
   const needle = query.trim();
-  const label = byName ? copy.byName : copy.find;
+  const label = copy.find;
   return (
     <div className={styles.search}>
       <Input
@@ -59,15 +59,13 @@ export function DecisionSearch({ controller, byName = false }: Source & { byName
         placeholder={label}
         onChange={(e) => setQuery(e.target.value)}
       />
-      {(!byName || needle) && (
-        <DecisionResults
-          key={needle}
-          controller={controller}
-          lookup={DecisionLookup.search(needle)}
-          empty={needle ? copy.noMatch : copy.empty}
-          label={byName ? copy.mentions(needle) : copy.title}
-        />
-      )}
+      <DecisionResults
+        key={needle}
+        controller={controller}
+        lookup={DecisionLookup.search(needle)}
+        empty={needle ? copy.noMatch : copy.empty}
+        label={copy.title}
+      />
     </div>
   );
 }

@@ -9,6 +9,13 @@
   background-color: var(--surface-canvas);
 }
 
+.match {
+  color: inherit;
+  background: var(--surface-active);
+  text-decoration: underline var(--fg-accent);
+  text-underline-offset: var(--space-1);
+}
+
 .column {
   display: flex;
   flex-direction: column;

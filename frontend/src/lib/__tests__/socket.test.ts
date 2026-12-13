@@ -263,6 +263,7 @@ describe("socket client", () => {
       word_count: 0,
       has_prose: false,
       content: "",
+      source_hash:"source",
     });
     await expect(getChapterContent(wrongChapter.channel, "c1")).rejects.toMatchObject({
       reason: "scope_mismatch",

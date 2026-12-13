@@ -66,27 +66,80 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   end
 
   defp selected_chapters(work_id, ids, select_value) do
-    selected = MapSet.new(ids)
-
     read_transaction(fn ->
       with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
            {:ok, directory} <- WorkStructure.slot_directory(state) do
-        positions =
-          for v <- directory.volumes, c <- v.children || [], into: %{}, do: {c.object_ref, c}
-
-        slots = Enum.filter(state.slots, &(&1.kind == :scene and &1.owner_id in selected))
-        scene_ids = slots |> Enum.map(& &1.object_id) |> Enum.reject(&is_nil/1)
-        sources = chapter_sources(state, slots, latest_drafts(state.work_id, scene_ids))
-
-        values =
-          for %{id: id} = chapter <- state.chapters, id in selected, into: %{} do
-            body = chapter_projection(sources, chapter, positions[{:chapter, id}])
-            {id, select_value.(body)}
-          end
-
-        {:ok, values}
+        {:ok, chapter_subset(state, directory, ids, select_value)}
       end
     end)
+  end
+
+  @doc "同一快照内先确定全部可读章位和稿件版本，正文只装入本页。"
+  def prose_window(work_id, offset, size) do
+    read_transaction(fn ->
+      with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
+           {:ok, directory} <- WorkStructure.slot_directory(state) do
+        metadata = latest_draft_metadata(state.work_id, reachable_scene_ids(directory))
+        positions = project_positions(directory, metadata)
+        chapters = for v <- positions.volumes, ch <- v.chapters, ch.has_prose, do: ch
+        ids = chapters |> Enum.slice(offset, size) |> Enum.map(& &1.id)
+        bodies = chapter_subset(state, directory, ids, & &1)
+        {:ok, %{positions: chapters, chapters: Enum.map(ids, &Map.fetch!(bodies, &1))}}
+      end
+    end)
+  end
+
+  @doc "按当前书稿倒序重核选段。查过名字不算整理过，未挂接章节不进入书中经历。"
+  def character_passages(work_id) do
+    read_transaction(fn ->
+      notes = NovelPersistence.AuthoringSessionLog.character_passages(work_id)
+      current_passages(work_id, Enum.group_by(notes, & &1["chapter_id"]))
+    end)
+  end
+
+  defp current_passages(_, by_chapter) when map_size(by_chapter) == 0, do: {:ok, []}
+
+  defp current_passages(work_id, by_chapter) do
+    with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
+         {:ok, directory} <- WorkStructure.slot_directory(state) do
+      ordered =
+        for volume <- directory.volumes,
+            ch <- volume.children || [],
+            {:chapter, id} <- [ch.object_ref],
+            Map.has_key?(by_chapter, id),
+            do: id
+
+      visible =
+        ordered
+        |> Enum.reverse()
+        |> Enum.chunk_every(20)
+        |> Enum.flat_map(fn ids ->
+          grouped =
+            chapter_subset(state, directory, ids, fn chapter ->
+              NovelDomain.CharacterPassage.project(chapter, by_chapter[chapter.id])
+            end)
+
+          Enum.flat_map(ids, &Map.fetch!(grouped, &1))
+        end)
+
+      {:ok, Enum.uniq_by(visible, & &1["ref"])}
+    end
+  end
+
+  defp chapter_subset(state, directory, ids, select_value) do
+    selected = MapSet.new(ids)
+
+    positions =
+      for v <- directory.volumes, c <- v.children || [], into: %{}, do: {c.object_ref, c}
+
+    slots = Enum.filter(state.slots, &(&1.kind == :scene and &1.owner_id in selected))
+    scene_ids = slots |> Enum.map(& &1.object_id) |> Enum.reject(&is_nil/1)
+    sources = chapter_sources(state, slots, latest_drafts(state.work_id, scene_ids))
+
+    for %{id: id} = chapter <- state.chapters, id in selected, into: %{} do
+      body = chapter_projection(sources, chapter, positions[{:chapter, id}])
+      {id, select_value.(body)}
+    end
   end
 
   defp read_transaction(fun) do

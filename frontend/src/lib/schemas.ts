@@ -158,9 +158,36 @@ export const CharacterProfileFieldsSchema = z.object({
   summary: z.string().nullable().optional(),
   aliases: z.array(z.string()).optional(),
 });
+export const PersonSchema = CharacterProfileFieldsSchema.extend({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  aliases: z.array(z.string()),
+  role: z.string().nullable(),
+  summary: z.string().nullable(),
+  narrative_role: z.string().nullable(),
+});
+export type Person = z.infer<typeof PersonSchema>;
+export const PeopleSchema = z.array(PersonSchema);
+export const CharacterPassageSchema = z.object({
+  ref: z.string().min(1),
+  name: z.string().min(1),
+  event: z.string().min(1),
+  quote: z.string().min(1),
+  chapter_id: z.string().min(1),
+  source_hash: z.string().min(1),
+  ordinal: z.number().int().nonnegative(),
+  title: z.string(),
+  position_label: z.string(),
+});
+export type CharacterPassage = z.infer<typeof CharacterPassageSchema>;
+export const CharacterPassagesSchema = z.object({
+  work_id: z.string(),
+  entries: z.array(CharacterPassageSchema),
+});
 export const CharacterRevisionSchema = z.object({
   target_name: z.string(),
   before: CharacterProfileFieldsSchema,
+  basis: z.object({ kind: z.string(), ref: z.string() }).optional(),
 });
 export const CharacterChangesSchema = z.object({
   before: CharacterProfileFieldsSchema,
@@ -695,7 +722,31 @@ export const TocDataSchema = z.object({
 });
 export type TocData = z.infer<typeof TocDataSchema>;
 
+const MentionCursorSchema = z.object({
+  offset: z.number().int().positive(),
+  version: z.string().min(1),
+});
+export const MentionPageSchema = z.object({
+  work_id: z.string().min(1),
+  query: z.string().min(1),
+  scanned: FactCountSchema,
+  total_chapters: FactCountSchema,
+  next: MentionCursorSchema.nullable(),
+  hits: z.array(
+    z.object({
+      chapter_id: z.string().min(1),
+      title: z.string(),
+      position_label: z.string(),
+      source_hash: z.string().min(1),
+      count: z.number().int().positive(),
+      preview: z.string(),
+    }),
+  ),
+});
+export type MentionPage = z.infer<typeof MentionPageSchema>;
+export type MentionHit = MentionPage["hits"][number];
 export const ChapterContentSchema = z.object({
+  source_hash: z.string().min(1),
   id: z.string().min(1),
   work_id: z.string().min(1),
   title: z.string(),

@@ -1,5 +1,6 @@
 // Design: docs/design/ui/44-reading-mode.md §3, 48-design-system-and-tokens.md §2–§3
 import type { RefObject } from "react";
+import type { ReadingPosition } from "../../lib/people";
 import { BookOpen } from "lucide-react";
 import type { ChapterContent } from "../../lib/socket";
 import { formatWordCount, type ReadingChapterView } from "../../lib/readingProjection";
@@ -9,6 +10,7 @@ import styles from "./ReadingCanvas.module.css";
 
 export function ReadingCanvas({
   containerRef,
+  highlight,
   onScroll,
   chapters,
   chaptersContent,
@@ -17,6 +19,7 @@ export function ReadingCanvas({
   empty,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
+  highlight?: { chapter: string; position: ReadingPosition; ref: RefObject<HTMLElement | null> };
   onScroll: () => void;
   chapters: ReadingChapterView[];
   chaptersContent: Record<string, ChapterContent>;
@@ -72,7 +75,17 @@ export function ReadingCanvas({
                     {content.content.split("\n").map((para, pi) =>
                       para !== "" ? (
                         <div key={pi} className={styles.paragraph}>
-                          {para}
+                          {highlight?.chapter === ch.id && highlight.position.line === pi ? (
+                            <>
+                              {highlight.position.before}
+                              <mark ref={highlight.ref} className={styles.match}>
+                                {highlight.position.match}
+                              </mark>
+                              {highlight.position.after}
+                            </>
+                          ) : (
+                            para
+                          )}
                         </div>
                       ) : (
                         <br key={pi} />

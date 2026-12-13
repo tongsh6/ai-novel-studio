@@ -12,6 +12,7 @@ defmodule NovelApplication.MaterialSource do
   alias NovelDomain.WorkDecision
   alias NovelCommon.RequestIR.Observation
   @decision_tool WorkDecision.tool()
+  @passage_tool NovelDomain.CharacterPassage.tool()
   @decision_facet WorkDecision.facet()
   @kind WorkDecision.kind()
 
@@ -35,8 +36,9 @@ defmodule NovelApplication.MaterialSource do
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
     do: {:archive, facet}
 
-  def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}),
-    do: {:chapter, id}
+  def key(%{content: %{"tool" => tool, "chapter_id" => id}})
+      when tool in ["read_chapter", @passage_tool],
+      do: {:chapter, id}
 
   def key(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
     do: {:prose_candidate, ref}

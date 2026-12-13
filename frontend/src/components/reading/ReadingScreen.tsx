@@ -1,6 +1,6 @@
 // Design: docs/design/ui/44-reading-mode.md §3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 44§3-reading-mode-stale (hEGz0)
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download } from "lucide-react";
 import { readingContentQuery, workTocQuery } from "../../lib/readingProjectionQuery";
@@ -11,7 +11,7 @@ import {
   normalizeReadingToc,
   readingWorkTitle,
 } from "../../lib/readingProjection";
-import { READING } from "../../lib/copy";
+import { READING, PEOPLE } from "../../lib/copy";
 import { useBookExport } from "../../hooks/useBookExport";
 import { ExportBookDialog } from "../shared/ExportBookDialog";
 import { Banner, Button } from "../ui";
@@ -20,7 +20,7 @@ import { ReadingCanvas } from "./ReadingCanvas";
 import styles from "./ReadingScreen.module.css";
 
 export function ReadingScreen() {
-  const { setMode, workId, readingChapterId, connection } = useAppStore();
+  const { setMode, workId, readingChapterId, readingLocation, connection } = useAppStore();
   const channel = connection?.workId === workId ? connection.channel : null;
   const works = useQuery(worksQuery()).data;
   const title = works?.find((work) => work.id === workId)?.title ?? null;
@@ -31,6 +31,12 @@ export function ReadingScreen() {
   const chapterIds = tocView?.chapters.map((chapter) => chapter.id) ?? null;
   const contentQuery = useQuery(readingContentQuery(channel, workId, chapterIds));
   const chaptersContent = contentQuery.data ?? {};
+  const selectedBody = readingLocation ? chaptersContent[readingLocation.chapter] : undefined;
+  const position = useMemo(
+    () => readingLocation?.resolve(selectedBody),
+    [readingLocation, selectedBody],
+  );
+  const matchRef = useRef<HTMLElement>(null);
   const failed = tocQuery.isError || contentQuery.isError;
   const fetching = tocQuery.isFetching || contentQuery.isFetching;
   const projectionStatus = failed
@@ -81,7 +87,8 @@ export function ReadingScreen() {
   useEffect(() => {
     if (!hasContent || !initialChapter.current) return;
     const element = document.getElementById(`chapter-${initialChapter.current}`);
-    if (element) element.scrollIntoView({ block: "start" });
+    if (matchRef.current) matchRef.current.scrollIntoView({ block: "center" });
+    else if (element) element.scrollIntoView({ block: "start" });
     initialChapter.current = null;
   }, [hasContent]);
 
@@ -128,6 +135,11 @@ export function ReadingScreen() {
 
   return (
     <div className={styles.screen}>
+      {readingLocation && !position && projectionStatus === "FRESH" && (
+        <Banner fullWidth tone="warning">
+          {PEOPLE.textChanged}
+        </Banner>
+      )}
       {projectionStatus === "STALE" && (
         <Banner
           fullWidth
@@ -213,6 +225,11 @@ export function ReadingScreen() {
           onSelectChapter={handleChapterClick}
         />
         <ReadingCanvas
+          highlight={
+            readingLocation && position
+              ? { chapter: readingLocation.chapter, position, ref: matchRef }
+              : undefined
+          }
           containerRef={contentAreaRef}
           onScroll={handleScroll}
           chapters={chapters}

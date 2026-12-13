@@ -18,7 +18,9 @@ defmodule NovelApplication.WorkArchiveService do
   alias NovelDomain.WorkDecision
   alias NovelPersistence.WorkDecisionRepo
   @decisions WorkDecision.facet()
+  @passages NovelDomain.CharacterPassage.facet()
   @facets [
+    @passages,
     @decisions
     | ~w(profile structure chapters characters foreshadowing rules stats outline pending)
   ]
@@ -58,6 +60,13 @@ defmodule NovelApplication.WorkArchiveService do
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id), do: WorkArchiveRepo.profile(work_id)
+
+  @doc "按书稿顺序定位名字。与当前人物和作者取舍独立，不从字面推断身份。"
+  def mentions(work_id, query, cursor) do
+    NovelPersistence.ProseSearchRepo.mentions(work_id, query, cursor)
+  end
+
+  defdelegate character_passages(work_id), to: NovelPersistence.ReadingProjectionRepo
 
   @spec characters(String.t()) :: [map()]
   def characters(work_id) when is_binary(work_id), do: WorkArchiveRepo.characters(work_id)
@@ -248,6 +257,11 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
+      @passages ->
+        with {:ok, notes} <- character_passages(work_id) do
+          {:ok, notes |> Enum.chunk_by(& &1["chapter_id"]) |> Enum.map(&passage_source/1)}
+        end
+
       @decisions ->
         {:ok, Enum.map(WorkDecisionRepo.all(work_id), &WorkDecision.material/1)}
 
@@ -290,6 +304,16 @@ defmodule NovelApplication.WorkArchiveService do
       other ->
         {:error, {:unknown_facet, other, @facets}}
     end
+  end
+
+  # 模型需要从章节回查原文。屏幕定位和片段去重用的内部标识不参与这次交付。
+  defp passage_source([first | _] = notes) do
+    data =
+      first
+      |> Map.take(~w(title position_label))
+      |> Map.put("passages", Enum.map(notes, &Map.take(&1, ~w(name event quote))))
+
+    fact("chapter:" <> first["chapter_id"], data)
   end
 
   @doc "The existing profile's versioned literary values, without rendered labels."

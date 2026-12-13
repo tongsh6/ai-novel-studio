@@ -1,0 +1,130 @@
+// Design: docs/design/ui/43-structure-panel.md §5.2，44-reading-mode.md §3
+import type {
+  AdoptionInboxEntry,
+  Person,
+  ChapterContent,
+  MentionPage,
+  MentionHit,
+  CharacterPassage,
+} from "./schemas";
+import { characterDraftTarget } from "./candidateDecision";
+import { characterRef } from "./workDecisions";
+
+// 已定人物按身份读取。未定稿只按字样提供查找入口，不建立人物关系、修订链或采纳资格。
+export class CharacterIndex {
+  readonly people: Person[];
+  private readonly profileNames: Set<string>;
+  private readonly names = new Map<string, AdoptionInboxEntry[]>();
+  private readonly revisions = new Map<string, AdoptionInboxEntry[]>();
+
+  private readonly excerpts = new Map<string, CharacterPassage[]>();
+  constructor(people: Person[], drafts: AdoptionInboxEntry[], passages: CharacterPassage[] = []) {
+    for (const note of passages) this.collect(this.excerpts, note.name, note);
+    this.people = people;
+    this.profileNames = new Set(people.map((p) => p.name));
+    for (const draft of drafts) {
+      const target = characterDraftTarget(draft);
+      if (target?.name) this.collect(this.names, target.name, draft);
+      if (target?.ref) this.collect(this.revisions, target.ref, draft);
+    }
+  }
+  private collect<T>(group: Map<string, T[]>, key: string, draft: T) {
+    const existing = group.get(key);
+    if (existing) existing.push(draft);
+    else group.set(key, [draft]);
+  }
+  private entries<T>(group: Map<string, T[]>, key: string) {
+    const rows = group.get(key);
+    return rows === undefined ? [] : rows;
+  }
+  get size() {
+    return this.people.length + this.discovered("").length;
+  }
+  get clues() {
+    return Array.from(this.names.keys()).filter(
+      (name) => !this.excerpts.has(name) && !this.profileNames.has(name),
+    );
+  }
+  passages(term: string) {
+    return this.entries(this.excerpts, term);
+  }
+  discovered(term: string) {
+    return Array.from(this.excerpts.keys()).filter(
+      (name) => name.includes(term) && !this.profileNames.has(name),
+    );
+  }
+  find(text: string) {
+    const term = text.trim();
+    return this.people.filter((p) => [p.name, ...p.aliases].some((name) => name.includes(term)));
+  }
+  forCharacter(id: string) {
+    return this.entries(this.revisions, characterRef(id));
+  }
+  forName(name: string) {
+    return this.entries(this.names, name);
+  }
+}
+
+export class MentionResults {
+  readonly hits: MentionHit[];
+  readonly count: number;
+  readonly scanned: number;
+  readonly total: number;
+  readonly complete: boolean;
+  constructor(pages: MentionPage[]) {
+    this.hits = pages.flatMap((p) => p.hits);
+    this.count = this.hits.reduce((n, hit) => n + hit.count, 0);
+    const last = pages[pages.length - 1];
+    this.scanned = last.scanned;
+    this.total = last.total_chapters;
+    this.complete = last.next === null;
+  }
+}
+
+export type ReadingPosition = { line: number; before: string; match: string; after: string };
+
+// 同一份阅读正文里的字面定位。版本变化后不在新稿上沿用旧序号。
+export class TextLocation {
+  readonly chapter: string;
+  readonly source: string;
+  readonly term: string;
+  readonly ordinal: number;
+  constructor(chapter: string, source: string, term: string, ordinal: number) {
+    this.chapter = chapter;
+    this.source = source;
+    this.term = term;
+    this.ordinal = ordinal;
+  }
+  static first(hit: MentionHit, term: string) {
+    return new TextLocation(hit.chapter_id, hit.source_hash, term, 0);
+  }
+  step(delta: number) {
+    return new TextLocation(this.chapter, this.source, this.term, this.ordinal + delta);
+  }
+  resolve(body?: ChapterContent) {
+    if (!body?.reachable || body.id !== this.chapter || body.source_hash !== this.source)
+      return null;
+    const pos = this.offset(body.content);
+    if (pos === -1) return null;
+    return this.locate(body.content, pos);
+  }
+  private offset(text: string) {
+    let pos = text.indexOf(this.term);
+    for (let i = 0; i < this.ordinal && pos !== -1; i++)
+      pos = text.indexOf(this.term, pos + this.term.length);
+    return pos;
+  }
+  private locate(text: string, pos: number) {
+    const prefix = text.slice(0, pos);
+    const suffix = text.slice(pos + this.term.length);
+    const lines = prefix.split("\n");
+    const start = lines.length - 1;
+    const position: ReadingPosition = {
+      line: start,
+      before: lines[start],
+      match: this.term,
+      after: suffix.split("\n", 1)[0],
+    };
+    return { ...position, lead: prefix, tail: suffix };
+  }
+}

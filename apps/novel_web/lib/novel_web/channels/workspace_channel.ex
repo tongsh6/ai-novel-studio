@@ -263,6 +263,7 @@ defmodule NovelWeb.WorkspaceChannel do
               :position_label,
               :word_count,
               :has_prose,
+              :source_hash,
               :content
             ])}, socket}
 
@@ -325,6 +326,26 @@ defmodule NovelWeb.WorkspaceChannel do
       {:reply,
        {:ok, %{work_id: work_id, revision_ref: payload["revision_ref"], original: original}},
        socket}
+    else
+      {:reply, _, _} = error -> error
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
+  def handle_in("find_prose_mentions", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         {:ok, page} <- WorkArchiveService.mentions(work_id, payload["query"], payload["cursor"]) do
+      {:reply, {:ok, page}, socket}
+    else
+      {:reply, _, _} = error -> error
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
+  def handle_in("get_character_passages", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         {:ok, entries} <- WorkArchiveService.character_passages(work_id) do
+      {:reply, {:ok, %{work_id: work_id, entries: entries}}, socket}
     else
       {:reply, _, _} = error -> error
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}

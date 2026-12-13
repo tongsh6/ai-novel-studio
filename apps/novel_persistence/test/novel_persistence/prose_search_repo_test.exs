@@ -306,6 +306,62 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     assert reattached.source_hash == hit.source_hash
   end
 
+  describe "从人物页查回书稿" do
+    test "无需人物档案，当前六章按目录取足全部字面命中，既不算候选也不写索引" do
+      %{id: work, volume_id: volume} = seed_work()
+      counts = [17, 13, 22, 21, 21, 10]
+      titles = ~w(归 账 渡 土 还 谢)
+
+      for {title, n} <- Enum.zip(titles, counts) do
+        seed_chapter(work, volume, title, "夜里🕯，" <> String.duplicate("沈砚走进门。", n))
+      end
+
+      seed_chapter(work, volume, "未定稿", "沈砚未曾离开。", AdoptionStatus.tentative())
+      other = seed_work()
+      seed_chapter(other.id, other.volume_id, "另一部书", "沈砚。")
+      assert {:ok, page} = ProseSearchRepo.mentions(work, " 沈砚 ")
+      assert page.total_chapters == 6 and page.scanned == 6 and is_nil(page.next)
+      assert Enum.map(page.hits, & &1.title) == titles
+      assert Enum.map(page.hits, & &1.count) == counts
+      assert Enum.all?(page.hits, &String.contains?(&1.preview, "沈砚走进门"))
+      assert {:ok, %{hits: [], scanned: 6}} = ProseSearchRepo.mentions(work, "陈树生")
+      assert {:error, :empty_query} = ProseSearchRepo.mentions(work, " ")
+
+      assert {:ok, %{rows: []}} =
+               Repo.query("SELECT work_id FROM prose_search_watermarks WHERE work_id = ?", [work])
+    end
+
+    test "续查按已查章节推进，原文变更后不能拼接旧结果" do
+      %{id: work, volume_id: v} = seed_work()
+      first = seed_chapter(work, v, "最初", "灯下。")
+      for n <- 2..20, do: seed_chapter(work, v, to_string(n), "天亮了。")
+      seed_chapter(work, v, "最后", "她说：柳娘子，柳娘子。")
+
+      assert {:ok, %{hits: [], scanned: 20, total_chapters: 21, next: cursor}} =
+               ProseSearchRepo.mentions(work, "柳娘子")
+
+      refute is_nil(cursor)
+
+      assert {:ok, %{hits: [hit], scanned: 21, next: nil}} =
+               ProseSearchRepo.mentions(work, "柳娘子", cursor)
+
+      assert hit.title == "最后" and hit.count == 2
+      assert {:error, :stale_prose_search} = ProseSearchRepo.mentions(work, "天亮", cursor)
+      insert_draft(work, first.scene.id, "柳娘子抬起头。", AdoptionStatus.edited_accepted(), 2)
+      assert {:error, :stale_prose_search} = ProseSearchRepo.mentions(work, "柳娘子", cursor)
+      assert {:ok, %{hits: [fresh]}} = ProseSearchRepo.mentions(work, "柳娘子")
+      assert fresh.chapter_id == first.chapter.id and fresh.count == 1
+      {:ok, body} = ReadingProjectionRepo.chapter_content(first.chapter.id, work)
+      assert fresh.source_hash == body.source_hash
+      apply_structure(work, [{:detach, first.chapter_slot}])
+
+      assert {:ok, %{hits: [remaining], total_chapters: 20}} =
+               ProseSearchRepo.mentions(work, "柳娘子")
+
+      assert remaining.chapter_id == hit.chapter_id
+    end
+  end
+
   defp seed_work do
     {:ok, work} = WorkRepo.create(%{title: "检索测试作品"})
     {volume, _slot} = attach(work.id, :volume, {:work, work.id}, "卷")

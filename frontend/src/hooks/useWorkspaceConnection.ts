@@ -77,6 +77,10 @@ export function useWorkspaceConnection({
     onSessionFactsChanged(ch, (change) => {
       if (!current) return;
       void refreshSessionFacts(queryClient, workId);
+      if (change.kind === "result")
+        void queryClient.invalidateQueries({
+          queryKey: [...workFactsKey(workId), "character_passages"],
+        });
       if (change.kind === "author_input") void refreshWorkProfile(queryClient, workId);
       if (change.kind === "adoption" || change.kind === "work_decisions") {
         void refreshWorkFacts(queryClient, workId);

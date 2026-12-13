@@ -1788,6 +1788,111 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{"observation:qualification-old" => %{"status" => "stale"}}
   end
 
+  test "只按实际读到的正文整理人物，未建小传也能跨会话查回原句", %{work: work} do
+    original = "夜潮渐退。\n沈砚把旧信收进口袋。"
+
+    assert {:ok, %{chapter_id: id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "潮线", original))
+
+    parent = self()
+
+    Stub.set_handler(fn request ->
+      ids = NovelCommon.RequestIR.call_ids(request.messages)
+
+      cond do
+        "people-save" in ids ->
+          send(parent, {:returned, NovelCommon.RequestIR.usable_observations(request)})
+          {:ok, %{content: "已整理。", tool_calls: []}}
+
+        "people-read" in ids ->
+          args = %{
+            "name" => "沈砚",
+            "observation_ref" => "observation:people-read",
+            "segment_ref" => "t2",
+            "event" => "沈砚收起了旧信。"
+          }
+
+          calls =
+            for {key, values} <- [
+                  {"people-save", args},
+                  {"wrong-name", %{args | "name" => "老陈"}},
+                  {"unread", %{args | "observation_ref" => "observation:missing"}},
+                  {"wrong-segment", %{args | "segment_ref" => "t1"}}
+                ] do
+              %{name: "record_character_passage", id: key, arguments: values}
+            end
+
+          {:ok, %{content: "", tool_calls: calls}}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "read_chapter", id: "people-read", arguments: %{"chapter_id" => id}}
+             ]
+           }}
+      end
+    end)
+
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "整理正文里沈砚的经历，先不写小传。"})
+    await_idle({work.id, turn.session_id})
+    assert_receive {:returned, observations}
+    assert Enum.any?(observations, &(&1.content["tool"] == "record_character_passage"))
+
+    assert {:ok, [row]} = WorkArchiveService.character_passages(work.id)
+
+    assert row["name"] == "沈砚" and row["quote"] == "沈砚把旧信收进口袋。"
+    assert row["event"] == "沈砚收起了旧信。" and row["chapter_id"] == id
+    assert WorkArchiveService.characters(work.id) == []
+    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+    {:ok, new_session} = NovelApplication.WorkSessionService.create(work.id)
+    refute new_session.id == turn.session_id
+
+    assert {:ok, %{facts: [%{"ref" => source, "data" => chapter_notes}]}} =
+             WorkArchiveService.read(work.id, "character_passages")
+
+    assert source == "chapter:" <> id
+
+    assert chapter_notes == %{
+             "title" => "潮线",
+             "position_label" => "第1章",
+             "passages" => [Map.take(row, ~w(name quote event))]
+           }
+
+    refute Map.has_key?(chapter_notes, "source_hash")
+
+    {:ok, other} = WorkService.create(%{title: "另一本"})
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(other.id, "character_passages")
+    {:ok, chapter} = ReadingProjectionService.chapter_content(id, work.id)
+    [scene] = chapter.scenes
+
+    %NovelPersistence.Schemas.Draft{}
+    |> NovelPersistence.Schemas.Draft.changeset(%{
+      work_id: work.id,
+      scene_id: scene.id,
+      revision: 2,
+      status: "EDITED_ACCEPTED",
+      document: NovelDomain.ProseDocument.from_text("夜潮渐退。\n天色暗了。\n沈砚把旧信收进口袋。")
+    })
+    |> Repo.insert!()
+
+    assert {:ok, [retained]} = WorkArchiveService.character_passages(work.id)
+    assert retained["quote"] == row["quote"] and retained["source_hash"] != row["source_hash"]
+
+    %NovelPersistence.Schemas.Draft{}
+    |> NovelPersistence.Schemas.Draft.changeset(%{
+      work_id: work.id,
+      scene_id: scene.id,
+      revision: 3,
+      status: "EDITED_ACCEPTED",
+      document: NovelDomain.ProseDocument.from_text("夜潮渐退。\n沈砚没接那封信。")
+    })
+    |> Repo.insert!()
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "character_passages")
+  end
+
   test "local proposal uses source coordinates actually delivered to the model", %{work: work} do
     original = "开篇。\n重复。\n末尾。"
 

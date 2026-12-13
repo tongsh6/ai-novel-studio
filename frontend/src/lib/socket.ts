@@ -10,7 +10,7 @@ import {
   type AuthorDecisionAction,
   type AdoptionEdit,
   TocDataSchema,
-  ChapterContentSchema,
+  ChapterContentSchema, PeopleSchema,CharacterPassagesSchema,MentionPageSchema,type MentionPage,
   CandidateMaterialsSchema,
   type CandidateMaterials,
   WorkProfileSchema,
@@ -527,17 +527,6 @@ export function getChapterContent(channel: Channel, chapterId: string): Promise<
   });
 }
 
-export interface CharacterData {
-  id: string;
-  name: string;
-  aliases: string[];
-  role: string | null;
-  narrative_role: string | null;
-  summary: string | null;
-  status?: string;
-  updated_at?: string | null;
-}
-
 export async function getWorkDecisions(
   channel: Channel,
   workId: string,
@@ -605,14 +594,36 @@ export async function changeWorkDecision(
   return result;
 }
 
-export function getCharacters(channel: Channel, workId: string): Promise<CharacterData[]> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_characters", { work_id: workId })
-      .receive("ok", (response) => resolve(response as CharacterData[]))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_characters timeout")));
-  });
+export async function getCharacterPassages(channel: Channel, workId: string) {
+  const reply = await readFact(
+    channel,
+    "get_character_passages",
+    { work_id: workId },
+    CharacterPassagesSchema,
+  );
+  if (reply.work_id !== workId) throw new AgentCommandError("scope_mismatch");
+  return reply.entries;
+}
+
+export function getCharacters(channel: Channel, workId: string) {
+  return readFact(channel, "get_characters", { work_id: workId }, PeopleSchema);
+}
+
+export async function findProseMentions(
+  channel: Channel,
+  workId: string,
+  query: string,
+  cursor: MentionPage["next"],
+) {
+  const page = await readFact(
+    channel,
+    "find_prose_mentions",
+    { work_id: workId, query, cursor },
+    MentionPageSchema,
+  );
+  if (page.work_id !== workId || page.query !== query)
+    throw new AgentCommandError("scope_mismatch");
+  return page;
 }
 
 export interface MemoryItemData {

@@ -40,6 +40,10 @@ export type DecisionRow = {
   withdraw?: WorkDecisionAction;
 };
 
+export function characterRef(id: string) {
+  return "character:" + id;
+}
+
 type Search = { search: string } | { target: string; mention?: string };
 export type DecisionSelection = { refs: string[] } | (Search & { page: number });
 
@@ -53,7 +57,7 @@ export class DecisionLookup {
     return new DecisionLookup({ search: text.trim() });
   }
   static character(id: string, name: string) {
-    return new DecisionLookup({ target: "character:" + id, mention: name.trim() });
+    return new DecisionLookup({ target: characterRef(id), mention: name.trim() });
   }
   static chapter(id: string) {
     return new DecisionLookup({ target: "chapter:" + id });

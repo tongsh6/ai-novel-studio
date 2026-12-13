@@ -12,6 +12,7 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
 
+  @author_page 20
   @default_limit 5
   @snippet_tokens 24
   @like_excerpt_chars 36
@@ -50,6 +51,70 @@ defmodule NovelPersistence.ProseSearchRepo do
       end)
     end
   end
+
+  @doc """
+  作者查字样按目录分批核对，不套用模型的相关性排名或预览上限。
+  续页凭检索词、实际章位和稿件版本核对。只统计原文字样，不作人物归属判断。
+  """
+  def mentions(work_id, query, cursor \\ nil)
+
+  def mentions(work_id, query, cursor) when is_binary(query) do
+    term = String.trim(query)
+
+    with {:ok, id} <- cast_work_id(work_id),
+         :ok <- validate_query(term),
+         {:ok, offset, expected} <- continuation(cursor),
+         {:ok, window} <- ReadingProjectionRepo.prose_window(id, offset, @author_page) do
+      version = fingerprint({id, term, window.positions})
+
+      if expected != nil and expected != version do
+        {:error, :stale_prose_search}
+      else
+        {:ok, mention_page(window, id, term, offset, version)}
+      end
+    end
+  end
+
+  def mentions(_, _, _), do: {:error, :invalid_search}
+
+  defp continuation(nil), do: {:ok, 0, nil}
+
+  defp continuation(%{"offset" => offset, "version" => version})
+       when is_integer(offset) and offset > 0 and is_binary(version), do: {:ok, offset, version}
+
+  defp continuation(_), do: {:error, :invalid_search}
+
+  defp mention_page(window, id, term, offset, version) do
+    scanned = offset + length(window.chapters)
+    total = length(window.positions)
+
+    hits =
+      for chapter <- window.chapters,
+          matches = literal_positions(chapter.content, term),
+          matches != [] do
+        first = literal_match(chapter.content, hd(matches))
+
+        %{
+          chapter_id: chapter.id,
+          title: chapter.title,
+          position_label: chapter.position_label,
+          source_hash: chapter.source_hash,
+          count: length(matches),
+          preview: first.preview
+        }
+      end
+
+    %{
+      work_id: id,
+      query: term,
+      total_chapters: total,
+      scanned: scanned,
+      hits: hits,
+      next: if(scanned < total, do: %{"offset" => scanned, "version" => version})
+    }
+  end
+
+  defp literal_positions(body, term), do: :binary.matches(body, term)
 
   defp search_snapshot(work_uuid, query, limit, qualification?) do
     rows = chapter_rows(work_uuid)
@@ -188,7 +253,7 @@ defmodule NovelPersistence.ProseSearchRepo do
   # literal, case-sensitive, non-overlapping; a case-folded hit may have zero.
   defp with_navigation(hit, sources, query) do
     {position, body, version} = Map.fetch!(sources, hit.chapter_id)
-    matches = :binary.matches(body, query)
+    matches = literal_positions(body, query)
 
     hit
     |> Map.merge(position)

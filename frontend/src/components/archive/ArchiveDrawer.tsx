@@ -1,21 +1,16 @@
 // Design: docs/design/ui/43-structure-panel.md §3、§5.0.0, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
-import { useState } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
+import { usePeople } from "../../hooks/usePeople";
+import { PeoplePanel, FocusedDrafts } from "./PeoplePanel";
 import { WorkOverview } from "./WorkOverview";
 import type { WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { DecisionLookup } from "../../lib/workDecisions";
-import { DecisionShelf, DecisionSearch, RelatedDecisions } from "./DecisionShelf";
+import { DecisionShelf, RelatedDecisions } from "./DecisionShelf";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Users } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import type { Channel } from "phoenix";
-import {
-  getCharacters,
-  getForeshadowing,
-  getRules,
-  getWorkStats,
-  type CharacterData,
-  type MemoryItemData,
-} from "../../lib/socket";
+import { getForeshadowing, getRules, getWorkStats, type MemoryItemData } from "../../lib/socket";
 import type {
   AdoptionAction,
   AdoptionEdit,
@@ -26,6 +21,7 @@ import {
   ARCHIVE,
   COMMON,
   PROFILE,
+  PEOPLE,
   WORK_DECISIONS,
   bookPlanSummary,
   settingTypeName,
@@ -81,7 +77,7 @@ export interface ArchiveDrawerProps {
   workId: string | null;
   sessionId?: string | null;
   readOnlySession?: boolean;
-  onDiscussProfile?: () => void;
+  prepareDiscussion?: (text: string) => void;
   hasDraft?: boolean;
   pendingAdoptions: AdoptionInboxEntry[];
   pendingDecisionCount: number;
@@ -100,7 +96,7 @@ export function ArchiveDrawer({
   workId,
   sessionId = null,
   readOnlySession = false,
-  onDiscussProfile,
+  prepareDiscussion,
   hasDraft,
   pendingAdoptions,
   pendingDecisionCount,
@@ -113,6 +109,10 @@ export function ArchiveDrawer({
   onAdoption,
 }: ArchiveDrawerProps) {
   const [tab, setTab] = useState("toc");
+  const contents = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (contents.current) contents.current.scrollTop = 0;
+  }, [tab]);
   const [selectedCorrection, setSelectedCorrection] = useState<{
     channel: Channel;
     actionId: string;
@@ -124,8 +124,9 @@ export function ArchiveDrawer({
   const profile = profileQuery.data;
   const counts = statsQuery.isSuccess && !statsQuery.isStale ? statsQuery.data : undefined;
   const plan = profile && statsQuery.data ? bookPlanSummary(profile, statsQuery.data) : "";
-  const charactersQuery = useQuery(
-    workFactQuery(tab === "characters" ? channel : null, workId, "characters", getCharacters),
+  const people = usePeople(
+    { channel: tab === "characters" ? channel : null, workId },
+    pendingAdoptions,
   );
   const foreshadowingQuery = useQuery(
     workFactQuery(tab === "settings" ? channel : null, workId, "foreshadowing", getForeshadowing),
@@ -156,13 +157,19 @@ export function ArchiveDrawer({
 
   return (
     <aside className={styles.panel} aria-label={ARCHIVE.panelLabel}>
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          people.focusDrafts(null);
+          setTab(value);
+        }}
+      >
         <TabsList className={styles.tabsList}>
           <TabsTrigger value="overview">{ARCHIVE.tabOverview}</TabsTrigger>
           <TabsTrigger value="toc">{ARCHIVE.tabToc}</TabsTrigger>
           <TabsTrigger value="characters">
             {ARCHIVE.tabCharacters}
-            {counts?.characters ? " " + counts.characters : ""}
+            {people.count ? " " + people.count : ""}
           </TabsTrigger>
           <TabsTrigger value="settings">
             {ARCHIVE.tabSettings}
@@ -176,7 +183,7 @@ export function ArchiveDrawer({
           </TabsTrigger>
         </TabsList>
 
-        <div className={styles.content}>
+        <div className={styles.content} ref={contents}>
           <TabsContent value="toc">
             {plan && <div className={styles.cardDesc}>{plan}</div>}
             {!tocQuery.data ||
@@ -264,45 +271,18 @@ export function ArchiveDrawer({
           </TabsContent>
 
           <TabsContent value="characters">
-            {decisions && <DecisionSearch controller={decisions} byName />}
-            {!charactersQuery.data ||
-            charactersQuery.isError ||
-            (charactersQuery.data.length === 0 && (!channel || charactersQuery.isStale)) ? (
-              <div className={styles.cardDesc}>
-                {charactersQuery.isFetching
-                  ? ARCHIVE.charactersLoading
-                  : ARCHIVE.charactersUnavailable}
-              </div>
-            ) : charactersQuery.data.length > 0 ? (
-              charactersQuery.data.map((char: CharacterData) => (
-                <div key={char.id} className={styles.cardNormal}>
-                  <div className={styles.cardTitle}>
-                    {char.name}
-                    {char.narrative_role && (
-                      <span className={styles.cardLabelInline}>
-                        {" · "}
-                        {ARCHIVE.narrativeRoleLabels[char.narrative_role] ?? char.narrative_role}
-                      </span>
-                    )}
-                  </div>
-                  {char.role && <div className={styles.cardMeta}>{char.role}</div>}
-                  {char.summary && <div className={styles.cardDesc}>{char.summary}</div>}
-                  {decisions && (
-                    <RelatedDecisions
-                      controller={decisions}
-                      lookup={DecisionLookup.character(char.id, char.name)}
-                    />
-                  )}
-                </div>
-              ))
-            ) : (
-              <EmptyState
-                compact
-                icon={<Users size={20} />}
-                title={ARCHIVE.charactersEmptyTitle}
-                description={ARCHIVE.charactersEmptyDesc}
-              />
-            )}
+            <PeoplePanel
+              view={people}
+              prepareDiscussion={prepareDiscussion}
+              hasDraft={hasDraft}
+              channel={channel}
+              workId={workId}
+              decisions={decisions}
+              openDrafts={(scope) => {
+                people.focusDrafts(scope);
+                setTab("pending");
+              }}
+            />
           </TabsContent>
 
           <TabsContent value="settings">
@@ -358,7 +338,7 @@ export function ArchiveDrawer({
                   !profileQuery.isStale &&
                   !profileQuery.isError
                 }
-                onDiscuss={onDiscussProfile}
+                onDiscuss={prepareDiscussion ? () => prepareDiscussion(PROFILE.prompt) : undefined}
                 hasDraft={hasDraft}
               />
             ) : (
@@ -380,22 +360,43 @@ export function ArchiveDrawer({
           </TabsContent>
 
           <TabsContent value="pending">
-            <DecisionShelf controller={decisions} hasProposals={pendingAdoptions.length > 0}>
+            <DecisionShelf
+              controller={decisions}
+              hasProposals={!!people.focus || pendingAdoptions.length > 0}
+            >
+              {people.focus && (
+                <FocusedDrafts
+                  focus={people.focus}
+                  back={() => {
+                    // 新建稿可能刚被采纳。按原字样回查当前名单，不能把同名当成刚才选中的人物。
+                    if (people.selection && !people.selection.characterId) {
+                      people.setText(people.selection.name);
+                      people.select(null);
+                    }
+                    people.focusDrafts(null);
+                    setTab("characters");
+                  }}
+                  clear={() => people.focusDrafts(null)}
+                />
+              )}
               {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
-              {pendingAdoptions.length > 0 ? (
+              {people.filtered.length > 0 ? (
                 <AdoptionDecisionInbox
                   draftSources={draftSources}
                   editing={editing}
-                  entries={pendingAdoptions}
+                  entries={people.filtered}
                   channel={channel}
                   workId={workId}
                   compact
-                  readOnly={!adoptionReady}
+                  readOnly={!adoptionReady || readOnlySession}
                   pendingActionKey={pendingActionKey}
                   onAction={onAdoption}
                 />
               ) : adoptionReady ? (
-                <EmptyState compact title={ARCHIVE.pendingEmptyTitle} />
+                <EmptyState
+                  compact
+                  title={people.focus ? PEOPLE.noDrafts : ARCHIVE.pendingEmptyTitle}
+                />
               ) : null}
             </DecisionShelf>
           </TabsContent>

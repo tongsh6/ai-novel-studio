@@ -39,7 +39,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
-import { COMMON, SETTINGS, WORKBENCH,PROFILE } from "../../lib/copy";
+import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
@@ -704,15 +704,19 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
+            key={workId}
             readOnlySession={readOnlySession}
             sessionId={sessionId}
             hasDraft={!!inputText.trim()}
-            onDiscussProfile={
-              readOnlySession
+            prepareDiscussion={
+              readOnlySession ||
+              !canSend ||
+              runtime.runtimeState?.runtime_live ||
+              openQuestions.length > 0
                 ? undefined
-                : () => {
+                : (text: string) => {
                     if (inputText.trim()) return;
-                    setInputText(PROFILE.prompt);
+                    setInputText(text);
                     composerRef.current?.focus();
                   }
             }

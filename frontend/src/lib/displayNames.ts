@@ -63,6 +63,7 @@ export const DISPLAY_NAMES = {
     propose_character: "拟定人物档案",
     propose_world_setting: "拟定世界观与伏笔",
     propose_work_profile: "更新作品概况",
+    record_character_passage:"整理人物经历",
     identify_author_decisions: "核对作者取舍",
     register_author_content: "登记作者原文",
     ask_author: "向作者确认",

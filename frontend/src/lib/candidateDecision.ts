@@ -160,6 +160,22 @@ function proseView(entry: AdoptionInboxEntry) {
   return { items, effect, formatting: proseMode === Mode.format_only };
 }
 
+// 新建稿只能提供姓名线索。修改稿依据服务端核定的原目标，不能靠标题或新姓名推断。
+export function characterDraftTarget(entry:AdoptionInboxEntry){
+  if(entry.artifact_type!==Kind.character_seed)return null;
+  const payload=entry.payload;
+  if(payload?.mode===Mode.create){
+    const profile=CharacterProfileFieldsSchema.safeParse(payload);
+    const name=profile.data?.name?.trim();
+    return name?{name}:null;
+  }
+  if(payload?.mode===Mode.revise){
+    const basis=CharacterRevisionSchema.safeParse(payload.revision).data?.basis;
+    if(basis?.kind==="character")return {ref:basis.ref};
+  }
+  return null;
+}
+
 function characterView(entry: AdoptionInboxEntry) {
   const characterMode =
     entry.artifact_type === Kind.character_seed &&

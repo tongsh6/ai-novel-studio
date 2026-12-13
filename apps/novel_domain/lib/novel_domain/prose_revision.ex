@@ -55,6 +55,11 @@ defmodule NovelDomain.ProseRevision do
 
   defp page_source(_, _, _), do: {:error, :invalid_prose_offset}
 
+  @doc "引用完整的正文段。分片、省略内容及换行都不能充当人物言行的原文。"
+  def text_segments(source) do
+    source |> source_parts() |> Enum.filter(&(&1.kind == "text" and is_binary(&1.ref)))
+  end
+
   @doc "同一正文基线内的全部实际可编辑区间引用，按来源顺序。"
   def references(source) do
     for %{ref: ref} <- source_parts(source), is_binary(ref), do: ref
