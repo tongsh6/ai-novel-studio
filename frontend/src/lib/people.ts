@@ -2,6 +2,7 @@
 import type {
   AdoptionInboxEntry,
   Person,
+  PersonSetting,
   ChapterContent,
   MentionPage,
   MentionHit,
@@ -13,20 +14,33 @@ import { characterRef } from "./workDecisions";
 // 已定人物按身份读取。未定稿只按字样提供查找入口，不建立人物关系、修订链或采纳资格。
 export class CharacterIndex {
   readonly people: Person[];
-  private readonly profileNames: Set<string>;
+  private readonly settings: Map<string, PersonSetting>;
+  private readonly discoveredNames: string[];
+  readonly clues: string[];
   private readonly names = new Map<string, AdoptionInboxEntry[]>();
   private readonly revisions = new Map<string, AdoptionInboxEntry[]>();
 
   private readonly excerpts = new Map<string, CharacterPassage[]>();
-  constructor(people: Person[], drafts: AdoptionInboxEntry[], passages: CharacterPassage[] = []) {
+  constructor(
+    people: Person[],
+    drafts: AdoptionInboxEntry[],
+    passages: CharacterPassage[] = [],
+    settings: PersonSetting[] = [],
+  ) {
+    this.settings = new Map(settings.map((row) => [row.name, row]));
     for (const note of passages) this.collect(this.excerpts, note.name, note);
     this.people = people;
-    this.profileNames = new Set(people.map((p) => p.name));
+    const profileNames = new Set(people.map((p) => p.name));
+    const names = new Set([...this.settings.keys(), ...this.excerpts.keys()]);
+    this.discoveredNames = [...names].filter((name) => !profileNames.has(name));
     for (const draft of drafts) {
       const target = characterDraftTarget(draft);
       if (target?.name) this.collect(this.names, target.name, draft);
       if (target?.ref) this.collect(this.revisions, target.ref, draft);
     }
+    this.clues = [...this.names.keys()].filter(
+      (name) => !names.has(name) && !profileNames.has(name),
+    );
   }
   private collect<T>(group: Map<string, T[]>, key: string, draft: T) {
     const existing = group.get(key);
@@ -38,20 +52,16 @@ export class CharacterIndex {
     return rows === undefined ? [] : rows;
   }
   get size() {
-    return this.people.length + this.discovered("").length;
+    return this.people.length + this.discoveredNames.length;
   }
-  get clues() {
-    return Array.from(this.names.keys()).filter(
-      (name) => !this.excerpts.has(name) && !this.profileNames.has(name),
-    );
+  settingsFor(name: string) {
+    return this.settings.get(name);
   }
   passages(term: string) {
     return this.entries(this.excerpts, term);
   }
   discovered(term: string) {
-    return Array.from(this.excerpts.keys()).filter(
-      (name) => name.includes(term) && !this.profileNames.has(name),
-    );
+    return this.discoveredNames.filter((name) => name.includes(term));
   }
   find(text: string) {
     const term = text.trim();

@@ -68,6 +68,15 @@ defmodule NovelApplication.WorkArchiveService do
 
   defdelegate character_passages(work_id), to: NovelPersistence.ReadingProjectionRepo
 
+  @doc "人物入口同时展示已有档案与作者说定的姓名线索。正式人物的读取及身份资格保持独立。"
+  def character_directory(work_id) do
+    %{
+      work_id: work_id,
+      profiles: characters(work_id),
+      settings: WorkDecisionRepo.person_settings(work_id)
+    }
+  end
+
   @spec characters(String.t()) :: [map()]
   def characters(work_id) when is_binary(work_id), do: WorkArchiveRepo.characters(work_id)
 

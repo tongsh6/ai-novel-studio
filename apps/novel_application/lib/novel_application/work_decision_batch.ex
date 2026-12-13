@@ -11,14 +11,13 @@ defmodule NovelApplication.WorkDecisionBatch do
   def prepare(calls, context) do
     selected =
       for %{name: @tool, call_id: id, arguments: args} <- calls,
-          item <- WorkDecisionTool.select(args, context),
-          do: {id, item}
+          {sources, item} <- WorkDecisionTool.select(args, context),
+          do: {id, sources, item}
 
-    items = for {_, {:ok, item}} <- selected, do: item
+    items = for {_, _, {:ok, item}} <- selected, do: item
 
-    Enum.reduce(selected, %__MODULE__{}, fn {id, result}, batch ->
-      outcome = resolve(result, items, context.work_id)
-      append(batch, id, outcome)
+    Enum.reduce(selected, %__MODULE__{}, fn {id, sources, result}, batch ->
+      append(batch, id, resolve(result, items, context.work_id), sources)
     end)
   end
 
@@ -30,7 +29,7 @@ defmodule NovelApplication.WorkDecisionBatch do
       else: WorkDecisionRepo.prepare(work, item)
   end
 
-  defp append(batch, id, {:ok, item, status}) do
+  defp append(batch, id, {:ok, item, status}, sources) do
     current =
       case status do
         :committed -> item
@@ -46,17 +45,20 @@ defmodule NovelApplication.WorkDecisionBatch do
       })
 
     state = if status == :committed, do: %{batch | changes: [item | batch.changes]}, else: batch
-    register(state, id, receipt)
+    register(state, id, receipt, sources)
   end
 
-  defp append(batch, id, {:error, reason}) do
-    register(batch, id, %{"outcome" => "unresolved", "reason" => Atom.to_string(reason)})
+  defp append(batch, id, {:error, reason}, sources) do
+    register(batch, id, %{"outcome" => "unresolved", "reason" => Atom.to_string(reason)}, sources)
   end
 
-  defp register(batch, id, receipt) do
+  # 关联重试只用于组装作者的消息，不能成为模型的取材引用。
+  defp register(batch, id, receipt, sources) do
+    entry = Map.put(receipt, "selection_refs", sources)
+
     %{
       batch
-      | receipts: batch.receipts ++ [receipt],
+      | receipts: batch.receipts ++ [entry],
         by_call: Map.update(batch.by_call, id, [receipt], &(&1 ++ [receipt]))
     }
   end

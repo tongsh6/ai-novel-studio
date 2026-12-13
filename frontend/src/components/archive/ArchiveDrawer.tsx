@@ -273,7 +273,7 @@ export function ArchiveDrawer({
           <TabsContent value="characters">
             <PeoplePanel
               view={people}
-              prepareDiscussion={prepareDiscussion}
+              prepareDiscussion={counts?.chapters_with_prose === 0 ? undefined : prepareDiscussion}
               hasDraft={hasDraft}
               channel={channel}
               workId={workId}
@@ -369,11 +369,7 @@ export function ArchiveDrawer({
                   focus={people.focus}
                   back={() => {
                     // 新建稿可能刚被采纳。按原字样回查当前名单，不能把同名当成刚才选中的人物。
-                    if (people.selection && !people.selection.characterId) {
-                      people.setText(people.selection.name);
-                      people.select(null);
-                    }
-                    people.focusDrafts(null);
+                    people.returnFromDrafts();
                     setTab("characters");
                   }}
                   clear={() => people.focusDrafts(null)}

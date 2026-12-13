@@ -90,14 +90,14 @@ function NameClues({ view }: { view: PeopleView }) {
   );
 }
 
-function StoryRow({ view, name }: { view: PeopleView; name: string }) {
-  const [first] = view.directory.passages(name);
+function DiscoveredRow({ view, name }: { view: PeopleView; name: string }) {
+  const author = view.directory.settingsFor(name);
   return (
     <button type="button" className={styles.row} onClick={() => view.select({ name })}>
       <div>
         <strong>{name}</strong>
-        <small>{copy.fromText}</small>
-        <span>{first.event}</span>
+        <small>{author ? copy.fromAuthor(author.count) : copy.fromText}</small>
+        <span>{author?.preview ?? view.directory.passages(name)[0].event}</span>
       </div>
       <ChevronRight size={16} />
     </button>
@@ -136,7 +136,7 @@ function Directory({ view }: { view: PeopleView }) {
       {(rows.length > 0 || discovered.length > 0) && (
         <div>
           {discovered.map((name) => (
-            <StoryRow key={name} name={name} view={view} />
+            <DiscoveredRow key={name} name={name} view={view} />
           ))}
           {rows.map((person) => (
             <ProfileRow key={person.id} person={person} view={view} />
@@ -212,6 +212,13 @@ function DraftLinks({ view, openDrafts }: Pick<Props, "view" | "openDrafts">) {
   );
 }
 
+function sourceHint({ selection, directory, term }: PeopleView) {
+  if (selection?.characterId) return copy.noEntry;
+  if (directory.settingsFor(term)) return copy.settingsHint;
+  if (directory.passages(term).length) return copy.unbound;
+  return directory.forName(term).length ? copy.draftsOnly : copy.noEntry;
+}
+
 function Selected({ view }: { view: PeopleView }) {
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -233,13 +240,7 @@ function Selected({ view }: { view: PeopleView }) {
       ) : (
         <div className={styles.profile}>
           <h3>{view.term}</h3>
-          <span className={styles.muted}>
-            {view.selection?.characterId
-              ? copy.noEntry
-              : view.directory.passages(view.term).length
-                ? copy.unbound
-                : copy.draftsOnly}
-          </span>
+          <span className={styles.muted}>{sourceHint(view)}</span>
         </div>
       )}
     </>
@@ -247,23 +248,30 @@ function Selected({ view }: { view: PeopleView }) {
 }
 
 function PersonDecisions({
-  person,
-  term,
+  view,
   controller,
 }: {
-  person?: Person;
-  term: string;
+  view: PeopleView;
   controller: WorkDecisionsController;
 }) {
-  const lookup = person
-    ? DecisionLookup.character(person.id, person.name)
-    : DecisionLookup.search(term);
+  const { person, term, directory, selection } = view;
+  if (person) {
+    return (
+      <DecisionResults
+        controller={controller}
+        empty={null}
+        lookup={DecisionLookup.character(person.id, person.name)}
+        label={WORK_DECISIONS.related}
+      />
+    );
+  }
+  const byName = selection && directory.settingsFor(term);
   return (
     <DecisionResults
       controller={controller}
-      lookup={lookup}
+      lookup={byName ? DecisionLookup.personName(term) : DecisionLookup.search(term)}
       empty={null}
-      label={person ? WORK_DECISIONS.related : WORK_DECISIONS.mentions(term)}
+      label={byName ? copy.settings : WORK_DECISIONS.mentions(term)}
     />
   );
 }
@@ -311,9 +319,10 @@ function InBook({ view }: { view: PeopleView }) {
 }
 
 function PeopleResources({ view, openDrafts, decisions, prepareDiscussion, hasDraft }: Props) {
-  const { term, person } = view;
+  const { term } = view;
   return (
     <>
+      {decisions && <PersonDecisions key={term} view={view} controller={decisions} />}
       <DraftLinks view={view} openDrafts={openDrafts} />
       <InBook key={term} view={view} />
       {prepareDiscussion && (
@@ -326,9 +335,6 @@ function PeopleResources({ view, openDrafts, decisions, prepareDiscussion, hasDr
         >
           {copy.prepare}
         </Button>
-      )}
-      {decisions && (
-        <PersonDecisions key={term} term={term} person={person} controller={decisions} />
       )}
     </>
   );

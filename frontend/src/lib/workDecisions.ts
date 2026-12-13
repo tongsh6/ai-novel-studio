@@ -34,6 +34,7 @@ export type DecisionRow = {
   statement: string;
   origin?: string;
   mentioned?: boolean;
+  person?: string;
   scope?: WorkDecision["scope"];
   status: "active" | "withdrawn" | "changed" | "unknown" | "unresolved";
   adjust?: WorkDecisionAction;
@@ -44,7 +45,7 @@ export function characterRef(id: string) {
   return "character:" + id;
 }
 
-type Search = { search: string } | { target: string; mention?: string };
+type Search = { person_name: string } | { search: string } | { target: string; mention?: string };
 export type DecisionSelection = { refs: string[] } | (Search & { page: number });
 
 // 引用可以确认对象，称呼只能帮助查找。两种结果在同一位置分开标识。
@@ -55,6 +56,9 @@ export class DecisionLookup {
   }
   static search(text: string) {
     return new DecisionLookup({ search: text.trim() });
+  }
+  static personName(name: string) {
+    return new DecisionLookup({ person_name: name });
   }
   static character(id: string, name: string) {
     return new DecisionLookup({ target: characterRef(id), mention: name.trim() });
@@ -71,6 +75,12 @@ export class DecisionLookup {
   mentionedOnly(item: WorkDecision) {
     return "mention" in this.filter && !!this.filter.mention && !item.subject?.ref;
   }
+}
+
+function subjectLabel({ subject, statement }: Pick<WorkDecision, "subject" | "statement">) {
+  const name = subject?.kind === "character" ? subject.name : undefined;
+  if (!name || statement.includes(name)) return;
+  return name;
 }
 
 // 对话保留当时的结果，只有当前版本能提供操作。
@@ -104,10 +114,18 @@ export class WorkDecisionBook {
   }
 
   private row(
-    item: Pick<WorkDecision, "decision_ref" | "revision_ref" | "statement" | "scope" | "operation">,
+    item: Pick<
+      WorkDecision,
+      "decision_ref" | "revision_ref" | "statement" | "scope" | "operation" | "subject"
+    >,
   ): DecisionRow {
     const now = this.current?.get(item.decision_ref);
-    const base = { key: item.decision_ref, statement: item.statement, scope: item.scope };
+    const base = {
+      key: item.decision_ref,
+      statement: item.statement,
+      scope: item.scope,
+      person: subjectLabel(item),
+    };
     if (!this.current) return { ...base, status: "unknown" };
     if (!now) return { ...base, status: "withdrawn" };
     if (now.revision_ref !== item.revision_ref) return { ...base, status: "changed" };

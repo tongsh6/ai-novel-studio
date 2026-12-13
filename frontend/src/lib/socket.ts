@@ -428,11 +428,20 @@ function readFact<T>(
   });
 }
 
+// 作品档案只接收当前作品的返回值，避免切书时把资料归到另一部作品。
+async function readWorkFact<T extends { work_id: string }>(
+  channel: Channel,
+  workId: string,
+  event: string,
+  schema: z.ZodType<T>,
+) {
+  const reply = await readFact(channel, event, { work_id: workId }, schema);
+  if (reply.work_id !== workId) throw new AgentCommandError("scope_mismatch");
+  return reply;
+}
+
 export function getToc(channel: Channel, workId: string): Promise<TocData> {
-  return readFact(channel, "get_toc", { work_id: workId }, TocDataSchema).then((toc) => {
-    if (toc.work_id !== workId) throw new AgentCommandError("scope_mismatch");
-    return toc;
-  });
+  return readWorkFact(channel, workId, "get_toc", TocDataSchema);
 }
 
 export interface ExportResult {
@@ -595,18 +604,17 @@ export async function changeWorkDecision(
 }
 
 export async function getCharacterPassages(channel: Channel, workId: string) {
-  const reply = await readFact(
+  const reply = await readWorkFact(
     channel,
+    workId,
     "get_character_passages",
-    { work_id: workId },
     CharacterPassagesSchema,
   );
-  if (reply.work_id !== workId) throw new AgentCommandError("scope_mismatch");
   return reply.entries;
 }
 
 export function getCharacters(channel: Channel, workId: string) {
-  return readFact(channel, "get_characters", { work_id: workId }, PeopleSchema);
+  return readWorkFact(channel, workId, "get_characters", PeopleSchema);
 }
 
 export async function findProseMentions(
@@ -659,8 +667,7 @@ export function getRules(channel: Channel, workId: string): Promise<MemoryItemDa
 }
 
 export async function getWorkCover(channel: Channel, workId: string) {
-  const result = await readFact(channel, "get_work_cover", { work_id: workId }, CoverReplySchema);
-  if (result.work_id !== workId) throw new AgentCommandError("scope_mismatch");
+  const result = await readWorkFact(channel, workId, "get_work_cover", CoverReplySchema);
   return result.cover;
 }
 

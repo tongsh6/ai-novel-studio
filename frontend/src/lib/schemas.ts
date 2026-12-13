@@ -167,7 +167,17 @@ export const PersonSchema = CharacterProfileFieldsSchema.extend({
   narrative_role: z.string().nullable(),
 });
 export type Person = z.infer<typeof PersonSchema>;
-export const PeopleSchema = z.array(PersonSchema);
+const PersonSettingSchema = z.object({
+  name: z.string().min(1),
+  count: z.number().int().positive(),
+  preview: z.string().min(1),
+});
+export type PersonSetting = z.infer<typeof PersonSettingSchema>;
+export const PeopleSchema = z.object({
+  work_id: z.string().min(1),
+  profiles: z.array(PersonSchema),
+  settings: z.array(PersonSettingSchema),
+});
 export const CharacterPassageSchema = z.object({
   ref: z.string().min(1),
   name: z.string().min(1),
@@ -347,7 +357,11 @@ const WorkDecisionActionSchema = z.object({
   target_ref: z.string().min(1),
 });
 export const WorkDecisionSubjectSchema = z
-  .object({ name: z.string().optional(), ref: z.string().optional() })
+  .object({
+    kind: z.literal("character").optional(),
+    name: z.string().optional(),
+    ref: z.string().optional(),
+  })
   .nullable();
 export const WorkDecisionScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("work") }),

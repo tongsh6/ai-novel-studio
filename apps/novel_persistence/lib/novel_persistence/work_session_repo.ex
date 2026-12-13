@@ -4,7 +4,7 @@ defmodule NovelPersistence.WorkSessionRepo do
   import Ecto.Query
 
   alias NovelFoundation.Enums.StructureStatus
-  alias NovelPersistence.{AdoptionRepository, Repo, WorkArchiveRepo}
+  alias NovelPersistence.{AdoptionRepository, Repo, WorkArchiveRepo, WorkDecisionTranscript}
   alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
   @default_page_limit 30
@@ -164,6 +164,7 @@ defmodule NovelPersistence.WorkSessionRepo do
     |> where([i], i.session_id == ^session_id and i.role in ["user", "assistant"])
     |> order_by([i], asc: i.inserted_at, asc: i.id)
     |> Repo.all()
+    |> WorkDecisionTranscript.visible()
   end
 
   @spec transcript_page(String.t(), keyword()) ::

@@ -35,7 +35,13 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
     workFactQuery(channel, workId, "character_passages", getCharacterPassages),
   );
   const directory = useMemo(
-    () => new CharacterIndex(query.data ?? [], entries, notes.isError ? undefined : notes.data),
+    () =>
+      new CharacterIndex(
+        query.data?.profiles ?? [],
+        entries,
+        notes.isError ? undefined : notes.data,
+        query.data?.settings,
+      ),
     [query.data, entries, notes.data, notes.isError],
   );
   const [text, setText] = useState("");
@@ -44,6 +50,12 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
   const person = directory.people.find((row) => row.id === selection?.characterId);
   const term = currentTerm(person, selection, text);
   const filtered = focus ? focusedDrafts(focus, directory) : entries;
+  function returnFromDrafts() {
+    focusDrafts(null);
+    if (!selection || selection.characterId || directory.settingsFor(selection.name)) return;
+    setText(selection.name);
+    select(null);
+  }
   const count = query.isSuccess && notes.isSuccess ? directory.size : null;
   return {
     query,
@@ -59,6 +71,7 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
     filtered,
     focus,
     focusDrafts,
+    returnFromDrafts,
   };
 }
 export type PeopleView = ReturnType<typeof usePeople>;

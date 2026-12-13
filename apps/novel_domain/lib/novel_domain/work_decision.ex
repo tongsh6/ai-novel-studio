@@ -74,6 +74,16 @@ defmodule NovelDomain.WorkDecision do
     end
   end
 
+  @doc "同次提交的原话或改口目标只用于收拢回执，不代替提交和取材资格。"
+  def receipt_refs(source, target) do
+    clause = source_key(source)
+
+    case target do
+      %{"source_ref" => @prefix <> _ = ref} -> [clause, key({:revision, source["input_id"], ref})]
+      _ -> [clause]
+    end
+  end
+
   defp source_key(%{"input_id" => id, "start_byte" => start, "end_byte" => stop}),
     do: key({:author, id, start, stop})
 

@@ -625,12 +625,12 @@ export const WORK_DECISIONS = {
   title: "已定取舍",
   linked: "已关联档案",
   unspecified: "未指定",
-  mentioned: "原话提及，尚未确认归属",
+  mentioned: "按字样找到，尚未确认归属",
   previous: "上一页",
   next: "下一页",
   choices: "待选方案",
   related: "相关取舍",
-  mentions: (name: string) => `原话提到“${name}”`,
+  mentions: (name: string) => `与“${name}”有关的取舍`,
   find: "查找已定取舍",
   noMatch: "没有找到相关取舍。",
   pending: (count: number) => `待选 ${count}`,
@@ -669,6 +669,9 @@ export const PEOPLE = {
   excerptFailed: "暂时无法核对已有的人物选段。",
   excerptCount: (n: number) => "已整理 " + n + " 处原文",
   fromText: "书中提及",
+  fromAuthor: (count: number) => "对话已定 " + count + " 项",
+  settings: "对话中已定",
+  settingsHint: "按对话中的称呼查阅，设定与小传分开保留。",
   unbound: "按原文字样查阅，整理内容不会自动写入小传。",
   outlinePrompt: (name: string) =>
     "请从已采纳正文中整理“" +
@@ -744,7 +747,7 @@ export const ARCHIVE = {
   charactersLoading: "正在读取人物档案…",
   charactersUnavailable: "暂时无法读取人物档案。",
   charactersEmptyTitle: "还没有人物资料",
-  charactersEmptyDesc: "输入名字或称呼，就能查找书中原文。",
+  charactersEmptyDesc: "在对话里说定人物设定后，就能在这里查到。也可以输入名字查找正文。",
   narrativeRoleLabels: {
     PROTAGONIST: "主角",
     ANTAGONIST: "反派",

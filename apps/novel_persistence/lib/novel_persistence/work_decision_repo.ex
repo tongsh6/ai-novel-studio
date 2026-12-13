@@ -102,6 +102,35 @@ defmodule NovelPersistence.WorkDecisionRepo do
     |> Map.new()
   end
 
+  @person_kind NovelDomain.WorkDecisionSubject.character_kind()
+
+  # 先选择未被撤销或替代的最新版本，再按全书姓名线索归集。章节要求仍在原范围中查阅。
+  defp named_people(work_query) do
+    from(i in work_query,
+      where:
+        fragment("json_extract(?, '$.author_decision.subject.kind')", i.content) == @person_kind,
+      where: fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work"
+    )
+  end
+
+  @doc "人物名单只取本书每个称呼的一句预览和项数，完整原句与动作按页读取。"
+  def person_settings(work) do
+    rows =
+      from(i in named_people(current(work)),
+        select:
+          {fragment("json_extract(?, '$.author_decision.subject.name')", i.content),
+           fragment("substr(json_extract(?, '$.author_decision.statement'), 1, 96)", i.content)}
+      )
+
+    rows
+    |> Repo.all()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {name, statements} ->
+      %{name: name, count: length(statements), preview: List.last(statements)}
+    end)
+    |> Enum.sort_by(& &1.name)
+  end
+
   @page_size 10
 
   @doc "过程按可见回执核对，档案按对象或作者搜索分页查。两者都不读取整段来源。"
@@ -135,6 +164,15 @@ defmodule NovelPersistence.WorkDecisionRepo do
     {:ok, %{decisions: decisions, more: more}}
   end
 
+  defp filter(query, %{"person_name" => name}) when is_binary(name) and name != "" do
+    {:ok,
+     where(
+       named_people(query),
+       [i],
+       fragment("json_extract(?, '$.author_decision.subject.name')", i.content) == ^name
+     )}
+  end
+
   defp filter(query, %{"search" => ""}), do: {:ok, query}
 
   defp filter(query, %{"search" => text}) when is_binary(text) do
@@ -143,7 +181,9 @@ defmodule NovelPersistence.WorkDecisionRepo do
        query,
        [i],
        fragment(
-         "instr(lower(json_extract(?, '$.author_decision.statement')), lower(?)) > 0",
+         "instr(lower(json_extract(?, '$.author_decision.statement')), lower(?)) > 0 OR instr(lower(json_extract(?, '$.author_decision.subject.name')), lower(?)) > 0",
+         i.content,
+         ^text,
          i.content,
          ^text
        )
@@ -170,8 +210,10 @@ defmodule NovelPersistence.WorkDecisionRepo do
             [i],
             ^linked or
               fragment(
-                "json_extract(?, '$.author_decision.subject.ref') IS NULL AND instr(json_extract(?, '$.author_decision.statement'), ?) > 0",
+                "json_extract(?, '$.author_decision.subject.ref') IS NULL AND (json_extract(?, '$.author_decision.subject.name') = ? OR instr(json_extract(?, '$.author_decision.statement'), ?) > 0)",
                 i.content,
+                i.content,
+                ^name,
                 i.content,
                 ^name
               )

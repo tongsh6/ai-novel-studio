@@ -38,6 +38,32 @@ function draft(id: string, name: string, target?: string) {
   });
 }
 describe("人物页中的姓名、设定与稿件", () => {
+  const author = { name: "沈砚", preview: "他一直给父亲寄信。", count: 2 };
+  it("开写前就能按姓名找到对话设定，不需要先采纳小传", () => {
+    const index = new CharacterIndex([], [], [], [author]);
+    expect(index.discovered("沈")).toEqual(["沈砚"]);
+    expect(index.discovered("柳")).toEqual([]);
+    expect(index.settingsFor("沈砚")).toEqual(author);
+    expect(index.settingsFor("沈")).toBeUndefined();
+    expect(index.people).toEqual([]);
+    expect(index.size).toBe(1);
+    expect(index.clues).toEqual([]);
+  });
+  it("设定、同名稿与同名人物独立，一项撤销后只保留仍有来源的入口", () => {
+    const proposal = draft("one", "沈砚");
+    const before = new CharacterIndex([], [proposal], [], [author]);
+    expect(before.clues).toEqual([]);
+    expect(before.forName("沈砚")).toEqual([proposal]);
+    const profiles = [profile("a", "沈砚"), profile("b", "沈砚")];
+    const shared = new CharacterIndex(profiles, [proposal], [], [author]);
+    expect(shared.find("沈砚")).toEqual(profiles);
+    expect(shared.size).toBe(2);
+    expect(shared.forCharacter("a")).toEqual([]);
+    expect(shared.discovered("")).toEqual([]);
+    const after = new CharacterIndex([], [proposal], [], []);
+    expect(after.size).toBe(0);
+    expect(after.clues).toEqual(["沈砚"]);
+  });
   it("同一字样只给一个查找入口，四份未定稿仍能独立找到，不能成为小传", () => {
     const drafts = ["a", "b", "c", "d"].map((id) => draft(id, "沈砚"));
     const other = { ...drafts[0], artifact_id: "unrelated", artifact_type: "world_setting" };
@@ -93,6 +119,14 @@ describe("人物选段", () => {
     expect(stored.clues).toEqual([]);
     expect(stored.passages("沈砚")).toEqual([note]);
     expect(stored.passages("柳三娘")).toEqual([]);
+    const both = new CharacterIndex(
+      [],
+      [],
+      [note],
+      [{ name: "沈砚", preview: "他从没拆信。", count: 1 }],
+    );
+    expect(both.discovered("")).toEqual(["沈砚"]);
+    expect(both.passages("沈砚")).toEqual([note]);
     const known = new CharacterIndex([profile("id", "沈砚")], [], [note, other]);
     expect(known.discovered("")).toEqual(["柳娘子"]);
     expect(known.people).toHaveLength(1);

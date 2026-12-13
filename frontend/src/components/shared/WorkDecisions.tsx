@@ -110,6 +110,7 @@ function DecisionLine({ row, controller }: LineProps) {
   return (
     <div className={styles.line}>
       <div className={styles.summary}>
+        {row.person && <span className={styles.scope}>{row.person}</span>}
         <span className={styles.text}>{row.statement}</span>
         {row.scope?.kind === "chapter" && (
           <span className={styles.scope}>{copy.chapterScope(row.scope.title)}</span>

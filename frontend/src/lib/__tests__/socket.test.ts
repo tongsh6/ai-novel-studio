@@ -9,6 +9,7 @@ import {
   sendAgentCommand,
   sendAuthorAction,
   getToc,
+  getCharacters,
   getChapterContent,
   getCandidateMaterials,
   getWorkStats,
@@ -254,6 +255,8 @@ describe("socket client", () => {
     await expect(getToc(wrong.channel, "w1")).rejects.toMatchObject({ reason: "scope_mismatch" });
     const missing = mockChannel("ok", { work_id: "w1", volumes: [] });
     await expect(getToc(missing.channel, "w1")).rejects.toThrow();
+    const directory = mockChannel("ok", { work_id: "other", profiles: [], settings: [] });
+    await expect(getCharacters(directory.channel, "w1")).rejects.toMatchObject({ reason: "scope_mismatch" });
     const wrongChapter = mockChannel("ok", {
       id: "c2",
       work_id: "w1",

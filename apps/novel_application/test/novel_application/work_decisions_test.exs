@@ -73,13 +73,194 @@ defmodule NovelApplication.WorkDecisionsTest do
       "scope" => %{"kind" => "work"}
     }
 
+  defp person(statement, name) do
+    Map.put(choice(statement), "subject", %{"person_name" => name})
+  end
+
+  defp person_rows(work, session, name) do
+    {:ok, %{decisions: rows}} =
+      WorkArchiveService.decisions(work, session, %{"page" => 0, "person_name" => name})
+
+    rows
+  end
+
+  test "开写前对话设定能按人找回，不建人物或增加待选；同句未定物件不能变成人", %{work: work} do
+    age = "沈砚十六岁离家，三十四岁回来"
+    mail = "他一直给父亲寄信。"
+    plot = "北坡的事先留白。"
+    text = age <> "。" <> mail <> plot <> "至于他是不是捕快，聊聊再定。"
+    entries = [person(age, "沈砚"), person(mail, "沈砚"), choice(plot)]
+    {session, _} = play(work, text, [identify("before", entries)], "before")
+    assert {:ok, view} = WorkSessionService.show(work, session)
+    assert view.inbox_pending_adoptions == [] and view.inbox_current_decision_count == 0
+
+    assert %{profiles: [], settings: [%{name: "沈砚", count: 2}]} =
+             WorkArchiveService.character_directory(work)
+
+    assert WorkArchiveService.characters(work) == []
+    rows = person_rows(work, session, "沈砚")
+    assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([age, mail])
+    assert Enum.all?(rows, &(&1["subject"] == %{"kind" => "character", "name" => "沈砚"}))
+    assert person_rows(work, session, "沈") == []
+
+    assert {:ok, %{decisions: matches}} =
+             WorkArchiveService.decisions(work, session, %{"page" => 0, "search" => "沈砚"})
+
+    assert length(matches) == 2
+    assert {:ok, original} = WorkArchiveService.decision_source(work, hd(rows)["revision_ref"])
+    assert original == text
+    {:ok, fresh} = WorkSessionService.create(work)
+    assert person_rows(work, fresh.id, "沈砚") == rows
+    {:ok, other} = WorkService.create(%{title: "另一本书"})
+    assert WorkArchiveService.character_directory(other.id).settings == []
+    {:ok, other_session} = WorkSessionService.ensure_active(other.id)
+
+    assert {:ok, %{decisions: []}} =
+             WorkArchiveService.decisions(other.id, other_session.id, %{
+               "page" => 0,
+               "search" => "沈砚"
+             })
+
+    assert {:ok, %{decisions: named}} =
+             WorkArchiveService.decisions(work, session, %{
+               "page" => 0,
+               "target" => "character:north",
+               "mention" => "沈砚"
+             })
+
+    assert Enum.map(named, & &1["decision_ref"]) == Enum.map(rows, & &1["decision_ref"])
+    assert Enum.all?(named, &(&1["available_actions"] == []))
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work, "decisions", 0, "character:north")
+  end
+
+  test "改口时不必重复姓名；新增特征沿已读人物取舍，旧版和撤销不复活", %{work: work} do
+    age = "沈砚回来时三十四岁"
+    {s, _} = play(work, age, [identify("age", [person(age, "沈砚")])], "age")
+    [first] = visible(work, s)
+
+    {^s, _} =
+      play(
+        work,
+        "核对刚才的决定",
+        [%{name: "read_archive", id: "verify-age", arguments: %{"facet" => "decisions"}}],
+        "verify-age"
+      )
+
+    target = %{
+      "observation_ref" => "observation:verify-age",
+      "source_ref" => first["decision_ref"]
+    }
+
+    other = "柳三娘回乡时改为四十七岁"
+    different = Map.merge(person(other, "柳三娘"), %{"operation" => "adjust", "target" => target})
+    {^s, _} = play(work, other, [identify("other-person", [different])], "other-person")
+    assert person_rows(work, s, "沈砚") == [first]
+    assert person_rows(work, s, "柳三娘") == []
+    updated = "回乡时改为三十六岁"
+    letter = "他寄过信。"
+    change = Map.merge(choice(updated), %{"operation" => "adjust", "target" => target})
+    add = Map.put(choice(letter), "subject", target)
+    {^s, _} = play(work, updated <> "。" <> letter, [identify("change", [change, add])], "change")
+    rows = person_rows(work, s, "沈砚")
+    assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([updated, letter])
+    revised = Enum.find(rows, &(&1["statement"] == updated))
+    assert revised["decision_ref"] == first["decision_ref"]
+    refute revised["revision_ref"] == first["revision_ref"]
+
+    for row <- rows do
+      withdraw =
+        List.last(row["available_actions"]) |> Map.put("submission_id", row["revision_ref"])
+
+      assert {:ok, %{duplicate: false}} = AdoptionService.handle_action(work, s, withdraw)
+      assert {:ok, %{duplicate: true}} = AdoptionService.handle_action(work, s, withdraw)
+    end
+
+    assert WorkArchiveService.character_directory(work).settings == []
+    assert person_rows(work, s, "沈砚") == []
+  end
+
+  test "同名人物只从已读编号选人，改口沿原决定，不因称呼或别名改投", %{work: work} do
+    [north, south] =
+      for role <- ["北岸船娘", "南岸掌柜"] do
+        Repo.insert!(%NovelPersistence.Schemas.Character{
+          work_id: work,
+          name: "柳三娘",
+          role: role,
+          aliases: [],
+          status: NovelFoundation.Enums.AdoptionStatus.accepted()
+        })
+      end
+
+    {s, _} =
+      play(
+        work,
+        "核对两位柳三娘",
+        [%{id: "people", name: "read_archive", arguments: %{"facet" => "characters"}}],
+        "people"
+      )
+
+    north_ref = "character:" <> north.id
+    south_ref = "character:" <> south.id
+    original = "北岸船娘今年四十三岁"
+
+    selected =
+      Map.put(choice(original), "subject", %{
+        "observation_ref" => "observation:people",
+        "source_ref" => north_ref
+      })
+
+    {^s, _} = play(work, original, [identify("age-north", [selected])], "age-north")
+    [%{"subject" => %{"ref" => ^north_ref}, "decision_ref" => ref}] = visible(work, s)
+
+    {^s, _} =
+      play(
+        work,
+        "核对年龄",
+        [%{id: "ages", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        "ages"
+      )
+
+    updated = "她改成四十六岁"
+
+    change =
+      Map.merge(choice(updated), %{
+        "operation" => "adjust",
+        "target" => %{"observation_ref" => "observation:ages", "source_ref" => ref}
+      })
+
+    {^s, _} = play(work, updated, [identify("revise-age", [change])], "revise-age")
+
+    assert {:ok,
+            %{
+              facts: [
+                %{
+                  "ref" => ^ref,
+                  "data" => %{"statement" => ^updated, "subject" => %{"ref" => ^north_ref}}
+                }
+              ]
+            }} = WorkArchiveService.read(work, "decisions", 0, north_ref)
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work, "decisions", 0, south_ref)
+    assert %{profiles: [_, _], settings: []} = WorkArchiveService.character_directory(work)
+  end
+
+  test "没有真实姓名依据的指派不能给未出现在原话的人立项", %{work: work} do
+    play(work, "先不定他回乡的动机。", [identify("absent", [person("先不定他回乡的动机。", "沈砚")])], "absent")
+    assert_receive {:turn_result, %{"work_decisions" => [%{"outcome" => "unresolved"}]}}
+    assert WorkArchiveService.character_directory(work).settings == []
+  end
+
   defp decide(work) do
     turn = "start-3"
     {session, next} = play(work, @text, [identify(turn, Enum.map(@clauses, &choice/1))], turn)
     assert_receive {:turn_result, %{"work_decisions" => receipts}}
     assert Enum.map(receipts, & &1["statement"]) == @clauses
     assert Enum.all?(receipts, &(&1["outcome"] == "committed"))
-    assert [%{content: %{"facts" => ^receipts}}] = NovelCommon.RequestIR.usable_observations(next)
+    visible_receipts = Enum.map(receipts, &Map.delete(&1, "selection_refs"))
+
+    assert [%{content: %{"facts" => ^visible_receipts}}] =
+             NovelCommon.RequestIR.usable_observations(next)
+
     session
   end
 
@@ -168,6 +349,61 @@ defmodule NovelApplication.WorkDecisionsTest do
              })
 
     assert one == hd(last)
+  end
+
+  test "同一句改口查证重试成功后，对话保留最终回执、其他未决事项和当时的说明", %{work: work} do
+    age = "沈砚三十四岁回来"
+    {s, _} = play(work, age, [identify("old", [person(age, "沈砚")])], "old")
+    [first] = visible(work, s)
+    new = "沈砚三十六岁回来"
+    extra = "他还在等信"
+    turn = "correct"
+
+    adjust = fn observation ->
+      Map.merge(choice(new), %{
+        "operation" => "adjust",
+        "target" => %{
+          "observation_ref" => "observation:" <> observation,
+          "source_ref" => first["decision_ref"]
+        }
+      })
+    end
+
+    partial = put_in(adjust.("identify-old"), ["statement", "quote"], "三十六岁")
+    attempt = identify(turn, [partial, person(extra, "不存在的称呼")])
+    verify = %{id: "check-current", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    retry = %{identify(turn, [adjust.(verify.id)]) | id: "try-again"}
+
+    Stub.set_handler(fn ir ->
+      seen = for m <- ir.messages, m.role == "tool", b <- m.blocks, do: b.call_id
+
+      cond do
+        retry.id in seen -> {:ok, %{content: "改好了。", tool_calls: []}}
+        verify.id in seen -> {:ok, %{content: "", tool_calls: [retry]}}
+        attempt.id in seen -> {:ok, %{content: "", tool_calls: [verify]}}
+        true -> {:ok, %{content: "我再核对一下。", tool_calls: [attempt]}}
+      end
+    end)
+
+    {:ok, _} =
+      AuthoringAgent.start_turn(%{work_id: work, text: new <> "，" <> extra, turn_id: turn})
+
+    assert_receive {:turn_result, %{"turn_id" => ^turn, "status" => "completed"}}, 5000
+    assert {:ok, view} = WorkSessionService.show(work, s)
+    assert Enum.any?(view.transcript, &(&1.text == "我再核对一下。"))
+
+    receipts =
+      for row <- view.transcript,
+          row.turn_id == turn,
+          r <- get_in(row.turn_result, ["work_decisions"]) || [],
+          do: r
+
+    assert [
+             %{"outcome" => "unresolved", "reason" => "invalid_decision_input"},
+             %{"outcome" => "committed", "statement" => ^new}
+           ] = receipts
+
+    assert [%{"statement" => ^new}] = person_rows(work, s, "沈砚")
   end
 
   test "单项选择不成立时不冒充已记住，也不丢失同轮明确原话", %{work: work} do

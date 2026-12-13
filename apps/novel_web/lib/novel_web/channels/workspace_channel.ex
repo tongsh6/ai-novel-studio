@@ -354,7 +354,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
   def handle_in("get_characters", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
-      {:reply, {:ok, WorkArchiveService.characters(work_id)}, socket}
+      {:reply, {:ok, WorkArchiveService.character_directory(work_id)}, socket}
     end
   end
 
