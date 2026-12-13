@@ -192,6 +192,7 @@ Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，�
 | 事实 | 权威生产者 / 现有承载 | 前端消费职责 |
 |---|---|---|
 | 作品及已采纳内容、阅读、档案 | 现 WorkService / AdoptionService / Repository 与 ReadingProjectionService | 作品身份键下的 TanStack Query 服务端事实；作者采纳后按真实提交刷新相应视图 |
+| [人物查阅和选段](adr/ADR-0040-character-passages-and-drafts.md) | 当前正式阅读投影、已提交且出处仍有效的整理、人物档案和原稿操作 | 按作品、字样、当前来源和真实身份分别查找。打开和查询不启动模型，准备整理保留作者输入。只在已提交后显示实际选段，未定稿不提升为正式档案 |
 | 作者原话、正式讨论回复、交付候选及当前采纳裁决 | 已提交 Interaction / canonical 会话记录，WorkSessionService 当前 snapshot/transcript 与作品待采纳投影 | work_id + session_id 作用域下权威快照及分页；以真实 interaction/submission/artifact 身份读取，不从收到事件次数或文本相等推断事实 |
 | 当前目标、等待/运行/停止能力、进行中的回复 | 唯一 AuthoringAgent owner 及真实 AgentRunState/AgentEvent，run_id + owner 分配的 sequence | 当前作用域的实时投影；owner 存活及最新状态决定控制权，已提交结果替代临时生成内容；不把历史 running 当 live |
 | 尚未送达的作者输入、界面选择 | 现桌面输入及 Outbox 的实际提交身份；本地草稿与导航选择 | 本地状态，不冒充已提交记录，不复制第二份服务端事实 |
