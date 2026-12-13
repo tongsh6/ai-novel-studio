@@ -15,6 +15,10 @@
 | `41§3.1-candidate-discussion-collapsed` (oFt1j) | `docs/design/ui/41-workbench-layout.md` §4.2 | `07-workbench-ui-contract.md` §8 / AU-02 / VS-05 | ✅ 已新增：候选继续讨论成功后的单行折叠摘要与展开入口；布局检查通过 |
 | `42§4-adoption-card-states` (PZAVY) | `docs/design/ui/42-card-system.md` §4 | `07-workbench-ui-contract.md` / VS-04 / VS-05 | ✅ 已修订：候选选择 / 修改 / 继续讨论文案对齐；已导出 PNG |
 | `43§5-structure-panel-expanded` (ATnmR) | `docs/design/ui/43-structure-panel.md` §5 | `domain/34-novel-element-field-priority.md` / VS-04 | 已同步 U3：真实大纲/规划使命及下一卷准备入口；PNG 已更新 |
+| `43§5.2-边写边查` (aPNQT) | UI43 §5.2、UI41 §6 | 07 §2.5–2.6、VS-00G | 评审稿，未发输入与人物详情并存 |
+| `43§5.2-查人物与原文` (wxnp9) | UI43 §5.2 | VS-00C、VS-00G | 统一列表已确认，人物详情与原文定位评审稿 |
+| `43§5.2-人物小传与经历` (YuHsU) | UI43 §5.2、UI42 §4 | 08 §5、VS-04、VS-00G | 评审稿，已定小传、书中经历和 AI 解读分开呈现 |
+| `43§5.2-补查与手改` (kJJGD) | UI43 §5.2 | VS-00G、VS-00C §5.3、VS-04 | 评审稿，主动补查与直接保存分责，写入资格待 B101 核定 |
 | `43§5-9-threads-panel` (uyZGw) | UI43 §5.9 | 07 §2.5 U3-B3、VS-00G | 已同步：审读裁决、修订回执与准备修订入口；PNG 已导出 |
 | `44§3-reading-mode-stale` (hEGz0) | `docs/design/ui/44-reading-mode.md` §3 | `domain/27-reading-projection.md` / `ADR-0016` | ✅ 已导出 PNG |
 | `45§2-work-seed-guided-flow` (6NI2I) | `docs/design/ui/45-guided-conversation-flows.md` §4.1 | `domain/24-novel-intent-catalog.md` / `03-capability-toolbox-contract.md` | ✅ 已修订：探索式方向候选已体现；已导出 PNG |

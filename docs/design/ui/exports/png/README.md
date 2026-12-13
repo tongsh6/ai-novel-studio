@@ -14,6 +14,10 @@
 | `qis9H.png` | `41§6.3-protected-draft` | 已有作者草稿保护 |
 | `PZAVY.png` | `42§4-adoption-card-states` | 待采纳产物卡片 |
 | `ATnmR.png` | `43§5-structure-panel-expanded` | 下一卷准备入口（2026-12-03 更新） |
+| [aPNQT.png](aPNQT.png) | `43§5.2-边写边查` | 工作台未发草稿与人物详情，1280 × 800 评审稿 |
+| [wxnp9.png](wxnp9.png) | `43§5.2-查人物与原文` | 从统一人物列表查看沈砚的经历与原文 |
+| [YuHsU.png](YuHsU.png) | `43§5.2-人物小传与经历` | 柳三娘的设定、经历、解读与改稿，陈树生的设定 |
+| [kJJGD.png](kJJGD.png) | `43§5.2-补查与手改` | 补查和回改后的有效出处、作者单项保存 |
 | `uyZGw.png` | `43§5-9-threads-panel` | 脉络与修订回执 |
 | `hEGz0.png` | `44§3-reading-mode-stale` | 阅读模式过期投影提示 |
 | `6NI2I.png` | `45§2-work-seed-guided-flow` | 立项引导流 |

@@ -16,6 +16,10 @@
 | `png/qis9H.png` | `41§6.3-protected-draft` | 保护已有作者草稿及原输入方式 |
 | `png/PZAVY.png` | `42§4-adoption-card-states` | 待采纳产物与采纳动作 |
 | `png/ATnmR.png` | `43§5-structure-panel-expanded` | 展开态与下一卷准备入口（2026-12-03 更新） |
+| [png/aPNQT.png](png/aPNQT.png) | `43§5.2-边写边查` | 《雾渡》对话、未发输入和人物详情 |
+| [png/wxnp9.png](png/wxnp9.png) | `43§5.2-查人物与原文` | 统一人物列表、沈砚的经历与原文定位 |
+| [png/YuHsU.png](png/YuHsU.png) | `43§5.2-人物小传与经历` | 人物详情区分已定小传、书中经历和 AI 解读 |
+| [png/kJJGD.png](png/kJJGD.png) | `43§5.2-补查与手改` | 补查、旧章改动与作者编辑 |
 | `png/uyZGw.png` | `43§5-9-threads-panel` | 脉络审读与修订回执 |
 | `png/hEGz0.png` | `44§3-reading-mode-stale` | 阅读模式与过期投影提示 |
 | `png/6NI2I.png` | `45§2-work-seed-guided-flow` | 立项引导流 |
