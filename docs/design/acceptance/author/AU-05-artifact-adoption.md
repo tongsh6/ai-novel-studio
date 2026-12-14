@@ -10,7 +10,7 @@
 
 ## 统一创作决策的桌面验收
 
-**2026-12-14 前向验收。** [无稿船期问题已有部分桌面证据](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答)，完整矩阵尚未通过。 [P1 原任务](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构) 承接，保留本文件原来关于真实写入、授权、拒绝与恢复的判据。下方既有签收只证明当时的产品。目标见 [VS-04](../../contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[07](../../07-workbench-ui-contract.md#统一创作决策问答) 和 [41](../../ui/41-workbench-layout.md#底部问答中的创作决策)。
+**2026-12-14 前向验收。** [无稿船期问题已有部分桌面证据](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答)，[四稿审阅和独立写法](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#秤的四稿审阅与独立写法)已有合成作品桌面证据，完整矩阵尚未通过。 [P1 原任务](../../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构) 承接，保留本文件原来关于真实写入、授权、拒绝与恢复的判据。下方既有签收只证明当时的产品。目标见 [VS-04](../../contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[07](../../07-workbench-ui-contract.md#统一创作决策问答) 和 [41](../../ui/41-workbench-layout.md#底部问答中的创作决策)。
 
 ### 从收稿到采用
 
