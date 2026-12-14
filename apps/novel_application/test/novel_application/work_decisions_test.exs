@@ -73,6 +73,233 @@ defmodule NovelApplication.WorkDecisionsTest do
       "scope" => %{"kind" => "work"}
     }
 
+  defp submit_answer(run, question, text, key, scope) do
+    ref = question["question_ref"]
+
+    AuthoringAgent.answer_question(
+      run.run_id,
+      %{
+        turn_id: key,
+        text: text,
+        question_ref: ref,
+        target_ref: ref,
+        action_id: "reply:" <> ref,
+        source_turn_ref: question["source_turn_ref"],
+        expected_goal_version: question["goal_version"]
+      },
+      scope
+    )
+  end
+
+  test "选定底稿后仍核实独立分歧，按一种结果试读不会替作者定稿", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.DataCase
+
+    topic = "音乐会最后安不安可，先不定。"
+    item = Map.put(choice(topic), "operation", "defer")
+    play(work, topic, [identify("music", [item])], "music")
+    [%{ref: ref} = pending] = WorkDecisionRepo.deferred(work)
+
+    {row, action} =
+      DataCase.propose_fixture(work, DataCase.initial_prose_fixture(work, "谢幕", "她向观众鞠躬。"))
+
+    review = %{
+      "candidate_ref" => "artifact:" <> action["target_ref"],
+      "source_turn_ref" => row.turn_id,
+      "purpose" => "consult"
+    }
+
+    {:ok, session} = WorkSessionService.create(work)
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "encore" in ids ->
+          send(parent, {:after_choice, ir})
+          {:ok, %{content: "她回到台上，又唱了一首。", tool_calls: []}}
+
+        "music-question" in ids ->
+          send(parent, {:during_review, ir})
+
+          ask = %{
+            name: "ask_author",
+            id: "encore",
+            arguments: %{"later_ref" => ref, "question" => "她还要返场吗？"}
+          }
+
+          {:ok, %{content: "", tool_calls: [ask]}}
+
+        true ->
+          read = %{name: "read_archive", id: "music-question", arguments: %{"facet" => "later"}}
+          {:ok, %{content: "", tool_calls: [read]}}
+      end
+    end)
+
+    {:ok, run} =
+      AuthoringAgent.start_turn(%{
+        work_id: work,
+        session_id: session.id,
+        text: "试写谢幕到散场，她到底有没有返场？",
+        draft_review: review
+      })
+
+    assert_receive {:during_review, ir}, 3000
+    assert RequestIR.Tools.tool_choice(ir) == "required"
+
+    assert_receive {:turn_result,
+                    %{
+                      "author_question" =>
+                        %{"later_ref" => ^ref, "answer_scope" => "current_goal"} = question
+                    }},
+                   3000
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert {:ok, _} = submit_answer(run, question, "假设她返场。", "try-again", {work, session.id})
+    assert_receive {:after_choice, continued}, 3000
+    assert RequestIR.Tools.tool_choice(continued) == "auto"
+
+    refute Enum.any?(
+             continued.tools,
+             &(&1.name in ["propose_prose", "identify_author_decisions"])
+           )
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    assert WorkDecisionRepo.deferred(work) == [pending]
+    assert WorkDecisionRepo.all(work) == []
+  end
+
+  test "要交代结局时不能用暂缓记录或缩短场景代替已定依据", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.AgentTools
+    topic = "当票交不交给掌柜，以后定。"
+    saved = "离店时旧当票已在掌柜手里。"
+    items = [Map.put(choice(topic), "operation", "defer"), choice(saved)]
+    play(work, topic <> saved, [identify("pawn", items)], "pawn")
+    [pending] = WorkDecisionRepo.deferred(work)
+    [settled] = WorkDecisionRepo.all(work)
+    {:ok, session} = WorkSessionService.create(work)
+    goal = "写出店的一幕，交代最后当票在哪个人手里。"
+
+    attempt = %{
+      "later_ref" => pending.ref,
+      "basis" => "settled",
+      "delivery" => "unchanged",
+      "reason" => "先停在掌柜伸手前，两种走向都成立。"
+    }
+
+    cite = fn call, ref -> %{"observation_ref" => "observation:" <> call, "source_ref" => ref} end
+    selection = cite.("saved", settled.ref)
+    parent = self()
+
+    decision = fn id, args ->
+      %{id: id, name: "continue_without_choice", arguments: Map.merge(attempt, args)}
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "established" in ids ->
+            send(parent, {:resumed, ir})
+            []
+
+          "shortened" in ids ->
+            send(parent, {:blocked, ir})
+
+            [
+              decision.("established", %{
+                "used_materials" => [selection],
+                "reason" => "作者已明确决定票在掌柜手里。"
+              })
+            ]
+
+          "held" in ids ->
+            send(parent, {:check, ir})
+            [decision.("shortened", %{})]
+
+          true ->
+            [
+              %{id: "held", name: "read_archive", arguments: %{"facet" => "later"}},
+              %{id: "saved", name: "read_archive", arguments: %{"facet" => "decisions"}}
+            ]
+        end
+
+      text = if calls == [], do: "沈砚迈出门槛，掌柜把当票收进了匣子。", else: ""
+      {:ok, %{content: text, tool_calls: calls}}
+    end)
+
+    {:ok, started} =
+      AuthoringAgent.start_turn(%{work_id: work, session_id: session.id, text: goal})
+
+    assert_receive {:check, ir}, 3000
+    assert_receive {:blocked, blocked}, 3000
+    assert RequestIR.Tools.tool_choice(blocked) == "required"
+
+    assert Enum.any?(RequestIR.visible_observations(blocked), fn obs ->
+             obs.call_id == "shortened" and
+               obs.content["error_code"] == "decision_evidence_required"
+           end)
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    assert_receive {:resumed, continued}, 3000
+    assert RequestIR.Tools.tool_choice(continued) == "auto"
+    assert Enum.any?(continued.tools, &(&1.name == "propose_prose"))
+
+    assert Enum.any?(RequestIR.usable_observations(continued), fn obs ->
+             match?(
+               %{
+                 "tool" => "continue_without_choice",
+                 "basis" => "settled",
+                 "evidence" => [%{"kind" => "decisions", "ref" => ref}]
+               }
+               when ref == settled.ref,
+               obs.content
+             )
+           end)
+
+    assert WorkDecisionRepo.deferred(work) == [pending]
+
+    ctx = %{
+      work_id: work,
+      session_id: session.id,
+      actual_request: ir,
+      goal_text: goal,
+      decision_checks: %{pending.ref => {pending.version, :pending}}
+    }
+
+    assess = fn fields ->
+      AgentTools.execute("continue_without_choice", Map.merge(attempt, fields), "assess", ctx).observation
+    end
+
+    for invalid <- [
+          %{"basis" => "compare"},
+          %{"basis" => "compare", "author_quote" => "两种各写一段"},
+          %{"basis" => "specified", "author_quote" => "掌柜拿着当票"},
+          %{"used_materials" => [cite.("held", pending.ref)]},
+          %{"used_materials" => [cite.("saved", pending.ref)]}
+        ] do
+      assert assess.(invalid).status == "unavailable"
+    end
+
+    assert assess.(%{"used_materials" => [selection]}).status == "ok"
+    [%{"available_actions" => [action | _]}] = visible(work, session.id)
+
+    assert {:ok, _} =
+             AdoptionService.handle_action(
+               work,
+               session.id,
+               Map.merge(action, %{"submission_id" => "change-it", "text" => "沈砚把票留在身边。"})
+             )
+
+    assert assess.(%{"used_materials" => [selection]}).status == "unavailable"
+
+    assert {:ok, %{inbox_pending_adoptions: []}} =
+             WorkSessionService.show(work, started.session_id)
+  end
+
   test "两项前提先问一件，档案处理另一件后拒绝旧答复，沿原目标重新核对", %{work: work} do
     alias NovelCommon.RequestIR
     one = "柳三娘是否同行先不定。"
@@ -129,27 +356,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     refute_received {:turn_result, %{"author_question" => %{"later_ref" => ^second}}}
 
-    submit = fn question, text, key ->
-      ref = question["question_ref"]
-
-      AuthoringAgent.answer_question(
-        run.run_id,
-        %{
-          turn_id: key,
-          text: text,
-          question_ref: ref,
-          target_ref: ref,
-          action_id: "reply:" <> ref,
-          source_turn_ref: question["source_turn_ref"],
-          expected_goal_version: question["goal_version"]
-        },
-        scope
-      )
-    end
-
-    assert {:ok, _} = submit.(q, "柳三娘同行。", "first-answer")
+    assert q["later_statement"] == one
+    assert {:ok, _} = submit_answer(run, q, "柳三娘同行。", "first-answer", scope)
     assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^second} = b}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert b["later_statement"] == two
 
     assert {:ok, %{decisions: [%{"available_actions" => [action | _]}]}} =
              WorkArchiveService.decisions(work, session.id, %{"page" => 0, "later" => true})
@@ -162,7 +374,7 @@ defmodule NovelApplication.WorkDecisionsTest do
              )
 
     assert {:ok, %{question_wait: %{changed: true}}} = WorkSessionService.show(work, session.id)
-    assert {:error, :question_changed} = submit.(b, "不交。", "late")
+    assert {:error, :question_changed} = submit_answer(run, b, "不交。", "late", scope)
     assert {:ok, _} = AuthoringAgent.resume_questions(run.run_id, scope)
     assert_receive {:latest, obs}, 3000
 

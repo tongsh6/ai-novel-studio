@@ -548,7 +548,17 @@ export const WORKBENCH = {
   authorQuestionReplyLabel: "回复此问题",
   authorQuestionResume: "回答并继续",
   authorQuestionRequired: "需要先决定",
-  laterPauseHint: "这一步要等你决定。可以停止本轮，原问题会保留。",
+  trialAnswer: {
+    badge: "只用于本次试读，原问题保留",
+    input: "先查证，或写下这次想试的走向…",
+    submit: "按此试读",
+  },
+  decisionAnswer: {
+    badge: "回答会记入「已定取舍」",
+    input: "先查证，或写下你对这件事的决定…",
+    submit: "定下并继续",
+  },
+  laterPauseHint: "可以停止本轮，原问题会保留。",
   authorQuestionDeferred: "已放到稍后决定",
   questionLater: "稍后决定",
   laterCheck: "先查证",

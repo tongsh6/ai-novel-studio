@@ -3,12 +3,13 @@ defmodule NovelApplication.DecisionDependencies do
   本轮实际查到的暂缓问题和选稿。只记录待判断的引用和版本，既不读懂剧情也不替作者选稿。
   模型可继续查证、重提原题或说明本轮为何无须选择。换目标重新判断。
   """
-  alias NovelApplication.LaterQuestion
+  alias NovelApplication.{CreativeMaterialBasis, LaterQuestion}
   alias NovelDomain.AuthorSelection
   @later NovelDomain.WorkDecision.later_facet()
   @tool "continue_without_choice"
-  @basis ~w(common independent compare specified settled)
-  @specified "specified"
+  @same_text "same_text"
+  @by_author ~w(compare specified)
+  @settled "settled"
   @disposition [@tool, "ask_author"]
   def tool, do: @tool
 
@@ -81,10 +82,8 @@ defmodule NovelApplication.DecisionDependencies do
 
   def pending(checks), do: for({ref, {_, :pending}} <- checks, do: ref)
 
-  def checking?(state),
-    do:
-      pending(state.decision_checks) != [] and is_nil(state.inquiry) and
-        is_nil(state.draft_review)
+  # 等答期间只回应作者的临时查证。选定底稿不代表其他分歧已有答案。
+  def checking?(state), do: is_nil(state.inquiry) and pending(state.decision_checks) != []
 
   def permitted(state, fallback) do
     if checking?(state), do: @disposition ++ LaterQuestion.read_tools(), else: fallback
@@ -106,58 +105,93 @@ defmodule NovelApplication.DecisionDependencies do
   defp spec(refs) do
     %{
       name: @tool,
-      schema_version: "continue_without_choice/v1",
+      schema_version: "continue_without_choice/v2",
       description:
-        "你查到作者暂缓的问题或选稿。逐项判断哪些答案会改变当前创作。如果必须选一边，用 ask_author 带 later_ref，不要先写。还不清楚可继续读原稿。只有无需替作者选边时才用本工具说明理由，再继续原任务。不能用自己假设的一稿、最新稿或偏好代替作者指定，试读也一样。先提出决定下一步的那一问，回答后再核其余事项。",
+        "逐项核对原请求。把这项选择的答案反过来，同一段文字仍能完整交代作者要求的所有结果吗？若必须改写又没有作者指定或正式答案，先用 ask_author 带原 later_ref 问一件，答后再核其余。可继续查证。仅当确实无须问时用本工具。",
       input_schema: %{
         "type" => "object",
         "additionalProperties" => false,
         "properties" => %{
           "later_ref" => %{"type" => "string", "enum" => refs},
+          "delivery" => LaterQuestion.delivery_schema(),
           "basis" => %{
             "type" => "string",
-            "enum" => @basis,
+            "enum" => [@same_text, @settled | @by_author],
             "description" =>
-              "common 只写各稿共同部分，independent 无关，compare 只做核对或并列比较，specified 作者已明确指定本次走向，settled 已有正式结果或取舍。"
+              "same_text 两种答案下同一份内容都成立，不能删掉要求或分写几版。settled 已有正式依据。specified 作者指定本次走向。compare 作者要求并列比较。"
           },
           "author_quote" => %{
             "type" => "string",
-            "description" => "specified 时复制本次原请求里明确指定写法的原话。"
+            "description" => "specified 或 compare 时摘录作者本次明确指定走向或要求比较的原话。"
           },
-          "reason" => %{"type" => "string", "description" => "哪些实际依据表明这次不用作者决定？"}
+          "used_materials" =>
+            Map.merge(CreativeMaterialBasis.selection_schema(), %{
+              "minItems" => 1,
+              "description" => "settled 时引用已读并确实回答本项的正式材料。暂缓记录、未定稿和操作回执都不能作答。"
+            }),
+          "reason" => %{"type" => "string", "description" => "怎样满足原请求的全部要求，为什么无须再问这一项？"}
         },
-        "required" => ~w(later_ref basis reason)
+        "required" => ~w(later_ref delivery basis reason)
       }
     }
   end
 
   def assess(
-        %{"later_ref" => ref, "basis" => basis, "reason" => reason} = args,
-        %{decision_checks: checks, goal_text: text} = context
+        %{"later_ref" => ref, "reason" => reason} = args,
+        %{decision_checks: checks} = context
       )
-      when basis in @basis and is_binary(reason) do
+      when is_binary(reason) do
     with {version, :pending} <- checks[ref],
          true <- String.trim(reason) != "",
-         true <-
-           basis != @specified or
-             match?(
-               {:ok, _, _},
-               AuthorSelection.excerpt(text, %{"quote" => args["author_quote"]})
-             ),
+         true <- LaterQuestion.valid_delivery?(args["delivery"]),
          {:ok, %{"later_version" => ^version}} <-
-           LaterQuestion.link(%{"later_ref" => ref}, context) do
+           LaterQuestion.link(%{"later_ref" => ref}, context),
+         {:ok, proof} <- justification(args, context) do
       {:ok,
-       %{
+       Map.merge(proof, %{
          "tool" => @tool,
          "later_ref" => ref,
          "revision_ref" => version,
-         "basis" => basis,
+         "basis" => args["basis"],
+         "delivery" => args["delivery"],
          "summary" => "本项不阻断这次创作，不改变作者的取舍。其余前提仍须分别核实。"
-       }}
+       })}
     else
+      {:error, _} = error -> error
       _ -> :unavailable
     end
   end
 
   def assess(_, _), do: :unavailable
+
+  # 应用核对模型声明和真实出处是否相符。材料能否回答这个问题仍由模型判断。
+  defp justification(%{"basis" => @same_text}, _),
+    do: {:ok, %{}}
+
+  defp justification(%{"basis" => basis} = args, context) when basis in @by_author do
+    case AuthorSelection.excerpt(context.goal_text, %{"quote" => args["author_quote"]}) do
+      {:ok, quote, _} -> {:ok, %{"author_quote" => quote}}
+      _ -> {:error, :decision_quote_required}
+    end
+  end
+
+  defp justification(%{"basis" => @settled} = args, context) do
+    work = context.work_id
+
+    with {:ok, [_ | _] = evidence} <-
+           CreativeMaterialBasis.bind(work, context.actual_request, args["used_materials"]),
+         :ok <- NovelPersistence.CreativeMaterialRepo.verify(work, evidence) do
+      {:ok, %{"evidence" => evidence}}
+    else
+      _ -> {:error, :decision_evidence_required}
+    end
+  end
+
+  defp justification(_, _), do: :unavailable
+
+  def feedback(:decision_quote_required),
+    do: "请从原请求引用明确指定走向或要求比较的原话。若无对应原话，核实正式依据或用 ask_author 重提原问题。"
+
+  def feedback(:decision_evidence_required),
+    do: "缺少实际已读且仍有效的正式依据。请查证并用 used_materials 引用。暂缓本身没有给出答案，仍需选择时用 ask_author 带原 later_ref 询问。"
 end

@@ -914,6 +914,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       cond do
         "shared" in ids ->
           assert RequestIR.Tools.tool_choice(ir) == "auto"
+          refute Enum.any?(ir.tools, &(&1.name in ["propose_prose", "identify_author_decisions"]))
           {:ok, %{content: "他推开了门。", tool_calls: []}}
 
         "inspect" in ids ->
@@ -929,7 +930,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "continue_without_choice",
                  arguments: %{
                    "later_ref" => ref,
-                   "basis" => "common",
+                   "delivery" => "preview",
+                   "basis" => "same_text",
                    "reason" => "两稿都会回家开门，无须写带回什么。"
                  }
                }
@@ -1192,7 +1194,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "continue_without_choice",
                  arguments: %{
                    "later_ref" => ref,
-                   "basis" => "independent",
+                   "delivery" => "unchanged",
+                   "basis" => "same_text",
                    "reason" => "屋内收桌不需要决定船期。"
                  }
                }

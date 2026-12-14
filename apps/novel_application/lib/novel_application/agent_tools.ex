@@ -13,6 +13,8 @@ defmodule NovelApplication.AgentTools do
     AuthorContentTool,
     CharacterProposal,
     CreativeMaterialBasis,
+    DecisionDependencies,
+    LaterQuestion,
     OutlineTool,
     ProseTool,
     ReadingProjectionService,
@@ -128,10 +130,10 @@ defmodule NovelApplication.AgentTools do
         }
       },
       %{
-        name: "session_message_read",
+        name: SessionHistory.history_tool(),
         schema_version: "session_message_read/v2",
         description:
-          "在当前会话按 query 查真实历史字符串字段，返回消息坐标与命中路径（不是已读原文）；或用 run_id、run_sequence、offset 精确分页读取原记录。entries 依序为 record 元数据、block 原内容块、checkpoint 的 covered_source 覆盖目录。完整 data 保留对象，超长项用同 kind/index 的 part_index、part_count、path/value 及 text_offset/text_total 字节分片。按 next_offset 继续，最后页不代表全记录。covered_source 仅为真实原消息导航，须另读 locator；历史不自动成为当前事实或授权。",
+          "在当前会话按 query 查原始内容，不重复搜索回查参数和结果副本。命中只给坐标和路径。或用 run_id、run_sequence、offset 精确分页读取原记录。entries 依序为 record 元数据、block 原内容块、checkpoint 的 covered_source 覆盖目录。完整 data 保留对象，超长项用同 kind/index 的 part_index、part_count、path/value 及 text_offset/text_total 字节分片。按 next_offset 继续，最后页不代表全记录。covered_source 仅为真实原消息导航，须另读 locator；历史不自动成为当前事实或授权。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -202,11 +204,12 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "ask_author",
         description:
-          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。一次只重提当前必须先回答的一项，答复后重新判断其余问题。重提选稿时应用按本项实际稿号提供按钮，请在问题里解释这几稿的差异和影响，不另编选项。其他问题的选项标签须各自说清完整答案。",
+          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。一次只重提一项。问题和每个选项都只回答所引的那件事，答后再核其余。选项只写故事走向，保存、试读或暂缓由应用提供操作。重提选稿时应用提供真实稿号，在问题里解释差异和影响，不另编选项。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
             "question" => %{"type" => "string"},
+            "delivery" => LaterQuestion.delivery_schema(),
             "later_ref" => %{
               "type" => "string",
               "description" =>
@@ -274,22 +277,27 @@ defmodule NovelApplication.AgentTools do
     args = normalize_args(args)
     work_id = context.work_id
 
-    continue_choice = NovelApplication.DecisionDependencies.tool()
+    continue_choice = DecisionDependencies.tool()
+    history_read = SessionHistory.history_tool()
 
     case name do
       ^continue_choice ->
-        case NovelApplication.DecisionDependencies.assess(args, context) do
+        case DecisionDependencies.assess(args, context) do
           {:ok, fact} ->
             %{
               observation: %{call_id: call_id, status: "ok", content: fact, source_refs: []},
+              preview_only: LaterQuestion.preview?(fact),
               artifact: nil,
               question: nil
             }
 
+          {:error, reason} ->
+            error_result(call_id, DecisionDependencies.feedback(reason), reason)
+
           :unavailable ->
             error_result(
               call_id,
-              "需要本轮已读的有效选稿及依据。作者未指定且本次须选一稿时，请重提原问题。",
+              "请针对本轮已读的有效暂缓问题或选稿说明依据。仍需选择时请重提原问题。",
               :later_question_unavailable
             )
         end
@@ -327,7 +335,7 @@ defmodule NovelApplication.AgentTools do
       "search_prose" ->
         exec_search_prose(work_id, args, call_id)
 
-      "session_message_read" ->
+      ^history_read ->
         exec_history_read(context, args, call_id)
 
       "analyze_story_time" ->
@@ -1357,17 +1365,13 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_ask_author(args, call_id, context) do
-    case NovelApplication.LaterQuestion.link(args, context) do
+    case LaterQuestion.link(args, context) do
       {:ok, link} ->
-        if NovelApplication.DecisionDependencies.can_ask?(
+        if DecisionDependencies.can_ask?(
              Map.get(context, :decision_checks, %{}),
              link
            ) do
-          ask_author(
-            args,
-            call_id,
-            NovelApplication.LaterQuestion.scope_answer(link, context[:preview_only])
-          )
+          ask_author(args, call_id, link)
         else
           error_result(call_id, "作者在本次创作中已经回答这项选择，请沿真实答复继续。", :question_already_answered)
         end
@@ -1421,6 +1425,7 @@ defmodule NovelApplication.AgentTools do
           }
         },
         artifact: nil,
+        preview_only: Map.has_key?(link, "later_ref") and LaterQuestion.preview?(args),
         question:
           Map.merge(link, %{
             "question_ref" => question_ref,

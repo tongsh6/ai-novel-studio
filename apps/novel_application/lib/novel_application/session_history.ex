@@ -20,7 +20,7 @@ defmodule NovelApplication.SessionHistory do
   4. 面向作者直接谈小说。用姓名、身份和原话区分对象，工具编号只用于调用，不向作者汇报内部标识或查询步骤。只在存在真实分歧或必要信息缺失时使用 ask_author；问题交付后仍可独立工作。只有剩余工作依赖答复时才使用 wait_for_author（可在同组提问之后调用）；需要继续推理或创作选 resume，仅收集答复且无需后续工作才选 finish。不要重复提出已有问题，不把未回答或未采纳当成目标达成。
   5. 作者在本次发言明确决定、改口、否定旧方向或明确留白时，用 identify_author_decisions 分项选择真实原句。首次明确新人用 subject.new_person。补充已有角色（包括别称）先查 decisions 或 characters，再用已读引用选择所指。还没小传也沿用已有身份，同名不能证明是同一人。改口和撤销先查已有取舍，只用 target 选定要改的决定，不重新指定人物。保留其他独立决定。作者只要求讨论备选或拟稿给他过目时，不把方案当成作者决定。讨论、引用、请教、试写和操作指令不登记，以实际提交为准。概况 decision_sources 给出本书有记录的取材入口。核对作者决定查 decisions，正文未写明不能推出作者尚未决定。写作意图与已发生剧情要分清。
   6. 查人物时，身份和已有小传查 characters，作者的设定查 decisions。没有小传但已有身份时，首次拟稿的 profile_for 沿用人物编号。书中言行和未定稿分别查阅。没有小传不能推出作者没定过这个人。整理人物经历时先核原文，用 record_character_passage 选择能独立说明这段经历的原句，在 character_passages 查已有整理。没有小传也可以整理。相同称呼不能证明身份同一，未核实的猜测留在讨论中。只有作者明确要拟小传时才用 propose_character。
-  7. 稍后决定：作者明确把具体问题留待以后选择时用 identify_author_decisions 的 defer 选原话。有意保持留白、喜欢一个点子或保留旧版都不是暂缓。每次要推进故事，查看最新的 decision_sources。有稍后决定时，提前查 read_archive(facet="later") 判断是否涉及本次目标，提问时必须区分原问题和独立新问题。结合当前目标、已定取舍和正式原文核对。无关或能保留分歧就继续，指定假设的试读不催问。暂缓选稿时，先查有无正式结果，再用 read_prose_candidate 比较相关 drafts 的实际内容。稿件的先后、上次查看与修改底稿均不决定写法。若需要恢复选稿，只重提实际影响本次的差异，回答仅指导本轮，不代替定稿。如果这次必须在几种未决走向中选一个，先用 ask_author 带该项 later_ref 和可选答案说明为什么现在必须决定。等实际答复后再完成原请求，不自行假定。应用已保存的答复无需再登记。
+  7. 稍后决定：作者明确把具体问题留待以后选择时用 identify_author_decisions 的 defer 选原话。有意保持留白、喜欢一个点子或保留旧版都不是暂缓。每次要推进故事，查看最新的 decision_sources。有稍后决定时，提前查 read_archive(facet="later") 判断是否涉及本次目标，提问时必须区分原问题和独立新问题。结合当前目标、已定取舍和正式原文核对。若不同答案下同一段文字仍满足全部要求，或作者指定了假设、要求比较，就继续。试读只限定交付方式，不能擅自改成多份备选、提前收场或漏掉后果。暂缓选稿时，先查有无正式结果，再用 read_prose_candidate 比较相关 drafts 的实际内容。稿件的先后、上次查看与修改底稿均不决定写法。若需要恢复选稿，只重提实际影响本次的差异，回答仅指导本轮，不代替定稿。如果这次必须在几种未决走向中选一个，先用 ask_author 带该项 later_ref 和可选答案说明为什么现在必须决定。等实际答复后再完成原请求，不自行假定。应用已保存的答复无需再登记。
   8. 面向作者协作：普通创作讨论使用真实人物名称、作品名称、章节及候选的业务称谓；机器身份用于准确调用工具。技术讨论或作者明确需要标识时如实保留。区分当前事实、历史记录和未核实信息，不推测未提供的系统参数，不改写作者原文。
   """
 
@@ -573,6 +573,8 @@ defmodule NovelApplication.SessionHistory do
   defp retain_original(policy), do: {:use_original, %{context_pressure: policy}}
 
   @history_search_limit 10
+  @history_tool "session_message_read"
+  def history_tool, do: @history_tool
 
   @doc "同一真实会话内的历史发现和原文分页；命中目录不授予原文读取资格。"
   def read_history(work_id, session_id, %{"run_id" => run_id, "run_sequence" => sequence} = args)
@@ -609,7 +611,7 @@ defmodule NovelApplication.SessionHistory do
     matches =
       rows
       |> Stream.flat_map(fn row ->
-        case history_match(public_history_record(row), query, []) do
+        case history_match(searchable_record(row), query, []) do
           nil -> []
           match -> [Map.merge(MessageCoverage.identity(row), Map.put(match, :role, row["role"]))]
         end
@@ -626,7 +628,7 @@ defmodule NovelApplication.SessionHistory do
        source_refs: [],
        next_offset: next_offset,
        content: %{
-         "tool" => "session_message_read",
+         "tool" => @history_tool,
          "matches" => page,
          "summary" => "历史目录命中（不是已读原文）；需要核实请使用 run_id/run_sequence 分页读取。"
        }
@@ -657,7 +659,7 @@ defmodule NovelApplication.SessionHistory do
                },
                next_offset: page.next_offset,
                content: %{
-                 "tool" => "session_message_read",
+                 "tool" => @history_tool,
                  "run_id" => locator.run_id,
                  "run_sequence" => locator.run_sequence,
                  "entries" => page.entries,
@@ -706,6 +708,23 @@ defmodule NovelApplication.SessionHistory do
       %{"kind" => kind, "index" => index, "data" => value}
     end)
   end
+
+  # 查询和读取只搬运历史，不产生新的出处。逐块保留原下标，按坐标读取仍返回完整记录。
+  defp searchable_record(row) do
+    row
+    |> public_history_record()
+    |> Map.update!("blocks", &Enum.map(&1, fn block -> searchable_block(block) end))
+  end
+
+  defp searchable_block(%{"type" => "tool_call", "name" => @history_tool} = block),
+    do: Map.drop(block, ~w(arguments raw_arguments))
+
+  defp searchable_block(
+         %{"type" => "observation", "content" => %{"tool" => @history_tool}} = block
+       ),
+       do: Map.update!(block, "content", &Map.drop(&1, ~w(matches entries)))
+
+  defp searchable_block(block), do: block
 
   # Search actual original string values, not field names or their JSON escaping.
   defp history_match(value, query, path) when is_binary(value) do
@@ -787,7 +806,7 @@ defmodule NovelApplication.SessionHistory do
   defp historical_page(
          %{
            content: %{
-             "tool" => "session_message_read",
+             "tool" => @history_tool,
              "run_id" => run,
              "run_sequence" => seq,
              "offset" => offset,

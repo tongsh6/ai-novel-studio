@@ -267,12 +267,14 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
 });
 export type AdoptionInboxEntry = z.infer<typeof AdoptionInboxEntrySchema>;
 
+export const AuthorChoiceType = "author_choice";
+export const QuestionStatus = z.enum(["open", "answered", "closed"]).enum;
 export const QuestionResponseKind = z.enum(["choice", "free_text", "defer", "inquire"]).enum;
 export const AuthorChoiceActionSchema = z.union([
   z
     .object({
       action_id: z.string().min(1),
-      action_type: z.literal("author_choice"),
+      action_type: z.literal(AuthorChoiceType),
       label_key: z.literal("author_question.option"),
       source_turn_ref: z.string(),
       target_ref: z.string(),
@@ -288,7 +290,7 @@ export const AuthorChoiceActionSchema = z.union([
   z
     .object({
       action_id: z.string().min(1),
-      action_type: z.literal("author_choice"),
+      action_type: z.literal(AuthorChoiceType),
       label_key: z.enum(["author_question.reply", "author_question.defer", "author_question.inquire"]),
       label: z.string().optional(),
       source_turn_ref: z.string(),
@@ -539,6 +541,7 @@ export const TurnResultV3Schema = z
         origin_ref:z.string().min(1).optional(),
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
+        later_statement: z.string().min(1).optional(),
         answer_scope:z.literal("current_goal").optional(),
         preview_only:z.boolean().optional(),
         options: z.array(
@@ -551,7 +554,7 @@ export const TurnResultV3Schema = z
             })
             .strict(),
         ),
-        status: z.enum(["open", "answered", "closed"]),
+        status: z.enum(QuestionStatus),
         close_reason: z
           .enum(["answered", "deferred", "superseded", "transferred", "cancelled", "terminal", "runtime_lost"])
           .nullable()
@@ -641,7 +644,7 @@ export const UserMessageSubmissionSchema = z
       .object({
         source_turn_ref: z.string().min(1),
         action_id: z.string().min(1),
-        action_type: z.literal("author_choice"),
+        action_type: z.literal(AuthorChoiceType),
         target_ref: z.string().min(1),
         idempotency_key: z.string().min(1),
         candidate_ref: z.string().min(1).optional(),

@@ -161,6 +161,7 @@ describe("ComposerDock live questions", () => {
         provider_call_ref: "provider",
         later_ref: "work_decision:a",
         later_version: "a",
+        later_statement: "船家是否改期，以后再定。",
       },
       available_actions: [
         {
@@ -193,10 +194,35 @@ describe("ComposerDock live questions", () => {
     expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).toContain("船期定了吗？");
     expect(html).toContain("船家答应改期。");
-    expect(html).toContain("回答并继续");
+    // 作者原话要和模型说明、用途标签分开展示。
+    expect(html).toMatch(/<(\w+)[^>]*>船家是否改期，以后再定。<\/\1>/);
+    expect(html).toContain("回答会记入「已定取舍」");
+    expect(html).toContain("定下并继续");
     expect(html).toContain("先查证");
     expect(html).not.toContain("保留的普通草稿");
     expect(html).not.toContain(">稍后决定<");
+
+    const trial = render(null, false, {
+      runLive: true,
+      openQuestions: [
+        {
+          result: {
+            ...result,
+            author_question: {
+              ...result.author_question!,
+              answer_scope: "current_goal",
+              preview_only: true,
+            },
+          },
+          waiting: true,
+          reply: "",
+        },
+      ],
+    });
+    expect(trial).toContain("船家是否改期，以后再定。");
+    expect(trial).toContain("只用于本次试读，原问题保留");
+    expect(trial).toContain("按此试读");
+    expect(trial).not.toContain("已定取舍");
   });
 
   it("一次呈现一题，优先等待中的问题，保留切换任务和停止入口", () => {

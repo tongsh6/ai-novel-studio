@@ -1304,6 +1304,37 @@ defmodule NovelApplication.SessionHistoryTest do
     refute Jason.encode!(page.content["entries"]) =~ "不应出现在回查的值"
   end
 
+  test "回查命中原件，反复搜索和分页不把读取副本重新算成出处" do
+    query = "她总算开口。"
+    user = row(:user, :author, [RequestIR.text_block(query)], "live", 1)
+    call = RequestIR.tool_call_block("session_message_read", %{"query" => query}, "find")
+    model = row(:assistant, :model, [call, RequestIR.text_block("核对原话")], "live", 2)
+
+    {:ok, first} = SessionHistory.history_search([user], query, 0)
+    {:ok, page} = SessionHistory.history_page([user], %{run_id: "live", run_sequence: 1}, 0)
+
+    copies =
+      for {read, id} <- [{first, "find"}, {page, "read"}] do
+        RequestIR.observation_block(id, read)
+      end
+
+    history = [user, model, row(:tool, :tool_result, copies, "live", 3)]
+    assert {:ok, ^first} = SessionHistory.history_search(history, query, 0)
+
+    assert {:ok, %{content: %{"matches" => [%{path: ["blocks", 1, "text"]}]}}} =
+             SessionHistory.history_search(history, "核对原话", 0)
+
+    # 真实调用与回执仍可按原坐标逐块回查。
+    assert {:ok, copy} =
+             SessionHistory.history_page(history, %{run_id: "live", run_sequence: 3}, 0)
+
+    assert [_, %{"data" => %{"content" => found}}, %{"data" => %{"content" => fetched}}] =
+             copy.content["entries"]
+
+    assert found == RequestIR.json_value(first.content)
+    assert fetched == RequestIR.json_value(page.content)
+  end
+
   test "long native observations preserve nested paths, empty values and exact field bytes" do
     literal = String.duplicate("字面 \"引号\" e\u0301\r\n", 2_400) <> "末尾 "
 

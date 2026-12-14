@@ -8,6 +8,7 @@ defmodule NovelApplication.LaterQuestion do
   @defer WorkDecision.defer_operation()
   @preview "preview"
   @draft "draft"
+  @limits [@preview, "unchanged"]
   @inquire "inquire"
   def scope_answer(%{"later_ref" => _} = link, true),
     do:
@@ -17,6 +18,17 @@ defmodule NovelApplication.LaterQuestion do
       })
 
   def scope_answer(link, _), do: link
+
+  @doc "模型可把当前目标收窄到试读，不能替作者开启新的写入权限。"
+  def delivery_schema do
+    %{
+      "type" => "string",
+      "enum" => @limits,
+      "description" => "按原请求的交付范围选择。只在对话试读、不交新稿用 preview，后续只查阅并在对话中回答。其他用途用 unchanged，保留原权限。"
+    }
+  end
+
+  def valid_delivery?(delivery), do: delivery in @limits
 
   def preview?(%{"delivery" => @preview}), do: true
   def preview?(_), do: false
@@ -146,7 +158,7 @@ defmodule NovelApplication.LaterQuestion do
            })}
 
         _ ->
-          {:ok, binding}
+          {:ok, Map.put(binding, "later_statement", item["data"]["statement"])}
       end
     else
       _ -> :unavailable

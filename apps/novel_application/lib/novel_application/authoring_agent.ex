@@ -740,6 +740,7 @@ defmodule NovelApplication.AuthoringAgent do
       turn_id: args.turn_id,
       goal_text: args.text,
       draft_review: args.draft_review,
+      preview_only: DraftDiscussion.consulting?(args.draft_review),
       goal_source_ref: "author_input:#{args.turn_id}"
     }
 
@@ -862,10 +863,7 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "作者希望重新讨论一个曾明确结束的事项。原候选并未采纳，历史关闭回执与已采纳方案保留。按实际类型读取原候选（正文使用 read_prose_candidate，人物/设定使用 read_archive pending），查证当前正式作品；若需改变作品，形成新的明确方案，不恢复原写入或自动修改历史。"
 
-  defp read_only?(state),
-    do:
-      state.preview_only == true or not is_nil(state.inquiry) or
-        DraftDiscussion.consulting?(state.draft_review)
+  defp read_only?(state), do: state.preview_only == true or not is_nil(state.inquiry)
 
   defp start_execution(state) do
     owner = self()
@@ -1118,7 +1116,6 @@ defmodule NovelApplication.AuthoringAgent do
             permitted_calls: permitted,
             draft_review: acc_state.draft_review,
             decision_checks: acc_state.decision_checks,
-            preview_only: acc_state.preview_only,
             goal_text: acc_state.goal_text,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
@@ -1128,6 +1125,10 @@ defmodule NovelApplication.AuthoringAgent do
           })
 
         acc_state = emit_event(acc_state, :tool_completed, "已完成：#{label}", %{tool: tc.name})
+
+        acc_state =
+          if tool_out[:preview_only], do: %{acc_state | preview_only: true}, else: acc_state
+
         block = RequestIR.observation_block(tc.call_id, tool_out.observation)
         next_arts = arts ++ List.wrap(tool_out.artifact)
         next_qs = qs ++ List.wrap(tool_out.question)
@@ -1142,7 +1143,7 @@ defmodule NovelApplication.AuthoringAgent do
     new_questions =
       Enum.map(
         questions,
-        &Map.merge(&1, %{
+        &Map.merge(LaterQuestion.scope_answer(&1, state.preview_only), %{
           "run_id" => state.run_id,
           "goal_version" => state.goal_version,
           "source_turn_ref" => state.turn_id,

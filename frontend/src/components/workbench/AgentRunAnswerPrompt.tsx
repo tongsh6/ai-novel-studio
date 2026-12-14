@@ -1,7 +1,12 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
 import { useState } from "react";
-import { DraftDelivery, QuestionResponseKind } from "../../lib/schemas";
+import {
+  AuthorChoiceType,
+  DraftDelivery,
+  QuestionResponseKind,
+  QuestionStatus,
+} from "../../lib/schemas";
 import { DRAFT_REVIEW, WORKBENCH } from "../../lib/copy";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
@@ -9,141 +14,206 @@ import styles from "./AgentRunAnswerPrompt.module.css";
 
 type Action = NonNullable<WireTurnResult["available_actions"]>[number];
 
-export function AgentRunAnswerPrompt({
-  result,
-  disabled,
-  waiting,
-  reply,
-  onReplyChange,
-  onAnswer,
-}: {
-  result: WireTurnResult;
+type Question = NonNullable<WireTurnResult["author_question"]>;
+type Delivery = keyof typeof DraftDelivery;
+type AnswerProps = {
   disabled: boolean;
-  waiting: boolean;
   reply: string;
   onReplyChange: (text: string) => void;
   onAnswer: (action: Action, text: string) => void;
-}) {
-  const [delivery, setDelivery] = useState<keyof typeof DraftDelivery>(DraftDelivery.preview);
-  const question = result.author_question;
-  if (!question || question.status !== "open") return null;
+};
 
-  const offered = (result.available_actions ?? []).filter(
-    (action) =>
-      action.action_type === "author_choice" &&
+// 只使用本题本版本的动作。显示原话和模型给出的选项，都不会改变答复的用途。
+class AnswerOffer {
+  readonly deliveries;
+  readonly choices;
+  readonly deferred;
+  readonly inquire;
+  readonly freeText;
+  readonly required;
+  readonly copy;
+
+  constructor(question: Question, available: Action[], delivery: Delivery, waiting: boolean) {
+    const offered = available.filter((action) => AnswerOffer.matches(action, question));
+    this.deliveries = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
+    const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
+    this.choices = actions.filter(AnswerOffer.isChoice);
+    this.inquire = actions.find((a) => a.response_kind === QuestionResponseKind.inquire);
+    this.deferred = actions.find((a) => a.response_kind === QuestionResponseKind.defer);
+    this.freeText = actions.find(
+      (a) => a.response_kind === QuestionResponseKind.free_text && a.enabled !== false,
+    );
+    this.required = !!question.later_ref;
+    this.copy = this.describe(question, waiting);
+  }
+
+  private static matches(action: Action, question: Question) {
+    return (
+      action.action_type === AuthorChoiceType &&
       action.question_ref === question.question_ref &&
       action.target_ref === question.question_ref &&
       action.source_turn_ref === question.source_turn_ref &&
-      action.expected_goal_version === question.goal_version,
-  );
-  const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
-  const options = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
-  const choices = actions.filter(
-    (action): action is Action & { label: string } =>
+      action.expected_goal_version === question.goal_version
+    );
+  }
+
+  private static isChoice(this: void, action: Action): action is Action & { label: string } {
+    return (
       action.response_kind === QuestionResponseKind.choice &&
       typeof action.label === "string" &&
-      action.label.trim() !== "",
-  );
-  const inquire = actions.find((action) => action.response_kind === QuestionResponseKind.inquire);
-  const deferred = actions.find((action) => action.response_kind === QuestionResponseKind.defer);
-  const required = !!question.later_ref;
-  const freeText = actions.find(
-    (action) => action.response_kind === QuestionResponseKind.free_text && action.enabled !== false,
-  );
+      action.label.trim() !== ""
+    );
+  }
 
+  private describe(question: Question, waiting: boolean) {
+    if (!this.required)
+      return {
+        badge: waiting ? WORKBENCH.authorQuestionDecisionNeeded : WORKBENCH.authorQuestionOptional,
+        input: WORKBENCH.authorQuestionReplyPlaceholder,
+        submit: WORKBENCH.authorQuestionReplyLabel,
+      };
+    if (this.deliveries.length)
+      return {
+        badge: WORKBENCH.authorQuestionRequired,
+        input: WORKBENCH.laterAnswerHint,
+        submit: WORKBENCH.authorQuestionResume,
+      };
+    return question.answer_scope ? WORKBENCH.trialAnswer : WORKBENCH.decisionAnswer;
+  }
+}
+
+function AnswerOptions({
+  offer,
+  delivery,
+  setDelivery,
+  disabled,
+  onAnswer,
+}: Pick<AnswerProps, "disabled" | "onAnswer"> & {
+  offer: AnswerOffer;
+  delivery: Delivery;
+  setDelivery: (delivery: Delivery) => void;
+}) {
+  const { deliveries, choices, deferred } = offer;
+  return (
+    <>
+      {deliveries.length > 0 && (
+        <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.choices}>
+          {deliveries.map((value) => (
+            <Button
+              variant="ghost"
+              size="sm"
+              key={value}
+              active={value === delivery}
+              aria-pressed={value === delivery}
+              disabled={disabled}
+              onClick={() => setDelivery(value)}
+            >
+              {value === DraftDelivery.preview ? DRAFT_REVIEW.trial : DRAFT_REVIEW.deliver}
+            </Button>
+          ))}
+        </div>
+      )}
+      {(choices.length > 0 || deferred) && (
+        <div className={styles.choices}>
+          {choices.map((action) => (
+            <Button
+              key={action.action_id}
+              variant="secondary"
+              size="sm"
+              className={styles.choice}
+              disabled={disabled || action.enabled === false}
+              onClick={() => onAnswer(action, action.label)}
+            >
+              {action.label}
+            </Button>
+          ))}
+          {deferred && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled || deferred.enabled === false}
+              onClick={() => onAnswer(deferred, deferred.label ?? WORKBENCH.questionLater)}
+            >
+              {WORKBENCH.questionLater}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function AnswerField({
+  offer,
+  disabled,
+  reply,
+  onReplyChange,
+  onAnswer,
+}: AnswerProps & { offer: AnswerOffer }) {
+  const { freeText, inquire, required, copy } = offer;
+  if (!freeText)
+    return <span className={styles.hint}>{WORKBENCH.authorQuestionAnswerModeOnlyChoices}</span>;
+  const cannotSubmit = disabled || !reply.trim();
+  return (
+    <div className={styles.reply}>
+      <Textarea
+        rows={2}
+        aria-label={required ? copy.input : WORKBENCH.authorQuestionReplyLabel}
+        placeholder={copy.input}
+        value={reply}
+        disabled={disabled}
+        onChange={(event) => onReplyChange(event.target.value)}
+      />
+      {inquire && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={cannotSubmit || inquire.enabled === false}
+          onClick={() => onAnswer(inquire, reply)}
+        >
+          {WORKBENCH.laterCheck}
+        </Button>
+      )}
+      <Button
+        variant={required ? "primary" : "secondary"}
+        size="sm"
+        disabled={cannotSubmit}
+        onClick={() => onAnswer(freeText, reply)}
+      >
+        {copy.submit}
+      </Button>
+    </div>
+  );
+}
+
+export function AgentRunAnswerPrompt({
+  result,
+  waiting,
+  ...answer
+}: AnswerProps & { result: WireTurnResult; waiting: boolean }) {
+  const [delivery, setDelivery] = useState<Delivery>(DraftDelivery.preview);
+  const question = result.author_question;
+  if (!question || question.status !== QuestionStatus.open) return null;
+  const offer = new AnswerOffer(question, result.available_actions ?? [], delivery, waiting);
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
       <div className={styles.material}>
         <div className={styles.head}>
-          <div className={styles.headMeta}>
-            <Badge tone="tentative">
-              {required
-                ? WORKBENCH.authorQuestionRequired
-                : waiting
-                  ? WORKBENCH.authorQuestionDecisionNeeded
-                  : WORKBENCH.authorQuestionOptional}
-            </Badge>
-            <span className={styles.brief}>{question.question}</span>
-          </div>
-        </div>
-        {options.length > 0 && (
-          <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.choices}>
-            {options.map((value) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                key={value}
-                active={value === delivery}
-                aria-pressed={value === delivery}
-                disabled={disabled}
-                onClick={() => setDelivery(value)}
-              >
-                {value === DraftDelivery.preview ? DRAFT_REVIEW.trial : DRAFT_REVIEW.deliver}
-              </Button>
-            ))}
-          </div>
-        )}
-        {(choices.length > 0 || deferred) && (
-          <div className={styles.choices}>
-            {choices.map((action) => (
-              <Button
-                key={action.action_id}
-                variant="secondary"
-                size="sm"
-                className={styles.choice}
-                disabled={disabled || action.enabled === false}
-                onClick={() => onAnswer(action, action.label)}
-              >
-                {action.label}
-              </Button>
-            ))}
-            {deferred && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled || deferred.enabled === false}
-                onClick={() => onAnswer(deferred, deferred.label ?? WORKBENCH.questionLater)}
-              >
-                {WORKBENCH.questionLater}
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-      {freeText ? (
-        <div className={styles.reply}>
-          <Textarea
-            rows={2}
-            aria-label={required ? WORKBENCH.laterAnswerHint : WORKBENCH.authorQuestionReplyLabel}
-            placeholder={
-              required ? WORKBENCH.laterAnswerHint : WORKBENCH.authorQuestionReplyPlaceholder
-            }
-            value={reply}
-            disabled={disabled}
-            onChange={(event) => onReplyChange(event.target.value)}
-          />
-          {inquire && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={disabled || inquire.enabled === false || !reply.trim()}
-              onClick={() => onAnswer(inquire, reply)}
-            >
-              {WORKBENCH.laterCheck}
-            </Button>
+          <Badge tone="tentative">{offer.copy.badge}</Badge>
+          {question.later_statement && (
+            <span className={styles.hint}>{question.later_statement}</span>
           )}
-          <Button
-            variant={required ? "primary" : "secondary"}
-            size="sm"
-            disabled={disabled || reply.trim() === ""}
-            onClick={() => onAnswer(freeText, reply)}
-          >
-            {required ? WORKBENCH.authorQuestionResume : WORKBENCH.authorQuestionReplyLabel}
-          </Button>
         </div>
-      ) : (
-        <span className={styles.hint}>{WORKBENCH.authorQuestionAnswerModeOnlyChoices}</span>
-      )}
+        <span className={styles.brief}>{question.question}</span>
+        <AnswerOptions
+          offer={offer}
+          delivery={delivery}
+          setDelivery={setDelivery}
+          disabled={answer.disabled}
+          onAnswer={answer.onAnswer}
+        />
+      </div>
+      <AnswerField offer={offer} {...answer} />
     </div>
   );
 }

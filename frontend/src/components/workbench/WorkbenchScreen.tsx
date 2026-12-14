@@ -40,7 +40,7 @@ import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { useDraftReview } from "../../hooks/useDraftReview";
 import { DRAFT_REVIEW } from "../../lib/copy";
 import { LaterDrafts } from "../archive/DecisionShelf";
-import type { AdoptionEdit, AuthorDecisionAction, DraftRequest, AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, type AdoptionEdit, type AuthorDecisionAction, type DraftRequest, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget } from "../../lib/agentRunStateWire";
@@ -351,7 +351,7 @@ export function WorkbenchScreen() {
         await sendQuestionReply(channel, workId, sessionId, turnId, text, {
           source_turn_ref: q.source_turn_ref,
           action_id: answer.actionId,
-          action_type: "author_choice",
+          action_type: AuthorChoiceType,
           target_ref: q.question_ref,
           idempotency_key: action.idempotency_key,
           ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
