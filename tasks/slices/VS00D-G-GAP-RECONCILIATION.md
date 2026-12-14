@@ -573,7 +573,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **改口后继续改原稿的缺口。** 基线 `4963da54`。若第二稿实际引用了“不上船”这一版取舍，作者改口生效后，[ProseTool](../../apps/novel_application/lib/novel_application/prose_tool.ex#L443) 修订时仍将底稿的全部依据与新依据合并。[交稿前校验](../../apps/novel_application/lib/novel_application/prose_tool.ex#L248)要求[每项版本仍有效](../../apps/novel_persistence/lib/novel_persistence/creative_material_repo.ex#L218)。即使模型已重读新决定，旧版仍会使这份修订无法交付。以上为源码核对，待桌面验证。保留底稿来历、旧稿回查和其他实际依据的核验义务，不能靠删除所有旧依据或改写原件过关。
 
-**第二项待作者决定。** 作者明确改口，但只选中码头的一段要求修改。模型已读到下文「船离岸三丈，柳三娘还站在岸上」。选段外原文必须保持。建议先交选段改稿，顺带指出后文哪句还没改，不打断作者。另一种做法是交稿前先问作者是否要扩大修改范围。此项尚未决定，未进入实现和验收。
+**第二项已定（2026-12-14）。** 作者选 A，先交选段改稿，随稿提醒已发现的后文冲突，不要求先回答是否扩大范围。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#产生之前) 和 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)。现有[选段请求](../../frontend/src/lib/draftReview.ts#L129)带底稿和选区，[正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L173)只替换选中内容。模型发现后文影响并通过[普通回复](../../apps/novel_application/lib/novel_application/authoring_agent.ex#L1228)提醒属于创作行为。后续分开核实选区外原文、真实交稿、模型实际读到的后文与提醒、是否额外发起问答。普通对话只说“改这段”时不能假定已有界面选区。
+
+**下一步。** 结合上方旧依据仍被继承的缺口，核对改口后沿旧稿继续修订和重新讨论的边界。整组设计尚未定稿，未进入实现和验收。
 
 ##### 采纳项重构复核
 
