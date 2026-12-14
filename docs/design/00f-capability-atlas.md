@@ -9,6 +9,8 @@
 
 ## 1. 真实入口总览（2026-12-06 收敛后）
 
+> 2026-12-14 现状与目标分读。下列候选卡、按稿暂缓、运行等待与后台整理是当前实现。底部[统一问答](07-workbench-ui-contract.md#统一创作决策问答)、[稍后事项的主动求证](contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)和跨运行恢复为前向设计，不能由现有接口名称或旧桌面记录推定已具备。见 [P1 差额](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)。
+
 ### 1.1 前端视图（`frontend/src/App.tsx`）
 
 | 视图 | 入口 | 说明 |

@@ -1,6 +1,6 @@
 # Product User Journeys / 用户旅程地图
 
-> 最后更新：2026-10-24（执行状态归原任务，本文只维护体验断点与覆盖；不再镜像队首）
+> 2026-12-14 更新 Journey F 的决策断点。其余旅程沿原记录。执行状态归原任务。
 >
 > 角色：v3 产品级用户旅程总图。本文按真实用户目标组织 SU/AU、v3 主链对象、contract、不变量、证据和断点，负责回答：
 >
@@ -291,21 +291,21 @@ Next Proof：真实工作台高风险动作 -> confirmation behavior -> 点击�
 
 ## 8. Journey F：候选、草稿、采纳与作品事实
 
-目标：AI 产物默认是 tentative；作者选择、修改、放弃和采纳都通过后端 adoption boundary；只有采纳后的内容才能成为作品事实。
+目标是让作者在当前创作中提出意见、暂缓和作选择，并能继续写下去。未经正式授权，AI 稿件不能成为已采用的正文。
 
-关联验收：AU-05、AU-02、AU-08。
+关联验收包括 AU-05、AU-02、AU-08 和 AU-15。
 
 关联 v3 contract：`TentativeArtifactSet`、`CandidateSet`、`AuthorActionInput.choose_candidate`、`AdoptionDecision`、`AdoptionBoundary`、`StateTrace`。
 
 保护的不变量：`00c` §7 #6 写入默认 tentative、#10 UI 只能提交 available actions、#11 selection != adoption、#12 confirmation answer 重新 gate、#14 replay 默认不调 LLM。
 
-真实消费者：候选卡、pending adoption 面板、AdoptionWorkflow、作品档案、阅读投影。
+当前涉及主对话流、底部问答、作品档案、真实作者操作与采纳事务、阅读投影。
 
-Longest Closed Prefix：F1-F4 最小闭环。
+F1–F4 原采纳操作已有最小闭环。2026-12-14 的统一问答扩展包含交付前的判断和交付后的协作，尚未贯通，旧签收只证明原场景。
 
-Current Breakpoint：F8 canon conflict recovery checkpoint 已闭环；StateTrace/adoption/projection replay producer 已由 AU-07 checkpoint 补齐；完整 context version/revision freshness、覆盖确认和持久 adoption inbox 仍待后续。
+**当前断点（gap）**　[已有单稿、重议和版本证据](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#跨会话多稿与明确结束)还不能证明作者能从同一问答追问、改稿和暂缓，换会话后助手能在非选不可时主动重提，收到答复再继续。保留 F8 冲突恢复和 AU-07 回放证据，仍需核对最新版本、覆盖授权及跨会话的完整恢复。
 
-Next Proof：后续 P1 章节计划和正文生产必须继续复用 adoption/canon gate，避免长篇事实被静默污染。
+按 [AU-05 对照场景](../design/acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照) 核验同一分歧下能继续、必须停、已有答案三种结果。章节计划和正式写入仍须走现有授权与版本核验。
 
 | Step | 用户动作 / 体验节点 | AU/SU | v3 主链对象 | Status | Evidence Grade | Evidence / Command | Gap / Next |
 |---:|---|---|---|---|---|---|---|

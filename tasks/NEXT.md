@@ -1,12 +1,12 @@
 # NEXT
 
-> 只维护当前选择、候选顺序与启动条件。任务状态读原任务。全量历史去向见[全任务池复核 §19](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，排期依据见[采纳项重构 §21](2026-10-27-design-to-execution-reconciliation.md#21-采纳项重构排期复核)与[人物档案和作者决定 §22](2026-10-27-design-to-execution-reconciliation.md#22-人物档案和作者决定的任务衔接)。
+> 只维护当前选择、候选顺序与启动条件。任务状态读原任务。全量历史去向见[全任务池复核 §19](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，排期与原任务衔接见[统一创作决策 §23](2026-10-27-design-to-execution-reconciliation.md#23-统一创作决策的排期衔接)。
 
 ## 当前任务
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 采纳项重构（创作决策生命周期） | 用沈砚四份旧稿验证按信息吸收和待办退出。另验全部内容和效果都已成立时的整份自动采纳。 | [P1 随创作消化待采纳项](slices/VS00D-G-GAP-RECONCILIATION.md#随创作消化待采纳项) |
+| P1 · 统一创作决策交互与生命周期重构 | 先以《秤》的船期为例，用合成书稿贯通底部问答、明确暂缓、换会话后按目标求证。验证无需选边时继续，必须选边时先重提并等待，回答后只恢复对应内容。 | [P1 原任务与处置表](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构) |
 
 ## 后续候选
 
@@ -48,7 +48,7 @@
 
 ## 阻塞与条件项
 
-- [P1 连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)与 [S5 第七章](slices/VS00D-G-GAP-RECONCILIATION.md#s5-第七章再修与取材回查)共用《雾渡》样本。第七章四稿等作者选择后再处理相应写入与续章，其他采纳核查可继续。其余协议实测、重开阅读和启动器停止后遗留进程问题见[原任务](slices/VS00D-G-GAP-RECONCILIATION.md#领域对象与模型请求结构保真治理2026-12-11doing)。
+- [P1 连续创作](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)与 [S5 第七章](slices/VS00D-G-GAP-RECONCILIATION.md#s5-第七章再修与取材回查)共用《雾渡》样本。第七章四稿等作者选择后再处理相应写入与续章。合成书稿的统一问答、暂缓重提及沈砚旧稿核查可独立推进。其余协议实测、重开阅读和启动器停止后遗留进程问题见[原任务](slices/VS00D-G-GAP-RECONCILIATION.md#领域对象与模型请求结构保真治理2026-12-11doing)。
 - [B102 通用能力消费实验](slices/B102-application-capability-consumption.md)暂停。其他领域也出现可复现的共性应用缺口时再评估。
 - [B95 长历史合法退出与有界工作上下文](slices/B95-long-history-bounded-supply.md#当前阶段核查与启动条件2026-12-11)：作者明确独立 Token/规模优化延期至持续稳定产出合格小说；已有容量、安全、整理和合法回查边界保留。若实际供给破坏作品正确性、作者意图或持续创作，则按原 owner 核处理。
 - [R19 公开叙事流与正式消息接管专项](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)：已有机制修复，原生与实际事务补证需具体资源授权；与 B71/B82 共享符合范围的真实证据，不重开 B87 整批。
