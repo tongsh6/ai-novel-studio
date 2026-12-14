@@ -36,6 +36,14 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 }
 
 describe("AdoptionCards", () => {
+  it("正文交付在对话只留原件入口，未发审阅与活跃操作留给底部问答", () => {
+    const html = renderToStaticMarkup(createElement(AdoptionCards, {
+      entries: [{...candidate, draft_number: 1}], onReview:vi.fn(), onAction:vi.fn(),
+    }));
+    expect(html).toContain("查看原稿");
+    expect(html).not.toContain("雪落无声。");
+    expect(html).not.toContain("采纳</button>");
+  });
   it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...candidate, artifact_type: "work_profile", title: "全书规划",

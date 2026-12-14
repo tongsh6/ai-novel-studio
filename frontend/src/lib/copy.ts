@@ -62,6 +62,34 @@ export const COMMON = {
     [position, title].filter(Boolean).join(" "),
 } as const;
 
+export const DRAFT_REVIEW = {
+  independent:"单独", original: "查看原稿", expand: "展开", shrink: "收起", read: "全文", change:"看改动",
+  basis:"版本与依据", choose:"以这稿继续改", compare:"对照", more:"更多操作",
+  compareWith: (name:string)=>"对照"+name,
+  authoring: (name:string)=>"基于"+name+"修改", returnToBase:"回到底稿",
+  version:(n:number)=>"第"+n+"稿", revision:(name:string)=>"从"+name+"改来",
+  selected:(name:string)=>"正在看"+name, draft:"正文稿",
+  adoption:(name:string)=>"采用"+name, edit:"手动修改", later:"稍后决定", resume:"继续审阅",
+  group:(n:number)=>n>1?"这 "+n+" 稿稍后决定":"稍后决定",
+  justOne:"只暂缓这一稿", count:(n:number)=>n+" 个版本",
+  unsent:"有未发手改", keepEdit:"保留手改，查看原稿", returnEdit:"继续手改",
+  submitEdit:(name:string)=>"修改后采用"+name,
+  consult:"查证或试读", revise:"发送", pick:"仅改选段", clearSelection:"取消选段",
+  selection:(excerpt:string)=>"选段「"+excerpt+"」",
+  input:(name:string)=>"就"+name+"提问，或说说想怎么改…",
+  note:"这份稿的未发意见", finalEdit:"查看实际采用的手改正文", origin:"查看交付原文", context:"查看提问时的说明", trial:"只在对话里试读", deliver:"另交新稿", keepOriginals:"选择只用于这次创作，原稿仍保留。",
+  delivery:"回答后怎么继续",
+  unavailable:"这些稿件的状态已改变，请停止本轮后重新核对。",
+  scroll:"稿件正文",
+  before:"原写法", after:"新写法", unchanged:"这两稿的正文相同。",
+  discussion:"回到对话", review:"回到审稿",
+  paused:(n:number)=>"已保留 "+n+" 份稿件，可在「稍后决定」继续审阅。",
+  ready:"已恢复审阅，尚未定稿。",
+  saveFailed:"未能在本机保存审阅进度。请先保留手改和未发的内容。",
+  last:(name:string)=>"上次看到"+name,
+  viewDrafts:"对照原稿", showQuestion:"返回问题",
+} as const;
+
 export const WORKBENCH = {
   userDisplayName: "你",
   authorRoleLabel: "作者",
@@ -641,7 +669,7 @@ export const WORK_DECISIONS = {
   mentioned: "按字样找到，尚未确认归属",
   previous: "上一页",
   next: "下一页",
-  choices: "查看原稿",
+  choices: "查找全部原稿",
   later: "稍后决定",
   answeredTopic: "当时的问题",
   laterEmpty: "还没有暂缓的问题。",

@@ -9,6 +9,7 @@ defmodule NovelApplication.ProseTool do
   alias NovelApplication.{
     MaterialPage,
     ProseCreationTool,
+    DraftDiscussion,
     CreativeMaterialBasis,
     ReadingProjectionService,
     SessionHistory,
@@ -33,7 +34,27 @@ defmodule NovelApplication.ProseTool do
     {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
   ]
 
-  def spec do
+  @selection_mode "replace_selection"
+  def spec(review \\ nil)
+
+  def spec(%{"selection" => selection}) when is_map(selection) do
+    %{
+      name: "propose_prose",
+      schema_version: "propose_prose/selection-v1",
+      description: "按作者划定的范围修订刚读的稿件。只给出所有 selected_text 合起来的替换文字，包含所需换行。应用保留选区外的文字并生成一份可对照的新稿。",
+      input_schema:
+        object(
+          %{
+            "mode" => %{"type" => "string", "enum" => [@selection_mode]},
+            "body" => %{"type" => "string", "description" => "选段的新文字。不重复选段外的原文。"},
+            "used_materials" => CreativeMaterialBasis.selection_schema()
+          },
+          ~w(mode body used_materials)
+        )
+    }
+  end
+
+  def spec(_) do
     fields = %{
       "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
       "chapter_ref" => string("create 的目标章：实际 chapter:ref 或同候选新建的 local:key。"),
@@ -149,10 +170,73 @@ defmodule NovelApplication.ProseTool do
 
   def prepare(args, context, author_source \\ nil)
 
+  def prepare(
+        %{"mode" => @selection_mode, "body" => text, "used_materials" => basis} = args,
+        %{draft_review: %{"selection" => range, "candidate_ref" => ref, "version" => hash}} =
+          context,
+        nil
+      )
+      when is_map(range) and is_binary(text) and map_size(args) == 3 do
+    with {:ok, entry} <- candidate_source(context.work_id, ref),
+         body = entry["payload"]["body"],
+         true <- ProseCandidate.body_hash(body) == hash || {:error, :stale_candidate_base} do
+      span = ProseRevision.selection(body, range)
+
+      item = %{
+        "operation" => "replace_range",
+        "target_segment_refs" => span.refs,
+        "body" => span.prefix <> text <> span.suffix
+      }
+
+      prepare_bound(
+        %{
+          "mode" => "revise_candidate_segments",
+          "items" => [item],
+          "used_materials" => basis,
+          "candidate_ref" => ref,
+          "candidate_base_hash" => hash
+        },
+        context,
+        entry
+      )
+    end
+  end
+
+  def prepare(_, %{draft_review: %{"selection" => range}}, _) when is_map(range),
+    do: {:error, :outside_review_selection}
+
   def prepare(%{"mode" => mode} = args, context, nil)
       when mode in ["revise_candidate_segments", "replace_candidate"] do
-    with :ok <- validate_input(args),
-         {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+    with {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+         do: prepare_bound(args, context, entry)
+  end
+
+  def prepare(%{"mode" => mode}, _context, _source)
+      when mode in ["revise_candidate_segments", "replace_candidate"],
+      do: {:error, :candidate_revision_unavailable}
+
+  def prepare(args, context, author_source) do
+    with :ok <- DraftDiscussion.check_base(context[:draft_review], args),
+         :ok <- validate_input(args),
+         {:ok, basis} <-
+           CreativeMaterialBasis.bind(
+             context.work_id,
+             context[:actual_request],
+             args["used_materials"]
+           ),
+         {:ok, plan} <- prepare_prose(Map.delete(args, "used_materials"), context),
+         {:ok, plan} <- bind_prose_position(plan, context[:actual_request]),
+         :ok <-
+           verify_position_context(context.work_id, plan, context[:actual_request], author_source),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, basis),
+         {:ok, candidate} <- ProseCandidate.build(plan, basis) do
+      {:ok, candidate}
+    end
+  end
+
+  defp prepare_bound(args, context, entry) do
+    with :ok <- DraftDiscussion.check_base(context[:draft_review], args),
+         :ok <- validate_input(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind(
              context.work_id,
@@ -167,28 +251,6 @@ defmodule NovelApplication.ProseTool do
              context.work_id,
              candidate["position_basis"]
            ) do
-      {:ok, candidate}
-    end
-  end
-
-  def prepare(%{"mode" => mode}, _context, _source)
-      when mode in ["revise_candidate_segments", "replace_candidate"],
-      do: {:error, :candidate_revision_unavailable}
-
-  def prepare(args, context, author_source) do
-    with :ok <- validate_input(args),
-         {:ok, basis} <-
-           CreativeMaterialBasis.bind(
-             context.work_id,
-             context[:actual_request],
-             args["used_materials"]
-           ),
-         {:ok, plan} <- prepare_prose(Map.delete(args, "used_materials"), context),
-         {:ok, plan} <- bind_prose_position(plan, context[:actual_request]),
-         :ok <-
-           verify_position_context(context.work_id, plan, context[:actual_request], author_source),
-         :ok <- CreativeMaterialRepo.verify(context.work_id, basis),
-         {:ok, candidate} <- ProseCandidate.build(plan, basis) do
       {:ok, candidate}
     end
   end
@@ -221,7 +283,7 @@ defmodule NovelApplication.ProseTool do
            Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
          {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
          {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
-      {:ok, observation}
+      {:ok, DraftDiscussion.annotate(observation, context[:draft_review], entry)}
     end
   end
 
@@ -714,6 +776,11 @@ defmodule NovelApplication.ProseTool do
   def error_feedback({code, _} = reason) when is_atom(code), do: {error_message(reason), code}
   def error_feedback(code) when is_atom(code), do: {error_message(code), code}
   def error_feedback(reason), do: {error_message(reason), nil}
+
+  def error_message(:wrong_review_base), do: "修改须使用作者选定的 candidate_ref，先读对应原稿，再修订候选。"
+
+  def error_message(:outside_review_selection),
+    do: "作者已选定范围。只用 replace_selection 提交选段新文字、mode 和 used_materials。"
 
   def error_message({:invalid_prose_input, %{missing: missing, unexpected: unexpected}}) do
     "正文操作字段不符合所选 mode。缺少：#{Enum.join(missing, ", ")}；不适用：#{Enum.join(unexpected, ", ")}。按该 mode 的 schema 补齐或移除字段；chapter_seq 不是写入参数。"

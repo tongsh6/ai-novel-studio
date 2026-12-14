@@ -55,6 +55,26 @@ defmodule NovelDomain.ProseRevision do
 
   defp page_source(_, _, _), do: {:error, :invalid_prose_offset}
 
+  @doc "把作者在一份原稿上划定的连续字节映射到现有可读段落，含同段中没有被选中的两端。"
+  def selection(body, %{"start_byte" => start, "end_byte" => finish}) do
+    parts = Enum.filter(source_parts(body), &(&1.start < finish and &1.stop > start))
+    [first | _] = parts
+    last = List.last(parts)
+
+    marked =
+      Map.new(parts, fn part ->
+        a = max(part.start, start)
+        {part.ref, binary_part(body, a, min(part.stop, finish) - a)}
+      end)
+
+    %{
+      marked: marked,
+      refs: Enum.map(parts, & &1.ref),
+      prefix: binary_part(body, first.start, start - first.start),
+      suffix: binary_part(body, finish, last.stop - finish)
+    }
+  end
+
   @doc "引用完整的正文段。分片、省略内容及换行都不能充当人物言行的原文。"
   def text_segments(source) do
     source |> source_parts() |> Enum.filter(&(&1.kind == "text" and is_binary(&1.ref)))

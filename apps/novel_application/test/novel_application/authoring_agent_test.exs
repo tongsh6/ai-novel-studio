@@ -588,6 +588,431 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert answered == ["answered", "answered"]
   end
 
+  test "指定旧稿查证只读并保留真实原话，不能跨作品或悄悄改用另一稿", %{work: work} do
+    {row, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        initial_prose_fixture(work.id, "秤", "前文。\n他拿走布。\n末句。")
+      )
+
+    ref = "artifact:" <> action["target_ref"]
+
+    review = %{
+      "candidate_ref" => ref,
+      "source_turn_ref" => row.turn_id,
+      "purpose" => "consult",
+      "byte_range" => [10, 25]
+    }
+
+    params = %{work_id: work.id, text: "这里到底拿了什么？", turn_id: "read-again", draft_review: review}
+    {:ok, other} = WorkService.create(%{title: "同名"})
+
+    assert {:error, :candidate_revision_unavailable} =
+             AuthoringAgent.start_turn(%{params | work_id: other.id})
+
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      send(parent, {:read_only, ir})
+      {:ok, %{content: "是布。", tool_calls: []}}
+    end)
+
+    assert {:ok, _} = run_turn(params)
+    assert_receive {:read_only, ir}
+    refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+
+    assert Enum.any?(ir.messages, fn message ->
+             Enum.any?(
+               message.blocks,
+               &match?(
+                 %{
+                   content: %{
+                     "context" => %{
+                       "draft_review" => %{
+                         "candidate_ref" => ^ref,
+                         "selection" => %{"start_byte" => 10, "end_byte" => 25}
+                       }
+                     }
+                   }
+                 },
+                 &1
+               )
+             )
+           end)
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.start_turn(%{params | draft_review: Map.delete(review, "byte_range")})
+  end
+
+  test "作者划定范围时由应用绑定段落和字节，模型只交选段的新写法", %{work: work} do
+    alias NovelCommon.RequestIR
+    original = "纸。\r\n还给他。\r\n还给他。\r\n完。"
+
+    {row, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "秤", original),
+          :source_tool_result_ref,
+          "call:prose"
+        )
+      )
+
+    ref = "artifact:" <> action["target_ref"]
+    start = byte_size("纸。\r\n还给他。\r\n还")
+
+    review = %{
+      "candidate_ref" => ref,
+      "source_turn_ref" => row.turn_id,
+      "purpose" => "revise",
+      "byte_range" => [start, start + byte_size("给他")]
+    }
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "update" in ids ->
+          {:ok, %{content: "已交付新稿。", tool_calls: []}}
+
+        "body" in ids ->
+          [%{content: %{"segments" => segments}}] = RequestIR.usable_observations(ir)
+
+          assert [%{"ref" => "t3", "selected_text" => "给他"}] =
+                   Enum.filter(segments, &Map.has_key?(&1, "selected_text"))
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "update",
+                 name: "propose_prose",
+                 arguments: %{
+                   "mode" => "replace_selection",
+                   "body" => "给她",
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "body", name: "read_prose_candidate", arguments: %{"candidate_ref" => ref}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, _} = run_turn(%{work_id: work.id, text: "改成她。", draft_review: review})
+    assert [revised, first] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert first["payload"]["body"] == original
+    assert revised["payload"]["body"] == "纸。\r\n还给他。\r\n还给她。\r\n完。"
+    assert revised["revision_source"]["artifact_ref"] == ref
+  end
+
+  test "同一组选稿只暂缓一次，重提只确定本轮走向，原稿不自动写入", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+    alias NovelPersistence.DataCase
+
+    first =
+      initial_prose_fixture(work.id, "秤", "沈砚带走布和纸。")
+      |> Map.put(:source_tool_result_ref, "call:first")
+
+    {row, original} = DataCase.propose_fixture(work.id, first)
+
+    revision = %{
+      "artifact_ref" => "artifact:" <> original["target_ref"],
+      "base_hash" => NovelDomain.ProseCandidate.body_hash(first.payload["body"]),
+      "source_session_id" => row.session_id,
+      "source_turn_ref" => row.turn_id,
+      "source_tool_result_ref" => "call:first"
+    }
+
+    second = Map.merge(first.payload, %{"body" => "沈砚只带走纸。", "revision_of" => revision})
+
+    {_, revised} =
+      DataCase.propose_fixture(work.id, %{
+        first
+        | payload: second,
+          source_tool_result_ref: "call:second"
+      })
+
+    {_, separate} =
+      DataCase.propose_fixture(work.id, initial_prose_fixture(work.id, "秤", "另起一稿。"))
+
+    inbox = fn -> AdoptionRepository.inbox(work.id).pending_adoptions end
+
+    action = fn target, kind ->
+      entry = Enum.find(inbox.(), &(&1["artifact_id"] == target["target_ref"]))
+      Enum.find(entry["available_actions"], &(&1["action_type"] == kind))
+    end
+
+    defer = action.(revised, "defer_candidate")
+
+    plan = fn other ->
+      member =
+        action.(other, "defer_candidate") |> Map.take(~w(action_id target_ref source_turn_ref))
+
+      Map.put(defer, "review", %{"base_id" => original["target_ref"], "also" => [member]})
+    end
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, row.session_id, plan.(separate))
+
+    refute Enum.any?(inbox.(), & &1["attention_reason"])
+    command = plan.(original)
+
+    assert {:ok, %{action_status: "deferred", duplicate: false}} =
+             AdoptionRepository.decide(work.id, row.session_id, command)
+
+    assert {:ok, %{duplicate: true}} = AdoptionRepository.decide(work.id, row.session_id, command)
+
+    assert {:ok,
+            %{
+              facts: [
+                %{
+                  "ref" => ref,
+                  "data" => %{"drafts" => drafts}
+                }
+              ]
+            }} = WorkArchiveService.read(work.id, "later")
+
+    assert Enum.map(drafts, & &1["ref"]) == [
+             revision["artifact_ref"],
+             "artifact:" <> revised["target_ref"]
+           ]
+
+    assert Enum.map(drafts, & &1["draft_number"]) == [1, 2]
+    assert Enum.sort(Enum.map(inbox.(), & &1["draft_number"])) == [1, 1, 2]
+    assert List.last(drafts)["changes"] == [%{"before" => "沈砚带走布和纸。", "after" => "沈砚只带走纸。"}]
+    assert {:ok, %{facts: originals}} = WorkArchiveService.read(work.id, "pending")
+    assert Enum.count(originals, &(&1["data"]["later_ref"] == ref)) == 2
+
+    assert [%{"ref" => ^ref, "data" => %{"drafts" => ^drafts}}] =
+             for(%{"data" => %{"review" => choice}} <- originals, do: choice)
+
+    assert Enum.all?(Enum.filter(inbox.(), & &1["attention_reason"]), fn entry ->
+             saved = entry["author_attention"]["review"]
+             saved["viewing"] == revised["target_ref"] and saved["base"] == original["target_ref"]
+           end)
+
+    # 同样查过四稿，只有进门动作不必问；声明依据之前不能押定其中一案。
+    assert {:ok, quiet} = NovelApplication.WorkSessionService.create(work.id)
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "shared" in ids ->
+          assert RequestIR.Tools.tool_choice(ir) == "auto"
+          {:ok, %{content: "他推开了门。", tool_calls: []}}
+
+        "inspect" in ids ->
+          assert RequestIR.Tools.tool_choice(ir) == "required"
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "shared",
+                 name: "continue_without_choice",
+                 arguments: %{
+                   "later_ref" => ref,
+                   "basis" => "common",
+                   "reason" => "两稿都会回家开门，无须写带回什么。"
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "inspect", name: "read_archive", arguments: %{"facet" => "pending"}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok,
+            %{
+              turn_result: %{
+                "status" => "completed",
+                "assistant_message" => %{"text" => "他推开了门。"}
+              }
+            }} = run_turn(%{work_id: work.id, session_id: quiet.id, text: "只试他推门进屋。"})
+
+    assert {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "choose" in ids and "wrong_scope" not in ids ->
+          assert [{nil, {:error, :current_goal_only}}] =
+                   NovelApplication.WorkDecisionTool.select(
+                     %{
+                       "author_content_source_ref" => "author_input:choice",
+                       "items" => [
+                         %{
+                           "operation" => "record",
+                           "scope" => %{"kind" => "work"},
+                           "statement" => %{"quote" => "只带纸"}
+                         }
+                       ]
+                     },
+                     %{work_id: work.id, session_id: session.id, actual_request: ir}
+                   )
+
+          send(parent, {:after_tools, Enum.map(ir.tools, & &1.name)})
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "wrong_scope",
+                 name: "identify_author_decisions",
+                 arguments: %{
+                   "author_content_source_ref" => "author_input:choice",
+                   "items" => [
+                     %{
+                       "operation" => "record",
+                       "scope" => %{"kind" => "work"},
+                       "statement" => %{"quote" => "只带纸"}
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        "choose" in ids ->
+          send(parent, {:after_answer, ir.messages})
+          {:ok, %{content: "桌上只一张纸。", tool_calls: []}}
+
+        "later" in ids ->
+          assert [%{content: %{"facts" => [%{"ref" => ^ref}]}}] =
+                   RequestIR.usable_observations(ir)
+
+          {:ok,
+           %{
+             content: "先假设他带回布。",
+             tool_calls: [
+               %{
+                 id: "choose",
+                 name: "ask_author",
+                 arguments: %{
+                   "question" => "要写摊在桌上的东西，带走了什么？",
+                   "options" => [
+                     %{"value" => "artifact:" <> separate["target_ref"], "label" => "按另一稿"}
+                   ],
+                   "later_ref" => ref,
+                   "delivery" => "draft"
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{id: "later", name: "read_archive", arguments: %{"facet" => "later"}}]
+           }}
+      end
+    end)
+
+    {:ok, started} =
+      AuthoringAgent.start_turn(%{
+        work_id: work.id,
+        session_id: session.id,
+        text: "接着结尾写他把带走的东西摊开。"
+      })
+
+    assert_receive {:turn_result,
+                    %{
+                      "author_question" => %{"later_ref" => ^ref} = q,
+                      "available_actions" => offered
+                    }},
+                   3000
+
+    assert_receive {:turn_result,
+                    %{"assistant_message" => %{"text" => "先假设他带回布。", "review_ref" => ^ref}}},
+                   1000
+
+    assert Enum.map(q["options"], & &1["value"]) == Enum.map(drafts, & &1["ref"])
+
+    for delivery <- ["preview", "draft"] do
+      options =
+        Enum.filter(offered, &(&1["delivery"] == delivery and &1["response_kind"] == "choice"))
+
+      assert Enum.map(options, & &1["candidate_ref"]) == Enum.map(drafts, & &1["ref"])
+    end
+
+    refute Map.has_key?(q, "delivery")
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    refute_received {:after_answer, _}
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               reply_to(q, "choice", "只带纸，先试这一种。"),
+               {work.id, session.id}
+             )
+
+    assert_receive {:after_tools, tools}, 3000
+    refute "propose_prose" in tools
+    refute "identify_author_decisions" in tools
+    assert_receive {:after_answer, _}, 3000
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
+    assert {:ok, %{facts: [%{"ref" => ^ref}]}} = WorkArchiveService.read(work.id, "later")
+    resume = action.(revised, "resume_candidate")
+
+    member =
+      action.(original, "resume_candidate") |> Map.take(~w(action_id target_ref source_turn_ref))
+
+    restore =
+      Map.put(resume, "review", %{"base_id" => original["target_ref"], "also" => [member]})
+
+    assert {:ok, %{action_status: "resumed"}} =
+             AdoptionRepository.decide(work.id, session.id, restore)
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionRepository.decide(work.id, session.id, command)
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
+    assert length(inbox.()) == 3
+
+    assert {:ok, %{action_status: "separated"}} =
+             AdoptionRepository.decide(work.id, session.id, action.(revised, "separate_revision"))
+
+    fork = Enum.find(inbox.(), &(&1["artifact_id"] == revised["target_ref"]))
+    assert fork["draft_number"] == 2
+    assert fork["draft_origin"] == revision["artifact_ref"]
+    refute fork["decision_group_ref"] == revision["artifact_ref"]
+
+    assert {:ok, %{action_status: "deferred"}} =
+             AdoptionRepository.decide(work.id, session.id, action.(original, "defer_candidate"))
+
+    assert {:ok, %{facts: [%{"data" => %{"drafts" => [%{"draft_number" => 1}]}}]}} =
+             WorkArchiveService.read(work.id, "later")
+
+    assert action.(revised, "defer_candidate")
+  end
+
   test "暂缓的选择在新会话可求证。查过但无关时照常创作，相关时先等真实答复再继续", %{work: work} do
     alias NovelApplication.WorkSessionService
     alias NovelCommon.RequestIR

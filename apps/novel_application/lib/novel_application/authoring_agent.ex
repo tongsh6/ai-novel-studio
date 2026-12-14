@@ -23,7 +23,7 @@ defmodule NovelApplication.AuthoringAgent do
   alias NovelFoundation.ID
   alias NovelPersistence.InteractionRepo
 
-  alias NovelApplication.LaterQuestion
+  alias NovelApplication.{LaterQuestion, DraftDiscussion, DraftUse}
   @defer NovelDomain.WorkDecision.defer_operation()
   @inquire LaterQuestion.inquiry()
   @decision_review NovelDomain.WorkDecision.review_reason()
@@ -41,8 +41,11 @@ defmodule NovelApplication.AuthoringAgent do
     :waiting,
     :wait_timer,
     :inquiry,
+    :draft_review,
+    :preview_only,
     :operation_kind,
     :operation_result,
+    draft_checks: %{},
     goal_version: 1,
     open_questions: [],
     status: "running",
@@ -71,7 +74,14 @@ defmodule NovelApplication.AuthoringAgent do
     with true <- (is_binary(work_id) and work_id != "") || {:error, :work_id_required},
          true <- String.trim(text) != "" || {:error, :empty_message},
          {:ok, session_id} <- resolve_session_id(work_id, field(params, :session_id)) do
-      start_author_turn(work_id, session_id, turn_id, text, %{"kind" => "start"}, nil)
+      start_author_turn(
+        work_id,
+        session_id,
+        turn_id,
+        text,
+        DraftDiscussion.submission(field(params, :draft_review)),
+        nil
+      )
     end
   end
 
@@ -117,7 +127,8 @@ defmodule NovelApplication.AuthoringAgent do
         action_context: action_context
       }
 
-      with {:ok, _pid, state} <- start_owner(init_args) do
+      with {:ok, review} <- DraftDiscussion.bind(work_id, submission),
+           {:ok, _pid, state} <- start_owner(Map.put(init_args, :draft_review, review)) do
         {:ok, %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
       end
     end)
@@ -312,6 +323,9 @@ defmodule NovelApplication.AuthoringAgent do
         next = %{
           state
           | goal_text: text,
+            draft_review: nil,
+            preview_only: false,
+            draft_checks: %{},
             goal_source_ref: "author_input:#{turn_id}",
             creation_target: nil,
             goal_version: state.goal_version + 1,
@@ -387,7 +401,13 @@ defmodule NovelApplication.AuthoringAgent do
   # 追问只临时收窄工具，保留原题、原目标和未回答的依赖。
   defp inquire(%{status: "awaiting_author"} = state, q, answer, turn_id, text) do
     ref = q["question_ref"]
-    metadata = %{"submission" => answer_submission(answer), "inquiry_about" => ref}
+
+    metadata = %{
+      "submission" => answer_submission(answer),
+      "inquiry_about" => ref,
+      "answer_scope" => NovelApplication.AuthorInput.goal_only()
+    }
+
     messages = [author_message(text, turn_id), LaterQuestion.scope(state.work_id, q)]
     target = %{state | status: "running", phase: "thinking", inquiry: ref, wait_timer: nil}
 
@@ -423,7 +443,8 @@ defmodule NovelApplication.AuthoringAgent do
 
     next = %{
       state
-      | open_questions: Enum.reject(state.open_questions, &(&1["question_ref"] == ref))
+      | preview_only: state.preview_only || LaterQuestion.preview?(action),
+        open_questions: Enum.reject(state.open_questions, &(&1["question_ref"] == ref))
     }
 
     metadata = %{
@@ -434,6 +455,8 @@ defmodule NovelApplication.AuthoringAgent do
       "submission" => answer_submission(answer)
     }
 
+    metadata = Map.merge(metadata, Map.take(question, ["answer_scope"]))
+
     metadata =
       if answer_text(answer) != text,
         do: Map.put(metadata, "submitted_text", answer_text(answer)),
@@ -441,7 +464,7 @@ defmodule NovelApplication.AuthoringAgent do
 
     messages =
       [author_message(text, turn_id)] ++
-        LaterQuestion.continuation(question, state)
+        LaterQuestion.continuation(question, action, state)
 
     if (defer? and next.open_questions == []) or
          (next.status == "awaiting_author" and pending_wait_refs(next) == [] and
@@ -638,11 +661,13 @@ defmodule NovelApplication.AuthoringAgent do
       session_id: args.session_id,
       turn_id: args.turn_id,
       goal_text: args.text,
+      draft_review: args.draft_review,
       goal_source_ref: "author_input:#{args.turn_id}"
     }
 
     messages =
       SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
+        DraftDiscussion.scope(args.work_id, args.draft_review) ++
         adoption_intent_messages(args) ++ [author_message(args.text, args.turn_id)]
 
     metadata = %{"submission" => args.submission}
@@ -719,6 +744,11 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "作者希望重新讨论一个曾明确结束的事项。原候选并未采纳，历史关闭回执与已采纳方案保留。按实际类型读取原候选（正文使用 read_prose_candidate，人物/设定使用 read_archive pending），查证当前正式作品；若需改变作品，形成新的明确方案，不恢复原写入或自动修改历史。"
 
+  defp read_only?(state),
+    do:
+      state.preview_only == true or not is_nil(state.inquiry) or
+        DraftDiscussion.consulting?(state.draft_review)
+
   defp start_execution(state) do
     owner = self()
     scope = run_scope(state)
@@ -726,12 +756,10 @@ defmodule NovelApplication.AuthoringAgent do
     start_task(state, "calling_model", fn token ->
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
-      ir =
-        SessionHistory.build_request_ir(
-          scope,
-          messages,
-          LaterQuestion.tools(AgentTools.specs(), state.inquiry)
-        )
+      {tools, choice} =
+        DraftUse.tools(state, AgentTools.specs(state.draft_review), read_only?(state))
+
+      ir = SessionHistory.build_request_ir(scope, messages, tools, tool_choice: choice)
 
       call_provider(ir, scope, token, owner)
     end)
@@ -860,7 +888,11 @@ defmodule NovelApplication.AuthoringAgent do
              purpose: :conversation,
              content_visibility: :author,
              owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
-             event_sink: event_sink,
+             event_sink:
+               if(RequestIR.Tools.tool_choice(selected) == "required",
+                 do: fn _ -> :ok end,
+                 else: event_sink
+               ),
              cancellation_token: token
            ) do
       call_blocks =
@@ -903,6 +935,9 @@ defmodule NovelApplication.AuthoringAgent do
           assistant_msg
         )
 
+      DraftUse.checking?(state) ->
+        {:done, finalize_failed(state, :draft_use_unresolved, [assistant_msg], [])}
+
       state.inquiry && String.trim(content) != "" &&
           field(result.termination, :completion) != "incomplete" ->
         response =
@@ -936,7 +971,8 @@ defmodule NovelApplication.AuthoringAgent do
          actual_request,
          assistant_msg
        ) do
-    permitted = LaterQuestion.permitted_calls(call_blocks, state.inquiry)
+    permitted =
+      DraftUse.permitted(state, LaterQuestion.permitted_calls(call_blocks, read_only?(state)))
 
     batch =
       WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
@@ -958,6 +994,9 @@ defmodule NovelApplication.AuthoringAgent do
             actual_request: actual_request,
             decision_batch: batch,
             permitted_calls: permitted,
+            draft_review: acc_state.draft_review,
+            draft_checks: acc_state.draft_checks,
+            goal_text: acc_state.goal_text,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
@@ -988,7 +1027,15 @@ defmodule NovelApplication.AuthoringAgent do
         })
       )
 
-    next = %{state | tool_called: true, open_questions: state.open_questions ++ new_questions}
+    checks = DraftUse.advance(state.draft_checks, obs_blocks, new_questions)
+
+    next = %{
+      state
+      | tool_called: true,
+        draft_checks: checks,
+        open_questions: state.open_questions ++ new_questions
+    }
+
     messages = [assistant_msg, tool_msg]
 
     # A closed native exchange delivers its own candidates together with
@@ -1007,6 +1054,7 @@ defmodule NovelApplication.AuthoringAgent do
           runtime_live: true
         })
         |> WorkDecisionBatch.attach(batch)
+        |> LaterQuestion.contextualize(new_questions)
       end
 
     question_results =
@@ -1607,7 +1655,7 @@ defmodule NovelApplication.AuthoringAgent do
       "response_kind" => "free_text"
     }
 
-    option_actions ++ [reply_action] ++ LaterQuestion.actions(question, reply_action)
+    LaterQuestion.actions(question, option_actions, reply_action)
   end
 
   defp emit_event(state, event_type, summary, payload \\ %{}) do

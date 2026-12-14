@@ -51,8 +51,8 @@ defmodule NovelApplication.WorkDecisionBatch do
 
   defp append(batch, id, {:error, reason}, selection) do
     receipt = %{"outcome" => "unresolved", "reason" => Atom.to_string(reason)}
-    # 调用格式错误时模型自行纠正，没有可请作者处理的选择。
-    if reason == :invalid_decision_call,
+    # 工具误用不是新的作者决策，只把原因交给主 Agent。
+    if reason in [:invalid_decision_call, :current_goal_only],
       do: reply(batch, id, receipt),
       else: register(batch, id, receipt, selection)
   end
@@ -85,6 +85,9 @@ defmodule NovelApplication.WorkDecisionBatch do
 
     data =
       case results do
+        [%{"reason" => "current_goal_only"}] ->
+          Map.put(data, "summary", "本句只供这次问答或试接，不是长期取舍。无需重试，按原作者目标继续。")
+
         [%{"reason" => "invalid_decision_call"}] ->
           Map.put(
             data,

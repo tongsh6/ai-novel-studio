@@ -1,0 +1,123 @@
+/* Design: docs/design/ui/41-workbench-layout.md §6.3，48-design-system-and-tokens.md §3–§5 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  min-height: 0;
+  height: 49vh;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+  background: var(--accent-surface);
+}
+.panel[data-required="true"] {
+  height: 32vh;
+}
+.panel[data-expanded="true"] {
+  height: 82vh;
+}
+.panel[data-required="true"][data-expanded="true"] {
+  height: 52vh;
+}
+.row,
+.reply,
+.versions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.row {
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--fg-secondary);
+}
+.title {
+  font-size: var(--text-base);
+  color: var(--fg-primary);
+}
+.versions {
+  flex: 1;
+  overflow-x: auto;
+  gap: var(--space-1);
+}
+.versions button {
+  white-space: nowrap;
+  flex: none;
+}
+.versions [aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--fg-accent);
+}
+.reader,
+.panel .editor {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--border-subtle);
+  padding: var(--space-3) max(var(--space-2), calc((100% - var(--measure-prose)) / 2));
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-lg);
+  line-height: var(--leading-prose);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  resize: none;
+}
+.reader:focus-visible {
+  outline: 2px solid var(--border-focus);
+}
+.change + .change {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+.change div {
+  display: flex;
+  gap: var(--space-3);
+  margin-block: var(--space-1);
+}
+.change span {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--fg-secondary);
+}
+.change del {
+  text-decoration: none;
+  color: var(--fg-secondary);
+}
+.change ins {
+  text-decoration: none;
+  background: var(--accent-bg);
+}
+.effect,
+.excerpt {
+  margin-right: auto;
+  flex: 1;
+}
+.excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reply textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-md);
+  max-height: 12vh;
+  resize: vertical;
+}
+@media (max-height: 680px), (max-width: 760px) {
+  .panel {
+    height: 64vh;
+    padding: var(--space-2);
+  }
+  .row {
+    gap: var(--space-1);
+  }
+  .effect {
+    flex-basis: 100%;
+  }
+}

@@ -1,5 +1,11 @@
 /* Design: docs/design/ui/41-workbench-layout.md §4.2, 48-design-system-and-tokens.md §3–§5 */
 
+.reviewContext summary {
+  cursor: pointer;
+  color: var(--fg-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
 .chatArea {
   flex: 1;
   min-height: 0;

@@ -97,6 +97,12 @@ function render(
 const count = (html: string) => (html.match(/唯一来源回复/g) ?? []).length;
 
 describe("ConversationTimeline source handoff", () => {
+  it("同次选稿提问的试想可以展开，不作为已经选定的续写铺开",()=>{
+    const message=row("question");
+    Object.assign(message.turnResult!.assistant_message,{review_ref:"draft-review"});
+    const html=render([message],[]);
+    expect(html).toMatch(/<details[^>]*><summary>查看提问时的说明<\/summary>.*唯一来源回复.*<\/details>/);
+  });
   it("does not render a committed public reply again as a live preview", () => {
     expect(count(render([row("a")], [delta(1, "a"), committed(2, "a")]))).toBe(1);
   });

@@ -29,11 +29,13 @@ defmodule NovelDomain.CandidateAttention do
     :action_id,
     :decision_ref,
     :solution,
+    :review,
     :comparison,
     :session,
     revision: 0
   ]
 
+  def focus_actions, do: [@defer, @resume]
   def actions, do: Map.keys(@results)
   def closing_action, do: @close
   def closed_reason, do: @closed_reason
@@ -70,6 +72,7 @@ defmodule NovelDomain.CandidateAttention do
       revision: record["revision"],
       session: record["session_id"],
       solution: record["solution"],
+      review: record["review"],
       comparison: comparison(record)
     }
   end
@@ -88,6 +91,7 @@ defmodule NovelDomain.CandidateAttention do
       "decision_ref" => choice.decision_ref,
       "session_id" => choice.session,
       "solution" => choice.solution,
+      "review" => choice.review,
       "comparison" => selection(choice.comparison)
     }
     |> Map.reject(fn {_, value} -> is_nil(value) end)

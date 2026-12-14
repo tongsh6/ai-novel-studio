@@ -8,6 +8,7 @@ import {
   AuthorActionResultSchema,
   AuthorDecisionCommandSchema,
   type AuthorDecisionAction,
+  type DraftRequest,
   type AdoptionEdit,
   TocDataSchema,
   ChapterContentSchema, PeopleSchema,CharacterPassagesSchema,MentionPageSchema,type MentionPage,
@@ -183,8 +184,10 @@ export async function sendMessage(
   workId: string,
   sessionId: string,
   turnId = newUserMessageId(),
+  review?:DraftRequest,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
+    ...(review ? { draft_review:review } : {}),
     text,
     work_id: workId,
     session_id: sessionId,

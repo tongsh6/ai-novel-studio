@@ -1,4 +1,14 @@
 /* Design: docs/design/ui/43-structure-panel.md §5.2，48-design-system-and-tokens.md §3–§4 */
+.laterDraft {
+  display:grid;
+  gap:var(--space-2);
+  padding-block:var(--space-3);
+  font-size:var(--text-sm);
+  color:var(--fg-secondary);
+  border-bottom:1px solid var(--border-default);
+}
+.laterDraft strong {color:var(--fg-primary);}
+.laterDraft div {display:flex;gap:var(--space-2);}
 .pages,
 .search,
 .related {

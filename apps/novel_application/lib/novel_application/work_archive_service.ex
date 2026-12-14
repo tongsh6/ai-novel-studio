@@ -99,7 +99,8 @@ defmodule NovelApplication.WorkArchiveService do
       sources =
         NovelApplication.MaterialSource.decision_sources(
           WorkDecisionRepo.count(work_id),
-          WorkDecisionRepo.later_count(work_id)
+          WorkDecisionRepo.later_count(work_id) +
+            map_size(NovelDomain.DraftReview.groups(inbox.pending_adoptions))
         )
 
       {:ok,
@@ -272,6 +273,29 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, entries} <- snapshot(work_id, facet), do: {:ok, version(entries)}
   end
 
+  def later_entries(work_id) do
+    Enum.map(WorkDecisionRepo.deferred(work_id), &WorkDecision.later_entry/1) ++
+      review_entries(pending_candidates(work_id))
+  end
+
+  defp review_entries(entries),
+    do: Enum.map(NovelDomain.DraftReview.later(entries), &review_directory/1)
+
+  # 大范围重写不把全部原稿塞进目录，保留完整的选稿身份和逐稿读取路径。
+  defp review_directory(item) do
+    if MaterialPage.fits?([item]) do
+      item
+    else
+      update_in(item, ["data"], fn data ->
+        %{
+          data
+          | "drafts" => Enum.map(data["drafts"], &Map.delete(&1, "changes")),
+            "statement" => "多稿变动较长，目录未附原句。用 read_prose_candidate 分别读相关写法，只有作者能选择。"
+        }
+      end)
+    end
+  end
+
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
       @passages ->
@@ -280,7 +304,7 @@ defmodule NovelApplication.WorkArchiveService do
         end
 
       @later ->
-        {:ok, Enum.map(WorkDecisionRepo.deferred(work_id), &WorkDecision.later_entry/1)}
+        {:ok, later_entries(work_id)}
 
       @decisions ->
         {:ok, Enum.map(WorkDecisionRepo.all(work_id), &WorkDecision.material/1)}
@@ -461,6 +485,15 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
+    # 原稿目录和稍后目录都能发现同一项。每组第一次出现时给一次实际差异，逐稿保留来路。
+    reviews =
+      for review <- review_entries(entries),
+          {draft, i} <- review["data"]["drafts"] |> Enum.reverse() |> Enum.with_index(),
+          into: %{} do
+        link = %{"later_ref" => review["ref"]}
+        {draft["ref"], if(i == 0, do: Map.put(link, "review", review), else: link)}
+      end
+
     entries
     |> Enum.sort_by(&if(is_binary(&1["attention_reason"]), do: 1, else: 0))
     |> Enum.map(fn candidate ->
@@ -470,7 +503,7 @@ defmodule NovelApplication.WorkArchiveService do
       data =
         candidate
         |> Map.take(
-          ~w(artifact_type adoption_status title source_session_id source_turn_ref source_delivered_at attention_reason revision_source discussion_source comparison_source)
+          ~w(artifact_type adoption_status title draft_number source_session_id source_turn_ref source_delivered_at attention_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "available_actions" => author_options(candidate["available_actions"]),
@@ -483,7 +516,7 @@ defmodule NovelApplication.WorkArchiveService do
           "mode" => payload["mode"]
         })
 
-      fact(ref, data)
+      fact(ref, Map.merge(data, Map.get(reviews, ref, %{})))
     end)
   end
 end

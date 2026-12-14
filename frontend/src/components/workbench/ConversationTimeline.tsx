@@ -11,7 +11,7 @@ import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib
 import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
-import { WORKBENCH } from "../../lib/copy";
+import { DRAFT_REVIEW, WORKBENCH } from "../../lib/copy";
 import { AdoptionCards, type CandidateEditing } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import { Banner, Button, EmptyState } from "../ui";
@@ -61,6 +61,7 @@ export interface ConversationTimelineProps {
   onReturnLatest: () => void;
   onLoadOlder: () => void;
   onSelectStarterPrompt: (prompt: string) => void;
+  onReview?:(entry:AdoptionInboxEntry)=>void;
   onAdoption: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
@@ -97,6 +98,7 @@ export function ConversationTimeline({
   onLoadOlder,
   onSelectStarterPrompt,
   onAdoption,
+  onReview,
 }: ConversationTimelineProps) {
   const chatAreaRef = useRef<HTMLDivElement | null>(null);
   // The parent keys this viewport by session and explicit history location.
@@ -249,6 +251,11 @@ export function ConversationTimeline({
                 <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
                   {msg.turnResult?.author_question?.later_ref && msg.turnResult.author_question.status === "open" ? (
                     <span className={styles.role}>{WORKBENCH.laterHistory}</span>
+                  ) : msg.turnResult?.assistant_message.review_ref ? (
+                    <details className={styles.reviewContext}>
+                      <summary>{DRAFT_REVIEW.context}</summary>
+                      <MarkdownText text={msg.text}/>
+                    </details>
                   ) : (
                     <MarkdownText text={msg.text} />
                   )}
@@ -271,6 +278,7 @@ export function ConversationTimeline({
               workId={workId}
               pendingActionKey={pendingActionKey}
               readOnly={readOnlySession || !factsReady}
+              onReview={onReview}
               onAction={onAdoption}
             />
           </div>

@@ -37,7 +37,10 @@ import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
 import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
-import type { AdoptionEdit, AuthorDecisionAction } from "../../lib/schemas";
+import { useDraftReview } from "../../hooks/useDraftReview";
+import { DRAFT_REVIEW } from "../../lib/copy";
+import { LaterDrafts } from "../archive/DecisionShelf";
+import type { AdoptionEdit, AuthorDecisionAction, DraftRequest, AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget } from "../../lib/agentRunStateWire";
@@ -150,6 +153,11 @@ export function WorkbenchScreen() {
   const factsReady =
     socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
 
+  const manuscripts=useDraftReview(workId,sessionId,draftSources,!!snapshot&&!readOnlySession);
+  const openDraft=(entry:AdoptionInboxEntry)=>{
+    manuscripts.open(entry);
+    setDrawerOpen(false);
+  };
   const decisions = useWorkDecisions(channel,workId,sessionId,factsReady && !readOnlySession);
   const receiptDecisions=useDecisionReceipts(decisions,messages);
   const draftKey = JSON.stringify([workId, sessionId]);
@@ -170,7 +178,7 @@ export function WorkbenchScreen() {
       ? WORKBENCH.discussionBusy
       : inputText.trim() ? WORKBENCH.discussionHasDraft : null;
   const editing: CandidateEditing = {
-    draftFor: (id) => candidateEdits[editKey(id)],
+    draftFor: (id) => manuscripts.pages[id]?.edit ?? candidateEdits[editKey(id)],
     change: (id, draft) => {
       const key = editKey(id);
       setCandidateEdits((previous) => {
@@ -318,8 +326,9 @@ export function WorkbenchScreen() {
     actionId: string;
     candidateRef?: string | null;
     text: string;
-  }) => {
-    const text = answer?.text ?? inputText;
+  },review?:{request:DraftRequest;text:string}) => {
+    const text = review?.text ?? answer?.text ?? inputText;
+    if(review&&runtime.agentRunState?.runtime_live)return;
     const questionTurn = answer
       ? openQuestions.find(
           ({ result }) => result.author_question?.question_ref === answer.questionRef,
@@ -378,9 +387,14 @@ export function WorkbenchScreen() {
           runtime.agentRunState.goal.version,
         );
       } else {
-        await sendMessage(channel, text, workId, sessionId, turnId);
+        await sendMessage(channel, text, workId, sessionId, turnId,review?.request);
       }
 
+      if(review){
+        const base=draftSources.get(review.request.candidate_ref);
+        if(base)manuscripts.sent(base.artifact_id,text);
+        return;
+      }
       const submittedDraftKey = answer
         ? JSON.stringify([workId, sessionId, answer.questionRef])
         : draftKey;
@@ -479,6 +493,7 @@ export function WorkbenchScreen() {
         discussionSubmissionId,
       );
       if (feedback && editedContent !== undefined && (feedback.followDiscussion || feedback.resolved)) {
+        manuscripts.clearEdit(action.target_ref,editedContent);
         const key = editKey(action.target_ref);
         setCandidateEdits((previous) => {
           if (previous[key] !== editedContent) return previous;
@@ -491,7 +506,15 @@ export function WorkbenchScreen() {
         setStatusNotice(feedback.resolved === "adopted"
           ? { message: feedback.notice, adoptedId: action.target_ref }
           : feedback.notice);
+        if(feedback.resolved)manuscripts.complete(action.target_ref);
+        if(feedback.focus && "review" in action && action.review){
+          const resumed=feedback.focus==="resumed";
+          manuscripts.show(resumed?{viewing:action.target_ref,base:action.review.base_id}:null,resumed);
+          setDrawerOpen(false);
+          setStatusNotice(resumed?DRAFT_REVIEW.ready:DRAFT_REVIEW.paused(1+action.review.also.length));
+        }
         if (feedback.followDiscussion) {
+          manuscripts.show(null);
           setDrawerOpen(false);
           setFollowLatestRequest((value) => value + 1);
         }
@@ -507,6 +530,12 @@ export function WorkbenchScreen() {
       }
     }
   };
+
+  const live=!!runtime.runtimeState?.runtime_live;
+  const reviewBusy=!!pendingAction||sending||!canSend;
+  const later=[...manuscripts.book.later].filter(([ref])=>!openQuestions.some(q=>q.result.author_question?.later_ref===ref));
+  const laterDrafts=later.length?<LaterDrafts groups={later} book={manuscripts.book} disabled={reviewBusy||live} openDraft={openDraft}
+    onResume={action=>void handleAuthorDecision(action)}/>:null;
 
   const handleSubmitWorkDialog = async () => {
     const trimmed = workTitleInput.trim();
@@ -624,6 +653,7 @@ export function WorkbenchScreen() {
       <div className={styles.mainArea} data-archive-open={drawerOpen ? "true" : undefined}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
+            onReview={manuscripts.ready?openDraft:undefined}
             decisions={receiptDecisions}
             channel={channel}
             workId={workId}
@@ -670,6 +700,9 @@ export function WorkbenchScreen() {
           />
 
           <ComposerDock
+            manuscripts={{controller:manuscripts,channel,workId,live,disabled:reviewBusy,readOnly:readOnlySession,
+              onStop:()=>void handleCancel(),onAction:(action,edited)=>void handleAuthorDecision(action,edited),
+              onSend:(request,text)=>void handleSend(undefined,{request,text})}}
             composerRef={composerRef}
             inputText={inputText}
             creationTarget={activeTarget}
@@ -703,6 +736,8 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
+            laterDrafts={laterDrafts}
+            onReview={manuscripts.ready?openDraft:undefined}
             key={workId}
             readOnlySession={readOnlySession}
             sessionId={sessionId}

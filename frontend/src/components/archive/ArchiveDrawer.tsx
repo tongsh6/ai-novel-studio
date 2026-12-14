@@ -71,6 +71,8 @@ function settingCard(item: MemoryItemData, decisions?: WorkDecisionsController) 
 }
 
 export interface ArchiveDrawerProps {
+  laterDrafts?:React.ReactNode;
+  onReview?:(entry:AdoptionInboxEntry)=>void;
   decisions?: WorkDecisionsController;
   channel: Channel | null;
   workId: string | null;
@@ -90,6 +92,7 @@ export interface ArchiveDrawerProps {
 }
 
 export function ArchiveDrawer({
+  laterDrafts, onReview,
   decisions,
   channel,
   workId,
@@ -355,6 +358,7 @@ export function ArchiveDrawer({
 
           <TabsContent value="pending">
             <DecisionShelf
+              laterDrafts={laterDrafts}
               controller={decisions}
               currentQuestions={currentQuestions}
               focused={!!people.focus}
@@ -374,6 +378,7 @@ export function ArchiveDrawer({
               {!adoptionReady && <div className={styles.cardDesc}>{ARCHIVE.pendingNotReady}</div>}
               {people.filtered.length > 0 ? (
                 <AdoptionDecisionInbox
+                  onReview={onReview}
                   draftSources={draftSources}
                   editing={editing}
                   entries={people.filtered}

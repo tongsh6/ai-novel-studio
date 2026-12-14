@@ -100,6 +100,7 @@ defmodule NovelApplication.WorkDecisionTool do
          :ok <- current_author(row, context.actual_request.run) do
       Enum.map(items, &select_item(&1, input, row, context))
     else
+      {:error, :current_goal_only} -> [{nil, {:error, :current_goal_only}}]
       _ -> [{nil, {:error, :author_source_required}}]
     end
   end

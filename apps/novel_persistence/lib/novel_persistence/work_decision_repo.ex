@@ -379,6 +379,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
+  @review_prefix NovelDomain.DraftReview.prefix()
   @doc "取同一事务里真实交付的问题和实际作者提交。暂缓保存问题，重新作答只替代该版本。"
   def commit_reply!(
         work,
@@ -398,6 +399,15 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
         item = WorkDecision.defer(question["question"], %{"kind" => "work"}, source)
         commit!(work, session, [item])
+
+      {_, @review_prefix <> _ = ref} ->
+        # 本次试接不改变选稿或正式章。先在答复事务内核对当时展示的版本仍有效。
+        entries = NovelPersistence.AdoptionRepository.inbox(work).pending_adoptions
+
+        current = NovelDomain.DraftReview.groups(entries)[ref]
+
+        unless current && NovelDomain.DraftReview.version(current) == question["later_version"],
+          do: Repo.rollback(:question_changed)
 
       {_, ref} when is_binary(ref) ->
         with %WorkDecision{version: version} = item <- deferred(work, ref),

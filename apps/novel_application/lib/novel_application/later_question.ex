@@ -2,16 +2,31 @@ defmodule NovelApplication.LaterQuestion do
   @moduledoc "把模型判定为本次创作前提的选择绑定到真实读过的未决项。应用不判读剧情。"
   alias NovelCommon.RequestIR
   alias NovelDomain.WorkDecision
-  alias NovelPersistence.WorkDecisionRepo
+  alias NovelApplication.WorkArchiveService
+  @review_prefix NovelDomain.DraftReview.prefix()
   @facet WorkDecision.later_facet()
   @defer WorkDecision.defer_operation()
+  @preview "preview"
+  @draft "draft"
   @inquire "inquire"
+  def preview?(%{"delivery" => @preview}), do: true
+  def preview?(_), do: false
+
   @new "new"
   @read_tools ~w(read_archive read_chapter search_prose session_message_read read_prose_candidate analyze_story_time)
   def inquiry, do: @inquire
 
-  def tools(specs, nil), do: specs
-  def tools(specs, _ref), do: Enum.filter(specs, &(&1.name in @read_tools))
+  def read_tools, do: @read_tools
+
+  def contextualize(result, questions) do
+    case Enum.find(questions, &Map.has_key?(&1, "answer_scope")) do
+      nil -> result
+      question -> put_in(result, ["assistant_message", "review_ref"], question["later_ref"])
+    end
+  end
+
+  def tools(specs, false), do: specs
+  def tools(specs, true), do: Enum.filter(specs, &(&1.name in @read_tools))
 
   def permitted_calls(calls, inquiry) do
     cond do
@@ -39,7 +54,31 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   # 回答后的当前目标来自作者最初的请求，不能把中间的只读查证误作新的写作目标。
-  def continuation(%{"later_ref" => _}, %{work_id: work, goal_source_ref: source_ref}) do
+  def continuation(%{"later_ref" => @review_prefix <> _ = ref}, action, %{
+        work_id: work,
+        goal_source_ref: source_ref
+      }) do
+    [
+      RequestIR.message(:scope_update, :application, [
+        RequestIR.scope_block(%{
+          "work_id" => work,
+          "context" => %{
+            "continue_author_request" => source_ref,
+            "draft_review" => ref,
+            "selected_draft" => action["candidate_ref"],
+            "delivery" => action["delivery"],
+            "effect" =>
+              if(preview?(action),
+                do: "按这次答复继续原请求，只在对话试读或讨论。未授权定稿或登记长期取舍。",
+                else: "按这次答复继续原请求，交稿仍需作者审阅。原稿保留，未授权定稿或登记长期取舍。"
+              )
+          }
+        })
+      ])
+    ]
+  end
+
+  def continuation(%{"later_ref" => _}, _action, %{work_id: work, goal_source_ref: source_ref}) do
     [
       RequestIR.message(:scope_update, :application, [
         RequestIR.scope_block(%{
@@ -53,13 +92,23 @@ defmodule NovelApplication.LaterQuestion do
     ]
   end
 
-  def continuation(_, _), do: []
+  def continuation(_, _, _), do: []
+
+  # 给作者显示的稿号与回传的真实引用同源。模型可解释不同写法，不决定有哪些稿件可选。
+  defp options(drafts) do
+    Enum.map(drafts, fn draft ->
+      number = draft["draft_number"]
+      label = "第#{number}稿"
+      %{"value" => draft["ref"], "label" => label, "kind" => "choice"}
+    end)
+  end
 
   # 提问时原问题和新问题由模型辨认。应用只验证目录是否真的可用，不能按字样推断同一件事。
   def link(%{"later_ref" => @new}, %{work_id: work} = context) do
-    if WorkDecisionRepo.later_count(work) == 0 or read_current?(work, context[:actual_request]),
-      do: {:ok, %{}},
-      else: :unavailable
+    if WorkArchiveService.later_entries(work) == [] or
+         read_current?(work, context[:actual_request]),
+       do: {:ok, %{}},
+       else: :unavailable
   end
 
   def link(%{"later_ref" => ref}, %{
@@ -67,9 +116,22 @@ defmodule NovelApplication.LaterQuestion do
         actual_request: %RequestIR{run: %{work_id: work}} = request
       })
       when is_binary(ref) do
-    with %WorkDecision{version: version} = item <- WorkDecisionRepo.deferred(work, ref),
-         true <- supplied?(request, WorkDecision.later_entry(item)) do
-      {:ok, %{"later_ref" => ref, "later_version" => version}}
+    with %{"revision_ref" => version} = item <-
+           Enum.find(WorkArchiveService.later_entries(work), &(&1["ref"] == ref)),
+         true <- supplied?(request, item) do
+      binding = %{"later_ref" => ref, "later_version" => version}
+
+      case ref do
+        @review_prefix <> _ ->
+          {:ok,
+           Map.merge(binding, %{
+             "answer_scope" => NovelApplication.AuthorInput.goal_only(),
+             "options" => options(item["data"]["drafts"])
+           })}
+
+        _ ->
+          {:ok, binding}
+      end
     else
       _ -> :unavailable
     end
@@ -78,7 +140,7 @@ defmodule NovelApplication.LaterQuestion do
   def link(%{"later_ref" => _}, _), do: :unavailable
 
   def link(_, %{work_id: work}) do
-    if WorkDecisionRepo.later_count(work) > 0, do: :missing_origin, else: {:ok, %{}}
+    if WorkArchiveService.later_entries(work) != [], do: :missing_origin, else: {:ok, %{}}
   end
 
   defp read_current?(work, %RequestIR{run: %{work_id: work}} = request) do
@@ -100,6 +162,9 @@ defmodule NovelApplication.LaterQuestion do
       %{content: %{"tool" => "read_archive", "facet" => @facet, "facts" => facts}} ->
         entry in facts
 
+      %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
+        Enum.any?(facts, &(get_in(&1, ["data", "review"]) == entry))
+
       _ ->
         false
     end)
@@ -119,8 +184,38 @@ defmodule NovelApplication.LaterQuestion do
     end
   end
 
-  def actions(%{"later_ref" => _}, reply), do: [extra(reply, @inquire)]
-  def actions(_, reply), do: [Map.put(extra(reply, @defer), "label", "稍后决定")]
+  # 用途是作者可见、确切提交的动作。只试读时不把生成权限交给模型。
+  def actions(%{"later_ref" => @review_prefix <> _}, options, reply) do
+    choices =
+      for purpose <- [@preview, @draft], action <- options ++ [reply] do
+        id =
+          if purpose == @draft,
+            do: @draft <> ":" <> action["action_id"],
+            else: action["action_id"]
+
+        action =
+          Map.merge(action, %{"delivery" => purpose, "action_id" => id, "idempotency_key" => id})
+
+        case action["label"] do
+          nil ->
+            action
+
+          version ->
+            Map.put(
+              action,
+              "label",
+              "按" <> version <> if(purpose == @preview, do: "试读", else: "继续写")
+            )
+        end
+      end
+
+    choices ++ [extra(reply, @inquire)]
+  end
+
+  def actions(%{"later_ref" => _}, options, reply), do: options ++ [reply, extra(reply, @inquire)]
+
+  def actions(_, options, reply),
+    do: options ++ [reply, Map.put(extra(reply, @defer), "label", "稍后决定")]
 
   defp extra(reply, kind) do
     key = kind <> ":" <> reply["question_ref"]

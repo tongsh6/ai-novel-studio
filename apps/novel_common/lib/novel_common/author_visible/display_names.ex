@@ -80,6 +80,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     },
     "tool" => %{
       "ask_author" => "向作者确认",
+      "continue_without_choice" => "核对不同写法的影响",
       "wait_for_author" => "等待作者答复",
       "propose_character" => "角色设定候选",
       "propose_outline" => "大纲规划候选",

@@ -1,7 +1,8 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { QuestionResponseKind } from "../../lib/schemas";
-import { WORKBENCH } from "../../lib/copy";
+import { useState } from "react";
+import { DraftDelivery, QuestionResponseKind } from "../../lib/schemas";
+import { DRAFT_REVIEW, WORKBENCH } from "../../lib/copy";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
 import styles from "./AgentRunAnswerPrompt.module.css";
@@ -25,10 +26,11 @@ export function AgentRunAnswerPrompt({
   onReplyChange: (text: string) => void;
   onAnswer: (action: Action, text: string) => void;
 }) {
+  const [delivery, setDelivery] = useState<keyof typeof DraftDelivery>(DraftDelivery.preview);
   const question = result.author_question;
   if (!question || question.status !== "open") return null;
 
-  const actions = (result.available_actions ?? []).filter(
+  const offered = (result.available_actions ?? []).filter(
     (action) =>
       action.action_type === "author_choice" &&
       action.question_ref === question.question_ref &&
@@ -36,6 +38,8 @@ export function AgentRunAnswerPrompt({
       action.source_turn_ref === question.source_turn_ref &&
       action.expected_goal_version === question.goal_version,
   );
+  const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
+  const options = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
   const choices = actions.filter(
     (action): action is Action & { label: string } =>
       action.response_kind === QuestionResponseKind.choice &&
@@ -68,6 +72,23 @@ export function AgentRunAnswerPrompt({
             </span>
           </div>
         </div>
+        {options.length > 0 && (
+          <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.choices}>
+            {options.map((value) => (
+              <Button
+                variant="ghost"
+                size="sm"
+                key={value}
+                active={value === delivery}
+                aria-pressed={value === delivery}
+                disabled={disabled}
+                onClick={() => setDelivery(value)}
+              >
+                {value === DraftDelivery.preview ? DRAFT_REVIEW.trial : DRAFT_REVIEW.deliver}
+              </Button>
+            ))}
+          </div>
+        )}
         {(choices.length > 0 || deferred) && (
           <div className={styles.choices}>
             {choices.map((action) => (

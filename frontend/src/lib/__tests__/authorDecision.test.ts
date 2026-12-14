@@ -269,6 +269,7 @@ describe("author decision wait follows real scoped facts", () => {
     await refreshSessionFacts(client, "w1");
     expect(await result).toEqual({
       notice: WORKBENCH.adoptionDeferredNotice,
+      focus: "deferred",
       followDiscussion: false,
     });
     expect(w.actionFrames()).toHaveLength(1);

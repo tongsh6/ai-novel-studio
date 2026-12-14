@@ -150,7 +150,9 @@ defmodule NovelPersistence.AdoptionRepository do
     {pending, resolved} =
       Enum.zip_with(versions, entries, fn version, entry ->
         ref = CandidateVersion.ref(version)
-        entry = CandidateLineage.describe(lineage, version, entry)
+
+        entry =
+          CandidateLineage.describe(lineage, version, entry)
 
         if CandidateVersion.pending?(version) do
           choice = Map.fetch!(focus, ref)
@@ -167,6 +169,7 @@ defmodule NovelPersistence.AdoptionRepository do
           entry
         end
       end)
+      |> NovelDomain.DraftReview.number(lineage)
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
     {inactive, current} = Enum.split_with(pending, &is_binary(&1["attention_reason"]))
@@ -424,6 +427,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
             type == AuthorActionInput.remove_empty_chapter_type() ->
               correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
+
+            Map.has_key?(action, "review") ->
+              decide_review(work_id, session_id, InteractionRepo.stringify_keys(action))
 
             type == @close_action ->
               close_selected(work_id, session_id, InteractionRepo.stringify_keys(action))
@@ -710,6 +716,37 @@ defmodule NovelPersistence.AdoptionRepository do
       true ->
         entry
     end
+  end
+
+  defp decide_review(work, session, command) do
+    entries = inbox(work).pending_adoptions
+
+    case NovelDomain.DraftReview.decide(entries, command) do
+      {:ok, choices} ->
+        [choice | _] =
+          Enum.map(choices, fn choice ->
+            case InteractionRepo.record_candidate_attention(work, session, choice) do
+              {:ok, row} -> %{choice | decision_ref: "interaction:" <> row.id}
+              {:error, reason} -> Repo.rollback(reason)
+            end
+          end)
+
+        review_receipt(choice, command, false)
+
+      {:replayed, prior} ->
+        review_receipt(prior, command, true)
+
+      error ->
+        error
+    end
+  end
+
+  defp review_receipt(choice, command, duplicate) do
+    {:ok,
+     Map.merge(
+       CandidateAttention.receipt(choice, choice.decision_ref, duplicate),
+       %{source_turn_ref: command["source_turn_ref"], target_artifact_ref: command["target_ref"]}
+     )}
   end
 
   defp decide_attention(work_id, session_id, entry, action, receipt) do

@@ -4,6 +4,13 @@ defmodule NovelApplication.AuthorInput do
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelPersistence.InteractionRepo
 
+  @goal_only "current_goal"
+  def goal_only, do: @goal_only
+
+  # 提取原话和登记取舍共用真实输入资格。试接一稿及中途查证只供本次问答。
+  defp registration(%{"answer_scope" => @goal_only}), do: {:error, :current_goal_only}
+  defp registration(_), do: :ok
+
   def committed(
         %{
           work_id: work,
@@ -15,7 +22,8 @@ defmodule NovelApplication.AuthorInput do
     with {:ok, source} <- supplied_source(request, ref),
          %{content: %{"text" => committed}} = row <-
            InteractionRepo.author_submission({work, session}, turn),
-         true <- source.text == committed || {:error, :author_source_changed} do
+         true <- source.text == committed || {:error, :author_source_changed},
+         :ok <- registration(row.content) do
       {:ok, source, row}
     else
       {:error, _} = e -> e

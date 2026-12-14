@@ -2,7 +2,9 @@
 import { useState, type ReactNode } from "react";
 import { useDecisionView, type WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { DecisionLookup } from "../../lib/workDecisions";
-import { WORK_DECISIONS as copy } from "../../lib/copy";
+import type { DraftBook } from "../../lib/draftReview";
+import type { AdoptionInboxEntry,AdoptionAction } from "../../lib/schemas";
+import { DRAFT_REVIEW,WORK_DECISIONS as copy } from "../../lib/copy";
 import { Button, Input, Tabs, TabsContent, TabsList, TabsTrigger } from "../ui";
 import { WorkDecisions } from "../shared/WorkDecisions";
 import styles from "./DecisionShelf.module.css";
@@ -71,15 +73,36 @@ function DecisionSearch({ controller }: Source) {
   );
 }
 
+export function LaterDrafts({groups,book,disabled,openDraft,onResume}:{
+  groups:[string,AdoptionInboxEntry[]][];book:DraftBook;disabled:boolean;
+  openDraft:(entry:AdoptionInboxEntry)=>void;onResume:(action:AdoptionAction)=>void;
+}){
+  return groups.map(([key,entries])=>{
+    const cursor=book.saved(entries);
+    const entry=book.get(cursor.viewing)!;
+    const resume=book.focus(cursor);
+    return <div key={key} className={styles.laterDraft}>
+      <strong>{book.title(entry)} · {DRAFT_REVIEW.count(entries.length)}</strong>
+      <span>{DRAFT_REVIEW.last(book.label(entry))}</span>
+      <div>
+        <Button size="sm" variant="ghost" onClick={()=>openDraft(entry)}>{DRAFT_REVIEW.original}</Button>
+        {resume&&<Button size="sm" disabled={disabled} onClick={()=>onResume(resume)}>{DRAFT_REVIEW.resume}</Button>}
+      </div>
+    </div>;
+  });
+
+}
 export function DecisionShelf({
   controller,
   hasProposals,
+  laterDrafts,
   currentQuestions,
   focused,
   children,
 }: {
   controller?: WorkDecisionsController;
   hasProposals: boolean;
+  laterDrafts?:ReactNode;
   currentQuestions?: string[];
   focused: boolean;
   children: ReactNode;
@@ -94,12 +117,13 @@ export function DecisionShelf({
           <TabsTrigger value="saved">{copy.title}</TabsTrigger>
         </TabsList>
         <TabsContent value="later">
+          {laterDrafts}
           <DecisionResults
             controller={controller}
             lookup={DecisionLookup.later()}
             currentQuestions={currentQuestions}
             label={copy.later}
-            empty={currentQuestions?.length ? copy.currentQuestion : copy.laterEmpty}
+            empty={laterDrafts?null:currentQuestions?.length ? copy.currentQuestion : copy.laterEmpty}
           />
         </TabsContent>
         <TabsContent value="saved">

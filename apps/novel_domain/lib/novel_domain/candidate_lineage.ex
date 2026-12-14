@@ -118,6 +118,14 @@ defmodule NovelDomain.CandidateLineage do
     end
   end
 
+  @doc "真实改稿链不会随作者选择单独考虑而变化。"
+  def draft_origin(%__MODULE__{} = family, ref) do
+    case family.links[ref] do
+      %Link{kind: :revision_source, parent: parent} -> draft_origin(family, parent)
+      _ -> ref
+    end
+  end
+
   defp group(%__MODULE__{} = family, ref) do
     case family.links[ref] do
       %Link{together: true, parent: parent} -> group(family, parent)

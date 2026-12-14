@@ -4,7 +4,7 @@ import type { Channel } from "phoenix";
 import { Check, Pencil, X } from "lucide-react";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import { candidateDecision, changeLabel, characterFieldValue, originalText, CHARACTER_BIOGRAPHY } from "../../lib/candidateDecision";
-import { ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
+import { DRAFT_REVIEW, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import { AdoptionEditor } from "./AdoptionEditor";
@@ -18,6 +18,7 @@ export interface CandidateEditing {
 }
 
 export interface AdoptionCardCallbacks {
+  onReview?:(entry:AdoptionInboxEntry)=>void;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   editing?: CandidateEditing;
   channel?: Channel | null;
@@ -40,7 +41,12 @@ export function AdoptionCards({
   if (entries.length === 0) return null;
   return (
     <div className={styles.cardsStack}>
-      {entries.map((entry) => (
+      {entries.map((entry) => entry.draft_number && props.onReview ? (
+        <div className={styles.record} key={entry.artifact_id}>
+          <span>{entry.title} · {DRAFT_REVIEW.version(entry.draft_number)} · {candidateDecision(entry,false).header.statusLabel}</span>
+          <Button size="sm" variant="ghost" onClick={()=>props.onReview?.(entry)}>{DRAFT_REVIEW.original}</Button>
+        </div>
+      ) : (
         <AdoptionCard
           key={entry.artifact_id}
           entry={entry}

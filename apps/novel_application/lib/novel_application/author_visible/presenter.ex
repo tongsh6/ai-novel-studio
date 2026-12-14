@@ -45,6 +45,8 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   # System notices describe the actual interruption or known service error.
   # Provider message/details remain diagnostic data, never author-facing copy.
   @spec error_message(term()) :: String.t()
+  def error_message(:draft_use_unresolved), do: "还没核清几份原稿的差异，这次没有继续写。你可以指定一稿试读，或重新讨论。"
+
   def error_message(%{type: :provider_execution_not_admitted, reason: reason}),
     do: error_message(reason)
 
