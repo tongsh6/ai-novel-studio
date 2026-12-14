@@ -12,19 +12,23 @@ defmodule NovelApplication.AuthorInput do
   defp registration(_), do: :ok
 
   @doc "执行段可以更换。只继承当前创作要求及这个目标实际收到的答复，跨目标重新授权。"
-  def for_goal?(data, run, answers) do
+  def for_goal?(data, run, answers, purpose \\ :registration) do
     with :ok <- registration(data),
          %{"agent_run_id" => id, "submission_id" => turn, "submission" => submission} <- data do
+      current = run.goal["source_ref"] == "author_input:" <> turn
+
       case submission do
         %{"kind" => kind} when kind in ["start", "steer"] ->
-          run.goal["source_ref"] == "author_input:" <> turn
+          current
 
         %{"kind" => "answer", "question_ref" => question, "expected_goal_version" => version} ->
           is_binary(question) and version == run.goal["version"] and
             (id == run.run_id or turn in answers)
 
         _ ->
-          false
+          # 改稿意见可表达作者决定，不因此授予原文登记或试读写入权限。
+          current and purpose == :decision and
+            NovelApplication.DraftDiscussion.revision_submission?(submission)
       end
     else
       _ -> false

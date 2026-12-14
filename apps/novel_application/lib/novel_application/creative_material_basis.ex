@@ -79,6 +79,21 @@ defmodule NovelApplication.CreativeMaterialBasis do
     Enum.map(bases, &Map.put_new(&1, "source_session_id", session))
   end
 
+  @doc "沿用底稿真实来源。本稿重新取用同一决定时，只保留本次已核实的引用。"
+  def revision(previous, session, selected) do
+    selected_refs = MapSet.new(NovelDomain.WorkDecision.material_refs(selected), &elem(&1, 0))
+
+    inherited =
+      previous
+      |> with_source_session(session)
+      |> Enum.reject(fn
+        %{"kind" => @decision_facet, "ref" => ref} -> MapSet.member?(selected_refs, ref)
+        _ -> false
+      end)
+
+    Enum.uniq(inherited ++ selected)
+  end
+
   @doc """
   Author-facing evidence from exact selected historical observations, indexed
   by their actual source session. Not a fresh read or new literary authority.

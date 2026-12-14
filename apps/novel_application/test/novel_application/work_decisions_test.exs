@@ -1414,6 +1414,85 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert :ok = NovelPersistence.CreativeMaterialRepo.verify(work, [last])
   end
 
+  test "改口后可从原稿只改所选文字，替换同一项的旧依据，保留另一项和两次来源", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, DataCase}
+
+    old = "姐姐不上船"
+    keep = "信留在弟弟手里"
+    {s, _} = play(work, old <> "，" <> keep, [identify("plan", [choice(old), choice(keep)])], "plan")
+    read = %{id: "plan-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    structure = %{id: "structure-read", name: "read_archive", arguments: %{"facet" => "structure", "target_ref" => "work:" <> work}}
+    {^s, _} = play(work, "看看之前说定的事和章节安排", [read, structure], "read")
+    rows = visible(work, s)
+    changed = Enum.find(rows, &(&1["statement"] == old))["decision_ref"]
+    independent = Enum.find(rows, &(&1["statement"] == keep))["decision_ref"]
+
+    use_fact = fn id, ref -> %{"observation_ref" => "observation:" <> id, "source_ref" => ref} end
+    start = "弟弟收好信。\r\n"
+    passage = "姐姐留在岸边。"
+    tail = "\r\n船离岸三丈，姐姐还站在岸上。"
+    body = start <> passage <> tail
+    initial = DataCase.initial_prose_args(work, "渡口", body)
+    args = Map.put(initial, "used_materials", Enum.map([changed, independent], &use_fact.(read.id, &1)))
+    {^s, _} = play(work, "写一稿", [%{id: "original", name: "propose_prose", arguments: args}], "original")
+    [first] = AdoptionRepository.inbox(work).pending_adoptions
+    [prior, untouched] = first["payload"]["material_basis"]
+    ref = "artifact:" <> first["artifact_id"]
+    {:ok, fresh} = WorkSessionService.create(work)
+    new = "姐姐决定和弟弟同船"
+    replacement = "姐姐踩上跳板，跟他上了船。"
+    review = %{
+      "candidate_ref" => ref, "source_turn_ref" => first["source_turn_ref"],
+      "purpose" => "revise", "byte_range" => [byte_size(start), byte_size(start <> passage)]
+    }
+
+    change = Map.merge(choice(new), %{
+      "operation" => "adjust", "target" => use_fact.("before", changed)
+    })
+    submit = fn id, sources ->
+      %{id: id, name: "propose_prose",
+        arguments: %{"mode" => "replace_selection", "body" => replacement, "used_materials" => sources}}
+    end
+    parent = self()
+    Stub.set_handler(fn ir ->
+      calls = RequestIR.call_ids(ir.messages)
+      steps = cond do
+        "revised" in calls -> []
+        "after" in calls -> [submit.("revised", [use_fact.("after", changed)])]
+        "omitted" in calls ->
+          send(parent, {:recheck, for(m <- ir.messages, m.role == "tool", b <- m.blocks, b.call_id == "omitted", do: b.content["error_code"])})
+          [%{read | id: "after"}]
+        "identify-switch" in calls -> [submit.("omitted", [])]
+        "before" in calls -> [identify("switch", [change])]
+        true -> [%{read | id: "before"}, %{id: "base", name: "read_prose_candidate", arguments: %{"candidate_ref" => ref}}]
+      end
+      {:ok, %{content: if(steps == [], do: "下文仍写她在岸上。", else: ""), tool_calls: steps}}
+    end)
+
+    assert {:ok, _} = AuthoringAgent.start_turn(%{
+      work_id: work, session_id: fresh.id, text: new <> "，只改我选的这句。", turn_id: "switch", draft_review: review
+    })
+    assert_receive {:turn_result, %{"turn_id" => "switch", "status" => "completed"}}, 5000
+    assert WorkDecisionRepo.find(work, changed).statement == new
+    assert_receive {:recheck, ["creative_material_stale"]}
+    [revised, original] = AdoptionRepository.inbox(work).pending_adoptions
+    assert original["payload"] == first["payload"]
+    assert original["artifact_id"] == first["artifact_id"]
+    refute Enum.any?(original["available_actions"], &(&1["action_type"] == "accept"))
+    assert Enum.any?(original["available_actions"], &(&1["discussion_reason"] == "work_decision_changed"))
+    assert revised["revision_source"]["artifact_ref"] == ref
+    assert revised["payload"]["body"] == start <> replacement <> tail
+    actual = revised["payload"]["material_basis"]
+    assert length(actual) == 2 and untouched in actual
+    assert untouched["source_session_id"] == s
+    updated = WorkDecisionRepo.find(work, changed)
+    assert updated.previous == prior["version"] and updated.statement == new
+    assert Enum.find(actual, &(&1["ref"] == changed)) |> Map.take(~w(version source_session_id observation_refs)) ==
+      %{"version" => updated.version, "source_session_id" => fresh.id, "observation_refs" => ["observation:after"]}
+    assert Enum.any?(revised["available_actions"], &(&1["action_type"] == "accept"))
+  end
+
   test "已用取舍变化时旧稿可重议，未采用这条的稿件仍可选择", %{work: work} do
     session = decide(work)
 

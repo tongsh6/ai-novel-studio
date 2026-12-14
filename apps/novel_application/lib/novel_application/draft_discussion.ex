@@ -3,12 +3,16 @@ defmodule NovelApplication.DraftDiscussion do
   alias NovelPersistence.AdoptionRepository
   alias NovelCommon.RequestIR
   alias NovelDomain.{AuthorSelection, ProseCandidate}
+  @kind "draft_review"
   @consult "consult"
   @revise "revise"
   @unavailable {:error, :candidate_revision_unavailable}
 
   def submission(nil), do: %{"kind" => "start"}
-  def submission(value), do: %{"kind" => "draft_review", "review" => value}
+  def submission(value), do: %{"kind" => @kind, "review" => value}
+
+  def revision_submission?(%{"kind" => @kind, "review" => %{"purpose" => @revise}}), do: true
+  def revision_submission?(_), do: false
 
   def bind(_, %{"kind" => kind}) when kind in ["start", "steer"], do: {:ok, nil}
   def bind(_, %{"kind" => "adoption_reconsideration"}), do: {:ok, nil}
@@ -64,13 +68,16 @@ defmodule NovelApplication.DraftDiscussion do
   defp effect(%{"purpose" => @consult}),
     do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_prose_candidate 查这份未定稿，不交付新稿。"
 
-  defp effect(%{"selection" => selection}) when is_map(selection),
-    do:
-      "作者已划定改写范围。用 read_prose_candidate 读取底稿，selected_text 标出选区在各段的原字。按要求修改时只用 replace_selection 交付选段的新文字，其他内容由应用原样保留。"
+  defp effect(review) do
+    "按 candidate_ref 用 read_prose_candidate 读取作者选定的底稿。选这份稿不表示恢复当时的取舍。结合当前有效取舍和本次要求修订，保留其他版本。" <>
+      revision_scope(review["selection"])
+  end
 
-  defp effect(_),
-    do:
-      "这是作者选定的未定稿底稿。按 candidate_ref 用 read_prose_candidate 查原稿。若要求修改，用 propose_prose 修订这份候选，局部用 revise_candidate_segments。保留其他版本，作者在问答区直接审阅，无须另问是否采纳。"
+  defp revision_scope(nil),
+    do: "用 propose_prose 修订这份候选，局部用 revise_candidate_segments。作者在问答区直接审阅，无须另问是否采纳。"
+
+  defp revision_scope(_selection),
+    do: "selected_text 标出选中的原字。只用 replace_selection 提交选段新文字。能完成选段就先改，若发现选段外有牵连，在回复里指出原句，不为扩大范围暂停改稿。"
 
   def consulting?(%{"purpose" => @consult}), do: true
   def consulting?(_), do: false

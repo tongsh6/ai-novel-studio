@@ -112,7 +112,8 @@ defmodule NovelApplication.WorkDecisionTool do
            AuthorInput.for_goal?(
              row.content,
              context.actual_request.run,
-             Map.get(context, :answer_refs, [])
+             Map.get(context, :answer_refs, []),
+             :decision
            ) do
       Enum.map(items, &select_item(&1, input, row, context))
     else
