@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | 接[创作结果与回答用途](slices/VS00D-G-GAP-RECONCILIATION.md#创作结果与回答用途)，核一句答复涉及多项「稍后决定」时的生效、保留和后继创作，再核已定依据免问、稿件与取舍同时变化。保留[问答反例](slices/VS00D-G-GAP-RECONCILIATION.md#出题依据与讨论范围)、正文四稿与其他类型的原有义务。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
+| P1 · 统一创作决策交互与生命周期重构 | [逐题作答与整组提交](slices/VS00D-G-GAP-RECONCILIATION.md#逐题作答与整组提交)处于设计阶段。先由作者确定问答区单次输入的作用范围，按一问一答推进，设计定稿后再实现。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
 
 ## 后续候选
 
