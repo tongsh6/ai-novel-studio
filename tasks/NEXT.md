@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | 沿[正文选稿](slices/VS00D-G-GAP-RECONCILIATION.md#秤的四稿审阅与独立写法)核多项前提、另处变动、中断恢复与明确指定一路时的处理。保留船期、四稿免打扰与其他类型的原有义务。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
+| P1 · 统一创作决策交互与生命周期重构 | 沿[多项决定与中断接回](slices/VS00D-G-GAP-RECONCILIATION.md#多项决定与中断接回)，用当票交接复核能否留白与必须写清结果，再核混合答复、稿件与取舍同时变化、明确指定一路。保留正文四稿与其他类型的原有义务。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
 
 ## 后续候选
 

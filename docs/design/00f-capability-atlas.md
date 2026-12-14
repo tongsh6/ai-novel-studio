@@ -9,7 +9,7 @@
 
 ## 1. 真实入口总览（2026-12-06 收敛后）
 
-> 2026-12-14 [无稿问题首批交付](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答)。作者取舍和问答已可留待稍后，[底部问答](07-workbench-ui-contract.md#统一创作决策问答)与[模型求证](contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)共同支持按原问题重提。已定与稍后分列，原稿仍可查。[整份正文审阅](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#秤的四稿审阅与独立写法)已支持同一问题连续改稿、按组暂缓、单独考虑、按需重提及本机手改重开。其他类型和跨进程未完问答仍待核。
+> 2026-12-14 [无稿问题首批交付](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答)。作者取舍和问答已可留待稍后，[底部问答](07-workbench-ui-contract.md#统一创作决策问答)与[模型求证](contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)共同支持按原问题重提。已定与稍后分列，原稿仍可查。[整份正文审阅](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#秤的四稿审阅与独立写法)已支持同一问题连续改稿、按组暂缓、单独考虑、按需重提及本机手改重开。[多题接回](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#多项决定与中断接回)已覆盖活动会话等待处的重启与部分答复，其他类型和生成中断仍待核。
 
 ### 1.1 前端视图（`frontend/src/App.tsx`）
 
