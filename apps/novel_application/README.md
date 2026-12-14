@@ -1,6 +1,13 @@
 # NovelApplication
 
-**TODO: Add description**
+创作应用层负责编排作者输入、模型请求、工具执行和可恢复的会话。产品约定见[统一创作决策问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。
+
+## 逐题问答入口
+
+- [AuthorQuestionTool](lib/novel_application/author_question_tool.ex) 绑定原要求、题干和实际可提交的答复，选稿沿用真实稿件身份。
+- [QuestionWait](lib/novel_application/question_wait.ex) 管理等待、跳过和重开时的题目身份。
+- [QuestionReview](lib/novel_application/question_review.ex) 把剩余题目交给主模型复核，核对答复出处。
+- [AuthoringAgent](lib/novel_application/authoring_agent.ex) 串联作者回答、工具权限、事务和后续交付。
 
 ## Installation
 
