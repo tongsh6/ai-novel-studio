@@ -261,7 +261,7 @@ export interface AgentEventData {
   emitted_at?: string | null;
 }
 
-export type AgentCommand = "cancel" | "compact";
+export type AgentCommand = "cancel" | "compact" | "resume_questions";
 
 export function onAgentRuntime(
   channel: Channel,

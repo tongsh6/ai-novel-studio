@@ -73,6 +73,110 @@ defmodule NovelApplication.WorkDecisionsTest do
       "scope" => %{"kind" => "work"}
     }
 
+  test "两项前提先问一件，档案处理另一件后拒绝旧答复，沿原目标重新核对", %{work: work} do
+    alias NovelCommon.RequestIR
+    one = "柳三娘是否同行先不定。"
+    two = "当票是否交给掌柜稍后决定。"
+    items = Enum.map([one, two], &Map.put(choice(&1), "operation", "defer"))
+    {_, _} = play(work, one <> two, [identify("lake", items)], "lake")
+    by_text = Map.new(WorkDecisionRepo.deferred(work), &{&1.statement, &1.ref})
+    first = Map.fetch!(by_text, one)
+    second = Map.fetch!(by_text, two)
+    {:ok, session} = WorkSessionService.create(work)
+    scope = {work, session.id}
+
+    ask = fn id, ref, question ->
+      %{id: id, name: "ask_author", arguments: %{"question" => question, "later_ref" => ref}}
+    end
+
+    read = fn id, facet -> %{id: id, name: "read_archive", arguments: %{"facet" => facet}} end
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "fresh" in ids ->
+          send(parent, {:latest, RequestIR.usable_observations(ir)})
+          {:ok, %{content: "柳三娘陪他走出当铺，票已在掌柜手里。", tool_calls: []}}
+
+        "then" in ids ->
+          {:ok, %{content: "", tool_calls: [read.("fresh", "decisions")]}}
+
+        "remaining" in ids ->
+          {:ok, %{content: "", tool_calls: [ask.("then", second, "当票交给他吗？")]}}
+
+        "first" in ids ->
+          assert RequestIR.Tools.tool_choice(ir) == "required"
+          {:ok, %{content: "", tool_calls: [read.("remaining", "later")]}}
+
+        "read" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [ask.("first", first, "柳三娘同行吗？"), ask.("too-early", second, "交当票吗？")]
+           }}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [read.("read", "later")]}}
+      end
+    end)
+
+    {:ok, run} =
+      AuthoringAgent.start_turn(%{work_id: work, session_id: session.id, text: "写上船和交票。"})
+
+    assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^first} = q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    refute_received {:turn_result, %{"author_question" => %{"later_ref" => ^second}}}
+
+    submit = fn question, text, key ->
+      ref = question["question_ref"]
+
+      AuthoringAgent.answer_question(
+        run.run_id,
+        %{
+          turn_id: key,
+          text: text,
+          question_ref: ref,
+          target_ref: ref,
+          action_id: "reply:" <> ref,
+          source_turn_ref: question["source_turn_ref"],
+          expected_goal_version: question["goal_version"]
+        },
+        scope
+      )
+    end
+
+    assert {:ok, _} = submit.(q, "柳三娘同行。", "first-answer")
+    assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^second} = b}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, %{decisions: [%{"available_actions" => [action | _]}]}} =
+             WorkArchiveService.decisions(work, session.id, %{"page" => 0, "later" => true})
+
+    assert {:ok, _} =
+             AdoptionService.handle_action(
+               work,
+               session.id,
+               Map.merge(action, %{"submission_id" => "archive", "text" => "掌柜收下当票。"})
+             )
+
+    assert {:ok, %{question_wait: %{changed: true}}} = WorkSessionService.show(work, session.id)
+    assert {:error, :question_changed} = submit.(b, "不交。", "late")
+    assert {:ok, _} = AuthoringAgent.resume_questions(run.run_id, scope)
+    assert_receive {:latest, obs}, 3000
+
+    assert Enum.any?(obs, fn o ->
+             get_in(o, [:content, "facet"]) == "decisions" and inspect(o.content) =~ "掌柜收下当票。"
+           end)
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    assert WorkDecisionRepo.deferred(work) == []
+
+    assert Enum.sort(Enum.map(WorkDecisionRepo.all(work), & &1.statement)) ==
+             Enum.sort(["柳三娘同行。", "掌柜收下当票。"])
+  end
+
   defp person(statement, name) do
     Map.put(choice(statement), "subject", %{"new_person" => name})
   end

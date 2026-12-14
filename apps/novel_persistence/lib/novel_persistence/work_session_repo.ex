@@ -208,6 +208,61 @@ defmodule NovelPersistence.WorkSessionRepo do
     end
   end
 
+  @doc "中断后只接最后一段的实际原话和未答项。原始来源与当前资格按同一快照核定。"
+  def question_wait(work, session, run_id) do
+    Repo.transaction(fn ->
+      with %WorkSession{status: "ACTIVE"} <- get_by_work(work, session),
+           %{segment: %{run_id: ^run_id}} = wait <-
+             waiting(work, session, transcript(session), nil) do
+        wait
+      else
+        _ -> Repo.rollback(:question_changed)
+      end
+    end)
+  end
+
+  defp waiting(work, session, rows, inbox) do
+    with %{
+           header: %{
+             "question_wait" => %{"goal_source_ref" => "author_input:" <> goal_id} = checkpoint
+           }
+         } = segment <-
+           NovelPersistence.AuthoringSessionLog.last_creative_segment(work, session),
+         %{content: %{"text" => text} = goal} <-
+           Enum.find(rows, &(&1.role == "user" and &1.turn_id == goal_id)) do
+      ids = checkpoint["open_refs"]
+
+      offered =
+        for row <- rows,
+            %{"author_question" => question} <- [row.content["turn_result"]],
+            question["run_id"] == segment.run_id,
+            question["question_ref"] in ids,
+            into: %{},
+            do: {question["question_ref"], question}
+
+      if map_size(offered) == length(ids) do
+        questions = Enum.map(ids, &Map.fetch!(offered, &1))
+
+        changed =
+          Enum.any?(
+            questions,
+            &(!NovelPersistence.WorkDecisionRepo.current_question?(work, &1, inbox))
+          )
+
+        %{
+          segment: segment,
+          goal_text: text,
+          submission: goal["submission"],
+          questions: questions,
+          changed: changed,
+          checkpoint: checkpoint
+        }
+      end
+    else
+      _ -> nil
+    end
+  end
+
   @doc "Read the visible discussion page and its adoption facts in one SQLite read transaction."
   def session_view(work_id, session_id, opts) do
     Repo.transaction(fn ->
@@ -222,12 +277,16 @@ defmodule NovelPersistence.WorkSessionRepo do
                 [get_in(row.content, ["turn_result"])],
               do: result
 
+        inbox = AdoptionRepository.inbox(work_id)
+        wait = if session.status == "ACTIVE", do: waiting(work_id, session.id, all, inbox)
+
         %{
           session: session,
           page: page,
+          question_wait: wait,
           open_question_results: questions,
           work_overview: overview,
-          inbox: AdoptionRepository.inbox(work_id)
+          inbox: inbox
         }
       else
         {:error, reason} -> Repo.rollback(reason)

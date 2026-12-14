@@ -536,9 +536,11 @@ export const TurnResultV3Schema = z
         goal_version: z.number().int().gte(1),
         source_turn_ref: z.string().min(1),
         question: z.string().min(1),
+        origin_ref:z.string().min(1).optional(),
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
         answer_scope:z.literal("current_goal").optional(),
+        preview_only:z.boolean().optional(),
         options: z.array(
           z
             .object({
@@ -551,7 +553,7 @@ export const TurnResultV3Schema = z
         ),
         status: z.enum(["open", "answered", "closed"]),
         close_reason: z
-          .enum(["answered", "deferred", "superseded", "cancelled", "terminal", "runtime_lost"])
+          .enum(["answered", "deferred", "superseded", "transferred", "cancelled", "terminal", "runtime_lost"])
           .nullable()
           .optional(),
         provider_call_ref: z.string().min(1),
@@ -609,8 +611,13 @@ const ReviewPageSchema=z.object({
   editing:z.boolean().optional(),edit:z.string().optional()
 });
 const ReviewReadingSchema=z.object({viewing:z.string(),base:z.string()});
+export const QuestionWaitSchema=z.object({
+  run_id:z.string().min(1),origin_ref:z.string().min(1),question:z.string().min(1),
+  remaining:z.number().int().positive(),changed:z.boolean()
+});
+export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
 export const ReviewNotesSchema=z.object({
-  sessions:z.record(z.string(),z.object({reading:ReviewReadingSchema.nullable(),queue:z.array(z.string()),minimized:z.boolean().optional()})),
+  sessions:z.record(z.string(),z.object({reading:ReviewReadingSchema.nullable(),queue:z.array(z.string()),minimized:z.boolean().optional(),replies:z.record(z.string(),z.string()).optional()})),
   pages:z.record(z.string(),ReviewPageSchema)
 });
 export type ReviewNotes=z.infer<typeof ReviewNotesSchema>;

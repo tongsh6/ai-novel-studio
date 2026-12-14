@@ -9,6 +9,15 @@ defmodule NovelApplication.LaterQuestion do
   @preview "preview"
   @draft "draft"
   @inquire "inquire"
+  def scope_answer(%{"later_ref" => _} = link, true),
+    do:
+      Map.merge(link, %{
+        "answer_scope" => NovelApplication.AuthorInput.goal_only(),
+        "preview_only" => true
+      })
+
+  def scope_answer(link, _), do: link
+
   def preview?(%{"delivery" => @preview}), do: true
   def preview?(_), do: false
 
@@ -78,14 +87,21 @@ defmodule NovelApplication.LaterQuestion do
     ]
   end
 
-  def continuation(%{"later_ref" => _}, _action, %{work_id: work, goal_source_ref: source_ref}) do
+  def continuation(%{"later_ref" => _} = question, _action, %{
+        work_id: work,
+        goal_source_ref: source_ref
+      }) do
     [
       RequestIR.message(:scope_update, :application, [
         RequestIR.scope_block(%{
           "work_id" => work,
           "context" => %{
             "continue_author_request" => source_ref,
-            "effect" => "刚才的答复已解决这项前提，临时查证已结束。按这次答复继续原作者请求，保持作者指定的交付方式和范围。只有确实无法继续的新分歧才需再问。"
+            "effect" =>
+              if(question["answer_scope"],
+                do: "这次答复只指导当前试读，不登记为本书取舍。先核其余前提，再继续原请求。",
+                else: "这项答复已生效，临时查证已结束。结合答复重新核对其余前提，再按原作者要求继续。"
+              )
           }
         })
       ])
@@ -185,9 +201,11 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   # 用途是作者可见、确切提交的动作。只试读时不把生成权限交给模型。
-  def actions(%{"later_ref" => @review_prefix <> _}, options, reply) do
+  def actions(%{"later_ref" => @review_prefix <> _} = question, options, reply) do
+    purposes = if question["preview_only"], do: [@preview], else: [@preview, @draft]
+
     choices =
-      for purpose <- [@preview, @draft], action <- options ++ [reply] do
+      for purpose <- purposes, action <- options ++ [reply] do
         id =
           if purpose == @draft,
             do: @draft <> ":" <> action["action_id"],

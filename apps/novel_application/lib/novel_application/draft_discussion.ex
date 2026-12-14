@@ -10,7 +10,7 @@ defmodule NovelApplication.DraftDiscussion do
   def submission(nil), do: %{"kind" => "start"}
   def submission(value), do: %{"kind" => "draft_review", "review" => value}
 
-  def bind(_, %{"kind" => "start"}), do: {:ok, nil}
+  def bind(_, %{"kind" => kind}) when kind in ["start", "steer"], do: {:ok, nil}
   def bind(_, %{"kind" => "adoption_reconsideration"}), do: {:ok, nil}
 
   def bind(work, %{

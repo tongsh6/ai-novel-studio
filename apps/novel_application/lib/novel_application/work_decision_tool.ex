@@ -97,7 +97,12 @@ defmodule NovelApplication.WorkDecisionTool do
   def select(%{"author_content_source_ref" => ref, "items" => [_ | _] = items} = args, context)
       when map_size(args) == 2 do
     with {:ok, input, row} <- AuthorInput.committed(context, ref),
-         :ok <- current_author(row, context.actual_request.run) do
+         true <-
+           AuthorInput.for_goal?(
+             row.content,
+             context.actual_request.run,
+             Map.get(context, :answer_refs, [])
+           ) do
       Enum.map(items, &select_item(&1, input, row, context))
     else
       {:error, :current_goal_only} -> [{nil, {:error, :current_goal_only}}]
@@ -106,31 +111,6 @@ defmodule NovelApplication.WorkDecisionTool do
   end
 
   def select(_, _), do: [{nil, {:error, :invalid_decision_call}}]
-
-  defp current_author(
-         %{content: %{"agent_run_id" => id, "submission" => %{"kind" => kind} = sub} = data},
-         %{run_id: id} = run
-       ) do
-    case kind do
-      "start" ->
-        require_goal_source(run, data)
-
-      "steer" ->
-        require_goal_source(run, data)
-
-      "answer" ->
-        if sub["expected_goal_version"] == run.goal["version"] and is_binary(sub["question_ref"]),
-          do: :ok
-
-      _ ->
-        :invalid
-    end
-  end
-
-  defp current_author(_, _), do: :invalid
-
-  defp require_goal_source(run, data),
-    do: if(run.goal["source_ref"] == "author_input:" <> data["submission_id"], do: :ok)
 
   defp select_item(
          %{"statement" => selector, "operation" => op, "scope" => scope} = item,

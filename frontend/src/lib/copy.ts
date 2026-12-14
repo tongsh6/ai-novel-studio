@@ -528,9 +528,19 @@ export const WORKBENCH = {
     "桌面后端未启动成功；请重启应用。若持续失败，查看数据目录下 log/sidecar.out。",
 
   // Author Question
+  resumeAnswer: "继续回答",
+  resumeQuestion: "上次停在这里",
+  revisitQuestion: "这个问题的依据已经变化",
+  recheckQuestion: "重新核对",
+  recheckHint: "会按当前作品和原来的要求再核对一次。未发的意见不会自动提交。",
+  unsentReply: "未发送的回答",
+  otherQuestions: (n:number)=>`还有 ${n} 个问题`,
+  switchQuestion: "换一题",
+  changeGoal: "改做别的",
+  returnToQuestion: "返回问题",
+  replaceGoalHint: "发送新要求会结束本轮未答问题，已作出的决定仍保留。",
   authorQuestionAnswered: "已收到回复",
   authorQuestionClosed: "此问题已结束",
-  authorQuestionAnswerModeLabel: "回答当前问题",
   authorQuestionDecisionNeeded: "需要你决定",
   authorQuestionOptional: "可稍后回答",
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
@@ -542,7 +552,6 @@ export const WORKBENCH = {
   authorQuestionDeferred: "已放到稍后决定",
   questionLater: "稍后决定",
   laterCheck: "先查证",
-  laterHistory: "重新讨论之前搁下的问题",
   laterAnswerHint: "输入问题先查证，或写下你的决定…",
   authorQuestionReplyPlaceholder: "输入对此问题的答复…",
 

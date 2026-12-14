@@ -191,6 +191,16 @@ defmodule NovelWeb.WorkspaceChannel do
       {:reply, {:error, %{reason: "scope_mismatch"}}, socket}
     else
       case command do
+        "resume_questions" when is_binary(run_id) ->
+          case AuthoringAgent.resume_questions(run_id, scope) do
+            {:ok, state} ->
+              {:reply, {:ok, %{received: true, command: command, run_id: state["run_id"]}},
+               attach_runtime(socket)}
+
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+          end
+
         "cancel" ->
           case run_id && AuthoringAgent.cancel(run_id, scope) do
             {:ok, _state} ->

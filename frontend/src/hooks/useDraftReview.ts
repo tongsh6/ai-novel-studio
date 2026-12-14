@@ -158,6 +158,16 @@ export function useDraftReview(
   function minimize() {
     setSession((old) => ({ ...old, minimized: true }));
   }
+  // 问题引用随重新交付而变，未发草稿只按原问题在原会话内找回。
+  function changeReply(origin: string, text: string, submitted?: string) {
+    setSession((old) => {
+      const replies = { ...old.replies };
+      if (submitted !== undefined && replies[origin] !== submitted) return old;
+      if (text) replies[origin] = text;
+      else delete replies[origin];
+      return { ...old, replies };
+    });
+  }
   const reading = session.reading;
   const minimized = !!session.minimized;
   const clearEdit = (id: string, value: unknown) =>
@@ -189,6 +199,8 @@ export function useDraftReview(
     error,
     changePage,
     pages: notes.pages,
+    replies: session.replies,
+    changeReply,
     clearEdit,
     complete,
     sent,

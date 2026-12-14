@@ -588,6 +588,109 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert answered == ["answered", "answered"]
   end
 
+  test "中断后接回第二题，前一题的实际答复不必重说，失效的按钮不能重放", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.WorkSessionService
+    first = "船家后天入夜来接沈砚。"
+    second = "船家不知道当票的来历。"
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "settled" in ids ->
+          {:ok, %{content: "后天入夜，船靠了岸。", tool_calls: []}}
+
+        "ship" in ids ->
+          send(parent, {:continued, ir.messages})
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "settled",
+                 name: "identify_author_decisions",
+                 arguments: %{
+                   "author_content_source_ref" => "author_input:arrival",
+                   "items" => [
+                     %{
+                       "operation" => "record",
+                       "statement" => %{"quote" => first},
+                       "scope" => %{"kind" => "work"}
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               ask_call("ship", "何时接船？"),
+               ask_call("ticket", "知道当票来历吗？"),
+               wait_call("resume")
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "两件事都定好再继续写。"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => a}}, 3000
+    assert_receive {:turn_result, %{"author_question" => b}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+    :ok = GenServer.stop(owner, :normal)
+    await_idle(scope)
+
+    assert {:ok, %{question_wait: %{remaining: 1, changed: false, question: "知道当票来历吗？"}}} =
+             WorkSessionService.show(work.id, started.session_id, limit: 1)
+
+    assert {:ok, %{"run_id" => fresh, "status" => "awaiting_author"}} =
+             AuthoringAgent.resume_questions(started.run_id, scope)
+
+    refute fresh == started.run_id
+    assert_receive {:turn_result, %{"author_question" => next}}, 3000
+    assert next["origin_ref"] == b["question_ref"]
+    refute next["question_ref"] == b["question_ref"]
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(fresh, reply_to(b, "late", "知道"), scope)
+
+    refute_received {:continued, _}
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(fresh, reply_to(next, "answer", second), scope)
+
+    assert_receive {:continued, messages}, 3000
+
+    assert for(%{role: "user", blocks: [%{text: text}]} <- messages, do: text) == [
+             "两件事都定好再继续写。",
+             first,
+             second
+           ]
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    await_idle(scope)
+
+    assert {:ok, %{facts: [%{"data" => %{"statement" => ^first}}]}} =
+             WorkArchiveService.read(work.id, "decisions")
+
+    assert {:ok, %{question_wait: nil, open_author_question_turn_results: []}} =
+             WorkSessionService.show(work.id, started.session_id)
+
+    assert {:error, :question_changed} = AuthoringAgent.resume_questions(started.run_id, scope)
+  end
+
   test "指定旧稿查证只读并保留真实原话，不能跨作品或悄悄改用另一稿", %{work: work} do
     {row, action} =
       NovelPersistence.DataCase.propose_fixture(
@@ -1071,11 +1174,34 @@ defmodule NovelApplication.AuthoringAgentTest do
     read = %{id: "lookup", name: "read_archive", arguments: %{"facet" => "later"}}
 
     Stub.set_handler(fn ir ->
-      if "lookup" in RequestIR.call_ids(ir.messages) do
-        {:ok, %{content: "她收拾好桌子。", tool_calls: []}}
-      else
-        send(parent, {:navigation, ir.messages})
-        {:ok, %{content: "", tool_calls: [read]}}
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "unrelated" in ids ->
+          {:ok, %{content: "她收拾好桌子。", tool_calls: []}}
+
+        "lookup" in ids ->
+          assert RequestIR.Tools.tool_choice(ir) == "required"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "unrelated",
+                 name: "continue_without_choice",
+                 arguments: %{
+                   "later_ref" => ref,
+                   "basis" => "independent",
+                   "reason" => "屋内收桌不需要决定船期。"
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          send(parent, {:navigation, ir.messages})
+          {:ok, %{content: "", tool_calls: [read]}}
       end
     end)
 

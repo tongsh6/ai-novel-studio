@@ -13,7 +13,6 @@ export function AgentRunAnswerPrompt({
   result,
   disabled,
   waiting,
-  showQuestion,
   reply,
   onReplyChange,
   onAnswer,
@@ -21,7 +20,6 @@ export function AgentRunAnswerPrompt({
   result: WireTurnResult;
   disabled: boolean;
   waiting: boolean;
-  showQuestion: boolean;
   reply: string;
   onReplyChange: (text: string) => void;
   onAnswer: (action: Action, text: string) => void;
@@ -55,7 +53,7 @@ export function AgentRunAnswerPrompt({
 
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
-      <div className={required ? styles.material : styles.content}>
+      <div className={styles.material}>
         <div className={styles.head}>
           <div className={styles.headMeta}>
             <Badge tone="tentative">
@@ -65,11 +63,7 @@ export function AgentRunAnswerPrompt({
                   ? WORKBENCH.authorQuestionDecisionNeeded
                   : WORKBENCH.authorQuestionOptional}
             </Badge>
-            <span className={styles.brief}>
-              {required || showQuestion
-                ? question.question
-                : WORKBENCH.authorQuestionAnswerModeLabel}
-            </span>
+            <span className={styles.brief}>{question.question}</span>
           </div>
         </div>
         {options.length > 0 && (

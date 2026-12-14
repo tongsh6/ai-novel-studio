@@ -118,6 +118,29 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> NovelPersistence.WorkReviewQueue.record()
             |> written()
 
+          {:take_over_questions, prior} ->
+            with %WorkSession{status: "ACTIVE"} <- Repo.get(WorkSession, session_id),
+                 %AuthoringRunSegment{work_id: ^work_id, session_id: ^session_id} = previous <-
+                   Repo.get(AuthoringRunSegment, prior),
+                 %{} <- previous.header["question_wait"] do
+              header =
+                Map.merge(previous.header, %{
+                  "status" => "cancelled",
+                  "question_wait" => nil,
+                  "transition_reason" => %{
+                    "code" => "questions_transferred",
+                    "successor_run_id" => run_id
+                  }
+                })
+
+              previous
+              |> AuthoringRunSegment.changeset(%{header: header})
+              |> Repo.update()
+              |> written()
+            else
+              _ -> Repo.rollback(:question_changed)
+            end
+
           {:question_resolutions, attrs} ->
             attrs |> InteractionRepo.resolve_author_questions() |> written()
         end)
@@ -192,6 +215,16 @@ defmodule NovelPersistence.AuthoringSessionLog do
 
   defp written({:ok, row}), do: row
   defp written({:error, reason}), do: Repo.rollback(reason)
+  @doc "只取本会话最后一轮创作。整理上下文不关闭问题。"
+  def last_creative_segment(work, session) do
+    from(s in AuthoringRunSegment,
+      where: s.work_id == ^work and s.session_id == ^session and not is_nil(s.parent_turn_ref),
+      order_by: [desc: s.last_sequence],
+      limit: 1
+    )
+    |> Repo.one()
+  end
+
   @spec fetch_segment(String.t()) :: AuthoringRunSegment.t() | nil
   def fetch_segment(run_id) when is_binary(run_id), do: Repo.get(AuthoringRunSegment, run_id)
 

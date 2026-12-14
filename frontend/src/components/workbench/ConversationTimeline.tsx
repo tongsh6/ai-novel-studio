@@ -29,7 +29,16 @@ function readingAnchor(area: HTMLDivElement) {
   return null;
 }
 
+// 提问的操作和等待状态只在底部出现。已回答的原话仍留在过程里。
+function inConversation(message:ChatMessageFromTranscript, current?:string|null){
+  const result=message.turnResult;
+  if(result?.agent_run?.transition_reason?.code==="author_decision_required")return false;
+  const question=result?.author_question;
+  return !question || (question.close_reason!=="transferred" && !(question.status==="open"&&question.run_id===current));
+}
+
 export interface ConversationTimelineProps {
+  interruptedRunId?:string;
   decisions?: DecisionView;
   channel?: Channel | null;
   workId?: string | null;
@@ -89,6 +98,7 @@ export function ConversationTimeline({
   draftSources,
   isRunning,
   runtimeRunId,
+  interruptedRunId,
   runtimeEvents,
   latestActivity,
   compactionView,
@@ -230,7 +240,7 @@ export function ConversationTimeline({
           />
         )}
 
-        {messages.map((msg) => (
+        {messages.filter(msg=>readOnlySession||inConversation(msg,interruptedRunId??runtimeRunId)).map((msg) => (
           <div
             key={msg.interactionId}
             id={`discussion-${msg.interactionId}`}
@@ -249,9 +259,7 @@ export function ConversationTimeline({
               </div>
               {msg.text !== "" && (
                 <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-                  {msg.turnResult?.author_question?.later_ref && msg.turnResult.author_question.status === "open" ? (
-                    <span className={styles.role}>{WORKBENCH.laterHistory}</span>
-                  ) : msg.turnResult?.assistant_message.review_ref ? (
+                  {msg.turnResult?.assistant_message.review_ref ? (
                     <details className={styles.reviewContext}>
                       <summary>{DRAFT_REVIEW.context}</summary>
                       <MarkdownText text={msg.text}/>

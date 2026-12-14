@@ -23,7 +23,7 @@ defmodule NovelApplication.AuthoringAgent do
   alias NovelFoundation.ID
   alias NovelPersistence.InteractionRepo
 
-  alias NovelApplication.{LaterQuestion, DraftDiscussion, DraftUse}
+  alias NovelApplication.{LaterQuestion, DraftDiscussion, DecisionDependencies, QuestionWait}
   @defer NovelDomain.WorkDecision.defer_operation()
   @inquire LaterQuestion.inquiry()
   @decision_review NovelDomain.WorkDecision.review_reason()
@@ -45,7 +45,8 @@ defmodule NovelApplication.AuthoringAgent do
     :preview_only,
     :operation_kind,
     :operation_result,
-    draft_checks: %{},
+    decision_checks: %{},
+    answer_refs: [],
     goal_version: 1,
     open_questions: [],
     status: "running",
@@ -181,6 +182,28 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  @doc "按作者点击接回停在问答处的目标。运行仍在时，只允许重新核对已经变动的依据。"
+  def resume_questions(prior, {work, session} = scope) when is_binary(prior) do
+    case runtime_owner(scope) do
+      nil ->
+        with {:ok, _pid, view} <-
+               start_owner(%{
+                 work_id: work,
+                 session_id: session,
+                 run_id: ID.unique("run"),
+                 resume_from: prior
+               }) do
+          {:ok, view}
+        end
+
+      {pid, ^prior} ->
+        call_owner(pid, :recheck_questions, 30_000)
+
+      _ ->
+        {:error, :question_changed}
+    end
+  end
+
   @doc "接受取消意图，不把接收命令冒充已经退出。"
   def cancel(run_id, scope) when is_binary(run_id),
     do: command(run_id, scope, :cancel, 10_000)
@@ -219,10 +242,33 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   @impl true
+  def handle_call(:begin, _from, %{status: "awaiting_author"} = state) do
+    {:noreply, waiting} = continue_run({:awaiting_author, state})
+    {:reply, run_state_dto(waiting), waiting}
+  end
+
   def handle_call(:begin, _from, state) do
     send(self(), :execute_step)
     {:reply, run_state_dto(state), state}
   end
+
+  def handle_call(:recheck_questions, _from, %{status: "awaiting_author"} = state) do
+    with {:ok, %{changed: true} = source} <-
+           NovelPersistence.WorkSessionRepo.question_wait(
+             state.work_id,
+             state.session_id,
+             state.run_id
+           ),
+         {:ok, next} <- resume_wait(state, source, []) do
+      send(self(), :execute_step)
+      {:reply, {:ok, run_state_dto(next)}, next}
+    else
+      _ -> {:reply, {:error, :question_changed}, state}
+    end
+  end
+
+  def handle_call(:recheck_questions, _from, state),
+    do: {:reply, {:error, :question_changed}, state}
 
   def handle_call(:runtime_snapshot, _from, state) do
     events = state.events |> Enum.reverse() |> Enum.map(&serialize_event(&1, state))
@@ -325,7 +371,8 @@ defmodule NovelApplication.AuthoringAgent do
           | goal_text: text,
             draft_review: nil,
             preview_only: false,
-            draft_checks: %{},
+            decision_checks: %{},
+            answer_refs: [],
             goal_source_ref: "author_input:#{turn_id}",
             creation_target: nil,
             goal_version: state.goal_version + 1,
@@ -444,6 +491,12 @@ defmodule NovelApplication.AuthoringAgent do
     next = %{
       state
       | preview_only: state.preview_only || LaterQuestion.preview?(action),
+        decision_checks: DecisionDependencies.answer(state, question),
+        answer_refs:
+          if(defer? || question["answer_scope"],
+            do: state.answer_refs,
+            else: [turn_id | state.answer_refs]
+          ),
         open_questions: Enum.reject(state.open_questions, &(&1["question_ref"] == ref))
     }
 
@@ -654,6 +707,31 @@ defmodule NovelApplication.AuthoringAgent do
      |> broadcast_run_state()}
   end
 
+  defp build_initial_state(%{resume_from: prior} = args) do
+    with {:ok, source} <-
+           NovelPersistence.WorkSessionRepo.question_wait(args.work_id, args.session_id, prior),
+         {:ok, review} <- DraftDiscussion.bind(args.work_id, source.submission) do
+      saved = source.checkpoint
+
+      state = %__MODULE__{
+        work_id: args.work_id,
+        session_id: args.session_id,
+        run_id: args.run_id,
+        turn_id: source.segment.parent_turn_ref,
+        goal_text: source.goal_text,
+        goal_source_ref: saved["goal_source_ref"],
+        goal_version: saved["goal_version"],
+        draft_review: review,
+        preview_only: saved["preview_only"],
+        answer_refs: saved["answer_refs"],
+        decision_checks: DecisionDependencies.restore(saved["checks"]),
+        tool_called: true
+      }
+
+      resume_wait(state, source, [{:take_over_questions, prior}])
+    end
+  end
+
   defp build_initial_state(args) do
     state = %__MODULE__{
       run_id: args.run_id,
@@ -677,6 +755,46 @@ defmodule NovelApplication.AuthoringAgent do
        state
        |> emit_event(:run_started, "正在根据你的要求开展本轮创作。")
        |> broadcast_run_state()}
+    end
+  end
+
+  # 原记录只作为来源。只有新提交的实际问题和当前所有者可以收答复。
+  defp resume_wait(state, source, effects) do
+    prior = source.segment.run_id
+    old = %{state | run_id: prior}
+    open = Enum.filter(source.questions, &(&1["status"] == "open"))
+    closed = close_questions(open, if(source.changed, do: "superseded", else: "transferred"))
+    effects = effects ++ question_resolution_interactions(old, closed)
+    history = question_resolution_messages(old, closed)
+
+    if source.changed do
+      next = %{
+        state
+        | open_questions: [],
+          status: "running",
+          phase: "thinking",
+          decision_checks: %{},
+          inquiry: nil
+      }
+
+      messages =
+        history ++
+          SessionHistory.minimal_base_messages(state.work_id, state.turn_id) ++
+          [QuestionWait.transfer_message(next, prior, [])]
+
+      with {:ok, _} <- persist_facts(next, messages, effects) do
+        broadcast(state.work_id, {:session_facts_changed, state.session_id})
+        {:ok, next |> clear_wait() |> broadcast_run_state()}
+      end
+    else
+      {wait, renewed} = QuestionWait.reissue(source.checkpoint, source.questions, state.run_id)
+      next = %{state | open_questions: renewed}
+      messages = history ++ [QuestionWait.transfer_message(next, prior, renewed)]
+
+      case pause_for_author(next, wait, messages, question_results(next, renewed), effects) do
+        %{status: "awaiting_author"} = paused -> {:ok, paused}
+        _ -> {:error, :question_changed}
+      end
     end
   end
 
@@ -757,7 +875,7 @@ defmodule NovelApplication.AuthoringAgent do
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
       {tools, choice} =
-        DraftUse.tools(state, AgentTools.specs(state.draft_review), read_only?(state))
+        DecisionDependencies.tools(state, AgentTools.specs(state.draft_review), read_only?(state))
 
       ir = SessionHistory.build_request_ir(scope, messages, tools, tool_choice: choice)
 
@@ -935,8 +1053,8 @@ defmodule NovelApplication.AuthoringAgent do
           assistant_msg
         )
 
-      DraftUse.checking?(state) ->
-        {:done, finalize_failed(state, :draft_use_unresolved, [assistant_msg], [])}
+      DecisionDependencies.checking?(state) ->
+        {:done, finalize_failed(state, :decision_use_unresolved, [assistant_msg], [])}
 
       state.inquiry && String.trim(content) != "" &&
           field(result.termination, :completion) != "incomplete" ->
@@ -972,10 +1090,14 @@ defmodule NovelApplication.AuthoringAgent do
          assistant_msg
        ) do
     permitted =
-      DraftUse.permitted(state, LaterQuestion.permitted_calls(call_blocks, read_only?(state)))
+      DecisionDependencies.permitted(
+        state,
+        LaterQuestion.permitted_calls(call_blocks, read_only?(state))
+      )
 
     batch =
       WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
+        answer_refs: state.answer_refs,
         work_id: state.work_id,
         session_id: state.session_id,
         actual_request: actual_request
@@ -995,10 +1117,12 @@ defmodule NovelApplication.AuthoringAgent do
             decision_batch: batch,
             permitted_calls: permitted,
             draft_review: acc_state.draft_review,
-            draft_checks: acc_state.draft_checks,
+            decision_checks: acc_state.decision_checks,
+            preview_only: acc_state.preview_only,
             goal_text: acc_state.goal_text,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
+            deciding: Enum.any?(qs, &Map.has_key?(&1, "later_ref")),
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
             wait_requested: not is_nil(wait)
           })
@@ -1027,12 +1151,12 @@ defmodule NovelApplication.AuthoringAgent do
         })
       )
 
-    checks = DraftUse.advance(state.draft_checks, obs_blocks, new_questions)
+    checks = DecisionDependencies.advance(state.decision_checks, obs_blocks, new_questions)
 
     next = %{
       state
       | tool_called: true,
-        draft_checks: checks,
+        decision_checks: checks,
         open_questions: state.open_questions ++ new_questions
     }
 
@@ -1057,17 +1181,7 @@ defmodule NovelApplication.AuthoringAgent do
         |> LaterQuestion.contextualize(new_questions)
       end
 
-    question_results =
-      Enum.map(new_questions, fn question ->
-        build_turn_result(next, %{
-          status: "running",
-          phase: "thinking",
-          assistant_text: question["question"],
-          available_actions: build_question_actions(question),
-          author_question: question,
-          runtime_live: true
-        })
-      end)
+    question_results = question_results(next, new_questions)
 
     wait = LaterQuestion.wait(new_questions, wait)
     deliveries = List.wrap(delivery) ++ question_results
@@ -1092,6 +1206,19 @@ defmodule NovelApplication.AuthoringAgent do
             {:done, persistence_failed(state, reason)}
         end
     end
+  end
+
+  defp question_results(next, new_questions) do
+    Enum.map(new_questions, fn question ->
+      build_turn_result(next, %{
+        status: "running",
+        phase: "thinking",
+        assistant_text: question["question"],
+        available_actions: build_question_actions(question),
+        author_question: question,
+        runtime_live: true
+      })
+    end)
   end
 
   defp wait_for_reply(state, wait, messages, deliveries, effects) do
@@ -1293,7 +1420,11 @@ defmodule NovelApplication.AuthoringAgent do
     SessionHistory.persist_messages(
       run_scope(state),
       messages,
-      %{status: state.status, transition_reason: transition_reason},
+      %{
+        status: state.status,
+        transition_reason: transition_reason,
+        question_wait: QuestionWait.checkpoint(state, transition_reason)
+      },
       interaction
     )
   end

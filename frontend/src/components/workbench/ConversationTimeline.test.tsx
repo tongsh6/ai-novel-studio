@@ -97,6 +97,15 @@ function render(
 const count = (html: string) => (html.match(/唯一来源回复/g) ?? []).length;
 
 describe("ConversationTimeline source handoff", () => {
+  it("当前问答区已接管的问题不在对话里重复铺开，历史记录仍能回查",()=>{
+    const item=row("provider","船家是否改期？");
+    Object.assign(item.turnResult!,{author_question:{status:"open",run_id:"run-1",question_ref:"q1"}});
+    expect(render([item],[])).not.toContain("船家是否改期？");
+    expect(render([item],[],false,true)).toContain("船家是否改期？");
+    const wait=row("wait","等待答复");
+    Object.assign(wait.turnResult!.agent_run!,{transition_reason:{code:"author_decision_required"}});
+    expect(render([wait],[])).not.toContain("等待答复");
+  });
   it("同次选稿提问的试想可以展开，不作为已经选定的续写铺开",()=>{
     const message=row("question");
     Object.assign(message.turnResult!.assistant_message,{review_ref:"draft-review"});

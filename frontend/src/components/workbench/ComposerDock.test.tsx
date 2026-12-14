@@ -57,21 +57,75 @@ const terminal = (result: Compaction["operation_result"]) =>
   });
 
 describe("ComposerDock live questions", () => {
+  it("中断时显示原问题和未发意见，旧按钮不可执行，恢复也不算回答", () => {
+    const html = render(null, false, {
+      recovery: {
+        run_id: "prior",
+        origin_ref: "original",
+        question: "谁来接船？",
+        changed: false,
+        remaining: 1,
+        reply: "先让柳三娘去",
+        resume: vi.fn(),
+      },
+    });
+    expect(html).toContain("谁来接船？");
+    expect(html).toContain("继续回答");
+    expect(html).toContain("改做别的");
+    expect(html).not.toContain("<textarea");
+    expect(html).toContain("先让柳三娘去");
+    expect(html).not.toContain("回答并继续");
+  });
+  it("原取舍已在别处处理时，需要按最新内容核对，不能把旧意见发给新问题", () => {
+    const html = render(null, false, {
+      runLive: true,
+      recovery: {
+        run_id: "prior",
+        origin_ref: "original",
+        question: "船家是否改期？",
+        changed: true,
+        remaining: 1,
+        reply: "没改",
+        resume: vi.fn(),
+      },
+    });
+    expect(html).toContain("重新核对");
+    expect(html).not.toContain("回复此问题");
+    expect(html).toContain("没改");
+  });
   it("采纳后的提示允许单独结束原事项，也可以只关掉提示继续写", () => {
     const props = { statusNotice: "新方案已采纳。原稿还在。", inputText: "阿芦继续往前走。" };
     const offer = (id: string): OriginalOffer => {
       const action = {
-        action_id: "close_candidate:" + id, action_type: "close_candidate" as const, enabled: true as const,
-        target_ref: id, source_turn_ref: "turn:" + id, solution: {
-          artifact_ref: "artifact:final", decision_ref: "interaction:adopted", title: "阿芦", source_delivered_at: "2026-12-13T01:02:05Z",
+        action_id: "close_candidate:" + id,
+        action_type: "close_candidate" as const,
+        enabled: true as const,
+        target_ref: id,
+        source_turn_ref: "turn:" + id,
+        solution: {
+          artifact_ref: "artifact:final",
+          decision_ref: "interaction:adopted",
+          title: "阿芦",
+          source_delivered_at: "2026-12-13T01:02:05Z",
         },
       };
-      return { action, original: {
-        artifact_id: id, title: "阿芦", artifact_type: "character_seed", adoption_status: "TENTATIVE",
-        source_interaction_id: "row:" + id, source_session_id: "s", source_turn_ref: "turn:" + id,
-        source_delivered_at: "2026-12-13T01:02:03Z", decision_group_ref: "artifact:root",
-        available_actions: [action], requires_adoption: true, payload: { summary: "她替父亲还债。" },
-      } };
+      return {
+        action,
+        original: {
+          artifact_id: id,
+          title: "阿芦",
+          artifact_type: "character_seed",
+          adoption_status: "TENTATIVE",
+          source_interaction_id: "row:" + id,
+          source_session_id: "s",
+          source_turn_ref: "turn:" + id,
+          source_delivered_at: "2026-12-13T01:02:03Z",
+          decision_group_ref: "artifact:root",
+          available_actions: [action],
+          requires_adoption: true,
+          payload: { summary: "她替父亲还债。" },
+        },
+      };
     };
     expect(render(null, false, props)).not.toContain("收起这份旧稿");
     const options = { ...props, originals: [offer("parent")], onCloseOriginals: vi.fn() };
@@ -80,7 +134,10 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("她替父亲还债。");
     expect(html).toContain("关闭提示");
     expect(html).toContain("阿芦继续往前走。");
-    const several = render(null, false, { ...options, originals: [offer("parent"), offer("root")] });
+    const several = render(null, false, {
+      ...options,
+      originals: [offer("parent"), offer("root")],
+    });
     expect(several).toContain("查看旧稿（2）");
     expect(several).not.toContain("收起这份旧稿");
     expect(options.onCloseOriginals).not.toHaveBeenCalled();
@@ -89,15 +146,50 @@ describe("ComposerDock live questions", () => {
   it("重提的必答选择只保留一个输入区，不能再搁置后照原样继续", () => {
     const ref = "q-1";
     const result: WireTurnResult = {
-      turn_id: "turn", phase: "thinking",status: "running",assistant_message: {text:"船期定了吗？"},
-      author_question: { question_ref:ref,run_id:"run",goal_version:1,source_turn_ref:"turn",question:"船期定了吗？",
-        options:[],status:"open",provider_call_ref:"provider",later_ref:"work_decision:a",later_version:"a" },
-      available_actions:[{action_id:"inquire:q-1",action_type:"author_choice",source_turn_ref:"turn",target_ref:ref,
-        question_ref:ref,expected_goal_version:1,enabled:true,response_kind:"inquire"},{action_id:"reply:q-1",action_type:"author_choice",source_turn_ref:"turn",target_ref:ref,
-        question_ref:ref,expected_goal_version:1,enabled:true,response_kind:"free_text"}],
+      turn_id: "turn",
+      phase: "thinking",
+      status: "running",
+      assistant_message: { text: "船期定了吗？" },
+      author_question: {
+        question_ref: ref,
+        run_id: "run",
+        goal_version: 1,
+        source_turn_ref: "turn",
+        question: "船期定了吗？",
+        options: [],
+        status: "open",
+        provider_call_ref: "provider",
+        later_ref: "work_decision:a",
+        later_version: "a",
+      },
+      available_actions: [
+        {
+          action_id: "inquire:q-1",
+          action_type: "author_choice",
+          source_turn_ref: "turn",
+          target_ref: ref,
+          question_ref: ref,
+          expected_goal_version: 1,
+          enabled: true,
+          response_kind: "inquire",
+        },
+        {
+          action_id: "reply:q-1",
+          action_type: "author_choice",
+          source_turn_ref: "turn",
+          target_ref: ref,
+          question_ref: ref,
+          expected_goal_version: 1,
+          enabled: true,
+          response_kind: "free_text",
+        },
+      ],
     };
-    const html = render(null,false,{runLive:true,inputText:"保留的普通草稿",
-      openQuestions:[{result,waiting:true,showQuestion:false,reply:"船家答应改期。"}]});
+    const html = render(null, false, {
+      runLive: true,
+      inputText: "保留的普通草稿",
+      openQuestions: [{ result, waiting: true, reply: "船家答应改期。" }],
+    });
     expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).toContain("船期定了吗？");
     expect(html).toContain("船家答应改期。");
@@ -107,7 +199,7 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain(">稍后决定<");
   });
 
-  it("renders two independent question replies and keeps the explicit supplement and stop controls", () => {
+  it("一次呈现一题，优先等待中的问题，保留切换任务和停止入口", () => {
     const question = (ref: string, text: string): WireTurnResult => ({
       turn_id: "turn-1",
       phase: "thinking",
@@ -149,13 +241,11 @@ describe("ComposerDock live questions", () => {
           {
             result: question("q1", "第一问"),
             waiting: true,
-            showQuestion: true,
             reply: "保留第一问草稿",
           },
           {
             result: question("q2", "第二问"),
             waiting: false,
-            showQuestion: true,
             reply: "保留第二问草稿",
           },
         ]}
@@ -175,14 +265,17 @@ describe("ComposerDock live questions", () => {
       />,
     );
     expect(html).toContain("第一问");
-    expect(html).toContain("第二问");
+    expect(html).not.toContain("第二问");
+    expect(html).toContain("还有 1 个问题");
     expect(html).toContain("需要你决定");
-    expect(html).toContain("可稍后回答");
+    expect(html).not.toContain("可稍后回答");
     expect(html).toContain("保留第一问草稿");
-    expect(html).toContain("保留第二问草稿");
-    expect(html.match(/>回复此问题<\/button>/g)).toHaveLength(2);
+    expect(html).not.toContain("保留第二问草稿");
+    expect(html.match(/>回复此问题<\/button>/g)).toHaveLength(1);
     expect(html).toContain('aria-label="停止创作"');
-    expect(html).toContain("补充整体要求");
+    expect(html).not.toContain("补充整体要求");
+    expect(html).toContain("改做别的");
+    expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).not.toContain(">整理上下文</button>");
   });
 });

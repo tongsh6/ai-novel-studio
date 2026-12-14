@@ -11,6 +11,26 @@ defmodule NovelApplication.AuthorInput do
   defp registration(%{"answer_scope" => @goal_only}), do: {:error, :current_goal_only}
   defp registration(_), do: :ok
 
+  @doc "执行段可以更换。只继承当前创作要求及这个目标实际收到的答复，跨目标重新授权。"
+  def for_goal?(data, run, answers) do
+    with :ok <- registration(data),
+         %{"agent_run_id" => id, "submission_id" => turn, "submission" => submission} <- data do
+      case submission do
+        %{"kind" => kind} when kind in ["start", "steer"] ->
+          run.goal["source_ref"] == "author_input:" <> turn
+
+        %{"kind" => "answer", "question_ref" => question, "expected_goal_version" => version} ->
+          is_binary(question) and version == run.goal["version"] and
+            (id == run.run_id or turn in answers)
+
+        _ ->
+          false
+      end
+    else
+      _ -> false
+    end
+  end
+
   def committed(
         %{
           work_id: work,

@@ -47,21 +47,19 @@ function questionResult(withFreeText = true): WireTurnResult {
 }
 
 describe("AgentRunAnswerPrompt", () => {
-  it("shows the actual blocking question controls without duplicating the visible question", () => {
+  it("问答区直接显示当前题和回复操作", () => {
     const html = renderToStaticMarkup(
       <AgentRunAnswerPrompt
         result={questionResult()}
         disabled={false}
         waiting
-        showQuestion={false}
         reply=""
         onReplyChange={() => {}}
         onAnswer={() => {}}
       />,
     );
     expect(html).toContain("需要你决定");
-    expect(html).toContain("回答当前问题");
-    expect(html).not.toContain(">这一章按哪个方向写？<");
+    expect(html).toContain(">这一章按哪个方向写？<");
     expect(html).toContain("选项A");
     expect(html).toContain("回复此问题");
     expect(html).toContain("输入对此问题的答复");
@@ -73,7 +71,6 @@ describe("AgentRunAnswerPrompt", () => {
         result={questionResult()}
         disabled={false}
         waiting={false}
-        showQuestion
         reply=""
         onReplyChange={() => {}}
         onAnswer={() => {}}
@@ -93,7 +90,6 @@ describe("AgentRunAnswerPrompt", () => {
         result={resolved}
         disabled={false}
         waiting
-        showQuestion
         reply=""
         onReplyChange={() => {}}
         onAnswer={() => {}}
@@ -108,7 +104,6 @@ describe("AgentRunAnswerPrompt", () => {
         result={questionResult(false)}
         disabled={false}
         waiting
-        showQuestion
         reply=""
         onReplyChange={() => {}}
         onAnswer={() => {}}

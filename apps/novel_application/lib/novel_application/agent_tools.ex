@@ -202,7 +202,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "ask_author",
         description:
-          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。重提选稿时应用按本项实际稿号提供按钮，请在问题里解释这几稿的差异和影响，不另编选项。其他问题的选项标签须各自说清完整答案。",
+          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。一次只重提当前必须先回答的一项，答复后重新判断其余问题。重提选稿时应用按本项实际稿号提供按钮，请在问题里解释这几稿的差异和影响，不另编选项。其他问题的选项标签须各自说清完整答案。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -274,11 +274,11 @@ defmodule NovelApplication.AgentTools do
     args = normalize_args(args)
     work_id = context.work_id
 
-    continue_draft = NovelApplication.DraftUse.tool()
+    continue_choice = NovelApplication.DecisionDependencies.tool()
 
     case name do
-      ^continue_draft ->
-        case NovelApplication.DraftUse.assess(args, context) do
+      ^continue_choice ->
+        case NovelApplication.DecisionDependencies.assess(args, context) do
           {:ok, fact} ->
             %{
               observation: %{call_id: call_id, status: "ok", content: fact, source_refs: []},
@@ -1352,10 +1352,25 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
+  defp exec_ask_author(_args, call_id, %{deciding: true}) do
+    error_result(call_id, "已经在等作者答复。这个问题尚未提给作者，收到前一项答复后重新判断是否需要问。", :decision_in_progress)
+  end
+
   defp exec_ask_author(args, call_id, context) do
     case NovelApplication.LaterQuestion.link(args, context) do
       {:ok, link} ->
-        ask_author(args, call_id, link)
+        if NovelApplication.DecisionDependencies.can_ask?(
+             Map.get(context, :decision_checks, %{}),
+             link
+           ) do
+          ask_author(
+            args,
+            call_id,
+            NovelApplication.LaterQuestion.scope_answer(link, context[:preview_only])
+          )
+        else
+          error_result(call_id, "作者在本次创作中已经回答这项选择，请沿真实答复继续。", :question_already_answered)
+        end
 
       :missing_origin ->
         error_result(

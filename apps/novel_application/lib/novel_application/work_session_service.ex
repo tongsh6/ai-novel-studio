@@ -28,6 +28,7 @@ defmodule NovelApplication.WorkSessionService do
             page: page,
             inbox: inbox,
             work_overview: overview,
+            question_wait: wait,
             open_question_results: questions
           }} <-
            WorkSessionRepo.session_view(work_id, session_id, opts) do
@@ -46,6 +47,7 @@ defmodule NovelApplication.WorkSessionService do
              Keyword.get(opts, :around_turn_id)
            ),
          work_overview: overview,
+         question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
          inbox_pending_adoptions: inbox.pending_adoptions,
          inbox_current_decision_count: inbox.current_decision_count,
