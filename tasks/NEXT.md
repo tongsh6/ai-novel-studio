@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | 沿[创作结果与回答用途](slices/VS00D-G-GAP-RECONCILIATION.md#创作结果与回答用途)，先核单题选项混入多项决定、只答一部分与只试一种，再核已定依据免问、稿件与取舍同时变化。保留正文四稿与其他类型的原有义务。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
+| P1 · 统一创作决策交互与生命周期重构 | 沿[逐题处理与跳过](slices/VS00D-G-GAP-RECONCILIATION.md#逐题处理与跳过)，核题干与选项一致性、关联旧决定的一句多答、讨论中多交人物候选，再核已定依据免问、稿件与取舍同时变化。保留正文四稿与其他类型的原有义务。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
 
 ## 后续候选
 
