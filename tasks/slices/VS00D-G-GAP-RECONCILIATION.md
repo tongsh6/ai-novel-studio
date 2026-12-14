@@ -567,21 +567,38 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 ###### 改稿与改口
 
-**doing · 2026-12-14 · 四项定稿，进入实现。** 作者审阅三处提示词调整建议后明确要求开始实现。接[逐题作答与整组提交](#逐题作答与整组提交)。两次多问保留原证据，免问随实际改稿和续写核对，不单独评估模型理解力。以下为借《雾渡》人物推演的假设场景，不代表原书已作此决定。
+**doing · 2026-12-15 · 四项已实现，主要路径已做真实桌面验证。** 作者审阅三处提示词调整建议后明确要求开始实现。接[逐题作答与整组提交](#逐题作答与整组提交)。两次多问保留原证据，免问随实际改稿和续写核对，不单独评估模型理解力。以下为借《雾渡》人物推演的假设场景，不代表原书已作此决定。
 
 **第一项已定。** 作者已决定柳三娘不上船，后来要求「还是让柳三娘跟着上船吧，把第二稿重新写一下」。改口与试写的区分见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#产生之前)。后续按 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收) 对照明确改口与只试一种写法，分别核实原取舍当前版本、实际稿件和后继创作。
 
-**改口后继续改原稿的缺口。** 基线 `4963da54`。若第二稿实际引用了“不上船”这一版取舍，作者改口生效后，[ProseTool](../../apps/novel_application/lib/novel_application/prose_tool.ex#L443) 修订时仍将底稿的全部依据与新依据合并。[交稿前校验](../../apps/novel_application/lib/novel_application/prose_tool.ex#L248)要求[每项版本仍有效](../../apps/novel_persistence/lib/novel_persistence/creative_material_repo.ex#L218)。即使模型已重读新决定，旧版仍会使这份修订无法交付。以上为源码核对，待桌面验证。保留底稿来历、旧稿回查和其他实际依据的核验义务，不能靠删除所有旧依据或改写原件过关。
+**改造前的旧稿继承问题。** 基线 `4963da54`。若第二稿实际引用了“不上船”这一版取舍，作者改口生效后，[ProseTool](../../apps/novel_application/lib/novel_application/prose_tool.ex#L423) 修订时仍将底稿的全部依据与新依据合并。[交稿前校验](../../apps/novel_application/lib/novel_application/prose_tool.ex#L247)要求[每项版本仍有效](../../apps/novel_persistence/lib/novel_persistence/creative_material_repo.ex#L218)。即使模型已重读新决定，旧版仍会使这份修订无法交付。该次仅核对源码。后续实测见本节下方。保留底稿来历、旧稿回查和其他实际依据的核验义务，不能靠删除所有旧依据或改写原件过关。
 
-**第二项已定（2026-12-14）。** 作者选 A，先交选段改稿，随稿提醒已发现的后文冲突，不要求先回答是否扩大范围。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#产生之前) 和 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)。现有[选段请求](../../frontend/src/lib/draftReview.ts#L129)带底稿和选区，[正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L173)只替换选中内容。模型发现后文影响并通过[普通回复](../../apps/novel_application/lib/novel_application/authoring_agent.ex#L1228)提醒属于创作行为。后续分开核实选区外原文、真实交稿、模型实际读到的后文与提醒、是否额外发起问答。普通对话只说“改这段”时不能假定已有界面选区。
+**第二项已定（2026-12-14）。** 作者选 A，先交选段改稿，随稿提醒已发现的后文冲突，不要求先回答是否扩大范围。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#产生之前) 和 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)。现有[选段请求](../../frontend/src/lib/draftReview.ts#L129)带底稿和选区，[正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L181)只替换选中内容。模型发现后文影响并通过[普通回复](../../apps/novel_application/lib/novel_application/authoring_agent.ex#L1228)提醒属于创作行为。后续分开核实选区外原文、真实交稿、模型实际读到的后文与提醒、是否额外发起问答。普通对话只说“改这段”时不能假定已有界面选区。
 
 **第三项已定（2026-12-14）。** 作者同意旧稿引用的取舍改变后，仍可直接选它作底稿继续改，无需先重新讨论。原样采用旧稿仍按原规则核对。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#正文版本的同组操作)、[VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响) 和 [07](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。实施时沿 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#从收稿到采用) 核对从第三稿切回第一稿、旧取舍回查、新稿实际取材和原样采用的区别，处理上方修订仍携带旧依据的缺口。
 
-**交稿工具说明核对（2026-12-14）。** 基线 `109bf9bf`。[普通正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L125)列举 `used_materials` 时漏列作者取舍，并要求保留底稿原依据。[共用字段说明](../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L16)明确包含实际采用的已读取舍。两处文字同时进入 `artifacts/p1-group-20261214-01a26b24/llm/2026-12-14.jsonl` 第 31 次请求。第 46 次仍正确引用两项，不能据此归因模型漏读或多问。随本节修订依据的实现统一说明，复核普通稿和选段改稿的实际请求、新稿引用及旧稿回查。提示词尚未修改。
+**交稿工具说明核对（2026-12-14）。** 基线 `109bf9bf`。[普通正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L61)列举 `used_materials` 时漏列作者取舍，并要求保留底稿原依据。[共用字段说明](../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L16)明确包含实际采用的已读取舍。两处文字同时进入 `artifacts/p1-group-20261214-01a26b24/llm/2026-12-14.jsonl` 第 31 次请求。第 46 次仍正确引用两项，不能据此归因模型漏读或多问。随本节修订依据的实现统一说明，复核普通稿和选段改稿的实际请求、新稿引用及旧稿回查。该次核对时提示词尚未修改。
 
 **第四项已定（2026-12-14）。** 作者选 A，明确适用的新决定指导续写，随稿指出已采纳前文中尚未修改的原句。见 [VS-00C 流程图及伪代码](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#55-改口后跨会话续写) 和 [AU-05 对照](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照)。
 
 **实现前核对。** 复查[整组提交](#逐题作答与整组提交)保留的真实请求，第 31 次在新会话收到两项已定取舍的查询入口并主动读取，第 46 次交稿引用了这次读取的两项。该批正式章为零，不能证明前文仍在、走向已改时的续写效果。
+
+**2026-12-15 · 实现与桌面核对 · `859ee6fd`、`89ed4f13`。** 基线 `b9aef9db`。工作台改稿输入也能提供决定原话，[AuthorInput](../../apps/novel_application/lib/novel_application/author_input.ex#L15) 只给当前改稿目标这项资格。试读仍只读，不扩大原文登记权限。[CreativeMaterialBasis](../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L83) 保留底稿真实来历，只有本次重新引用同一决定或[原项确已撤销](../../apps/novel_persistence/lib/novel_persistence/work_decision_repo.ex#L104)才移除对应旧依据。没有新证据时，已变的旧依据仍会被拦住。工作台将选择底稿与采用、暂缓分开。主创作指引、审稿范围和交稿工具分别说明取舍生效顺序、选区保护及实际取材，应用不猜剧情。未新增表或额外评审调用。
+
+**直接产品验证。** 改稿框中的明确改口曾被当作无效来源，放开正确输入后，底稿旧版本仍导致新稿无法交付。选段、撤销和选稿另有直接回归。证据在 `artifacts/p1-revision-20261214-01a26b24/` 的 `red-goal.log`、`red-inherit.log`、`invalid-red.log`、`withdraw-real-red.log`、`target5.log`、`ui-red.log` 与 `front2.log`。仅在已读并实际引用同一决定时才替换其依据，不从空引用推定已重新核对。
+
+**真实窗口。** 按进程号从外部操作开发版 Tauri 工作台，经桌面桥、Channel、应用、数据库和本机 Splash。两部合成作品，三个会话，未改动《雾渡》。下表沿该目录的 `llm/2026-12-15.jsonl` 请求序号，`verified.json` 保存交叉核对结果。1–37 暴露选段参数反馈缺口，38–83 已修正该反馈，84–98 在最终版本验证整稿和选段。
+
+| 场景 | 真实效果和证据 |
+|---|---|
+| 试读、改口、停止后接回 | 1–7 分别说定留岸、当票藏左袖，第一稿引用两项。8–9 试读同行，未增加取舍或稿件。10–12 沿原稿交第二稿。13 选段改口生效，14 查新取舍。15–36 有 20 次夹带整稿字段，应用只报范围错误，未交稿。37 主动停止。修正为共用字段校验后重启，38–42 同一底稿与选段再次提交，模型按反馈纠正。第三稿只替换第二稿字节区间 `[257,437)`，另一项依据未变，对话指出后文仍写留岸。见 `05-trial.jpg`、`11-intent.jpg`、`16-resume.jpg`、`19-new-full.jpg`。 |
+| 直接从第一稿改，原样采用仍需重议 | 在看第三稿时切到第一稿，「以这稿继续改」与「重新讨论」同时可用，原样采用已撤下。43–48 直接改出第四、五稿，来源均为第一稿，第一段未变，同行引用当前版本。模型自行更正第四稿夹带的英文，46 试图改另一底稿被拒，47 回到第一稿交修订。原稿及两次交付都在。见 `21-old-first.jpg`、`22-base.jpg`、`24-from-first.jpg`。 |
+| 前文留岸，换会话续写同行 | 49–65 在《江心》采用一段合成前文。登记工具未成功，63 普通正文候选与输入逐字相同，经界面采用。66 登记同行，同时将作者明确说稍后修前文的要求登记为暂缓。68–74 新会话只要求续写船到江心，68 读正式章，69 读决定，73 追加稿同时引用两项，柳三娘在船上，74 指出前文差异。77–78 单查原文仍回答在岸上。档案再次改口后，采用动作撤下，允许继续改。见 `32-audit.jpg`、`36-continued.jpg`、`38-confirm.jpg`、`42-invalidated.jpg`。 |
+| 同轮修改决定与交稿 | 79–83 原话和工具均可见，模型写出隔水同行，却漏办改口，未产生新取舍回执。补清主指引中先核实决定再按新依据交稿的顺序后，另作两次不同改口。84 调整、85 重读、88 从第二稿改第三稿。90 再改，91 读底稿，96 重查取舍，97 第四稿仅改第一段 `[0,321)`，98 指出后两段尚有两处衔接差异。中间无阻断问题。见 `44-unrecorded.jpg`、`49-result.jpg`、`52-one-step.jpg` 和 `54-result.jpg`。 |
+
+**门禁与退出。** 98 次本机请求，95 次前台结果已与会话记录核对，37 为取消，75–76 是后台核对。两次选段均按作者实际提交区间比对，原稿可回查，唯一已采用前文未被续稿覆盖。全量回归初次在已有合成章节时遇到作品列表测试清空作品的外键限制。先收证并回收本轮两部合成作品及关联记录，再在同一获批库复跑。后端 584 项、前端 178 项通过，严格编译、格式、编译关联循环、架构、类型检查、lint、App 和 DMG 本机构建通过。13 个定向选稿变异检出，无 0.8 及以上重复项。前端复杂度扫描没有覆盖率，未取得 CRAP 分值。见 `full-final.log`、`strict5.log`、`front2.log`、`mut3.log`、`scope-dry.log`、`scope-complexity.log`、`bundle.log`。唯一临时库 `revision.db`、附属文件、独立配置、外部操作工具和本轮服务已回收。见 `release-fixtures.json`、`resources.json`。借用的 Splash 保持原状。
+
+**仍待核对。** 保留漏办决定、误把候选当正式依据、额外交付及回复暴露内部稿件编号的实测反例，不凭模型自述判定生效。49–65 不代签原文登记。按[原计划](#统一创作决策交互与生命周期重构)继续核对改写正式旧章后对后文及旧稿的影响、其他提案类型的产生和退出、连续创作 CP5。
 
 ##### 采纳项重构复核
 

@@ -540,6 +540,8 @@ per-consumer 的完整 ContextPacket 体系 defer（§9）；本期 planner 路�
 
 **旧稿的来历与当前取舍（2026-12-14 作者确认）。** 作者[沿旧稿继续改](VS-04-adoption-boundary-contract-pack.md#正文版本的同组操作)时，读取底稿证明原文和改动位置。底稿引用的取舍已经改变时，主模型核对当前有效取舍，结合作者要求判断哪些文字需要改，按实际采用的材料交稿。应用按同一项决定的身份、版本、适用范围及真实读取核实。旧版留在底稿的历史依据中，不能随底稿进入新稿充当现行约束，也不能只把旧引用换成最新编号就声称已取材。其余材料照常核验，不因一项改口而清空。需要的材料未取得时先求证，不让作者替应用确认版本。
 
+**修订依据核验（2026-12-15）。** 作者发送改稿意见时，只有当前目标的实际作者输入可以提供改口原话。查证、试读和仅供本轮参考的回答沿用原授权。改口与改稿在同一次委托中出现时，主模型先核实取舍已经生效，再查用当前依据。新稿引用同一项已读决定时，按该决定的稳定身份替换旧引用，保留本次实际观察和所属会话。明确撤销的旧项不再约束新稿，缺少记录不能推定撤销。其他沿用依据继续按原来源核验。选段与普通交稿均按实际工具声明反馈缺少和多余的字段，选区及底稿版本由应用按作者动作核定。实测见[改稿与改口](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#改稿与改口)。
+
 **提问的范围（2026-12-14）。** `ask_author` 中，主模型用 `goal_quote` 选择本题所服务的原请求片段，注明确切目标后才给题干和 `replies`，题干直接问一个问题，每项含能单独作答的 `answer` 和可选的 `effect`。只有 `answer` 是作者选中的话，效果说明不随点击变成作者决定。只在原要求需要作者选择或答案会改变完成方式时才问。选项内容、与题目的语义关系，以及回答后还有什么没做完，由主模型判断。应用按原顺序分配本题内的选项身份，实际选稿仍只从读过的稿件产生。应用不按人物名、场景词或选项措辞推断意图，不将申报过的其他问题当作当前问题的答案。
 
 普通问题和重提沿同一目标的 `delivery`。模型明确本次只讨论或试读时，后续可读资料、提问和等待，禁止交付候选和登记。选择“稍后决定”是作者主动控制，和模型自行写入分开。`wait_for_author` 等待前须明确答后还有什么工作。若选择本身就是全部交付，`finish` 收齐即结束。否则用 `follow_up_quote` 引用作者原要求中答后仍须完成的那一项。`resume` 用于仍需交付的回应或创作，仅讨论时只读并回应。`ask_next` 用于必须等答复才能拟出的下一题，后继普通问题只可引用这个范围。已读且确实阻断的稍后项继续走原重提资格，真实新目标重新核定。等待前核对是否只收集答案。若应继续，答后给出原请求出处、当前回复对应的题与有效范围，不把回答自动当成另一项创作委托。登记原文的要求与内容分别核实，详见 [UA-01](UA-01-unified-agent-run-loop-contract-pack.md)。
@@ -715,7 +717,7 @@ flowchart TD
 
 **现有接入点与限制。** [取舍版本](../../../apps/novel_persistence/lib/novel_persistence/work_decision_repo.ex#L21)按同一决定的前后关系确定，已撤销和暂缓项不作为当前取舍。[概况](../../../apps/novel_application/lib/novel_application/work_archive_service.ex#L95)通过 `decision_sources` 给出类型、数量和入口。[主模型请求](../../../apps/novel_application/lib/novel_application/authoring_agent.ex#L917)沿本次会话组装，不要求作者重述旧对话。已定取舍与正文按需读取，分别保留作者原话及适用范围、正式原文及覆盖范围。判断“这趟渡江”是否指同一事件，依赖主模型理解上下文，应用不按角色名或时间先后裁决。
 
-[实际引用绑定](../../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L50)核实模型申报的每对 `observation_ref` 和 `source_ref` 能否从实际请求取得有效材料。已读前文用于衔接，读到的决定约束后续走向。两项可以同时有效。作品或章节范围由应用核对，场次限定还要由模型读懂原话。[交稿](../../../apps/novel_application/lib/novel_application/prose_tool.ex#L218)及[正式采用](../../../apps/novel_persistence/lib/novel_persistence/prose_repository.ex#L16)分别核验。模型漏读、漏报或理解有误，不能靠这些检查自动识别。按 [AU-05](../acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照) 同时检查实际请求、引用、稿件内容、提醒和前文是否保留。
+[实际引用绑定](../../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L50)核实模型申报的每对 `observation_ref` 和 `source_ref` 能否从实际请求取得有效材料。已读前文用于衔接，读到的决定约束后续走向。两项可以同时有效。作品或章节范围由应用核对，场次限定还要由模型读懂原话。[交稿](../../../apps/novel_application/lib/novel_application/prose_tool.ex#L228)及[正式采用](../../../apps/novel_persistence/lib/novel_persistence/prose_repository.ex#L16)分别核验。模型漏读、漏报或理解有误，不能靠这些检查自动识别。按 [AU-05](../acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照) 同时检查实际请求、引用、稿件内容、提醒和前文是否保留。
 
 ---
 

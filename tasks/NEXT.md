@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | 结合[跨会话续写流程](../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#55-改口后跨会话续写)核对[改稿与改口](slices/VS00D-G-GAP-RECONCILIATION.md#改稿与改口)四项整体设计，定稿后再进入实现和桌面验收。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
+| P1 · 统一创作决策交互与生命周期重构 | 接[改稿与改口](slices/VS00D-G-GAP-RECONCILIATION.md#改稿与改口)，按一问一答先核改写已采纳旧章时，哪些后文与旧稿会受影响、何时需要作者处理。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
 
 ## 后续候选
 
