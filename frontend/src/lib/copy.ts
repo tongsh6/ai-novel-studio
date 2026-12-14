@@ -64,6 +64,7 @@ export const COMMON = {
 
 export const DRAFT_REVIEW = {
   independent:"单独", original: "查看原稿", expand: "展开", shrink: "收起", read: "全文", change:"看改动",
+  changedBasis: "取舍已变，仍可继续改。原样采用需重新讨论。",
   basis:"版本与依据", choose:"以这稿继续改", compare:"对照", more:"更多操作",
   compareWith: (name:string)=>"对照"+name,
   authoring: (name:string)=>"基于"+name+"修改", returnToBase:"回到底稿",

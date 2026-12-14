@@ -18,7 +18,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.{ProseCandidate, ProseRevision, ProseText}
-  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo}
+  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkDecisionRepo}
 
   # One operation contract drives both the advertised shapes and native
   # admission. A position label or a revision-only field is never a creation
@@ -35,6 +35,7 @@ defmodule NovelApplication.ProseTool do
   ]
 
   @selection_mode "replace_selection"
+  @selection_fields @common_required ++ ~w(body)
   @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   def spec(review \\ nil)
 
@@ -42,7 +43,9 @@ defmodule NovelApplication.ProseTool do
     %{
       name: "propose_prose",
       schema_version: "propose_prose/selection-v1",
-      description: "按作者划定的范围修订刚读的稿件。只给出所有 selected_text 合起来的替换文字，包含所需换行。应用保留选区外的文字并生成一份可对照的新稿。" <> @revision_basis,
+      description:
+        "底稿、版本和选段已由作者操作确定。只提交 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
+          @revision_basis,
       input_schema:
         object(
           %{
@@ -50,7 +53,7 @@ defmodule NovelApplication.ProseTool do
             "body" => %{"type" => "string", "description" => "选段的新文字。不重复选段外的原文。"},
             "used_materials" => CreativeMaterialBasis.selection_schema()
           },
-          ~w(mode body used_materials)
+          @selection_fields
         )
     }
   end
@@ -123,7 +126,8 @@ defmodule NovelApplication.ProseTool do
       name: "propose_prose",
       schema_version: "propose_prose/v8",
       description:
-        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <> @revision_basis,
+        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <>
+          @revision_basis,
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
     }
   end
@@ -155,30 +159,35 @@ defmodule NovelApplication.ProseTool do
   defp validate_input(args) do
     case Enum.find(@mode_fields, &(elem(&1, 0) == args["mode"])) do
       {_mode, required, optional} ->
-        required = @common_required ++ required
-        allowed = required ++ optional
-        missing = Enum.sort(required -- Map.keys(args))
-        unexpected = Enum.sort(Map.keys(args) -- allowed)
-
-        if missing == [] and unexpected == [],
-          do: :ok,
-          else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: unexpected}}}
+        validate_fields(args, @common_required ++ required, optional)
 
       nil ->
         {:error, :invalid_prose_mode}
     end
   end
 
+  defp validate_fields(args, required, optional) do
+    supplied = Map.keys(args)
+    missing = Enum.sort(required -- supplied)
+    unexpected = Enum.sort(supplied -- (required ++ optional))
+
+    if missing == [] and unexpected == [],
+      do: :ok,
+      else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: unexpected}}}
+  end
+
   def prepare(args, context, author_source \\ nil)
 
   def prepare(
-        %{"mode" => @selection_mode, "body" => text, "used_materials" => basis} = args,
+        %{"mode" => @selection_mode} = args,
         %{draft_review: %{"selection" => range, "candidate_ref" => ref, "version" => hash}} =
           context,
         nil
       )
-      when is_map(range) and is_binary(text) and map_size(args) == 3 do
-    with {:ok, entry} <- candidate_source(context.work_id, ref),
+      when is_map(range) do
+    with :ok <- validate_fields(args, @selection_fields, []),
+         true <- is_binary(args["body"]) || {:error, :outside_review_selection},
+         {:ok, entry} <- candidate_source(context.work_id, ref),
          body = entry["payload"]["body"],
          true <- ProseCandidate.body_hash(body) == hash || {:error, :stale_candidate_base} do
       span = ProseRevision.selection(body, range)
@@ -186,14 +195,14 @@ defmodule NovelApplication.ProseTool do
       item = %{
         "operation" => "replace_range",
         "target_segment_refs" => span.refs,
-        "body" => span.prefix <> text <> span.suffix
+        "body" => span.prefix <> args["body"] <> span.suffix
       }
 
       prepare_bound(
         %{
           "mode" => "revise_candidate_segments",
           "items" => [item],
-          "used_materials" => basis,
+          "used_materials" => args["used_materials"],
           "candidate_ref" => ref,
           "candidate_base_hash" => hash
         },
@@ -441,7 +450,14 @@ defmodule NovelApplication.ProseTool do
           "observation_refs" => refs
         })
 
-      materials = CreativeMaterialBasis.revision(payload["material_basis"], entry["source_session_id"], basis)
+      materials =
+        CreativeMaterialBasis.revision(
+          payload["material_basis"],
+          entry["source_session_id"],
+          basis,
+          WorkDecisionRepo.withdrawn_dependencies(entry["work_id"], payload)
+        )
+
       ProseCandidate.build(plan, materials)
     end
   end
@@ -779,7 +795,12 @@ defmodule NovelApplication.ProseTool do
     do: "作者已选定范围。只用 replace_selection 提交选段新文字、mode 和 used_materials。"
 
   def error_message({:invalid_prose_input, %{missing: missing, unexpected: unexpected}}) do
-    "正文操作字段不符合所选 mode。缺少：#{Enum.join(missing, ", ")}；不适用：#{Enum.join(unexpected, ", ")}。按该 mode 的 schema 补齐或移除字段；chapter_seq 不是写入参数。"
+    instructions = [
+      if(missing != [], do: "请补齐字段 #{Enum.join(missing, ", ")}。"),
+      if(unexpected != [], do: "请移除多余字段 #{Enum.join(unexpected, ", ")}。")
+    ]
+
+    "正文操作未执行。" <> Enum.join(instructions)
   end
 
   def error_message({:creative_material_required, _} = reason),

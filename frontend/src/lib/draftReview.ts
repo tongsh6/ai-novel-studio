@@ -4,6 +4,7 @@ import { DRAFT_REVIEW as copy } from "./copy";
 import {
   CandidateAction,
   CandidateStatus,
+  DiscussionReason,
   type AdoptionAction,
   type AdoptionInboxEntry as Entry,
   type DraftRequest,
@@ -22,6 +23,10 @@ export function manuscript(entry: Entry) {
 }
 function pending(entry: Entry) {
   return entry.adoption_status === CandidateStatus.TENTATIVE && !attentionView(entry).historical;
+}
+// 选择底稿只改变下一次修改的来源。采用、暂缓和重新讨论各自沿用服务端动作。
+function revisable(entry: Entry) {
+  return pending(entry) && !laterKey(entry);
 }
 function chronological(a: Entry, b: Entry) {
   return (
@@ -86,15 +91,19 @@ export class DraftBook {
     const versions = required ? this.later.get(required) : this.family(viewed);
     if (!versions?.includes(viewed)) return null;
     const base = versions.find((e) => e.artifact_id === reading.base) ?? viewed;
-    const editable = pending(base) && !laterKey(base) && !required;
+    const rights = candidateDecision(viewed, !required);
+    const canRevise = !required && revisable(viewed);
+    const changed = rights.actions.discuss?.discussion_reason === DiscussionReason.work_decision_changed;
     return {
       viewed,
       original: manuscript(viewed),
       base,
       versions,
-      editable,
+      editable: !required && revisable(base),
+      canChoose: viewed !== base && canRevise,
+      notice: canRevise && changed ? copy.changedBasis : rights.notice,
       later,
-      rights: candidateDecision(viewed, !required),
+      rights,
     };
   }
   focus(reading: Reading, single = false): AdoptionAction | undefined {
@@ -105,7 +114,7 @@ export class DraftBook {
     const eligible = ref
       ? this.later.get(ref)
       : this.family(entry).filter(
-          (e) => e.decision_group_ref === entry.decision_group_ref && pending(e) && !laterKey(e),
+          (e) => e.decision_group_ref === entry.decision_group_ref && revisable(e),
         );
     const selected = single ? [entry] : eligible;
     const action = (e: Entry) => e.available_actions.find((a) => a.action_type === kind);

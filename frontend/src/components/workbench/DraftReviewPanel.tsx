@@ -295,14 +295,14 @@ function DraftActions(props: ActionProps) {
   const { base, viewed, rights, later } = view;
   const current = base === viewed;
   const label = book.label(viewed);
-  const { edit, accept, attention, discuss } = rights.actions;
+  const { edit, accept, discuss } = rights.actions;
   const focus = book.focus(cursor);
   const count = (focus?.review?.also.length ?? 0) + 1;
   return (
     <>
       <span className={styles.effect}>
         {rights.pending
-          ? (rights.notice ?? rights.proseNotice ?? rights.header.statusLabel)
+          ? (view.notice ?? rights.proseNotice ?? rights.header.statusLabel)
           : rights.header.statusLabel}
       </span>
       {!current && (
@@ -310,7 +310,7 @@ function DraftActions(props: ActionProps) {
           {copy.returnToBase}
         </Button>
       )}
-      {!current && !later && attention && (
+      {view.canChoose && (
         <Button size="sm" onClick={() => move(viewed, true)}>
           {copy.choose}
         </Button>

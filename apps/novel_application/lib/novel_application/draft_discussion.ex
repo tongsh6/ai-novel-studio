@@ -77,7 +77,8 @@ defmodule NovelApplication.DraftDiscussion do
     do: "用 propose_prose 修订这份候选，局部用 revise_candidate_segments。作者在问答区直接审阅，无须另问是否采纳。"
 
   defp revision_scope(_selection),
-    do: "selected_text 标出选中的原字。只用 replace_selection 提交选段新文字。能完成选段就先改，若发现选段外有牵连，在回复里指出原句，不为扩大范围暂停改稿。"
+    do:
+      "selected_text 标出选中的原字。只用 replace_selection 提交选段新文字。能完成选段就先改，若发现选段外有牵连，在回复里指出原句，不为扩大范围暂停改稿。"
 
   def consulting?(%{"purpose" => @consult}), do: true
   def consulting?(_), do: false

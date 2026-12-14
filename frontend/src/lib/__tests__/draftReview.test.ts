@@ -48,6 +48,31 @@ describe("同一件选稿", () => {
     expect(pause?.review?.also.map((a) => a.target_ref)).toEqual(["1", "2", "3"]);
     expect(book.focus(reading, true)?.review).toEqual({ base_id: "4", also: [] });
   });
+  it("原取舍已变的旧稿仍可切作底稿，原样采用须重新讨论", () => {
+    const old = draft("1");
+    old.available_actions.push({
+      action_type: "discuss_candidate", action_id: "revisit", target_ref: "1",
+      source_turn_ref: "1", enabled: true, discussion_reason: "work_decision_changed",
+    });
+    const current = draft("3");
+    current.available_actions.push({
+      action_type: "accept", action_id: "use", target_ref: "3",
+      source_turn_ref: "3", enabled: true,
+    });
+    const book = new DraftBook([old, draft("2"), current]);
+    const preview = book.active({ viewing: "1", base: "3" })!;
+    expect(preview.base.artifact_id).toBe("3");
+    expect(preview.canChoose).toBe(true);
+    expect(preview.notice).toContain("继续改");
+    const other = book.active({ viewing: "3", base: "1" })!;
+    expect(other.notice).toBeNull();
+    expect(preview.rights.actions.accept).toBeUndefined();
+    expect(preview.rights.actions.discuss?.target_ref).toBe("1");
+    const chosen = book.active({ viewing: "1", base: "1" })!;
+    expect(chosen.editable).toBe(true);
+    expect(chosen.canChoose).toBe(false);
+    expect(reviewRequest(chosen.base, DraftPurpose.revise).candidate_ref).toBe("artifact:1");
+  });
   it("分开决定仍能对照原稿，只暂缓本次选中的范围", () => {
     const a = { ...draft("1"), draft_origin: "artifact:1" };
     const b = { ...draft("2", "independent"), draft_origin: a.draft_origin };
@@ -68,6 +93,8 @@ describe("同一件选稿", () => {
     expect(view.original).toBe("秤。\r\n布。");
     expect(view.rights.body).toBe("手改后。");
     expect(view.editable).toBe(false);
+    const review = new DraftBook([entry, draft("5")]).active({ viewing: "4", base: "5" })!;
+    expect(review.canChoose).toBe(false);
     expect(book.current).toEqual([]);
   });
   it("两个修改点分别看到原话、新写法和上下文，不丢空行", () => {

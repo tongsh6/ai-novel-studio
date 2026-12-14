@@ -694,6 +694,30 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.evidence(bases, %{@run.session_id => [record]})
   end
 
+  test "选段修订列明多交的整稿参数，不能借此换稿" do
+    args = %{
+      "mode" => "replace_selection",
+      "body" => "踩上跳板。",
+      "used_materials" => [],
+      "candidate_ref" => "artifact:draft",
+      "candidate_base_hash" => "prior"
+    }
+
+    context = %{
+      work_id: "work",
+      draft_review: %{
+        "selection" => %{"start_byte" => 0, "end_byte" => 3},
+        "candidate_ref" => "artifact:draft",
+        "version" => "prior"
+      }
+    }
+
+    result = AgentTools.execute("propose_prose", args, "wrong-fields", context)
+    assert is_nil(result.artifact)
+    assert result.observation.content["error_code"] == "invalid_prose_input"
+    assert result.observation.content["summary"] =~ "candidate_base_hash, candidate_ref"
+  end
+
   test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do
     cases = [
       {%{"mode" => "create"}, ["used_materials"]},

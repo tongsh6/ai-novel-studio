@@ -79,15 +79,16 @@ defmodule NovelApplication.CreativeMaterialBasis do
     Enum.map(bases, &Map.put_new(&1, "source_session_id", session))
   end
 
-  @doc "沿用底稿真实来源。本稿重新取用同一决定时，只保留本次已核实的引用。"
-  def revision(previous, session, selected) do
-    selected_refs = MapSet.new(NovelDomain.WorkDecision.material_refs(selected), &elem(&1, 0))
+  @doc "沿用底稿真实来源。只在取舍已撤销或新稿重新引用同一项时移除旧依据。"
+  def revision(previous, session, selected, withdrawn) do
+    replaced = MapSet.new(NovelDomain.WorkDecision.material_refs(selected), &elem(&1, 0))
+    excluded = MapSet.union(replaced, withdrawn)
 
     inherited =
       previous
       |> with_source_session(session)
       |> Enum.reject(fn
-        %{"kind" => @decision_facet, "ref" => ref} -> MapSet.member?(selected_refs, ref)
+        %{"kind" => @decision_facet, "ref" => ref} -> MapSet.member?(excluded, ref)
         _ -> false
       end)
 

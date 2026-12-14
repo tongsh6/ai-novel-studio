@@ -100,6 +100,23 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
+  @doc "修订旧稿只解除本书明确撤销的取舍。查不到记录或仅有改口都不算撤销。"
+  def withdrawn_dependencies(work, payload) do
+    refs = Enum.map(WorkDecision.dependencies(payload), &elem(&1, 0))
+
+    if refs == [] do
+      MapSet.new()
+    else
+      from(i in heads(work),
+        where: i.scope_ref in ^refs,
+        where: fragment("json_extract(?, '$.author_decision.operation')", i.content) == @withdraw,
+        select: i.scope_ref
+      )
+      |> Repo.all()
+      |> MapSet.new()
+    end
+  end
+
   @doc "一次批量比较本页各稿依赖的取舍版本。撤销和调整都会使原依据失效。"
   def affected_proposals(work, entries) do
     dependencies =
