@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | [逐题作答与整组提交](slices/VS00D-G-GAP-RECONCILIATION.md#逐题作答与整组提交)四项边界已逐项确认，待作者确认本次设计整体定稿后再进入实现。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
+| P1 · 统一创作决策交互与生命周期重构 | 按[逐题作答与整组提交定稿](slices/VS00D-G-GAP-RECONCILIATION.md#逐题作答与整组提交)推进实现。用同行与交票两项贯通查阅、同组重提、进度接回、整组提交、取舍生效和跨会话续写。 | [原范围](slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)与[船期检查点](slices/VS00D-G-GAP-RECONCILIATION.md#船期从稍后决定回到当前问答) |
 
 ## 后续候选
 
