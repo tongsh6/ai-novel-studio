@@ -67,6 +67,18 @@ defmodule NovelApplication.DecisionDependencies do
 
   def can_ask?(_, _), do: true
 
+  def postponed?(%{"later_ref" => ref, "later_version" => version}, context) do
+    case get_in(context, [:skipped_questions, ref]) do
+      %{"version" => ^version, "next" => next, "next_version" => v} ->
+        context.decision_checks[next] == {v, :pending}
+
+      _ ->
+        false
+    end
+  end
+
+  def postponed?(_, _), do: false
+
   @states %{"answered" => :answered, "checked" => :checked, "pending" => :pending}
   def save(checks) do
     Enum.map(checks, fn {ref, {version, status}} ->
@@ -82,6 +94,15 @@ defmodule NovelApplication.DecisionDependencies do
 
   def pending(checks), do: for({ref, {_, :pending}} <- checks, do: ref)
 
+  def candidates(context) do
+    checks = Map.get(context, :decision_checks, %{})
+    skipped = Map.get(context, :skipped_questions, %{})
+
+    for {ref, {version, :pending}} <- checks,
+        get_in(skipped, [ref, "version"]) != version,
+        do: ref
+  end
+
   # 等答期间只回应作者的临时查证。选定底稿不代表其他分歧已有答案。
   def checking?(state), do: is_nil(state.inquiry) and pending(state.decision_checks) != []
 
@@ -94,8 +115,9 @@ defmodule NovelApplication.DecisionDependencies do
       checking?(state) ->
         allowed = permitted(state, [])
 
-        {[spec(pending(state.decision_checks)) | Enum.filter(specs, &(&1.name in allowed))],
-         "required"}
+        refs = candidates(state)
+        tools = for tool <- specs, tool.name in allowed, do: LaterQuestion.order_spec(tool, refs)
+        {[spec(pending(state.decision_checks)) | tools], "required"}
 
       true ->
         {LaterQuestion.tools(specs, read_only), "auto"}

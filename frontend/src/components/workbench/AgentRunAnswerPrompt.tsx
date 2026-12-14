@@ -93,11 +93,11 @@ function AnswerOptions({
   delivery: Delivery;
   setDelivery: (delivery: Delivery) => void;
 }) {
-  const { deliveries, choices, deferred } = offer;
+  const { deliveries, choices } = offer;
   return (
     <>
       {deliveries.length > 0 && (
-        <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.choices}>
+        <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.delivery}>
           {deliveries.map((value) => (
             <Button
               variant="ghost"
@@ -113,31 +113,22 @@ function AnswerOptions({
           ))}
         </div>
       )}
-      {(choices.length > 0 || deferred) && (
-        <div className={styles.choices}>
+      {choices.length > 0 && (
+        <ul className={styles.choices}>
           {choices.map((action) => (
-            <Button
-              key={action.action_id}
-              variant="secondary"
-              size="sm"
-              className={styles.choice}
-              disabled={disabled || action.enabled === false}
-              onClick={() => onAnswer(action, action.label)}
-            >
-              {action.label}
-            </Button>
+            <li key={action.action_id}>
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.choice}
+                disabled={disabled || action.enabled === false}
+                onClick={() => onAnswer(action, action.label)}
+              >
+                {action.label}
+              </Button>
+            </li>
           ))}
-          {deferred && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={disabled || deferred.enabled === false}
-              onClick={() => onAnswer(deferred, deferred.label ?? WORKBENCH.questionLater)}
-            >
-              {WORKBENCH.questionLater}
-            </Button>
-          )}
-        </div>
+        </ul>
       )}
     </>
   );
@@ -150,7 +141,7 @@ function AnswerField({
   onReplyChange,
   onAnswer,
 }: AnswerProps & { offer: AnswerOffer }) {
-  const { freeText, inquire, required, copy } = offer;
+  const { freeText, inquire, required, copy, deferred } = offer;
   if (!freeText)
     return <span className={styles.hint}>{WORKBENCH.authorQuestionAnswerModeOnlyChoices}</span>;
   const cannotSubmit = disabled || !reply.trim();
@@ -164,6 +155,17 @@ function AnswerField({
         disabled={disabled}
         onChange={(event) => onReplyChange(event.target.value)}
       />
+      {deferred && (
+        <Button
+          title={WORKBENCH.questionLaterHint}
+          size="sm"
+          variant="ghost"
+          disabled={disabled || deferred.enabled === false}
+          onClick={() => onAnswer(deferred, deferred.label ?? WORKBENCH.questionLater)}
+        >
+          {WORKBENCH.questionLater}
+        </Button>
+      )}
       {inquire && (
         <Button
           size="sm"

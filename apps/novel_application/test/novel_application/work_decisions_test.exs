@@ -300,6 +300,114 @@ defmodule NovelApplication.WorkDecisionsTest do
              WorkSessionService.show(work, started.session_id)
   end
 
+  test "重提时跳过同行，先答独立的交票问题，再回到原来的同行选择", %{work: work} do
+    alias NovelCommon.RequestIR
+    one = "柳三娘是否同行，之后再定。"
+    two = "当票交不交掌柜，之后再定。"
+    items = Enum.map([one, two], &Map.put(choice(&1), "operation", "defer"))
+    play(work, one <> two, [identify("hold", items)], "hold")
+    refs = Map.new(WorkDecisionRepo.deferred(work), &{&1.statement, &1.ref})
+    first = refs[one]
+    second = refs[two]
+    {:ok, session} = WorkSessionService.create(work)
+    scope = {work, session.id}
+
+    ask = fn id, ref, next ->
+      args = %{"question" => if(ref == first, do: "她上船吗？", else: "交给掌柜吗？"), "later_ref" => ref}
+
+      %{
+        id: id,
+        name: "ask_author",
+        arguments: if(next, do: Map.put(args, "next_if_skipped", next), else: args)
+      }
+    end
+
+    read = fn id -> %{id: id, name: "read_archive", arguments: %{"facet" => "later"}} end
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "return" in ids ->
+            []
+
+          "again" in ids ->
+            [ask.("return", first, nil)]
+
+          "ticket" in ids ->
+            [read.("again")]
+
+          "repeat" in ids ->
+            [ask.("ticket", second, nil)]
+
+          "boat" in ids ->
+            send(parent, {:after_skip, ir})
+            [ask.("repeat", first, nil)]
+
+          "unordered" in ids ->
+            assert Enum.any?(
+                     RequestIR.visible_observations(ir),
+                     &(&1.content["error_code"] == "question_order_required")
+                   )
+
+            [ask.("boat", first, second)]
+
+          "lookup" in ids ->
+            assert "next_if_skipped" in Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema[
+                     "required"
+                   ]
+
+            [ask.("unordered", first, nil)]
+
+          true ->
+            [read.("lookup")]
+        end
+
+      {:ok, %{content: if(calls == [], do: "他独自上船，过河后把票交给掌柜。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, run} =
+      AuthoringAgent.start_turn(%{work_id: work, session_id: session.id, text: "写清同行和交票的结果。"})
+
+    assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^first} = boat}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    {pid, _} = AuthoringAgent.runtime_owner(scope)
+    [skip] = AuthoringAgent.runtime_snapshot(pid).state["available_actions"]
+    assert {:ok, _} = AuthoringAgent.skip_question(run.run_id, skip, scope)
+    assert_receive {:after_skip, ir}, 3000
+    assert RequestIR.Tools.tool_choice(ir) == "required"
+
+    assert Enum.any?(ir.messages, fn m ->
+             Enum.any?(
+               m.blocks,
+               &(get_in(&1, [:content, "context", "next_if_skipped"]) == second)
+             )
+           end)
+
+    assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^second} = ticket}},
+                   3000
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert WorkDecisionRepo.all(work) == []
+    assert length(WorkDecisionRepo.deferred(work)) == 2
+    assert {:ok, _} = submit_answer(run, ticket, "交给掌柜。", "passed", scope)
+    assert_receive {:turn_result, %{"author_question" => %{"later_ref" => ^first} = again}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert again["origin_ref"] == boat["question_ref"]
+    assert AuthoringAgent.runtime_snapshot(pid).state["available_actions"] == []
+    assert {:error, :question_changed} = submit_answer(run, boat, "同行。", "old", scope)
+    assert {:ok, _} = submit_answer(run, again, "不同行。", "done", scope)
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    assert WorkDecisionRepo.deferred(work) == []
+
+    assert Map.new(WorkDecisionRepo.all(work), &{&1.ref, &1.statement}) == %{
+             first => "不同行。",
+             second => "交给掌柜。"
+           }
+  end
+
   test "两项前提先问一件，档案处理另一件后拒绝旧答复，沿原目标重新核对", %{work: work} do
     alias NovelCommon.RequestIR
     one = "柳三娘是否同行先不定。"
@@ -313,7 +421,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     scope = {work, session.id}
 
     ask = fn id, ref, question ->
-      %{id: id, name: "ask_author", arguments: %{"question" => question, "later_ref" => ref}}
+      %{
+        id: id,
+        name: "ask_author",
+        arguments: %{"question" => question, "later_ref" => ref, "next_if_skipped" => "none"}
+      }
     end
 
     read = fn id, facet -> %{id: id, name: "read_archive", arguments: %{"facet" => facet}} end

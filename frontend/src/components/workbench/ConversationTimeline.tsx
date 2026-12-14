@@ -34,7 +34,7 @@ function inConversation(message:ChatMessageFromTranscript, current?:string|null)
   const result=message.turnResult;
   if(result?.agent_run?.transition_reason?.code==="author_decision_required")return false;
   const question=result?.author_question;
-  return !question || (question.close_reason!=="transferred" && !(question.status==="open"&&question.run_id===current));
+  return !question || (question.close_reason!=="transferred" && question.close_reason!=="covered" && !(question.status==="open"&&question.run_id===current));
 }
 
 export interface ConversationTimelineProps {

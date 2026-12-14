@@ -5,6 +5,8 @@ defmodule NovelWeb.WorkspaceChannel do
 
   use Phoenix.Channel
 
+  @skip_question NovelApplication.QuestionWait.skip_command()
+
   alias NovelApplication.{
     AdoptionService,
     AuthoringAgent,
@@ -191,6 +193,21 @@ defmodule NovelWeb.WorkspaceChannel do
       {:reply, {:error, %{reason: "scope_mismatch"}}, socket}
     else
       case command do
+        @skip_question when is_binary(run_id) ->
+          action = %{
+            "action_type" => command,
+            "question_ref" => payload["question_ref"],
+            "expected_goal_version" => payload["expected_goal_version"]
+          }
+
+          case AuthoringAgent.skip_question(run_id, action, scope) do
+            {:ok, _} ->
+              {:reply, {:ok, %{received: true, command: command, run_id: run_id}}, socket}
+
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+          end
+
         "resume_questions" when is_binary(run_id) ->
           case AuthoringAgent.resume_questions(run_id, scope) do
             {:ok, state} ->

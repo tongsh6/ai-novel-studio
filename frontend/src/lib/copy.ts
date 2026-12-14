@@ -482,7 +482,7 @@ export const WORKBENCH = {
     ["target_length", "目标篇幅"],
   ] as const,
 
-  creationControlNotice: (reason: string, operation: "send" | "stop" | "restore") => {
+  creationControlNotice: (reason: string, operation: "send" | "stop" | "restore" | "skip") => {
     switch (reason) {
       case "storage":
         return "这条创作要求未能保存，尚未发送。请确认工作台能够正常保存记录后再试。";
@@ -519,6 +519,7 @@ export const WORKBENCH = {
         // A timed-out command may already have taken effect. Do not encourage
         // another submission or display internal reason strings as copy.
         if (operation === "stop") return "暂时无法确认本轮创作是否已经停止，请查看当前创作状态。";
+        if (operation === "skip") return "暂时无法确认是否已跳过，请查看当前问题。";
         if (operation === "restore") return "暂时无法恢复创作进度，请重新打开当前会话查看。";
         return "暂时无法确认这条消息是否已送达，请先查看当前讨论。";
     }
@@ -534,8 +535,8 @@ export const WORKBENCH = {
   recheckQuestion: "重新核对",
   recheckHint: "会按当前作品和原来的要求再核对一次。未发的意见不会自动提交。",
   unsentReply: "未发送的回答",
-  otherQuestions: (n:number)=>`还有 ${n} 个问题`,
-  switchQuestion: "换一题",
+  skipQuestion: "跳过本题",
+  skipQuestionHint: "先回答下一题，这一题仍保留。",
   changeGoal: "改做别的",
   returnToQuestion: "返回问题",
   replaceGoalHint: "发送新要求会结束本轮未答问题，已作出的决定仍保留。",
@@ -561,6 +562,7 @@ export const WORKBENCH = {
   laterPauseHint: "可以停止本轮，原问题会保留。",
   authorQuestionDeferred: "已放到稍后决定",
   questionLater: "稍后决定",
+  questionLaterHint: "放入作品档案的「稍后决定」，留到以后的创作再处理。",
   laterCheck: "先查证",
   laterAnswerHint: "输入问题先查证，或写下你的决定…",
   authorQuestionReplyPlaceholder: "输入对此问题的答复…",

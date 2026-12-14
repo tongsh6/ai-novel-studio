@@ -204,11 +204,14 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "ask_author",
         description:
-          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。一次只重提一项。问题和每个选项都只回答所引的那件事，答后再核其余。选项只写故事走向，保存、试读或暂缓由应用提供操作。重提选稿时应用提供真实稿号，在问题里解释差异和影响，不另编选项。",
+          "按创作逻辑先问影响后续的前提。每个问题只解决一件事，每个选项都必须能单独直接回答该题。相关后题等实际答复后再判断，前提消失就略过，不另加假设让作者选。多个独立问题先逐个提交，全部提交后再一起等待。应用会逐题展示，作者可跳到下一件独立的事。必须重提已暂缓的事时带已读 later_ref，一次一题，自动等答复，不在同批创作。重提选稿由应用按真实稿号提供按钮，说明稿件差异即可。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
-            "question" => %{"type" => "string"},
+            "question" => %{
+              "type" => "string",
+              "description" => "直接问当前这一个问题，必要时简述影响。不编号、不在题干里重复罗列按钮。"
+            },
             "delivery" => LaterQuestion.delivery_schema(),
             "later_ref" => %{
               "type" => "string",
@@ -217,6 +220,7 @@ defmodule NovelApplication.AgentTools do
             },
             "options" => %{
               "type" => "array",
+              "description" => "只给本题可选的文学答案，不带下一题、操作承诺或其他决定。",
               "items" => %{
                 "type" => "object",
                 "properties" => %{
@@ -233,7 +237,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "wait_for_author",
         description:
-          "仅当剩余工作确实依赖作者答复时请求等待。先交付问题；省略 question_refs 表示当前所有未回答问题，包括同组此前提出的问题。after_answer=resume 表示答复后继续创作；finish 仅用于剩余工作就是记录全部作者答复、无需再生成内容的情况。若还有其他未回答问题，不能直接结束。",
+          "当剩余工作依赖作者答复时请求等待。当前可独立回答的普通问题应先全部提出，应用会一次只展示一道。省略 question_refs 等待全部未答题。答完还需创作选 resume，只收集答复选 finish。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -1365,16 +1369,26 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_ask_author(args, call_id, context) do
-    case LaterQuestion.link(args, context) do
-      {:ok, link} ->
-        if DecisionDependencies.can_ask?(
-             Map.get(context, :decision_checks, %{}),
-             link
-           ) do
+    with {:ok, link} <- LaterQuestion.link(args, context),
+         {:ok, link} <-
+           LaterQuestion.with_next(link, args, context, DecisionDependencies.candidates(context)) do
+      cond do
+        DecisionDependencies.postponed?(link, context) ->
+          error_result(call_id, "作者刚跳过本题，请先处理指定的独立问题，不推定被跳过的答案。", :question_skipped)
+
+        DecisionDependencies.can_ask?(Map.get(context, :decision_checks, %{}), link) ->
           ask_author(args, call_id, link)
-        else
+
+        true ->
           error_result(call_id, "作者在本次创作中已经回答这项选择，请沿真实答复继续。", :question_already_answered)
-        end
+      end
+    else
+      :order_required ->
+        error_result(
+          call_id,
+          "先判断作者能否跳过本题。next_if_skipped 填另一项可独立先问的真实引用，没有独立问题才填 none。",
+          :question_order_required
+        )
 
       :missing_origin ->
         error_result(
@@ -1421,7 +1435,10 @@ defmodule NovelApplication.AgentTools do
             "question_ref" => question_ref,
             "status" => "open",
             "summary" =>
-              if(map_size(link) > 0, do: "这一步需要作者作决定。等收到答复后再继续。", else: "已向作者交付问题。提问本身不暂停运行。")
+              if(map_size(link) > 0,
+                do: "这一步需要作者作决定。等收到答复后再继续。",
+                else: "已收到这道题。还有独立题请继续提交，提交完再用 wait_for_author 一起等待。作者看到的是逐题问答。"
+              )
           }
         },
         artifact: nil,

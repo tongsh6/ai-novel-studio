@@ -1,14 +1,68 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.6
 // One channel-owned runtime stream: a mailbox-consistent snapshot, followed by
 // deltas already ordered by the channel's owner and delivery cursors.
-import { AgentRuntimeStateSchema, type AgentRuntimeState, type CreationTarget } from "./schemas";
+import {
+  AgentRuntimeStateSchema,
+  QuestionStatus,
+  type AgentRunState,
+  type AgentRuntimeState,
+  type CreationTarget,
+} from "./schemas";
 import type { AgentEventData } from "./socket";
+import type { WireTurnResult } from "./turnResultWire";
 import type { ChatMessageFromTranscript } from "./sessions";
 
 export type AgentRuntimeFrame =
   | { kind: "snapshot"; state: unknown; events: AgentEventData[] }
   | { kind: "state"; state: unknown }
   | { kind: "event"; event: AgentEventData };
+
+function currentOffer(
+  run: AgentRunState,
+  result: WireTurnResult,
+  q: NonNullable<WireTurnResult["author_question"]>,
+  replies: Readonly<Record<string, string>>,
+) {
+  if (
+    q.status !== QuestionStatus.open ||
+    q.run_id !== run.run_id ||
+    q.goal_version !== run.goal.version
+  )
+    return;
+  return {
+    result,
+    runId: run.run_id,
+    waiting:
+      run.status === "awaiting_author" && !!run.waiting_question_refs?.includes(q.question_ref),
+    reply: replies[q.origin_ref ?? q.question_ref] ?? "",
+    skip: run.available_actions?.find(
+      (a) => a.question_ref === q.question_ref && a.expected_goal_version === q.goal_version,
+    ),
+  };
+}
+
+// 运行给出顺序，会话快照只提供题目。当前题未到达时不能抢先展示下一题。
+export function orderedQuestions(
+  run: AgentRunState | null | undefined,
+  results: WireTurnResult[],
+  replies: Readonly<Record<string, string>> = {},
+) {
+  if (!run?.runtime_live || run.phase === "cancelling") return [];
+  const byRef = new Map(
+    results.flatMap((result) => {
+      const q = result.author_question;
+      return q ? [[q.question_ref, { result, q }] as const] : [];
+    }),
+  );
+  const ordered = [];
+  for (const ref of run.open_question_refs ?? []) {
+    const item = byRef.get(ref);
+    const offer = item && currentOffer(run, item.result, item.q, replies);
+    if (!offer) break;
+    ordered.push(offer);
+  }
+  return ordered;
+}
 
 export interface AgentRuntimeView {
   state: AgentRuntimeState | null;

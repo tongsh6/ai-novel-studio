@@ -2,7 +2,8 @@
 import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { SessionCompactionStateSchema } from "../../lib/schemas";
+import { orderedQuestions } from "../../lib/agentRunStateWire";
+import { AgentRunStateSchema, SessionCompactionStateSchema } from "../../lib/schemas";
 import { ComposerDock, type ComposerDockProps } from "./ComposerDock";
 import type { OriginalOffer } from "../../lib/authorDecision";
 import type { WireTurnResult } from "../../lib/turnResultWire";
@@ -201,6 +202,7 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("先查证");
     expect(html).not.toContain("保留的普通草稿");
     expect(html).not.toContain(">稍后决定<");
+    expect(html).not.toContain("跳过本题");
 
     const trial = render(null, false, {
       runLive: true,
@@ -225,7 +227,7 @@ describe("ComposerDock live questions", () => {
     expect(trial).not.toContain("已定取舍");
   });
 
-  it("一次呈现一题，优先等待中的问题，保留切换任务和停止入口", () => {
+  it("只展示当前题，有可跳过的授权就提供跳过，不提供换题或固定题数", () => {
     const question = (ref: string, text: string): WireTurnResult => ({
       turn_id: "turn-1",
       phase: "thinking",
@@ -254,45 +256,50 @@ describe("ComposerDock live questions", () => {
         },
       ],
     });
-    const html = renderToStaticMarkup(
-      <ComposerDock
-        composerRef={createRef<HTMLTextAreaElement>()}
-        inputText="补充整体要求"
-        creationTarget={null}
-        onInputChange={() => {}}
-        statusNotice={null}
-        runtimeNotice={null}
-        onDismissStatusNotice={() => {}}
-        openQuestions={[
-          {
-            result: question("q1", "第一问"),
-            waiting: true,
-            reply: "保留第一问草稿",
-          },
-          {
-            result: question("q2", "第二问"),
-            waiting: false,
-            reply: "保留第二问草稿",
-          },
-        ]}
-        onQuestionReplyChange={() => {}}
-        readOnlySession={false}
-        socketConnected
-        runLive
-        isCancelling={false}
-        sending={false}
-        canSend
-        compactionState={null}
-        canCompact={false}
-        onCompact={() => {}}
-        onSend={() => {}}
-        onCancel={() => {}}
-        onStartNewDiscussion={() => {}}
-      />,
-    );
+    const run = AgentRunStateSchema.parse({
+      run_id: "run-1",
+      run_mode: "bounded",
+      state_sequence: 1,
+      status: "awaiting_author",
+      phase: "awaiting_author",
+      work_id: "w",
+      session_id: "s",
+      goal: { text: "开篇", version: 1 },
+      runtime_live: true,
+      open_question_refs: ["q1", "q2"],
+      waiting_question_refs: ["q1", "q2"],
+      available_actions: [
+        { action_type: "skip_question", question_ref: "q1", expected_goal_version: 1 },
+      ],
+    });
+    const first = question("q1", "第一问");
+    first.author_question!.origin_ref = "old";
+    const second = question("q2", "第二问");
+    const replies = { old: "保留第一问草稿", q2: "保留第二问草稿" };
+    // 服务端题序优先于交付时间。当前题尚未到达或版本已变，不能抢答下一题。
+    expect(orderedQuestions(run, [second], replies)).toEqual([]);
+    const openQuestions = orderedQuestions(run, [second, first], replies);
+    expect(openQuestions[0].skip?.question_ref).toBe("q1");
+    expect(openQuestions[1].skip).toBeUndefined();
+    expect(orderedQuestions({ ...run, run_id: "reopened" }, [second, first], replies)).toEqual([]);
+    const stale = { ...run.available_actions![0], expected_goal_version: 2 };
+    expect(
+      orderedQuestions({ ...run, available_actions: [stale] }, [first], replies)[0].skip,
+    ).toBeUndefined();
+    expect(
+      orderedQuestions({ ...run, goal: { text: "另写", version: 2 } }, [second, first], replies),
+    ).toEqual([]);
+    const html = render(null, false, {
+      inputText: "补充整体要求",
+      runLive: true,
+      openQuestions,
+      onSkip: openQuestions[0].skip ? vi.fn() : undefined,
+    });
     expect(html).toContain("第一问");
     expect(html).not.toContain("第二问");
-    expect(html).toContain("还有 1 个问题");
+    expect(html).toContain("跳过本题");
+    expect(html).not.toContain("换一题");
+    expect(html).not.toContain("还有 1 个问题");
     expect(html).toContain("需要你决定");
     expect(html).not.toContain("可稍后回答");
     expect(html).toContain("保留第一问草稿");

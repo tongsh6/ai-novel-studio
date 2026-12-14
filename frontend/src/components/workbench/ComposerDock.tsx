@@ -32,6 +32,7 @@ export interface ComposerDockProps {
     waiting: boolean;
     reply: string;
   }[];
+  onSkip?: () => void;
   onQuestionReplyChange: (questionRef: string, text: string) => void;
   readOnlySession: boolean;
   socketConnected: boolean;
@@ -58,21 +59,12 @@ function useQuestionFocus(
   recovery: ComposerDockProps["recovery"],
   readOnlySession: boolean,
 ) {
-  const [selected, setSelected] = useState<string | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
-  const required = openQuestions.find(({ result }) => result.author_question?.later_ref);
-  const selectedQuestion = openQuestions.find(
-    ({ result }) => result.author_question?.question_ref === selected,
-  );
-  const current =
-    required ?? selectedQuestion ?? openQuestions.find((q) => q.waiting) ?? openQuestions[0];
+  const current = openQuestions[0];
+  const required = current?.result.author_question?.later_ref ? current : undefined;
   const ref = recovery?.origin_ref ?? current?.result.author_question?.question_ref;
   const changingGoal = !!ref && changing === ref;
   const answering = !!ref && !readOnlySession && !changingGoal && !recovery;
-  const cycle = () => {
-    const next = openQuestions[(openQuestions.indexOf(current) + 1) % openQuestions.length];
-    setSelected(next.result.author_question!.question_ref);
-  };
   const laterRef = required?.result.author_question?.later_ref;
   const mustReview =
     answering && required?.result.available_actions?.some((action) => action.delivery)
@@ -84,8 +76,6 @@ function useQuestionFocus(
   let hint: string | null = null;
   if (changingGoal) hint = WORKBENCH.replaceGoalHint;
   else if (mainInput) hint = WORKBENCH.composerShortcutHint;
-  else if (answering && openQuestions.length > 1)
-    hint = WORKBENCH.otherQuestions(openQuestions.length - 1);
   else if (answering && required) hint = WORKBENCH.laterPauseHint;
   return {
     current,
@@ -94,7 +84,6 @@ function useQuestionFocus(
     changingGoal,
     answering,
     changeGoal,
-    cycle,
     mustReview,
     mainInput,
     hint,
@@ -115,6 +104,7 @@ export function ComposerDock({
   onDismissStatusNotice,
   openQuestions,
   onQuestionReplyChange,
+  onSkip,
   readOnlySession,
   socketConnected,
   runLive,
@@ -153,7 +143,6 @@ export function ComposerDock({
     changingGoal,
     answering,
     changeGoal,
-    cycle,
     mustReview,
     mainInput,
     hint,
@@ -207,9 +196,6 @@ export function ComposerDock({
             )}
             {recovery.changed && <span>{WORKBENCH.recheckHint}</span>}
             <div className={styles.footer}>
-              <span>
-                {recovery.remaining > 1 && WORKBENCH.otherQuestions(recovery.remaining - 1)}
-              </span>
               <Button
                 size="sm"
                 variant="primary"
@@ -285,9 +271,15 @@ export function ComposerDock({
                     {WORKBENCH.compactSession}
                   </Button>
                 )}
-                {answering && !required && openQuestions.length > 1 && (
-                  <Button size="sm" variant="ghost" disabled={sending} onClick={cycle}>
-                    {WORKBENCH.switchQuestion}
+                {answering && onSkip && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title={WORKBENCH.skipQuestionHint}
+                    disabled={sending || !canSend || isCancelling}
+                    onClick={onSkip}
+                  >
+                    {WORKBENCH.skipQuestion}
                   </Button>
                 )}
                 {ref && !readOnlySession && (

@@ -305,6 +305,13 @@ export const AuthorChoiceActionSchema = z.union([
 ]);
 export type AuthorChoiceAction = z.infer<typeof AuthorChoiceActionSchema>;
 
+export const QuestionSkipSchema = z.object({
+  action_type: z.literal("skip_question"),
+  question_ref: z.string().min(1),
+  expected_goal_version: z.number().int().positive(),
+});
+export type QuestionSkip = z.infer<typeof QuestionSkipSchema>;
+
 export const AgentRunStateSchema = z
   .object({
     run_id: z.string().min(1),
@@ -339,6 +346,7 @@ export const AgentRunStateSchema = z
         .optional(),
     }),
     open_question_refs: z.array(z.string()).optional(),
+    available_actions: z.array(QuestionSkipSchema).optional(),
     waiting_question_refs: z.array(z.string()).optional(),
     runtime_live: z.boolean(),
   })
@@ -556,7 +564,7 @@ export const TurnResultV3Schema = z
         ),
         status: z.enum(QuestionStatus),
         close_reason: z
-          .enum(["answered", "deferred", "superseded", "transferred", "cancelled", "terminal", "runtime_lost"])
+          .enum(["answered", "deferred", "superseded", "transferred", "covered", "cancelled", "terminal", "runtime_lost"])
           .nullable()
           .optional(),
         provider_call_ref: z.string().min(1),

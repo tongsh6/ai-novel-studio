@@ -198,6 +198,50 @@ defmodule NovelApplication.LaterQuestion do
     end)
   end
 
+  @none "none"
+  @doc "只有多个可处理的未决项同时存在时，才要求模型判断本题能否先跳过。"
+  def order_spec(%{name: "ask_author", input_schema: schema} = spec, [_, _ | _] = refs) do
+    field = %{
+      "type" => "string",
+      "enum" => [@none | refs],
+      "description" => "若作者跳过本题，还有哪一件不依赖本题答案、当前就需要决定的事？填另一项的 later_ref。其余都依赖本题或无关时才填 none。"
+    }
+
+    schema =
+      schema
+      |> put_in(["properties", "next_if_skipped"], field)
+      |> Map.update!("required", &["next_if_skipped" | &1])
+
+    %{spec | input_schema: schema}
+  end
+
+  def order_spec(spec, _), do: spec
+
+  def with_next(%{"later_ref" => ref} = link, args, context, [_, _ | _] = refs) do
+    next = args["next_if_skipped"]
+
+    cond do
+      next == @none ->
+        {:ok, link}
+
+      next != ref and next in refs ->
+        {version, :pending} = context.decision_checks[next]
+
+        case link(%{"later_ref" => next}, context) do
+          {:ok, %{"later_version" => ^version}} ->
+            {:ok, Map.merge(link, %{"next_if_skipped" => next, "next_version" => version})}
+
+          _ ->
+            :unavailable
+        end
+
+      true ->
+        :order_required
+    end
+  end
+
+  def with_next(link, _, _, _), do: {:ok, link}
+
   def wait(questions, requested) do
     case for(%{"later_ref" => _, "question_ref" => ref} <- questions, do: ref) do
       [] ->

@@ -22,6 +22,7 @@ import {
   type WorkProfile,
   type WorkStats,
   type AgentRunState,
+  type QuestionSkip,
   WorkDecisionsReplySchema, WorkDecisionMutationSchema, type WorkDecisionAction, DecisionSourceSchema, MainOutlineSchema,
   type AuthorActionResult,
   type UserMessageSubmission,
@@ -261,7 +262,7 @@ export interface AgentEventData {
   emitted_at?: string | null;
 }
 
-export type AgentCommand = "cancel" | "compact" | "resume_questions";
+export type AgentCommand = "cancel" | "compact" | "resume_questions" | QuestionSkip["action_type"];
 
 export function onAgentRuntime(
   channel: Channel,

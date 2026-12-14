@@ -40,10 +40,10 @@ import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { useDraftReview } from "../../hooks/useDraftReview";
 import { DRAFT_REVIEW } from "../../lib/copy";
 import { LaterDrafts } from "../archive/DecisionShelf";
-import { AuthorChoiceType, type AdoptionEdit, type AuthorDecisionAction, type DraftRequest, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type DraftRequest, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
-import { currentCreationTarget } from "../../lib/agentRunStateWire";
+import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
@@ -211,18 +211,12 @@ export function WorkbenchScreen() {
     };
   }, [workId, sessionId, aroundTurnId]);
 
-  const openQuestions = useMemo(() => {
-    const run=runtime.agentRunState;
-    if(readOnlySession||run?.runtime_live!==true||run.phase==="cancelling")return [];
-    const liveRefs=new Set(run.open_question_refs);
-    const waiting=new Set(run.waiting_question_refs);
-    return (snapshot?.open_author_question_turn_results??[]).flatMap(result=>{
-      const q=result.author_question;
-      if(q?.status!=="open" || q.run_id!==run.run_id||q.goal_version!==run.goal.version||!liveRefs.has(q.question_ref))return [];
-      return [{result,waiting:run.status==="awaiting_author"&&waiting.has(q.question_ref),
-        reply:manuscripts.replies?.[q.origin_ref??q.question_ref]??""}];
-    });
-  },[readOnlySession,runtime.agentRunState,snapshot,manuscripts.replies]);
+  const openQuestions = useMemo(
+    () => readOnlySession ? [] : orderedQuestions(
+      runtime.agentRunState, snapshot?.open_author_question_turn_results ?? [], manuscripts.replies,
+    ),
+    [readOnlySession, runtime.agentRunState, snapshot, manuscripts.replies],
+  );
 
   const canSend = factsReady && runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
   const canCompact =
@@ -395,19 +389,22 @@ export function WorkbenchScreen() {
     }
   };
 
-  const handleResumeQuestions = async (prior:string) => {
-    if(!canSend || sending || !channel || !workId || !sessionId)return;
-    const request=navigation.current;
-    setSendingScopes(prev=>[...prev,draftKey]);
+  const handleQuestionControl = async (prior: string, skip?: QuestionSkip) => {
+    if (!canSend || sending || !channel || !workId || !sessionId) return;
+    const request = navigation.current;
+    setSendingScopes(prev => [...prev, draftKey]);
     setStatusNotice(null);
-    try{
-      await sendAgentCommand(channel,prior,"resume_questions",{work_id:workId,session_id:sessionId});
-      if(request===navigation.current)setFollowLatestRequest(n=>n+1);
-    } catch(err){
-      if(request===navigation.current)setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err),"restore"));
+    try {
+      await sendAgentCommand(channel, prior, skip?.action_type ?? "resume_questions", {
+        work_id: workId, session_id: sessionId, ...skip,
+      });
+      if (!skip && request === navigation.current) setFollowLatestRequest(n => n + 1);
+    } catch (err) {
+      if (request === navigation.current)
+        setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), skip ? "skip" : "restore"));
     } finally {
-      void refreshSessionFacts(queryClient,workId);
-      setSendingScopes(prev=>prev.filter(key=>key!==draftKey));
+      void refreshSessionFacts(queryClient, workId);
+      setSendingScopes(prev => prev.filter(key => key !== draftKey));
     }
   };
 
@@ -538,7 +535,10 @@ export function WorkbenchScreen() {
   const recoverable=wait&&!readOnlySession&&runtime.runtimeKnown&&(!live||
     (wait.changed&&runtime.agentRunState?.run_id===wait.run_id&&runtime.agentRunState.status==="awaiting_author"));
   const recovery=recoverable?
-    {...wait,reply:manuscripts.replies?.[wait.origin_ref]??"",resume:()=>void handleResumeQuestions(wait.run_id)}:undefined;
+    {...wait,reply:manuscripts.replies?.[wait.origin_ref]??"",resume:()=>void handleQuestionControl(wait.run_id)}:undefined;
+  const current = openQuestions[0];
+  const skip = current?.skip;
+  const skipCurrent = skip ? () => void handleQuestionControl(current.runId, skip) : undefined;
   const later=[...manuscripts.book.later].filter(([ref])=>!openQuestions.some(q=>q.result.author_question?.later_ref===ref));
   const laterDrafts=later.length?<LaterDrafts groups={later} book={manuscripts.book} disabled={reviewBusy||live} openDraft={openDraft}
     onResume={action=>void handleAuthorDecision(action)}/>:null;
@@ -720,6 +720,7 @@ export function WorkbenchScreen() {
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
             openQuestions={openQuestions}
+            onSkip={skipCurrent}
             recovery={recovery}
             onQuestionReplyChange={manuscripts.changeReply}
             readOnlySession={readOnlySession}
