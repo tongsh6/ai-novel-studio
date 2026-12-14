@@ -1,9 +1,99 @@
 defmodule NovelApplication.QuestionWait do
-  @moduledoc "让本次创作在真实未答问题处停下。只保存来源和控制信息，不复制题目或作者原文。"
+  @moduledoc "用真实未答问题控制等待、逐题推进与恢复。还有下一题时记录原要求中的对应片段。"
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
-  alias NovelApplication.DecisionDependencies
+  alias NovelApplication.{AuthorQuestionTool, DecisionDependencies}
   @timeout "awaiting_author_timeout"
+
+  @tool "wait_for_author"
+  @next "ask_next"
+  @modes [@next, "resume", "finish"]
+
+  def spec do
+    %{
+      name: @tool,
+      schema_version: "wait_for_author/v2",
+      description:
+        "先向应用提交原要求里能确定的问题，再一起等待，作者每次只看一题。默认 finish，选择本身就是作者要的结果，收齐即结束。只有作者要求答后另交内容时选 resume，必须填写 follow_up_quote。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
+      input_schema: %{
+        "type" => "object",
+        "properties" => %{
+          "question_refs" => %{
+            "type" => "array",
+            "description" => "省略时等待当前所有未答题，包含同组先提交的题。",
+            "items" => %{"type" => "string"},
+            "minItems" => 1
+          },
+          "after_answer" => %{
+            "type" => "string",
+            "enum" => @modes,
+            "description" => "本组答完后需要执行的工作。"
+          },
+          "follow_up_quote" => %{
+            "type" => "string",
+            "description" =>
+              "逐字引用作者要求在回答之后再做的事。resume 引用要交付的内容，ask_next 引用下一项问题。没有剩余委托就选 finish，省略此字段。"
+          }
+        },
+        "required" => ["after_answer"],
+        "additionalProperties" => false
+      }
+    }
+  end
+
+  def request(args, call_id, context) do
+    open_refs = Map.get(context, :open_question_refs, [])
+    refs = Map.get(args, "question_refs", open_refs)
+    mode = args["after_answer"]
+
+    cond do
+      context[:wait_requested] ->
+        {:error, nil, "本组已有等待请求，请使用一个明确的等待条件。"}
+
+      mode not in @modes ->
+        {:error, :invalid_wait_mode, "请说明答完后还有下一题（ask_next）、继续交付（resume）或结束（finish）。"}
+
+      mode != "finish" and
+          not AuthorQuestionTool.from_goal?(context.actual_request, args["follow_up_quote"]) ->
+        {:error, :question_goal_required, "请用 follow_up_quote 摘录作者要求答后再做的事。若只需收集答案，请选 finish。"}
+
+      mode == "finish" and Map.has_key?(args, "follow_up_quote") ->
+        {:error, :invalid_wait_mode, "finish 表示收齐即结束，不填写 follow_up_quote。"}
+
+      not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or
+          not Enum.all?(refs, &(&1 in open_refs)) ->
+        {:error, nil, "等待必须绑定当前真实未回答的问题，请核对 question_ref。"}
+
+      true ->
+        wait =
+          Map.take(args, ["after_answer", "follow_up_quote"]) |> Map.put("question_refs", refs)
+
+        receipt(call_id, refs, wait)
+    end
+  end
+
+  defp receipt(call_id, refs, wait) do
+    %{
+      observation: %{
+        call_id: call_id,
+        status: "ok",
+        source_refs: Enum.map(refs, &%{ref: "question:#{&1}"}),
+        content:
+          Map.merge(wait, %{
+            "tool" => @tool,
+            "status" => "wait_requested",
+            "summary" => "已请求在本组工具交换提交后等待指定问题的答复。"
+          })
+      },
+      artifact: nil,
+      question: nil,
+      wait: wait
+    }
+  end
+
+  def next_scope(%{"after_answer" => @next, "follow_up_quote" => quote}, _), do: quote
+  def next_scope(_, true), do: :complete
+  def next_scope(_, _), do: nil
 
   @skip "skip_question"
   def skip_command, do: @skip
@@ -148,18 +238,13 @@ defmodule NovelApplication.QuestionWait do
   end
 
   defp skipped_message(state, q) do
-    RequestIR.message(:scope_update, :application, [
-      RequestIR.scope_block(%{
-        "work_id" => state.work_id,
-        "context" => %{
-          "continue_author_request" => state.goal_source_ref,
-          "skipped_question" => q["question_ref"],
-          "skipped_later_ref" => q["later_ref"],
-          "next_if_skipped" => q["next_if_skipped"],
-          "effect" => "作者跳过本题，未给答案。先处理下一件独立的问题，依赖原答案的问题也先放下。其余问题处理后，若仍绕不开原题，再说明原因并重提。"
-        }
-      })
-    ])
+    RequestIR.question_progress(state.work_id, %{
+      "continue_author_request" => state.goal_source_ref,
+      "skipped_question" => q["question_ref"],
+      "skipped_later_ref" => q["later_ref"],
+      "next_if_skipped" => q["next_if_skipped"],
+      "effect" => "作者跳过本题，未给答案。先处理下一件独立的问题，依赖原答案的问题也先放下。其余问题处理后，若仍绕不开原题，再说明原因并重提。"
+    })
   end
 
   def checkpoint(state, reason) do
@@ -243,8 +328,6 @@ defmodule NovelApplication.QuestionWait do
         )
     }
 
-    RequestIR.message(:scope_update, :application, [
-      RequestIR.scope_block(%{"work_id" => state.work_id, "context" => context})
-    ])
+    RequestIR.question_progress(state.work_id, context)
   end
 end

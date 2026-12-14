@@ -10,7 +10,7 @@ defmodule NovelApplication.LaterQuestion do
   @draft "draft"
   @limits [@preview, "unchanged"]
   @inquire "inquire"
-  def scope_answer(%{"later_ref" => _} = link, true),
+  def scope_answer(link, true),
     do:
       Map.merge(link, %{
         "answer_scope" => NovelApplication.AuthorInput.goal_only(),
@@ -24,7 +24,8 @@ defmodule NovelApplication.LaterQuestion do
     %{
       "type" => "string",
       "enum" => @limits,
-      "description" => "按原请求的交付范围选择。只在对话试读、不交新稿用 preview，后续只查阅并在对话中回答。其他用途用 unchanged，保留原权限。"
+      "description" =>
+        "按作者原目标选择。只讨论、试读或比较用 preview，后续只查阅和问答，不交稿或登记。作者还要求形成候选或登记取舍才用 unchanged，维持原权限。"
     }
   end
 
@@ -40,38 +41,43 @@ defmodule NovelApplication.LaterQuestion do
   def read_tools, do: @read_tools
 
   def contextualize(result, questions) do
-    case Enum.find(questions, &Map.has_key?(&1, "answer_scope")) do
+    case Enum.find(questions, &(&1["later_ref"] && &1["answer_scope"])) do
       nil -> result
       question -> put_in(result, ["assistant_message", "review_ref"], question["later_ref"])
     end
   end
 
-  def tools(specs, false), do: specs
-  def tools(specs, true), do: Enum.filter(specs, &(&1.name in @read_tools))
+  @dialogue_tools ["ask_author", "wait_for_author" | @read_tools]
+  # 等答时的查证只读。讨论中仍可把同一目标内的其他问题逐一问完。
+  def allowed(%{inquiry: ref}) when not is_nil(ref), do: @read_tools
+  def allowed(%{discussion_scope: :complete}), do: @read_tools
+  def allowed(%{preview_only: true}), do: @dialogue_tools
+  def allowed(_), do: :all
 
-  def permitted_calls(calls, inquiry) do
-    cond do
-      inquiry ->
-        @read_tools
-
-      Enum.any?(calls, &match?(%{name: "ask_author", arguments: %{"later_ref" => _}}, &1)) ->
-        ["ask_author", "wait_for_author" | @read_tools]
-
-      true ->
-        :all
+  def tools(state, specs) do
+    case allowed(state) do
+      :all -> specs
+      names -> Enum.filter(specs, &(&1.name in names))
     end
   end
 
+  def permitted_calls(state, calls) do
+    case allowed(state) do
+      :all -> if Enum.any?(calls, &discussion_call?/1), do: @dialogue_tools, else: :all
+      names -> names
+    end
+  end
+
+  defp discussion_call?(%{name: "ask_author", arguments: args}) when is_map(args),
+    do: Map.has_key?(args, "later_ref") or preview?(args)
+
+  defp discussion_call?(_), do: false
+
   def scope(work, question) do
-    RequestIR.message(:scope_update, :application, [
-      RequestIR.scope_block(%{
-        "work_id" => work,
-        "context" => %{
-          "inquiry_about" => question["question"],
-          "effect" => "作者在回答前要求先查证，尚未作决定。请只回应这次查证，不续写、不登记，答复后应用会继续等待原问题。"
-        }
-      })
-    ])
+    RequestIR.question_progress(work, %{
+      "inquiry_about" => question["question"],
+      "effect" => "作者在回答前要求先查证，尚未作决定。请只回应这次查证，不续写、不登记，答复后应用会继续等待原问题。"
+    })
   end
 
   # 回答后的当前目标来自作者最初的请求，不能把中间的只读查证误作新的写作目标。
@@ -80,22 +86,17 @@ defmodule NovelApplication.LaterQuestion do
         goal_source_ref: source_ref
       }) do
     [
-      RequestIR.message(:scope_update, :application, [
-        RequestIR.scope_block(%{
-          "work_id" => work,
-          "context" => %{
-            "continue_author_request" => source_ref,
-            "draft_review" => ref,
-            "selected_draft" => action["candidate_ref"],
-            "delivery" => action["delivery"],
-            "effect" =>
-              if(preview?(action),
-                do: "按这次答复继续原请求，只在对话试读或讨论。未授权定稿或登记长期取舍。",
-                else: "按这次答复继续原请求，交稿仍需作者审阅。原稿保留，未授权定稿或登记长期取舍。"
-              )
-          }
-        })
-      ])
+      RequestIR.question_progress(work, %{
+        "continue_author_request" => source_ref,
+        "draft_review" => ref,
+        "selected_draft" => action["candidate_ref"],
+        "delivery" => action["delivery"],
+        "effect" =>
+          if(preview?(action),
+            do: "按这次答复继续原请求，只在对话试读或讨论。未授权定稿或登记长期取舍。",
+            else: "按这次答复继续原请求，交稿仍需作者审阅。原稿保留，未授权定稿或登记长期取舍。"
+          )
+      })
     ]
   end
 
@@ -104,19 +105,35 @@ defmodule NovelApplication.LaterQuestion do
         goal_source_ref: source_ref
       }) do
     [
-      RequestIR.message(:scope_update, :application, [
-        RequestIR.scope_block(%{
-          "work_id" => work,
-          "context" => %{
-            "continue_author_request" => source_ref,
-            "effect" =>
-              if(question["answer_scope"],
-                do: "这次答复只指导当前试读，不登记为本书取舍。先核其余前提，再继续原请求。",
-                else: "这项答复已生效，临时查证已结束。结合答复重新核对其余前提，再按原作者要求继续。"
-              )
-          }
-        })
-      ])
+      RequestIR.question_progress(work, %{
+        "continue_author_request" => source_ref,
+        "effect" =>
+          if(question["answer_scope"],
+            do: "这次答复只指导当前试读，不登记为本书取舍。先核其余前提，再继续原请求。",
+            else: "这项答复已生效，临时查证已结束。结合答复重新核对其余前提，再按原作者要求继续。"
+          )
+      })
+    ]
+  end
+
+  def continuation(
+        %{"question_ref" => ref},
+        %{"response_kind" => kind},
+        %{waiting: %{"after_answer" => mode}} = state
+      )
+      when kind != @defer and mode != "finish" do
+    [
+      RequestIR.question_progress(state.work_id, %{
+        "continue_author_request" => state.goal_source_ref,
+        "reply_to" => ref,
+        "follow_up_quote" => state.waiting["follow_up_quote"],
+        "effect" =>
+          cond do
+            mode == "ask_next" -> "核对刚才的答复后，只问 follow_up_quote 里仍需选择的内容，已回答或不成立的略过。"
+            not state.preview_only -> "只继续作者原先要求的工作。回答说明这道题的选择，不能由此推出新增任务。"
+            true -> "本组回答只供本次讨论。仅交付 follow_up_quote 中作者要求的回应，不再新增问题。"
+          end
+      })
     ]
   end
 

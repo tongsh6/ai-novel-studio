@@ -449,13 +449,11 @@ defmodule NovelCommon.RequestIR.Scope do
   defp active_scope?(
          %{role: "scope_update", provenance: "application", blocks: [%{type: "scope"}]} = message
        ) do
-    get_in(message, [:versions, "change_reason"]) not in [
-      "observation_qualification_changed",
-      "author_decision_committed",
-      "run_transition_committed",
-      "author_question_resolved",
-      "formal_context_basis_committed"
-    ]
+    not MessageCoverage.event?(message) and
+      get_in(message, [:versions, "change_reason"]) not in [
+        "observation_qualification_changed",
+        "formal_context_basis_committed"
+      ]
   end
 
   defp active_scope?(_message), do: false

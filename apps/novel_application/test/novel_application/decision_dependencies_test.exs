@@ -123,8 +123,7 @@ defmodule NovelApplication.DecisionDependenciesTest do
     assert {tools, "required"} =
              DecisionDependencies.tools(
                state,
-               [%{name: "ask_author"}, %{name: "propose_prose"}],
-               true
+               [%{name: "ask_author"}, %{name: "propose_prose"}]
              )
 
     assert Enum.map(tools, & &1.name) == ["continue_without_choice", "ask_author"]
@@ -132,8 +131,7 @@ defmodule NovelApplication.DecisionDependenciesTest do
     assert {[], "auto"} =
              DecisionDependencies.tools(
                %{state | inquiry: "question"},
-               [%{name: "ask_author"}],
-               true
+               [%{name: "ask_author"}]
              )
 
     assert LaterQuestion.wait(

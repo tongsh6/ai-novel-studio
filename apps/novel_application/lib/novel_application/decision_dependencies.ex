@@ -110,7 +110,7 @@ defmodule NovelApplication.DecisionDependencies do
     if checking?(state), do: @disposition ++ LaterQuestion.read_tools(), else: fallback
   end
 
-  def tools(state, specs, read_only) do
+  def tools(state, specs) do
     cond do
       checking?(state) ->
         allowed = permitted(state, [])
@@ -120,7 +120,7 @@ defmodule NovelApplication.DecisionDependencies do
         {[spec(pending(state.decision_checks)) | tools], "required"}
 
       true ->
-        {LaterQuestion.tools(specs, read_only), "auto"}
+        {LaterQuestion.tools(state, specs), "auto"}
     end
   end
 

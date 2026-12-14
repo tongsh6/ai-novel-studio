@@ -126,7 +126,12 @@ defmodule NovelApplication.WorkDecisionsTest do
           ask = %{
             name: "ask_author",
             id: "encore",
-            arguments: %{"later_ref" => ref, "question" => "她还要返场吗？"}
+            arguments: %{
+              "delivery" => "unchanged",
+              "later_ref" => ref,
+              "goal_quote" => "她到底有没有返场",
+              "question" => "她还要返场吗？"
+            }
           }
 
           {:ok, %{content: "", tool_calls: [ask]}}
@@ -313,7 +318,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     scope = {work, session.id}
 
     ask = fn id, ref, next ->
-      args = %{"question" => if(ref == first, do: "她上船吗？", else: "交给掌柜吗？"), "later_ref" => ref}
+      args = %{
+        "delivery" => "unchanged",
+        "goal_quote" => "写清同行和交票的结果",
+        "question" => if(ref == first, do: "她上船吗？", else: "交给掌柜吗？"),
+        "later_ref" => ref
+      }
 
       %{
         id: id,
@@ -424,7 +434,13 @@ defmodule NovelApplication.WorkDecisionsTest do
       %{
         id: id,
         name: "ask_author",
-        arguments: %{"question" => question, "later_ref" => ref, "next_if_skipped" => "none"}
+        arguments: %{
+          "delivery" => "unchanged",
+          "question" => question,
+          "later_ref" => ref,
+          "goal_quote" => "写上船和交票",
+          "next_if_skipped" => "none"
+        }
       }
     end
 

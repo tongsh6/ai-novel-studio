@@ -511,7 +511,7 @@ export const TurnResultV3Schema = z
               )
               .optional(),
             question_refs: z.array(z.string()).optional(),
-            after_answer: z.enum(["resume", "finish"]).optional(),
+            after_answer: z.enum(["ask_next", "resume", "finish"]).optional(),
             provider_completion: z.string().nullable().optional(),
             provider_reason: z.string().nullable().optional(),
             timeout_kind: z.string().optional(),
@@ -550,6 +550,9 @@ export const TurnResultV3Schema = z
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
         later_statement: z.string().min(1).optional(),
+        goal_quote: z.string().min(1).optional(),
+        next_if_skipped: z.string().min(1).optional(),
+        next_version: z.string().min(1).optional(),
         answer_scope:z.literal("current_goal").optional(),
         preview_only:z.boolean().optional(),
         options: z.array(
@@ -557,6 +560,7 @@ export const TurnResultV3Schema = z
             .object({
               label: z.string().min(1),
               value: z.string().min(1),
+              effect: z.string().min(1).optional(),
               kind: z.enum(["choice", "free_text"]).optional(),
               recommended: z.boolean().optional(),
             })

@@ -549,6 +549,7 @@ export const WORKBENCH = {
   authorQuestionReplyLabel: "回复此问题",
   authorQuestionResume: "回答并继续",
   authorQuestionRequired: "需要先决定",
+  discussionOnly: "只用于本次讨论",
   trialAnswer: {
     badge: "只用于本次试读，原问题保留",
     input: "先查证，或写下这次想试的走向…",

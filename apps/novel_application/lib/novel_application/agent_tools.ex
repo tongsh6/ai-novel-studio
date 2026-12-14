@@ -11,12 +11,14 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelApplication.{
     AuthorContentTool,
+    AuthorQuestionTool,
     CharacterProposal,
     CreativeMaterialBasis,
     DecisionDependencies,
     LaterQuestion,
     OutlineTool,
     ProseTool,
+    QuestionWait,
     ReadingProjectionService,
     SessionHistory,
     StoryTimeTool,
@@ -201,56 +203,8 @@ defmodule NovelApplication.AgentTools do
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       AuthorContentTool.spec(setting_metadata),
-      %{
-        name: "ask_author",
-        description:
-          "按创作逻辑先问影响后续的前提。每个问题只解决一件事，每个选项都必须能单独直接回答该题。相关后题等实际答复后再判断，前提消失就略过，不另加假设让作者选。多个独立问题先逐个提交，全部提交后再一起等待。应用会逐题展示，作者可跳到下一件独立的事。必须重提已暂缓的事时带已读 later_ref，一次一题，自动等答复，不在同批创作。重提选稿由应用按真实稿号提供按钮，说明稿件差异即可。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "question" => %{
-              "type" => "string",
-              "description" => "直接问当前这一个问题，必要时简述影响。不编号、不在题干里重复罗列按钮。"
-            },
-            "delivery" => LaterQuestion.delivery_schema(),
-            "later_ref" => %{
-              "type" => "string",
-              "description" =>
-                "有稍后决定时，先读 read_archive 的 later。现在必须解决其中一项就填该项 ref，并说明必须选择的原因。确实是独立新问题则填 new。"
-            },
-            "options" => %{
-              "type" => "array",
-              "description" => "只给本题可选的文学答案，不带下一题、操作承诺或其他决定。",
-              "items" => %{
-                "type" => "object",
-                "properties" => %{
-                  "label" => %{"type" => "string"},
-                  "value" => %{"type" => "string"}
-                },
-                "required" => ["label", "value"]
-              }
-            }
-          },
-          "required" => ["question"]
-        }
-      },
-      %{
-        name: "wait_for_author",
-        description:
-          "当剩余工作依赖作者答复时请求等待。当前可独立回答的普通问题应先全部提出，应用会一次只展示一道。省略 question_refs 等待全部未答题。答完还需创作选 resume，只收集答复选 finish。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "question_refs" => %{
-              "type" => "array",
-              "items" => %{"type" => "string"},
-              "minItems" => 1
-            },
-            "after_answer" => %{"type" => "string", "enum" => ["resume", "finish"]}
-          },
-          "required" => ["after_answer"]
-        }
-      }
+      AuthorQuestionTool.spec(),
+      QuestionWait.spec()
     ]
   end
 
@@ -370,7 +324,10 @@ defmodule NovelApplication.AgentTools do
         exec_ask_author(args, call_id, context)
 
       "wait_for_author" ->
-        exec_wait_for_author(args, call_id, context)
+        case QuestionWait.request(args, call_id, context) do
+          {:error, reason, message} -> error_result(call_id, message, reason)
+          result -> result
+        end
 
       other ->
         error_result(call_id, "未知工具：#{other}", :unknown_tool)
@@ -1329,10 +1286,27 @@ defmodule NovelApplication.AgentTools do
                 propose_profile(payload, call_id, context, source)
             end
 
+          {:error, {:ambiguous_author_selection, path}} ->
+            error_result(
+              call_id,
+              "source_fields.#{Enum.join(path, ".")} 的引文在原文里出现多次。保留相同 quote，增加 occurrence 指定第几处，从 1 起。不要扩大选区或让作者处理定位。",
+              :ambiguous_author_selection
+            )
+
+          {:error, :instruction_in_content = reason} ->
+            error_result(call_id, "作品内容包含了整条登记指令。请只选实际要登记的正文或字段。", reason)
+
+          {:error, :registration_request_required = reason} ->
+            error_result(
+              call_id,
+              "未找到本次明确要求原样登记的作者原话。一般问答只按原任务处理，明确取舍沿 identify_author_decisions 选择原句，不要为了登记另问作者。确有登记委托时请引用 registration_request。",
+              reason
+            )
+
           {:error, :invalid_author_registration_fields = reason} ->
             error_result(
               call_id,
-              "登记字段位置有误。顶层只接受 artifact_type、author_content_source_ref、source_fields 与 payload。原文选择放在 source_fields，目标和类别放在 payload。",
+              "登记字段位置有误。顶层只接受 registration_request、artifact_type、author_content_source_ref、source_fields 与 payload。原文选择放在 source_fields，目标和类别放在 payload。",
               reason
             )
 
@@ -1377,7 +1351,10 @@ defmodule NovelApplication.AgentTools do
           error_result(call_id, "作者刚跳过本题，请先处理指定的独立问题，不推定被跳过的答案。", :question_skipped)
 
         DecisionDependencies.can_ask?(Map.get(context, :decision_checks, %{}), link) ->
-          ask_author(args, call_id, link)
+          case AuthorQuestionTool.prepare(args, call_id, link, context) do
+            {:error, reason, message} -> error_result(call_id, message, reason)
+            result -> result
+          end
 
         true ->
           error_result(call_id, "作者在本次创作中已经回答这项选择，请沿真实答复继续。", :question_already_answered)
@@ -1403,92 +1380,6 @@ defmodule NovelApplication.AgentTools do
           "该问题尚未读取或已经变化。先读 read_archive 的 later 核对仍需决定的原话和引用，再判断。",
           :later_question_unavailable
         )
-    end
-  end
-
-  defp ask_author(args, call_id, link) do
-    question_text = String.trim(to_string(args["question"] || ""))
-
-    if question_text == "" do
-      error_result(call_id, "ask_author 必须提供非空 question。", :empty_question)
-    else
-      options =
-        args["options"]
-        |> List.wrap()
-        |> Enum.filter(&is_map/1)
-        |> Enum.map(fn opt ->
-          label = String.trim(to_string(opt["label"] || opt["value"] || ""))
-          value = String.trim(to_string(opt["value"] || label))
-          %{"label" => label, "value" => value, "kind" => "choice"}
-        end)
-        |> Enum.reject(&(&1["label"] == ""))
-
-      question_ref = ID.unique("q")
-
-      %{
-        observation: %{
-          call_id: call_id,
-          status: "ok",
-          source_refs: [%{ref: "question:#{question_ref}"}],
-          content: %{
-            "tool" => "ask_author",
-            "question_ref" => question_ref,
-            "status" => "open",
-            "summary" =>
-              if(map_size(link) > 0,
-                do: "这一步需要作者作决定。等收到答复后再继续。",
-                else: "已收到这道题。还有独立题请继续提交，提交完再用 wait_for_author 一起等待。作者看到的是逐题问答。"
-              )
-          }
-        },
-        artifact: nil,
-        preview_only: Map.has_key?(link, "later_ref") and LaterQuestion.preview?(args),
-        question:
-          Map.merge(link, %{
-            "question_ref" => question_ref,
-            "source_tool_result_ref" => call_id,
-            "question" => question_text,
-            "options" => Map.get(link, "options", options)
-          })
-      }
-    end
-  end
-
-  defp exec_wait_for_author(args, call_id, context) do
-    open_refs = Map.get(context, :open_question_refs, [])
-    refs = Map.get(args, "question_refs", open_refs)
-    after_answer = args["after_answer"]
-
-    cond do
-      Map.get(context, :wait_requested, false) ->
-        error_result(call_id, "本组已有等待请求，请使用一个明确的等待条件。")
-
-      after_answer not in ["resume", "finish"] ->
-        error_result(call_id, "after_answer 必须为 resume 或 finish。", :invalid_wait_mode)
-
-      not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or
-          not Enum.all?(refs, &(&1 in open_refs)) ->
-        error_result(call_id, "等待必须绑定当前真实未回答的问题，请核对 question_ref。")
-
-      true ->
-        wait = %{"question_refs" => refs, "after_answer" => after_answer}
-
-        %{
-          observation: %{
-            call_id: call_id,
-            status: "ok",
-            source_refs: Enum.map(refs, &%{ref: "question:#{&1}"}),
-            content:
-              Map.merge(wait, %{
-                "tool" => "wait_for_author",
-                "status" => "wait_requested",
-                "summary" => "已请求在本组工具交换提交后等待指定问题的答复。"
-              })
-          },
-          artifact: nil,
-          question: nil,
-          wait: wait
-        }
     end
   end
 

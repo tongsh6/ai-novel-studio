@@ -221,6 +221,16 @@ defmodule NovelCommon.RequestIR do
   defp json_key(key) when is_float(key), do: :erlang.float_to_binary(key, [:compact])
   defp json_key(key), do: key
 
+  @doc "问答控制信息独立保留，不能让后发事件覆盖原创作目标或其材料。"
+  def question_progress(work, context) do
+    message(
+      :scope_update,
+      :application,
+      [scope_block(%{"work_id" => work, "context" => context})],
+      %{versions: %{"change_reason" => MessageCoverage.question_progress()}}
+    )
+  end
+
   @doc "构造一条 transcript 消息。"
   @spec message(atom() | String.t(), atom() | String.t(), [map()], map()) :: map()
   def message(role, provenance, blocks, extra \\ %{}) do

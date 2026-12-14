@@ -258,10 +258,16 @@ defmodule NovelApplication.AdoptionServiceTest do
     [idea] = AdoptionRepository.inbox(work.id).pending_adoptions
     discuss = Enum.find(idea["available_actions"], &(&1["action_type"] == "discuss_candidate"))
 
+    request = "请按我选的名字原样登记。"
+
     call = %{
       id: "literal-name",
       name: "register_author_content",
       arguments: %{
+        "registration_request" => %{
+          "source_ref" => "author_input:confirm-name",
+          "quote" => request
+        },
         "artifact_type" => "character_seed",
         "author_content_source_ref" => "author_input:" <> turn.turn_id,
         "source_fields" => %{"name" => %{"quote" => "周苇"}},
@@ -271,16 +277,63 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     step = :atomics.new(1, [])
 
-    Stub.set_handler(fn _ ->
+    parent = self()
+
+    Stub.set_handler(fn ir ->
       case :atomics.add_get(step, 1, 1) do
-        1 -> {:ok, %{content: "", tool_calls: [call]}}
-        _ -> {:ok, %{content: "请核对名字。", tool_calls: []}}
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 name: "ask_author",
+                 id: "which-name",
+                 arguments: %{
+                   "delivery" => "unchanged",
+                   "goal_quote" => "重新讨论",
+                   "question" => "这次沿用以前选的名字，还是另起一个？"
+                 }
+               },
+               %{
+                 name: "wait_for_author",
+                 id: "wait",
+                 arguments: %{"after_answer" => "resume", "follow_up_quote" => "重新讨论"}
+               }
+             ]
+           }}
+
+        2 ->
+          send(parent, {:immediate, ir})
+          {:ok, %{content: "", tool_calls: [call]}}
+
+        _ ->
+          {:ok, %{content: "请核对名字。", tool_calls: []}}
       end
     end)
 
     handle = &AdoptionService.handle_action(work.id, turn.session_id, &1)
     action = Map.put(discuss, "discussion_submission_id", "discuss-name")
-    assert {:ok, %{action_status: "discussion_started"}} = handle.(action)
+    assert {:ok, %{action_status: "discussion_started", run_id: run}} = handle.(action)
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    ref = q["question_ref"]
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               run,
+               %{
+                 action_id: "reply:" <> ref,
+                 question_ref: ref,
+                 target_ref: ref,
+                 expected_goal_version: q["goal_version"],
+                 source_turn_ref: q["source_turn_ref"],
+                 text: request,
+                 turn_id: "confirm-name"
+               },
+               {work.id, turn.session_id}
+             )
+
     assert_receive {:turn_result, %{"turn_id" => "discuss-name", "status" => "completed"}}, 5_000
 
     inbox = AdoptionRepository.inbox(work.id)
@@ -288,6 +341,15 @@ defmodule NovelApplication.AdoptionServiceTest do
     [successor] =
       Enum.filter(inbox.pending_adoptions, &(&1["source_turn_ref"] == "discuss-name"))
 
+    assert_receive {:immediate, ir}
+
+    assert %{"run_id" => ^run, "turn_ref" => "discuss-name"} =
+             NovelApplication.SessionHistory.supplied_reconsideration(ir)
+
+    assert %{"run_id" => ^run, "turn_ref" => "discuss-name"} =
+             successor["reconsideration_context"]
+
+    assert is_map(successor["discussion_source"])
     assert successor["payload"]["name"] == "周苇"
     assert successor["payload"]["author_source"]["ref"] == "author_input:" <> turn.turn_id
 

@@ -104,8 +104,13 @@ defmodule NovelCommon.RequestIR.Projection do
   defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
     do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"
 
-  defp scope_header(_message),
-    do: "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n"
+  defp scope_header(message) do
+    if get_in(message, [:versions, "change_reason"]) == MessageCoverage.question_progress() do
+      "【应用数据 · 问答进度 · 仅描述当时的处理范围，不替换创作目标或新增授权】\n"
+    else
+      "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n"
+    end
+  end
 
   @doc """
   压缩 checkpoint 投影文本：显式携带覆盖范围与省略声明（I-ART-7），

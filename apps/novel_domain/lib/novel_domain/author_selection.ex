@@ -14,6 +14,7 @@ defmodule NovelDomain.AuthorSelection do
          true <- String.valid?(value) and String.trim(value) != "" do
       {:ok, value, %{"path" => path, "start_byte" => start, "end_byte" => start + length}}
     else
+      {:error, :ambiguous_author_selection} -> {:error, {:ambiguous_author_selection, path}}
       _ -> {:error, :invalid_author_selection}
     end
   end
@@ -41,18 +42,18 @@ defmodule NovelDomain.AuthorSelection do
 
   defp span(text, %{"quote" => quote} = selector)
        when map_size(selector) == 1 and is_binary(quote) and quote != "" do
-    case :binary.match(text, quote) do
-      {start, length} ->
-        tail = start + 1
-
-        if :binary.match(text, quote, scope: {tail, byte_size(text) - tail}) == :nomatch,
-          do: {:ok, {start, length}},
-          else: {:error, :ambiguous_author_selection}
-
-      :nomatch ->
-        {:error, :invalid_author_selection}
+    with {:ok, {start, _}} = found <- occurrence(text, quote, 0, 1) do
+      case occurrence(text, quote, start + 1, 1) do
+        {:ok, _} -> {:error, :ambiguous_author_selection}
+        _ -> found
+      end
     end
   end
+
+  defp span(text, %{"quote" => quote, "occurrence" => n} = selector)
+       when map_size(selector) == 2 and is_binary(quote) and quote != "" and is_integer(n) and
+              n > 0,
+       do: occurrence(text, quote, 0, n)
 
   defp span(text, %{"byte_range" => [start, finish]} = selector)
        when map_size(selector) == 1 and is_integer(start) and is_integer(finish) and
@@ -60,4 +61,13 @@ defmodule NovelDomain.AuthorSelection do
        do: {:ok, {start, finish - start}}
 
   defp span(_, _), do: {:error, :invalid_author_selection}
+
+  # 从命中起点的下一字节继续，连续重复的引文也可能重叠。
+  defp occurrence(text, quote, offset, n) do
+    case :binary.match(text, quote, scope: {offset, byte_size(text) - offset}) do
+      :nomatch -> {:error, :invalid_author_selection}
+      match when n == 1 -> {:ok, match}
+      {start, _} -> occurrence(text, quote, start + 1, n - 1)
+    end
+  end
 end

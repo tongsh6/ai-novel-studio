@@ -114,6 +114,23 @@ defmodule NovelApplication.AuthorContentToolTest do
              )
   end
 
+  test "同一引文出现多次可指定出现次序，重叠字节也保持准确" do
+    text = "灯影。灯灯灯。"
+
+    choose = fn n ->
+      AuthorLiteral.materialize(
+        "world_setting",
+        %{},
+        %{"content" => %{"quote" => "灯灯", "occurrence" => n}},
+        text
+      )
+    end
+
+    assert {:ok, %{"content" => "灯灯"}, [%{"start_byte" => 12, "end_byte" => 18}]} = choose.(2)
+    assert {:error, :invalid_author_selection} = choose.(3)
+    assert {:error, :invalid_author_selection} = choose.(0)
+  end
+
   test "a free generated body, wrong author source and ambiguous or invalid byte selection cannot register" do
     text = "甲甲甲\r\n设定原文"
     {_, selected} = request([author(text)])
@@ -130,7 +147,7 @@ defmodule NovelApplication.AuthorContentToolTest do
                text
              )
 
-    assert {:error, :invalid_author_selection} =
+    assert {:error, {:ambiguous_author_selection, ["content"]}} =
              AuthorLiteral.materialize(
                "world_setting",
                %{},

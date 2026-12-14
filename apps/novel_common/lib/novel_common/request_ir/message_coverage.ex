@@ -7,6 +7,17 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   """
   alias NovelCommon.RequestIR
 
+  # 记录已经发生的操作和问答进度，不宣告一份新的主动范围。
+  @question_progress "question_progress"
+  @events [
+    @question_progress,
+    "author_decision_committed",
+    "run_transition_committed",
+    "author_question_resolved"
+  ]
+  def question_progress, do: @question_progress
+  def event?(message), do: get_in(message, [:versions, "change_reason"]) in @events
+
   @selector_keys ~w(run_id run_sequence role source_refs versions)a
   @identity_keys ~w(run_id workspace_id work_id session_id parent_turn_ref)a
   @execution_ref_keys ~w(provider_call_ref provider_run_ref)a
@@ -158,11 +169,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
         _messages,
         _owner
       )
-      when reason in [
-             "author_decision_committed",
-             "run_transition_committed",
-             "author_question_resolved"
-           ],
+      when reason in @events,
       do: false
 
   def eligible?(%{message: %{role: "scope_update"} = message, index: index}, messages, owner) do
@@ -186,11 +193,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
           if reason == "formal_context_basis_committed" do
             replacement_reason == reason
           else
-            replacement_reason not in [
-              "run_transition_committed",
-              "author_question_resolved",
-              "formal_context_basis_committed"
-            ]
+            not event?(candidate) and replacement_reason != "formal_context_basis_committed"
           end
 
         candidate.role == "scope_update" and replaces and

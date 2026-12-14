@@ -1,6 +1,6 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   AuthorChoiceType,
   DraftDelivery,
@@ -37,7 +37,11 @@ class AnswerOffer {
     const offered = available.filter((action) => AnswerOffer.matches(action, question));
     this.deliveries = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
     const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
-    this.choices = actions.filter(AnswerOffer.isChoice);
+    const effects = new Map(question.options.map((o) => [o.value, o.effect]));
+    this.choices = actions.filter(AnswerOffer.isChoice).map((action) => ({
+      action,
+      effect: action.candidate_ref ? effects.get(action.candidate_ref) : undefined,
+    }));
     this.inquire = actions.find((a) => a.response_kind === QuestionResponseKind.inquire);
     this.deferred = actions.find((a) => a.response_kind === QuestionResponseKind.defer);
     this.freeText = actions.find(
@@ -68,7 +72,11 @@ class AnswerOffer {
   private describe(question: Question, waiting: boolean) {
     if (!this.required)
       return {
-        badge: waiting ? WORKBENCH.authorQuestionDecisionNeeded : WORKBENCH.authorQuestionOptional,
+        badge: question.answer_scope
+          ? WORKBENCH.discussionOnly
+          : waiting
+            ? WORKBENCH.authorQuestionDecisionNeeded
+            : WORKBENCH.authorQuestionOptional,
         input: WORKBENCH.authorQuestionReplyPlaceholder,
         submit: WORKBENCH.authorQuestionReplyLabel,
       };
@@ -94,6 +102,7 @@ function AnswerOptions({
   setDelivery: (delivery: Delivery) => void;
 }) {
   const { deliveries, choices } = offer;
+  const explanationId = useId();
   return (
     <>
       {deliveries.length > 0 && (
@@ -115,16 +124,23 @@ function AnswerOptions({
       )}
       {choices.length > 0 && (
         <ul className={styles.choices}>
-          {choices.map((action) => (
+          {choices.map(({ action, effect }, index) => (
             <li key={action.action_id}>
               <Button
                 variant="secondary"
                 size="sm"
                 className={styles.choice}
+                aria-label={action.label}
+                aria-describedby={effect ? `${explanationId}-${index}` : undefined}
                 disabled={disabled || action.enabled === false}
                 onClick={() => onAnswer(action, action.label)}
               >
-                {action.label}
+                <span>{action.label}</span>
+                {effect && (
+                  <span className={styles.effect} id={`${explanationId}-${index}`}>
+                    {effect}
+                  </span>
+                )}
               </Button>
             </li>
           ))}
