@@ -84,11 +84,16 @@ export function ComposerDock({
       ? WORKBENCH.compactSessionResults[compactionState.operation_result]
       : null;
   const review = statusNotice && originals.length > 0 ? onCloseOriginals : undefined;
-  const notice = review ? <OriginalDraftsNotice offers={originals} /> : statusNotice ?? compactionNotice ?? runtimeNotice;
+  const notice = review ? (
+    <OriginalDraftsNotice offers={originals} />
+  ) : (
+    (statusNotice ?? compactionNotice ?? runtimeNotice)
+  );
   const positionHint = creationTarget
     ? WORKBENCH.creationPositionHint(creationTarget.relative_position)
     : null;
   const positionHintId = useId();
+  const required = openQuestions.find(({ result }) => result.author_question?.later_ref);
 
   return (
     <div className={styles.dock}>
@@ -105,57 +110,63 @@ export function ComposerDock({
         )}
 
         {!readOnlySession && openQuestions.length > 0 && (
-          <div className={styles.questions}>
-            {openQuestions.map(({ result, waiting, showQuestion, reply }) => (
-              <AgentRunAnswerPrompt
-                key={result.author_question!.question_ref}
-                result={result}
-                waiting={waiting}
-                showQuestion={showQuestion}
-                reply={reply}
-                onReplyChange={(text) =>
-                  onQuestionReplyChange(result.author_question!.question_ref, text)
-                }
-                disabled={sending || !canSend || isCancelling}
-                onAnswer={(action: QuestionAction, text: string) =>
-                  onSend({
-                    questionRef: result.author_question!.question_ref,
-                    actionId: action.action_id,
-                    candidateRef: action.candidate_ref,
-                    text,
-                  })
-                }
-              />
-            ))}
+          <div className={required ? styles.requiredQuestion : styles.questions}>
+            {(required ? [required] : openQuestions).map(
+              ({ result, waiting, showQuestion, reply }) => (
+                <AgentRunAnswerPrompt
+                  key={result.author_question!.question_ref}
+                  result={result}
+                  waiting={waiting}
+                  showQuestion={showQuestion}
+                  reply={reply}
+                  onReplyChange={(text) =>
+                    onQuestionReplyChange(result.author_question!.question_ref, text)
+                  }
+                  disabled={sending || !canSend || isCancelling || (!!required && !waiting)}
+                  onAnswer={(action: QuestionAction, text: string) =>
+                    onSend({
+                      questionRef: result.author_question!.question_ref,
+                      actionId: action.action_id,
+                      candidateRef: action.candidate_ref,
+                      text,
+                    })
+                  }
+                />
+              ),
+            )}
           </div>
         )}
 
-        <div className={styles.composerCard}>
+        <div className={required ? styles.answerControls : styles.composerCard}>
           {positionHint && (
             <p id={positionHintId} className={styles.positionHint}>
               {positionHint}
             </p>
           )}
-          <textarea
-            ref={composerRef}
-            aria-describedby={positionHint ? positionHintId : undefined}
-            className={styles.inputBox}
-            rows={2}
-            disabled={readOnlySession || !socketConnected || isCancelling}
-            value={inputText}
-            placeholder={
-              runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
-            }
-            onChange={(event) => onInputChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
-                event.preventDefault();
-                onSend();
+          {!required && (
+            <textarea
+              ref={composerRef}
+              aria-describedby={positionHint ? positionHintId : undefined}
+              className={styles.inputBox}
+              rows={2}
+              disabled={readOnlySession || !socketConnected || isCancelling}
+              value={inputText}
+              placeholder={
+                runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
               }
-            }}
-          />
+              onChange={(event) => onInputChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
+                  event.preventDefault();
+                  onSend();
+                }
+              }}
+            />
+          )}
           <div className={styles.footer}>
-            <span className={styles.hint}>{WORKBENCH.composerShortcutHint}</span>
+            <span className={styles.hint}>
+              {required ? WORKBENCH.laterPauseHint : WORKBENCH.composerShortcutHint}
+            </span>
             <div className={styles.actions}>
               {!readOnlySession && !isCompacting && !runLive && (
                 <Button
@@ -191,16 +202,18 @@ export function ComposerDock({
                       : WORKBENCH.creationStop}
                 </Button>
               ) : null}
-              <Button
-                variant="primary"
-                size="sm"
-                loading={sending}
-                disabled={!canSend || sending || isCancelling || inputText.trim() === ""}
-                leadingIcon={<Send size={13} aria-hidden="true" />}
-                onClick={() => onSend()}
-              >
-                {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
-              </Button>
+              {!required && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={sending}
+                  disabled={!canSend || sending || isCancelling || inputText.trim() === ""}
+                  leadingIcon={<Send size={13} aria-hidden="true" />}
+                  onClick={() => onSend()}
+                >
+                  {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                </Button>
+              )}
             </div>
           </div>
         </div>

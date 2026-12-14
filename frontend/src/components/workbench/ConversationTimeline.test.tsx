@@ -206,17 +206,17 @@ describe("ConversationTimeline source handoff", () => {
     const continued = render([], [], false, false, new Map(), existing, 2);
     expect(continued).toContain("继续《合成作品》的创作");
     expect(continued).toContain("梳理创作进度");
-    expect(continued).toContain("看看待采纳内容");
+    expect(continued).toContain("回看之前的稿件");
     expect(continued).not.toContain("讨论故事开篇");
 
     const pendingOnly = render([], [], false, false, new Map(), emptyOverview, 1);
     expect(pendingOnly).toContain("继续《合成作品》的创作");
-    expect(pendingOnly).toContain("看看待采纳内容");
+    expect(pendingOnly).toContain("回看之前的稿件");
     expect(pendingOnly).not.toContain("讨论故事开篇");
 
     const fresh = render([], [], false);
     expect(fresh).toContain("讨论故事开篇");
-    expect(fresh).not.toContain("看看待采纳内容");
+    expect(fresh).not.toContain("回看之前的稿件");
 
     const unknown = render([], [], false, false, new Map(), null, null);
     expect(unknown).not.toContain("讨论故事开篇");

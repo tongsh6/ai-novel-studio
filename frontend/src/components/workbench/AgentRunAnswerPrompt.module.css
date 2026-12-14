@@ -1,6 +1,8 @@
 /* Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §3–§4 */
 
 .prompt {
+  width: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
@@ -8,6 +10,18 @@
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-md);
   background-color: var(--accent-surface);
+}
+
+.content,
+.material {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+}
+
+.material {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .head {
@@ -53,6 +67,7 @@
 }
 
 .reply {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);

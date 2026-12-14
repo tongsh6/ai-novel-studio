@@ -7,6 +7,7 @@ defmodule NovelApplication.WorkDecisionTool do
   @tool WorkDecision.tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
+  @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
 
   def spec do
@@ -50,7 +51,7 @@ defmodule NovelApplication.WorkDecisionTool do
 
     edit =
       Map.merge(common, %{
-        "operation" => %{"enum" => @operations -- [@record]},
+        "operation" => %{"enum" => @operations -- [@record, @defer]},
         "target" =>
           Map.put(selection, "description", "从 read_archive 的 decisions 选择要改的那项决定，沿用其原对象和范围。")
       })
@@ -58,15 +59,19 @@ defmodule NovelApplication.WorkDecisionTool do
     item = %{
       "anyOf" => [
         object(new, ~w(operation statement scope)),
+        object(
+          Map.put(common, "operation", %{"enum" => [@defer]}),
+          ~w(operation statement scope)
+        ),
         object(edit, ~w(operation statement scope target))
       ]
     }
 
     %{
       name: @tool,
-      schema_version: @tool <> "/v3",
+      schema_version: @tool <> "/v4",
       description:
-        "作者明确说定、纠正、否定或留白时，逐项选择真实原话。每项新的人物设定都要带 subject，无需另拟小传。record 新增，改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
+        "作者明确说定、纠正、否定或留白时，逐项选择真实原话。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
       input_schema:
         object(
           %{
@@ -206,6 +211,10 @@ defmodule NovelApplication.WorkDecisionTool do
     end
   end
 
+  defp change(@defer, item, text, area, source, _, _)
+       when not is_map_key(item, "target") and not is_map_key(item, "subject"),
+       do: {:ok, WorkDecision.defer(text, area, source)}
+
   defp change(@record, item, text, area, source, input, context) do
     with false <- Map.has_key?(item, "target"),
          {:ok, subject} <- subject(item["subject"], {input, source}, context) do
@@ -226,7 +235,7 @@ defmodule NovelApplication.WorkDecisionTool do
          _input,
          %{work_id: work} = context
        )
-       when not is_map_key(item, "subject") do
+       when op != @defer and not is_map_key(item, "subject") do
     with {:ok, basis} <- resolve(target, [@facet], context),
          %WorkDecision{scope: ^area} = current <- WorkDecisionRepo.find(work, basis["ref"]),
          true <- current.version == basis["version"] do

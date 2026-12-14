@@ -1,5 +1,6 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
+import { QuestionResponseKind } from "../../lib/schemas";
 import { WORKBENCH } from "../../lib/copy";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
@@ -37,59 +38,92 @@ export function AgentRunAnswerPrompt({
   );
   const choices = actions.filter(
     (action): action is Action & { label: string } =>
-      action.response_kind === "choice" &&
+      action.response_kind === QuestionResponseKind.choice &&
       typeof action.label === "string" &&
       action.label.trim() !== "",
   );
+  const inquire = actions.find((action) => action.response_kind === QuestionResponseKind.inquire);
+  const deferred = actions.find((action) => action.response_kind === QuestionResponseKind.defer);
+  const required = !!question.later_ref;
   const freeText = actions.find(
-    (action) => action.response_kind === "free_text" && action.enabled !== false,
+    (action) => action.response_kind === QuestionResponseKind.free_text && action.enabled !== false,
   );
 
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
-      <div className={styles.head}>
-        <div className={styles.headMeta}>
-          <Badge tone="tentative">
-            {waiting ? WORKBENCH.authorQuestionDecisionNeeded : WORKBENCH.authorQuestionOptional}
-          </Badge>
-          <span className={styles.brief}>
-            {showQuestion ? question.question : WORKBENCH.authorQuestionAnswerModeLabel}
-          </span>
+      <div className={required ? styles.material : styles.content}>
+        <div className={styles.head}>
+          <div className={styles.headMeta}>
+            <Badge tone="tentative">
+              {required
+                ? WORKBENCH.authorQuestionRequired
+                : waiting
+                  ? WORKBENCH.authorQuestionDecisionNeeded
+                  : WORKBENCH.authorQuestionOptional}
+            </Badge>
+            <span className={styles.brief}>
+              {required || showQuestion
+                ? question.question
+                : WORKBENCH.authorQuestionAnswerModeLabel}
+            </span>
+          </div>
         </div>
+        {(choices.length > 0 || deferred) && (
+          <div className={styles.choices}>
+            {choices.map((action) => (
+              <Button
+                key={action.action_id}
+                variant="secondary"
+                size="sm"
+                className={styles.choice}
+                disabled={disabled || action.enabled === false}
+                onClick={() => onAnswer(action, action.label)}
+              >
+                {action.label}
+              </Button>
+            ))}
+            {deferred && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled || deferred.enabled === false}
+                onClick={() => onAnswer(deferred, deferred.label ?? WORKBENCH.questionLater)}
+              >
+                {WORKBENCH.questionLater}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
-      {choices.length > 0 && (
-        <div className={styles.choices}>
-          {choices.map((action) => (
-            <Button
-              key={action.action_id}
-              variant="secondary"
-              size="sm"
-              className={styles.choice}
-              disabled={disabled || action.enabled === false}
-              onClick={() => onAnswer(action, action.label)}
-            >
-              {action.label}
-            </Button>
-          ))}
-        </div>
-      )}
       {freeText ? (
         <div className={styles.reply}>
           <Textarea
             rows={2}
-            aria-label={WORKBENCH.authorQuestionReplyLabel}
-            placeholder={WORKBENCH.authorQuestionReplyPlaceholder}
+            aria-label={required ? WORKBENCH.laterAnswerHint : WORKBENCH.authorQuestionReplyLabel}
+            placeholder={
+              required ? WORKBENCH.laterAnswerHint : WORKBENCH.authorQuestionReplyPlaceholder
+            }
             value={reply}
             disabled={disabled}
             onChange={(event) => onReplyChange(event.target.value)}
           />
+          {inquire && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={disabled || inquire.enabled === false || !reply.trim()}
+              onClick={() => onAnswer(inquire, reply)}
+            >
+              {WORKBENCH.laterCheck}
+            </Button>
+          )}
           <Button
-            variant="secondary"
+            variant={required ? "primary" : "secondary"}
             size="sm"
             disabled={disabled || reply.trim() === ""}
             onClick={() => onAnswer(freeText, reply)}
           >
-            {WORKBENCH.authorQuestionReplyLabel}
+            {required ? WORKBENCH.authorQuestionResume : WORKBENCH.authorQuestionReplyLabel}
           </Button>
         </div>
       ) : (

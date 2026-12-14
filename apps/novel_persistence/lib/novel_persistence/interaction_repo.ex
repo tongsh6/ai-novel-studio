@@ -122,6 +122,8 @@ defmodule NovelPersistence.InteractionRepo do
     else
       Enum.reduce_while(matched, {:ok, []}, fn {row, result, question, resolution},
                                                {:ok, saved} ->
+        NovelPersistence.WorkDecisionRepo.commit_reply!(work_id, session_id, resolution, question)
+
         updated =
           result
           |> Map.put(

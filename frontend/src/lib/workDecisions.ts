@@ -1,5 +1,6 @@
 import {
   WorkDecisionActionKind as Kind,
+  WorkDecisionOperation,
   type WorkDecision,
   type WorkDecisionAction,
   type WorkDecisionReceipt,
@@ -33,6 +34,9 @@ export type DecisionRow = {
   key: string;
   statement: string;
   origin?: string;
+  later?: boolean;
+  question?: string;
+  options?: string[];
   mentioned?: boolean;
   person?: string;
   scope?: WorkDecision["scope"];
@@ -45,7 +49,7 @@ export function characterRef(id: string) {
   return "character:" + id;
 }
 
-type Search = { search: string } | { target: string; mention?: string };
+type Search = { search: string } | { target: string; mention?: string } | { later: true };
 export type DecisionSelection = { refs: string[] } | (Search & { page: number });
 
 // 引用可以确认对象，称呼只能帮助查找。两种结果在同一位置分开标识。
@@ -53,6 +57,9 @@ export class DecisionLookup {
   private readonly filter: Search;
   private constructor(filter: Search) {
     this.filter = filter;
+  }
+  static later() {
+    return new DecisionLookup({ later: true });
   }
   static search(text: string) {
     return new DecisionLookup({ search: text.trim() });
@@ -113,13 +120,23 @@ export class WorkDecisionBook {
   private row(
     item: Pick<
       WorkDecision,
-      "decision_ref" | "revision_ref" | "statement" | "scope" | "operation" | "subject"
+      | "decision_ref"
+      | "revision_ref"
+      | "statement"
+      | "scope"
+      | "operation"
+      | "subject"
+      | "question"
+      | "options"
     >,
   ): DecisionRow {
     const now = this.current?.get(item.decision_ref);
     const base = {
       key: item.decision_ref,
       statement: item.statement,
+      later: item.operation === WorkDecisionOperation.defer,
+      question: item.question,
+      options: item.options,
       scope: item.scope,
       person: subjectLabel(item),
     };

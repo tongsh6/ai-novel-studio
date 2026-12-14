@@ -6,6 +6,7 @@ defmodule NovelApplication.WorkDecisionBatch do
   alias NovelCommon.RequestIR.Observation
 
   @tool WorkDecision.tool()
+  @defer WorkDecision.defer_operation()
   defstruct by_call: %{}, receipts: [], changes: []
 
   def prepare(calls, context) do
@@ -33,7 +34,7 @@ defmodule NovelApplication.WorkDecisionBatch do
     current =
       case status do
         :committed -> item
-        :replayed -> WorkDecisionRepo.find(item.source["work_id"], item.ref)
+        :replayed -> WorkDecisionRepo.latest(item.source["work_id"], item.ref)
       end
 
     receipt =
@@ -76,7 +77,8 @@ defmodule NovelApplication.WorkDecisionBatch do
     results = Map.fetch!(batch.by_call, id)
 
     refs =
-      for %{"decision_ref" => ref, "revision_ref" => version, "active" => true} <- results,
+      for %{"decision_ref" => ref, "revision_ref" => version, "active" => true} = item <- results,
+          item["operation"] != @defer,
           do: %{"ref" => ref, "material_version" => version}
 
     data = %{"tool" => @tool, "facts" => results}

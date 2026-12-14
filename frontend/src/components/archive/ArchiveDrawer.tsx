@@ -22,7 +22,6 @@ import {
   COMMON,
   PROFILE,
   PEOPLE,
-  WORK_DECISIONS,
   bookPlanSummary,
   settingTypeName,
 } from "../../lib/copy";
@@ -80,7 +79,7 @@ export interface ArchiveDrawerProps {
   prepareDiscussion?: (text: string) => void;
   hasDraft?: boolean;
   pendingAdoptions: AdoptionInboxEntry[];
-  pendingDecisionCount: number;
+  currentQuestions?: string[];
   adoptionReady: boolean;
   structureActionsReady: boolean;
   onCorrectChapter?: (action: StructureCorrectionAction) => void;
@@ -99,7 +98,7 @@ export function ArchiveDrawer({
   prepareDiscussion,
   hasDraft,
   pendingAdoptions,
-  pendingDecisionCount,
+  currentQuestions,
   adoptionReady,
   structureActionsReady,
   onCorrectChapter,
@@ -175,12 +174,7 @@ export function ArchiveDrawer({
             {ARCHIVE.tabSettings}
             {counts?.settings ? " " + counts.settings : ""}
           </TabsTrigger>
-          <TabsTrigger value="pending" accent={adoptionReady && pendingDecisionCount > 0}>
-            {ARCHIVE.tabPending}
-            {adoptionReady && pendingDecisionCount > 0
-              ? ` · ${WORK_DECISIONS.pending(pendingDecisionCount)}`
-              : ""}
-          </TabsTrigger>
+          <TabsTrigger value="pending">{ARCHIVE.tabPending}</TabsTrigger>
         </TabsList>
 
         <div className={styles.content} ref={contents}>
@@ -362,7 +356,9 @@ export function ArchiveDrawer({
           <TabsContent value="pending">
             <DecisionShelf
               controller={decisions}
-              hasProposals={!!people.focus || pendingAdoptions.length > 0}
+              currentQuestions={currentQuestions}
+              focused={!!people.focus}
+              hasProposals={pendingAdoptions.length > 0}
             >
               {people.focus && (
                 <FocusedDrafts

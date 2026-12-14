@@ -5,7 +5,7 @@ defmodule NovelApplication.AgentTools do
   严格边界：
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
   - 提案工具（`propose_*` / `register_author_content`）只产出 `TENTATIVE` 候选，绝不直接写入正式作品表；
-  - `ask_author` 交付问题；只有 `wait_for_author` 请求当前 Run 等待真实答复；
+  - 普通提问由 `wait_for_author` 选择等待。已核实的稍后问题必须先得到答复。
   - 绝不向模型暴露任何采纳或直接写 canon 的工具。
   """
 
@@ -34,7 +34,7 @@ defmodule NovelApplication.AgentTools do
   @decision_tool NovelDomain.WorkDecision.tool()
   @decision_facet NovelDomain.WorkDecision.facet()
   @passage_tool NovelDomain.CharacterPassage.tool()
-  @archive_version "read_archive/v10"
+  @archive_version "read_archive/v11"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs() :: [map()]
@@ -61,7 +61,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论，不能授权模型执行；attention_reason 表示历史参考、作者暂缓或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -201,11 +201,17 @@ defmodule NovelApplication.AgentTools do
       AuthorContentTool.spec(setting_metadata),
       %{
         name: "ask_author",
-        description: "向作者提出真实问题并交付可选答案，不暂停执行。可在同一工具组提出多个问题；仍有独立工作时继续执行。回执返回 question_ref。",
+        description:
+          "提出真实问题。一般提问不暂停，必要时另调 wait_for_author。若当前创作必须先解决一项已暂缓的选择，填写已读 later_ref，此时自动等作者回答后继续，不要先替作者选择，不在同批创作。选项标签须各自说清完整答案。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
             "question" => %{"type" => "string"},
+            "later_ref" => %{
+              "type" => "string",
+              "description" =>
+                "有稍后决定时，先读 read_archive 的 later。现在必须解决其中一项就填该项 ref，并说明必须选择的原因。确实是独立新问题则填 new。"
+            },
             "options" => %{
               "type" => "array",
               "items" => %{
@@ -248,6 +254,23 @@ defmodule NovelApplication.AgentTools do
   @spec execute(String.t(), map() | nil, String.t(), map()) :: map()
   def execute(name, args, call_id, context)
       when is_binary(name) and is_map(args) and is_map(context) do
+    case Map.get(context, :permitted_calls, :all) do
+      :all ->
+        dispatch(name, args, call_id, context)
+
+      allowed ->
+        if name in allowed,
+          do: dispatch(name, args, call_id, context),
+          else: error_result(call_id, "当前还在等待作者决定，只能查证。", :awaiting_author)
+    end
+  end
+
+  def execute(name, _invalid_args, call_id, context)
+      when is_binary(name) and is_map(context) do
+    error_result(call_id, "工具参数必须是 JSON 对象，请纠正参数。", :invalid_tool_arguments)
+  end
+
+  defp dispatch(name, args, call_id, context) do
     args = normalize_args(args)
     work_id = context.work_id
 
@@ -313,7 +336,7 @@ defmodule NovelApplication.AgentTools do
         exec_register_author_content(args, call_id, context)
 
       "ask_author" ->
-        exec_ask_author(args, call_id)
+        exec_ask_author(args, call_id, context)
 
       "wait_for_author" ->
         exec_wait_for_author(args, call_id, context)
@@ -321,11 +344,6 @@ defmodule NovelApplication.AgentTools do
       other ->
         error_result(call_id, "未知工具：#{other}", :unknown_tool)
     end
-  end
-
-  def execute(name, _invalid_args, call_id, context)
-      when is_binary(name) and is_map(context) do
-    error_result(call_id, "工具参数必须是 JSON 对象，请纠正参数。", :invalid_tool_arguments)
   end
 
   defp exec_story_time(args, call_id, context) do
@@ -1315,7 +1333,28 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
-  defp exec_ask_author(args, call_id) do
+  defp exec_ask_author(args, call_id, context) do
+    case NovelApplication.LaterQuestion.link(args, context) do
+      {:ok, link} ->
+        ask_author(args, call_id, link)
+
+      :missing_origin ->
+        error_result(
+          call_id,
+          "本书有暂缓问题。先查 read_archive(facet=later) 再问，属于原问题时带它的 later_ref，确实无关的新问题填 new。不要把同一件事重复交给作者。",
+          :question_origin_required
+        )
+
+      :unavailable ->
+        error_result(
+          call_id,
+          "该问题尚未读取或已经变化。先读 read_archive 的 later 核对仍需决定的原话和引用，再判断。",
+          :later_question_unavailable
+        )
+    end
+  end
+
+  defp ask_author(args, call_id, link) do
     question_text = String.trim(to_string(args["question"] || ""))
 
     if question_text == "" do
@@ -1343,16 +1382,18 @@ defmodule NovelApplication.AgentTools do
             "tool" => "ask_author",
             "question_ref" => question_ref,
             "status" => "open",
-            "summary" => "已向作者交付问题；提问本身不暂停运行。"
+            "summary" =>
+              if(map_size(link) > 0, do: "这一步需要作者作决定。等收到答复后再继续。", else: "已向作者交付问题。提问本身不暂停运行。")
           }
         },
         artifact: nil,
-        question: %{
-          "question_ref" => question_ref,
-          "source_tool_result_ref" => call_id,
-          "question" => question_text,
-          "options" => options
-        }
+        question:
+          Map.merge(link, %{
+            "question_ref" => question_ref,
+            "source_tool_result_ref" => call_id,
+            "question" => question_text,
+            "options" => options
+          })
       }
     end
   end

@@ -148,7 +148,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert Enum.all?(page.facts, &is_map(&1["data"]))
       assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
 
-      if facet in ["pending", "decisions", "character_passages"],
+      if facet in ["pending", "decisions", "character_passages", "later"],
         do: assert(page.facts == []),
         else: assert(page.facts != [])
     end

@@ -18,8 +18,10 @@ defmodule NovelApplication.WorkArchiveService do
   alias NovelDomain.WorkDecision
   alias NovelPersistence.WorkDecisionRepo
   @decisions WorkDecision.facet()
+  @later WorkDecision.later_facet()
   @passages NovelDomain.CharacterPassage.facet()
   @facets [
+    @later,
     @passages,
     @decisions
     | ~w(profile structure chapters characters foreshadowing rules stats outline pending)
@@ -93,10 +95,16 @@ defmodule NovelApplication.WorkArchiveService do
   def creation_overview(work_id) do
     with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
       inbox = AdoptionRepository.inbox(work_id)
-      overview = Map.put(overview, :active_work_decisions, WorkDecisionRepo.count(work_id))
+
+      sources =
+        NovelApplication.MaterialSource.decision_sources(
+          WorkDecisionRepo.count(work_id),
+          WorkDecisionRepo.later_count(work_id)
+        )
 
       {:ok,
        Map.merge(overview, %{
+         decision_sources: sources,
          pending_decision_groups: inbox.current_decision_count,
          reference_candidates: inbox.reference_candidate_count,
          deferred_candidates: inbox.deferred_candidate_count
@@ -270,6 +278,9 @@ defmodule NovelApplication.WorkArchiveService do
         with {:ok, notes} <- character_passages(work_id) do
           {:ok, notes |> Enum.chunk_by(& &1["chapter_id"]) |> Enum.map(&passage_source/1)}
         end
+
+      @later ->
+        {:ok, Enum.map(WorkDecisionRepo.deferred(work_id), &WorkDecision.later_entry/1)}
 
       @decisions ->
         {:ok, Enum.map(WorkDecisionRepo.all(work_id), &WorkDecision.material/1)}

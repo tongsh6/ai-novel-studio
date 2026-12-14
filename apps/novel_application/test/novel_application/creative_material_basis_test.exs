@@ -141,7 +141,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         })
 
       assert {:ok, obs} = AgentTools.archive_observation(page, request_args, selected, call)
-      {"read_archive", request_args, "read_archive/v10", obs}
+      {"read_archive", request_args, "read_archive/v11", obs}
     end
 
     assert {:ok, first} = WorkArchiveService.outline_page(snapshot, ref, 0)
@@ -425,7 +425,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
                    facet
                  )
 
-        {"read_archive", %{"facet" => facet}, "read_archive/v10", obs}
+        {"read_archive", %{"facet" => facet}, "read_archive/v11", obs}
       end
 
     {_, actual} = request(reads)
@@ -485,7 +485,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = AgentTools.archive_observation(page, args, nil, "assets")
     refute Map.has_key?(obs.content, "summary")
     assert obs.coverage["kind"] == "archive_fact_range"
-    {_, actual} = request([{"read_archive", args, "read_archive/v10", obs}])
+    {_, actual} = request([{"read_archive", args, "read_archive/v11", obs}])
 
     assert {:ok, [basis]} =
              CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:a")])
@@ -562,7 +562,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {first, {:ok, obs}} = page_read.(0, nil, entries)
     assert first.next_offset > 0
     assert first.refs == []
-    {_, first_selected} = request([{"read_archive", args, "read_archive/v10", obs}])
+    {_, first_selected} = request([{"read_archive", args, "read_archive/v11", obs}])
 
     assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
              CreativeMaterialBasis.bind("work", first_selected, [
@@ -578,7 +578,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              page_read.(first.next_offset, first_selected, modified)
 
     reads =
-      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v10", obs}]}, fn
+      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v11", obs}]}, fn
         {nil, _} ->
           nil
 
@@ -587,13 +587,13 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
           {page, {:ok, observation}} = page_read.(offset, selected, entries)
 
           read =
-            {"read_archive", Map.put(args, "offset", offset), "read_archive/v10", observation}
+            {"read_archive", Map.put(args, "offset", offset), "read_archive/v11", observation}
 
           {read, {page.next_offset, previous ++ [read]}}
       end)
       |> Enum.to_list()
 
-    all = [{"read_archive", args, "read_archive/v10", obs} | reads]
+    all = [{"read_archive", args, "read_archive/v11", obs} | reads]
     facts = Enum.flat_map(all, fn {_, _, _, observation} -> observation.content["facts"] end)
     parts = Enum.filter(facts, &(&1["ref"] == "character:long"))
     assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))

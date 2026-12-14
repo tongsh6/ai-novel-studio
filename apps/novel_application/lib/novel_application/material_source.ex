@@ -15,6 +15,7 @@ defmodule NovelApplication.MaterialSource do
   @passage_tool NovelDomain.CharacterPassage.tool()
   @decision_facet WorkDecision.facet()
   @kind WorkDecision.kind()
+  @adjust WorkDecision.adjust_operation()
 
   @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
   def key(%{content: %{"tool" => @decision_tool}, source_refs: [_ | _] = refs}),
@@ -115,7 +116,26 @@ defmodule NovelApplication.MaterialSource do
 
   defp status(_, _), do: "unavailable"
 
+  @doc "概况只指路。已定的回答和暂缓的问题都可能还没写进正文。"
+  def decision_sources(settled, later) do
+    for {facet, count, meaning} <- [
+          {@decision_facet, settled, "本书已有作者决定，可能尚未写入正文。核对作者已定的安排时请查这里。"},
+          {WorkDecision.later_facet(), later, "作者明确推迟的选择。查证当前目标是否必须先解决其中一项。"}
+        ],
+        count > 0 do
+      Map.merge(archive(facet), %{"count" => count, "meaning" => meaning})
+    end
+  end
+
   @doc "已提交的作者动作只说明变化；当前内容由普通档案读取提供。"
+  def guide(%{"material_kind" => @kind, "target_ref" => ref, "operation" => @adjust} = fact),
+    do:
+      Map.put(
+        fact,
+        "reread",
+        path("read_archive", %{"facet" => @decision_facet, "target_ref" => ref})
+      )
+
   def guide(%{"material_kind" => @kind} = fact),
     do: Map.put(fact, "reread", archive(WorkDecision.facet()))
 

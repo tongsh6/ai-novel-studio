@@ -30,6 +30,16 @@
   flex: 1;
   min-width: 0;
 }
+.topic {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+}
+.options {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-5);
+  color: var(--fg-secondary);
+  font-size: var(--text-sm);
+}
 .tools,
 .state,
 .scope,

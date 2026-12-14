@@ -7,6 +7,8 @@ defmodule NovelDomain.WorkDecision do
   @kind "work_decision"
   @prefix @kind <> ":"
   @record "record"
+  @defer "defer"
+  @later "later"
   @adjust "adjust"
   @withdraw "withdraw"
   @facet "decisions"
@@ -33,16 +35,23 @@ defmodule NovelDomain.WorkDecision do
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record
-  def operations, do: [@record, @adjust, @withdraw]
+  def operations, do: [@record, @adjust, @withdraw, @defer]
+  def defer_operation, do: @defer
+  def later_facet, do: @later
   def active?(%__MODULE__{operation: operation}), do: operation != @withdraw
 
-  def record(statement, subject, scope, source) do
+  def record(statement, subject, scope, source),
+    do: open(@record, statement, subject, scope, source)
+
+  def defer(statement, scope, source), do: open(@defer, statement, nil, scope, source)
+
+  defp open(operation, statement, subject, scope, source) do
     id = ID.uuid()
 
     %__MODULE__{
       ref: @prefix <> id,
       version: id,
-      operation: @record,
+      operation: operation,
       statement: statement,
       subject: subject,
       scope: scope,
@@ -68,13 +77,21 @@ defmodule NovelDomain.WorkDecision do
            decision
            | operation: op,
              statement: if(op == @adjust, do: text, else: decision.statement),
-             source: source,
+             source: include_question(source, decision),
              key: source_key(source),
              previous: decision.version,
              version: ID.uuid()
          }}
     end
   end
+
+  defp include_question(source, %{operation: @defer, statement: topic}),
+    do: Map.put_new(source, "question", topic)
+
+  defp include_question(source, %{source: %{"question" => question}}),
+    do: Map.put(source, "question", question)
+
+  defp include_question(source, _), do: source
 
   @doc "同次提交的原话或改口目标只用于收拢回执，不代替提交和取材资格。"
   def receipt_source(source, target) do
@@ -101,6 +118,16 @@ defmodule NovelDomain.WorkDecision do
   defp key(value),
     do: @prefix <> AuthorLiteral.hash(:erlang.term_to_binary(value, [:deterministic]))
 
+  # 一次问题答复已经在作者提交时生效。后来模型从同一输入选择整句，沿用实际答复的回执。
+  def same_change?(
+        %__MODULE__{operation: @adjust, source: %{"question_ref" => id, "question" => _}} = stored,
+        %__MODULE__{operation: @record, source: %{"question_ref" => id}} = proposal
+      )
+      when is_binary(id) do
+    stored.key == proposal.key and stored.statement == proposal.statement and
+      stored.scope == proposal.scope and stored.subject == proposal.subject
+  end
+
   def same_change?(a, b) do
     a.key == b.key and a.operation == b.operation and a.previous == b.previous and
       a.statement == b.statement and a.scope == b.scope and a.subject == b.subject and
@@ -121,11 +148,33 @@ defmodule NovelDomain.WorkDecision do
 
   def competes?(a, b), do: overlaps?(a, b) or (a.ref == b.ref and a.previous == b.previous)
 
+  @doc "未决原话只供发现和重提，不提供可用作正式材料的版本。"
+  def later_entry(%__MODULE__{operation: @defer} = item) do
+    %{
+      "ref" => item.ref,
+      "revision_ref" => item.version,
+      "data" =>
+        Map.merge(
+          %{"statement" => item.statement, "scope" => item.scope},
+          Map.take(item.source, ["options"])
+        )
+    }
+  end
+
+  defp with_question(values, %{source: %{"question" => question}}),
+    do: Map.put(values, "question", question)
+
+  defp with_question(values, _), do: values
+
   def material(item) do
     %{
       "ref" => item.ref,
       "material_version" => item.version,
-      "data" => %{"statement" => item.statement, "subject" => item.subject, "scope" => item.scope}
+      "data" =>
+        with_question(
+          %{"statement" => item.statement, "subject" => item.subject, "scope" => item.scope},
+          item
+        )
     }
   end
 
@@ -138,6 +187,8 @@ defmodule NovelDomain.WorkDecision do
       "subject" => item.subject,
       "scope" => item.scope
     }
+    |> with_question(item)
+    |> Map.merge(Map.take(item.source, ["options"]))
   end
 
   @doc "给当前会话提供刚刚生效的变更。回执按版本交付，历史回执不等于材料授权。"
@@ -149,9 +200,13 @@ defmodule NovelDomain.WorkDecision do
       "target_ref" => item.ref,
       "operation" => item.operation,
       "scope" => item.scope,
-      "effect" => if(active?(item), do: "本书作者已调整这项取舍", else: "本书作者已撤销这项取舍，不再按旧版执行")
+      "effect" => effect(item)
     }
   end
+
+  defp effect(%{operation: @withdraw}), do: "本书作者已撤销这项取舍，不再按旧版执行"
+  defp effect(%{source: %{"question" => _}}), do: "作者已回答这个稍后决定的问题，答复已作为本书取舍生效，请继续完成原请求。"
+  defp effect(_), do: "本书作者已调整这项取舍"
 
   def fact(item) do
     Map.merge(statement_view(item), %{

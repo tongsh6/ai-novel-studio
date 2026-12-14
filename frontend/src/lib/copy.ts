@@ -171,7 +171,7 @@ export const WORKBENCH = {
   sessionWelcomeTitle: (workTitle: string) => `《${workTitle}》的新会话`,
   continueWelcomeTitle: (workTitle: string) => `继续《${workTitle}》的创作`,
   welcomeDescription:
-    "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。需要你决定的作品变更会以待采纳候选呈现，经你确认后才会写入作品档案。",
+    "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。需要你决定时可以直接回答，也可以先放一放。正式改稿由你确认。",
   hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }, pendingCount: number) =>
     overview.profile_configured || overview.volume_positions > 0 || overview.chapter_positions > 0 ||
     overview.characters > 0 || overview.memory_items > 0 || pendingCount > 0,
@@ -185,7 +185,7 @@ export const WORKBENCH = {
         { label: "梳理创作进度", prompt: "咱们之前写到哪儿了？帮我捋一下。" },
         { label: "聊聊接下来的方向", prompt: "我们接下来可以怎么写？" },
         ...(pendingCount !== null && pendingCount > 0
-          ? [{ label: "看看待采纳内容", prompt: "之前还有哪些内容没定下来？帮我看看。" }]
+          ? [{ label: "回看之前的稿件", prompt: "我们之前留了哪些写法？先看看，不改作品。" }]
           : []),
       ];
     }
@@ -508,6 +508,14 @@ export const WORKBENCH = {
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
   authorQuestionAnswerModeOnlyChoices: "请选择上方选项。",
   authorQuestionReplyLabel: "回复此问题",
+  authorQuestionResume: "回答并继续",
+  authorQuestionRequired: "需要先决定",
+  laterPauseHint: "这一步要等你决定。可以停止本轮，原问题会保留。",
+  authorQuestionDeferred: "已放到稍后决定",
+  questionLater: "稍后决定",
+  laterCheck: "先查证",
+  laterHistory: "重新讨论之前搁下的问题",
+  laterAnswerHint: "输入问题先查证，或写下你的决定…",
   authorQuestionReplyPlaceholder: "输入对此问题的答复…",
 
   // Transcript Compaction
@@ -633,11 +641,18 @@ export const WORK_DECISIONS = {
   mentioned: "按字样找到，尚未确认归属",
   previous: "上一页",
   next: "下一页",
-  choices: "待选方案",
+  choices: "查看原稿",
+  later: "稍后决定",
+  answeredTopic: "当时的问题",
+  laterEmpty: "还没有暂缓的问题。",
+  currentQuestion: "现在需要决定的问题已在对话下方展开。",
+  answer: "现在决定",
+  settle: "确定",
+  answerLabel: "写下你的决定",
+  leave: "不再考虑",
   related: "相关取舍",
   find: "查找已定取舍",
   noMatch: "没有找到相关取舍。",
-  pending: (count: number) => `待选 ${count}`,
   feedback: "本次取舍",
   remembered: (count: number) => `已记住 ${count} 项取舍`,
   chapterScope: (title?: string) => (title ? `仅《${title}》` : "仅限指定章节"),

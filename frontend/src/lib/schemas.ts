@@ -263,6 +263,7 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
 });
 export type AdoptionInboxEntry = z.infer<typeof AdoptionInboxEntrySchema>;
 
+export const QuestionResponseKind = z.enum(["choice", "free_text", "defer", "inquire"]).enum;
 export const AuthorChoiceActionSchema = z.union([
   z
     .object({
@@ -284,14 +285,15 @@ export const AuthorChoiceActionSchema = z.union([
     .object({
       action_id: z.string().min(1),
       action_type: z.literal("author_choice"),
-      label_key: z.literal("author_question.reply"),
+      label_key: z.enum(["author_question.reply", "author_question.defer", "author_question.inquire"]),
+      label: z.string().optional(),
       source_turn_ref: z.string(),
       target_ref: z.string(),
       enabled: z.boolean().optional(),
       idempotency_key: z.string(),
       question_ref: z.string().min(1),
       expected_goal_version: z.number().int().gte(1),
-      response_kind: z.literal("free_text"),
+      response_kind: z.enum(["free_text", "defer", "inquire"]),
     })
     .strict(),
 ]);
@@ -383,11 +385,14 @@ export const WorkDecisionScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("work") }),
   z.object({ kind: z.literal("chapter"), ref: z.string(), title: z.string().optional() }),
 ]);
+export const WorkDecisionOperation = z.enum(["record", "adjust", "withdraw", "defer"]).enum;
 const WorkDecisionValuesSchema = z.object({
   decision_ref: z.string().min(1),
   revision_ref: z.string().min(1),
   statement: z.string(),
-  operation: z.enum(["record", "adjust", "withdraw"]),
+  operation: z.enum(WorkDecisionOperation),
+  question: z.string().optional(),
+  options: z.array(z.string()).optional(),
   subject: WorkDecisionSubjectSchema,
   scope: WorkDecisionScopeSchema,
 });
@@ -456,7 +461,7 @@ export const TurnResultV3Schema = z
           idempotency_key: z.string().optional(),
           question_ref: z.string().min(1).optional(),
           expected_goal_version: z.number().int().gte(1).optional(),
-          response_kind: z.enum(["choice", "free_text"]).optional(),
+          response_kind: z.enum(QuestionResponseKind).optional(),
           label: z.string().min(1).optional(),
         }),
       )
@@ -523,6 +528,8 @@ export const TurnResultV3Schema = z
         goal_version: z.number().int().gte(1),
         source_turn_ref: z.string().min(1),
         question: z.string().min(1),
+        later_ref: z.string().min(1).optional(),
+        later_version: z.string().min(1).optional(),
         options: z.array(
           z
             .object({
@@ -535,7 +542,7 @@ export const TurnResultV3Schema = z
         ),
         status: z.enum(["open", "answered", "closed"]),
         close_reason: z
-          .enum(["answered", "superseded", "cancelled", "terminal", "runtime_lost"])
+          .enum(["answered", "deferred", "superseded", "cancelled", "terminal", "runtime_lost"])
           .nullable()
           .optional(),
         provider_call_ref: z.string().min(1),

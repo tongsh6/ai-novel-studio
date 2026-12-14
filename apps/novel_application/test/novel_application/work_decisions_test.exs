@@ -696,6 +696,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     summary = WorkArchiveService.overview(work, session)
     refute Map.has_key?(summary, :active_work_decisions)
     assert WorkDecisionRepo.count(work) == 3
+    [_, %{blocks: [base]}] = NovelApplication.SessionHistory.minimal_base_messages(work, "new")
+
+    assert [%{"tool" => "read_archive", "arguments" => %{"facet" => "decisions"}, "count" => 3}] =
+             base.content["facts"]["work"]["overview"]["decision_sources"]
+
+    refute inspect(base) =~ "沈怀舟"
     refute Map.has_key?(summary, :main_outline_text)
     refute inspect(summary) =~ "沈怀舟"
 

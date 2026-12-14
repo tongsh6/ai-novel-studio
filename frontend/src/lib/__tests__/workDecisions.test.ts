@@ -26,6 +26,29 @@ const current = WorkDecisionSchema.parse({
 });
 
 describe("作品取舍", () => {
+  it("稍后事项保留所指，作者回答后原回执显示已经决定", () => {
+    const topic = "船家是否答应改期？";
+    const open = WorkDecisionSchema.parse({ ...current, operation: "defer", statement: topic });
+    const then = WorkDecisionReceiptSchema.parse({ ...open, outcome: "committed", active: true });
+    const lookup = DecisionLookup.later();
+    expect(lookup.page(0)).toEqual({ later: true, page: 0 });
+    expect(new WorkDecisionBook([open]).forMessage([then])).toMatchObject([
+      { later: true, status: "active" },
+    ]);
+    const answer = WorkDecisionSchema.parse({
+      ...current,
+      operation: "adjust",
+      revision_ref: "second",
+      question: topic,
+      statement: "他答应了。",
+      available_actions: [],
+    });
+    const updated = new WorkDecisionBook([answer]);
+    expect(updated.forMessage([then])).toMatchObject([{ status: "changed" }]);
+    expect(updated.entries(DecisionLookup.search(""))).toMatchObject([
+      { question: topic, later: false },
+    ]);
+  });
   it("省略主语的原话仍看得出说的是谁，开写前已按人物编号查阅", () => {
     const item = WorkDecisionSchema.parse({
       ...current,

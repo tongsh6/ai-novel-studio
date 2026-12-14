@@ -588,6 +588,290 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert answered == ["answered", "answered"]
   end
 
+  test "暂缓的选择在新会话可求证。查过但无关时照常创作，相关时先等真实答复再继续", %{work: work} do
+    alias NovelApplication.WorkSessionService
+    alias NovelCommon.RequestIR
+    topic = "船家有没有答应改期，稍后再决定。"
+    input = "舱里只剩一盏灯。" <> topic
+
+    Stub.set_handler(fn ir ->
+      if "later" in RequestIR.call_ids(ir.messages) do
+        {:ok, %{content: "已留待稍后。", tool_calls: []}}
+      else
+        item = %{
+          "operation" => "defer",
+          "statement" => %{"quote" => topic},
+          "scope" => %{"kind" => "work"}
+        }
+
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "later",
+               name: "identify_author_decisions",
+               arguments: %{
+                 "author_content_source_ref" => "author_input:choice",
+                 "items" => [item]
+               }
+             }
+           ]
+         }}
+      end
+    end)
+
+    {:ok, first} = run_turn(%{work_id: work.id, turn_id: "choice", text: input})
+    await_idle({work.id, first.session_id})
+
+    assert {:ok, %{facts: [%{"ref" => ref, "data" => %{"statement" => ^topic}}]}} =
+             WorkArchiveService.read(work.id, "later")
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
+    {:ok, other} = WorkService.create(%{title: "别处"})
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(other.id, "later")
+    # 仅凭概况或模型自报的编号不能把原问题丢掉或替作者改掉它。
+    question = %{"question" => "明早船家来吗？"}
+
+    for args <- [question, Map.put(question, "later_ref", ref)] do
+      result =
+        NovelApplication.AgentTools.execute("ask_author", args, "no-read", %{work_id: work.id})
+
+      assert result.question == nil and result.observation.status == "unavailable"
+    end
+
+    {:ok, fresh} = WorkSessionService.create(work.id)
+    scope = {work.id, fresh.id}
+    parent = self()
+    read = %{id: "lookup", name: "read_archive", arguments: %{"facet" => "later"}}
+
+    Stub.set_handler(fn ir ->
+      if "lookup" in RequestIR.call_ids(ir.messages) do
+        {:ok, %{content: "她收拾好桌子。", tool_calls: []}}
+      else
+        send(parent, {:navigation, ir.messages})
+        {:ok, %{content: "", tool_calls: [read]}}
+      end
+    end)
+
+    {:ok, quiet} = run_turn(%{work_id: work.id, session_id: fresh.id, text: "只写屋内收拾桌子。"})
+    assert quiet.turn_result["status"] == "completed"
+    await_idle(scope)
+    assert_receive {:navigation, base}
+    refute inspect(base) =~ topic
+
+    assert Enum.any?(base, fn m ->
+             Enum.any?(m.blocks, fn b ->
+               match?(
+                 [%{"arguments" => %{"facet" => "later"}, "count" => 1}],
+                 get_in(b, [:content, "facts", "work", "overview", "decision_sources"])
+               )
+             end)
+           end)
+
+    assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "later")
+    {:ok, third} = WorkSessionService.create(work.id)
+    scope = {work.id, third.id}
+    answer = "船家答应了，后天再来。"
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "when" in ids and not Enum.any?(ir.tools, &(&1.name == "propose_prose")) ->
+          send(parent, {:consulting, ir.messages})
+          {:ok, %{content: "原文只写了沈砚的请求。", tool_calls: []}}
+
+        "when" in ids and "note-again" not in ids ->
+          item = %{
+            "operation" => "record",
+            "scope" => %{"kind" => "work"},
+            "statement" => %{"quote" => answer}
+          }
+
+          call = %{
+            name: "identify_author_decisions",
+            id: "note-again",
+            arguments: %{"author_content_source_ref" => "author_input:answer", "items" => [item]}
+          }
+
+          {:ok, %{content: "", tool_calls: [call]}}
+
+        "note-again" in ids ->
+          send(parent, {:receipt, RequestIR.usable_observations(ir)})
+          send(parent, {:continued, ir.messages})
+          {:ok, %{content: "船家已应下来，后天才靠岸。", tool_calls: []}}
+
+        "lookup" in ids ->
+          # 查阅后仍允许另问无关问题，不能按数量或名称硬配。
+          ctx = %{work_id: work.id, actual_request: ir}
+
+          separate =
+            NovelApplication.AgentTools.execute(
+              "ask_author",
+              %{"question" => "哪一种视角？", "later_ref" => "new"},
+              "new-choice",
+              ctx
+            )
+
+          assert separate.question["question"] == "哪一种视角？"
+          refute Map.has_key?(separate.question, "later_ref")
+
+          assert [%{content: %{"facet" => "later", "facts" => [%{"ref" => ^ref}]}}] =
+                   RequestIR.usable_observations(ir)
+
+          ask = %{
+            id: "when",
+            name: "ask_author",
+            arguments: %{
+              "later_ref" => ref,
+              "question" => "要写次晨来不来接人，改期定了吗？",
+              "options" => [%{"value" => "yes", "label" => answer}]
+            }
+          }
+
+          early = %{
+            id: "premature",
+            name: "propose_work_profile",
+            arguments: %{"planned_volumes" => 3}
+          }
+
+          {:ok, %{content: "", tool_calls: [early, ask]}}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [read]}}
+      end
+    end)
+
+    {:ok, started} =
+      AuthoringAgent.start_turn(%{work_id: work.id, session_id: third.id, text: "写明天一早是否来接人。"})
+
+    assert_receive {:turn_result,
+                    %{
+                      "author_question" => %{"later_ref" => ^ref} = q,
+                      "available_actions" => actions
+                    }},
+                   3000
+
+    refute Enum.any?(actions, &(&1["response_kind"] == "defer"))
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    refute_received {:continued, _}
+    inquiry = Enum.find(actions, &(&1["response_kind"] == "inquire"))
+    assert inquiry
+    consult = %{reply_to(q, "check", "先查一下，原文写了什么？") | action_id: inquiry["action_id"]}
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, consult, scope)
+    assert_receive {:consulting, _}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, %{open_author_question_turn_results: [%{"author_question" => ^q}]}} =
+             WorkSessionService.show(work.id, third.id)
+
+    assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "later")
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
+
+    reply =
+      Map.merge(reply_to(q, "answer", answer), %{
+        action_id: "choice:#{q["question_ref"]}:1",
+        candidate_ref: "yes"
+      })
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(started.run_id, %{reply | text: "他没答应。"}, scope)
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+    assert_receive {:receipt, observations}, 3000
+
+    assert Enum.any?(
+             observations,
+             &match?(
+               %{content: %{"facts" => [%{"outcome" => "replayed", "decision_ref" => ^ref}]}},
+               &1
+             )
+           )
+
+    assert_receive {:continued, messages}, 3000
+    assert Enum.any?(messages, &(&1.role == "user" and hd(&1.blocks)[:text] == answer))
+
+    assert Enum.any?(messages, fn m ->
+             Enum.any?(m.blocks, fn b ->
+               get_in(b, [:content, "work_id"]) == work.id and
+                 get_in(b, [:content, "context", "continue_author_request"]) ==
+                   "author_input:" <> started.turn_id
+             end)
+           end)
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "completed",
+                      "assistant_message" => %{"text" => "船家已应下来，后天才靠岸。"}
+                    }},
+                   3000
+
+    await_idle(scope)
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
+
+    assert {:ok, %{facts: [%{"ref" => ^ref, "data" => %{"statement" => ^answer}}]}} =
+             WorkArchiveService.read(work.id, "decisions")
+
+    assert {:ok, %{inbox_pending_adoptions: []}} = WorkSessionService.show(work.id, third.id)
+  end
+
+  test "问答区可以先放一放，原题只入稍后一次，不能伪造为作者答案", %{work: work} do
+    question = "谁来接船？"
+
+    Stub.set_handler(fn _ ->
+      ask = ask_call("ask", question)
+      options = [%{"label" => "父亲", "value" => "father"}, %{"label" => "母亲", "value" => "mother"}]
+
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [put_in(ask, [:arguments, "options"], options), wait_call("resume")]
+       }}
+    end)
+
+    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "问我接船的安排。"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q, "available_actions" => actions}}, 3000
+    later = Enum.find(actions, &(&1["response_kind"] == "defer"))
+    assert later
+    reply = %{reply_to(q, "leave", later["label"]) | action_id: later["action_id"]}
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+    await_idle(scope)
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+
+    assert {:ok,
+            %{
+              facts: [
+                %{"ref" => ref, "data" => %{"statement" => ^question, "options" => ["父亲", "母亲"]}}
+              ]
+            }} =
+             WorkArchiveService.read(work.id, "later")
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
+
+    assert {:ok, %{decisions: [%{"decision_ref" => ^ref, "available_actions" => [settle | _]}]}} =
+             WorkArchiveService.decisions(work.id, started.session_id, %{
+               "page" => 0,
+               "later" => true
+             })
+
+    action = Map.merge(settle, %{"submission_id" => "confirm", "text" => "母亲来接船。"})
+
+    assert {:ok, _} =
+             NovelApplication.AdoptionService.handle_action(work.id, started.session_id, action)
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
+
+    assert {:ok,
+            %{
+              facts: [
+                %{"ref" => ^ref, "data" => %{"question" => ^question, "statement" => "母亲来接船。"}}
+              ]
+            }} = WorkArchiveService.read(work.id, "decisions")
+  end
+
   test "collect-only completion records the last real answer without another provider call or replayed run",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)

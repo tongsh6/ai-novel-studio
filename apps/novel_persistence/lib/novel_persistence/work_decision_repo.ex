@@ -9,6 +9,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
   @system "system"
   @audit "audit_event"
   @withdraw WorkDecision.withdraw_operation()
+  @defer WorkDecision.defer_operation()
 
   defp records(work) do
     from(i in Interaction,
@@ -36,11 +37,30 @@ defmodule NovelPersistence.WorkDecisionRepo do
     )
   end
 
-  defp current(work) do
+  defp active(work) do
     from(i in heads(work),
       where: fragment("json_extract(?, '$.author_decision.operation')", i.content) != @withdraw
     )
   end
+
+  # 已定取舍和稍后决定共享版本链，按最新版本的用途分别查阅。
+  defp current(work),
+    do:
+      from(i in active(work),
+        where: fragment("json_extract(?, '$.author_decision.operation')", i.content) != @defer
+      )
+
+  defp later(work),
+    do:
+      from(i in heads(work),
+        where: fragment("json_extract(?, '$.author_decision.operation')", i.content) == @defer
+      )
+
+  def later_count(work), do: Repo.aggregate(later(work), :count)
+  def deferred(work), do: later(work) |> Repo.all() |> Enum.map(&restore/1)
+
+  def deferred(work, ref),
+    do: later(work) |> where([i], i.scope_ref == ^ref) |> Repo.one() |> restore()
 
   @doc "只推送当前会话尚未收到的调整和撤销。新会话仍按作品查阅。"
   def changes(work, session, delivered) do
@@ -183,7 +203,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
   @doc "过程按可见回执核对，档案按对象或作者搜索分页查。两者都不读取整段来源。"
   def read(work, %{"refs" => refs}, writable) when is_list(refs) do
     if Enum.all?(refs, &is_binary/1) do
-      rows = current(work) |> where([i], i.scope_ref in ^refs) |> Repo.all()
+      rows = active(work) |> where([i], i.scope_ref in ^refs) |> Repo.all()
       present(rows, false, writable)
     else
       {:error, :invalid_decision_query}
@@ -192,7 +212,9 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def read(work, %{"page" => page} = selection, writable)
       when is_integer(page) and page >= 0 do
-    with {:ok, query} <- filter(current(work), selection) do
+    source = if selection["later"] == true, do: later(work), else: current(work)
+
+    with {:ok, query} <- filter(source, selection) do
       {rows, more} =
         query
         |> offset(^(page * @page_size))
@@ -211,6 +233,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     {:ok, %{decisions: decisions, more: more}}
   end
 
+  defp filter(query, %{"later" => true}), do: {:ok, query}
   defp filter(query, %{"search" => ""}), do: {:ok, query}
 
   defp filter(query, %{"search" => text}) when is_binary(text) do
@@ -289,6 +312,9 @@ defmodule NovelPersistence.WorkDecisionRepo do
   def find(work, ref),
     do: current(work) |> where([i], i.scope_ref == ^ref) |> Repo.one() |> restore()
 
+  def latest(work, ref),
+    do: active(work) |> where([i], i.scope_ref == ^ref) |> Repo.one() |> restore()
+
   defp previous(work, key),
     do: records(work) |> where([i], i.turn_id == ^key) |> Repo.one() |> restore()
 
@@ -307,7 +333,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
       nil ->
         cond do
           overlapping?(work, item) -> {:error, :overlapping_decision}
-          WorkDecision.current?(item, find(work, item.ref)) -> {:ok, item, :committed}
+          WorkDecision.current?(item, latest(work, item.ref)) -> {:ok, item, :committed}
           true -> {:error, :work_decision_changed}
         end
 
@@ -352,6 +378,58 @@ defmodule NovelPersistence.WorkDecisionRepo do
       _ -> Repo.rollback(:work_decision_changed)
     end
   end
+
+  @doc "取同一事务里真实交付的问题和实际作者提交。暂缓保存问题，重新作答只替代该版本。"
+  def commit_reply!(
+        work,
+        session,
+        %{"submission_id" => turn} = answer,
+        %{"question_ref" => id} = question
+      ) do
+    case {answer["response_kind"], question["later_ref"]} do
+      {@defer, nil} ->
+        source = %{
+          "session_id" => session,
+          "submission_id" => turn,
+          "action_id" => answer["action_id"],
+          "question_ref" => id,
+          "options" => Enum.map(question["options"], & &1["label"])
+        }
+
+        item = WorkDecision.defer(question["question"], %{"kind" => "work"}, source)
+        commit!(work, session, [item])
+
+      {_, ref} when is_binary(ref) ->
+        with %WorkDecision{version: version} = item <- deferred(work, ref),
+             true <- version == question["later_version"],
+             %Interaction{content: %{"text" => text, "author_question_ref" => ^id}} = row <-
+               NovelPersistence.InteractionRepo.author_submission({work, session}, turn) do
+          source = %{
+            "work_id" => work,
+            "session_id" => session,
+            "input_ref" => "author_input:" <> turn,
+            "input_id" => row.id,
+            "start_byte" => 0,
+            "end_byte" => byte_size(text),
+            "message_hash" => NovelDomain.AuthorLiteral.hash(text),
+            "question_ref" => id,
+            "question" => question["question"]
+          }
+
+          case WorkDecision.change(item, WorkDecision.adjust_operation(), text, source) do
+            {:ok, settled} -> commit!(work, session, [settled])
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        else
+          _ -> Repo.rollback(:question_changed)
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  def commit_reply!(_, _, _, _), do: :ok
 
   @doc "调用者已持有作者动作写事务。按所见版本核对动作，旧操作重放只恢复回执。"
   def act(

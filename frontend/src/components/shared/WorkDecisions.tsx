@@ -28,7 +28,7 @@ function DecisionEditor({
   return (
     <div className={styles.editor}>
       <Textarea
-        aria-label={copy.editLabel}
+        aria-label={row.later ? copy.answerLabel : copy.editLabel}
         rows={3}
         value={draft.text}
         disabled={controller.busy}
@@ -42,7 +42,7 @@ function DecisionEditor({
           disabled={!controller.enabled || !draft.ready(row.adjust)}
           onClick={() => void save()}
         >
-          {copy.save}
+          {row.later ? copy.settle : copy.save}
         </Button>
         <Button size="sm" disabled={controller.busy} onClick={() => change(null)}>
           {copy.cancel}
@@ -65,9 +65,11 @@ function DecisionActions({
           size="sm"
           variant="ghost"
           disabled={!controller.enabled}
-          onClick={() => edit(new DecisionEdit(adjust, row.statement))}
+          onClick={() =>
+            edit(new DecisionEdit(adjust, row.statement, row.later ? "" : row.statement))
+          }
         >
-          {copy.adjust}
+          {row.later ? copy.answer : copy.adjust}
         </Button>
       )}
       {withdraw && (
@@ -77,7 +79,7 @@ function DecisionActions({
           disabled={!controller.enabled}
           onClick={() => void controller.submit(withdraw)}
         >
-          {copy.withdraw}
+          {row.later ? copy.leave : copy.withdraw}
         </Button>
       )}
     </div>
@@ -111,7 +113,22 @@ function DecisionLine({ row, controller }: LineProps) {
     <div className={styles.line}>
       <div className={styles.summary}>
         {row.person && <span className={styles.scope}>{row.person}</span>}
-        <span className={styles.text}>{row.statement}</span>
+        <div className={row.later || row.question ? styles.topic : styles.text}>
+          {row.question && (
+            <details className={styles.original}>
+              <summary>{copy.answeredTopic}</summary>
+              {row.question}
+            </details>
+          )}
+          {row.statement}
+          {row.options && row.options.length > 0 && (
+            <ul className={styles.options}>
+              {row.options.map((option, index) => (
+                <li key={index}>{option}</li>
+              ))}
+            </ul>
+          )}
+        </div>
         {row.scope?.kind === "chapter" && (
           <span className={styles.scope}>{copy.chapterScope(row.scope.title)}</span>
         )}
@@ -145,6 +162,8 @@ function DecisionStatus({ controller }: { controller: DecisionView }) {
 
 function titleFor(rows: DecisionRow[], inMessage: boolean) {
   if (!inMessage) return copy.title;
+  if (rows.every((row) => row.later && row.status === "active")) return copy.later;
+  if (rows.some((row) => row.later)) return copy.feedback;
   return rows.every((r) => r.status === "active") ? copy.remembered(rows.length) : copy.feedback;
 }
 

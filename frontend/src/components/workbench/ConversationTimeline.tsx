@@ -247,7 +247,11 @@ export function ConversationTimeline({
               </div>
               {msg.text !== "" && (
                 <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-                  <MarkdownText text={msg.text} />
+                  {msg.turnResult?.author_question?.later_ref && msg.turnResult.author_question.status === "open" ? (
+                    <span className={styles.role}>{WORKBENCH.laterHistory}</span>
+                  ) : (
+                    <MarkdownText text={msg.text} />
+                  )}
                 </div>
               )}
               {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
@@ -255,7 +259,8 @@ export function ConversationTimeline({
                 <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
               )}
               {msg.turnResult?.author_question?.status === "closed" && (
-                <div className={styles.role}>{WORKBENCH.authorQuestionClosed}</div>
+                <div className={styles.role}>{msg.turnResult.author_question.close_reason === "deferred"
+                  ? WORKBENCH.authorQuestionDeferred : WORKBENCH.authorQuestionClosed}</div>
               )}
             </div>
             <AdoptionCards

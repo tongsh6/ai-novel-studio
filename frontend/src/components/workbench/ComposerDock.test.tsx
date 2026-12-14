@@ -86,6 +86,27 @@ describe("ComposerDock live questions", () => {
     expect(options.onCloseOriginals).not.toHaveBeenCalled();
   });
 
+  it("重提的必答选择只保留一个输入区，不能再搁置后照原样继续", () => {
+    const ref = "q-1";
+    const result: WireTurnResult = {
+      turn_id: "turn", phase: "thinking",status: "running",assistant_message: {text:"船期定了吗？"},
+      author_question: { question_ref:ref,run_id:"run",goal_version:1,source_turn_ref:"turn",question:"船期定了吗？",
+        options:[],status:"open",provider_call_ref:"provider",later_ref:"work_decision:a",later_version:"a" },
+      available_actions:[{action_id:"inquire:q-1",action_type:"author_choice",source_turn_ref:"turn",target_ref:ref,
+        question_ref:ref,expected_goal_version:1,enabled:true,response_kind:"inquire"},{action_id:"reply:q-1",action_type:"author_choice",source_turn_ref:"turn",target_ref:ref,
+        question_ref:ref,expected_goal_version:1,enabled:true,response_kind:"free_text"}],
+    };
+    const html = render(null,false,{runLive:true,inputText:"保留的普通草稿",
+      openQuestions:[{result,waiting:true,showQuestion:false,reply:"船家答应改期。"}]});
+    expect(html.match(/<textarea/g)).toHaveLength(1);
+    expect(html).toContain("船期定了吗？");
+    expect(html).toContain("船家答应改期。");
+    expect(html).toContain("回答并继续");
+    expect(html).toContain("先查证");
+    expect(html).not.toContain("保留的普通草稿");
+    expect(html).not.toContain(">稍后决定<");
+  });
+
   it("renders two independent question replies and keeps the explicit supplement and stop controls", () => {
     const question = (ref: string, text: string): WireTurnResult => ({
       turn_id: "turn-1",

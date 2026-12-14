@@ -9,7 +9,7 @@ import { workTocQuery } from "../readingProjectionQuery";
 import { workFactsKey, workProfileQuery } from "../works";
 
 describe("ArchiveDrawer", () => {
-  it("renders archive tabs and pending adoption count badge", () => {
+  it("原稿可查，档案入口不拿未采纳份数催办", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -21,7 +21,6 @@ describe("ArchiveDrawer", () => {
         createElement(ArchiveDrawer, {
           channel: null,
           workId: "w1",
-          pendingDecisionCount: 1,
           pendingAdoptions: [
             {
               artifact_id: "art-1",
@@ -50,7 +49,8 @@ describe("ArchiveDrawer", () => {
     expect(html).toContain("目录");
     expect(html).toContain("人物");
     expect(html).toContain("设定与伏笔");
-    expect(html).toContain("创作决策 · 待选 1");
+    expect(html).toContain(">创作决策</button>");
+    expect(html).not.toContain("待选 1");
   });
 
   it("没有待选时仍能找到创作决策，避免用零掩盖已定取舍", () => {
@@ -62,7 +62,6 @@ describe("ArchiveDrawer", () => {
           channel: null,
           workId: "w1",
           pendingAdoptions: [],
-          pendingDecisionCount: 0,
           adoptionReady: true,
           structureActionsReady: false,
           pendingActionKey: null,
@@ -172,7 +171,6 @@ describe("ArchiveDrawer", () => {
             channel,
             workId: "w1",
             pendingAdoptions: [],
-            pendingDecisionCount: 0,
             adoptionReady: true,
             structureActionsReady: ready,
             pendingActionKey: null,

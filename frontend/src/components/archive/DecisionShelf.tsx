@@ -13,12 +13,13 @@ type Results = Source & { lookup: DecisionLookup };
 export function DecisionResults({
   controller,
   lookup,
+  currentQuestions,
   empty = copy.noMatch,
   label,
-}: Results & { empty?: string | null; label?: string }) {
+}: Results & { empty?: string | null; label?: string; currentQuestions?: string[] }) {
   const [page, setPage] = useState(0);
   const view = useDecisionView(controller, lookup.page(page));
-  const rows = view.book.entries(lookup);
+  const rows = view.book.entries(lookup).filter((item) => !currentQuestions?.includes(item.key));
   return (
     <>
       <WorkDecisions controller={view} selection={rows} label={label} />
@@ -73,24 +74,44 @@ function DecisionSearch({ controller }: Source) {
 export function DecisionShelf({
   controller,
   hasProposals,
+  currentQuestions,
+  focused,
   children,
 }: {
   controller?: WorkDecisionsController;
   hasProposals: boolean;
+  currentQuestions?: string[];
+  focused: boolean;
   children: ReactNode;
 }) {
-  const [selected, setSelected] = useState(hasProposals ? "proposals" : "saved");
-  if (!controller) return <>{children}</>;
+  const [selected, setSelected] = useState("later");
+  if (!controller || focused) return <>{children}</>;
   return (
-    <Tabs value={selected} onValueChange={setSelected}>
-      <TabsList className={styles.switcher}>
-        <TabsTrigger value="proposals">{copy.choices}</TabsTrigger>
-        <TabsTrigger value="saved">{copy.title}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="proposals">{children}</TabsContent>
-      <TabsContent value="saved">
-        <DecisionSearch controller={controller} />
-      </TabsContent>
-    </Tabs>
+    <>
+      <Tabs value={selected} onValueChange={setSelected}>
+        <TabsList className={styles.switcher}>
+          <TabsTrigger value="later">{copy.later}</TabsTrigger>
+          <TabsTrigger value="saved">{copy.title}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="later">
+          <DecisionResults
+            controller={controller}
+            lookup={DecisionLookup.later()}
+            currentQuestions={currentQuestions}
+            label={copy.later}
+            empty={currentQuestions?.length ? copy.currentQuestion : copy.laterEmpty}
+          />
+        </TabsContent>
+        <TabsContent value="saved">
+          <DecisionSearch controller={controller} />
+        </TabsContent>
+      </Tabs>
+      {hasProposals && (
+        <details className={styles.related}>
+          <summary>{copy.choices}</summary>
+          {children}
+        </details>
+      )}
+    </>
   );
 }

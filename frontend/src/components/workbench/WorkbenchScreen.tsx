@@ -222,7 +222,7 @@ export function WorkbenchScreen() {
     );
     return results.map((result) => ({
       result,
-      waiting: waitingRefs.has(result.author_question!.question_ref),
+      waiting: run.status === "awaiting_author" && waitingRefs.has(result.author_question!.question_ref),
       showQuestion: results.length > 1 || !visibleRefs.has(result.author_question!.question_ref),
       reply:
         drafts[JSON.stringify([workId, sessionId, result.author_question!.question_ref])] ?? "",
@@ -591,7 +591,6 @@ export function WorkbenchScreen() {
         socketConnected={socketConnected}
         providerHealth={providerHealth}
         drawerOpen={drawerOpen}
-        pendingCount={pendingDecisionCount}
         exportBusy={exportState.open}
         sessionPopoverOpen={sessionPopoverOpen}
         onSessionPopoverOpenChange={setSessionPopoverOpen}
@@ -721,11 +720,11 @@ export function WorkbenchScreen() {
                   }
             }
             decisions={decisions}
+            currentQuestions={openQuestions.flatMap(({ result }) => result.author_question?.later_ref ?? [])}
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
             draftSources={draftSources}
-            pendingDecisionCount={pendingDecisionCount}
             adoptionReady={factsReady}
             editing={readOnlySession ? undefined : editing}
             structureActionsReady={factsReady && !readOnlySession}

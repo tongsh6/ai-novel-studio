@@ -8,7 +8,6 @@ import type { SessionSearchHit, WorkSessionDto } from "../../lib/sessions";
 import type { WorkDto } from "../../lib/works";
 import { COMMON, WORKBENCH } from "../../lib/copy";
 import {
-  Badge,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -28,7 +27,6 @@ export interface WorkbenchTopBarProps {
   socketConnected: boolean;
   providerHealth: ProviderHealth | null;
   drawerOpen: boolean;
-  pendingCount: number;
   exportBusy: boolean;
   sessionPopoverOpen: boolean;
   onSessionPopoverOpenChange: (open: boolean) => void;
@@ -59,7 +57,6 @@ export function WorkbenchTopBar({
   socketConnected,
   providerHealth,
   drawerOpen,
-  pendingCount,
   exportBusy,
   sessionPopoverOpen,
   onSessionPopoverOpenChange,
@@ -230,7 +227,6 @@ export function WorkbenchTopBar({
           onClick={onToggleDrawer}
         >
           <span>{WORKBENCH.topBarArchive}</span>
-          {!drawerOpen && pendingCount > 0 && <Badge tone="tentative">{pendingCount}</Badge>}
         </Button>
       </div>
     </header>
