@@ -575,7 +575,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **第二项已定（2026-12-14）。** 作者选 A，先交选段改稿，随稿提醒已发现的后文冲突，不要求先回答是否扩大范围。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#产生之前) 和 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)。现有[选段请求](../../frontend/src/lib/draftReview.ts#L129)带底稿和选区，[正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L173)只替换选中内容。模型发现后文影响并通过[普通回复](../../apps/novel_application/lib/novel_application/authoring_agent.ex#L1228)提醒属于创作行为。后续分开核实选区外原文、真实交稿、模型实际读到的后文与提醒、是否额外发起问答。普通对话只说“改这段”时不能假定已有界面选区。
 
-**下一步。** 结合上方旧依据仍被继承的缺口，核对改口后沿旧稿继续修订和重新讨论的边界。整组设计尚未定稿，未进入实现和验收。
+**第三项已定（2026-12-14）。** 作者同意旧稿引用的取舍改变后，仍可直接选它作底稿继续改，无需先重新讨论。原样采用旧稿仍按原规则核对。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#正文版本的同组操作)、[VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响) 和 [07](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。实施时沿 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#从收稿到采用) 核对从第三稿切回第一稿、旧取舍回查、新稿实际取材和原样采用的区别，处理上方修订仍携带旧依据的缺口。
+
+**第四项待作者决定。** 另设一例，已采纳正文写柳三娘留在岸上，作者后来明确改为这趟同行，前文还没改。换会话后要求起草船舱一场，必须写清谁在船上。建议按适用于这次渡江的新决定先交续稿，指出前文仍保留旧写法。另一种选择是先向作者核对怎样衔接，再动笔。两种都不擅改前文，不推定未采纳稿中其他细节已发生。整组设计尚未定稿，未进入实现和验收。
 
 ##### 采纳项重构复核
 
