@@ -577,6 +577,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **第三项已定（2026-12-14）。** 作者同意旧稿引用的取舍改变后，仍可直接选它作底稿继续改，无需先重新讨论。原样采用旧稿仍按原规则核对。见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#正文版本的同组操作)、[VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响) 和 [07](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。实施时沿 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#从收稿到采用) 核对从第三稿切回第一稿、旧取舍回查、新稿实际取材和原样采用的区别，处理上方修订仍携带旧依据的缺口。
 
+**交稿工具说明核对（2026-12-14）。** 基线 `109bf9bf`。[普通正文工具](../../apps/novel_application/lib/novel_application/prose_tool.ex#L125)列举 `used_materials` 时漏列作者取舍，并要求保留底稿原依据。[共用字段说明](../../apps/novel_application/lib/novel_application/creative_material_basis.ex#L16)明确包含实际采用的已读取舍。两处文字同时进入 `artifacts/p1-group-20261214-01a26b24/llm/2026-12-14.jsonl` 第 31 次请求。第 46 次仍正确引用两项，不能据此归因模型漏读或多问。随本节修订依据的实现统一说明，复核普通稿和选段改稿的实际请求、新稿引用及旧稿回查。提示词尚未修改。
+
 **第四项已定（2026-12-14）。** 作者选 A，明确适用的新决定指导续写，随稿指出已采纳前文中尚未修改的原句。见 [VS-00C 流程图及伪代码](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#55-改口后跨会话续写) 和 [AU-05 对照](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照)。
 
 **实现前核对。** 复查[整组提交](#逐题作答与整组提交)保留的真实请求，第 31 次在新会话收到两项已定取舍的查询入口并主动读取，第 46 次交稿引用了这次读取的两项。该批正式章为零，不能证明前文仍在、走向已改时的续写效果。四项已逐项确认，整组设计待定稿。本轮只记录设计并核对源码和既有证据，未实施或实跑新场景。
