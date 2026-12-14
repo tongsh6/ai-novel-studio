@@ -827,13 +827,6 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "", tool_calls: [wait_call("resume", refs, "准备开篇")]}}
 
         4 ->
-          order_call(delivered_question_refs(ir))
-
-        5 ->
-          assert Enum.map(ir.tools, & &1.name) == ["review_questions"]
-          independent_remainder(ir)
-
-        6 ->
           encoded = Jason.encode!(ir.messages)
           assert encoded =~ "author_question_resolutions"
           assert encoded =~ "冷峻悬疑"
@@ -860,7 +853,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    2_000
 
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
-    assert Agent.get(calls, & &1) == 4
+    assert Agent.get(calls, & &1) == 3
 
     {owner, _} = AuthoringAgent.runtime_owner(scope)
 
@@ -893,13 +886,14 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
-    assert {:ok, %{agent_run_state: %{"status" => "running"}}} =
+    assert {:ok,
+            %{
+              agent_run_state: %{
+                "status" => "awaiting_author",
+                "waiting_question_refs" => remaining
+              }
+            }} =
              AuthoringAgent.answer_question(started.run_id, answer, scope)
-
-    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2000
-
-    assert %{state: %{"waiting_question_refs" => remaining}} =
-             AuthoringAgent.runtime_snapshot(owner)
 
     assert remaining == [b["question_ref"]]
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
@@ -914,12 +908,10 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
-    assert Agent.get(calls, & &1) == 5
+    assert Agent.get(calls, & &1) == 3
 
-    assert {:ok, %{open_author_question_turn_results: [open]}} =
+    assert {:ok, %{question_wait: %{remaining: 1, question: "采用什么视角？"}}} =
              NovelApplication.WorkSessionService.show(work.id, started.session_id, limit: 1)
-
-    assert open["author_question"]["question_ref"] == b["question_ref"]
 
     assert {:ok, _} =
              AuthoringAgent.answer_question(
@@ -930,7 +922,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 2_000
     await_idle(scope)
-    assert Agent.get(calls, & &1) == 6
+    assert Agent.get(calls, & &1) == 4
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "completed"
 
     assert Enum.count(
@@ -947,227 +939,57 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert answered == ["answered", "answered"]
   end
 
-  test "初判独立的题也要按实际点选复核，更新余题选项后原按钮失效", %{work: work} do
-    alias NovelCommon.RequestIR
+  test "手写已经包含余题的答案也只存进度，收齐模式不追加模型请求", %{work: work} do
     parent = self()
 
     Stub.set_handler(fn ir ->
-      ids = RequestIR.call_ids(ir.messages)
-
       case delivered_question_refs(ir) do
         [] ->
           {:ok,
            %{
              content: "",
              tool_calls: [
-               choice_call("present", "接站", "有人来接吗？", "没人来。"),
-               choice_call("bag", "安置行李", "箱子放在哪儿？", "给来接的人。"),
+               ask_call("present", "接站", "有人来接吗？"),
+               choice_call("bag", "安置行李", "箱子放在哪儿？", "放脚边。"),
                wait_call("finish")
              ]
            }}
 
-        [first, second] ->
-          if "order" in ids do
-            send(parent, {:review_request, ir})
-
-            {:ok,
-             %{
-               content: "",
-               tool_calls: [
-                 %{
-                   id: "fix",
-                   name: "review_questions",
-                   arguments: %{
-                     "ready" => [second],
-                     "covered" => [],
-                     "updated_replies" => [
-                       %{"question_ref" => first, "replies" => [%{"answer" => "伪造另一题"}]},
-                       %{
-                         "question_ref" => second,
-                         "replies" => [%{"answer" => "放脚边。", "effect" => "他可以独自看住行李。"}]
-                       }
-                     ]
-                   }
-                 }
-               ]
-             }}
-          else
-            order_call([first, second])
-          end
+        _ ->
+          send(parent, :unexpected_call)
+          {:ok, %{content: "不应触发", tool_calls: []}}
       end
     end)
 
-    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问接站和安置行李。"})
-    scope = {work.id, started.session_id}
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问接站和安置行李。"})
+    scope = {work.id, run.session_id}
     assert_receive {:turn_result, %{"author_question" => first}}, 3000
-    assert_receive {:turn_result, %{"author_question" => old}}, 3000
+    assert_receive {:turn_result, %{"author_question" => second}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    reply = reply_to(first, "alone", "没人来。箱子放脚边。")
+
+    assert {:ok, %{agent_run_state: view}} =
+             AuthoringAgent.answer_question(run.run_id, reply, scope)
+
+    assert view["open_question_refs"] == [second["question_ref"]]
+    assert {:ok, _} = AuthoringAgent.answer_question(run.run_id, reply, scope)
+
+    assert Enum.count(SessionHistory.load_messages(work.id, run.session_id), &(&1.role == "user")) ==
+             1
 
     assert {:ok, _} =
-             AuthoringAgent.answer_question(
-               started.run_id,
-               choose(first, "alone", "没人来。"),
-               scope
-             )
-
-    assert_receive {:review_request, req}, 3000
-
-    assert Enum.any?(req.messages, fn m ->
-             Enum.any?(m.blocks, fn b ->
-               match?(
-                 [%{"replies" => [%{"answer" => "给来接的人。"}]}],
-                 get_in(b, [:content, "context", "remaining_questions"])
-               )
-             end)
-           end)
-
-    assert_receive {:turn_result, %{"author_question" => next}}, 3000
-    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-    assert next["origin_ref"] == old["question_ref"]
-    assert next["question"] == old["question"]
-    assert [%{"label" => "放脚边。", "effect" => "他可以独自看住行李。"}] = next["options"]
-
-    assert {:error, :question_changed} =
-             AuthoringAgent.answer_question(started.run_id, choose(old, "old", "给来接的人。"), scope)
-
-    assert {:ok, _} =
-             AuthoringAgent.answer_question(
-               started.run_id,
-               choose(next, "current", "放脚边。"),
-               scope
-             )
+             AuthoringAgent.answer_question(run.run_id, choose(second, "feet", "放脚边。"), scope)
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
 
     assert for(
-             %{role: "user", blocks: [%{text: text}]} <-
-               SessionHistory.load_messages(work.id, started.session_id),
-             do: text
-           ) == ["先问接站和安置行李。", "没人来。", "放脚边。"]
-  end
+             %{role: "user", blocks: [%{text: t}]} <-
+               SessionHistory.load_messages(work.id, run.session_id),
+             do: t
+           ) == ["先问接站和安置行李。", "没人来。箱子放脚边。", "放脚边。"]
 
-  test "一次自由回答带出后题的答案或取消前提，仅继续问其余未答项", %{work: work} do
-    alias NovelCommon.RequestIR
-    parent = self()
-    reply = "柳三娘没有上船。沈砚把票交给了掌柜。"
-
-    Stub.set_handler(fn ir ->
-      refs = delivered_question_refs(ir)
-
-      cond do
-        refs == [] ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               ask_call("boarding", "帮我把几件事想清楚", "柳三娘同行吗？"),
-               ask_call("witness", "帮我把几件事想清楚", "她在船上看见当票了吗？"),
-               ask_call("ticket", "帮我把几件事想清楚", "票交到谁手里？"),
-               ask_call("time", "帮我把几件事想清楚", "几点开船？"),
-               wait_call("resume", nil, "再往下写")
-             ]
-           }}
-
-        Enum.any?(ir.tools, &(&1.name == "review_questions")) and
-            "order" not in RequestIR.call_ids(ir.messages) ->
-          [first, _, ticket, time] = refs
-          order_call([first, ticket, time])
-
-        Enum.any?(ir.tools, &(&1.name == "review_questions")) ->
-          correcting = "review" in RequestIR.call_ids(ir.messages)
-          send(parent, {if(correcting, do: :correcting, else: :review), ir})
-          [first, seen, ticket, time] = refs
-
-          covered = [
-            %{"question_ref" => seen, "answer_quote" => "柳三娘没有上船。", "reason" => "同行前提已消失"},
-            %{"question_ref" => ticket, "answer_quote" => "沈砚把票交给了掌柜。", "reason" => "原话里已说明"},
-            %{"question_ref" => time, "answer_quote" => "几点开船？", "reason" => "误引了题干"},
-            %{"question_ref" => first, "answer_quote" => "柳三娘没有上船。", "reason" => "误用了已答题号"}
-          ]
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 name: "review_questions",
-                 id: if(correcting, do: "corrected", else: "review"),
-                 arguments: %{
-                   "covered" => if(correcting, do: [], else: covered),
-                   "ready" => [time]
-                 }
-               }
-             ]
-           }}
-
-        true ->
-          {:ok, %{content: "天将亮时，沈砚独自登船。", tool_calls: []}}
-      end
-    end)
-
-    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "帮我把几件事想清楚再往下写。"})
-    scope = {work.id, started.session_id}
-
-    [first, seen, ticket, last] =
-      for _ <- 1..4 do
-        assert_receive {:turn_result, %{"author_question" => q}}, 3000
-        q
-      end
-
-    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-
-    assert {:ok, _} =
-             AuthoringAgent.answer_question(
-               started.run_id,
-               reply_to(first, "together", reply),
-               scope
-             )
-
-    assert_receive {:review, ir}, 2000
-    assert RequestIR.Tools.tool_choice(ir) == "required"
-    assert Enum.map(ir.tools, & &1.name) == ["review_questions"]
-    assert_receive {:correcting, correcting}, 2000
-    assert Enum.map(correcting.tools, & &1.name) == ["review_questions"]
-
-    feedback =
-      Enum.find(
-        RequestIR.visible_observations(correcting),
-        &(&1.content["error_code"] == "question_review_grounding")
-      )
-
-    assert feedback.content["covered"] == [seen["question_ref"], ticket["question_ref"]]
-    assert feedback.content["remaining_refs"] == [last["question_ref"]]
-
-    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-    {owner, _} = AuthoringAgent.runtime_owner(scope)
-
-    assert AuthoringAgent.runtime_snapshot(owner).state["open_question_refs"] == [
-             last["question_ref"]
-           ]
-
-    for skipped <- [seen, ticket] do
-      assert {:error, :question_changed} =
-               AuthoringAgent.answer_question(
-                 started.run_id,
-                 reply_to(skipped, "bad", "改口"),
-                 scope
-               )
-    end
-
-    assert {:ok, _} =
-             AuthoringAgent.answer_question(started.run_id, reply_to(last, "time", "天亮"), scope)
-
-    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
-    await_idle(scope)
-
-    assert for(
-             %{role: "user", blocks: [%{text: text}]} <-
-               SessionHistory.load_messages(work.id, started.session_id),
-             do: text
-           ) == ["帮我把几件事想清楚再往下写。", reply, "天亮"]
-
-    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
+    refute_received :unexpected_call
   end
 
   test "按模型的等待次序逐题回答，跳过不算作答，接回保持次序和原草稿来源", %{work: work} do
@@ -1187,16 +1009,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            }}
 
         [a, b, c] ->
-          cond do
-            not Enum.any?(ir.tools, &(&1.name == "review_questions")) ->
-              {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
-
-            "order" not in NovelCommon.RequestIR.call_ids(ir.messages) ->
-              order_call([b, c, a])
-
-            true ->
-              independent_remainder(ir)
-          end
+          {:ok, %{content: "", tool_calls: [wait_call("finish", [b, c, a])]}}
       end
     end)
 
@@ -1257,8 +1070,6 @@ defmodule NovelApplication.AuthoringAgentTest do
              Enum.map([c, a, b], & &1["question_ref"])
 
     for {ref, text} <- Enum.zip(order, ["下着雨。", "清晨六点。", "妹妹。"]) do
-      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-
       assert {:ok, _} =
                AuthoringAgent.answer_question(
                  fresh,
@@ -1287,25 +1098,6 @@ defmodule NovelApplication.AuthoringAgentTest do
       cond do
         "settled" in ids ->
           {:ok, %{content: "后天入夜，船靠了岸。", tool_calls: []}}
-
-        Enum.any?(ir.tools, &(&1.name == "review_questions")) and "order" not in ids ->
-          order_call(delivered_question_refs(ir))
-
-        Enum.any?(ir.tools, &(&1.name == "review_questions")) ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 name: "review_questions",
-                 id: "check-rest",
-                 arguments: %{
-                   "covered" => [],
-                   "ready" => [List.last(delivered_question_refs(ir))]
-                 }
-               }
-             ]
-           }}
 
         "ship" in ids ->
           send(parent, {:continued, ir.messages})
@@ -1353,10 +1145,16 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} =
              AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
 
-    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    refute_received {:continued, _}
     {owner, _} = AuthoringAgent.runtime_owner(scope)
     :ok = GenServer.stop(owner, :normal)
     await_idle(scope)
+
+    assert {:ok, %{agent_run_state: nil}} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", "另一天。"), scope)
 
     assert {:ok, %{question_wait: %{remaining: 1, changed: false, question: "知道当票来历吗？"}}} =
              WorkSessionService.show(work.id, started.session_id, limit: 1)
@@ -1387,6 +1185,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
+
+    assert {:ok, %{agent_run_state: nil}} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
 
     assert {:ok, %{facts: [%{"data" => %{"statement" => ^first}}]}} =
              WorkArchiveService.read(work.id, "decisions")
@@ -1611,38 +1412,17 @@ defmodule NovelApplication.AuthoringAgentTest do
              saved["viewing"] == revised["target_ref"] and saved["base"] == original["target_ref"]
            end)
 
-    # 同样查过四稿，只有进门动作不必问；声明依据之前不能押定其中一案。
+    # 读取暂缓的选稿后仍可直接回应，不用逐稿解释。
     assert {:ok, quiet} = NovelApplication.WorkSessionService.create(work.id)
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "shared" in ids ->
-          assert RequestIR.Tools.tool_choice(ir) == "auto"
-          refute Enum.any?(ir.tools, &(&1.name in ["propose_prose", "identify_author_decisions"]))
-          {:ok, %{content: "他推开了门。", tool_calls: []}}
-
         "inspect" in ids ->
-          assert RequestIR.Tools.tool_choice(ir) == "required"
-          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "shared",
-                 name: "continue_without_choice",
-                 arguments: %{
-                   "later_ref" => ref,
-                   "delivery" => "preview",
-                   "basis" => "same_text",
-                   "reason" => "两稿都会回家开门，无须写带回什么。"
-                 }
-               }
-             ]
-           }}
+          assert RequestIR.Tools.tool_choice(ir) == "auto"
+          assert Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+          {:ok, %{content: "他推开了门。", tool_calls: []}}
 
         true ->
           {:ok,
@@ -1731,7 +1511,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                    "later_ref" => ref,
                    "delivery" => "unchanged"
                  }
-               }
+               },
+               wait_call("resume", nil, "把带走的东西摊开")
              ]
            }}
 
@@ -1884,28 +1665,9 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "unrelated" in ids ->
-          {:ok, %{content: "她收拾好桌子。", tool_calls: []}}
-
         "lookup" in ids ->
-          assert RequestIR.Tools.tool_choice(ir) == "required"
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "unrelated",
-                 name: "continue_without_choice",
-                 arguments: %{
-                   "later_ref" => ref,
-                   "delivery" => "unchanged",
-                   "basis" => "same_text",
-                   "reason" => "屋内收桌不需要决定船期。"
-                 }
-               }
-             ]
-           }}
+          assert RequestIR.Tools.tool_choice(ir) == "auto"
+          {:ok, %{content: "她收拾好桌子。", tool_calls: []}}
 
         true ->
           send(parent, {:navigation, ir.messages})
@@ -2002,7 +1764,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             arguments: %{"planned_volumes" => 3}
           }
 
-          {:ok, %{content: "", tool_calls: [early, ask]}}
+          {:ok, %{content: "", tool_calls: [early, ask, wait_call("resume", nil, "写明天一早是否来接人")]}}
 
         true ->
           {:ok, %{content: "", tool_calls: [read]}}
@@ -2290,7 +2052,58 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert Agent.get(calls, & &1) == 2
   end
 
-  test "answer during independent execution preserves other questions and rejects the old provider outcome",
+  test "同组尚在备题时不能抢先把第一题送入下一次模型请求", %{work: work} do
+    alias NovelCommon.RequestIR
+    author = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "read-more" in ids ->
+          send(author, {:preparing, self()})
+
+          receive do
+            :wait -> {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
+          end
+
+        "who" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "read-more", name: "read_archive", arguments: %{"facet" => "profile"}}
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               ask_call("who", "确定开篇", "谁先出现？"),
+               ask_call("where", "确定开篇", "地点？")
+             ]
+           }}
+      end
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "确定开篇。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => first}}, 3000
+    assert_receive {:preparing, worker}, 3000
+    {pid, _} = AuthoringAgent.runtime_owner(scope)
+    assert AuthoringAgent.runtime_snapshot(pid).state["open_question_refs"] == []
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(run.run_id, reply_to(first, "early", "掌柜"), scope)
+
+    send(worker, :wait)
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert {:ok, _} = AuthoringAgent.cancel(run.run_id, scope)
+  end
+
+  test "已展示的独立问题允许回答，迟到的生成结果不能混进后续问答",
        %{work: work} do
     author = self()
     {:ok, calls} = Agent.start_link(fn -> 0 end)
@@ -2301,10 +2114,17 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok,
            %{
              content: "",
-             tool_calls: [ask_call("ask-a", "讨论两个问题", "基调？"), ask_call("ask-b", "讨论两个问题", "视角？")]
+             tool_calls: [ask_call("ask-a", "讨论两个问题", "基调？")]
            }}
 
         2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{id: "look", name: "read_archive", arguments: %{"facet" => "profile"}}]
+           }}
+
+        3 ->
           send(author, {:independent_worker, self()})
 
           receive do
@@ -2326,12 +2146,14 @@ defmodule NovelApplication.AuthoringAgentTest do
                }}
           end
 
-        3 ->
+        4 ->
           encoded = Jason.encode!(ir.messages)
           assert encoded =~ "author_question_resolutions"
           assert encoded =~ "克制"
           refute "stale-question-proposal" in NovelCommon.RequestIR.call_ids(ir.messages)
-          {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
+
+          {:ok,
+           %{content: "", tool_calls: [ask_call("ask-b", "讨论两个问题", "视角？"), wait_call("finish")]}}
 
         _ ->
           flunk("unexpected model call")
@@ -2343,10 +2165,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result,
                     %{"status" => "running", "author_question" => %{"question" => "基调？"} = a}},
-                   2_000
-
-    assert_receive {:turn_result,
-                    %{"status" => "running", "author_question" => %{"question" => "视角？"} = b}},
                    2_000
 
     assert_receive {:independent_worker, worker}, 2_000
@@ -2365,9 +2183,10 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
-    assert refs == [b["question_ref"]]
-    assert Agent.get(calls, & &1) == 2
+    assert refs == []
+    assert Agent.get(calls, & &1) == 3
     send(worker, :release_old)
+    assert_receive {:turn_result, %{"author_question" => %{"question" => "视角？"} = b}}, 2000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
 
     assert {:ok, _} =
@@ -2382,7 +2201,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    2_000
 
     await_idle(scope)
-    assert Agent.get(calls, & &1) == 3
+    assert Agent.get(calls, & &1) == 4
   end
 
   test "a failed run retains its real tool exchange and the next turn can continue", %{work: work} do
@@ -3749,33 +3568,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, started.session_id})
   end
 
-  defp independent_remainder(ir) do
-    refs =
-      for m <- ir.messages,
-          %{content: %{"context" => %{"remaining_questions" => items}}} <- m.blocks,
-          do: Enum.map(items, & &1["question_ref"])
-
-    ready = List.last(refs)
-
-    check = %{
-      name: "review_questions",
-      id: "review-#{length(ready)}",
-      arguments: %{"ready" => ready, "covered" => []}
-    }
-
-    {:ok, %{content: "", tool_calls: [check]}}
-  end
-
-  defp order_call(refs),
-    do:
-      {:ok,
-       %{
-         content: "",
-         tool_calls: [%{name: "review_questions", id: "order", arguments: %{"ready" => refs}}]
-       }}
-
   defp choice_call(id, goal, question, text),
-    do: put_in(ask_call(id, goal, question), [:arguments, "replies"], [%{"answer" => text}])
+    do:
+      ask_call(id, goal, question)
+      |> put_in([:arguments, "replies"], [%{"answer" => text}])
+      |> put_in([:arguments, "independent"], true)
 
   defp choose(q, turn, text) do
     Map.merge(reply_to(q, turn, text), %{

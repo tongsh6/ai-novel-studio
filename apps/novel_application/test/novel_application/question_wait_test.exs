@@ -1,6 +1,6 @@
-defmodule NovelApplication.DecisionDependenciesTest do
+defmodule NovelApplication.QuestionWaitTest do
   use ExUnit.Case, async: true
-  alias NovelApplication.{DecisionDependencies, LaterQuestion}
+  alias NovelApplication.{QuestionWait, LaterQuestion}
 
   test "只试读的目的继续适用于后续选稿，不再提供越过这个范围的交稿按钮" do
     q = LaterQuestion.scope_answer(%{"later_ref" => "review:second"}, true)
@@ -35,7 +35,7 @@ defmodule NovelApplication.DecisionDependenciesTest do
       goal_version: 2,
       open_questions: [question.("cloth")],
       preview_only: true,
-      decision_checks: %{},
+      saved_answers: [],
       answer_refs: ["first_answer"],
       status: "awaiting_author",
       inquiry: nil,
@@ -90,53 +90,49 @@ defmodule NovelApplication.DecisionDependenciesTest do
            ])
   end
 
-  test "收到一个答复后重新核其余判断，已在别处解决的依赖不能再卡住作者" do
-    facts = for ref <- ~w(a b c d), do: %{"ref" => ref, "revision_ref" => ref}
-    read = %{content: %{"tool" => "read_archive", "facet" => "later", "facts" => facts}}
+  test "跳过重提的第一题只在已备好的组内换序，不能把依赖它的题当作下一题" do
+    q = fn id, independent ->
+      %{
+        "question_ref" => id,
+        "later_ref" => "ref:" <> id,
+        "later_version" => "v:" <> id,
+        "independent" => independent
+      }
+    end
 
-    skip = %{
-      content: %{"tool" => "continue_without_choice", "later_ref" => "b", "revision_ref" => "b"}
+    questions = [q.("trip", true), q.("seen", false), q.("ticket", true)]
+
+    state = %{
+      status: "awaiting_author",
+      work_id: "same",
+      goal_version: 1,
+      open_questions: questions,
+      skipped_questions: %{},
+      saved_answers: [],
+      waiting: %{"question_refs" => ~w(trip seen ticket)}
     }
 
-    first = %{"later_ref" => "a", "later_version" => "a"}
-    checks = DecisionDependencies.advance(%{}, [read, skip], [first])
-    revised = DecisionDependencies.answered(checks, first, Enum.take(facts, 3))
-    assert Enum.sort(DecisionDependencies.pending(revised)) == ["b", "c"]
-    assert DecisionDependencies.restore(DecisionDependencies.save(revised)) == revised
-    refute DecisionDependencies.can_ask?(revised, first)
-    assert DecisionDependencies.can_ask?(revised, %{"later_ref" => "b", "later_version" => "b"})
+    [skip] = QuestionWait.actions(state)
+    assert {:ok, next} = QuestionWait.skip(state, skip)
+    assert next.status == "awaiting_author"
+    assert next.waiting["question_refs"] == ~w(ticket trip seen)
+    assert {:error, :question_changed} = QuestionWait.skip(next, skip)
+    assert QuestionWait.actions(next) == []
   end
 
-  test "同一场景中选稿与船期各有身份，选了试读仍须解决未回答的船期" do
-    review = %{"ref" => "review:chapter", "revision_ref" => "r", "data" => %{}}
-    ship = %{"ref" => "work_decision:boat", "revision_ref" => "b", "data" => %{}}
-    read = %{content: %{"tool" => "read_archive", "facet" => "later", "facts" => [review, ship]}}
+  test "只能在组内找到其他独立题时跳过，题意不由应用判断" do
+    current = %{"question_ref" => "a"}
+    dependent = %{"question_ref" => "b", "independent" => false}
 
-    checks =
-      DecisionDependencies.advance(%{}, [read], [
-        %{"later_ref" => "review:chapter", "later_version" => "r"}
-      ])
+    state = %{
+      status: "awaiting_author",
+      goal_version: 2,
+      open_questions: [current, dependent],
+      saved_answers: [],
+      skipped_questions: %{},
+      waiting: %{"question_refs" => ~w(a b)}
+    }
 
-    assert DecisionDependencies.pending(checks) == ["work_decision:boat"]
-    state = %{decision_checks: checks, draft_review: nil, inquiry: nil, preview_only: true}
-
-    assert {tools, "required"} =
-             DecisionDependencies.tools(
-               state,
-               [%{name: "ask_author"}, %{name: "propose_prose"}]
-             )
-
-    assert Enum.map(tools, & &1.name) == ["continue_without_choice", "ask_author"]
-
-    assert {[], "auto"} =
-             DecisionDependencies.tools(
-               %{state | inquiry: "question"},
-               [%{name: "ask_author"}]
-             )
-
-    assert LaterQuestion.wait(
-             [%{"later_ref" => "review:chapter", "question_ref" => "first"}],
-             nil
-           )["question_refs"] == ["first"]
+    assert QuestionWait.actions(state) == []
   end
 end

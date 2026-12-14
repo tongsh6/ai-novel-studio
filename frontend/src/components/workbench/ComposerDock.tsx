@@ -1,5 +1,6 @@
 // Design: docs/design/ui/41-workbench-layout.md §6.3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { useId, useState, type RefObject } from "react";
 import type { OriginalOffer } from "../../lib/authorDecision";
 import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
@@ -30,6 +31,7 @@ export interface ComposerDockProps {
   openQuestions: {
     result: WireTurnResult;
     waiting: boolean;
+    progress?: AnswerProgress;
     reply: string;
   }[];
   onSkip?: () => void;
@@ -213,6 +215,7 @@ export function ComposerDock({
               key={ref}
               result={current.result}
               waiting={current.waiting}
+              progress={current.progress}
               reply={current.reply}
               onReplyChange={(text) =>
                 onQuestionReplyChange(current.result.author_question?.origin_ref ?? ref, text)

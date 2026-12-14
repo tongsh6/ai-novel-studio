@@ -12,9 +12,9 @@ defmodule NovelApplication.AuthorQuestionTool do
   def spec do
     %{
       name: @name,
-      schema_version: "ask_author/v2",
+      schema_version: "ask_author/v3",
       description:
-        "只问为完成作者原要求尚缺的一个创作选择。先定题干，再写每个回答。多题先提会改变后题的前提。原要求里能列出的题，含有条件的题，逐一提交后用 wait_for_author 一起等待。应用每次只展示一题，收到答复再核余题。已有暂缓的分歧带已读 later_ref，自动逐件等待，选稿由应用提供真实稿号。",
+        "只问为完成作者原要求尚缺的一个创作选择。先定题干，再写每个回答。多题先提会改变后题的前提。将这次需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。重提原事项带已读 later_ref，多项可同组，选稿由应用提供真实稿号。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -23,6 +23,10 @@ defmodule NovelApplication.AuthorQuestionTool do
             "type" => "string",
             "minLength" => 1,
             "description" => "从本次最初的作者要求逐字摘出本题要解决的那一小句。只问这一步需要的选择，不把它改成另一个问题。"
+          },
+          "independent" => %{
+            "type" => "boolean",
+            "description" => "本组前面的题暂时跳过时，这题仍可独立回答就填 true。依赖前题答案填 false。"
           },
           "later_ref" => %{
             "type" => "string",
@@ -65,6 +69,9 @@ defmodule NovelApplication.AuthorQuestionTool do
     replies = Map.get(args, "replies", [])
 
     cond do
+      not LaterQuestion.available?(link, Map.get(context, :open_questions, [])) ->
+        {:error, :question_already_open, "这一项已在本组，保留原题。可继续准备其他问题或一起等待。"}
+
       not is_binary(question) or String.trim(question) == "" ->
         {:error, :empty_question, "请先说明当前要决定的一件事。"}
 
@@ -93,11 +100,7 @@ defmodule NovelApplication.AuthorQuestionTool do
               "tool" => @name,
               "question_ref" => ref,
               "status" => "open",
-              "summary" =>
-                if(Map.has_key?(link, "later_ref"),
-                  do: "等作者回答这一件后，按原目标继续。",
-                  else: "已收下一题。原要求里还有能列出的题请继续提交，包括依赖这道答案的题。一起等待时作者只看到当前题。答复后再核哪些题仍需问。"
-                )
+              "summary" => "本题已收。请继续提交同组的其他问题，备齐后用 wait_for_author 一次等待，作者逐题回答。"
             }
           },
           artifact: nil,
@@ -106,6 +109,7 @@ defmodule NovelApplication.AuthorQuestionTool do
             Map.merge(link, %{
               "question_ref" => ref,
               "source_tool_result_ref" => call_id,
+              "independent" => args["independent"] == true,
               "goal_quote" => args["goal_quote"],
               "question" => String.trim(question),
               "options" => options
@@ -138,7 +142,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     }
   end
 
-  def valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
+  defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
 
   defp valid_reply?(%{"answer" => text} = item) do
     present?(text) and (not Map.has_key?(item, "effect") or present?(item["effect"]))
@@ -147,7 +151,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp valid_reply?(_), do: false
   defp present?(text), do: is_binary(text) and String.trim(text) != ""
 
-  def options(replies, ref) do
+  defp options(replies, ref) do
     Enum.with_index(replies, 1)
     |> Enum.map(fn {item, index} ->
       Map.merge(Map.take(item, ["effect"]), %{
@@ -155,12 +159,6 @@ defmodule NovelApplication.AuthorQuestionTool do
         "value" => "choice:#{ref}:#{index}",
         "kind" => "choice"
       })
-    end)
-  end
-
-  def replies(question) do
-    Enum.map(question["options"], fn option ->
-      Map.put(Map.take(option, ["effect"]), "answer", option["label"])
     end)
   end
 end

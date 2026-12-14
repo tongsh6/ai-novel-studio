@@ -17,6 +17,12 @@ export type AgentRuntimeFrame =
   | { kind: "state"; state: unknown }
   | { kind: "event"; event: AgentEventData };
 
+export type AnswerProgress = { saved: number; remaining: number };
+
+function groupProgress(saved = 0, remaining: number): AnswerProgress | undefined {
+  if (saved + remaining > 1) return { saved, remaining };
+}
+
 function currentOffer(
   run: AgentRunState,
   result: WireTurnResult,
@@ -29,11 +35,13 @@ function currentOffer(
     q.goal_version !== run.goal.version
   )
     return;
+  const refs = run.waiting_question_refs ?? [];
+  const waiting = run.status === "awaiting_author" && refs.includes(q.question_ref);
   return {
     result,
     runId: run.run_id,
-    waiting:
-      run.status === "awaiting_author" && !!run.waiting_question_refs?.includes(q.question_ref),
+    waiting,
+    progress: waiting ? groupProgress(run.saved_answer_count, refs.length) : undefined,
     reply: replies[q.origin_ref ?? q.question_ref] ?? "",
     skip: run.available_actions?.find(
       (a) => a.question_ref === q.question_ref && a.expected_goal_version === q.goal_version,

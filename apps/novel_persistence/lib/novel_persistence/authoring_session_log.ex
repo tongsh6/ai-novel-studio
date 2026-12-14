@@ -106,6 +106,13 @@ defmodule NovelPersistence.AuthoringSessionLog do
         end
 
         Enum.each(List.wrap(interaction), fn
+          {:check_questions, questions} ->
+            unless Enum.all?(
+                     questions,
+                     &NovelPersistence.WorkDecisionRepo.current_question?(work_id, &1, nil)
+                   ),
+                   do: Repo.rollback(:question_changed)
+
           {:work_decisions, items} ->
             NovelPersistence.WorkDecisionRepo.commit!(work_id, session_id, items)
 

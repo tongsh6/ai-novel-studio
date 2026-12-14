@@ -467,7 +467,7 @@ defmodule NovelWeb.WorkspaceChannel do
        {:ok,
         %{
           received: true,
-          action_status: "answered",
+          action_status: Map.get(res, :action_status, "answered"),
           turn_id: turn_id,
           run_id: res.run_id,
           agent_run_state: res.agent_run_state,

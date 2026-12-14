@@ -1,6 +1,7 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
 import { useId, useState } from "react";
+import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import {
   AuthorChoiceType,
   DraftDelivery,
@@ -33,7 +34,13 @@ class AnswerOffer {
   readonly required;
   readonly copy;
 
-  constructor(question: Question, available: Action[], delivery: Delivery, waiting: boolean) {
+  constructor(
+    question: Question,
+    available: Action[],
+    delivery: Delivery,
+    waiting: boolean,
+    progress?: AnswerProgress,
+  ) {
     const offered = available.filter((action) => AnswerOffer.matches(action, question));
     this.deliveries = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
     const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
@@ -48,7 +55,13 @@ class AnswerOffer {
       (a) => a.response_kind === QuestionResponseKind.free_text && a.enabled !== false,
     );
     this.required = !!question.later_ref;
-    this.copy = this.describe(question, waiting);
+    this.copy = { ...this.describe(question, waiting), ...AnswerOffer.progressLabel(progress) };
+  }
+
+  private static progressLabel(progress?: AnswerProgress) {
+    if (!progress) return { hint: undefined };
+    if (progress.remaining === 1) return WORKBENCH.groupLast;
+    return progress.saved ? WORKBENCH.groupNext : WORKBENCH.groupFirst;
   }
 
   private static matches(action: Action, question: Question) {
@@ -207,17 +220,19 @@ function AnswerField({
 export function AgentRunAnswerPrompt({
   result,
   waiting,
+  progress,
   ...answer
-}: AnswerProps & { result: WireTurnResult; waiting: boolean }) {
+}: AnswerProps & { result: WireTurnResult; waiting: boolean; progress?: AnswerProgress }) {
   const [delivery, setDelivery] = useState<Delivery>(DraftDelivery.preview);
   const question = result.author_question;
   if (!question || question.status !== QuestionStatus.open) return null;
-  const offer = new AnswerOffer(question, result.available_actions ?? [], delivery, waiting);
+  const offer = new AnswerOffer(question, result.available_actions ?? [], delivery, waiting, progress);
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
       <div className={styles.material}>
         <div className={styles.head}>
           <Badge tone="tentative">{offer.copy.badge}</Badge>
+          {offer.copy.hint && <span className={styles.hint}>{offer.copy.hint}</span>}
           {question.later_statement && (
             <span className={styles.hint}>{question.later_statement}</span>
           )}

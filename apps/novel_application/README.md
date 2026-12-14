@@ -6,7 +6,7 @@
 
 - [AuthorQuestionTool](lib/novel_application/author_question_tool.ex) 绑定原要求、题干和实际可提交的答复，选稿沿用真实稿件身份。
 - [QuestionWait](lib/novel_application/question_wait.ex) 管理等待、跳过和重开时的题目身份。
-- [QuestionReview](lib/novel_application/question_review.ex) 把剩余题目交给主模型复核，核对答复出处。
+- [QuestionAnswers](lib/novel_application/question_answers.ex) 保存组内作答进度，答齐后按题目身份组装真实提交及可用的取舍来源。
 - [AuthoringAgent](lib/novel_application/authoring_agent.ex) 串联作者回答、工具权限、事务和后续交付。
 
 ## Installation

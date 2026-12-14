@@ -197,8 +197,8 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("船家答应改期。");
     // 作者原话要和模型说明、用途标签分开展示。
     expect(html).toMatch(/<(\w+)[^>]*>船家是否改期，以后再定。<\/\1>/);
-    expect(html).toContain("回答会记入「已定取舍」");
-    expect(html).toContain("定下并继续");
+    expect(html).toContain("明确的决定可记入「已定取舍」");
+    expect(html).toContain("提交答复");
     expect(html).toContain("先查证");
     expect(html).not.toContain("保留的普通草稿");
     expect(html).not.toContain(">稍后决定<");
@@ -296,6 +296,29 @@ describe("ComposerDock live questions", () => {
       onSkip: openQuestions[0].skip ? vi.fn() : undefined,
     });
     expect(html).toContain("第一问");
+    expect(html).toContain("答齐后一起提交");
+    const resumed = AgentRunStateSchema.parse({
+      ...run,
+      open_question_refs: ["q2"],
+      waiting_question_refs: ["q2"],
+      saved_answer_count: 1,
+    });
+    const last = render(null, false, {
+      runLive: true,
+      openQuestions: orderedQuestions(resumed, [second], replies),
+    });
+    expect(last).toContain("前面的答案已保存");
+    expect(last).toContain("提交整组");
+    expect(last).not.toContain("第一问");
+    const middle = render(null, false, {
+      runLive: true,
+      openQuestions: orderedQuestions({ ...run, saved_answer_count: 1 }, [first, second], replies),
+    });
+    expect(middle).toContain("前面的答案已保存，答齐后一起提交");
+    expect(middle).toContain("下一题");
+    const single = orderedQuestions({ ...resumed, saved_answer_count: 0 }, [second]);
+    expect(single[0].progress).toBeUndefined();
+    expect(orderedQuestions({ ...run, status: "running" }, [first])[0].progress).toBeUndefined();
     expect(html).not.toContain("第二问");
     expect(html).toContain("跳过本题");
     expect(html).not.toContain("换一题");
@@ -304,7 +327,7 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain("可稍后回答");
     expect(html).toContain("保留第一问草稿");
     expect(html).not.toContain("保留第二问草稿");
-    expect(html.match(/>回复此问题<\/button>/g)).toHaveLength(1);
+    expect(html.match(/>下一题<\/button>/g)).toHaveLength(1);
     expect(html).toContain('aria-label="停止创作"');
     expect(html).not.toContain("补充整体要求");
     expect(html).toContain("改做别的");

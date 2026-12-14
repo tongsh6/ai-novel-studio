@@ -2,7 +2,7 @@ defmodule NovelApplication.QuestionWait do
   @moduledoc "用真实未答问题控制等待、逐题推进与恢复。还有下一题时记录原要求中的对应片段。"
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
-  alias NovelApplication.{AuthorQuestionTool, DecisionDependencies}
+  alias NovelApplication.{AuthorQuestionTool, LaterQuestion}
   @timeout "awaiting_author_timeout"
 
   @tool "wait_for_author"
@@ -12,9 +12,9 @@ defmodule NovelApplication.QuestionWait do
   def spec do
     %{
       name: @tool,
-      schema_version: "wait_for_author/v2",
+      schema_version: "wait_for_author/v3",
       description:
-        "先向应用提交原要求里能确定的问题，再一起等待，作者每次只看一题。默认 finish，选择本身就是作者要的结果，收齐即结束。只有作者要求答后另交内容时选 resume，必须填写 follow_up_quote。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
+        "本组问题（含重提）备齐后调用一次。界面按顺序逐题展示，答齐后整组提交。默认 finish，选择本身就是作者要的结果，收齐即结束。只有作者要求答后另交内容时选 resume，必须填写 follow_up_quote。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -98,7 +98,12 @@ defmodule NovelApplication.QuestionWait do
   @skip "skip_question"
   def skip_command, do: @skip
 
-  # 已交付的问题身份不随排列改变。等待顺序由模型提交，其他题保留交付次序。
+  # 模型指定等待范围和次序。已重提的真实前提不能因漏填题号而从本组消失。
+  def group(questions, wait) do
+    linked = for %{"later_ref" => _, "question_ref" => ref} <- questions, do: ref
+    Map.update!(wait, "question_refs", &Enum.uniq(&1 ++ linked))
+  end
+
   def ordered(questions, %{"question_refs" => refs}) do
     index = Map.new(questions, &{&1["question_ref"], &1})
 
@@ -106,145 +111,71 @@ defmodule NovelApplication.QuestionWait do
       Enum.reject(questions, &(&1["question_ref"] in refs))
   end
 
-  # ready 由模型判读。没有列入的题仍保留，只有真实答复才能解除其依赖。
-  def schedule(state, refs, ready) do
-    ready = Enum.filter(ready, &(&1 in refs))
-    ready = if ready == [], do: Enum.take(refs, 1), else: ready
-
-    {passed, now} =
-      Enum.split_with(ready, fn ref ->
-        q = Enum.find(state.open_questions, &(&1["question_ref"] == ref))
-        skipped?(q, state.skipped_questions)
-      end)
-
-    blocked = refs -- ready
-    Map.merge(state.waiting, %{"question_refs" => now ++ passed ++ blocked, "blocked" => blocked})
-  end
-
+  def current(%{collecting_questions: true}), do: nil
   def current(%{open_questions: questions}), do: List.first(questions)
 
-  defp origin(q), do: q["origin_ref"] || q["question_ref"]
-  defp key(q), do: q["later_ref"] || origin(q)
+  def collecting?(%{open_questions: [_, _ | _]}, _), do: true
 
-  def restore_origin(q, skipped) do
-    version = q["later_version"]
+  def collecting?(state, new_questions),
+    do: new_questions != [] or LaterQuestion.waiting_for_choice?(state)
 
-    case Map.get(skipped, key(q)) do
-      %{"version" => ^version, "origin" => ref} ->
-        Map.put(q, "origin_ref", ref)
+  def origin(q), do: q["origin_ref"] || q["question_ref"]
 
-      _ ->
-        q
+  def actions(state) do
+    case skip_plan(state) do
+      {action, _} -> [action]
+      nil -> []
     end
   end
 
-  def actions(%{status: "awaiting_author", open_questions: [q | rest]} = state) do
-    if not skipped?(q, state.skipped_questions) and can_advance?(q, rest, state) do
-      [
-        %{
+  # 跳过只改变本组顺序。只有模型标明可独立回答且尚未跳过的题能提前。
+  defp skip_plan(
+         %{
+           status: "awaiting_author",
+           open_questions: [current | rest],
+           waiting: %{"question_refs" => [ref | refs]},
+           skipped_questions: passed
+         } = state
+       ) do
+    unless Map.has_key?(passed, origin(current)) do
+      {ahead, behind} =
+        rest
+        |> Enum.take(length(refs))
+        |> Enum.split_with(fn q ->
+          q["independent"] == true and not Map.has_key?(passed, origin(q))
+        end)
+
+      if ahead != [] do
+        action = %{
           "action_type" => @skip,
-          "question_ref" => q["question_ref"],
+          "question_ref" => ref,
           "expected_goal_version" => state.goal_version
         }
-      ]
-    else
-      []
+
+        order = Enum.map(ahead ++ [current | behind], & &1["question_ref"])
+        {action, order}
+      end
     end
   end
 
-  def actions(_), do: []
+  defp skip_plan(_), do: nil
 
-  defp skipped?(q, skipped) do
-    case Map.get(skipped, key(q)) do
-      %{"version" => version} -> version == q["later_version"]
-      _ -> false
-    end
-  end
-
-  defp ready_refs(wait), do: wait["question_refs"] -- Map.get(wait, "blocked", [])
-
-  defp can_advance?(%{"later_ref" => _} = q, _, state) do
-    next = q["next_if_skipped"]
-
-    is_binary(next) and state.decision_checks[next] == {q["next_version"], :pending} and
-      not Map.has_key?(state.skipped_questions, next)
-  end
-
-  defp can_advance?(_, rest, state) do
-    Enum.any?(
-      rest,
-      &(&1["question_ref"] in ready_refs(state.waiting) and
-          not skipped?(&1, state.skipped_questions))
-    )
-  end
-
-  @doc "跳过只改变当前目标的问题顺序。没有作者消息、答复或新取舍。"
   def skip(state, action) do
-    if action in actions(state) do
-      [q | rest] = state.open_questions
+    case skip_plan(state) do
+      {^action, order} ->
+        waiting = Map.put(state.waiting, "question_refs", order)
 
-      skipped =
-        Map.put(state.skipped_questions, key(q), %{
-          "origin" => origin(q),
-          "version" => q["later_version"],
-          "next" => q["next_if_skipped"],
-          "next_version" => q["next_version"]
-        })
+        {:ok,
+         %{
+           state
+           | waiting: waiting,
+             open_questions: ordered(state.open_questions, waiting),
+             skipped_questions: Map.put(state.skipped_questions, origin(current(state)), true)
+         }}
 
-      move(%{state | skipped_questions: skipped}, q, rest)
-    else
-      {:error, :question_changed}
+      _ ->
+        {:error, :question_changed}
     end
-  end
-
-  defp move(state, %{"later_ref" => ref, "later_version" => version} = q, rest) do
-    with {:ok, %{changed: false}} <-
-           NovelPersistence.WorkSessionRepo.question_wait(
-             state.work_id,
-             state.session_id,
-             state.run_id
-           ),
-         true <-
-           NovelPersistence.WorkDecisionRepo.current_question?(
-             state.work_id,
-             %{"later_ref" => q["next_if_skipped"], "later_version" => q["next_version"]},
-             nil
-           ) do
-      checks = Map.put(state.decision_checks, ref, {version, :pending})
-
-      next = %{
-        state
-        | open_questions: rest,
-          decision_checks: checks,
-          status: "running",
-          phase: "thinking",
-          waiting: nil
-      }
-
-      {:ok, next, [q], skipped_message(state, q)}
-    else
-      _ -> {:error, :question_changed}
-    end
-  end
-
-  defp move(state, q, _) do
-    refs =
-      Enum.map(state.open_questions, & &1["question_ref"])
-      |> Enum.filter(&(&1 in state.waiting["question_refs"]))
-
-    waiting = schedule(state, refs, ready_refs(state.waiting))
-    next = %{state | open_questions: ordered(state.open_questions, waiting), waiting: waiting}
-    {:ok, next, [], skipped_message(state, q)}
-  end
-
-  defp skipped_message(state, q) do
-    RequestIR.question_progress(state.work_id, %{
-      "continue_author_request" => state.goal_source_ref,
-      "skipped_question" => q["question_ref"],
-      "skipped_later_ref" => q["later_ref"],
-      "next_if_skipped" => q["next_if_skipped"],
-      "effect" => "作者跳过本题，未给答案。先处理下一件独立的问题，依赖原答案的问题也先放下。其余问题处理后，若仍绕不开原题，再说明原因并重提。"
-    })
   end
 
   def checkpoint(state, reason) do
@@ -265,7 +196,7 @@ defmodule NovelApplication.QuestionWait do
           "skipped" => Map.get(state, :skipped_questions, %{}),
           "preview_only" => state.preview_only == true,
           "answer_refs" => state.answer_refs,
-          "checks" => DecisionDependencies.save(state.decision_checks)
+          "saved_answers" => state.saved_answers
         }
       end
     end
@@ -276,7 +207,7 @@ defmodule NovelApplication.QuestionWait do
 
     waiting =
       for {field, refs} <- saved["waiting"], into: %{} do
-        if field in ["question_refs", "blocked"] do
+        if field == "question_refs" do
           {field, Enum.map(refs, &Map.fetch!(identities, &1))}
         else
           {field, refs}
@@ -324,7 +255,7 @@ defmodule NovelApplication.QuestionWait do
       "effect" =>
         if(questions == [],
           do: "等待期间相关事项已改变。先查当前原文、稍后决定和生效的取舍，再判断哪些前提仍未解决。保留已提交的答复，不能将旧问题当作新答复。",
-          else: "作者接回先前的讨论。原请求和已提交的答复仍适用，未答问题沿新引用继续。"
+          else: "作者接回先前的讨论。原目标仍适用，未答问题沿新引用继续，暂存答案尚未提交。"
         )
     }
 

@@ -1,0 +1,127 @@
+defmodule NovelApplication.QuestionAnswers do
+  @moduledoc """
+  同组答复以原题身份记录，未答齐时只进入等待进度。
+  收齐时按实际作答顺序绑定仍有效的问题，统一交给会话写事务。
+  """
+  alias NovelApplication.{AuthorInput, LaterQuestion, QuestionWait}
+  alias NovelDomain.WorkDecision
+
+  @defer WorkDecision.defer_operation()
+
+  def capture(question, action, turn, text, submitted, submission) do
+    %{
+      "origin" => QuestionWait.origin(question),
+      "run_id" => question["run_id"],
+      "turn" => turn,
+      "text" => text,
+      "submission" => submission,
+      "action" => Map.take(action, ~w(action_id response_kind candidate_ref delivery))
+    }
+    |> then(fn item ->
+      if submitted == text, do: item, else: Map.put(item, "submitted_text", submitted)
+    end)
+  end
+
+  def replay(saved, run, turn, text, submission) do
+    case Enum.find(saved, &(&1["turn"] == turn)) do
+      nil ->
+        :new
+
+      %{"run_id" => ^run, "submission" => ^submission} = item ->
+        if Map.get(item, "submitted_text", item["text"]) == text, do: :saved, else: :conflict
+
+      _ ->
+        :conflict
+    end
+  end
+
+  def visible(%{saved_answers: [], open_questions: questions}), do: questions
+
+  def visible(state) do
+    saved = MapSet.new(state.saved_answers, & &1["origin"])
+    Enum.reject(state.open_questions, &MapSet.member?(saved, QuestionWait.origin(&1)))
+  end
+
+  def advance(
+        %{status: "awaiting_author", waiting: %{"question_refs" => [_, _ | _]} = wait} = state,
+        answer
+      ) do
+    waiting = Map.update!(wait, "question_refs", &tl/1)
+
+    {:saved,
+     %{
+       state
+       | waiting: waiting,
+         open_questions: QuestionWait.ordered(state.open_questions, waiting),
+         saved_answers: state.saved_answers ++ [answer]
+     }}
+  end
+
+  def advance(state, answer) do
+    questions = Map.new(state.open_questions, &{QuestionWait.origin(&1), &1})
+
+    entries =
+      for entry <- state.saved_answers ++ [answer] do
+        {Map.fetch!(questions, entry["origin"]), entry}
+      end
+
+    preview =
+      state.preview_only ||
+        Enum.any?(entries, fn {_, e} -> LaterQuestion.preview?(e["action"]) end)
+
+    targets = if preview, do: %{}, else: editable_targets(entries)
+    replies = Enum.map(entries, fn {q, e} -> bind(q, e, targets, preview) end)
+    closed = MapSet.new(replies, & &1.question["question_ref"])
+    remaining = Enum.reject(state.open_questions, &MapSet.member?(closed, &1["question_ref"]))
+    refs = for r <- replies, not r.deferred, is_nil(r.metadata["answer_scope"]), do: r.turn
+
+    next = %{
+      state
+      | saved_answers: [],
+        open_questions: remaining,
+        preview_only: preview,
+        collecting_questions: false,
+        answer_refs: refs ++ state.answer_refs
+    }
+
+    {:submit, next, replies}
+  end
+
+  # 模型只能从这组允许登记的自由答复中选取原话。选项、试读和选稿不授予跨题修改权。
+  defp editable_targets(entries) do
+    for {%{"later_statement" => _, "later_ref" => ref, "later_version" => version} = q,
+         %{"action" => %{"response_kind" => "free_text"}}} <- entries,
+        is_nil(q["answer_scope"]),
+        into: %{},
+        do: {ref, version}
+  end
+
+  defp bind(q, item, targets, preview) do
+    action = item["action"]
+
+    meta =
+      Map.merge(Map.take(item, ~w(submission submitted_text)), %{
+        "submission_id" => item["turn"],
+        "submitted_run_id" => item["run_id"],
+        "author_question_ref" => q["question_ref"],
+        "action_id" => action["action_id"],
+        "candidate_ref" => action["candidate_ref"]
+      })
+
+    meta =
+      cond do
+        preview || q["answer_scope"] -> Map.put(meta, "answer_scope", AuthorInput.goal_only())
+        Map.has_key?(targets, q["later_ref"]) -> Map.put(meta, "later_targets", targets)
+        true -> meta
+      end
+
+    %{
+      question: q,
+      action: action,
+      turn: item["turn"],
+      text: item["text"],
+      metadata: meta,
+      deferred: action["response_kind"] == @defer
+    }
+  end
+end

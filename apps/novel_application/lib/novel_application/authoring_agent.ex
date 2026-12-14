@@ -26,9 +26,8 @@ defmodule NovelApplication.AuthoringAgent do
   alias NovelApplication.{
     LaterQuestion,
     DraftDiscussion,
-    DecisionDependencies,
-    QuestionWait,
-    QuestionReview
+    QuestionAnswers,
+    QuestionWait
   }
 
   @defer NovelDomain.WorkDecision.defer_operation()
@@ -48,14 +47,13 @@ defmodule NovelApplication.AuthoringAgent do
     :waiting,
     :wait_timer,
     :inquiry,
-    :question_review,
     :discussion_scope,
     :collecting_questions,
     :draft_review,
     :preview_only,
     :operation_kind,
     :operation_result,
-    decision_checks: %{},
+    saved_answers: [],
     skipped_questions: %{},
     answer_refs: [],
     goal_version: 1,
@@ -386,7 +384,7 @@ defmodule NovelApplication.AuthoringAgent do
             draft_review: nil,
             preview_only: false,
             discussion_scope: nil,
-            decision_checks: %{},
+            saved_answers: [],
             skipped_questions: %{},
             answer_refs: [],
             goal_source_ref: "author_input:#{turn_id}",
@@ -442,24 +440,15 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   def handle_call({:skip_question, action}, _from, state) do
-    with {:ok, next, moved, event} <- QuestionWait.skip(state, action),
-         resolutions = close_questions(moved, "transferred"),
-         messages = [event | question_resolution_messages(state, resolutions)],
-         effects = question_resolution_interactions(state, resolutions),
-         {:ok, _} <- persist_facts(next, messages, effects, wait_reason(next)) do
-      next =
-        if next.status == "running" do
-          send(self(), :execute_step)
-          clear_wait(next)
-        else
-          next
+    case QuestionWait.skip(state, action) do
+      {:ok, next} ->
+        case save_progress(state, next) do
+          {:reply, {:ok, receipt}, saved} -> {:reply, {:ok, receipt.agent_run_state}, saved}
+          error -> error
         end
 
-      broadcast(state.work_id, {:session_facts_changed, state.session_id})
-      next = broadcast_run_state(next)
-      {:reply, {:ok, run_state_dto(next)}, next}
-    else
-      {:error, reason} -> {:reply, {:error, reason}, state}
+      error ->
+        {:reply, error, state}
     end
   end
 
@@ -467,15 +456,30 @@ defmodule NovelApplication.AuthoringAgent do
       when status in ["running", "awaiting_author"] and phase != "cancelling" do
     turn_id = field(answer, :turn_id) || ID.unique("turn")
 
-    with true <- submission_unused?(state, turn_id) || {:error, :submission_conflict},
-         {:ok, question, action, text} <- question_answer(state, answer) do
-      if action["response_kind"] == @inquire do
-        inquire(state, question, answer, turn_id, text)
-      else
-        apply_answer(state, question, action, answer, turn_id, text)
-      end
-    else
-      {:error, reason} -> {:reply, {:error, reason}, state}
+    case QuestionAnswers.replay(
+           state.saved_answers,
+           state.run_id,
+           turn_id,
+           answer_text(answer),
+           answer_submission(answer)
+         ) do
+      :saved ->
+        {:reply, {:ok, saved_receipt(state)}, state}
+
+      :conflict ->
+        {:reply, {:error, :submission_conflict}, state}
+
+      :new ->
+        with true <- submission_unused?(state, turn_id) || {:error, :submission_conflict},
+             {:ok, question, action, text} <- question_answer(state, answer) do
+          if action["response_kind"] == @inquire do
+            inquire(state, question, answer, turn_id, text)
+          else
+            apply_answer(state, question, action, answer, turn_id, text)
+          end
+        else
+          {:error, reason} -> {:reply, {:error, reason}, state}
+        end
     end
   end
 
@@ -510,120 +514,112 @@ defmodule NovelApplication.AuthoringAgent do
   defp inquire(state, _, _, _, _), do: {:reply, {:error, :question_changed}, state}
 
   defp apply_answer(state, question, action, answer, turn_id, text) do
-    ref = question["question_ref"]
-
-    defer? = action["response_kind"] == @defer
-
-    resolution =
-      if(defer?,
-        do: question_resolution(question, "closed", "deferred"),
-        else: question_resolution(question, "answered", "answered")
+    entry =
+      QuestionAnswers.capture(
+        question,
+        action,
+        turn_id,
+        text,
+        answer_text(answer),
+        answer_submission(answer)
       )
-      |> Map.merge(%{
-        "submission_id" => turn_id,
-        "action_id" => action["action_id"],
-        "response_kind" => action["response_kind"],
-        "candidate_ref" => action["candidate_ref"]
-      })
 
-    next = %{
-      state
-      | collecting_questions: false,
-        preview_only: state.preview_only || LaterQuestion.preview?(action),
-        decision_checks: DecisionDependencies.answer(state, question),
-        answer_refs:
-          if(defer? || question["answer_scope"],
-            do: state.answer_refs,
-            else: [turn_id | state.answer_refs]
-          ),
-        open_questions: Enum.reject(state.open_questions, &(&1["question_ref"] == ref))
-    }
+    case QuestionAnswers.advance(state, entry) do
+      {:saved, next} -> save_progress(state, next)
+      {:submit, next, replies} -> submit_answers(state, next, replies)
+    end
+  end
 
-    metadata = %{
-      "author_question_ref" => ref,
-      "action_id" => action["action_id"],
-      "candidate_ref" => action["candidate_ref"],
-      "submission_id" => turn_id,
-      "submission" => answer_submission(answer)
-    }
+  # 进度只写到等待快照，历史回查、临时查证和后继模型均看不到未交的答案。
+  defp save_progress(state, next) do
+    case persist_facts(next, [], [{:check_questions, next.open_questions}], wait_reason(next)) do
+      {:ok, _} ->
+        broadcast(state.work_id, {:session_facts_changed, state.session_id})
+        saved = broadcast_run_state(next)
+        {:reply, {:ok, saved_receipt(saved)}, saved}
 
-    metadata = Map.merge(metadata, Map.take(question, ["answer_scope"]))
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+    end
+  end
 
-    metadata =
-      if answer_text(answer) != text,
-        do: Map.put(metadata, "submitted_text", answer_text(answer)),
-        else: metadata
+  defp submit_answers(state, next, replies) do
+    resolutions = Enum.map(replies, &answer_resolution/1)
 
     messages =
-      [author_message(text, turn_id)] ++
-        LaterQuestion.continuation(question, action, state)
+      Enum.flat_map(replies, fn reply ->
+        action = Map.put(reply.action, "submission_id", reply.turn)
 
-    if (defer? and next.open_questions == []) or
-         (next.status == "awaiting_author" and pending_wait_refs(next) == [] and
-            next.waiting["after_answer"] == "finish" and next.open_questions == []) do
-      effects =
-        [author_interaction(next, turn_id, text, metadata)] ++
-          question_resolution_interactions(next, [resolution])
+        [
+          author_message(reply.text, reply.turn)
+          | LaterQuestion.continuation(reply.question, action, next)
+        ]
+      end) ++ question_resolution_messages(next, resolutions)
 
-      finished =
-        finish_questions(
-          next,
-          defer?,
-          messages ++ question_resolution_messages(next, [resolution]),
-          effects
-        )
+    effects =
+      Enum.map(replies, &author_interaction(next, &1.turn, &1.text, &1.metadata)) ++
+        question_resolution_interactions(next, resolutions)
+
+    deferred = Enum.any?(replies, & &1.deferred)
+    notify = deferred or Enum.any?(replies, &Map.has_key?(&1.question, "later_ref"))
+    finish = (deferred or next.waiting["after_answer"] == "finish") and next.open_questions == []
+
+    if finish do
+      finished = finish_questions(next, deferred, messages, effects)
 
       if finished.status == "completed" do
-        if defer?, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+        if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
         {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
       else
         {:stop, :normal, {:error, :persistence_failed}, finished}
       end
     else
-      review = QuestionReview.start(next, action, turn_id)
+      resume_answers(state, next, messages, effects, notify)
+    end
+  end
 
-      resume? =
-        next.status == "awaiting_author" and (pending_wait_refs(next) == [] or not is_nil(review))
+  defp answer_resolution(reply) do
+    resolved =
+      if reply.deferred,
+        do: question_resolution(reply.question, "closed", "deferred"),
+        else: question_resolution(reply.question, "answered", "answered")
 
-      target =
-        if resume?,
-          do: %{next | status: "running", phase: "thinking", question_review: review},
-          else: next
+    resolved
+    |> Map.merge(Map.take(reply.action, ~w(action_id response_kind candidate_ref)))
+    |> Map.merge(Map.take(reply.metadata, ~w(submission_id answer_scope)))
+  end
 
-      case persist_author(target, messages, turn_id, text, [resolution], metadata) do
-        {:ok, _} ->
-          if defer? || question["later_ref"],
-            do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+  defp resume_answers(state, next, messages, effects, notify) do
+    resume? = state.status == "awaiting_author"
+    target = if resume?, do: %{next | status: "running", phase: "thinking"}, else: next
 
-          next =
-            cond do
-              resume? ->
-                send(self(), :execute_step)
+    case persist_facts(target, messages, effects) do
+      {:ok, _} ->
+        broadcast(state.work_id, {:session_facts_changed, state.session_id})
+        if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
 
-                if(review, do: stop_wait_timer(target), else: answered_wait(target))
-                |> emit_event(:run_resumed, "已收到答复。")
-                |> broadcast_run_state()
+        saved =
+          if resume? do
+            send(self(), :execute_step)
 
-              target.status == "awaiting_author" ->
-                broadcast_run_state(target)
+            target
+            |> answered_wait()
+            |> emit_event(:run_resumed, "已收到答复。")
+            |> broadcast_run_state()
+          else
+            steer_execution(target)
+          end
 
-              true ->
-                # New author input invalidates an in-flight unaccepted response,
-                # but does not change the goal or invalidate its other questions.
-                steer_execution(target)
-            end
+        {:reply, {:ok, answer_receipt(saved)}, saved}
 
-          {:reply, {:ok, answer_receipt(next)}, next}
-
-        {:error, reason} ->
-          {:reply, {:error, reason}, state}
-      end
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
   defp finish_questions(next, defer?, messages, effects) do
     # 只收集回答或作者明确搁置时直接提交，不再让模型为本题推理。
-    receipt_text = if defer?, do: "这件事已放到「稍后决定」，随时可以再议。", else: "已记录你的答复，本轮讨论已结束。"
+    receipt_text = if defer?, do: "已将你暂缓的问题放到「稍后决定」，随时可以再议。", else: "已记录你的答复，本轮讨论已结束。"
 
     result =
       build_turn_result(next, %{
@@ -646,60 +642,6 @@ defmodule NovelApplication.AuthoringAgent do
       [],
       effects
     )
-  end
-
-  defp review_questions(state, request, calls, message) do
-    case QuestionReview.assess(state.question_review, request, calls) do
-      {:correct, review, results} ->
-        retry = %{state | question_review: review}
-
-        case persist_facts(retry, [message, results], []) do
-          {:ok, _} -> {:continue, broadcast_run_state(%{retry | phase: "thinking"})}
-          {:error, reason} -> {:done, persistence_failed(state, reason)}
-        end
-
-      {:ok, review, results} ->
-        apply_review(state, review, message, results)
-    end
-  end
-
-  defp apply_review(state, %{covered: covered, ready: ready, updates: updates}, message, results) do
-    {done, remaining} = Enum.split_with(state.open_questions, &(&1["question_ref"] in covered))
-    next = %{state | question_review: nil, open_questions: remaining}
-
-    {next, ready, retired, renewed} =
-      QuestionReview.renew(next, updates, ready, message.provider_call_ref)
-
-    resolutions = close_questions(done, "covered") ++ close_questions(retired, "transferred")
-    effects = question_resolution_interactions(next, resolutions)
-    messages = [message, results] ++ question_resolution_messages(next, resolutions)
-    finish? = state.waiting["after_answer"] == "finish"
-
-    case pending_wait_refs(next) do
-      [] when remaining == [] and finish? ->
-        {:done, finish_questions(next, false, messages, effects)}
-
-      [] ->
-        next = answered_wait(next)
-
-        case persist_facts(next, messages, effects) do
-          {:ok, _} ->
-            broadcast(next.work_id, {:session_facts_changed, next.session_id})
-            {:continue, broadcast_run_state(next)}
-
-          {:error, reason} ->
-            {:done, persistence_failed(state, reason)}
-        end
-
-      refs ->
-        wait_for_reply(
-          next,
-          QuestionWait.schedule(next, refs, ready),
-          messages,
-          question_results(next, renewed),
-          effects
-        )
-    end
   end
 
   # Only the run owner receives control commands and adopts results.
@@ -832,7 +774,7 @@ defmodule NovelApplication.AuthoringAgent do
         draft_review: review,
         preview_only: saved["preview_only"],
         answer_refs: saved["answer_refs"],
-        decision_checks: DecisionDependencies.restore(saved["checks"]),
+        saved_answers: Map.get(saved, "saved_answers", []),
         skipped_questions: saved["skipped"],
         tool_called: true
       }
@@ -883,7 +825,7 @@ defmodule NovelApplication.AuthoringAgent do
         | open_questions: [],
           status: "running",
           phase: "thinking",
-          decision_checks: %{},
+          saved_answers: [],
           inquiry: nil
       }
 
@@ -979,17 +921,8 @@ defmodule NovelApplication.AuthoringAgent do
     start_task(state, "calling_model", fn token ->
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
-      {tools, choice} =
-        if state.question_review do
-          QuestionReview.tools(state.question_review)
-        else
-          DecisionDependencies.tools(
-            state,
-            AgentTools.specs(state.draft_review)
-          )
-        end
-
-      ir = SessionHistory.build_request_ir(scope, messages, tools, tool_choice: choice)
+      tools = LaterQuestion.tools(state, AgentTools.specs(state.draft_review))
+      ir = SessionHistory.build_request_ir(scope, messages, tools)
 
       call_provider(ir, scope, token, owner)
     end)
@@ -1155,18 +1088,6 @@ defmodule NovelApplication.AuthoringAgent do
       })
 
     cond do
-      not is_nil(state.question_review) and call_blocks != [] ->
-        review_questions(state, actual_request, call_blocks, assistant_msg)
-
-      not is_nil(state.question_review) ->
-        wait_for_reply(
-          %{state | question_review: nil},
-          QuestionWait.schedule(state, pending_wait_refs(state), []),
-          [assistant_msg],
-          [],
-          []
-        )
-
       call_blocks != [] ->
         execute_tool_calls(
           state,
@@ -1176,9 +1097,6 @@ defmodule NovelApplication.AuthoringAgent do
           actual_request,
           assistant_msg
         )
-
-      DecisionDependencies.checking?(state) ->
-        {:done, finalize_failed(state, :decision_use_unresolved, [assistant_msg], [])}
 
       state.inquiry && String.trim(content) != "" &&
           field(result.termination, :completion) != "incomplete" ->
@@ -1192,6 +1110,14 @@ defmodule NovelApplication.AuthoringAgent do
           })
 
         wait_for_reply(%{state | inquiry: nil}, state.waiting, [assistant_msg], [response], [])
+
+      is_nil(state.inquiry) and LaterQuestion.waiting_for_choice?(state) ->
+        wait = %{
+          "question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
+          "after_answer" => "resume"
+        }
+
+        wait_for_reply(state, wait, [assistant_msg], [], [])
 
       true ->
         {:done,
@@ -1213,11 +1139,7 @@ defmodule NovelApplication.AuthoringAgent do
          actual_request,
          assistant_msg
        ) do
-    permitted =
-      DecisionDependencies.permitted(
-        state,
-        LaterQuestion.permitted_calls(state, call_blocks)
-      )
+    permitted = LaterQuestion.permitted_calls(state, call_blocks)
 
     batch =
       WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
@@ -1242,13 +1164,11 @@ defmodule NovelApplication.AuthoringAgent do
             decision_batch: batch,
             permitted_calls: permitted,
             draft_review: acc_state.draft_review,
-            decision_checks: acc_state.decision_checks,
+            open_questions: acc_state.open_questions ++ qs,
             answer_refs: acc_state.answer_refs,
-            skipped_questions: acc_state.skipped_questions,
             goal_text: acc_state.goal_text,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
-            deciding: Enum.any?(qs, &Map.has_key?(&1, "later_ref")),
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
             wait_requested: not is_nil(wait)
           })
@@ -1274,7 +1194,7 @@ defmodule NovelApplication.AuthoringAgent do
         questions,
         &Map.merge(
           LaterQuestion.scope_answer(
-            QuestionWait.restore_origin(&1, state.skipped_questions),
+            &1,
             state.preview_only
           ),
           %{
@@ -1287,12 +1207,9 @@ defmodule NovelApplication.AuthoringAgent do
         )
       )
 
-    checks = DecisionDependencies.advance(state.decision_checks, obs_blocks, new_questions)
-
     next = %{
       state
       | tool_called: true,
-        decision_checks: checks,
         open_questions: state.open_questions ++ new_questions
     }
 
@@ -1319,14 +1236,18 @@ defmodule NovelApplication.AuthoringAgent do
 
     question_results = question_results(next, new_questions)
 
-    wait = LaterQuestion.wait(new_questions, wait)
     deliveries = List.wrap(delivery) ++ question_results
     effects = WorkDecisionBatch.effects(batch)
-    review = QuestionReview.plan(next.open_questions, wait)
 
     cond do
-      wait && is_nil(review) ->
-        wait_for_reply(next, wait, messages, deliveries, effects)
+      wait ->
+        wait_for_reply(
+          next,
+          QuestionWait.group(next.open_questions, wait),
+          messages,
+          deliveries,
+          effects
+        )
 
       no_progress != nil and deliveries == [] and next.open_questions == [] ->
         {:done, finalize_failed(next, {:no_progress, no_progress}, messages, [])}
@@ -1336,13 +1257,8 @@ defmodule NovelApplication.AuthoringAgent do
 
         next = %{
           next
-          | collecting_questions: new_questions != [],
-            question_review: review,
-            waiting: wait || state.waiting
+          | collecting_questions: QuestionWait.collecting?(next, new_questions)
         }
-
-        messages =
-          if review, do: messages ++ [QuestionReview.scope(state.work_id, review)], else: messages
 
         case persist_facts(next, messages, interactions) do
           {:ok, _} ->
@@ -1549,9 +1465,6 @@ defmodule NovelApplication.AuthoringAgent do
 
   defp wait_reason(_), do: nil
 
-  defp review_scope(%{question_review: nil}), do: []
-  defp review_scope(state), do: [QuestionReview.scope(state.work_id, state.question_review)]
-
   defp persist_author(state, messages, turn_id, text, resolutions, metadata) do
     interactions =
       [author_interaction(state, turn_id, text, metadata)] ++
@@ -1561,7 +1474,7 @@ defmodule NovelApplication.AuthoringAgent do
 
     case persist_facts(
            state,
-           messages ++ question_resolution_messages(state, resolutions) ++ review_scope(state),
+           messages ++ question_resolution_messages(state, resolutions),
            interactions,
            reason
          ) do
@@ -1822,9 +1735,6 @@ defmodule NovelApplication.AuthoringAgent do
     end)
   end
 
-  defp question_answer(%{question_review: review}, _) when not is_nil(review),
-    do: {:error, :question_changed}
-
   defp question_answer(%{inquiry: ref}, _) when is_binary(ref), do: {:error, :question_changed}
 
   defp question_answer(state, answer) do
@@ -1885,10 +1795,12 @@ defmodule NovelApplication.AuthoringAgent do
       stop_wait_timer(state)
       | waiting: nil,
         inquiry: nil,
-        question_review: nil,
+        saved_answers: [],
+        skipped_questions: %{},
         collecting_questions: false
     }
 
+  defp saved_receipt(state), do: Map.put(answer_receipt(state), :action_status, "saved")
   defp answer_receipt(state), do: %{run_id: state.run_id, agent_run_state: run_state_dto(state)}
 
   defp question_resolution(question, status, reason) do
@@ -2035,10 +1947,11 @@ defmodule NovelApplication.AuthoringAgent do
         "target" => state.creation_target
       },
       "open_question_refs" =>
-        if(state.question_review || state.collecting_questions,
+        if(state.collecting_questions,
           do: [],
-          else: Enum.map(state.open_questions, & &1["question_ref"])
+          else: Enum.map(QuestionAnswers.visible(state), & &1["question_ref"])
         ),
+      "saved_answer_count" => length(state.saved_answers),
       "available_actions" => QuestionWait.actions(state),
       "waiting_question_refs" => pending_wait_refs(state),
       "runtime_live" => state.status in ["running", "awaiting_author"]
@@ -2092,7 +2005,7 @@ defmodule NovelApplication.AuthoringAgent do
         case execute.() do
           {:error, _} = error ->
             case replay_author(scope, turn_id, run_id, text, submission) do
-              :new -> error
+              :new -> replay_progress(scope, turn_id, run_id, text, submission, error)
               receipt -> receipt
             end
 
@@ -2105,14 +2018,50 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  # 进度回执丢失时，允许原投递在关窗或接回后重取确认，不恢复旧运行。
+  defp replay_progress(
+         {work, session},
+         turn,
+         run,
+         text,
+         %{"kind" => "answer"} = submission,
+         {:error, :not_found} = error
+       ) do
+    segment = NovelPersistence.AuthoringSessionLog.last_creative_segment(work, session)
+    saved = if segment, do: get_in(segment.header, ["question_wait", "saved_answers"])
+
+    case QuestionAnswers.replay(saved || [], run, turn, text, submission) do
+      :saved ->
+        {:ok,
+         %{
+           run_id: run,
+           turn_id: turn,
+           session_id: session,
+           action_status: "saved",
+           agent_run_state: nil
+         }}
+
+      :conflict ->
+        {:error, :submission_conflict}
+
+      :new ->
+        error
+    end
+  end
+
+  defp replay_progress(_, _, _, _, _, error), do: error
+
   defp replay_author({_, session_id} = scope, turn_id, run_id, text, submission) do
     case InteractionRepo.author_submission(scope, turn_id) do
       nil ->
         :new
 
       %{content: %{"agent_run_id" => committed_run, "submission" => ^submission} = content}
-      when is_binary(committed_run) and (is_nil(run_id) or run_id == committed_run) ->
-        if Map.get(content, "submitted_text", content["text"]) == text do
+      when is_binary(committed_run) ->
+        submitted_run = Map.get(content, "submitted_run_id", committed_run)
+
+        if (is_nil(run_id) or run_id == submitted_run) and
+             Map.get(content, "submitted_text", content["text"]) == text do
           state =
             case runtime_owner(scope) do
               {pid, ^committed_run} ->

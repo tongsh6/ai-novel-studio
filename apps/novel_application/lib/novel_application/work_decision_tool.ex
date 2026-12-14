@@ -7,6 +7,7 @@ defmodule NovelApplication.WorkDecisionTool do
   @tool WorkDecision.tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
+  @adjust WorkDecision.adjust_operation()
   @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
 
@@ -56,8 +57,18 @@ defmodule NovelApplication.WorkDecisionTool do
           Map.put(selection, "description", "从 read_archive 的 decisions 选择要改的那项决定，沿用其原对象和范围。")
       })
 
+    reply =
+      Map.merge(common, %{
+        "operation" => %{"enum" => [@adjust]},
+        "later_ref" => %{
+          "type" => "string",
+          "description" => "原问题已重提且作者在本组明确答复时使用，填该问题的 later_ref。不填 target。"
+        }
+      })
+
     item = %{
       "anyOf" => [
+        object(reply, ~w(operation statement scope later_ref)),
         object(new, ~w(operation statement scope)),
         object(
           Map.put(common, "operation", %{"enum" => [@defer]}),
@@ -69,9 +80,9 @@ defmodule NovelApplication.WorkDecisionTool do
 
     %{
       name: @tool,
-      schema_version: @tool <> "/v4",
+      schema_version: @tool <> "/v5",
       description:
-        "作者明确说定、纠正、否定或留白时，逐项选择真实原话。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
+        "作者明确说定、纠正、否定或留白时，逐项选择真实原话。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
       input_schema:
         object(
           %{
@@ -119,7 +130,7 @@ defmodule NovelApplication.WorkDecisionTool do
          context
        )
        when op in @operations do
-    with true <- Map.keys(item) -- ~w(statement operation subject scope target) == [],
+    with true <- Map.keys(item) -- ~w(statement operation subject scope target later_ref) == [],
          {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
       source =
         Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
@@ -133,12 +144,23 @@ defmodule NovelApplication.WorkDecisionTool do
 
       outcome =
         with {:ok, area} <- resolve_scope(scope, context) do
-          change(op, item, statement, area, source, input.text, context)
+          change(
+            op,
+            item,
+            statement,
+            area,
+            source,
+            input.text,
+            Map.put(context, :later_targets, row.content["later_targets"])
+          )
         else
           _ -> {:error, :invalid_decision_input}
         end
 
-      {WorkDecision.receipt_source(source, item["target"]), outcome}
+      target =
+        if item["later_ref"], do: %{"source_ref" => item["later_ref"]}, else: item["target"]
+
+      {WorkDecision.receipt_source(source, target), outcome}
     else
       _ -> {nil, {:error, :invalid_decision_input}}
     end
@@ -191,6 +213,25 @@ defmodule NovelApplication.WorkDecisionTool do
       _ -> {:error, :invalid_decision_basis}
     end
   end
+
+  # 只能沿实际收到的同组自由答复更新原事项。版本来自答题绑定，模型不得指定版本。
+  defp change(@adjust, %{"later_ref" => ref} = item, text, area, source, _, %{
+         work_id: work,
+         later_targets: targets
+       })
+       when map_size(item) == 4 and is_binary(ref) and is_map_key(targets, ref) do
+    version = targets[ref]
+
+    case WorkDecisionRepo.deferred(work, ref) do
+      %WorkDecision{version: ^version, scope: ^area} = current ->
+        WorkDecision.change(current, @adjust, text, source)
+
+      _ ->
+        {:error, :work_decision_changed}
+    end
+  end
+
+  defp change(_, %{"later_ref" => _}, _, _, _, _, _), do: {:error, :invalid_decision_basis}
 
   defp change(@defer, item, text, area, source, _, _)
        when not is_map_key(item, "target") and not is_map_key(item, "subject"),

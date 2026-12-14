@@ -38,8 +38,6 @@ defmodule NovelApplication.LaterQuestion do
   @read_tools ~w(read_archive read_chapter search_prose session_message_read read_prose_candidate analyze_story_time)
   def inquiry, do: @inquire
 
-  def read_tools, do: @read_tools
-
   def contextualize(result, questions) do
     case Enum.find(questions, &(&1["later_ref"] && &1["answer_scope"])) do
       nil -> result
@@ -52,7 +50,15 @@ defmodule NovelApplication.LaterQuestion do
   def allowed(%{inquiry: ref}) when not is_nil(ref), do: @read_tools
   def allowed(%{discussion_scope: :complete}), do: @read_tools
   def allowed(%{preview_only: true}), do: @dialogue_tools
-  def allowed(_), do: :all
+
+  def allowed(state) do
+    if waiting_for_choice?(state), do: @dialogue_tools, else: :all
+  end
+
+  def waiting_for_choice?(%{open_questions: questions}),
+    do: Enum.any?(questions, &Map.has_key?(&1, "later_ref"))
+
+  def waiting_for_choice?(_), do: false
 
   def tools(state, specs) do
     case allowed(state) do
@@ -69,7 +75,7 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   defp discussion_call?(%{name: "ask_author", arguments: args}) when is_map(args),
-    do: Map.has_key?(args, "later_ref") or preview?(args)
+    do: (is_binary(args["later_ref"]) and args["later_ref"] != @new) or preview?(args)
 
   defp discussion_call?(_), do: false
 
@@ -100,18 +106,27 @@ defmodule NovelApplication.LaterQuestion do
     ]
   end
 
-  def continuation(%{"later_ref" => _} = question, _action, %{
-        work_id: work,
-        goal_source_ref: source_ref
-      }) do
+  def continuation(%{"later_ref" => ref} = question, action, state) do
+    effect =
+      cond do
+        state.preview_only || question["answer_scope"] ->
+          "本题仅用于本次试读，不改变原取舍。"
+
+        action["response_kind"] == "choice" ->
+          "这项明确选择已生效，按原要求继续。"
+
+        true ->
+          "本题收到自由答复。结合整组原话理解，明确说定的部分可用 identify_author_decisions 的 adjust 和对应 later_ref 登记。保留条件和否定，试写或写法要求不登记。"
+      end
+
     [
-      RequestIR.question_progress(work, %{
-        "continue_author_request" => source_ref,
-        "effect" =>
-          if(question["answer_scope"],
-            do: "这次答复只指导当前试读，不登记为本书取舍。先核其余前提，再继续原请求。",
-            else: "这项答复已生效，临时查证已结束。结合答复重新核对其余前提，再按原作者要求继续。"
-          )
+      RequestIR.question_progress(state.work_id, %{
+        "continue_author_request" => state.goal_source_ref,
+        "reply_to" => question["question_ref"],
+        "later_ref" => ref,
+        "later_statement" => question["later_statement"],
+        "answer_source" => "author_input:" <> action["submission_id"],
+        "effect" => effect
       })
     ]
   end
@@ -215,63 +230,11 @@ defmodule NovelApplication.LaterQuestion do
     end)
   end
 
-  @none "none"
-  @doc "只有多个可处理的未决项同时存在时，才要求模型判断本题能否先跳过。"
-  def order_spec(%{name: "ask_author", input_schema: schema} = spec, [_, _ | _] = refs) do
-    field = %{
-      "type" => "string",
-      "enum" => [@none | refs],
-      "description" => "若作者跳过本题，还有哪一件不依赖本题答案、当前就需要决定的事？填另一项的 later_ref。其余都依赖本题或无关时才填 none。"
-    }
+  # 已经提交到本组的同一原项不能重复出现。
+  def available?(%{"later_ref" => ref}, questions),
+    do: not Enum.any?(questions, &(&1["later_ref"] == ref))
 
-    schema =
-      schema
-      |> put_in(["properties", "next_if_skipped"], field)
-      |> Map.update!("required", &["next_if_skipped" | &1])
-
-    %{spec | input_schema: schema}
-  end
-
-  def order_spec(spec, _), do: spec
-
-  def with_next(%{"later_ref" => ref} = link, args, context, [_, _ | _] = refs) do
-    next = args["next_if_skipped"]
-
-    cond do
-      next == @none ->
-        {:ok, link}
-
-      next != ref and next in refs ->
-        {version, :pending} = context.decision_checks[next]
-
-        case link(%{"later_ref" => next}, context) do
-          {:ok, %{"later_version" => ^version}} ->
-            {:ok, Map.merge(link, %{"next_if_skipped" => next, "next_version" => version})}
-
-          _ ->
-            :unavailable
-        end
-
-      true ->
-        :order_required
-    end
-  end
-
-  def with_next(link, _, _, _), do: {:ok, link}
-
-  def wait(questions, requested) do
-    case for(%{"later_ref" => _, "question_ref" => ref} <- questions, do: ref) do
-      [] ->
-        requested
-
-      required ->
-        %{
-          "question_refs" =>
-            Enum.uniq(required ++ List.wrap(requested && requested["question_refs"])),
-          "after_answer" => "resume"
-        }
-    end
-  end
+  def available?(_, _), do: true
 
   # 用途是作者可见、确切提交的动作。只试读时不把生成权限交给模型。
   def actions(%{"later_ref" => @review_prefix <> _} = question, options, reply) do

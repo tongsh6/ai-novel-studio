@@ -14,7 +14,6 @@ defmodule NovelApplication.AgentTools do
     AuthorQuestionTool,
     CharacterProposal,
     CreativeMaterialBasis,
-    DecisionDependencies,
     LaterQuestion,
     OutlineTool,
     ProseTool,
@@ -235,31 +234,9 @@ defmodule NovelApplication.AgentTools do
     args = normalize_args(args)
     work_id = context.work_id
 
-    continue_choice = DecisionDependencies.tool()
     history_read = SessionHistory.history_tool()
 
     case name do
-      ^continue_choice ->
-        case DecisionDependencies.assess(args, context) do
-          {:ok, fact} ->
-            %{
-              observation: %{call_id: call_id, status: "ok", content: fact, source_refs: []},
-              preview_only: LaterQuestion.preview?(fact),
-              artifact: nil,
-              question: nil
-            }
-
-          {:error, reason} ->
-            error_result(call_id, DecisionDependencies.feedback(reason), reason)
-
-          :unavailable ->
-            error_result(
-              call_id,
-              "请针对本轮已读的有效暂缓问题或选稿说明依据。仍需选择时请重提原问题。",
-              :later_question_unavailable
-            )
-        end
-
       @passage_tool ->
         case NovelApplication.CharacterPassageTool.select(args, context, call_id) do
           {:ok, observation} ->
@@ -1338,34 +1315,13 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
-  defp exec_ask_author(_args, call_id, %{deciding: true}) do
-    error_result(call_id, "已经在等作者答复。这个问题尚未提给作者，收到前一项答复后重新判断是否需要问。", :decision_in_progress)
-  end
-
   defp exec_ask_author(args, call_id, context) do
-    with {:ok, link} <- LaterQuestion.link(args, context),
-         {:ok, link} <-
-           LaterQuestion.with_next(link, args, context, DecisionDependencies.candidates(context)) do
-      cond do
-        DecisionDependencies.postponed?(link, context) ->
-          error_result(call_id, "作者刚跳过本题，请先处理指定的独立问题，不推定被跳过的答案。", :question_skipped)
-
-        DecisionDependencies.can_ask?(Map.get(context, :decision_checks, %{}), link) ->
-          case AuthorQuestionTool.prepare(args, call_id, link, context) do
-            {:error, reason, message} -> error_result(call_id, message, reason)
-            result -> result
-          end
-
-        true ->
-          error_result(call_id, "作者在本次创作中已经回答这项选择，请沿真实答复继续。", :question_already_answered)
-      end
-    else
-      :order_required ->
-        error_result(
-          call_id,
-          "先判断作者能否跳过本题。next_if_skipped 填另一项可独立先问的真实引用，没有独立问题才填 none。",
-          :question_order_required
-        )
+    case LaterQuestion.link(args, context) do
+      {:ok, link} ->
+        case AuthorQuestionTool.prepare(args, call_id, link, context) do
+          {:error, reason, message} -> error_result(call_id, message, reason)
+          result -> result
+        end
 
       :missing_origin ->
         error_result(

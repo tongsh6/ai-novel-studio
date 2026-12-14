@@ -400,7 +400,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def current_question?(_, _, _), do: true
 
-  @doc "取同一事务里真实交付的问题和实际作者提交。暂缓保存问题，重新作答只替代该版本。"
+  @doc "提交时核对原题版本。只有已授权的显式点选直接更新取舍，自由答复保留给主模型按需提取。"
   def commit_reply!(
         work,
         session,
@@ -420,7 +420,10 @@ defmodule NovelPersistence.WorkDecisionRepo do
         item = WorkDecision.defer(question["question"], %{"kind" => "work"}, source)
         commit!(work, session, [item])
 
-      {_, ref} when is_binary(ref) and is_map_key(question, "answer_scope") ->
+      {kind, ref}
+      when is_binary(ref) and
+             (kind != "choice" or is_map_key(question, "answer_scope") or
+                is_map_key(answer, "answer_scope")) ->
         unless current_question?(work, question, nil), do: Repo.rollback(:question_changed)
 
       {_, ref} when is_binary(ref) ->
