@@ -461,9 +461,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 手改后讨论，设计已确认，待实现。** [手改正文与讨论](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)沿用同一底稿。只读核查发现，当前讨论引用只提供原件身份、只读标识和可选区间，`DraftDiscussion.bind` 从已交付原件提取选段并计算版本。后续需核对作者改写首句后提问、原题结束、讨论后直接确认这条路径，确保回答依据和实际写入均为所指手改版。
 
-**2026-12-15 正文确认题操作收敛，待实现。** [正文问题](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)仅保留确认、修改后确认、继续讨论。选择继续讨论即结束该题，回到原主对话，保留当前正文及手改。追问、请 Agent 改稿和后续创作指令均由主对话承接，不扩充题内选项。
+**2026-12-15 正文确认题早期设计（操作清单已由下方四项取代）。** [正文问题](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)仅保留确认、修改后确认、继续讨论。选择继续讨论即结束该题，回到原主对话，保留当前正文及手改。追问、请 Agent 改稿和后续创作指令均由主对话承接，不扩充题内选项。
 
-**2026-12-15 所有需要确认写入的创作产物统一三种操作，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 和 [工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查现有 `AuthoringAgent.build_adoption_actions` 与 `AdoptionRepository.editable_field/edited_input`，手改路径覆盖普通正文、局部替换项、设定内容和符合条件的人物简介。作品概况、大纲、作品结构没有对应的编辑后确认路径，仅排版的正文也未开放正文改字。逐类核对实际可编辑内容和写入效果，现有缺口不改变统一交互目标。本轮只确认通用操作，未确定各类编辑范围。
+**2026-12-15 创作产物早期统一三种操作（已扩为四项）。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 和 [工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查现有 `AuthoringAgent.build_adoption_actions` 与 `AdoptionRepository.editable_field/edited_input`，手改路径覆盖普通正文、局部替换项、设定内容和符合条件的人物简介。作品概况、大纲、作品结构没有对应的编辑后确认路径，仅排版的正文也未开放正文改字。逐类核对实际可编辑内容和写入效果，现有缺口不改变统一交互目标。本轮只确认通用操作，未确定各类编辑范围。
 
 **2026-12-15 结构化内容原位编辑，设计已确认，待实现。** 见[工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核对发现，现有 `AdoptionCards` 编辑人物时隐藏原简介，在字段列表之后渲染编辑器，`candidateDecision.editValue` 只取简介。大纲的 `candidateBody` 用于预览，`OutlineProposal` 按具体目标处理章节摘要等内容，当前 `AdoptionRepository.editable_field` 未提供大纲编辑。后续需核对编辑位置、可改范围和确认后的实际回读，保留未改内容。本轮未增加字段或写入权限。
 
@@ -471,9 +471,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 多个创作对象逐个确认，待实现。** 见[逐个呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[授权范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核查：现有同组多题由 `QuestionWait.current` 聚焦一题，`QuestionAnswers.advance` 收齐答复后整组提交，`AuthoringAgent.inquire` 保留原题，与创作产物的“继续讨论”结束本题不同。写入时点见下方裁决。
 
-**2026-12-15 作者选择逐个确认、整组写入，待实现。** 见[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[问答接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台反馈](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。掌门已确认、长老选择继续讨论时，掌门尚未入档。中途停止保留进度，五人均确认后统一写入。现有普通多题已有保存和接回路径，`QuestionAnswers.capture` 保存答复、选项和来源，尚不能证明手改内容、讨论后授权与整组正式写入已贯通。后续核对中断接回、逐项手改和整组写入后的实际档案。本轮仅核设计与代码路径。
+**2026-12-15 作者选择逐个确认、整组写入，待实现。** 见[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[问答接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台反馈](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。掌门已确认、长老选择继续讨论时，掌门尚未入档。中途停止保留进度，五人均处理后统一写入已确认的人物。现有普通多题已有保存和接回路径，`QuestionAnswers.capture` 保存答复、选项和来源，尚不能证明手改内容、讨论后授权与整组正式写入已贯通。后续核对中断接回、逐项手改和整组写入后的实际档案。本轮仅核设计与代码路径。
 
-**2026-12-15 作者选择一次性生成整组内容，待实现。** 见[生成与提问顺序](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[逐题呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionWait` 可收集多题、按顺序等待，但 `request` 校验的是已提出的问题引用，不能据此证明同组对象已全部生成。以五个人物为例，第一题出现前应已有五份完整资料，随后逐人确认，全部确认后统一写入。关联修改的处理时点见下方裁决。
+**2026-12-15 作者选择一次性生成整组内容，待实现。** 见[生成与提问顺序](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[逐题呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionWait` 可收集多题、按顺序等待，但 `request` 校验的是已提出的问题引用，不能据此证明同组对象已全部生成。以五个人物为例，第一题出现前应已有五份完整资料，随后逐人处理，全部处理后统一写入已确认的人物。关联修改的处理时点见下方裁决。
 
 **2026-12-15 早期方案（写入前检查已撤销，以下保留核查记录）。** 见[一致性与写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)及[整组接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查：当前绑定动作可在 `InteractionRepo.resolve_author_questions` 中由 `AdoptionRepository.commit_question_effect!` 执行，`AuthoringAgent` 完成分支在成功后才唤醒 `ReviewDispatch`。该路径未体现写入前的整组关联检查。后续核对手改创派时间与入派时间冲突的情形，以及无冲突直接写入的对照。检查范围见下方裁决。
 
@@ -482,6 +482,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 **2026-12-15 单项和整组均按实际改动判断是否检查，待实现。** 见[检查条件](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需核对](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。按需判断仅用于文学建议。只读核对发现，`ProseTool.revision_material` 和 `ProseRepository.commit_prose` 的纯排版路径按换行操作生成、复核预览，局部替换路径可取得原句与改句。仅有替换记录不能证明事实未变。后续对照纯排版、原意不变的润色和删去否定词导致知情状态变化，覆盖作者手改后的实际文本。
 
 **2026-12-15 最新裁决，文学一致性仅作辅助建议。** [写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[主 Agent](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)已同步。撤销此前写入前必须检查和消解文学冲突的要求。保留按实际改动查阅相关材料的范围。只读核对：现有 `AdoptionService` 在成功回执后唤醒 `ReviewDispatch`，`WorkReview` 和 `ReviewAnalysis` 已有小传整理、人物言行提取等职责，不能据此认定已实现文学提示。后续核对模型离线或误报时合法确认仍能写入、无额外待答，及真实版本冲突时仍保护原文。本轮仅更新设计。
+
+**2026-12-15 单项和多项均支持舍弃，设计已确认，待实现。** [四种操作](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)、[舍弃范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)及[整组接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)取代前述三项限制。只读核查发现，已有 `discard` 可绑定真实选项，`AdoptionRepository` 的舍弃分支记录裁决，不执行 `adopt_effect`。后续核对单项舍弃回到主对话、组中舍弃继续、末项舍弃仍统一提交已确认项、全部舍弃不写作品。仅原操作存在，尚未验收统一交互。
 
 ###### 船期从稍后决定回到当前问答
 
