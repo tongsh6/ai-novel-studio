@@ -7,13 +7,12 @@ defmodule NovelPersistence.WorkRepoTest do
 
   setup do
     :ok = Sandbox.checkout(Repo)
-    Repo.delete_all(NovelPersistence.Schemas.WorkSession)
-    Repo.delete_all(NovelPersistence.Schemas.Work)
     :ok
   end
 
   describe "list/0" do
     test "returns empty list when no works" do
+      NovelPersistence.DataCase.hide_active_works!()
       assert WorkRepo.list() == []
     end
 
@@ -22,7 +21,7 @@ defmodule NovelPersistence.WorkRepoTest do
       Process.sleep(5)
       {:ok, b} = WorkRepo.create(%{title: "B"})
 
-      ids = WorkRepo.list() |> Enum.map(& &1.id)
+      ids = WorkRepo.list() |> Enum.map(& &1.id) |> Enum.take(2)
       assert ids == [b.id, a.id]
     end
 
@@ -32,7 +31,9 @@ defmodule NovelPersistence.WorkRepoTest do
       {:ok, archived} = WorkRepo.create(%{title: "Archived", status: "ARCHIVED"})
       {:ok, _} = WorkRepo.discard(discarded)
 
-      assert WorkRepo.list() |> Enum.map(& &1.id) == [active.id]
+      assert WorkRepo.list()
+             |> Enum.map(& &1.id)
+             |> Enum.filter(&(&1 in [active.id, archived.id, discarded.id])) == [active.id]
 
       ids = WorkRepo.list(include_inactive: true) |> Enum.map(& &1.id) |> MapSet.new()
       assert MapSet.subset?(MapSet.new([active.id, discarded.id, archived.id]), ids)
@@ -78,12 +79,12 @@ defmodule NovelPersistence.WorkRepoTest do
       {:ok, a} = WorkRepo.create(%{title: "A"})
       Process.sleep(5)
       {:ok, b} = WorkRepo.create(%{title: "B"})
-      assert WorkRepo.list() |> Enum.map(& &1.id) == [b.id, a.id]
+      assert WorkRepo.list() |> Enum.map(& &1.id) |> Enum.take(2) == [b.id, a.id]
 
       Process.sleep(5)
       {:ok, touched} = WorkRepo.touch(a)
       assert touched.revision == a.revision
-      assert WorkRepo.list() |> Enum.map(& &1.id) == [a.id, b.id]
+      assert WorkRepo.list() |> Enum.map(& &1.id) |> Enum.take(2) == [a.id, b.id]
     end
   end
 
@@ -107,13 +108,14 @@ defmodule NovelPersistence.WorkRepoTest do
 
   describe "discard/1" do
     test "marks a work discarded without physical deletion" do
+      before_ids = WorkRepo.list() |> Enum.map(& &1.id)
       {:ok, work} = WorkRepo.create(%{title: "误建作品"})
 
       assert {:ok, discarded} = WorkRepo.discard(work)
       assert discarded.status == "DISCARDED"
       assert discarded.revision == work.revision + 1
       assert WorkRepo.get(work.id).id == work.id
-      assert WorkRepo.list() == []
+      assert WorkRepo.list() |> Enum.map(& &1.id) == before_ids
     end
   end
 

@@ -149,6 +149,17 @@ defmodule NovelPersistence.DataCase do
     %{artifact_type: "prose_fragment", payload: candidate}
   end
 
+  # 仅用于需要零个活跃作品的场景，在调用者已 checkout 的 Sandbox 事务中隔离。
+  def hide_active_works! do
+    Ecto.Adapters.SQL.Sandbox = NovelPersistence.Repo.config()[:pool]
+
+    for work <- NovelPersistence.WorkRepo.list() do
+      {:ok, _} = NovelPersistence.WorkRepo.discard(work)
+    end
+
+    :ok
+  end
+
   def setup_sandbox(tags) do
     pid = Sandbox.start_owner!(NovelPersistence.Repo, shared: not tags[:async])
     on_exit(fn -> Sandbox.stop_owner(pid) end)

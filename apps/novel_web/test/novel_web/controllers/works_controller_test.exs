@@ -7,8 +7,6 @@ defmodule NovelWeb.WorksControllerTest do
 
   setup do
     :ok = Sandbox.checkout(Repo)
-    Repo.delete_all(NovelPersistence.Schemas.WorkSession)
-    Repo.delete_all(NovelPersistence.Schemas.Work)
     :ok
   end
 
@@ -22,6 +20,7 @@ defmodule NovelWeb.WorksControllerTest do
   end
 
   test "POST /api/works/ensure-initial is idempotent for startup", %{conn: conn} do
+    NovelPersistence.DataCase.hide_active_works!()
     conn = post(conn, "/api/works/ensure-initial", %{"title" => "未命名作品"})
     first = json_response(conn, 200)["work"]
 
@@ -71,6 +70,7 @@ defmodule NovelWeb.WorksControllerTest do
   end
 
   test "POST /api/works/:id/discard safely moves a work out of the default list", %{conn: conn} do
+    before_ids = WorkService.list() |> Enum.map(& &1.id)
     {:ok, work} = WorkService.create(%{title: "误建作品"})
 
     conn = post(conn, "/api/works/#{work.id}/discard", %{"revision" => work.revision})
@@ -80,7 +80,7 @@ defmodule NovelWeb.WorksControllerTest do
     assert body["work"]["status"] == "DISCARDED"
 
     conn = get(build_conn(), "/api/works")
-    assert json_response(conn, 200)["works"] == []
+    assert json_response(conn, 200)["works"] |> Enum.map(& &1["id"]) == before_ids
 
     conn = get(build_conn(), "/api/works/#{work.id}")
     assert json_response(conn, 200)["work"]["status"] == "DISCARDED"

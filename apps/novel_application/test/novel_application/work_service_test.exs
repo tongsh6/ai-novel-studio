@@ -7,8 +7,6 @@ defmodule NovelApplication.WorkServiceTest do
 
   setup do
     :ok = Sandbox.checkout(Repo)
-    Repo.delete_all(NovelPersistence.Schemas.WorkSession)
-    Repo.delete_all(NovelPersistence.Schemas.Work)
     :ok
   end
 
@@ -42,6 +40,7 @@ defmodule NovelApplication.WorkServiceTest do
 
   describe "list/0" do
     test "empty initially, then newest-first after creates" do
+      NovelPersistence.DataCase.hide_active_works!()
       assert WorkService.list() == []
 
       {:ok, a} = WorkService.create(%{title: "A"})
@@ -89,6 +88,7 @@ defmodule NovelApplication.WorkServiceTest do
 
   describe "ensure_initial/1" do
     test "creates the default unnamed work only when the active list is empty" do
+      NovelPersistence.DataCase.hide_active_works!()
       assert WorkService.list() == []
 
       assert {:ok, first} = WorkService.ensure_initial(%{"title" => "未命名作品"})
@@ -122,11 +122,11 @@ defmodule NovelApplication.WorkServiceTest do
       {:ok, a} = WorkService.create(%{title: "A"})
       Process.sleep(5)
       {:ok, b} = WorkService.create(%{title: "B"})
-      assert WorkService.list() |> Enum.map(& &1.id) == [b.id, a.id]
+      assert WorkService.list() |> Enum.map(& &1.id) |> Enum.take(2) == [b.id, a.id]
 
       Process.sleep(5)
       {:ok, _} = WorkService.mark_opened(a.id)
-      assert WorkService.list() |> Enum.map(& &1.id) == [a.id, b.id]
+      assert WorkService.list() |> Enum.map(& &1.id) |> Enum.take(2) == [a.id, b.id]
     end
   end
 
@@ -164,12 +164,13 @@ defmodule NovelApplication.WorkServiceTest do
 
   describe "discard/2" do
     test "marks a work discarded and hides it from list" do
+      before_ids = WorkService.list() |> Enum.map(& &1.id)
       {:ok, work} = WorkService.create(%{title: "误建作品"})
 
       assert {:ok, discarded} = WorkService.discard(work.id, %{"revision" => work.revision})
       assert discarded.status == "DISCARDED"
       assert discarded.id == work.id
-      assert WorkService.list() == []
+      assert WorkService.list() |> Enum.map(& &1.id) == before_ids
       assert WorkService.get(work.id).status == "DISCARDED"
     end
 
