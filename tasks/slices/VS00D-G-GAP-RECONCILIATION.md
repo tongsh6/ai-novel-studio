@@ -475,7 +475,7 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 按独立创作决定划分确认项，已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。现有 `AdoptionRepository.require_reservation` 对引用章节预留的正文要求结构已获接受。后续核对新增单章并写正文只问一次、确认后一并生效、舍弃不留空章、写入失败不产生部分效果。独立规划目录与后续正文分别确认，五个独立人物仍为五项。
 
-**2026-12-15 整卷大纲一次确认，已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。后续核对 30 章完整呈现、手改第 3 章后讨论并要求调整第 12 章、其余章纲不变、整卷一次确认写入。按 [VS-00J](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md) 核对纯规划不改变实际目录与正文。
+**2026-12-15 整卷大纲一次确认，已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。后续核对 30 章完整呈现、手改第 3 章后讨论并要求调整第 12 章、其余章纲不变、整卷一次确认写入。按 [VS-00J](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md) 核对纯规划不改变实际目录与正文。补充已确认的呈现要求，首轮改第 3 章，次轮改第 12 章，第三轮同时改第 3 和第 18 章，逐轮核对整卷完整展示、改动可辨、历史交付保持原样。对照基准待定。
 
 **2026-12-15 作者选择一次性生成整组内容，待实现。** 见[生成与提问顺序](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[逐题呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionWait` 可收集多题、按顺序等待，但 `request` 校验的是已提出的问题引用，不能据此证明同组对象已全部生成。以五个人物为例，第一题出现前应已有五份完整资料，随后逐人处理，全部处理后统一写入已确认的人物。关联修改的处理时点见下方裁决。
 
