@@ -6,7 +6,7 @@ defmodule NovelApplication.AgentTools do
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
   - 提案工具（`propose_*` / `register_author_content`）只产出 `TENTATIVE` 候选，绝不直接写入正式作品表；
   - 普通提问由 `wait_for_author` 选择等待。已核实的稍后问题必须先得到答复。
-  - 绝不向模型暴露任何采纳或直接写 canon 的工具。
+  - 自由答复只可解释为原题已经绑定的效果；不向模型暴露任意采纳或直接写 canon 的工具。
   """
 
   alias NovelApplication.{
@@ -203,6 +203,7 @@ defmodule NovelApplication.AgentTools do
       NovelApplication.CharacterPassageTool.spec(),
       AuthorContentTool.spec(setting_metadata),
       AuthorQuestionTool.spec(),
+      AuthorQuestionTool.answer_effect_spec(),
       QuestionWait.spec()
     ]
   end
@@ -299,6 +300,28 @@ defmodule NovelApplication.AgentTools do
 
       "ask_author" ->
         exec_ask_author(args, call_id, context)
+
+      "apply_author_answer" ->
+        case AuthorQuestionTool.apply_answer(args, context) do
+          {:ok, receipt} ->
+            if receipt["action_status"] == "adopted" and not receipt["duplicate"],
+              do: NovelApplication.ReviewDispatch.wake()
+
+            %{
+              author_effect_committed: not receipt["duplicate"],
+              observation: %{
+                call_id: call_id,
+                status: "ok",
+                source_refs: [%{ref: args["artifact_ref"]}],
+                content: Map.merge(receipt, %{tool: name})
+              },
+              artifact: nil,
+              question: nil
+            }
+
+          {:error, reason} ->
+            error_result(call_id, "未执行正式效果。答复必须来自当前原题且对应仍可执行的已展示选项；若有新要求则按原话处理。", reason)
+        end
 
       "wait_for_author" ->
         case QuestionWait.request(args, call_id, context) do

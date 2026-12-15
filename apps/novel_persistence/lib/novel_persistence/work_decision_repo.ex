@@ -415,7 +415,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
     match?(%WorkDecision{version: ^version}, deferred(work, ref))
   end
 
-  def current_question?(_, _, _), do: true
+  def current_question?(work, question, inbox),
+    do: NovelPersistence.AdoptionRepository.question_effects_current?(work, question, inbox)
 
   @doc "提交时核对原题版本。只有已授权的显式点选直接更新取舍，自由答复保留给主模型按需提取。"
   def commit_reply!(

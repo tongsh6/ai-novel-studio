@@ -403,6 +403,132 @@ defmodule NovelPersistence.AdoptionRepository do
     )
   end
 
+  @doc "Use the saved question's actual effect, within the existing author-answer transaction."
+  def commit_question_effect!(work_id, session_id, question, resolution) do
+    choice = resolution["candidate_ref"]
+
+    effect =
+      if resolution["response_kind"] == "choice" and resolution["status"] == "answered" do
+        Enum.find_value(question["options"] || [], fn option ->
+          if option["value"] == choice, do: option["candidate_effect"]
+        end)
+      end
+
+    if effect do
+      ref = question["question_ref"]
+      action_id = resolution["action_id"]
+
+      with true <- is_nil(question["answer_scope"]) and is_nil(resolution["answer_scope"]),
+           %Interaction{
+             content: %{
+               "author_question_ref" => ^ref,
+               "action_id" => ^action_id,
+               "candidate_ref" => ^choice
+             }
+           } <-
+             InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
+           true <- question_effects_current?(work_id, question, nil) do
+        commit_bound_answer!(work_id, session_id, effect, resolution["submission_id"])
+      else
+        _ -> Repo.rollback(:question_changed)
+      end
+    else
+      nil
+    end
+  end
+
+  defp commit_bound_answer!(work_id, session_id, effect, submission) do
+    expected = if effect["action_type"] == "accept", do: "adopted", else: "discarded"
+
+    case decide_current(work_id, session_id, effect) do
+      {:ok, %{action_status: ^expected} = receipt} ->
+        Map.merge(effect, %{
+          "receipt" => InteractionRepo.stringify_keys(receipt),
+          "author_input_ref" => "author_input:" <> submission
+        })
+
+      _ ->
+        Repo.rollback(:question_changed)
+    end
+  end
+
+  @doc "Apply only an effect bound to an actually answered question, preserving its author source."
+  def apply_question_answer(work_id, session_id, submission, artifact_id, type)
+      when type in ["accept", "discard"] do
+    Repo.transaction(
+      fn ->
+        with %Interaction{
+               content: %{"author_question_ref" => ref, "action_id" => action_id} = input
+             } <-
+               InteractionRepo.author_submission({work_id, session_id}, submission),
+             true <- is_nil(input["answer_scope"]) and is_nil(input["candidate_ref"]),
+             true <- action_id == "reply:" <> ref,
+             [row] <-
+               from(i in Interaction,
+                 where:
+                   i.workspace_id == ^work_id and i.session_id == ^session_id and
+                     i.role == "assistant",
+                 where:
+                   fragment(
+                     "json_extract(?, '$.turn_result.author_question.question_ref')",
+                     i.content
+                   ) == ^ref,
+                 limit: 2
+               )
+               |> Repo.all(),
+             %{"status" => "answered", "submission_id" => ^submission} = question <-
+               get_in(row.content, ["turn_result", "author_question"]),
+             true <- is_nil(question["answer_scope"]),
+             %{} = effect <-
+               Enum.find_value(question["options"], fn option ->
+                 case option["candidate_effect"] do
+                   %{"target_ref" => ^artifact_id, "action_type" => ^type} = effect -> effect
+                   _ -> nil
+                 end
+               end) do
+          case question["committed_candidate_effect"] do
+            %{"target_ref" => ^artifact_id, "action_type" => ^type, "receipt" => receipt} ->
+              Map.put(receipt, "duplicate", true)
+
+            nil ->
+              committed = commit_bound_answer!(work_id, session_id, effect, submission)
+              result = Map.put(question, "committed_candidate_effect", committed)
+              content = put_in(row.content, ["turn_result", "author_question"], result)
+
+              case row |> Ecto.Changeset.change(content: content) |> Repo.update() do
+                {:ok, _} -> committed["receipt"]
+                {:error, reason} -> Repo.rollback(reason)
+              end
+
+            _ ->
+              Repo.rollback(:question_changed)
+          end
+        else
+          _ -> Repo.rollback(:question_changed)
+        end
+      end,
+      mode: :immediate
+    )
+  end
+
+  @doc "A recovered question can only offer the same currently eligible effects."
+  def question_effects_current?(work_id, question, inbox) do
+    effects = Enum.flat_map(question["options"] || [], &List.wrap(&1["candidate_effect"]))
+
+    if effects == [] do
+      true
+    else
+      entries = (inbox || inbox(work_id)).pending_adoptions
+
+      Enum.all?(effects, fn effect ->
+        Enum.any?(entries, fn entry ->
+          entry["artifact_id"] == effect["target_ref"] and
+            effect in entry["available_actions"]
+        end)
+      end)
+    end
+  end
+
   defp decide_current(work_id, session_id, action) do
     with {:ok, session} <- author_session(work_id, session_id),
          true <-

@@ -1900,6 +1900,140 @@ defmodule NovelApplication.AuthoringAgentTest do
             }} = WorkArchiveService.read(work.id, "decisions")
   end
 
+  for mode <- [:choice, :explicit_text, :discussion] do
+    test "unified author question commits only authorized real prose: #{mode}", %{work: work} do
+      assert_unified_question_effect(work, unquote(mode))
+    end
+  end
+
+  defp assert_unified_question_effect(work, mode) do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+    goal = "拟写第一章并由我决定是否正式采用"
+    body = "风沿着渡口的石阶吹来，沈砚收起湿透的信。"
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
+
+      calls =
+        case step do
+          1 ->
+            [
+              %{
+                id: "read-structure",
+                name: "read_archive",
+                arguments: %{"facet" => "structure"}
+              }
+            ]
+
+          2 ->
+            [
+              %{
+                id: "draft",
+                name: "propose_prose",
+                arguments: initial_prose_args(work.id, "渡口", body)
+              }
+            ]
+
+          3 ->
+            [draft] = SessionHistory.proposal_receipts(ir)
+            ask = ask_call("ask-draft", goal, "这一稿是否正式采用？")
+            ask = put_in(ask, [:arguments, "material_refs"], [draft.artifact_ref])
+
+            ask =
+              put_in(ask, [:arguments, "replies"], [
+                %{
+                  "answer" => "正式采用",
+                  "candidate_effect" => %{
+                    "artifact_ref" => draft.artifact_ref,
+                    "action_type" => "accept"
+                  }
+                },
+                %{"answer" => "暂不采用，讨论修改"}
+              ])
+
+            [ask, wait_call("finish")]
+
+          4 when mode == :explicit_text ->
+            [draft] = SessionHistory.proposal_receipts(ir)
+
+            [
+              %{
+                id: "unbound",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:answer-draft",
+                  "artifact_ref" => "artifact:wrong",
+                  "action_type" => "accept"
+                }
+              },
+              %{
+                id: "apply-answer",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:answer-draft",
+                  "artifact_ref" => draft.artifact_ref,
+                  "action_type" => "accept"
+                }
+              },
+              %{
+                id: "repeat-answer",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:answer-draft",
+                  "artifact_ref" => draft.artifact_ref,
+                  "action_type" => "accept"
+                }
+              }
+            ]
+
+          5 when mode == :explicit_text ->
+            encoded = Jason.encode!(ir.messages)
+            assert encoded =~ "question_changed"
+            assert encoded =~ "adopted"
+            assert encoded =~ ~s("duplicate":true)
+            []
+
+          4 when mode == :discussion ->
+            []
+
+          _ ->
+            flunk("unexpected provider step #{step}")
+        end
+
+      {:ok, %{content: if(calls == [], do: "已回应你的选择。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: goal})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"status" => "running", "author_question" => q}}, 5_000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5_000
+    assert [option | _] = q["options"]
+    assert option["candidate_effect"]["action_type"] == "accept"
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+
+    answer =
+      case mode do
+        :choice -> choose(q, "answer-draft", option["label"])
+        :explicit_text -> reply_to(q, "answer-draft", "就按刚才这一稿定稿，原样写入正文。")
+        :discussion -> reply_to(q, "answer-draft", "这一稿不错，不过结尾还想再讨论。")
+      end
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
+    assert_receive {:turn_result, %{"status" => "completed"}}, 5_000
+    await_idle(scope)
+
+    if mode == :discussion do
+      assert ReadingProjectionService.chapter_directory(work.id) == []
+    else
+      assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+      assert WorkArchiveService.stats(work.id).words_total > 0
+    end
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
+    assert Agent.get(calls, & &1) == %{choice: 3, explicit_text: 5, discussion: 4}[mode]
+  end
+
   test "collect-only completion records the last real answer without another provider call or replayed run",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)

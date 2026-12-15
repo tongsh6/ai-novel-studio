@@ -3,18 +3,19 @@ defmodule NovelApplication.AuthorQuestionTool do
   模型提出一个创作问题和作者可以直接说出的答复。选项身份由应用分配，
   原稿选择来自绑定的真实版本，模型不提供按钮权限或机器代号。
   """
-  alias NovelApplication.{AuthorInput, LaterQuestion}
+  alias NovelApplication.{AuthorInput, LaterQuestion, SessionHistory}
+  alias NovelCommon.RequestIR
   alias NovelDomain.AuthorSelection
   alias NovelFoundation.ID
-
+  alias NovelPersistence.AdoptionRepository
   @name "ask_author"
 
   def spec do
     %{
       name: @name,
-      schema_version: "ask_author/v3",
+      schema_version: "ask_author/v4",
       description:
-        "只问为完成作者原要求尚缺的一个创作选择。先定题干，再写每个回答。多题先提会改变后题的前提。将这次需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。重提原事项带已读 later_ref，多项可同组，选稿由应用提供真实稿号。",
+        "只问为完成作者原要求尚缺的一个决定。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。已有候选需要作者正式采用或舍弃时，material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明实际对象和效果，应用生成动作；普通创作选择只填回答。重提原事项带已读 later_ref。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -35,6 +36,12 @@ defmodule NovelApplication.AuthorQuestionTool do
           "question" => %{
             "type" => "string",
             "description" => "用一句直接的问句问清 goal_quote 所指的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
+          },
+          "material_refs" => %{
+            "type" => "array",
+            "items" => %{"type" => "string"},
+            "uniqueItems" => true,
+            "description" => "供作者阅读和决定的实际候选 artifact:ref，须来自本次真实供应的交付回执或 pending 档案观察。引用本身不授权写入。"
           },
           "replies" => replies_schema()
         },
@@ -89,23 +96,8 @@ defmodule NovelApplication.AuthorQuestionTool do
       true ->
         ref = ID.unique("q")
 
-        options = Map.get_lazy(link, "options", fn -> options(replies, ref) end)
-
-        %{
-          observation: %{
-            call_id: call_id,
-            status: "ok",
-            source_refs: [%{ref: "question:#{ref}"}],
-            content: %{
-              "tool" => @name,
-              "question_ref" => ref,
-              "status" => "open",
-              "summary" => "本题已收。请继续提交同组的其他问题，备齐后用 wait_for_author 一次等待，作者逐题回答。"
-            }
-          },
-          artifact: nil,
-          preview_only: LaterQuestion.preview?(args),
-          question:
+        with {:ok, options, materials} <- bind_options(args, replies, link, context, ref) do
+          question =
             Map.merge(link, %{
               "question_ref" => ref,
               "source_tool_result_ref" => call_id,
@@ -114,9 +106,82 @@ defmodule NovelApplication.AuthorQuestionTool do
               "question" => String.trim(question),
               "options" => options
             })
-        }
+
+          question =
+            if materials == [], do: question, else: Map.put(question, "material_refs", materials)
+
+          %{
+            observation: %{
+              call_id: call_id,
+              status: "ok",
+              source_refs: [%{ref: "question:#{ref}"}],
+              content: %{
+                "tool" => @name,
+                "question_ref" => ref,
+                "status" => "open",
+                "summary" => "本题已收。请继续提交同组的其他问题，备齐后用 wait_for_author 一次等待，作者逐题回答。"
+              }
+            },
+            artifact: nil,
+            preview_only: LaterQuestion.preview?(args),
+            question: question
+          }
+        end
     end
   end
+
+  @doc "解释真实自由答复的效果，不提供任意稿件的采纳能力。"
+  def answer_effect_spec do
+    %{
+      name: "apply_author_answer",
+      schema_version: "apply_author_answer/v1",
+      description:
+        "仅在作者已对带稿件效果的原题作出明确自由文本答复时，将其解释为原题已展示的一项正式采用或舍弃。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+      input_schema: %{
+        "type" => "object",
+        "properties" => %{
+          "author_input_ref" => %{
+            "type" => "string",
+            "description" => "原题真实作者答复的 author_input:ref"
+          },
+          "artifact_ref" => %{"type" => "string", "description" => "原题已展示的 artifact:ref"},
+          "action_type" => %{"enum" => ["accept", "discard"]}
+        },
+        "required" => ~w(author_input_ref artifact_ref action_type),
+        "additionalProperties" => false
+      }
+    }
+  end
+
+  def apply_answer(
+        %{"author_input_ref" => ref, "artifact_ref" => "artifact:" <> id, "action_type" => type} =
+          args,
+        context
+      )
+      when map_size(args) == 3 and type in ["accept", "discard"] do
+    with false <- context[:preview_only] == true,
+         {:ok, _source, row} <- AuthorInput.committed(context, ref),
+         true <-
+           AuthorInput.for_goal?(
+             row.content,
+             context.actual_request.run,
+             context[:answer_refs] || [],
+             :decision
+           ),
+         true <- row.turn_id in (context[:answer_refs] || []) do
+      AdoptionRepository.apply_question_answer(
+        context.work_id,
+        context.session_id,
+        row.turn_id,
+        id,
+        type
+      )
+    else
+      _ -> {:error, :author_source_required}
+    end
+  end
+
+  def apply_answer(_, _), do: {:error, :invalid_question_effect}
 
   def replies_schema do
     %{
@@ -136,6 +201,16 @@ defmodule NovelApplication.AuthorQuestionTool do
             "type" => "string",
             "minLength" => 1,
             "description" => "可选。用一句话解释这种写法的影响，不当作作者答复。"
+          },
+          "candidate_effect" => %{
+            "type" => "object",
+            "additionalProperties" => false,
+            "required" => ["artifact_ref", "action_type"],
+            "properties" => %{
+              "artifact_ref" => %{"type" => "string"},
+              "action_type" => %{"enum" => ["accept", "discard"]}
+            },
+            "description" => "可选。仅在作者点选时明确正式采用或舍弃已展示的同一真实候选。不能用于试读、评价或继续改稿；应用核可用动作并生成实际标签。"
           }
         }
       }
@@ -145,11 +220,119 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
 
   defp valid_reply?(%{"answer" => text} = item) do
-    present?(text) and (not Map.has_key?(item, "effect") or present?(item["effect"]))
+    present?(text) and (not Map.has_key?(item, "effect") or present?(item["effect"])) and
+      (not Map.has_key?(item, "candidate_effect") or valid_effect?(item["candidate_effect"]))
   end
 
   defp valid_reply?(_), do: false
   defp present?(text), do: is_binary(text) and String.trim(text) != ""
+
+  defp valid_effect?(%{"artifact_ref" => "artifact:" <> id, "action_type" => type} = effect),
+    do: id != "" and type in ["accept", "discard"] and map_size(effect) == 2
+
+  defp valid_effect?(_), do: false
+
+  defp bind_options(args, replies, link, context, ref) do
+    materials = Map.get(args, "material_refs", [])
+    effects = Enum.any?(replies, &Map.has_key?(&1, "candidate_effect"))
+
+    cond do
+      not is_list(materials) or not Enum.all?(materials, &present?/1) or
+          Enum.uniq(materials) != materials ->
+        material_error()
+
+      effects and
+          (materials == [] or LaterQuestion.preview?(args) or context[:preview_only] == true or
+             Map.has_key?(link, "later_ref")) ->
+        material_error()
+
+      materials == [] ->
+        {:ok, Map.get_lazy(link, "options", fn -> options(replies, ref) end), []}
+
+      true ->
+        entries =
+          context.work_id
+          |> AdoptionRepository.inbox()
+          |> Map.fetch!(:pending_adoptions)
+          |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
+
+        if Enum.all?(materials, fn material ->
+             case entries[material] do
+               nil -> false
+               entry -> supplied_candidate?(context.actual_request, material, entry)
+             end
+           end) do
+          if effects do
+            bound =
+              Enum.zip(replies, options(replies, ref))
+              |> Enum.map(fn {reply, option} ->
+                bind_effect(reply, option, materials, entries)
+              end)
+
+            if Enum.any?(bound, &is_nil/1), do: material_error(), else: {:ok, bound, materials}
+          else
+            {:ok, Map.get_lazy(link, "options", fn -> options(replies, ref) end), materials}
+          end
+        else
+          material_error()
+        end
+    end
+  end
+
+  defp material_error,
+    do:
+      {:error, :question_material_unavailable,
+       "请引用实际交付或读过的本书候选及当前可用效果。先查 pending，试读和重提不授予新的正式写入权。"}
+
+  defp supplied_candidate?(request, ref, entry) do
+    session = entry["source_session_id"]
+    turn = entry["source_turn_ref"]
+    call = entry["source_tool_result_ref"]
+
+    Enum.any?(SessionHistory.proposal_receipts(request), fn receipt ->
+      receipt.artifact_ref == ref and receipt.source_session_id == session and
+        receipt.source_turn_ref == turn and receipt.source_tool_result_ref == call
+    end) or
+      Enum.any?(RequestIR.usable_observations(request), fn
+        %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
+          Enum.any?(facts, fn
+            %{
+              "ref" => ^ref,
+              "data" => %{"source_session_id" => ^session, "source_turn_ref" => ^turn}
+            } ->
+              true
+
+            _ ->
+              false
+          end)
+
+        _ ->
+          false
+      end)
+  end
+
+  defp bind_effect(
+         %{"candidate_effect" => %{"artifact_ref" => ref, "action_type" => type}},
+         option,
+         materials,
+         entries
+       ) do
+    with true <- ref in materials,
+         %{} = entry <- entries[ref],
+         %{} = action <- Enum.find(entry["available_actions"], &(&1["action_type"] == type)) do
+      name = entry["title"]
+      version = if entry["draft_number"], do: " · 第#{entry["draft_number"]}稿", else: ""
+      label = if type == "accept", do: "正式采用", else: "不采用"
+
+      option
+      |> Map.put("label", label <> "「" <> name <> "」" <> version)
+      |> Map.put("candidate_effect", action)
+    else
+      _ -> nil
+    end
+  end
+
+  defp bind_effect(_, option, _, _), do: option
 
   defp options(replies, ref) do
     Enum.with_index(replies, 1)

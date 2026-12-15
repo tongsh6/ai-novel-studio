@@ -552,7 +552,7 @@ defmodule NovelApplication.AuthoringAgent do
 
         [
           author_message(reply.text, reply.turn)
-          | LaterQuestion.continuation(reply.question, action, next)
+          | answer_continuation(reply, action, next)
         ]
       end) ++ question_resolution_messages(next, resolutions)
 
@@ -562,19 +562,66 @@ defmodule NovelApplication.AuthoringAgent do
 
     deferred = Enum.any?(replies, & &1.deferred)
     notify = deferred or Enum.any?(replies, &Map.has_key?(&1.question, "later_ref"))
-    finish = (deferred or next.waiting["after_answer"] == "finish") and next.open_questions == []
+
+    chosen_effects =
+      for reply <- replies,
+          reply.action["response_kind"] == "choice",
+          option <- reply.question["options"],
+          option["value"] == reply.action["candidate_ref"],
+          is_map(option["candidate_effect"]),
+          do: option
+
+    adopted? =
+      Enum.any?(chosen_effects, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept"))
+
+    semantic_reply? =
+      Enum.any?(replies, fn reply ->
+        reply.action["response_kind"] == "free_text" and
+          Enum.any?(reply.question["options"], &is_map(&1["candidate_effect"]))
+      end)
+
+    finish =
+      not semantic_reply? and (deferred or next.waiting["after_answer"] == "finish") and
+        next.open_questions == []
 
     if finish do
-      finished = finish_questions(next, deferred, messages, effects)
+      finished = finish_questions(next, deferred, messages, effects, chosen_effects)
 
       if finished.status == "completed" do
         if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+        if adopted?, do: NovelApplication.ReviewDispatch.wake()
         {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
       else
         {:stop, :normal, {:error, :persistence_failed}, finished}
       end
     else
-      resume_answers(state, next, messages, effects, notify)
+      resume_answers(state, next, messages, effects, notify, adopted?)
+    end
+  end
+
+  defp answer_continuation(reply, action, state) do
+    effects = Enum.flat_map(reply.question["options"], &List.wrap(&1["candidate_effect"]))
+
+    if action["response_kind"] == "free_text" and effects != [] and
+         is_nil(reply.metadata["answer_scope"]) do
+      [
+        RequestIR.question_progress(state.work_id, %{
+          "reply_to" => reply.question["question_ref"],
+          "question" => reply.question["question"],
+          "answer_source" => "author_input:" <> reply.turn,
+          "candidate_effects" =>
+            Enum.map(effects, fn effect ->
+              %{
+                "artifact_ref" => "artifact:" <> effect["target_ref"],
+                "action_type" => effect["action_type"]
+              }
+            end),
+          "effect" =>
+            "核对作者原话全文与原题。明确授权某一项才调用 apply_author_answer；含糊、条件、评价、改稿均不能视为正式采用。按实际回执回应，无需重复确认。"
+        })
+      ]
+    else
+      LaterQuestion.continuation(reply.question, action, state)
     end
   end
 
@@ -589,7 +636,7 @@ defmodule NovelApplication.AuthoringAgent do
     |> Map.merge(Map.take(reply.metadata, ~w(submission_id answer_scope)))
   end
 
-  defp resume_answers(state, next, messages, effects, notify) do
+  defp resume_answers(state, next, messages, effects, notify, adopted?) do
     resume? = state.status == "awaiting_author"
     target = if resume?, do: %{next | status: "running", phase: "thinking"}, else: next
 
@@ -597,6 +644,7 @@ defmodule NovelApplication.AuthoringAgent do
       {:ok, _} ->
         broadcast(state.work_id, {:session_facts_changed, state.session_id})
         if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+        if adopted?, do: NovelApplication.ReviewDispatch.wake()
 
         saved =
           if resume? do
@@ -617,9 +665,18 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp finish_questions(next, defer?, messages, effects) do
-    # 只收集回答或作者明确搁置时直接提交，不再让模型为本题推理。
-    receipt_text = if defer?, do: "已将你暂缓的问题放到「稍后决定」，随时可以再议。", else: "已记录你的答复，本轮讨论已结束。"
+  defp finish_questions(next, defer?, messages, effects, chosen_effects) do
+    # 效果、答复和此结果在同一事务提交；失败不发布成功提示。
+    receipt_text =
+      case chosen_effects do
+        [] -> "已记录你的答复，本轮讨论已结束。"
+        options -> "已执行你的决定：" <> Enum.map_join(options, "；", & &1["label"]) <> "。"
+      end
+
+    receipt_text =
+      if defer?,
+        do: if(chosen_effects == [], do: "", else: receipt_text) <> "已将你暂缓的问题放到「稍后决定」，随时可以再议。",
+        else: receipt_text
 
     result =
       build_turn_result(next, %{
@@ -1161,6 +1218,7 @@ defmodule NovelApplication.AuthoringAgent do
             session_id: acc_state.session_id,
             actual_request: actual_request,
             discussion_scope: acc_state.discussion_scope,
+            preview_only: acc_state.preview_only,
             decision_batch: batch,
             permitted_calls: permitted,
             draft_review: acc_state.draft_review,
@@ -1172,6 +1230,9 @@ defmodule NovelApplication.AuthoringAgent do
             open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
             wait_requested: not is_nil(wait)
           })
+
+        if tool_out[:author_effect_committed],
+          do: broadcast(state.work_id, {:session_facts_changed, state.session_id})
 
         acc_state = emit_event(acc_state, :tool_completed, "已完成：#{label}", %{tool: tc.name})
 
@@ -1747,7 +1808,7 @@ defmodule NovelApplication.AuthoringAgent do
            field(answer, :target_ref) == question["question_ref"] &&
            field(answer, :source_turn_ref) == question["source_turn_ref"] do
         Enum.find(build_question_actions(question), fn action ->
-          action["action_id"] == field(answer, :action_id) and
+          action["enabled"] != false and action["action_id"] == field(answer, :action_id) and
             action["candidate_ref"] == field(answer, :candidate_ref)
         end)
       end
@@ -1852,7 +1913,7 @@ defmodule NovelApplication.AuthoringAgent do
           "label_key" => "author_question.option",
           "source_turn_ref" => question["source_turn_ref"],
           "target_ref" => q_ref,
-          "enabled" => true,
+          "enabled" => is_nil(opt["candidate_effect"]) or is_nil(question["answer_scope"]),
           "idempotency_key" => "choice:#{q_ref}:#{idx}",
           "question_ref" => q_ref,
           "expected_goal_version" => question["goal_version"],

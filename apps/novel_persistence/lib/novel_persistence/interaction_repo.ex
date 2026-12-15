@@ -122,6 +122,19 @@ defmodule NovelPersistence.InteractionRepo do
     else
       Enum.reduce_while(matched, {:ok, []}, fn {row, result, question, resolution},
                                                {:ok, saved} ->
+        committed_effect =
+          NovelPersistence.AdoptionRepository.commit_question_effect!(
+            work_id,
+            session_id,
+            question,
+            resolution
+          )
+
+        question =
+          if committed_effect,
+            do: Map.put(question, "committed_candidate_effect", committed_effect),
+            else: question
+
         NovelPersistence.WorkDecisionRepo.commit_reply!(work_id, session_id, resolution, question)
 
         updated =

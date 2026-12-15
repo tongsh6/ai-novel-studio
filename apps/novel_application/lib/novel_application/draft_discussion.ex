@@ -74,7 +74,8 @@ defmodule NovelApplication.DraftDiscussion do
   end
 
   defp revision_scope(nil),
-    do: "用 propose_prose 修订这份候选，局部用 revise_candidate_segments。作者在问答区直接审阅，无须另问是否采纳。"
+    do:
+      "用 propose_prose 修订这份候选，局部用 revise_candidate_segments。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
 
   defp revision_scope(_selection),
     do:
