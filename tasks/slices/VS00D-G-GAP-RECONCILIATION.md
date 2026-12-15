@@ -487,6 +487,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 讨论后自动接续同组，已确认，待实现。** 见[工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)与[运行接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核对发现，普通同组答题已有 `QuestionAnswers.advance` 保存进度并推进余项；`AuthoringAgent.inquire` 保留原题，现有 `steer` 替换目标时清空已存答复和开放问题。两者均不能直接实现结束当前题又保留原组。以第三人讨论、手改或修订后确认、自动展示第四人为例，核对前两项进度和未展示内容不丢，第三人只计一次，末项处理后不再额外等待。
 
+**2026-12-15 整组写入前允许通过主对话回改已确认内容，待实现。** 见[回改范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[当前进度](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[交互](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionAnswers.capture` 保存题目来源和答复，`advance` 追加进度，`replay` 处理重复提交；未见对同组旧答复按新指令更新确认内容的路径。后续以处理第三人时回改第一人为例，核对原手改保留、进度仍为 2/5、当前仍为第三人、整组完成前不入档且最终只写入一个更新后的第一人。
+
 ###### 船期从稍后决定回到当前问答
 
 **doing · 2026-12-14 · 产品提交 `9dd31107`。** 原第一步在无稿问题上通过正反向桌面对照。P1 继续按上方范围推进。只用合成作品《桥西候渡》，正式原文只到沈砚请求将接船时间从明早改到后天，锣声盖住答复。没有操作《雾渡》的稿件、取舍或候选。
