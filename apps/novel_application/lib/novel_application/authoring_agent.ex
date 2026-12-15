@@ -560,7 +560,6 @@ defmodule NovelApplication.AuthoringAgent do
         question_resolution_interactions(next, resolutions)
 
     deferred = Enum.any?(replies, & &1.deferred)
-    notify = deferred or Enum.any?(replies, &Map.has_key?(&1.question, "later_ref"))
 
     chosen_effects =
       for reply <- replies,
@@ -573,6 +572,11 @@ defmodule NovelApplication.AuthoringAgent do
               do: Map.put(option, "label", "按你的修改写入正文"),
               else: option
             )
+
+    # 题内裁决与答复同事务提交。结束与继续两条路径都在成功后刷新作品。
+    notify =
+      chosen_effects != [] or deferred or
+        Enum.any?(replies, &Map.has_key?(&1.question, "later_ref"))
 
     adopted? =
       Enum.any?(chosen_effects, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept"))

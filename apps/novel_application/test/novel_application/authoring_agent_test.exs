@@ -2280,9 +2280,13 @@ defmodule NovelApplication.AuthoringAgentTest do
                AuthoringAgent.answer_question(started.run_id, other, scope)
     end
 
+    work_id = work.id
+
     if mode in [:discussion, :unseen, :return] do
+      refute_received {:work_decisions_changed, ^work_id}
       assert ReadingProjectionService.chapter_directory(work.id) == []
     else
+      assert_received {:work_decisions_changed, ^work_id}
       assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
 
       assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
@@ -2292,6 +2296,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
 
     assert {:ok, _} = submit.()
+    refute_received {:work_decisions_changed, ^work_id}
 
     assert Agent.get(calls, & &1) ==
              %{
