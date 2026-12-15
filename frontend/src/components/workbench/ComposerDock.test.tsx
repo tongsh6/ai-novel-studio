@@ -150,6 +150,9 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain("开始新讨论");
     const opened = render(null, false, {
       ...props,
+      inputText: "这两字指什么？",
+      canSend: true,
+      canAnswer: false,
       draftSources: sources,
       manuscripts: {
         channel: null, workId: "w",
@@ -161,12 +164,15 @@ describe("ComposerDock live questions", () => {
           open: vi.fn(),
           attach: vi.fn(),
           reading: "artifact:draft",
-          material: undefined,
+          material: { candidate_ref: "artifact:draft", source_turn_ref: "source-turn", byte_range: [0, 6] },
         },
       },
     });
     expect(opened).toContain("沈砚站在渡口，望着江面。");
     expect(opened).toContain("收起原稿");
+    expect(opened).toContain(">引用<");
+    expect(opened).toContain("取消引用");
+    expect(opened.slice(opened.lastIndexOf("<button"))).not.toContain("disabled");
     expect(opened).toContain("正式采用「渡口」");
     expect(opened.match(/<textarea/g)).toHaveLength(2);
     expect(html).toContain("正式采用「渡口」");

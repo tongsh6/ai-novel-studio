@@ -173,6 +173,17 @@ describe("socket client", () => {
     expect(pushes[0].payload).toMatchObject({ command: "steer", run_id: "run-1", visible_material_ref: "artifact:draft" });
   });
 
+  it("等答时按原投递发送选段和只读范围", async () => {
+    const { channel, pushes } = mockChannel("ok", { received: true, turn_id: "turn-quote" });
+    const material = {
+      candidate_ref: "artifact:draft", source_turn_ref: "turn-draft",
+      byte_range: [9, 15] as [number, number], read_only: true,
+    };
+    await sendSteerMessage(channel, "run", "这里指什么？", "work", "session", "turn-quote", 1, undefined, material);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0].payload).toMatchObject({ command: "steer", expected_goal_version: 1, material });
+  });
+
   it("sendAgentCommand supports cancel and compact", async () => {
     const { channel, pushes } = mockChannel("ok", { received: true, command: "cancel" });
     await sendAgentCommand(channel, "run-1", "cancel");

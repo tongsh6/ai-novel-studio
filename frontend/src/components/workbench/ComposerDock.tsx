@@ -52,6 +52,7 @@ export interface ComposerDockProps {
   isCancelling: boolean;
   sending: boolean;
   canSend: boolean;
+  canAnswer?: boolean;
   compactionState: Extract<AgentRuntimeState, { operation_kind: "compaction" }> | null;
   canCompact: boolean;
   onCompact: () => void;
@@ -88,6 +89,7 @@ export function ComposerDock({
   isCancelling,
   sending,
   canSend,
+  canAnswer = canSend,
   compactionState,
   canCompact,
   onCompact,
@@ -140,7 +142,7 @@ export function ComposerDock({
       : questionRefs[0];
   const material = controller?.material;
   const attached = material && availableMaterial(material, draftSources);
-  const blocked = !!material && (!attached || runLive);
+  const sendDisabled = (!!material && !attached) || !canSend || sending || isCancelling || !inputText.trim();
   const entry = questionRefs.length === 1 ? draftSources?.get(questionRefs[0]) : undefined;
   const draft = entry && controller?.pages[entry.artifact_id]?.edit;
   const prose = entry && controller && typeof entry.payload?.body === "string" &&
@@ -192,7 +194,7 @@ export function ComposerDock({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={!canSend || sending || isCancelling}
+                disabled={!canAnswer || sending || isCancelling}
                 onClick={recovery.resume}
               >
                 {recovery.changed ? WORKBENCH.recheckQuestion : WORKBENCH.resumeAnswer}
@@ -212,7 +214,7 @@ export function ComposerDock({
             refs={questionRefs}
             sources={draftSources}
             context={manuscripts}
-            allowQuote={!readOnlySession && !runLive && !answering && !sending}
+            allowQuote={!readOnlySession && !sending && !isCancelling}
           />
         )}
         {answering && current && ref && (
@@ -239,7 +241,7 @@ export function ComposerDock({
                       size="sm"
                       variant="ghost"
                       title={WORKBENCH.skipQuestionHint}
-                      disabled={sending || !canSend || isCancelling}
+                      disabled={sending || !canAnswer || isCancelling}
                       onClick={onSkip}
                     >
                       {WORKBENCH.skipQuestion}
@@ -257,7 +259,7 @@ export function ComposerDock({
               }
               disabled={
                 sending ||
-                !canSend ||
+                !canAnswer ||
                 isCancelling ||
                 !materialsReady ||
                 (required && !current.waiting)
@@ -326,7 +328,7 @@ export function ComposerDock({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
                 event.preventDefault();
-                onSend();
+                if (!sendDisabled) onSend();
               }
             }}
           />
@@ -366,9 +368,7 @@ export function ComposerDock({
                 variant="primary"
                 size="sm"
                 loading={sending}
-                disabled={
-                  blocked || !canSend || sending || isCancelling || inputText.trim() === ""
-                }
+                disabled={sendDisabled}
                 leadingIcon={<Send size={13} aria-hidden="true" />}
                 onClick={() => onSend()}
               >

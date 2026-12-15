@@ -190,11 +190,17 @@ defmodule NovelApplication.AuthorQuestionTool do
           "kind" => "steer",
           "visible_material_ref" => material,
           "expected_goal_version" => version
-        }
+        } = submission
         when is_binary(material) ->
           with true <- row.turn_id == context[:supplement] and version == run.goal["version"],
                [%{"question_ref" => q, "material_refs" => [^material]}] <- context.open_questions,
                true <- material == "artifact:" <> id and context.saved_answers == [],
+               true <-
+                 is_nil(submission["material"]) or
+                   match?(
+                     {:ok, _},
+                     supplied_target(submission["material"], args, context.actual_request)
+                   ),
                false <- ref in context.conflicting_inputs,
                true <- source.text == args["decision_quote"] do
             AdoptionRepository.apply_question_answer(

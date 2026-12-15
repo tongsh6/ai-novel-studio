@@ -233,6 +233,7 @@ export async function sendSteerMessage(
   turnId: string,
   expectedGoalVersion: number,
   visibleMaterialRef?: string,
+  material?: MaterialReference,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -243,6 +244,7 @@ export async function sendSteerMessage(
     run_id: runId,
     expected_goal_version: expectedGoalVersion,
     visible_material_ref: visibleMaterialRef,
+    ...(material ? { material } : {}),
     created_at: new Date().toISOString(),
   });
   await saveUserMessage(message);

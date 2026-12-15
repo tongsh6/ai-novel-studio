@@ -1970,7 +1970,17 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
   end
 
-  for mode <- [:choice, :explicit_text, :discussion, :main, :unseen, :edited, :return] do
+  for mode <- [
+        :choice,
+        :explicit_text,
+        :discussion,
+        :main,
+        :unseen,
+        :excerpt,
+        :read_only,
+        :edited,
+        :return
+      ] do
     test "unified author question commits only authorized real prose: #{mode}", %{work: work} do
       assert_unified_question_effect(work, unquote(mode))
     end
@@ -2022,6 +2032,46 @@ defmodule NovelApplication.AuthoringAgentTest do
               ])
 
             [ask, wait_call("finish")]
+
+          4 when mode in [:excerpt, :read_only] ->
+            assert ir.run.goal["text"] == goal
+            [draft] = SessionHistory.proposal_receipts(ir)
+            assert Enum.any?(ir.tools, &(&1.name == "propose_prose")) == (mode == :excerpt)
+            assert Enum.any?(ir.tools, &(&1.name == "apply_author_answer")) == (mode == :excerpt)
+
+            [
+              %{
+                id: "read-excerpt",
+                name: "read_prose_candidate",
+                arguments: %{"candidate_ref" => draft.artifact_ref}
+              }
+            ]
+
+          5 when mode in [:excerpt, :read_only] ->
+            assert Enum.any?(NovelCommon.RequestIR.usable_observations(ir), fn obs ->
+                     Enum.any?(obs.content["segments"] || [], &(&1["selected_text"] == "渡口"))
+                   end)
+
+            [draft] = SessionHistory.proposal_receipts(ir)
+            # 即便模型把选中两字解释为整稿定稿，也不能写入。
+            [
+              %{
+                id: "out-of-scope",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:answer-draft",
+                  "artifact_ref" => draft.artifact_ref,
+                  "action_type" => "accept",
+                  "decision_quote" => "就用这版。"
+                }
+              }
+            ]
+
+          6 when mode in [:excerpt, :read_only] ->
+            assert Jason.encode!(ir.messages) =~
+                     if(mode == :excerpt, do: "author_source_required", else: "本次只可查阅")
+
+            []
 
           4 when mode in [:main, :unseen] ->
             assert ir.run.goal["text"] == goal
@@ -2104,14 +2154,25 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert option["candidate_effect"]["action_type"] == "accept"
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
-    submit = fn ->
-      if mode in [:main, :unseen] do
-        opts = %{
-          turn_id: "answer-draft",
-          expected_goal_version: 1,
-          visible_material_ref: if(mode == :main, do: hd(q["material_refs"]))
+    material =
+      if mode in [:excerpt, :read_only] do
+        %{
+          "candidate_ref" => hd(q["material_refs"]),
+          "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+          "byte_range" => [9, 15],
+          "read_only" => mode == :read_only
         }
+      end
 
+    opts = %{
+      turn_id: "answer-draft",
+      expected_goal_version: 1,
+      visible_material_ref: if(mode != :unseen, do: hd(q["material_refs"])),
+      material: material
+    }
+
+    submit = fn ->
+      if mode in [:main, :unseen, :excerpt, :read_only] do
         AuthoringAgent.steer(started.run_id, "就用这版。", opts, scope)
       else
         answer =
@@ -2170,6 +2231,21 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, _} = submit.()
 
+    if material do
+      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
+      assert ReadingProjectionService.chapter_directory(work.id) == []
+
+      assert {:error, :submission_conflict} =
+               AuthoringAgent.steer(started.run_id, "就用这版。", %{opts | material: nil}, scope)
+
+      assert {:ok, _} =
+               AuthoringAgent.answer_question(
+                 started.run_id,
+                 choose(q, "confirm-original", option["label"]),
+                 scope
+               )
+    end
+
     if mode == :unseen do
       assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
 
@@ -2224,6 +2300,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                discussion: 4,
                main: 5,
                unseen: 5,
+               excerpt: 6,
+               read_only: 6,
                edited: 3,
                return: 3
              }[mode]

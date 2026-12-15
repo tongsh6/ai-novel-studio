@@ -390,47 +390,37 @@ defmodule NovelApplication.AuthoringAgent do
       when status in ["running", "awaiting_author"] and phase != "cancelling" do
     turn_id = field(opts, :turn_id) || ID.unique("turn")
 
-    case {field(opts, :expected_goal_version), submission_unused?(state, turn_id)} do
-      {version, true} when version == state.goal_version ->
-        next = steer_target(state, turn_id, text)
-        metadata = %{"submission" => steer_submission(opts)}
+    submission = steer_submission(opts)
 
-        case persist_author(
-               next,
-               [author_message(text, turn_id)],
-               turn_id,
-               text,
-               [],
-               metadata
-             ) do
-          {:ok, _} ->
-            next = next |> stop_wait_timer() |> steer_execution()
+    with true <- submission_unused?(state, turn_id) || {:error, :submission_conflict},
+         true <-
+           submission["expected_goal_version"] == state.goal_version ||
+             {:error, :goal_version_changed},
+         {:ok, review} <- DraftDiscussion.bind(state.work_id, submission),
+         next = steer_target(state, turn_id, text, review),
+         messages =
+           DraftDiscussion.scope(state.work_id, review) ++ [author_message(text, turn_id)],
+         {:ok, _} <-
+           persist_author(next, messages, turn_id, text, [], %{"submission" => submission}) do
+      next = next |> stop_wait_timer() |> steer_execution()
 
-            next =
-              if status == "awaiting_author" do
-                send(self(), :execute_step)
-                emit_event(next, :run_resumed, "正在按你补充的要求继续创作。")
-              else
-                next
-              end
-
-            {:reply,
-             {:ok,
-              %{
-                run_id: next.run_id,
-                goal_version: next.goal_version,
-                agent_run_state: run_state_dto(next)
-              }}, next}
-
-          {:error, reason} ->
-            {:reply, {:error, reason}, state}
+      next =
+        if status == "awaiting_author" do
+          send(self(), :execute_step)
+          emit_event(next, :run_resumed, "正在按你补充的要求继续创作。")
+        else
+          next
         end
 
-      {_, false} ->
-        {:reply, {:error, :submission_conflict}, state}
-
-      _ ->
-        {:reply, {:error, :goal_version_changed}, state}
+      {:reply,
+       {:ok,
+        %{
+          run_id: next.run_id,
+          goal_version: next.goal_version,
+          agent_run_state: run_state_dto(next)
+        }}, next}
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -1008,7 +998,8 @@ defmodule NovelApplication.AuthoringAgent do
     start_task(state, "calling_model", fn token ->
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
-      tools = LaterQuestion.tools(state, AgentTools.specs(state.material_reference))
+      request = request_scope(state)
+      tools = LaterQuestion.tools(request, AgentTools.specs(request.material_reference))
       ir = SessionHistory.build_request_ir(scope, messages, tools)
 
       call_provider(ir, scope, token, owner)
@@ -1025,7 +1016,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   # 等题期间的补充是独立原话。原目标、已答内容和题目顺序均继续有效。
-  defp steer_target(%{open_questions: [_ | _]} = state, turn, _) do
+  defp steer_target(%{open_questions: [_ | _]} = state, turn, _, review) do
     waiting =
       state.waiting ||
         %{
@@ -1033,23 +1024,34 @@ defmodule NovelApplication.AuthoringAgent do
           "after_answer" => "resume"
         }
 
-    %{state | status: "running", supplement: turn, waiting: waiting}
+    %{state | status: "running", supplement: %{turn_id: turn, material: review}, waiting: waiting}
   end
 
-  defp steer_target(state, turn, text) do
+  defp steer_target(state, turn, text, review) do
     %{
       clear_wait(state)
       | goal_text: text,
         goal_source_ref: "author_input:#{turn}",
         goal_version: state.goal_version + 1,
         creation_target: nil,
-        material_reference: nil,
-        preview_only: false,
+        material_reference: review,
+        preview_only: DraftDiscussion.consulting?(review),
         discussion_scope: nil,
         answer_refs: [],
         status: "running"
     }
   end
+
+  # 题外引用只约束本次补充。回到原题时沿用原目标的底稿和权限。
+  defp request_scope(%{supplement: %{material: review}} = state) when is_map(review) do
+    %{
+      state
+      | material_reference: review,
+        preview_only: state.preview_only || DraftDiscussion.consulting?(review)
+    }
+  end
+
+  defp request_scope(state), do: state
 
   defp steer_execution(%{execution: %{token: token}, phase: phase} = state) do
     if phase != "steering", do: CancellationToken.cancel(token, :author_steer)
@@ -1259,7 +1261,8 @@ defmodule NovelApplication.AuthoringAgent do
          actual_request,
          assistant_msg
        ) do
-    permitted = LaterQuestion.permitted_calls(state, call_blocks)
+    request = request_scope(state)
+    permitted = LaterQuestion.permitted_calls(request, call_blocks)
     conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
 
     batch =
@@ -1282,13 +1285,13 @@ defmodule NovelApplication.AuthoringAgent do
             session_id: acc_state.session_id,
             actual_request: actual_request,
             discussion_scope: acc_state.discussion_scope,
-            preview_only: acc_state.preview_only,
+            preview_only: acc_state.preview_only || request.preview_only,
             decision_batch: batch,
             conflicting_inputs: conflicts,
-            supplement: acc_state.supplement,
+            supplement: acc_state.supplement && acc_state.supplement.turn_id,
             saved_answers: acc_state.saved_answers,
             permitted_calls: permitted,
-            material_reference: acc_state.material_reference,
+            material_reference: request.material_reference,
             open_questions: acc_state.open_questions ++ qs,
             answer_refs: acc_state.answer_refs,
             goal_text: acc_state.goal_text,
@@ -1332,7 +1335,7 @@ defmodule NovelApplication.AuthoringAgent do
         &Map.merge(
           LaterQuestion.scope_answer(
             &1,
-            state.preview_only
+            state.preview_only || request.preview_only
           ),
           %{
             "run_id" => state.run_id,
@@ -2162,12 +2165,11 @@ defmodule NovelApplication.AuthoringAgent do
     end)
   end
 
-  defp steer_submission(opts),
-    do: %{
-      "kind" => "steer",
-      "expected_goal_version" => field(opts, :expected_goal_version),
-      "visible_material_ref" => field(opts, :visible_material_ref)
-    }
+  defp steer_submission(opts) do
+    DraftDiscussion.submission(field(opts, :material), "steer")
+    |> Map.put("expected_goal_version", field(opts, :expected_goal_version))
+    |> Map.put("visible_material_ref", field(opts, :visible_material_ref))
+  end
 
   defp submission_unused?(state, turn_id),
     do: is_nil(InteractionRepo.author_submission({state.work_id, state.session_id}, turn_id))

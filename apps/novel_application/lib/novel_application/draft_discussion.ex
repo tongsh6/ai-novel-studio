@@ -5,15 +5,16 @@ defmodule NovelApplication.DraftDiscussion do
   alias NovelDomain.{AuthorSelection, ProseCandidate}
   @unavailable {:error, :candidate_revision_unavailable}
 
-  def submission(nil), do: %{"kind" => "start"}
-  def submission(value), do: %{"kind" => "start", "material" => value}
+  def submission(material, kind \\ "start")
+  def submission(nil, kind), do: %{"kind" => kind}
+  def submission(value, kind), do: %{"kind" => kind, "material" => value}
 
   def bind(work, %{
-        "kind" => "start",
+        "kind" => kind,
         "material" =>
           %{"candidate_ref" => "artifact:" <> id = ref, "source_turn_ref" => turn} = request
       })
-      when is_binary(turn) do
+      when kind in ["start", "steer"] and is_binary(turn) do
     read_only = Map.get(request, "read_only", false)
 
     with true <- is_boolean(read_only),

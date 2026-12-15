@@ -203,7 +203,10 @@ export function WorkbenchScreen() {
     [readOnlySession, runtime.agentRunState, snapshot, manuscripts.replies],
   );
 
-  const canSend = manuscripts.ready && factsReady && runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
+  // 刷新题目和翻历史不影响当前会话的普通输入。题内动作仍等最新资格。
+  const canSend = manuscripts.ready && socketConnected && facts.isSuccess && snapshot !== null &&
+    runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
+  const canAnswer = canSend && factsReady;
   const canCompact =
     factsReady &&
     runtime.runtimeKnown &&
@@ -296,7 +299,7 @@ export function WorkbenchScreen() {
   }) => {
     const text = answer?.text ?? inputText;
     const material = manuscripts.material;
-    if (!answer && material && (runtime.agentRunState?.runtime_live || !availableMaterial(material,draftSources))) return;
+    if (!answer && material && !availableMaterial(material, draftSources)) return;
     const questionTurn = answer
       ? openQuestions.find(
           ({ result }) => result.author_question?.question_ref === answer.questionRef,
@@ -310,7 +313,7 @@ export function WorkbenchScreen() {
       !canSend ||
       sending ||
       runtime.isCancelling ||
-      (answer && !questionTurn)
+      (answer && (!canAnswer || !questionTurn))
     ) {
       return;
     }
@@ -371,6 +374,7 @@ export function WorkbenchScreen() {
           turnId,
           runtime.agentRunState.goal.version,
           visibleMaterial,
+          material,
         );
       } else {
         await sendMessage(channel, text, workId, sessionId, turnId,material);
@@ -388,7 +392,7 @@ export function WorkbenchScreen() {
   };
 
   const handleQuestionControl = async (prior: string, skip?: QuestionSkip) => {
-    if (!canSend || sending || !channel || !workId || !sessionId) return;
+    if (!canAnswer || sending || !channel || !workId || !sessionId) return;
     const request = navigation.current;
     setSendingScopes(prev => [...prev, draftKey]);
     setStatusNotice(null);
@@ -705,6 +709,7 @@ export function WorkbenchScreen() {
             isCancelling={runtime.isCancelling}
             sending={sending}
             canSend={canSend}
+            canAnswer={canAnswer}
             compactionState={runtime.compactionState}
             canCompact={canCompact}
             onCompact={() => void handleCompact()}
@@ -722,7 +727,7 @@ export function WorkbenchScreen() {
             hasDraft={!!inputText.trim()}
             prepareDiscussion={
               readOnlySession ||
-              !canSend ||
+              !factsReady || !canSend ||
               runtime.runtimeState?.runtime_live ||
               openQuestions.length > 0
                 ? undefined

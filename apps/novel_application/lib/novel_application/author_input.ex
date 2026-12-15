@@ -18,7 +18,7 @@ defmodule NovelApplication.AuthorInput do
       current = run.goal["source_ref"] == "author_input:" <> turn
 
       case submission do
-        %{"kind" => "start", "material" => material} ->
+        %{"kind" => kind, "material" => material} when kind in ["start", "steer"] ->
           current and purpose == :decision and
             not NovelApplication.DraftDiscussion.consulting?(material)
 
