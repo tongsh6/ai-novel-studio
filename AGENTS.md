@@ -169,7 +169,7 @@ novel_agent/test/support → novel_common；application/web 仅测试环境借�
 2. `mix format --check-formatted` — 格式一致
 3. `mix xref graph --format cycles --label compile-connected --fail-above 0` — 无循环
 4. `mix run --no-start scripts/arch_check.exs` — 架构边界正常
-5. `mix test`（需经作者明确授权临时测试库并通过 `NOVEL_DB_PATH` 传入，用完即回收）— 全部通过
+5. `mix test`（根目录默认借用已存在的 dev，Sandbox 回滚。仅真实独立提交等需临时库时逐次授权，通过 `NOVEL_DB_PATH` 传入，用完即回收）— 全部通过
 6. 对新增或改变的真实业务判据及独立风险，优先更新现有直接产品测试；不按模块、函数或修复次数强制新增测试。
 
 **前端**：
