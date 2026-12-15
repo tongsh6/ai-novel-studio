@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   compareDrafts,
+  comparisonOrder,
   versions,
   manuscript,
   canQuote,
@@ -29,6 +30,12 @@ function draft(id: string, group = "first") {
   });
 }
 describe("对话里的原稿", () => {
+  it("从任一稿打开对照都按稿号展示，切换阅读对象不会颠倒改动", () => {
+    const first = draft("1");
+    const second = draft("2");
+    expect(comparisonOrder(first, second)).toEqual([first, second]);
+    expect(comparisonOrder(second, first)).toEqual([first, second]);
+  });
   it("同名原件不串组，换稿不重写已选的引用，选区按原件 UTF-8 字节保存", () => {
     const first = draft("1"),
       second = draft("2"),

@@ -66,7 +66,7 @@ export const MATERIALS = {
   original:"查看原稿", expand:"展开", shrink:"收起", close:"关闭", read:"全文", change:"看改动",
   version:(n:number)=>"第"+n+"稿", draft:"正文稿", quote:"引用", excerpt:"引用选段", remove:"取消引用",
   readOnly:"仅查证", finalEdit:"查看手改正文", origin:"查看交付原文", scroll:"稿件正文", compare:"选择对照稿",
-  before:"原写法", after:"新写法", unchanged:"这两稿的正文相同。",
+  unchanged:"这两稿的正文相同。",
   unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
   saveFailed:"本机保存失败，请先保留手改和未发送的内容。",
 } as const;

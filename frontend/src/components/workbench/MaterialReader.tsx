@@ -7,6 +7,7 @@ import { candidateDecision } from "../../lib/candidateDecision";
 import {
   label,
   compareDrafts,
+  comparisonOrder,
   manuscript,
   reference,
   materialReference,
@@ -32,7 +33,8 @@ type ReaderProps = {
   allowQuote: boolean;
 };
 
-function DraftChanges({ original, revised }: { original: Entry; revised: Entry }) {
+function DraftChanges({ current, other }: { current: Entry; other: Entry }) {
+  const [original, revised] = comparisonOrder(current, other);
   const differences = compareDrafts(manuscript(original), manuscript(revised));
   return differences.length
     ? differences.map((change, index) => (
@@ -40,13 +42,13 @@ function DraftChanges({ original, revised }: { original: Entry; revised: Entry }
           {change.leading}
           {change.before && (
             <div>
-              <span>{copy.before}</span>
+              <span>{original.draft_number ? copy.version(original.draft_number) : label(original)}</span>
               <del>{change.before}</del>
             </div>
           )}
           {change.after && (
             <div>
-              <span>{copy.after}</span>
+              <span>{revised.draft_number ? copy.version(revised.draft_number) : label(revised)}</span>
               <ins>{change.after}</ins>
             </div>
           )}
@@ -188,7 +190,7 @@ function Reading({
           onKeyUp={capture}
         >
           {compare ? (
-            <DraftChanges original={compare} revised={entry} />
+            <DraftChanges current={entry} other={compare} />
           ) : edited ? (
             body
           ) : (

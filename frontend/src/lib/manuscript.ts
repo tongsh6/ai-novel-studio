@@ -30,6 +30,11 @@ export function versions(current: Entry, sources: ReadonlyMap<string, Entry>) {
     .filter((e) => e.draft_origin === current.draft_origin)
     .sort((a, b) => (a.draft_number ?? 0) - (b.draft_number ?? 0));
 }
+export function comparisonOrder(current: Entry, other: Entry): [Entry, Entry] {
+  return current.draft_number && other.draft_number && current.draft_number < other.draft_number
+    ? [current, other]
+    : [other, current];
+}
 export function materialReference(entry: Entry, selection?: [number, number]): MaterialReference {
   const request = { source_turn_ref: entry.source_turn_ref, candidate_ref: reference(entry) };
   if (!selection) return request;
