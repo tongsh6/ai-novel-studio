@@ -508,6 +508,10 @@ whole 允许合法压缩重复和改变自然段结构，取消源/候选重分�
 
 结构形状校验复用现 `JudgmentToolContract.valid?/2` 的实际实现并下沉为 `NovelCommon.Contracts.ToolArgumentSchema.valid?/2`。全库审计未发现 Common/Agent 现役 Schema owner 或 JSON Schema 依赖；现 ChapterMission、AgenticPlan、Judgment 已消费此校验器，新增的 Real raw 接收同批复用低层实现。删除原 Application API并迁移所有真实调用，不保留转发兼容层；只支持已有 type/properties/required/additionalProperties/items/minItems/minLength/enum/anyOf/uniqueItems/minimum/maximum 子集，按新独立反例补齐已声明的唯一项及整数边界。UUID/ref/目标权限继续由领域 owner 核验，不扩建完整 Schema 引擎。
 
+**CP1 所有模型工具的参数校验（2026-12-16 作者确认，待实现）。** 应用对每次模型工具调用，在业务执行前按本次实际提供给模型的该工具输入 Schema 统一校验原始参数。校验和工具声明共用定义，不另写一套字段表。按声明检查必填项、未允许的字段、嵌套字段、类型、枚举和取值约束。模型服务支持严格结构化调用时可提前约束生成，应用仍须核验。上段 R07 所列模块属当时设计，实施以现役调用链和实际工具声明为准。
+
+校验失败沿原调用返回结构化错误，指明工具名、错误字段路径及预期要求。缺失字段与未允许的字段可同时反馈。例如 `ask_author` 收到 `prompt` 而缺少 `question` 时明确列出两项，不猜测改名、不静默过滤、不发题。保留原始调用以便追溯，符合 §14.1 范围的失败仍可引用原调用补正。参数合规后仍需核实实际来源、权限、状态、版本和业务语义。
+
 **候选原参数闭合。** 复用 `submit_tentative_artifact`。根仅接收 `items/companion_artifacts/self_report`；item 公共字段为 `item_id/title/body/rationale`，现专属字段为 `target_segment_ids/line_break_changes/chapter_ref/narrative_role/role/aliases/memory_subtype/planned_reveal/resolution_target/resolved_at_seq`；companion 另带现 `artifact_type`，限当前四类；self_report 仅 `assumptions/intended_reader_effect/used_context_refs/risk_flags`。嵌套对象同样 closed，类型/枚举沿现 Foundation/ToolOutputContract/CreativeItemAttributes；字段适用性按实际 artifact type/task 核验。应用派生的 `provider_call_ref/quality_action` 不作为模型输入字段。
 `skeleton_field/skeleton_value` 的现真实消费者是 FactInventory 的 `work_skeleton_suggestion` 包装，不属于当前 creative artifact 或四种 companion；内部 normalize 保留其原职责，普通 world_rule_seed 等 raw creative 类型不能借此新增 carrier。
 
