@@ -79,6 +79,7 @@ export function ping(channel: Channel, payload: Record<string, unknown>): Promis
 }
 
 export interface SendMessageResult {
+  action_status?: string;
   received: boolean;
   agent_run_state?: AgentRunState | null;
   runtime_live?: boolean | null;

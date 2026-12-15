@@ -96,7 +96,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
   // 回复途中切换到别的原件或继续打字，旧回执均不能清掉新内容。
   function answered(origin: string, submitted: string, materials?: string[]) {
     setSession((old) => {
-      const clearText = old.replies?.[origin] === submitted;
+      const clearText = old.replies === session.replies && old.replies?.[origin] === submitted;
       const close =
         old.reading && old.reading === session.reading && materials?.includes(old.reading);
       if (!clearText && !close) return old;
@@ -113,13 +113,13 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
   const clearEdit = (id: string, value: AdoptionEdit) =>
     update((old) => {
       const page = old.pages[id];
-      if (!page || page.edit !== value) return old;
+      if (!page || page !== notes.pages[id] || page.edit !== value) return old;
       return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined } } };
     });
   // 回执只清除实际发送的那份输入，期间继续打的字和新引用都保留。
   const sent = (text: string, material?: MaterialReference) =>
     setSession((old) =>
-      old.text === text && old.material === material
+      old === session && old.text === text && old.material === material
         ? { ...old, text: "", material: undefined }
         : old,
     );

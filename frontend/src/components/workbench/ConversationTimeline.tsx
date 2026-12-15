@@ -39,6 +39,7 @@ function inConversation(message:ChatMessageFromTranscript, current?:string|null)
 
 export interface ConversationTimelineProps {
   interruptedRunId?:string;
+  inQuestion?: string;
   decisions?: DecisionView;
   channel?: Channel | null;
   workId?: string | null;
@@ -90,6 +91,7 @@ export function ConversationTimeline({
   fetchingOlder,
   messages,
   adoptionsByInteraction,
+  inQuestion,
   draftSources,
   isRunning,
   runtimeRunId,
@@ -106,6 +108,8 @@ export function ConversationTimeline({
 }: ConversationTimelineProps) {
   const chatAreaRef = useRef<HTMLDivElement | null>(null);
   // The parent keys this viewport by session and explicit history location.
+  const entriesFor = (id: string) => (adoptionsByInteraction.get(id) ?? [])
+    .filter((entry) => !inQuestion || "artifact:" + entry.artifact_id !== inQuestion);
   const following = useRef(aroundTurnId === null);
   const anchor = useRef<ReturnType<typeof readingAnchor>>(null);
   const searchPositioned = useRef(false);
@@ -234,7 +238,12 @@ export function ConversationTimeline({
           />
         )}
 
-        {messages.filter(msg=>readOnlySession||inConversation(msg,interruptedRunId??runtimeRunId)).map((msg) => (
+        {messages.filter((msg) => {
+          if (readOnlySession) return true;
+          if (!inConversation(msg, interruptedRunId ?? runtimeRunId)) return false;
+          if (!inQuestion || msg.text || msg.turnResult?.work_decisions) return true;
+          return !adoptionsByInteraction.get(msg.interactionId)?.length || entriesFor(msg.interactionId).length > 0;
+        }).map((msg) => (
           <div
             key={msg.interactionId}
             id={`discussion-${msg.interactionId}`}
@@ -267,7 +276,7 @@ export function ConversationTimeline({
             </div>
             <AdoptionCards
               draftSources={draftSources}
-              entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
+              entries={entriesFor(msg.interactionId)}
               channel={channel}
               workId={workId}
               readOnly

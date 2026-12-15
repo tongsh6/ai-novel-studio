@@ -420,12 +420,14 @@ defmodule NovelPersistence.AdoptionRepository do
              content: %{
                "author_question_ref" => ^ref,
                "action_id" => ^action_id,
-               "candidate_ref" => ^choice
+               "candidate_ref" => ^choice,
+               "submission" => submitted
              }
            } <-
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
            true <- WorkDecisionRepo.current_question?(work_id, question, nil) do
-        commit_bound_answer!(work_id, session_id, effect, resolution["submission_id"])
+        action = question_action!(work_id, effect, submitted["prose_edit"])
+        commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
       else
         _ -> Repo.rollback(:question_changed)
       end
@@ -434,8 +436,36 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp question_action!(_, effect, nil), do: effect
+
+  defp question_action!(
+         work,
+         %{"action_type" => "accept", "target_ref" => id, "source_turn_ref" => turn},
+         %{
+           "artifact_ref" => "artifact:" <> id,
+           "source_turn_ref" => turn,
+           "edited_content" => text
+         }
+       ) do
+    with {:ok, entry} <- pending_prose_candidate(work, id),
+         "body" <- editable_field(entry),
+         %{} = edit <-
+           Enum.find(
+             entry["available_actions"],
+             &(&1["action_type"] == "edit_then_accept" and &1["source_turn_ref"] == turn and
+                 &1["enabled"] == true and is_nil(&1["discussion_reason"]))
+           ) do
+      Map.put(edit, "payload", %{"edited_content" => text})
+    else
+      _ -> Repo.rollback(:question_changed)
+    end
+  end
+
+  defp question_action!(_, _, _), do: Repo.rollback(:question_changed)
+
   defp commit_bound_answer!(work_id, session_id, effect, submission) do
-    expected = if effect["action_type"] == "accept", do: "adopted", else: "discarded"
+    expected =
+      if effect["action_type"] in ["accept", "edit_then_accept"], do: "adopted", else: "discarded"
 
     case decide_current(work_id, session_id, effect) do
       {:ok, %{action_status: ^expected} = receipt} ->

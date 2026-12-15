@@ -568,6 +568,10 @@ export const TurnResultV3Schema = z
           .optional(),
         provider_call_ref: z.string().min(1),
         submission_id: z.string().min(1).optional(),
+        committed_candidate_effect: AdoptionActionSchema.extend({
+          author_input_ref: z.string().min(1),
+          receipt: z.record(z.string(), z.unknown()),
+        }).optional(),
         source_tool_result_ref: z.string().min(1).optional(),
       })
       .strict()
@@ -632,6 +636,13 @@ export const ComposerDraftsSchema=z.object({
 export type ComposerDrafts=z.infer<typeof ComposerDraftsSchema>;
 export type ReadingPage=z.infer<typeof ReadingPageSchema>;
 
+const ProseEditSchema = z.object({
+  artifact_ref: z.string().min(1),
+  source_turn_ref: z.string().min(1),
+  edited_content: z.string().min(1),
+}).strict();
+export type ProseEdit = z.infer<typeof ProseEditSchema>;
+
 export const UserMessageSubmissionSchema = z
   .object({
     turn_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
@@ -658,6 +669,7 @@ export const UserMessageSubmissionSchema = z
         payload: z
           .object({
             submission_id: z.string().min(1),
+            prose_edit: ProseEditSchema.optional(),
             question_ref: z.string().min(1),
             expected_goal_version: z.number().int().gte(1),
             text: z.string().min(1).optional(),

@@ -103,3 +103,11 @@
   color: var(--fg-secondary);
   line-height: var(--leading-snug);
 }
+
+.prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.7;
+  padding-block: var(--space-2);
+}

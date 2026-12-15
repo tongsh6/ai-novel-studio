@@ -3,7 +3,7 @@
 import { useId, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
-import { WORKBENCH } from "../../lib/copy";
+import { COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
@@ -16,7 +16,12 @@ type AnswerProps = {
   disabled: boolean;
   reply: string;
   onReplyChange: (text: string) => void;
-  onAnswer: (action: Action, text: string) => void;
+  onAnswer: (action: Action, text: string, edited?: string) => void;
+  prose?: {
+    body: string;
+    draft?: string;
+    change: (text: string) => void;
+  };
 };
 
 // 只使用本题本版本的动作。显示原话和模型给出的选项，都不会改变答复的用途。
@@ -202,6 +207,44 @@ export function AgentRunAnswerPrompt({
   const question = result.author_question;
   if (!question || question.status !== QuestionStatus.open) return null;
   const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
+  const prose = answer.prose;
+  const accept = offer.choices.find(({ action }) => question.options.some(
+    (o) => o.value === action.candidate_ref && o.candidate_effect?.action_type === "accept",
+  ))?.action;
+  const discuss = offer.choices.find(({ action }) => action.candidate_ref?.startsWith("discuss:"))?.action;
+  if (prose && accept && discuss) {
+    const editing = prose.draft !== undefined;
+    return (
+      <div className={styles.prompt} role="group" aria-label={question.question}>
+        <div className={styles.material}>
+          <div className={styles.head}>
+            <span className={styles.brief}>{question.question}</span>
+            {tools && <div className={styles.tools}>{tools}</div>}
+          </div>
+          {editing ? (
+            <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
+              onChange={(event) => prose.change(event.target.value)} />
+          ) : <div className={styles.prose}>{prose.body}</div>}
+        </div>
+        <div className={styles.choices}>
+          <Button className={styles.choice} size="sm" variant="secondary"
+            disabled={answer.disabled || accept.enabled === false || (editing && !prose.draft?.trim())}
+            onClick={() => answer.onAnswer(accept, accept.label, prose.draft)}>
+            {editing ? MATERIALS.confirmChanges : COMMON.confirm}
+          </Button>
+          {!editing && <Button className={styles.choice} size="sm" variant="secondary"
+            disabled={answer.disabled || accept.enabled === false} onClick={() => prose.change(prose.body)}>
+            {MATERIALS.editAndConfirm}
+          </Button>}
+          <Button className={styles.choice} size="sm" variant="secondary"
+            disabled={answer.disabled || discuss.enabled === false}
+            onClick={() => answer.onAnswer(discuss, discuss.label, prose.draft || undefined)}>
+            {discuss.label}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
       <div className={styles.material}>

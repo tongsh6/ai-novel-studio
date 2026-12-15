@@ -549,10 +549,20 @@ defmodule NovelApplication.AuthoringAgent do
       Enum.flat_map(replies, fn reply ->
         action = Map.put(reply.action, "submission_id", reply.turn)
 
-        [
-          author_message(reply.text, reply.turn)
-          | answer_continuation(reply, action, next)
-        ]
+        case action["candidate_ref"] do
+          "discuss:" <> _ ->
+            [
+              RequestIR.question_progress(next.work_id, %{
+                "reply_to" => reply.question["question_ref"],
+                "material_refs" => reply.question["material_refs"],
+                "prose_edit" => reply.metadata["submission"]["prose_edit"],
+                "effect" => "作者选择回到主对话，尚未确认写入。后续讨论沿用所指稿件及手改。"
+              })
+            ]
+
+          _ ->
+            [author_message(reply.text, reply.turn) | answer_continuation(reply, action, next)]
+        end
       end) ++ question_resolution_messages(next, resolutions)
 
     effects =
@@ -568,7 +578,11 @@ defmodule NovelApplication.AuthoringAgent do
           option <- reply.question["options"],
           option["value"] == reply.action["candidate_ref"],
           is_map(option["candidate_effect"]),
-          do: option
+          do:
+            if(reply.metadata["submission"]["prose_edit"],
+              do: Map.put(option, "label", "按你的修改写入正文"),
+              else: option
+            )
 
     adopted? =
       Enum.any?(chosen_effects, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept"))
@@ -579,12 +593,14 @@ defmodule NovelApplication.AuthoringAgent do
           Enum.any?(reply.question["options"], &is_map(&1["candidate_effect"]))
       end)
 
+    discussing = Enum.any?(replies, &match?("discuss:" <> _, &1.action["candidate_ref"]))
+
     finish =
-      not semantic_reply? and (deferred or next.waiting["after_answer"] == "finish") and
+      not semantic_reply? and (discussing or deferred or next.waiting["after_answer"] == "finish") and
         next.open_questions == []
 
     if finish do
-      finished = finish_questions(next, deferred, messages, effects, chosen_effects)
+      finished = finish_questions(next, deferred, messages, effects, chosen_effects, discussing)
 
       if finished.status == "completed" do
         if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
@@ -664,10 +680,11 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp finish_questions(next, defer?, messages, effects, chosen_effects) do
+  defp finish_questions(next, defer?, messages, effects, chosen_effects, discussing) do
     # 效果、答复和此结果在同一事务提交；失败不发布成功提示。
     receipt_text =
       case chosen_effects do
+        [] when discussing -> "可以接着讨论这份稿件。"
         [] -> "已记录你的答复，本轮讨论已结束。"
         options -> "已执行你的决定：" <> Enum.map_join(options, "；", & &1["label"]) <> "。"
       end
@@ -1876,6 +1893,10 @@ defmodule NovelApplication.AuthoringAgent do
       is_nil(action) ->
         {:error, :question_changed}
 
+      not is_nil(field(answer, :prose_edit)) and
+          not valid_prose_edit?(question, action, field(answer, :prose_edit)) ->
+        {:error, :question_changed}
+
       action["response_kind"] in ["choice", @defer] ->
         if is_binary(answer_text(answer)) and
              answer_text(answer) in [action["label"], action["candidate_ref"]],
@@ -1890,6 +1911,29 @@ defmodule NovelApplication.AuthoringAgent do
           else: {:error, :answer_text_required}
     end
   end
+
+  defp valid_prose_edit?(
+         %{"material_refs" => ["artifact:" <> id], "options" => options},
+         action,
+         %{
+           "artifact_ref" => "artifact:" <> id,
+           "source_turn_ref" => source,
+           "edited_content" => text
+         } = edit
+       )
+       when map_size(edit) == 3 and is_binary(text) do
+    String.trim(text) != "" and
+      Enum.any?(options, fn option ->
+        (option["value"] == action["candidate_ref"] or
+           match?("discuss:" <> _, action["candidate_ref"])) and
+          match?(
+            %{"action_type" => "accept", "target_ref" => ^id, "source_turn_ref" => ^source},
+            option["candidate_effect"]
+          )
+      end)
+  end
+
+  defp valid_prose_edit?(_, _, _), do: false
 
   defp pending_wait_refs(%{waiting: nil}), do: []
 
@@ -2110,6 +2154,12 @@ defmodule NovelApplication.AuthoringAgent do
       &{Atom.to_string(&1), field(answer, &1)}
     )
     |> Map.put("kind", "answer")
+    |> then(fn submission ->
+      case field(answer, :prose_edit) do
+        nil -> submission
+        edit -> Map.put(submission, "prose_edit", edit)
+      end
+    end)
   end
 
   defp steer_submission(opts),

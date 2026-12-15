@@ -11,6 +11,7 @@ import type {
   AgentRuntimeState,
   CreationTarget,
   QuestionWait,
+  ProseEdit,
 } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
@@ -58,6 +59,7 @@ export interface ComposerDockProps {
     questionRef: string;
     actionId: string;
     candidateRef?: string | null;
+    proseEdit?: ProseEdit;
     text: string;
   }) => void;
   onCancel: () => void;
@@ -139,6 +141,16 @@ export function ComposerDock({
   const material = controller?.material;
   const attached = material && availableMaterial(material, draftSources);
   const blocked = !!material && (!attached || runLive);
+  const entry = questionRefs.length === 1 ? draftSources?.get(questionRefs[0]) : undefined;
+  const draft = entry && controller?.pages[entry.artifact_id]?.edit;
+  const prose = entry && controller && typeof entry.payload?.body === "string" &&
+    current?.result.author_question?.options.some((option) => option.value.startsWith("discuss:"))
+    ? {
+        body: entry.payload.body,
+        draft: typeof draft === "string" ? draft : undefined,
+        change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
+      }
+    : undefined;
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
 
   return (
@@ -210,7 +222,7 @@ export function ComposerDock({
               tools={
                 <>
                   {!materialsReady && <span role="status">{MATERIALS.questionUnavailable}</span>}
-                  {materialsReady && questionRefs.length > 0 && !readingQuestion && (
+                  {!prose && materialsReady && questionRefs.length > 0 && !readingQuestion && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -250,11 +262,17 @@ export function ComposerDock({
                 !materialsReady ||
                 (required && !current.waiting)
               }
-              onAnswer={(action: QuestionAction, text: string) =>
+              prose={prose}
+              onAnswer={(action: QuestionAction, text: string, edited?: string) =>
                 onSend({
                   questionRef: ref,
                   actionId: action.action_id,
                   candidateRef: action.candidate_ref,
+                  proseEdit: edited !== undefined && entry ? {
+                    artifact_ref: questionRefs[0],
+                    source_turn_ref: entry.source_turn_ref,
+                    edited_content: edited,
+                  } : undefined,
                   text,
                 })
               }

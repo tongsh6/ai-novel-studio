@@ -395,7 +395,9 @@ defmodule NovelApplication.AuthorQuestionTool do
                 bind_effect(reply, option, materials, entries)
               end)
 
-            if Enum.any?(bound, &is_nil/1), do: material_error(), else: {:ok, bound, materials}
+            if Enum.any?(bound, &is_nil/1),
+              do: material_error(),
+              else: {:ok, writing_choices(bound, materials, entries, link, ref), materials}
           else
             {:ok, Map.get_lazy(link, "options", fn -> options(replies, ref) end), materials}
           end
@@ -404,6 +406,27 @@ defmodule NovelApplication.AuthorQuestionTool do
         end
     end
   end
+
+  # 单份可编辑正文由应用提供固定的交互，执行权限仍来自真实交付。
+  defp writing_choices(bound, [key], entries, link, ref) when not is_map_key(link, "later_ref") do
+    with %{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry
+         when is_binary(body) <- entries[key],
+         "body" <- AdoptionRepository.editable_field(entry),
+         %{} = accept <-
+           Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
+         true <-
+           Enum.any?(
+             entry["available_actions"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
+                 is_nil(&1["discussion_reason"]))
+           ) do
+      [accept, %{"kind" => "choice", "value" => "discuss:" <> ref, "label" => "继续讨论"}]
+    else
+      _ -> bound
+    end
+  end
+
+  defp writing_choices(bound, _, _, _, _), do: bound
 
   defp material_error,
     do:

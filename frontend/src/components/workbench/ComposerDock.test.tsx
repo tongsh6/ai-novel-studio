@@ -172,6 +172,36 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("正式采用「渡口」");
     expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).not.toContain(">采纳<");
+    const discussion = { label: "继续讨论", value: "discuss:q-material" };
+    const single = {
+      ...result,
+      author_question: { ...result.author_question!, options: [...result.author_question!.options, discussion] },
+      available_actions: [...result.available_actions!, {
+        ...result.available_actions![0], action_id: "choice:q-material:2",
+        label: discussion.label, candidate_ref: discussion.value,
+      }],
+    };
+    const writing = (edit?: string) => render(null, false, {
+      ...props,
+      inputText: "主对话草稿",
+      openQuestions: [{ result: single, waiting: true, reply: "" }],
+      draftSources: sources,
+      manuscripts: { channel: null, workId: "w", controller: {
+        ready: true, error: undefined, pages: { draft: { edit } }, changePage: vi.fn(),
+        open: vi.fn(), attach: vi.fn(), reading: undefined, material: undefined,
+      }},
+    });
+    const original = writing();
+    expect(original).toContain("沈砚站在渡口，望着江面。");
+    expect(original).toContain("主对话草稿");
+    expect(original).toMatch(/>确认<.*>修改后确认<.*>继续讨论</s);
+    expect(original).not.toContain("查看原稿");
+    expect(original.match(/<textarea/g)).toHaveLength(1);
+    const edited = writing("沈砚回到渡口。");
+    expect(edited).toContain("沈砚回到渡口。");
+    expect(edited).toContain("确认修改");
+    expect(edited).not.toContain("沈砚站在渡口，望着江面。");
+    expect(edited.match(/<textarea/g)).toHaveLength(2);
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
     expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");

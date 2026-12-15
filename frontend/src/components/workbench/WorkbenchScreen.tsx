@@ -39,7 +39,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -291,6 +291,7 @@ export function WorkbenchScreen() {
     questionRef: string;
     actionId: string;
     candidateRef?: string | null;
+    proseEdit?: ProseEdit;
     text: string;
   }) => {
     const text = answer?.text ?? inputText;
@@ -328,7 +329,7 @@ export function WorkbenchScreen() {
         );
         if (!action?.idempotency_key) throw new Error("question_changed");
 
-        await sendQuestionReply(channel, workId, sessionId, turnId, text, {
+        const receipt = await sendQuestionReply(channel, workId, sessionId, turnId, text, {
           source_turn_ref: q.source_turn_ref,
           action_id: answer.actionId,
           action_type: AuthorChoiceType,
@@ -337,12 +338,19 @@ export function WorkbenchScreen() {
           ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
           payload: {
             submission_id: turnId,
+            prose_edit: answer.proseEdit,
             question_ref: q.question_ref,
             expected_goal_version: q.goal_version,
             run_id: q.run_id,
             text,
           },
         });
+        const discussing = action.candidate_ref?.startsWith("discuss:");
+        if (answer.proseEdit && !discussing && receipt.action_status === "answered") {
+          const source = draftSources.get(answer.proseEdit.artifact_ref);
+          if (source) manuscripts.clearEdit(source.artifact_id, answer.proseEdit.edited_content);
+        }
+        if (discussing && navigation.current === request) composerRef.current?.focus();
         manuscripts.answered(
           q.origin_ref ?? q.question_ref,
           text,
@@ -351,7 +359,9 @@ export function WorkbenchScreen() {
         return;
       } else if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
-        const visibleMaterial = refs?.length === 1 && draftSources.has(refs[0]) ? refs[0] : undefined;
+        const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
+        const visibleMaterial = visible && manuscripts.pages[visible.artifact_id]?.edit === undefined
+          ? refs?.[0] : undefined;
         await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
@@ -645,6 +655,8 @@ export function WorkbenchScreen() {
             hasOlderPages={Boolean(facts.hasNextPage)}
             fetchingOlder={facts.isFetchingNextPage}
             messages={messages}
+            inQuestion={openQuestions[0]?.result.author_question?.options.some((o) => o.value.startsWith("discuss:"))
+              ? openQuestions[0].result.author_question?.material_refs?.[0] : undefined}
             adoptionsByInteraction={adoptionsByInteraction}
             draftSources={draftSources}
             isRunning={runtime.isRunning}

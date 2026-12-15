@@ -1970,7 +1970,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
   end
 
-  for mode <- [:choice, :explicit_text, :discussion, :main, :unseen] do
+  for mode <- [:choice, :explicit_text, :discussion, :main, :unseen, :edited, :return] do
     test "unified author question commits only authorized real prose: #{mode}", %{work: work} do
       assert_unified_question_effect(work, unquote(mode))
     end
@@ -2116,13 +2116,56 @@ defmodule NovelApplication.AuthoringAgentTest do
       else
         answer =
           case mode do
-            :choice -> choose(q, "answer-draft", option["label"])
-            :explicit_text -> reply_to(q, "answer-draft", "就按刚才这一稿定稿，原样写入正文。")
-            :discussion -> reply_to(q, "answer-draft", "这一稿不错，不过结尾还想再讨论。")
+            :choice ->
+              choose(q, "answer-draft", option["label"])
+
+            :edited ->
+              edit = %{
+                "artifact_ref" => hd(q["material_refs"]),
+                "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+                "edited_content" => "风停了。\n沈砚把信塞进袖口。"
+              }
+
+              Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, edit)
+
+            :return ->
+              [_, discuss] = q["options"]
+
+              edit = %{
+                "artifact_ref" => hd(q["material_refs"]),
+                "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+                "edited_content" => "只供讨论的手改。"
+              }
+
+              Map.merge(reply_to(q, "answer-draft", discuss["label"]), %{
+                action_id: "choice:" <> q["question_ref"] <> ":2",
+                candidate_ref: discuss["value"],
+                prose_edit: edit
+              })
+
+            :explicit_text ->
+              reply_to(q, "answer-draft", "就按刚才这一稿定稿，原样写入正文。")
+
+            :discussion ->
+              reply_to(q, "answer-draft", "这一稿不错，不过结尾还想再讨论。")
           end
 
         AuthoringAgent.answer_question(started.run_id, answer, scope)
       end
+    end
+
+    if mode == :edited do
+      invalid =
+        Map.put(choose(q, "invalid", option["label"]), :prose_edit, %{
+          "artifact_ref" => "artifact:other",
+          "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+          "edited_content" => "错误稿件"
+        })
+
+      assert {:error, :question_changed} =
+               AuthoringAgent.answer_question(started.run_id, invalid, scope)
+
+      assert ReadingProjectionService.chapter_directory(work.id) == []
     end
 
     assert {:ok, _} = submit.()
@@ -2143,18 +2186,47 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{open_author_question_turn_results: []}} =
              NovelApplication.WorkSessionService.show(work.id, started.session_id)
 
-    if mode in [:discussion, :unseen] do
+    if mode == :return do
+      messages = SessionHistory.load_messages(work.id, started.session_id)
+      assert Jason.encode!(messages) =~ "只供讨论的手改。"
+      assert Enum.count(messages, &(&1.role == "user")) == 1
+    end
+
+    if mode == :edited do
+      other =
+        Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, %{
+          "artifact_ref" => hd(q["material_refs"]),
+          "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+          "edited_content" => "后来编辑的内容。"
+        })
+
+      assert {:error, :submission_conflict} =
+               AuthoringAgent.answer_question(started.run_id, other, scope)
+    end
+
+    if mode in [:discussion, :unseen, :return] do
       assert ReadingProjectionService.chapter_directory(work.id) == []
     else
       assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
-      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
+               if(mode == :edited, do: "风停了。\n沈砚把信塞进袖口。", else: body)
+
       assert WorkArchiveService.stats(work.id).words_total > 0
     end
 
     assert {:ok, _} = submit.()
 
     assert Agent.get(calls, & &1) ==
-             %{choice: 3, explicit_text: 5, discussion: 4, main: 5, unseen: 5}[mode]
+             %{
+               choice: 3,
+               explicit_text: 5,
+               discussion: 4,
+               main: 5,
+               unseen: 5,
+               edited: 3,
+               return: 3
+             }[mode]
   end
 
   test "collect-only completion records the last real answer without another provider call or replayed run",
