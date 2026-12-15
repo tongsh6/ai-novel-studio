@@ -402,6 +402,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 作者选择主 Agent 读历史判断进度，待实现。** 按 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 不新增创作进度快照。只读核查基线 `d61198a0`。现 `RequestIR.select_supply` 会压缩和选取上下文，`session_message_read` 支持同会话检索和分页读取原文，`SessionHistory.supply_decisions` 仍涉及提案回执。后续用上述两人场景核对早期回改已移出当前窗口时，模型能否回读所指版本、接续第二人，且不把推断当授权。现有读取能力不等于已验证接续。
 
+**2026-12-15 作者确认自然接续，待实现。** 按 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 与[工作台约定](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)，上述第二人继续讨论后重开原会话，先核未触发自动续作、催办或旧题重发。分别核对作者说“继续”接回原讨论、指定局部修改沿用手改版本、转做无关创作不被旧事项打断。对照仍有有效等待题的既有接回路径。基线 `40c2b40b` 只读核对 `WorkbenchScreen` 的 `question_wait` 与 `resume_questions`，没有执行桌面验收。
+
 **实际缺口与改造清单（设计建议）**
 
 | 现役落点 | 核定与目标 |
