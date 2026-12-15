@@ -54,6 +54,7 @@ defmodule AiNovelStudio.MixProject do
 
   defp aliases do
     [
+      test: [&prepare_regression/1, "test"],
       "ecto.create": [&reject_storage_mutation/1],
       "ecto.drop": [&reject_storage_mutation/1],
       "ecto.setup": [&reject_storage_mutation/1],
@@ -65,6 +66,15 @@ defmodule AiNovelStudio.MixProject do
         "run --no-start scripts/arch_check.exs"
       ]
     ]
+  end
+
+  defp prepare_regression(args) do
+    if Mix.env() == :test and is_nil(System.get_env("NOVEL_DB_PATH")) and
+         "--no-start" not in args do
+      Mix.Task.run("app.config", Enum.filter(args, &(&1 == "--no-compile")))
+      adapter = Application.fetch_env!(:novel_persistence, :database_admission)
+      adapter.borrow_development!()
+    end
   end
 
   defp reject_storage_mutation(_args) do

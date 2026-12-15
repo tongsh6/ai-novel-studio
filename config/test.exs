@@ -5,12 +5,9 @@ config :dialyxir,
   plt_local_path: "priv/plts",
   plt_core_path: "priv/plts"
 
-# 测试只借用已批准 run 中明确分配的数据库资源。
-# 不按 PID/partition/系统临时目录推导或自动创建；路径绑定在 Repo.init。
-# 外层 test_env 拥有数据库和退出清理，本配置不删除任何文件。
+# test 环境下的普通 run 和迁移不自动借用 dev。根目录 test 入口单独核实并选择。
 config :novel_persistence,
   database_role: :temporary,
-  database_path: nil,
   database_admission: NovelPersistence.TestDatabaseResource
 
 # 桌面与开发环境均为 SQLite 单连接。Sandbox 也沿同一物理连接交接，

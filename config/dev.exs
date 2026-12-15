@@ -93,9 +93,7 @@ config :novel_agent, NovelAgent.Provider.DeepSeek,
   reasoning_effort: System.get_env("NOVEL_DEEPSEEK_REASONING_EFFORT")
 
 # 普通研发只消费唯一已存在的开发库；相对路径以配置文件所在项目为根。
-config :novel_persistence,
-  database_role: :development,
-  database_path: Path.expand("../priv/ai_novel_studio_dev.db", __DIR__)
+config :novel_persistence, database_role: :development
 
 config :novel_persistence, NovelPersistence.Repo,
   pool_size: 1,

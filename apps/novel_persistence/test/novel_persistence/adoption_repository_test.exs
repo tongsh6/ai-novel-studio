@@ -1029,9 +1029,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
   end
 end
 
-# A real transaction must commit or roll back outside the enclosing SQL
-# Sandbox transaction. Reuse the explicitly admitted test database and its
-# production-equivalent single physical connection.
+# The same assertions exercise savepoints on dev and independent physical
+# transactions only when a temporary resource was explicitly selected.
 defmodule NovelPersistence.AdoptionTransactionTest do
   use ExUnit.Case, async: false
 
@@ -1054,7 +1053,8 @@ defmodule NovelPersistence.AdoptionTransactionTest do
   }
 
   test "a failed decision rolls back the already written prose; competing decisions commit it only once" do
-    owner = Sandbox.start_owner!(Repo, shared: true, sandbox: false)
+    independent = NovelPersistence.TestDatabaseResource.independent_transactions?()
+    owner = Sandbox.start_owner!(Repo, shared: true, sandbox: not independent)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
 
     {:ok, work} = WorkRepo.create(%{title: "采纳事务合成验收"})
@@ -1085,8 +1085,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
         AdoptionRepository.decide(work_id, row.session_id, action)
       end
 
-      # The surrounding test does not own a rollback transaction: these are
-      # actual subsequent database reads after the failed transaction ended.
+      # Read after the business transaction failed, before any fixture cleanup.
       for schema <- [Draft, SceneSlot, ChapterSlot, VolumeSlot, Scene, Chapter, Volume] do
         assert Repo.aggregate(from(x in schema, where: x.work_id == ^work_id), :count) == 0
       end
@@ -1153,22 +1152,25 @@ defmodule NovelPersistence.AdoptionTransactionTest do
              ) == []
     after
       Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
-      Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))
 
-      for schema <- [
-            Draft,
-            SceneSlot,
-            ChapterSlot,
-            VolumeSlot,
-            Scene,
-            Chapter,
-            Volume,
-            WorkSession
-          ] do
-        Repo.delete_all(from(x in schema, where: x.work_id == ^work_id))
+      if independent do
+        Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))
+
+        for schema <- [
+              Draft,
+              SceneSlot,
+              ChapterSlot,
+              VolumeSlot,
+              Scene,
+              Chapter,
+              Volume,
+              WorkSession
+            ] do
+          Repo.delete_all(from(x in schema, where: x.work_id == ^work_id))
+        end
+
+        Repo.delete!(work)
       end
-
-      Repo.delete!(work)
     end
   end
 end

@@ -34,7 +34,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
   }
 
   setup tags do
-    independent = tags[:independent_transaction] == true
+    independent =
+      tags[:independent_transaction] == true and
+        NovelPersistence.TestDatabaseResource.independent_transactions?()
+
     owner = Sandbox.start_owner!(Repo, shared: true, sandbox: not independent)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
     {:ok, work} = WorkRepo.create(%{title: "B93 · 短事务合成验收"})
