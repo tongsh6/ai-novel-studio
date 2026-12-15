@@ -505,16 +505,21 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "Apply only an effect bound to an actually answered question, preserving its author source."
-  def apply_question_answer(work_id, session_id, submission, artifact_id, type)
+  def apply_question_answer(
+        work_id,
+        session_id,
+        submission,
+        artifact_id,
+        type,
+        visible_ref \\ nil
+      )
       when type in ["accept", "discard"] do
     Repo.transaction(
       fn ->
-        with %Interaction{
-               content: %{"author_question_ref" => ref, "action_id" => action_id} = input
-             } <-
+        with %Interaction{content: input} = author <-
                InteractionRepo.author_submission({work_id, session_id}, submission),
              true <- is_nil(input["answer_scope"]) and is_nil(input["candidate_ref"]),
-             true <- action_id == "reply:" <> ref,
+             ref when is_binary(ref) <- visible_ref || input["author_question_ref"],
              [row] <-
                from(i in Interaction,
                  where:
@@ -528,8 +533,8 @@ defmodule NovelPersistence.AdoptionRepository do
                  limit: 2
                )
                |> Repo.all(),
-             %{"status" => "answered", "submission_id" => ^submission} = question <-
-               get_in(row.content, ["turn_result", "author_question"]),
+             %{} = question <- get_in(row.content, ["turn_result", "author_question"]),
+             true <- submitted_for_question?(visible_ref, ref, submission, author, row, question),
              true <- is_nil(question["answer_scope"]),
              %{} = effect <-
                Enum.find_value(question["options"], fn option ->
@@ -547,8 +552,21 @@ defmodule NovelPersistence.AdoptionRepository do
                 do: Repo.rollback(:question_changed)
 
               committed = commit_bound_answer!(work_id, session_id, effect, submission)
-              result = Map.put(question, "committed_candidate_effect", committed)
+
+              result =
+                Map.merge(question, %{
+                  "committed_candidate_effect" => committed,
+                  "status" => "answered",
+                  "close_reason" => "answered",
+                  "submission_id" => submission
+                })
+
               content = put_in(row.content, ["turn_result", "author_question"], result)
+
+              content =
+                update_in(content, ["turn_result", "available_actions"], fn actions ->
+                  Enum.reject(actions || [], &(&1["question_ref"] == ref))
+                end)
 
               case row |> Ecto.Changeset.change(content: content) |> Repo.update() do
                 {:ok, _} -> committed["receipt"]
@@ -564,6 +582,23 @@ defmodule NovelPersistence.AdoptionRepository do
       end,
       mode: :immediate
     )
+  end
+
+  defp submitted_for_question?(nil, ref, submission, author, _, question) do
+    author.content["action_id"] == "reply:" <> ref and question["status"] == "answered" and
+      question["submission_id"] == submission
+  end
+
+  defp submitted_for_question?(ref, ref, _, author, row, question) do
+    input = author.content
+
+    input["submission"]["kind"] == "steer" and
+      question["question_ref"] == ref and
+      question["material_refs"] == [input["submission"]["visible_material_ref"]] and
+      input["agent_run_id"] == question["run_id"] and
+      input["submission"]["expected_goal_version"] == question["goal_version"] and
+      question["status"] == "open" and is_nil(question["later_ref"]) and
+      DateTime.compare(row.inserted_at, author.inserted_at) == :lt
   end
 
   @doc "A recovered question can only offer the same currently eligible effects."

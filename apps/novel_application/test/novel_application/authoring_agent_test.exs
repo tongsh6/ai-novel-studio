@@ -1970,7 +1970,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")
   end
 
-  for mode <- [:choice, :explicit_text, :discussion] do
+  for mode <- [:choice, :explicit_text, :discussion, :main, :unseen] do
     test "unified author question commits only authorized real prose: #{mode}", %{work: work} do
       assert_unified_question_effect(work, unquote(mode))
     end
@@ -2022,6 +2022,29 @@ defmodule NovelApplication.AuthoringAgentTest do
               ])
 
             [ask, wait_call("finish")]
+
+          4 when mode in [:main, :unseen] ->
+            assert ir.run.goal["text"] == goal
+            [draft] = SessionHistory.proposal_receipts(ir)
+
+            [
+              %{
+                id: "main",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:answer-draft",
+                  "artifact_ref" => draft.artifact_ref,
+                  "action_type" => "accept",
+                  "decision_quote" => "就用这版。"
+                }
+              }
+            ]
+
+          5 when mode in [:main, :unseen] ->
+            assert Jason.encode!(ir.messages) =~
+                     if(mode == :main, do: "adopted", else: "author_source_required")
+
+            []
 
           4 when mode == :explicit_text ->
             [draft] = SessionHistory.proposal_receipts(ir)
@@ -2081,18 +2104,46 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert option["candidate_effect"]["action_type"] == "accept"
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
-    answer =
-      case mode do
-        :choice -> choose(q, "answer-draft", option["label"])
-        :explicit_text -> reply_to(q, "answer-draft", "就按刚才这一稿定稿，原样写入正文。")
-        :discussion -> reply_to(q, "answer-draft", "这一稿不错，不过结尾还想再讨论。")
-      end
+    submit = fn ->
+      if mode in [:main, :unseen] do
+        opts = %{
+          turn_id: "answer-draft",
+          expected_goal_version: 1,
+          visible_material_ref: if(mode == :main, do: hd(q["material_refs"]))
+        }
 
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
-    assert_receive {:turn_result, %{"status" => "completed"}}, 5_000
+        AuthoringAgent.steer(started.run_id, "就用这版。", opts, scope)
+      else
+        answer =
+          case mode do
+            :choice -> choose(q, "answer-draft", option["label"])
+            :explicit_text -> reply_to(q, "answer-draft", "就按刚才这一稿定稿，原样写入正文。")
+            :discussion -> reply_to(q, "answer-draft", "这一稿不错，不过结尾还想再讨论。")
+          end
+
+        AuthoringAgent.answer_question(started.run_id, answer, scope)
+      end
+    end
+
+    assert {:ok, _} = submit.()
+
+    if mode == :unseen do
+      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
+
+      assert {:ok, %{open_author_question_turn_results: [_]}} =
+               NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+      assert {:ok, _} = AuthoringAgent.cancel(started.run_id, scope)
+    else
+      assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+    end
+
     await_idle(scope)
 
-    if mode == :discussion do
+    assert {:ok, %{open_author_question_turn_results: []}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    if mode in [:discussion, :unseen] do
       assert ReadingProjectionService.chapter_directory(work.id) == []
     else
       assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
@@ -2100,8 +2151,10 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert WorkArchiveService.stats(work.id).words_total > 0
     end
 
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
-    assert Agent.get(calls, & &1) == %{choice: 3, explicit_text: 5, discussion: 4}[mode]
+    assert {:ok, _} = submit.()
+
+    assert Agent.get(calls, & &1) ==
+             %{choice: 3, explicit_text: 5, discussion: 4, main: 5, unseen: 5}[mode]
   end
 
   test "collect-only completion records the last real answer without another provider call or replayed run",
@@ -2227,7 +2280,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute_received :asked
   end
 
-  test "supplement while waiting supersedes old questions, continues the same owner, and cancels the new wait",
+  test "supplement while waiting keeps the original goal and question, replays once and still allows cancellation",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)
 
@@ -2241,17 +2294,10 @@ defmodule NovelApplication.AuthoringAgentTest do
            }}
 
         2 ->
-          assert Jason.encode!(ir.messages) =~ "superseded"
+          refute Jason.encode!(ir.messages) =~ "superseded"
           assert Jason.encode!(ir.messages) =~ "调整方向"
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               ask_call("ask-new", "调整方向", "新方向？"),
-               Map.put(wait_call("resume", nil, "调整方向"), :id, "wait-new")
-             ]
-           }}
+          assert ir.run.goal["text"] == "讨论方向"
+          {:ok, %{content: "可以，先聊聊方向。", tool_calls: []}}
 
         _ ->
           flunk("unexpected model call")
@@ -2263,29 +2309,18 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"status" => "running", "author_question" => old}}, 2_000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
     opts = %{turn_id: "change-direction", expected_goal_version: 1}
-    assert {:ok, %{goal_version: 2}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
-
-    assert_receive {:turn_result,
-                    %{"status" => "running", "author_question" => %{"goal_version" => 2} = new}},
-                   2_000
+    assert {:ok, %{goal_version: 1}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
 
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
-    assert {:ok, %{goal_version: 2}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
+    assert {:ok, %{goal_version: 1}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
 
     assert {:error, :submission_conflict} =
              AuthoringAgent.steer(started.run_id, "另一个方向", opts, scope)
 
-    assert {:error, :question_changed} =
-             AuthoringAgent.answer_question(
-               started.run_id,
-               reply_to(old, "old-reply", "旧答复"),
-               scope
-             )
-
     assert {:ok, %{open_author_question_turn_results: [open]}} =
              NovelApplication.WorkSessionService.show(work.id, started.session_id)
 
-    assert open["author_question"]["question_ref"] == new["question_ref"]
+    assert open["author_question"]["question_ref"] == old["question_ref"]
     assert {:ok, _} = AuthoringAgent.cancel(started.run_id, scope)
     assert_receive {:turn_result, %{"status" => "cancelled"}}, 2_000
     await_idle(scope)
@@ -2296,7 +2331,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     closed =
       for row <- transcript, %{"author_question" => q} <- [row.turn_result], do: q["close_reason"]
 
-    assert closed == ["superseded", "cancelled"]
+    assert closed == ["cancelled"]
     assert Agent.get(calls, & &1) == 2
   end
 

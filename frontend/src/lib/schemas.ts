@@ -644,6 +644,7 @@ export const UserMessageSubmissionSchema = z
     command: z.enum(["steer", "author_choice"]).optional(),
     run_id: z.string().min(1).optional(),
     expected_goal_version: z.number().int().gte(1).optional(),
+    visible_material_ref: z.string().min(1).optional(),
     delivery_status: z.literal("rejected").optional(),
     rejection_reason: z.string().optional(),
     author_action: z

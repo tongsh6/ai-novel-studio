@@ -350,6 +350,8 @@ export function WorkbenchScreen() {
         );
         return;
       } else if (runtime.agentRunState?.runtime_live === true) {
+        const refs = openQuestions[0]?.result.author_question?.material_refs;
+        const visibleMaterial = refs?.length === 1 && draftSources.has(refs[0]) ? refs[0] : undefined;
         await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
@@ -358,6 +360,7 @@ export function WorkbenchScreen() {
           sessionId,
           turnId,
           runtime.agentRunState.goal.version,
+          visibleMaterial,
         );
       } else {
         await sendMessage(channel, text, workId, sessionId, turnId,material);

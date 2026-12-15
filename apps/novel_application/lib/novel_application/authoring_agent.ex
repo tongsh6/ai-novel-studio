@@ -47,6 +47,7 @@ defmodule NovelApplication.AuthoringAgent do
     :waiting,
     :wait_timer,
     :inquiry,
+    :supplement,
     :discussion_scope,
     :collecting_questions,
     :material_reference,
@@ -389,27 +390,9 @@ defmodule NovelApplication.AuthoringAgent do
       when status in ["running", "awaiting_author"] and phase != "cancelling" do
     turn_id = field(opts, :turn_id) || ID.unique("turn")
 
-    # A new goal supersedes its unresolved questions, in the same author-input commit.
     case {field(opts, :expected_goal_version), submission_unused?(state, turn_id)} do
       {version, true} when version == state.goal_version ->
-        resolutions = close_questions(state.open_questions, "superseded")
-
-        next = %{
-          state
-          | goal_text: text,
-            material_reference: nil,
-            preview_only: false,
-            discussion_scope: nil,
-            saved_answers: [],
-            skipped_questions: %{},
-            answer_refs: [],
-            goal_source_ref: "author_input:#{turn_id}",
-            creation_target: nil,
-            goal_version: state.goal_version + 1,
-            status: "running",
-            open_questions: []
-        }
-
+        next = steer_target(state, turn_id, text)
         metadata = %{"submission" => steer_submission(opts)}
 
         case persist_author(
@@ -417,11 +400,11 @@ defmodule NovelApplication.AuthoringAgent do
                [author_message(text, turn_id)],
                turn_id,
                text,
-               resolutions,
+               [],
                metadata
              ) do
           {:ok, _} ->
-            next = next |> clear_wait() |> steer_execution()
+            next = next |> stop_wait_timer() |> steer_execution()
 
             next =
               if status == "awaiting_author" do
@@ -1024,6 +1007,33 @@ defmodule NovelApplication.AuthoringAgent do
     |> broadcast_run_state()
   end
 
+  # 等题期间的补充是独立原话。原目标、已答内容和题目顺序均继续有效。
+  defp steer_target(%{open_questions: [_ | _]} = state, turn, _) do
+    waiting =
+      state.waiting ||
+        %{
+          "question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
+          "after_answer" => "resume"
+        }
+
+    %{state | status: "running", supplement: turn, waiting: waiting}
+  end
+
+  defp steer_target(state, turn, text) do
+    %{
+      clear_wait(state)
+      | goal_text: text,
+        goal_source_ref: "author_input:#{turn}",
+        goal_version: state.goal_version + 1,
+        creation_target: nil,
+        material_reference: nil,
+        preview_only: false,
+        discussion_scope: nil,
+        answer_refs: [],
+        status: "running"
+    }
+  end
+
   defp steer_execution(%{execution: %{token: token}, phase: phase} = state) do
     if phase != "steering", do: CancellationToken.cancel(token, :author_steer)
 
@@ -1185,7 +1195,7 @@ defmodule NovelApplication.AuthoringAgent do
           assistant_msg
         )
 
-      state.inquiry && String.trim(content) != "" &&
+      (state.inquiry || state.supplement) && String.trim(content) != "" &&
           field(result.termination, :completion) != "incomplete" ->
         response =
           build_turn_result(state, %{
@@ -1196,7 +1206,13 @@ defmodule NovelApplication.AuthoringAgent do
             runtime_live: true
           })
 
-        wait_for_reply(%{state | inquiry: nil}, state.waiting, [assistant_msg], [response], [])
+        wait_for_reply(
+          %{state | inquiry: nil, supplement: nil},
+          state.waiting,
+          [assistant_msg],
+          [response],
+          []
+        )
 
       is_nil(state.inquiry) and LaterQuestion.waiting_for_choice?(state) ->
         wait = %{
@@ -1252,6 +1268,8 @@ defmodule NovelApplication.AuthoringAgent do
             preview_only: acc_state.preview_only,
             decision_batch: batch,
             conflicting_inputs: conflicts,
+            supplement: acc_state.supplement,
+            saved_answers: acc_state.saved_answers,
             permitted_calls: permitted,
             material_reference: acc_state.material_reference,
             open_questions: acc_state.open_questions ++ qs,
@@ -1272,6 +1290,13 @@ defmodule NovelApplication.AuthoringAgent do
 
         acc_state =
           if tool_out[:preview_only], do: %{acc_state | preview_only: true}, else: acc_state
+
+        acc_state =
+          if tool_out[:author_effect_committed] && acc_state.supplement do
+            answered_wait(%{acc_state | open_questions: []})
+          else
+            acc_state
+          end
 
         block = RequestIR.observation_block(tc.call_id, tool_out.observation)
         next_arts = arts ++ List.wrap(tool_out.artifact)
@@ -1387,6 +1412,7 @@ defmodule NovelApplication.AuthoringAgent do
     state = %{
       state
       | waiting: wait,
+        supplement: nil,
         collecting_questions: false,
         open_questions: QuestionWait.ordered(state.open_questions, wait)
     }
@@ -1888,6 +1914,7 @@ defmodule NovelApplication.AuthoringAgent do
     do: %{
       stop_wait_timer(state)
       | waiting: nil,
+        supplement: nil,
         inquiry: nil,
         saved_answers: [],
         skipped_questions: %{},
@@ -2086,7 +2113,11 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp steer_submission(opts),
-    do: %{"kind" => "steer", "expected_goal_version" => field(opts, :expected_goal_version)}
+    do: %{
+      "kind" => "steer",
+      "expected_goal_version" => field(opts, :expected_goal_version),
+      "visible_material_ref" => field(opts, :visible_material_ref)
+    }
 
   defp submission_unused?(state, turn_id),
     do: is_nil(InteractionRepo.author_submission({state.work_id, state.session_id}, turn_id))

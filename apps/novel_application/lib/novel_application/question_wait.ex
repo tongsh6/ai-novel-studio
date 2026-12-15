@@ -181,7 +181,7 @@ defmodule NovelApplication.QuestionWait do
 
   def checkpoint(state, reason) do
     if state.status == "awaiting_author" or
-         (state.status == "running" and not is_nil(state.inquiry)) or
+         (state.status == "running" and not is_nil(state.inquiry || Map.get(state, :supplement))) or
          match?(%{"code" => @timeout}, reason) do
       ids = Enum.map(state.open_questions, & &1["question_ref"])
 

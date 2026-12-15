@@ -157,10 +157,11 @@ describe("socket client", () => {
       "session-1",
       "turn-steer",
       1,
+      "artifact:draft",
     );
     expect(res.received).toBe(true);
     expect(pushes[0].event).toBe("agent_command");
-    expect(pushes[0].payload).toMatchObject({ command: "steer", run_id: "run-1" });
+    expect(pushes[0].payload).toMatchObject({ command: "steer", run_id: "run-1", visible_material_ref: "artifact:draft" });
   });
 
   it("sendAgentCommand supports cancel and compact", async () => {

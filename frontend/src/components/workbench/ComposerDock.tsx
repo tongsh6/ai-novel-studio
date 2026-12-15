@@ -117,7 +117,6 @@ export function ComposerDock({
   // 运行状态和会话里的题干分开到达，读取题干期间仍处在问答里。
   const loadingQuestion =
     waitingForAnswer && !readOnlySession && !recovery && !answering && !isCancelling;
-  const mainInput = !answering && !recovery && !loadingQuestion;
   const stopQuestion = (
     <IconButton
       label={required ? WORKBENCH.stopAndKeepQuestion : WORKBENCH.creationStopLabel}
@@ -263,105 +262,103 @@ export function ComposerDock({
           </div>
         )}
 
-        {mainInput && (
-          <div className={styles.composerCard}>
-            {material && controller && (
-              <div className={styles.attachment}>
-                <span>
-                  {attached
-                    ? label(attached) + (material.byte_range ? " · " + MATERIALS.excerpt : "")
-                    : MATERIALS.unavailable}
-                </span>
-                {attached && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!!material.read_only}
-                      onChange={(ev) =>
-                        controller.attach({ ...material, read_only: ev.target.checked })
-                      }
-                    />
-                    {MATERIALS.readOnly}
-                  </label>
-                )}
-                <Button variant="ghost" size="sm" onClick={() => controller.attach()}>
-                  {MATERIALS.remove}
-                </Button>
-              </div>
-            )}
-            {positionHint && (
-              <p id={positionHintId} className={styles.positionHint}>
-                {positionHint}
-              </p>
-            )}
-            <textarea
-              ref={composerRef}
-              aria-describedby={positionHint ? positionHintId : undefined}
-              className={styles.inputBox}
-              rows={2}
-              disabled={
-                controller?.ready === false || readOnlySession || !socketConnected || isCancelling
-              }
-              value={inputText}
-              placeholder={
-                runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
-              }
-              onChange={(event) => onInputChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
-                  event.preventDefault();
-                  onSend();
-                }
-              }}
-            />
-            <div className={styles.footer}>
-              <span className={styles.hint}>{WORKBENCH.composerShortcutHint}</span>
-              <div className={styles.actions}>
-                {!readOnlySession && !isCompacting && !runLive && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    title={WORKBENCH.compactSessionHint}
-                    disabled={!canCompact}
-                    onClick={onCompact}
-                  >
-                    {WORKBENCH.compactSession}
-                  </Button>
-                )}
-                {!readOnlySession && (runLive || isCompacting) ? (
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    aria-label={
-                      isCompacting ? WORKBENCH.compactSessionStop : WORKBENCH.creationStopLabel
+        <div className={styles.composerCard}>
+          {material && controller && (
+            <div className={styles.attachment}>
+              <span>
+                {attached
+                  ? label(attached) + (material.byte_range ? " · " + MATERIALS.excerpt : "")
+                  : MATERIALS.unavailable}
+              </span>
+              {attached && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!material.read_only}
+                    onChange={(ev) =>
+                      controller.attach({ ...material, read_only: ev.target.checked })
                     }
-                    disabled={isCancelling}
-                    leadingIcon={<Square size={12} aria-hidden="true" />}
-                    onClick={onCancel}
-                  >
-                    {isCancelling
-                      ? WORKBENCH.creationStopping
-                      : isCompacting
-                        ? WORKBENCH.compactSessionStop
-                        : WORKBENCH.creationStop}
-                  </Button>
-                ) : null}
+                  />
+                  {MATERIALS.readOnly}
+                </label>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => controller.attach()}>
+                {MATERIALS.remove}
+              </Button>
+            </div>
+          )}
+          {positionHint && (
+            <p id={positionHintId} className={styles.positionHint}>
+              {positionHint}
+            </p>
+          )}
+          <textarea
+            ref={composerRef}
+            aria-describedby={positionHint ? positionHintId : undefined}
+            className={styles.inputBox}
+            rows={2}
+            disabled={
+              controller?.ready === false || readOnlySession || !socketConnected || isCancelling
+            }
+            value={inputText}
+            placeholder={
+              runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
+            }
+            onChange={(event) => onInputChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
+                event.preventDefault();
+                onSend();
+              }
+            }}
+          />
+          <div className={styles.footer}>
+            <span className={styles.hint}>{WORKBENCH.composerShortcutHint}</span>
+            <div className={styles.actions}>
+              {!readOnlySession && !isCompacting && !runLive && !answering && !recovery && (
                 <Button
-                  variant="primary"
+                  variant="ghost"
                   size="sm"
-                  loading={sending}
-                  disabled={
-                    blocked || !canSend || sending || isCancelling || inputText.trim() === ""
-                  }
-                  leadingIcon={<Send size={13} aria-hidden="true" />}
-                  onClick={() => onSend()}
+                  title={WORKBENCH.compactSessionHint}
+                  disabled={!canCompact}
+                  onClick={onCompact}
                 >
-                  {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                  {WORKBENCH.compactSession}
                 </Button>
-              </div>
+              )}
+              {!readOnlySession && !answering && !recovery && !loadingQuestion && (runLive || isCompacting) ? (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  aria-label={
+                    isCompacting ? WORKBENCH.compactSessionStop : WORKBENCH.creationStopLabel
+                  }
+                  disabled={isCancelling}
+                  leadingIcon={<Square size={12} aria-hidden="true" />}
+                  onClick={onCancel}
+                >
+                  {isCancelling
+                    ? WORKBENCH.creationStopping
+                    : isCompacting
+                      ? WORKBENCH.compactSessionStop
+                      : WORKBENCH.creationStop}
+                </Button>
+              ) : null}
+              <Button
+                variant="primary"
+                size="sm"
+                loading={sending}
+                disabled={
+                  blocked || !canSend || sending || isCancelling || inputText.trim() === ""
+                }
+                leadingIcon={<Send size={13} aria-hidden="true" />}
+                onClick={() => onSend()}
+              >
+                {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+              </Button>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

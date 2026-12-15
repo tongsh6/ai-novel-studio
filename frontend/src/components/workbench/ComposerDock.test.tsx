@@ -57,14 +57,14 @@ const terminal = (result: Compaction["operation_result"]) =>
   });
 
 describe("ComposerDock live questions", () => {
-  it("等待已经开始但当前题尚未读到时，不把普通草稿展示成补充或回答", () => {
+  it("等题期间持续保留主输入和原稿，补充与回答分开", () => {
     const html = render(null, false, {
       inputText: "原来的要求",
       runLive: true,
       waitingForAnswer: true,
     });
-    expect(html).not.toContain("<textarea");
-    expect(html).not.toContain("原来的要求");
+    expect(html).toContain("<textarea");
+    expect(html).toContain("原来的要求");
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-label="停止创作"');
     const ordinary = render(null, false, { runLive: true, inputText: "原来的要求" });
@@ -168,9 +168,9 @@ describe("ComposerDock live questions", () => {
     expect(opened).toContain("沈砚站在渡口，望着江面。");
     expect(opened).toContain("收起原稿");
     expect(opened).toContain("正式采用「渡口」");
-    expect(opened.match(/<textarea/g)).toHaveLength(1);
+    expect(opened.match(/<textarea/g)).toHaveLength(2);
     expect(html).toContain("正式采用「渡口」");
-    expect(html.match(/<textarea/g)).toHaveLength(1);
+    expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).not.toContain(">采纳<");
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
@@ -195,7 +195,7 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain("改做别的");
     expect(html).not.toContain("开始新讨论");
     expect(html).toContain('aria-label="停止创作"');
-    expect(html).not.toContain("<textarea");
+    expect(html).toContain("<textarea");
     expect(html).toContain("先让柳三娘去");
     expect(html).not.toContain("回答并继续");
   });
@@ -317,7 +317,7 @@ describe("ComposerDock live questions", () => {
       inputText: "保留的普通草稿",
       openQuestions: [{ result, waiting: true, reply: "船家答应改期。" }],
     });
-    expect(html.match(/<textarea/g)).toHaveLength(1);
+    expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).toContain("船期定了吗？");
     expect(html).toContain("船家答应改期。");
     // 作者原话要和模型说明、用途标签分开展示。
@@ -328,7 +328,7 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain('aria-label="停止本轮，保留问题"');
     expect(html).not.toContain("改做别的");
     expect(html).not.toContain("开始新讨论");
-    expect(html).not.toContain("保留的普通草稿");
+    expect(html).toContain("保留的普通草稿");
     expect(html).not.toContain(">稍后决定<");
     expect(html).not.toContain("跳过本题");
 
@@ -469,9 +469,9 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain('aria-label="更多操作"');
     expect(html).toContain('aria-label="停止创作"');
     expect(html).not.toContain("开始新讨论");
-    expect(html).not.toContain("补充整体要求");
+    expect(html).toContain("补充整体要求");
     expect(html).not.toContain("改做别的");
-    expect(html.match(/<textarea/g)).toHaveLength(1);
+    expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).not.toContain(">整理上下文</button>");
   });
 });

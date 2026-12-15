@@ -136,7 +136,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       name: "apply_author_answer",
       schema_version: "apply_author_answer/v2",
       description:
-        "仅按作者本次明确要求正式采用或舍弃一份已经交付的候选。自由答复只可对应原题已展示的效果。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+        "仅按作者本次明确要求正式采用或舍弃一份已经交付的候选。自由答复只可对应原题已展示的效果。等答中的主输入是原目标的补充，未明确决定时回应后保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -181,11 +181,36 @@ defmodule NovelApplication.AuthorQuestionTool do
 
     with false <- context[:preview_only] == true,
          {:ok, source, row} <- AuthorInput.committed(context, ref),
+         run = context.actual_request.run,
          true <-
-           AuthorInput.for_goal?(row.content, context.actual_request.run, answers, :decision) do
+           AuthorInput.for_goal?(row.content, run, answers, :decision) or
+             (row.turn_id == context[:supplement] and row.content["agent_run_id"] == run.run_id) do
       case row.content["submission"] do
+        %{
+          "kind" => "steer",
+          "visible_material_ref" => material,
+          "expected_goal_version" => version
+        }
+        when is_binary(material) ->
+          with true <- row.turn_id == context[:supplement] and version == run.goal["version"],
+               [%{"question_ref" => q, "material_refs" => [^material]}] <- context.open_questions,
+               true <- material == "artifact:" <> id and context.saved_answers == [],
+               false <- ref in context.conflicting_inputs,
+               true <- source.text == args["decision_quote"] do
+            AdoptionRepository.apply_question_answer(
+              context.work_id,
+              context.session_id,
+              row.turn_id,
+              id,
+              type,
+              q
+            )
+          else
+            _ -> {:error, :author_source_required}
+          end
+
         %{"kind" => "answer"} ->
-          if row.turn_id in answers do
+          if is_nil(context[:supplement]) and row.turn_id in answers do
             AdoptionRepository.apply_question_answer(
               context.work_id,
               context.session_id,
@@ -198,7 +223,9 @@ defmodule NovelApplication.AuthorQuestionTool do
           end
 
         %{"kind" => kind} = submission when kind in ["start", "steer"] ->
-          with true <- answers == [] and Map.get(context, :open_questions, []) == [],
+          with true <-
+                 is_nil(context[:supplement]) and answers == [] and
+                   Map.get(context, :open_questions, []) == [],
                false <- ref in Map.get(context, :conflicting_inputs, []),
                quote when is_binary(quote) <- args["decision_quote"],
                true <- String.trim(quote) != "" and String.trim(quote) == String.trim(source.text),
