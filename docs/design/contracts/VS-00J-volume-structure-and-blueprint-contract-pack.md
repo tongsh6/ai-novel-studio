@@ -326,6 +326,10 @@ scene_slots    id, work_id, chapter_id,seq, scene_id   (nullable), binding_revis
 
 **2026-12-10 空白作品首场真实消费纠偏（P1/B93）**：实际普通作者要求写开篇时，模型将 work 下的卷位置误作章位，连续七次正文请求未交付。保留固定 work→volume→chapter→scene 及现有结构计划、身份分配、正式采纳事务。模型提出 reserve/create_attach 时必须用 `kind` 明确希望建立的位置/对象类型（volume/chapter/scene），与实际 owner 或 slot 类型核对，不允许将明确的章意图默默变成卷。`reserve.as` 是位置别名，`create_attach.as` 才是对象别名；目标章场只能绑定对应类型的对象。新提案归一化后，实际持久化的 typed slot_ref/object_ref 已表达类型，不再冗余存 kind；存储契约与模型输入有不同职责，不建立新状态或历史兼容分支。现有结构/大纲/正文复用同一准入，返回具体类型不匹配的实际依据；不由标题或关键词猜意图。真正空白作品可在同一候选明确组合三层 reserve/create_attach 与首场正文，不能要求作者掌握结构语法或先采纳不合格结构。未采纳构想并非正式文学材料，仍允许基于作者当前意图创作；实际采用的正式材料应绑定真实观察，不靠清空引用绕过。有效性以真实自然输入复验为准，不能仅以 schema 或错误次数代签。
 
+**CP1 空白作品的开篇单稿（2026-12-16 作者确认，待实现）。** 主 Agent 根据实际读取的作品结构，明确表达在空书创作开篇的意图，提供正文及卷、章、场名称。应用核实确为空书，复用现有结构规则生成同一稿所需的卷、章、场位置与对象，分配身份并绑定引用。模型无需为这份正文手排 `reserve`、`create_attach` 或维护局部别名。保留层级、来源、版本与权限校验，不凭标题或章号猜目标。
+
+作者在同一项中看到拟新增结构和正文。确认前不建立正式卷、章、场，确认时重新核对目标并在同一事务写入，舍弃时不留下空结构或独立卷提案。若作者已另建第一章使空书前提失效，应用反馈实际变化并阻止原计划执行，不覆盖、不自动改投其他位置。本条只覆盖空书开篇，独立规划、已有结构及后续续写按各自契约处理。
+
 结构 proposal 的最小输入为按明确顺序排列的 operations，op 为封闭业务集合，而不是任意 JSON patch 或通用树。reserve 指明真实 owner_ref 与 first/last/before/after（后两者需实际 anchor_slot_ref），建立所需显式空位；attach 指明空 slot_ref 与同作未挂接 object_ref；create_attach 由 APP 创建真实对象及挂接，模型仅给合法内容属性；detach 明确当前占用；move_slot 指明目标 owner/相对位置；move_attachment、swap_attachments 明确来源/目标 slot；remove_slot 仅明确空位。批量 reserve/create+attach 的同候选内局部引用仅用于已经明确拟建的结构/对象（可用局部 as key，由 APP 归一并在候选持久前分配真实 UUID），不得作为正式事实或绕过前置，不建独立候选依赖调度器。新建父对象及子位置组合沿相同操作语义；没有真实位置/父级不能按数字生成隐式结构。示例：
 
 ```json
