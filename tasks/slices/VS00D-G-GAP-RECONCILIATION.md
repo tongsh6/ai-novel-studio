@@ -473,6 +473,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 作者选择逐个确认、整组写入，待实现。** 见[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[问答接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台反馈](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。掌门已确认、长老选择继续讨论时，掌门尚未入档。中途停止保留进度，五人均处理后统一写入已确认的人物。现有普通多题已有保存和接回路径，`QuestionAnswers.capture` 保存答复、选项和来源，尚不能证明手改内容、讨论后授权与整组正式写入已贯通。后续核对中断接回、逐项手改和整组写入后的实际档案。本轮仅核设计与代码路径。
 
+**2026-12-15 按独立创作决定划分确认项，已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。现有 `AdoptionRepository.require_reservation` 对引用章节预留的正文要求结构已获接受。后续核对新增单章并写正文只问一次、确认后一并生效、舍弃不留空章、写入失败不产生部分效果。独立规划目录与后续正文分别确认，五个独立人物仍为五项。
+
 **2026-12-15 作者选择一次性生成整组内容，待实现。** 见[生成与提问顺序](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[逐题呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionWait` 可收集多题、按顺序等待，但 `request` 校验的是已提出的问题引用，不能据此证明同组对象已全部生成。以五个人物为例，第一题出现前应已有五份完整资料，随后逐人处理，全部处理后统一写入已确认的人物。关联修改的处理时点见下方裁决。
 
 **2026-12-15 早期方案（写入前检查已撤销，以下保留核查记录）。** 见[一致性与写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)及[整组接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查：当前绑定动作可在 `InteractionRepo.resolve_author_questions` 中由 `AdoptionRepository.commit_question_effect!` 执行，`AuthoringAgent` 完成分支在成功后才唤醒 `ReviewDispatch`。该路径未体现写入前的整组关联检查。后续核对手改创派时间与入派时间冲突的情形，以及无冲突直接写入的对照。检查范围见下方裁决。
