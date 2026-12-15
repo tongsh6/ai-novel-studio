@@ -284,6 +284,16 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain(">稍后决定<");
     expect(html).not.toContain("跳过本题");
 
+    const sameQuestion = {
+      ...result,
+      author_question: { ...result.author_question!, later_statement: "船期定了吗？" },
+    };
+    const reasked = render(null, false, {
+      runLive: true,
+      openQuestions: [{ result: sameQuestion, waiting: true, reply: "" }],
+    });
+    expect(reasked.match(/>船期定了吗？</g)).toHaveLength(1);
+
     const trial = render(null, false, {
       runLive: true,
       openQuestions: [

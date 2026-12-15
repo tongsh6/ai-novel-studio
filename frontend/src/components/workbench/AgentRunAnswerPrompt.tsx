@@ -195,7 +195,7 @@ export function AgentRunAnswerPrompt({
         <div className={styles.head}>
           <Badge tone="tentative">{offer.copy.badge}</Badge>
           {offer.copy.hint && <span className={styles.hint}>{offer.copy.hint}</span>}
-          {question.later_statement && (
+          {question.later_statement && question.later_statement !== question.question && (
             <span className={styles.hint}>{question.later_statement}</span>
           )}
         </div>
