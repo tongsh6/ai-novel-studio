@@ -45,7 +45,7 @@ export type ReviewProps = {
   onStop: () => void;
 };
 
-function Changes({ original, revised }: { original: Entry; revised: Entry }) {
+export function DraftChanges({ original, revised }: { original: Entry; revised: Entry }) {
   const differences = compareDrafts(manuscript(original), manuscript(revised));
   return differences.length
     ? differences.map((change, index) => (
@@ -126,7 +126,7 @@ function Reader({
       onMouseUp={capture}
       onKeyUp={capture}
     >
-      {compare ? <Changes original={compare} revised={viewed} /> : body}
+      {compare ? <DraftChanges original={compare} revised={viewed} /> : body}
     </div>
   );
 }

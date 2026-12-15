@@ -1,6 +1,6 @@
 // Design: docs/design/ui/46-state-and-feedback.md 决策的等待与恢复，41-workbench-layout.md §6.3
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { isTauri } from "../lib/env";
 import { DraftBook, type Reading } from "../lib/draftReview";
 import {
@@ -64,31 +64,22 @@ function useNotebook(workId: string | null) {
   return { notes: book?.notes ?? empty, ready, update, error: book?.error };
 }
 
-type Seen = { session: string; ids: Set<string> };
-
-function reconcile(old: Session, book: DraftBook, arrived: Entry[]): Session {
+function reconcile(old: Session, book: DraftBook): Session {
   const active = new Set(book.current.map((e) => e.artifact_id));
   const queue = old.queue.filter((id) => active.has(id));
-  const groups = new Set(queue.map((id) => book.get(id)?.decision_group_ref));
-  for (const entry of arrived) {
-    if (groups.has(entry.decision_group_ref)) continue;
-    groups.add(entry.decision_group_ref);
-    queue.push(entry.artifact_id);
-  }
   const id = old.reading?.base;
   const reset = id && old.queue.includes(id) && !active.has(id);
-  let reading = reset ? null : old.reading;
-  if (!reading && queue.length) reading = { viewing: queue[0], base: queue[0] };
+  const reading = reset ? null : old.reading;
   if (
     reading === old.reading &&
     queue.length === old.queue.length &&
     queue.every((key, i) => key === old.queue[i])
   )
     return old;
-  return { reading, queue, minimized: reading === old.reading && old.minimized };
+  return { ...old, reading, queue, minimized: reading === old.reading && old.minimized };
 }
 
-// 只接本会话新增交付。存量原稿可查，重开只恢复先前实际停下的位置。
+// 交付不产生审稿任务。只维护作者已打开的阅读位置，暂存手改和答复。
 export function useDraftReview(
   workId: string | null,
   sessionId: string | null,
@@ -116,15 +107,9 @@ export function useDraftReview(
     },
     [update],
   );
-  const seen = useRef<Seen | null>(null);
   useEffect(() => {
     if (!ready || !sessionId || !loaded) return;
-    const local = book.current.filter((entry) => entry.source_session_id === sessionId);
-    const arrived = local.filter(
-      (entry) => seen.current?.session === sessionId && !seen.current.ids.has(entry.artifact_id),
-    );
-    seen.current = { session: sessionId, ids: new Set(local.map((entry) => entry.artifact_id)) };
-    setSession((old) => reconcile(old, book, arrived));
+    setSession((old) => reconcile(old, book));
   }, [book, loaded, ready, sessionId, setSession]);
   function show(reading: Reading | null, resumed = false) {
     setSession((old) => {
@@ -142,7 +127,7 @@ export function useDraftReview(
       );
       if (resumed || book.current.some((e) => e.artifact_id === reading.base))
         queue.unshift(reading.base);
-      return { reading, queue, minimized: false };
+      return { ...old, reading, queue, minimized: false };
     });
   }
   function open(entry: Entry) {

@@ -555,6 +555,7 @@ export const TurnResultV3Schema = z
         independent: z.boolean().optional(),
         answer_scope:z.literal("current_goal").optional(),
         preview_only:z.boolean().optional(),
+        material_refs: z.array(z.string().min(1)).optional(),
         options: z.array(
           z
             .object({
@@ -562,6 +563,7 @@ export const TurnResultV3Schema = z
               value: z.string().min(1),
               effect: z.string().min(1).optional(),
               kind: z.enum(["choice", "free_text"]).optional(),
+              candidate_effect: AdoptionActionSchema.optional(),
               recommended: z.boolean().optional(),
             })
             .strict(),

@@ -710,6 +710,7 @@ export function WorkbenchScreen() {
             manuscripts={{controller:manuscripts,channel,workId,live,disabled:reviewBusy,readOnly:readOnlySession,
               onStop:()=>void handleCancel(),onAction:(action,edited)=>void handleAuthorDecision(action,edited),
               onSend:(request,text)=>void handleSend(undefined,{request,text})}}
+            draftSources={draftSources}
             composerRef={composerRef}
             inputText={inputText}
             creationTarget={activeTarget}

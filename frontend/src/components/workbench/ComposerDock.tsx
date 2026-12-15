@@ -4,20 +4,23 @@ import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { useId, useState, type RefObject } from "react";
 import type { OriginalOffer } from "../../lib/authorDecision";
 import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
+import { AdoptionCards } from "../shared/AdoptionCards";
 import { Send, Square } from "lucide-react";
-import type { AgentRuntimeState, CreationTarget, QuestionWait } from "../../lib/schemas";
+import type { AdoptionInboxEntry, AgentRuntimeState, CreationTarget, QuestionWait } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { DRAFT_REVIEW, COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
 import { Banner, Button } from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
-import { DraftReviewPanel, type ReviewProps } from "./DraftReviewPanel";
+import { DraftChanges, DraftReviewPanel, type ReviewProps } from "./DraftReviewPanel";
+import { manuscript } from "../../lib/draftReview";
 import styles from "./ComposerDock.module.css";
 
 type QuestionAction = NonNullable<WireTurnResult["available_actions"]>[number];
 
 export interface ComposerDockProps {
   manuscripts?: ReviewProps;
+  draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   recovery?: QuestionWait & { reply: string; resume: () => void };
   composerRef: RefObject<HTMLTextAreaElement | null>;
   inputText: string;
@@ -92,9 +95,68 @@ function useQuestionFocus(
   };
 }
 
+// 本题所需的原件共享一个阅读区；切换只读材料，不改变答案或授权。
+function QuestionMaterials({
+  refs,
+  sources,
+  manuscripts,
+}: {
+  refs: string[];
+  sources?: ReadonlyMap<string, AdoptionInboxEntry>;
+  manuscripts?: ReviewProps;
+}) {
+  const [viewed, setViewed] = useState(refs[0]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [full, setFull] = useState<string | null>(null);
+  const current = sources?.get(refs.includes(viewed) ? viewed : refs[0]);
+  if (!current) return <p role="status">{WORKBENCH.adoptionMaterialUnavailable}</p>;
+  const prose = current.artifact_type === "prose_fragment" && typeof current.payload?.body === "string";
+  const parent = current.revision_source && sources?.get(current.revision_source.artifact_ref);
+  const compare = prose && parent && typeof parent.payload?.body === "string" && full !== viewed;
+  return (
+    <section className={styles.questionMaterials}>
+      <div className={styles.materialTabs}>
+        {refs.length === 1 && <strong>{current.title}{current.draft_number ? " · " + DRAFT_REVIEW.version(current.draft_number) : ""}</strong>}
+        <Button size="sm" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          {collapsed ? DRAFT_REVIEW.expand : DRAFT_REVIEW.shrink}
+        </Button>
+      </div>
+      {!collapsed && refs.length > 1 && (
+        <div className={styles.materialTabs}>
+          {refs.map((ref) => {
+            const entry = sources?.get(ref);
+            return entry && (
+              <Button key={ref} size="sm" variant="ghost" active={current === entry} aria-pressed={current === entry} onClick={() => { setViewed(ref); setFull(null); }}>
+                {entry.title}{entry.draft_number ? " · " + DRAFT_REVIEW.version(entry.draft_number) : ""}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {!collapsed && <>
+        {prose && parent && typeof parent.payload?.body === "string" && (
+          <div className={styles.materialTabs}>
+            <span>{parent.draft_number ? DRAFT_REVIEW.version(parent.draft_number) : parent.title} → {current.draft_number ? DRAFT_REVIEW.version(current.draft_number) : current.title}</span>
+            <Button size="sm" variant="ghost" onClick={() => setFull(compare ? viewed : null)}>
+              {compare ? DRAFT_REVIEW.read : DRAFT_REVIEW.change}
+            </Button>
+          </div>
+        )}
+        <div className={styles.materialBody} key={viewed} tabIndex={0}>
+          {prose ? <div className={styles.materialProse}>
+            {compare ? <DraftChanges original={parent} revised={current} /> : manuscript(current)}
+          </div> : <AdoptionCards entries={[current]} draftSources={sources} channel={manuscripts?.channel}
+            workId={manuscripts?.workId} readOnly />}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 export function ComposerDock({
   recovery,
   manuscripts,
+  draftSources,
   composerRef,
   inputText,
   creationTarget,
@@ -154,9 +216,11 @@ export function ComposerDock({
   const previous = location && controller?.book.get(location.viewing);
   const canReview = !recovery && !openQuestions.length && previous;
   const reviewing = mustReview || (canReview && !controller?.minimized);
+  const materialRefs = current?.result.author_question?.material_refs ?? [];
+  const materialsReady = materialRefs.every((ref) => draftSources?.has(ref));
 
   return (
-    <div className={styles.dock} data-review={!!reviewing}>
+    <div className={styles.dock} data-review={!!reviewing || (answering && materialRefs.length > 0)}>
       <div className={styles.inner}>
         {notice && (
           <Banner
@@ -209,6 +273,9 @@ export function ComposerDock({
             </div>
           </section>
         )}
+        {answering && ref && materialRefs.length > 0 && (
+          <QuestionMaterials key={ref} refs={materialRefs} sources={draftSources} manuscripts={manuscripts}/>
+        )}
         {answering && current && ref && (
           <div className={styles.requiredQuestion}>
             <AgentRunAnswerPrompt
@@ -220,7 +287,7 @@ export function ComposerDock({
               onReplyChange={(text) =>
                 onQuestionReplyChange(current.result.author_question?.origin_ref ?? ref, text)
               }
-              disabled={sending || !canSend || isCancelling || (!!required && !current.waiting)}
+              disabled={sending || !canSend || isCancelling || !materialsReady || (!!required && !current.waiting)}
               onAnswer={(action: QuestionAction, text: string) =>
                 onSend({
                   questionRef: ref,

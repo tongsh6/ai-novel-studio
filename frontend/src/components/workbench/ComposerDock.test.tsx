@@ -58,6 +58,86 @@ const terminal = (result: Compaction["operation_result"]) =>
   });
 
 describe("ComposerDock live questions", () => {
+  it("问答引用真实正文，只提供本题选择，不另开采纳入口", () => {
+    const ref = "q-material";
+    const effect = {
+      action_id: "accept:draft",
+      action_type: "accept" as const,
+      source_turn_ref: "source-turn",
+      target_ref: "draft",
+      enabled: true as const,
+    };
+    const result: WireTurnResult = {
+      turn_id: "turn",
+      phase: "thinking",
+      status: "running",
+      assistant_message: { text: "是否采用这段正文？" },
+      author_question: {
+        question_ref: ref,
+        run_id: "run",
+        goal_version: 1,
+        source_turn_ref: "turn",
+        question: "是否采用这段正文？",
+        material_refs: ["artifact:draft"],
+        options: [{ label: "正式采用「渡口」", value: "choice:q-material:1", candidate_effect: effect }],
+        status: "open",
+        provider_call_ref: "provider",
+      },
+      available_actions: [
+        {
+          action_id: "choice:q-material:1",
+          action_type: "author_choice",
+          source_turn_ref: "turn",
+          target_ref: ref,
+          question_ref: ref,
+          expected_goal_version: 1,
+          enabled: true,
+          response_kind: "choice",
+          label: "正式采用「渡口」",
+          candidate_ref: "choice:q-material:1",
+        },
+        {
+          action_id: "reply:q-material",
+          action_type: "author_choice",
+          source_turn_ref: "turn",
+          target_ref: ref,
+          question_ref: ref,
+          expected_goal_version: 1,
+          enabled: true,
+          response_kind: "free_text",
+        },
+      ],
+    };
+    const sources: NonNullable<ComposerDockProps["draftSources"]> = new Map([
+      ["artifact:draft", {
+        artifact_id: "draft",
+        artifact_type: "prose_fragment",
+        title: "渡口",
+        adoption_status: "TENTATIVE",
+        source_interaction_id: "source",
+        source_session_id: "session",
+        source_turn_ref: "source-turn",
+        source_delivered_at: "2026-12-15T01:00:00Z",
+        decision_group_ref: "artifact:draft",
+        available_actions: [effect],
+        requires_adoption: true,
+        payload: { body: "沈砚站在渡口，望着江面。" },
+      }],
+    ]);
+    const props = {
+      runLive: true,
+      openQuestions: [{ result, waiting: true, reply: "" }],
+    };
+    const html = render(null, false, { ...props, draftSources: sources });
+    expect(html).toContain("沈砚站在渡口，望着江面。");
+    expect(html).toContain("正式采用「渡口」");
+    expect(html.match(/<textarea/g)).toHaveLength(1);
+    expect(html).not.toContain(">采纳<");
+    const missing = render(null, false, props);
+    expect(missing).not.toContain("沈砚站在渡口，望着江面。");
+    expect(missing).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*aria-label="正式采用「渡口」")[^>]*>/);
+  });
+
   it("中断时显示原问题和未发意见，旧按钮不可执行，恢复也不算回答", () => {
     const html = render(null, false, {
       recovery: {
