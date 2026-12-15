@@ -455,7 +455,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **本次分析。** 普通改稿不因版本累积发起选稿。已有选稿题时，无关的主输入补充保留有效原题。针对本题的修改沿原选择继续，作者明确暂不定稿时不反复催选。多种写法及跨会话依赖沿[现有判断](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#稍后决定何时必须重提)。此前按写法展示或全部并列的两张示意均未定稿，版本展示仅在实际需要比较时再核。本次未做产品修改或新验收。
 
-**2026-12-15 正文确认问答，设计已确认，待实现。** [正文交互](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)与[讨论后直接确认](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)按最新裁决推进。区分正文追问结束原题、无关补充保留原题。改稿在后续对话完整呈现新题，讨论后明确授权直接写入。未发手改与后续对话所指稿件的关系尚待细化。本次仅记录设计。
+**2026-12-15 正文确认问答，设计已确认，待实现。** [正文交互](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)与[讨论后直接确认](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)按最新裁决推进。区分正文追问结束原题、无关补充保留原题。改稿在后续对话完整呈现新题，讨论后明确授权直接写入。本次仅记录设计。
+
+**2026-12-15 手改后继续改稿，设计已确认，待实现。** 以发送时所指正文的手改内容为底稿，见 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查发现，手改保存在 `useComposerDrafts` 的 `pages[id].edit`，`WorkbenchScreen` 的题内回复与普通改稿消息没有携带该值，`ProseTool.prepare_candidate_revision` 仍按原件核对正文和哈希。已有手改确认写入路径不能证明续改已接通。后续以手改前两段、要求只改后文核对模型所见、实际修订底稿、新题全文与正式写入时点。
 
 ###### 船期从稍后决定回到当前问答
 
