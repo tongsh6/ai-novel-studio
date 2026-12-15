@@ -522,6 +522,8 @@ whole 允许合法压缩重复和改变自然段结构，取消源/候选重分�
 
 例如 `structure_target_unavailable` 只有在核实目标卷仍是候选时，才说明它尚不能作为正式目录位置。可提示查阅实际目录，若仍是空白作品且受托写首章，按开篇目标通过 `propose_prose` 一次提交。不得仅凭错误码断言卷名未定或要求作者命名。
 
+**同次调用的业务错误一起反馈（2026-12-16 作者确认，待实现）。** 通过输入 Schema 校验后，应用在授权范围内对能够独立核实的业务条件逐项检查，在同一回执中列出已确定的错误及各自的字段、原因和恢复办法。依赖前置条件的检查留到条件成立后再做。例如找不到目标章节时，只能确认目标不可用，不能推断版本错误。不得为收集错误而执行写入或绕过前置校验。
+
 **候选原参数闭合。** 复用 `submit_tentative_artifact`。根仅接收 `items/companion_artifacts/self_report`；item 公共字段为 `item_id/title/body/rationale`，现专属字段为 `target_segment_ids/line_break_changes/chapter_ref/narrative_role/role/aliases/memory_subtype/planned_reveal/resolution_target/resolved_at_seq`；companion 另带现 `artifact_type`，限当前四类；self_report 仅 `assumptions/intended_reader_effect/used_context_refs/risk_flags`。嵌套对象同样 closed，类型/枚举沿现 Foundation/ToolOutputContract/CreativeItemAttributes；字段适用性按实际 artifact type/task 核验。应用派生的 `provider_call_ref/quality_action` 不作为模型输入字段。
 `skeleton_field/skeleton_value` 的现真实消费者是 FactInventory 的 `work_skeleton_suggestion` 包装，不属于当前 creative artifact 或四种 companion；内部 normalize 保留其原职责，普通 world_rule_seed 等 raw creative 类型不能借此新增 carrier。
 
@@ -886,6 +888,8 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 **引用原调用补正取材引用（2026-12-16 作者确认，待实现）。** 沿用上述原调用补正流程。正文完整且创作依据未发生实质变化，仅 `used_materials` 有误时，工具回执指出错误项并提供可核的原调用引用。主 Agent 再次调用 `propose_prose`，只带原调用引用与修正后的完整材料选择。应用取回原稿，逐字保留正文，不改变目标、交付方式或其他参数，按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 核验所选来源并重新执行完整业务校验。补正成功只交付一次，其他校验失败仍反馈模型。此决定不开放任意字段改写。
 
 **引用原调用补正位置参数（2026-12-16 作者确认，待实现）。** 完整正文因位置参数缺失或有误而未交付，且可核实创作目标与实际写入位置未变时，主 Agent 可再次调用 `propose_prose`，只提交原调用引用和需补正的位置参数。应用按 §14.2 核对同一作品、会话与创作请求，取回原稿，逐字保留正文、沿用原取材和交付方式，按当前目录和相关版本重新执行完整校验。通过后仅交付一次，仍按原有规则请求确认和正式写入。目标改变、原位置失效或无法核实为同一位置时拒绝复用，不自动改投。
+
+**合并补正（2026-12-16 作者确认，待实现）。** 同一份完整正文同时存在上述几类可补正问题时，主 Agent 可在一次 `propose_prose` 调用中提供同一原调用引用和所需的多项修正，无需重传正文。应用逐项核实适用条件，保持原文和未涉及的参数不变，合并后重新执行完整校验。目标、实际位置或创作依据发生实质变化时不得借补正放行。未通过时反馈已查明的问题，不部分交付、不发题、不写入。全部通过后仅交付一次，按核实后的交付方式办理。
 
 **空书开篇（2026-12-16 作者确认，待实现）。** 在 `propose_prose` 中表达开篇目标，卷、章、场计划由应用按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 生成。交付方式仍须明确选择。开篇目标不单独授予结构写入权，示例参数名尚未定稿。
 
