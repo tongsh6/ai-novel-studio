@@ -469,7 +469,9 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 原位编辑范围已确认，待实现。** [写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)覆盖本次创作产生的全部业务内容。只读核查发现，人物写入已有 `Character.profile_patch` 及 `AdoptionRepository.adopt_character` 处理五类资料及修订前值，编辑后确认目前仅支持简介。大纲已有 `OutlineProposal` 按目标、来源版本处理章节摘要和规划方向。后续核对各类产物从[原位编辑](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)到实际写入和回读的差额，避免将现有单文本编辑限制当成产品范围。
 
-**2026-12-15 多个创作对象逐个确认，待实现。** 见[逐个呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[授权范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核查：现有同组多题由 `QuestionWait.current` 聚焦一题，`QuestionAnswers.advance` 收齐答复后整组提交，`AuthoringAgent.inquire` 保留原题，与创作产物的“继续讨论”结束本题不同。需区分确认范围与写入时点。先核定五人中确认掌门后、讨论长老时，掌门是否已入档。本次未变更既有组题提交规则。
+**2026-12-15 多个创作对象逐个确认，待实现。** 见[逐个呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[授权范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核查：现有同组多题由 `QuestionWait.current` 聚焦一题，`QuestionAnswers.advance` 收齐答复后整组提交，`AuthoringAgent.inquire` 保留原题，与创作产物的“继续讨论”结束本题不同。写入时点见下方裁决。
+
+**2026-12-15 作者选择逐个确认、整组写入，待实现。** 见[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[问答接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台反馈](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。掌门已确认、长老选择继续讨论时，掌门尚未入档。中途停止保留进度，五人均确认后统一写入。现有普通多题已有保存和接回路径，`QuestionAnswers.capture` 保存答复、选项和来源，尚不能证明手改内容、讨论后授权与整组正式写入已贯通。后续核对中断接回、逐项手改和整组写入后的实际档案。本轮仅核设计与代码路径。
 
 ###### 船期从稍后决定回到当前问答
 
