@@ -948,10 +948,16 @@ defmodule NovelApplication.AgentTools do
               "artifact_id" => artifact_id,
               "status" => "tentative_created",
               "summary" =>
-                if(args["mode"] == "format_only",
-                  do: "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。",
-                  else: "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"
-                )
+                cond do
+                  args["mode"] == "format_only" ->
+                    "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
+
+                  artifact_type == "prose_fragment" and is_nil(source) ->
+                    "正文「#{title}」已交付，尚未写入。若作者要求确认，直接用 ask_author 引用本回执的 artifact:#{artifact_id} 并提供 accept，随后用 wait_for_author 等待。普通文字提问无法操作。没有后续委托时选 finish。"
+
+                  true ->
+                    "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"
+                end
             }
           },
           artifact: artifact,

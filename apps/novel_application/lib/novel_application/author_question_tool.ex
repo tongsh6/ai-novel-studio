@@ -15,7 +15,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       name: @name,
       schema_version: "ask_author/v4",
       description:
-        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。已有候选需要作者正式采用或舍弃时，material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明实际对象和效果，应用生成动作；普通创作选择只填回答。重提原事项带已读 later_ref。",
+        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -103,7 +103,7 @@ defmodule NovelApplication.AuthorQuestionTool do
               "source_tool_result_ref" => call_id,
               "independent" => args["independent"] == true,
               "goal_quote" => args["goal_quote"],
-              "question" => String.trim(question),
+              "question" => question_text(options, question),
               "options" => options
             })
 
@@ -412,6 +412,12 @@ defmodule NovelApplication.AuthorQuestionTool do
         end
     end
   end
+
+  # 单稿题的题干与动作取同一份已核定效果，避免问到实际没有的选项。
+  defp question_text([%{"label" => label}, %{"value" => "discuss:" <> _}], _),
+    do: label <> "？"
+
+  defp question_text(_, question), do: String.trim(question)
 
   # 单份可编辑正文由应用提供固定的交互，执行权限仍来自真实交付。
   defp writing_choices(bound, [key], entries, link, ref) when not is_map_key(link, "later_ref") do

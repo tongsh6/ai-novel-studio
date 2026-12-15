@@ -2016,7 +2016,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           3 ->
             [draft] = SessionHistory.proposal_receipts(ir)
-            ask = ask_call("ask-draft", goal, "这一稿是否正式采用？")
+            ask = ask_call("ask-draft", goal, "这一稿采用，还是舍弃？")
             ask = put_in(ask, [:arguments, "material_refs"], [draft.artifact_ref])
 
             ask =
@@ -2150,8 +2150,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"status" => "running", "author_question" => q}}, 5_000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5_000
-    assert [option | _] = q["options"]
+    assert [option, %{"value" => "discuss:" <> _}] = q["options"]
     assert option["candidate_effect"]["action_type"] == "accept"
+    assert q["question"] == option["label"] <> "？"
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
     material =
