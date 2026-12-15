@@ -2172,6 +2172,36 @@ defmodule NovelApplication.AuthoringAgent do
   defp submission_unused?(state, turn_id),
     do: is_nil(InteractionRepo.author_submission({state.work_id, state.session_id}, turn_id))
 
+  # 只核实本机未结投递。没有对应原话或暂存记录时不启动执行。
+  defp find_receipt(scope, turn, run, text, submission)
+       when is_binary(turn) and is_binary(text) do
+    case replay_author(scope, turn, run, text, submission) do
+      :new -> replay_progress(scope, turn, run, text, submission, {:error, :not_found})
+      result -> result
+    end
+  end
+
+  def submission_receipt(scope, %{"turn_id" => turn, "text" => text} = input, answer)
+      when is_binary(turn) and is_binary(text) do
+    run = input["run_id"]
+
+    case {input["command"], answer} do
+      {"author_choice", %{turn_id: ^turn, text: ^text} = reply} when is_binary(run) ->
+        find_receipt(scope, turn, run, text, answer_submission(reply))
+
+      {"steer", nil} when is_binary(run) ->
+        find_receipt(scope, turn, run, text, steer_submission(input))
+
+      {nil, nil} when is_nil(run) ->
+        find_receipt(scope, turn, nil, text, DraftDiscussion.submission(input["material"]))
+
+      _ ->
+        {:error, :submission_conflict}
+    end
+  end
+
+  def submission_receipt(_, _, _), do: {:error, :submission_conflict}
+
   # Exact retransmission returns the actual committed identity, not another execution.
   # The same write transaction also rejects an occupied identity.
   defp submit_author(scope, turn_id, run_id, text, submission, execute) do

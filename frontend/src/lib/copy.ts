@@ -79,6 +79,7 @@ export const WORKBENCH = {
   authorRoleLabel: "作者",
   assistantDisplayNameDefault: "AI 助手",
   creationSystemNotice: "创作提示",
+  receiptUnknown: "有消息尚未核实送达，已保留本机记录，未自动重发。",
   discussionLoading: "正在读取创作记录…",
   discussionReadFailed: "暂时无法读取最新讨论记录，请重新打开当前会话。",
   discussionCreateFailed: "未能开启新会话，请稍后再试。",

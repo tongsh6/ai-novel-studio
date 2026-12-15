@@ -134,6 +134,27 @@ defmodule NovelWeb.WorkspaceChannel do
     {:reply, {:ok, %{event: "pong", echo: payload}}, socket}
   end
 
+  def handle_in("get_submission_receipt", input, socket) when is_map(input) do
+    action = input["author_action"]
+
+    with true <- scope_matches?(input, socket) || {:error, :scope_mismatch},
+         true <-
+           is_nil(action) or
+             (is_map(action) and is_map(action["payload"]) and
+                action["action_type"] == "author_choice" and
+                action["payload"]["run_id"] == input["run_id"]),
+         answer = if(action, do: decode_answer(action)),
+         {:ok, receipt} <- AuthoringAgent.submission_receipt(scope(socket), input, answer) do
+      {:reply,
+       {:ok,
+        %{turn_id: receipt.turn_id, action_status: Map.get(receipt, :action_status, "received")}},
+       socket}
+    else
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+      _ -> {:reply, {:error, %{reason: "submission_conflict"}}, socket}
+    end
+  end
+
   def handle_in("user_message", payload, socket) when is_map(payload) do
     {work_id, session_id} = scope(socket)
 
@@ -445,12 +466,11 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  defp handle_author_choice(work_id, session_id, action, socket) do
+  defp decode_answer(action) do
     payload = Map.get(action, "payload") || %{}
-    run_id = Map.get(payload, "run_id")
     turn_id = Map.get(payload, "submission_id")
 
-    answer = %{
+    %{
       turn_id: turn_id,
       text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
       candidate_ref: Map.get(action, "candidate_ref"),
@@ -461,6 +481,12 @@ defmodule NovelWeb.WorkspaceChannel do
       source_turn_ref: Map.get(action, "source_turn_ref"),
       target_ref: Map.get(action, "target_ref")
     }
+  end
+
+  defp handle_author_choice(work_id, session_id, action, socket) do
+    answer = decode_answer(action)
+    run_id = get_in(action, ["payload", "run_id"])
+    turn_id = answer.turn_id
 
     with true <- (is_binary(run_id) and is_binary(turn_id)) || {:error, :question_changed},
          {:ok, res} <- AuthoringAgent.answer_question(run_id, answer, {work_id, session_id}) do

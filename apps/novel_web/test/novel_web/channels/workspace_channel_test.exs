@@ -452,6 +452,15 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     ref = push(socket, "user_message", %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"})
     assert_reply(ref, :ok, %{received: true, turn_id: "turn-ws-1"})
+    input = %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"}
+    found = push(socket, "get_submission_receipt", input)
+    assert_reply(found, :ok, %{turn_id: "turn-ws-1", action_status: "received"})
+    changed = push(socket, "get_submission_receipt", %{input | "text" => "另一段正文"})
+    assert_reply(changed, :error, %{reason: "submission_conflict"})
+    absent = push(socket, "get_submission_receipt", %{input | "turn_id" => "unseen"})
+    assert_reply(absent, :error, %{reason: "not_found"})
+    wrong = push(socket, "get_submission_receipt", Map.put(input, "session_id", "other"))
+    assert_reply(wrong, :error, %{reason: "scope_mismatch"})
 
     assert_push("session_facts_changed", %{kind: "author_input", session_id: ^session_id})
     assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)

@@ -6,7 +6,7 @@ import { WORKBENCH } from "../lib/copy";
 import { refreshProviderHealth } from "../lib/providerHealth";
 import { AgentRuntimeStateSchema } from "../lib/schemas";
 import { refreshSessionFacts, sessionFactsKey } from "../lib/sessions";
-import { createSocket, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
+import { createSocket, reconcileOutbox, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
 import { useAppStore } from "../lib/store";
 import { refreshWorkFacts, refreshWorkProfile, workFactsKey } from "../lib/works";
 
@@ -103,6 +103,9 @@ export function useWorkspaceConnection({
         );
         if (!current || ch.state !== "joined") return;
         setConnection({ channel: ch, socket, workId, sessionId });
+        void reconcileOutbox(ch, workId, sessionId).catch(() => false).then((confirmed) => {
+          if (current && ch.state === "joined" && !confirmed) onStatusNotice(WORKBENCH.receiptUnknown);
+        });
         void refreshWorkFacts(queryClient, workId);
       })
       .receive("error", clearChannel)

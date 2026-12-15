@@ -126,6 +126,29 @@ export async function pendingUserMessages(
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
+// 重连只查投递。应用没有确认同一份原话和编辑内容时，不代作者再次执行。
+export async function checkSubmission(channel: Channel, message: UserMessageSubmission) {
+  return readFact(channel, "get_submission_receipt", message, z.object({
+    turn_id: z.literal(message.turn_id),
+    action_status: z.enum(["received", "saved"]),
+  }));
+}
+
+export async function reconcileOutbox(channel: Channel, work: string, session: string) {
+  let unresolved = false;
+  for (const message of await pendingUserMessages(work, session)) {
+    if (channel.state !== "joined") return false;
+    if (message.delivery_status === "rejected") continue;
+    try {
+      await checkSubmission(channel, message);
+      await acknowledgeUserMessage(work, session, message.turn_id);
+    } catch {
+      unresolved = true;
+    }
+  }
+  return !unresolved;
+}
+
 export async function acknowledgeUserMessage(
   workId: string,
   sessionId: string,

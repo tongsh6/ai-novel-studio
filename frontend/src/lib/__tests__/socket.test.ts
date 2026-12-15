@@ -6,6 +6,7 @@ import {
   onAgentRuntime,
   sendMessage,
   sendSteerMessage,
+  checkSubmission,
   sendAgentCommand,
   sendAuthorAction,
   getToc,
@@ -46,6 +47,14 @@ function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unkn
 }
 
 describe("socket client", () => {
+  it("重连只查原投递，其他消息的回执不能结清它", async () => {
+    const message = { work_id: "w", session_id: "s", turn_id: "t", created_at: "now", text: "讨论结尾" };
+    const { channel, pushes } = mockChannel("ok", { turn_id: "other", action_status: "received" });
+    await expect(checkSubmission(channel, message)).rejects.toThrow();
+    expect(pushes).toEqual([{ event: "get_submission_receipt", payload: message }]);
+    const saved = mockChannel("ok", { turn_id: "t", action_status: "saved" });
+    await expect(checkSubmission(saved.channel, message)).resolves.toMatchObject({ action_status: "saved" });
+  });
   it("reads only the requested candidate material and rejects mismatched responses", async () => {
     const reply = {
       work_id: "work-1",
