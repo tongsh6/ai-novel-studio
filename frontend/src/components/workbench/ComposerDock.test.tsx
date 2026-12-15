@@ -38,7 +38,6 @@ function render(
       onCompact={() => {}}
       onSend={() => {}}
       onCancel={() => {}}
-      onStartNewDiscussion={() => {}}
       {...overrides}
     />,
   );
@@ -58,6 +57,21 @@ const terminal = (result: Compaction["operation_result"]) =>
   });
 
 describe("ComposerDock live questions", () => {
+  it("等待已经开始但当前题尚未读到时，不把普通草稿展示成补充或回答", () => {
+    const html = render(null, false, {
+      inputText: "原来的要求",
+      runLive: true,
+      waitingForAnswer: true,
+    });
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("原来的要求");
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-label="停止创作"');
+    const ordinary = render(null, false, { runLive: true, inputText: "原来的要求" });
+    expect(ordinary).toContain("原来的要求");
+    expect(ordinary).toContain("补充");
+  });
+
   it("问答引用真实正文，只提供本题选择，不另开采纳入口", () => {
     const ref = "q-material";
     const effect = {
@@ -131,7 +145,8 @@ describe("ComposerDock live questions", () => {
     const html = render(null, false, { ...props, draftSources: sources });
     expect(html).toContain("查看原稿");
     expect(html).not.toContain("沈砚站在渡口，望着江面。");
-    expect(html).toContain('aria-label="更多操作"');
+    expect(html).not.toContain('aria-label="更多操作"');
+    expect(html).toContain('aria-label="停止创作"');
     expect(html).not.toContain("开始新讨论");
     const opened = render(null, false, {
       ...props,
@@ -177,7 +192,9 @@ describe("ComposerDock live questions", () => {
     });
     expect(html).toContain("谁来接船？");
     expect(html).toContain("继续回答");
-    expect(html).toContain("改做别的");
+    expect(html).not.toContain("改做别的");
+    expect(html).not.toContain("开始新讨论");
+    expect(html).toContain('aria-label="停止创作"');
     expect(html).not.toContain("<textarea");
     expect(html).toContain("先让柳三娘去");
     expect(html).not.toContain("回答并继续");
@@ -198,6 +215,9 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("重新核对");
     expect(html).not.toContain("回复此问题");
     expect(html).toContain("没改");
+    expect(html).not.toContain("改做别的");
+    expect(html).not.toContain("开始新讨论");
+    expect(html.match(/aria-label="停止创作"/g)).toHaveLength(1);
   });
   it("采纳后的提示允许单独结束原事项，也可以只关掉提示继续写", () => {
     const props = { statusNotice: "新方案已采纳。原稿还在。", inputText: "阿芦继续往前走。" };
@@ -305,6 +325,9 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("明确的决定可记入「已定取舍」");
     expect(html).toContain("提交答复");
     expect(html).toContain("先查证");
+    expect(html).toContain('aria-label="停止本轮，保留问题"');
+    expect(html).not.toContain("改做别的");
+    expect(html).not.toContain("开始新讨论");
     expect(html).not.toContain("保留的普通草稿");
     expect(html).not.toContain(">稍后决定<");
     expect(html).not.toContain("跳过本题");
@@ -443,8 +466,9 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("保留第一问草稿");
     expect(html).not.toContain("保留第二问草稿");
     expect(html.match(/>下一题<\/button>/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="更多操作"');
-    expect(html).not.toContain("停止创作");
+    expect(html).not.toContain('aria-label="更多操作"');
+    expect(html).toContain('aria-label="停止创作"');
+    expect(html).not.toContain("开始新讨论");
     expect(html).not.toContain("补充整体要求");
     expect(html).not.toContain("改做别的");
     expect(html.match(/<textarea/g)).toHaveLength(1);

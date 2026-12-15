@@ -163,8 +163,9 @@ export function WorkbenchScreen() {
   const pendingAction = workId ? pendingActions[workId] : undefined;
   const pendingActionKey = pendingAction?.target_ref ?? null;
 
+  const waitingForAnswer = !!(runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length);
   // 作者编辑属于作品中的原稿。档案和对话里的同一份稿件共享改句。
-  const discussionBlock = runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
+  const discussionBlock = waitingForAnswer
     ? WORKBENCH.discussionWaiting
     : runtime.runtimeState?.runtime_live || sending
       ? WORKBENCH.discussionBusy
@@ -414,17 +415,11 @@ export function WorkbenchScreen() {
   };
 
   const handleCancel = async () => {
-    if (
-      !channel ||
-      !runtime.runtimeState?.run_id ||
-      runtime.runtimeState.runtime_live !== true ||
-      runtime.isCancelling
-    ) {
-      return;
-    }
+    const runId = runtime.runtimeState?.runtime_live ? runtime.runtimeState.run_id : recovery?.run_id;
+    if (!channel || !runId || !workId || !sessionId || runtime.isCancelling) return;
     const request = navigation.current;
     try {
-      await sendAgentCommand(channel, runtime.runtimeState.run_id, "cancel");
+      await sendAgentCommand(channel, runId, "cancel", { work_id: workId, session_id: sessionId });
     } catch (err) {
       if (navigation.current === request) {
         setStatusNotice(
@@ -433,6 +428,8 @@ export function WorkbenchScreen() {
             : WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "stop"),
         );
       }
+    } finally {
+      if (recovery) void refreshSessionFacts(queryClient, workId);
     }
   };
 
@@ -683,6 +680,7 @@ export function WorkbenchScreen() {
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
             openQuestions={openQuestions}
+            waitingForAnswer={waitingForAnswer}
             onSkip={skipCurrent}
             recovery={recovery}
             onQuestionReplyChange={manuscripts.changeReply}
@@ -697,7 +695,6 @@ export function WorkbenchScreen() {
             onCompact={() => void handleCompact()}
             onSend={(answer) => void handleSend(answer)}
             onCancel={() => void handleCancel()}
-            onStartNewDiscussion={() => void handleCreateSession()}
           />
         </section>
 

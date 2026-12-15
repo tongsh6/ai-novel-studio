@@ -5,7 +5,7 @@ import { useId, useState, type RefObject } from "react";
 import type { OriginalOffer } from "../../lib/authorDecision";
 import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
 
-import { Ellipsis, Send, Square } from "lucide-react";
+import { Send, Square } from "lucide-react";
 import type {
   AdoptionInboxEntry,
   AgentRuntimeState,
@@ -15,16 +15,7 @@ import type {
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
-import {
-  Banner,
-  Button,
-  IconButton,
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "../ui";
+import { Banner, Button, IconButton } from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
 import { MaterialReader, type ReaderContext } from "./MaterialReader";
 import { availableMaterial, label } from "../../lib/manuscript";
@@ -45,6 +36,7 @@ export interface ComposerDockProps {
   onCloseOriginals?: (selection: OriginalOffer[]) => void;
   runtimeNotice: string | null;
   onDismissStatusNotice: () => void;
+  waitingForAnswer?: boolean;
   openQuestions: {
     result: WireTurnResult;
     waiting: boolean;
@@ -69,83 +61,6 @@ export interface ComposerDockProps {
     text: string;
   }) => void;
   onCancel: () => void;
-  onStartNewDiscussion: () => void;
-}
-
-// 保持明确的输入对象。未接回问题时没有旧答复动作，改做别的也须由作者明示。
-function useQuestionFocus(
-  openQuestions: ComposerDockProps["openQuestions"],
-  recovery: ComposerDockProps["recovery"],
-  readOnlySession: boolean,
-) {
-  const [changing, setChanging] = useState<string | null>(null);
-  const current = openQuestions[0];
-  const required = current?.result.author_question?.later_ref ? current : undefined;
-  const ref = recovery?.origin_ref ?? current?.result.author_question?.question_ref;
-  const changingGoal = !!ref && changing === ref;
-  const answering = !!ref && !readOnlySession && !changingGoal && !recovery;
-  const mainInput = !answering && (!recovery || changingGoal);
-  const changeGoal = () => setChanging(changingGoal ? null : (ref ?? null));
-  let hint: string | null = null;
-  if (changingGoal) hint = WORKBENCH.replaceGoalHint;
-  else if (mainInput) hint = WORKBENCH.composerShortcutHint;
-  return {
-    current,
-    required,
-    ref,
-    changingGoal,
-    answering,
-    changeGoal,
-    mainInput,
-    hint,
-  };
-}
-
-function QuestionMenu({
-  busy,
-  changeGoal,
-  startDiscussion,
-  stop,
-  required,
-}: {
-  busy: boolean;
-  changeGoal: () => void;
-  startDiscussion: () => void;
-  stop?: () => void;
-  required: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger>
-        <IconButton
-          label={WORKBENCH.questionMore}
-          onClick={(event) => {
-            // 菜单已处理指针和按键。系统辅助功能也能直接激活按钮。
-            if (event.detail === 0) setOpen(true);
-          }}
-        >
-          <Ellipsis size={16} aria-hidden="true" />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={busy} onSelect={changeGoal}>
-          {WORKBENCH.changeGoal}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={startDiscussion}>
-          {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
-        </DropdownMenuItem>
-        {stop && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={busy} onSelect={stop}>
-              {required ? WORKBENCH.stopAndKeepQuestion : WORKBENCH.creationStopLabel}
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 export function ComposerDock({
@@ -162,6 +77,7 @@ export function ComposerDock({
   runtimeNotice,
   onDismissStatusNotice,
   openQuestions,
+  waitingForAnswer,
   onQuestionReplyChange,
   onSkip,
   readOnlySession,
@@ -175,7 +91,6 @@ export function ComposerDock({
   onCompact,
   onSend,
   onCancel,
-  onStartNewDiscussion,
 }: ComposerDockProps) {
   const isCompacting = compactionState?.runtime_live === true;
   const compactionNotice = isCompacting
@@ -195,8 +110,23 @@ export function ComposerDock({
     ? WORKBENCH.creationPositionHint(creationTarget.relative_position)
     : null;
   const positionHintId = useId();
-  const { current, required, ref, changingGoal, answering, changeGoal, mainInput, hint } =
-    useQuestionFocus(openQuestions, recovery, readOnlySession);
+  const current = recovery || readOnlySession ? undefined : openQuestions[0];
+  const ref = current?.result.author_question?.question_ref;
+  const required = !!current?.result.author_question?.later_ref;
+  const answering = !!ref;
+  // 运行状态和会话里的题干分开到达，读取题干期间仍处在问答里。
+  const loadingQuestion =
+    waitingForAnswer && !readOnlySession && !recovery && !answering && !isCancelling;
+  const mainInput = !answering && !recovery && !loadingQuestion;
+  const stopQuestion = (
+    <IconButton
+      label={required ? WORKBENCH.stopAndKeepQuestion : WORKBENCH.creationStopLabel}
+      disabled={sending || isCancelling || !socketConnected}
+      onClick={onCancel}
+    >
+      <Square size={12} aria-hidden="true" />
+    </IconButton>
+  );
   const controller = manuscripts?.controller;
   const questionRefs = answering ? (current?.result.author_question?.material_refs ?? []) : [];
   // 只有作者主动打开原件才占用阅读区。读哪份稿不会改写题目或答复。
@@ -227,7 +157,15 @@ export function ComposerDock({
         )}
 
         {controller?.error && <span role="alert">{MATERIALS.saveFailed}</span>}
-        {recovery && !changingGoal && (
+        {loadingQuestion && (
+          <div className={styles.footer}>
+            <span role="status" className={styles.hint}>
+              {WORKBENCH.discussionLoading}
+            </span>
+            {stopQuestion}
+          </div>
+        )}
+        {recovery && (
           <section className={styles.recovery}>
             <strong>
               {recovery.changed ? WORKBENCH.revisitQuestion : WORKBENCH.resumeQuestion}
@@ -248,6 +186,7 @@ export function ComposerDock({
               >
                 {recovery.changed ? WORKBENCH.recheckQuestion : WORKBENCH.resumeAnswer}
               </Button>
+              {stopQuestion}
             </div>
           </section>
         )}
@@ -295,22 +234,7 @@ export function ComposerDock({
                       {WORKBENCH.skipQuestion}
                     </Button>
                   )}
-                  {runLive && !current.waiting && (
-                    <IconButton
-                      label={WORKBENCH.creationStopLabel}
-                      disabled={isCancelling}
-                      onClick={onCancel}
-                    >
-                      <Square size={12} aria-hidden="true" />
-                    </IconButton>
-                  )}
-                  <QuestionMenu
-                    busy={sending || isCancelling}
-                    changeGoal={changeGoal}
-                    startDiscussion={onStartNewDiscussion}
-                    stop={runLive && current.waiting ? onCancel : undefined}
-                    required={!!required}
-                  />
+                  {runLive && stopQuestion}
                 </>
               }
               result={current.result}
@@ -325,7 +249,7 @@ export function ComposerDock({
                 !canSend ||
                 isCancelling ||
                 !materialsReady ||
-                (!!required && !current.waiting)
+                (required && !current.waiting)
               }
               onAnswer={(action: QuestionAction, text: string) =>
                 onSend({
@@ -339,9 +263,9 @@ export function ComposerDock({
           </div>
         )}
 
-        {!answering && (
-          <div className={mainInput ? styles.composerCard : undefined}>
-            {mainInput && material && controller && (
+        {mainInput && (
+          <div className={styles.composerCard}>
+            {material && controller && (
               <div className={styles.attachment}>
                 <span>
                   {attached
@@ -370,32 +294,30 @@ export function ComposerDock({
                 {positionHint}
               </p>
             )}
-            {mainInput && (
-              <textarea
-                ref={composerRef}
-                aria-describedby={positionHint ? positionHintId : undefined}
-                className={styles.inputBox}
-                rows={2}
-                disabled={
-                  controller?.ready === false || readOnlySession || !socketConnected || isCancelling
+            <textarea
+              ref={composerRef}
+              aria-describedby={positionHint ? positionHintId : undefined}
+              className={styles.inputBox}
+              rows={2}
+              disabled={
+                controller?.ready === false || readOnlySession || !socketConnected || isCancelling
+              }
+              value={inputText}
+              placeholder={
+                runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
+              }
+              onChange={(event) => onInputChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
+                  event.preventDefault();
+                  onSend();
                 }
-                value={inputText}
-                placeholder={
-                  runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
-                }
-                onChange={(event) => onInputChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
-                    event.preventDefault();
-                    onSend();
-                  }
-                }}
-              />
-            )}
+              }}
+            />
             <div className={styles.footer}>
-              <span className={styles.hint}>{hint}</span>
+              <span className={styles.hint}>{WORKBENCH.composerShortcutHint}</span>
               <div className={styles.actions}>
-                {!readOnlySession && !recovery && !isCompacting && !runLive && (
+                {!readOnlySession && !isCompacting && !runLive && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -404,21 +326,6 @@ export function ComposerDock({
                     onClick={onCompact}
                   >
                     {WORKBENCH.compactSession}
-                  </Button>
-                )}
-                {ref && !readOnlySession && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={sending || isCancelling}
-                    onClick={changeGoal}
-                  >
-                    {changingGoal ? WORKBENCH.returnToQuestion : WORKBENCH.changeGoal}
-                  </Button>
-                )}
-                {!readOnlySession && (recovery || openQuestions.length > 0) && (
-                  <Button variant="ghost" size="sm" onClick={onStartNewDiscussion}>
-                    {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
                   </Button>
                 )}
                 {!readOnlySession && (runLive || isCompacting) ? (
@@ -439,20 +346,18 @@ export function ComposerDock({
                         : WORKBENCH.creationStop}
                   </Button>
                 ) : null}
-                {mainInput && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    loading={sending}
-                    disabled={
-                      blocked || !canSend || sending || isCancelling || inputText.trim() === ""
-                    }
-                    leadingIcon={<Send size={13} aria-hidden="true" />}
-                    onClick={() => onSend()}
-                  >
-                    {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
-                  </Button>
-                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={sending}
+                  disabled={
+                    blocked || !canSend || sending || isCancelling || inputText.trim() === ""
+                  }
+                  leadingIcon={<Send size={13} aria-hidden="true" />}
+                  onClick={() => onSend()}
+                >
+                  {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                </Button>
               </div>
             </div>
           </div>
