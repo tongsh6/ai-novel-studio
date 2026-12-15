@@ -469,6 +469,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 原位编辑范围已确认，待实现。** [写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)覆盖本次创作产生的全部业务内容。只读核查发现，人物写入已有 `Character.profile_patch` 及 `AdoptionRepository.adopt_character` 处理五类资料及修订前值，编辑后确认目前仅支持简介。大纲已有 `OutlineProposal` 按目标、来源版本处理章节摘要和规划方向。后续核对各类产物从[原位编辑](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)到实际写入和回读的差额，避免将现有单文本编辑限制当成产品范围。
 
+**2026-12-15 多个创作对象逐个确认，待实现。** 见[逐个呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[授权范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核查：现有同组多题由 `QuestionWait.current` 聚焦一题，`QuestionAnswers.advance` 收齐答复后整组提交，`AuthoringAgent.inquire` 保留原题，与创作产物的“继续讨论”结束本题不同。需区分确认范围与写入时点。先核定五人中确认掌门后、讨论长老时，掌门是否已入档。本次未变更既有组题提交规则。
+
 ###### 船期从稍后决定回到当前问答
 
 **doing · 2026-12-14 · 产品提交 `9dd31107`。** 原第一步在无稿问题上通过正反向桌面对照。P1 继续按上方范围推进。只用合成作品《桥西候渡》，正式原文只到沈砚请求将接船时间从明早改到后天，锣声盖住答复。没有操作《雾渡》的稿件、取舍或候选。
