@@ -460,6 +460,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 作者确认交付前自修只交一次，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 和 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。本次只读回看两类旧证据。
 
+**2026-12-15 工具协议设计建议，待定稿和验证。** 见 [VS-00M §14](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。正文先覆盖一次直接交付、内部自修后交付、同批含内稿与独立公开内容、压缩后引用及断连恢复。核实参数中 body 早于用途字段时无内稿外露、讨论不自动重提、回改仅供给所指已确认项，保留普通暂存答案隔离。现有样本只作基线，不代表新协议已通过。
+
 **交付边界核查（基线 `0406befe`，设计推导，未验）。** `AgentTools.exec_propose_prose` 经 `ProseTool.prepare` 成功后直接进入 `exec_propose`，`AuthoringAgent` 汇集 `tool_out.artifact` 并构造交付，即使没有叙述也会发布。`AuthoringSessionLog.append_messages` 已可在同一事务分别记录执行消息和可选的交互结果。建议在工具产出进入交付集合前区分内部修订与交稿，保持先提交再广播。同步核对 `SessionHistory` 指令、工具回执、`AuthorQuestionTool` 引用和 `WorkReviewQueue` 消费，避免内部稿被当成已交付材料。具体接口待定，不新增作者操作。
 
 后续对照下列旧样本，补核同一请求明确要两稿时两者均保留、首份已交付后第二份中断仍能读回首份、保存后推送中断重开不重复交稿。仅凭卡片数量不能证明内部稿没有形成创作版本。

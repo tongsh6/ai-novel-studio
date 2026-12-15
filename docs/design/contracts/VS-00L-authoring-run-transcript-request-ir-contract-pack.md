@@ -1038,6 +1038,8 @@ Session canonical（完整原始历史、实际观察、已提交 checkpoint）
 
 **阶段1字段落点（2026-12-09）**：沿现 AuthoringAgent 终态/等待事务，由实际状态变化形成同一 `transition_reason`（稳定 code，若实际存在则含 Provider completion/reason 或 timeout_kind）；写入现运行段 header 与 TurnResult.agent_run，并在同一事务追加 application provenance 的 `scope_update`，change_reason 为 `run_transition_committed`。其 `run_transition` 携带 run_id、原始 source_turn_ref、当时 goal_version、状态和该原因。它是历史状态变化，不是主动 Base、目标达成证明或新的授权；后继实际选窗保留该事实，不把它作为范围替换/压缩依据。正常模型响应原文不变；明确不完整的 Provider 响应保留实际已返回文本，另以系统失败通知呈现实际退出，不把截断说成完成。继续运行时当前段原因清空，过去已提交的等待记录仍是历史事实。缺少旧运行原因的历史不推测、不补造。长期合法退出仍按 B95 核定，不增全量运行日志供给。上述为本阶段落点；真实集成和桌面验收见 B91 最新检查点。
 
+**P1 前向设计（2026-12-15，未实施）。** 见 [P1 交付协议设计](VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。下方阶段 2 是原实现记录。执行历史保留配对调用和反馈，只有实际交付形成作者可回读的创作版本。下方暂存答案隔离与同组已确认稿件的区别见 [VS-00C](VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)。
+
 **阶段2交付落点（2026-12-09）**：每个已闭合的真实原生工具交换，将其工具回执与本批实际产出的候选、可操作动作及可选真实公开叙事在既有 AuthoringSessionLog/Interaction 事务中一并提交；未提交不得通知或授予裁决。候选无公开叙事时 assistant_message.text 为空，不生成应用假话或虚假流引用；同批 ask_author 的真实问题仍是独立交互，候选不依附问题或 Run 终态。运行 owner 不累计候选，不维护 pending_artifact_refs 或最后整份结果；等待、取消、失败、正常收束不得再次投递已经提交的候选。现 AdoptionRepository 及 Interaction 仍为当前裁决权威，早期采纳/舍弃按同一事务办理，不写第二份状态；实际作者历史中原有重复交付及裁决由现权威投影保护，不改写历史。已提交作者裁决经现 SessionHistory.prepare_execution 在后续实际请求供给；已派发的请求不会被追溯修改。本阶段不增加重复意图判断、自动采纳或全量事件历史，模型明确生成的不同版本仍是不同真实候选。工具执行事实不再从模型调用次数推测，实际步骤与传输计量仍取现 canonical/telemetry。原 ui_cards 候选重复表达退役，当前实际 UI 直接消费已提交候选及 available_actions；验收状态见 B91。
 
 **问答进度与主动范围（2026-12-14）。** 沿 [VS-00C 定稿](VS-00C-creative-context-assembly-contract-pack.md#稍后决定对本次创作的影响)，同组部分回答只保存进度，取代下方阶段 3 基线中逐题提交原话和裁决的做法。答齐前，暂存答案不得经问答进度、历史回查、查证或重开提前进入模型请求。整组提交后，后继创作请求保留每题和答复的对应关系，作品取舍以实际生效记录为准。
