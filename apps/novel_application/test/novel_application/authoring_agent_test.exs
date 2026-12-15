@@ -2183,6 +2183,50 @@ defmodule NovelApplication.AuthoringAgentTest do
            ) == 2
   end
 
+  test "作者可以直接结束中断的等待，不重问、代答或新增稍后事项", %{work: work} do
+    alias NovelApplication.WorkSessionService
+    author = self()
+    goal = "先问我船期"
+
+    Stub.set_handler(fn _ ->
+      send(author, :asked)
+      {:ok, %{content: "", tool_calls: [ask_call("ship", goal, "何时开船？"), wait_call("finish")]}}
+    end)
+
+    assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: goal})
+    scope = {work.id, run.session_id}
+    assert_receive :asked, 2000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2000
+    {owner, prior} = AuthoringAgent.runtime_owner(scope)
+    GenServer.stop(owner, :normal)
+    await_idle(scope)
+
+    assert {:ok, %{question_wait: %{run_id: ^prior}}} =
+             WorkSessionService.show(work.id, run.session_id)
+
+    assert {:ok, %{"status" => "cancelled", "run_id" => ^prior}} =
+             AuthoringAgent.cancel(prior, scope)
+
+    await_idle(scope)
+
+    assert {:ok, %{question_wait: nil, open_author_question_turn_results: [], transcript: rows}} =
+             WorkSessionService.show(work.id, run.session_id)
+
+    assert ["cancelled"] ==
+             for(
+               row <- rows,
+               %{"author_question" => q} <- [row.turn_result],
+               do: q["close_reason"]
+             )
+
+    assert Enum.count(SessionHistory.load_messages(work.id, run.session_id), &(&1.role == "user")) ==
+             1
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
+    assert {:error, :question_changed} = AuthoringAgent.resume_questions(prior, scope)
+    refute_received :asked
+  end
+
   test "supplement while waiting supersedes old questions, continues the same owner, and cancels the new wait",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)

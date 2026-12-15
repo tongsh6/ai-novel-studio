@@ -160,8 +160,12 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp start_owner(args) do
+    with {:ok, pid} <- register_owner(args), do: {:ok, pid, GenServer.call(pid, :begin)}
+  end
+
+  defp register_owner(args) do
     case DynamicSupervisor.start_child(NovelApplication.AgentRunSupervisor, {__MODULE__, args}) do
-      {:ok, pid} -> {:ok, pid, GenServer.call(pid, :begin)}
+      {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, _pid}} -> {:error, :session_busy}
       {:error, reason} -> {:error, reason}
     end
@@ -217,8 +221,20 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   @doc "接受取消意图，不把接收命令冒充已经退出。"
-  def cancel(run_id, scope) when is_binary(run_id),
-    do: command(run_id, scope, :cancel, 10_000)
+  def cancel(run_id, {work, session} = scope) when is_binary(run_id) do
+    case runtime_owner(scope) do
+      {pid, ^run_id} ->
+        call_owner(pid, :cancel, 10_000)
+
+      nil ->
+        # 只接管尚未结束的原等待，不签发新题，也不启动推理或提交暂存答案。
+        args = %{work_id: work, session_id: session, run_id: run_id, stop_wait: true}
+        with {:ok, pid} <- register_owner(args), do: call_owner(pid, :cancel, 10_000)
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
 
   @doc "唯一会话所有者；以现 Registry 注册事实确定身份，不扫描运行列表。"
   def runtime_owner({work_id, session_id} = scope)
@@ -814,28 +830,23 @@ defmodule NovelApplication.AuthoringAgent do
      |> broadcast_run_state()}
   end
 
+  defp build_initial_state(%{stop_wait: true} = args) do
+    with {:ok, source} <-
+           NovelPersistence.WorkSessionRepo.question_wait(
+             args.work_id,
+             args.session_id,
+             args.run_id
+           ) do
+      open = Enum.filter(source.questions, &(&1["status"] == "open"))
+      {:ok, %{waiting_state(args, source) | open_questions: open}}
+    end
+  end
+
   defp build_initial_state(%{resume_from: prior} = args) do
     with {:ok, source} <-
            NovelPersistence.WorkSessionRepo.question_wait(args.work_id, args.session_id, prior),
          {:ok, review} <- DraftDiscussion.bind(args.work_id, source.submission) do
-      saved = source.checkpoint
-
-      state = %__MODULE__{
-        work_id: args.work_id,
-        session_id: args.session_id,
-        run_id: args.run_id,
-        turn_id: source.segment.parent_turn_ref,
-        goal_text: source.goal_text,
-        goal_source_ref: saved["goal_source_ref"],
-        goal_version: saved["goal_version"],
-        material_reference: review,
-        preview_only: saved["preview_only"],
-        answer_refs: saved["answer_refs"],
-        saved_answers: Map.get(saved, "saved_answers", []),
-        skipped_questions: saved["skipped"],
-        tool_called: true
-      }
-
+      state = %{waiting_state(args, source) | material_reference: review}
       resume_wait(state, source, [{:take_over_questions, prior}])
     end
   end
@@ -865,6 +876,25 @@ defmodule NovelApplication.AuthoringAgent do
        |> emit_event(:run_started, "正在根据你的要求开展本轮创作。")
        |> broadcast_run_state()}
     end
+  end
+
+  defp waiting_state(args, source) do
+    saved = source.checkpoint
+
+    %__MODULE__{
+      work_id: args.work_id,
+      session_id: args.session_id,
+      run_id: args.run_id,
+      turn_id: source.segment.parent_turn_ref,
+      goal_text: source.goal_text,
+      goal_source_ref: saved["goal_source_ref"],
+      goal_version: saved["goal_version"],
+      preview_only: saved["preview_only"],
+      answer_refs: saved["answer_refs"],
+      saved_answers: Map.get(saved, "saved_answers", []),
+      skipped_questions: saved["skipped"],
+      tool_called: true
+    }
   end
 
   # 原记录只作为来源。只有新提交的实际问题和当前所有者可以收答复。
