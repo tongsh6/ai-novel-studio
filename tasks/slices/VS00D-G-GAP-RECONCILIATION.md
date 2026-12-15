@@ -432,7 +432,7 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **CP1 后续建议，协议待定稿。** 沿 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 与 [VS-00M §14](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。让主 Agent 显式表达单稿是否请作者确认及答后意图，应用从已核实的交付生成题干、合法动作与本题等待。保留普通创作问题、多题、试读及作者自由答复。同步核对单稿当前三种操作与统一写入确认的舍弃要求。空书开篇用明确创作目标和题名交由现有结构能力生成同一稿内的位置计划，复用已读依据与提交前复核。独立规划、跳写、既有空位和共同预留仍须明确目标。后续在 Mac 对照只试读、交稿不询问、交稿后确认、确认后继续、断连重开与旧目标被占，核同一原稿、无多余卷提案、无越权及实际回执。保留前述连续创作和旧路径退役义务。
 
-**2026-12-16 单稿交付的两项作者决定，CP1 仍在进行。** 主 Agent 可在同一次调用中交稿并请求确认。每次单稿交付都必须明确选择仅交付或交付并请求确认，遗漏时由工具反馈模型补正。见 [VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途) 和 [AU-05 对照组](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。本次仅更新设计和验收判据。补正时的正文复用、空书结构参数、具体字段与实际复验仍待推进。
+**2026-12-16 单稿交付的三项作者决定，CP1 仍在进行。** 主 Agent 可在同一次调用中交稿并请求确认。每次单稿交付都必须明确选择仅交付或交付并请求确认，遗漏时由工具反馈模型补正。若正文完整且仅需补正交付方式，模型引用原调用并补交选择，应用取回原文重新校验。见 [VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途) 和 [AU-05 对照组](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。本次仅更新设计和验收判据。已核 `RequestIR.tool_call_block` 和 `SessionHistory.hydrate_block` 有调用身份与参数。实施前核实失败调用与回执是否完整可回读。空书结构参数、具体字段与实际复验仍待推进。
 
 **反例与改动位置**
 
