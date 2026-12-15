@@ -465,6 +465,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 所有需要确认写入的创作产物统一三种操作，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 和 [工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查现有 `AuthoringAgent.build_adoption_actions` 与 `AdoptionRepository.editable_field/edited_input`，手改路径覆盖普通正文、局部替换项、设定内容和符合条件的人物简介。作品概况、大纲、作品结构没有对应的编辑后确认路径，仅排版的正文也未开放正文改字。逐类核对实际可编辑内容和写入效果，现有缺口不改变统一交互目标。本轮只确认通用操作，未确定各类编辑范围。
 
+**2026-12-15 结构化内容原位编辑，设计已确认，待实现。** 见[工作台问答](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)和[写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读核对发现，现有 `AdoptionCards` 编辑人物时隐藏原简介，在字段列表之后渲染编辑器，`candidateDecision.editValue` 只取简介。大纲的 `candidateBody` 用于预览，`OutlineProposal` 按具体目标处理章节摘要等内容，当前 `AdoptionRepository.editable_field` 未提供大纲编辑。后续需核对编辑位置、可改范围和确认后的实际回读，保留未改内容。本轮未增加字段或写入权限。
+
 ###### 船期从稍后决定回到当前问答
 
 **doing · 2026-12-14 · 产品提交 `9dd31107`。** 原第一步在无稿问题上通过正反向桌面对照。P1 继续按上方范围推进。只用合成作品《桥西候渡》，正式原文只到沈砚请求将接船时间从明早改到后天，锣声盖住答复。没有操作《雾渡》的稿件、取舍或候选。
