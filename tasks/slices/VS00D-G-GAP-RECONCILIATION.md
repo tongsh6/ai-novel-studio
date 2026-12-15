@@ -396,6 +396,10 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 取消独立候选业务概念，作者已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读审计基线 `6028dbfe`。当前 `AgentTools.exec_propose` 默认要求采纳，`AuthoringAgent` 将产物放入 pending，`AuthorQuestionTool.bind_options` 再按作品收件箱绑定。撤除这条依赖时须覆盖工具回执、档案读取、问答与自然语言办理、正文续改、会话恢复、上下文供给、人物补查及明确暂缓的接续。保留正式记忆更新、版本保护、作者直接操作与真实回执。旧清单中的身份和来路归属实际交付版本。
 
+**2026-12-15 前后端契约设计，未实施。** 见 [07 桌面输入与回执](../../docs/design/07-workbench-ui-contract.md#p1-桌面输入与回执契约) 和 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。静态基线 `09ab8add`。现 `ComposerDock` 随回答、接回或题干加载卸载主输入；`WorkbenchScreen` 按运行态选发送通道，运行中阻止带材料发送；`AuthoringAgent.steer` 替换目标并清空问题。现有 `pendingUserMessages` 能列出本机投递，当前前端未见重连消费，`SendMessageResult` 亦未声明 Channel 返回的 `action_status`。不能据本地已存文件认定恢复完成。
+
+原生核对建议：中文输入中到题不丢焦点；提交先于或晚于题目均只处理一次；无关补充期间原题可答，明确改稿沿原版继续；题目资料跨分页；发送手改 A 后继续编辑 B，迟到回执与切换会话不清 B；提交后断连、重开及相同身份重试不重复写；最后一项舍弃后其他正式效果刷新，已关闭讨论不自动重提。保留普通题和真实等待接回的已有义务。
+
 **2026-12-15 持久化与整组事务设计，未实施。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#p1-创作版本与整组事务)。静态基线 `32ec7df7`。现 `useComposerDrafts` 与 Tauri outbox 分开存储，`sendQuestionReply`、`answer_submission` 和 `QuestionAnswers.capture` 尚未共同携带实际手改稿。普通题暂存依赖等待记录，`resolve_author_questions` 按匹配问题逐项执行，`apply_dialogue_decision` 另有即时单项路径，`decide_artifact` 依赖旧状态挡重。直接移除 pending/resolved 会同时失去部分去重依据。
 
 在下方两人场景加入发送后再编辑、回执丢失及不同提交并发重试。另用两项均确认分别验证第二项失败全组回滚、外部修改导致基线失效、组内合法依赖顺序；全舍弃不得写作品。对照桌面投递、会话事实、正式对象、真实回执及后续核查记录。先核定点取数和旧内容保留，再决定索引。未建库，未执行新设计验收。
