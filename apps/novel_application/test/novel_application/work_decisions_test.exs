@@ -106,7 +106,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     review = %{
       "candidate_ref" => "artifact:" <> action["target_ref"],
       "source_turn_ref" => row.turn_id,
-      "purpose" => "consult"
+      "read_only" => true
     }
 
     {:ok, session} = WorkSessionService.create(work)
@@ -147,7 +147,7 @@ defmodule NovelApplication.WorkDecisionsTest do
         work_id: work,
         session_id: session.id,
         text: "试写谢幕到散场，她到底有没有返场？",
-        draft_review: review
+        material: review
       })
 
     assert_receive {:during_review, ir}, 3000
@@ -647,17 +647,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     exact = draft.(one, %{}, "exact")
     same_name = draft.(other, %{}, "other")
     mixed = draft.(one, %{"summary" => "他扔掉了旧信。"}, "mixed")
-    held = draft.(one, %{}, "held")
-    action.(held, "defer_candidate")
     saved = draft.(one, %{}, "saved")
     action.(saved, "accept")
     assert {:ok, _} = WorkReview.run(WorkReviewQueue.claim())
     inbox = AdoptionRepository.inbox(work)
 
     assert Enum.sort(Enum.map(inbox.pending_adoptions, & &1["artifact_id"])) ==
-             Enum.sort(Enum.map([mixed, held, same_name], & &1["artifact_id"]))
-
-    assert inbox.deferred_candidate_count == 1
+             Enum.sort(Enum.map([mixed, same_name], & &1["artifact_id"]))
 
     assert %{"adopted_effect" => %{"fulfilled_by" => source}} =
              Enum.find(inbox.resolved_adoptions, &(&1["artifact_id"] == exact["artifact_id"]))
@@ -1473,7 +1469,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     review = %{
       "candidate_ref" => ref,
       "source_turn_ref" => first["source_turn_ref"],
-      "purpose" => "revise",
+      "read_only" => false,
       "byte_range" => [byte_size(start), byte_size(start <> passage)]
     }
 
@@ -1530,7 +1526,7 @@ defmodule NovelApplication.WorkDecisionsTest do
                session_id: fresh.id,
                text: new <> "，只改我选的这句。",
                turn_id: "switch",
-               draft_review: review
+               material: review
              })
 
     assert_receive {:turn_result, %{"turn_id" => "switch", "status" => "completed"}}, 5000

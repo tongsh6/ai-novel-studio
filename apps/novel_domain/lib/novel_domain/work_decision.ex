@@ -156,7 +156,7 @@ defmodule NovelDomain.WorkDecision do
       "data" =>
         Map.merge(
           %{"statement" => item.statement, "scope" => item.scope},
-          Map.take(item.source, ["options"])
+          Map.take(item.source, ["options", "material_refs"])
         )
     }
   end
@@ -204,6 +204,7 @@ defmodule NovelDomain.WorkDecision do
     }
   end
 
+  defp effect(%{source: %{"candidate_decision" => _}}), do: "作者已作出稿件决定，原待选问题已结束。"
   defp effect(%{operation: @withdraw}), do: "本书作者已撤销这项取舍，不再按旧版执行"
   defp effect(%{source: %{"question" => _}}), do: "作者已回答这个稍后决定的问题，答复已作为本书取舍生效，请继续完成原请求。"
   defp effect(_), do: "本书作者已调整这项取舍"

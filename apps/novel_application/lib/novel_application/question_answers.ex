@@ -3,7 +3,7 @@ defmodule NovelApplication.QuestionAnswers do
   同组答复以原题身份记录，未答齐时只进入等待进度。
   收齐时按实际作答顺序绑定仍有效的问题，统一交给会话写事务。
   """
-  alias NovelApplication.{AuthorInput, LaterQuestion, QuestionWait}
+  alias NovelApplication.{AuthorInput, QuestionWait}
   alias NovelDomain.WorkDecision
 
   @defer WorkDecision.defer_operation()
@@ -15,7 +15,7 @@ defmodule NovelApplication.QuestionAnswers do
       "turn" => turn,
       "text" => text,
       "submission" => submission,
-      "action" => Map.take(action, ~w(action_id response_kind candidate_ref delivery))
+      "action" => Map.take(action, ~w(action_id response_kind candidate_ref))
     }
     |> then(fn item ->
       if submitted == text, do: item, else: Map.put(item, "submitted_text", submitted)
@@ -66,8 +66,7 @@ defmodule NovelApplication.QuestionAnswers do
       end
 
     preview =
-      state.preview_only ||
-        Enum.any?(entries, fn {_, e} -> LaterQuestion.preview?(e["action"]) end)
+      state.preview_only
 
     targets = if preview, do: %{}, else: editable_targets(entries)
     replies = Enum.map(entries, fn {q, e} -> bind(q, e, targets, preview) end)

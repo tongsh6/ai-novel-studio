@@ -15,7 +15,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       name: @name,
       schema_version: "ask_author/v4",
       description:
-        "只问为完成作者原要求尚缺的一个决定。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。已有候选需要作者正式采用或舍弃时，material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明实际对象和效果，应用生成动作；普通创作选择只填回答。重提原事项带已读 later_ref。",
+        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。已有候选需要作者正式采用或舍弃时，material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明实际对象和效果，应用生成动作；普通创作选择只填回答。重提原事项带已读 later_ref。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -130,21 +130,26 @@ defmodule NovelApplication.AuthorQuestionTool do
     end
   end
 
-  @doc "解释真实自由答复的效果，不提供任意稿件的采纳能力。"
+  @doc "核定原题答复或当前对话中针对既有稿件的明确决定。"
   def answer_effect_spec do
     %{
       name: "apply_author_answer",
-      schema_version: "apply_author_answer/v1",
+      schema_version: "apply_author_answer/v2",
       description:
-        "仅在作者已对带稿件效果的原题作出明确自由文本答复时，将其解释为原题已展示的一项正式采用或舍弃。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+        "仅按作者本次明确要求正式采用或舍弃一份已经交付的候选。自由答复只可对应原题已展示的效果。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
           "author_input_ref" => %{
             "type" => "string",
-            "description" => "原题真实作者答复的 author_input:ref"
+            "description" => "照抄本次作者原文来源，保留完整的 author_input: 前缀。不得改成消息号或会话日志引用。"
           },
-          "artifact_ref" => %{"type" => "string", "description" => "原题已展示的 artifact:ref"},
+          "decision_quote" => %{
+            "type" => "string",
+            "minLength" => 1,
+            "description" => "普通对话必填。逐字保留这次作者输入全文，不能截断条件、否定和所指。"
+          },
+          "artifact_ref" => %{"type" => "string", "description" => "实际目标稿件的 artifact:ref"},
           "action_type" => %{"enum" => ["accept", "discard"]}
         },
         "required" => ~w(author_input_ref artifact_ref action_type),
@@ -153,35 +158,122 @@ defmodule NovelApplication.AuthorQuestionTool do
     }
   end
 
+  # 同一轮中，同一条普通原话不能同时授权不同稿件或相反效果。先整批检查，避免按工具顺序抢先写入。
+  def conflicting_inputs(calls) do
+    calls
+    |> Enum.filter(&(&1.name == "apply_author_answer" and is_map(&1.arguments)))
+    |> Enum.group_by(
+      & &1.arguments["author_input_ref"],
+      &Map.take(&1.arguments, ~w(artifact_ref action_type))
+    )
+    |> Enum.flat_map(fn {source, effects} ->
+      if length(Enum.uniq(effects)) > 1, do: [source], else: []
+    end)
+  end
+
   def apply_answer(
         %{"author_input_ref" => ref, "artifact_ref" => "artifact:" <> id, "action_type" => type} =
           args,
         context
       )
-      when map_size(args) == 3 and type in ["accept", "discard"] do
+      when type in ["accept", "discard"] do
+    answers = context[:answer_refs] || []
+
     with false <- context[:preview_only] == true,
-         {:ok, _source, row} <- AuthorInput.committed(context, ref),
+         {:ok, source, row} <- AuthorInput.committed(context, ref),
          true <-
-           AuthorInput.for_goal?(
-             row.content,
-             context.actual_request.run,
-             context[:answer_refs] || [],
-             :decision
-           ),
-         true <- row.turn_id in (context[:answer_refs] || []) do
-      AdoptionRepository.apply_question_answer(
-        context.work_id,
-        context.session_id,
-        row.turn_id,
-        id,
-        type
-      )
+           AuthorInput.for_goal?(row.content, context.actual_request.run, answers, :decision) do
+      case row.content["submission"] do
+        %{"kind" => "answer"} ->
+          if row.turn_id in answers do
+            AdoptionRepository.apply_question_answer(
+              context.work_id,
+              context.session_id,
+              row.turn_id,
+              id,
+              type
+            )
+          else
+            {:error, :author_source_required}
+          end
+
+        %{"kind" => kind} = submission when kind in ["start", "steer"] ->
+          with true <- answers == [] and Map.get(context, :open_questions, []) == [],
+               false <- ref in Map.get(context, :conflicting_inputs, []),
+               quote when is_binary(quote) <- args["decision_quote"],
+               true <- String.trim(quote) != "" and String.trim(quote) == String.trim(source.text),
+               {:ok, origin} <-
+                 supplied_target(submission["material"], args, context.actual_request) do
+            AdoptionRepository.apply_dialogue_decision(
+              context.work_id,
+              context.session_id,
+              row.turn_id,
+              id,
+              origin,
+              type,
+              quote
+            )
+          else
+            _ -> {:error, :author_source_required}
+          end
+      end
     else
       _ -> {:error, :author_source_required}
     end
   end
 
   def apply_answer(_, _), do: {:error, :invalid_question_effect}
+
+  # 显式引用限定原件，局部选段和只读查证不授权整稿写入。没有引用时只认同会话实际供给的交付回执或本次查到的目录。
+  defp supplied_target(
+         %{"candidate_ref" => ref, "source_turn_ref" => turn} = material,
+         %{"artifact_ref" => ref},
+         _
+       ) do
+    if is_nil(material["byte_range"]) and material["read_only"] != true, do: {:ok, {turn, nil}}
+  end
+
+  defp supplied_target(
+         nil,
+         %{"artifact_ref" => ref, "action_type" => type, "author_input_ref" => source},
+         request
+       ) do
+    # 同一会话中已经供给的交付含真实回合和调用身份，不要求作者为重新定位再作一次决定。
+    receipt =
+      Enum.find(SessionHistory.proposal_receipts(request), fn item ->
+        item.artifact_ref == ref and item.source_session_id == request.run.session_id
+      end)
+
+    if receipt do
+      {:ok, {receipt.source_turn_ref, receipt.source_tool_result_ref}}
+    else
+      from_pending(request, source, ref, type)
+    end
+  end
+
+  defp supplied_target(_, _, _), do: nil
+
+  defp from_pending(request, source, ref, type) do
+    messages =
+      RequestIR.supplied_messages(request)
+      |> Enum.drop_while(fn message ->
+        not match?(%{ref: ^source}, RequestIR.MessageCoverage.author_source(message, request.run))
+      end)
+
+    Enum.find_value(RequestIR.usable_observations(%{request | messages: messages}), fn
+      %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
+        Enum.find_value(facts, fn
+          %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn, "available_actions" => actions}} ->
+            if %{"action_type" => type} in actions, do: {:ok, {turn, nil}}
+
+          _ ->
+            nil
+        end)
+
+      _ ->
+        nil
+    end)
+  end
 
   def replies_schema do
     %{
@@ -233,7 +325,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp valid_effect?(_), do: false
 
   defp bind_options(args, replies, link, context, ref) do
-    materials = Map.get(args, "material_refs", [])
+    materials = Map.get(args, "material_refs", link["material_refs"] || [])
     effects = Enum.any?(replies, &Map.has_key?(&1, "candidate_effect"))
 
     cond do
@@ -243,7 +335,10 @@ defmodule NovelApplication.AuthorQuestionTool do
 
       effects and
           (materials == [] or LaterQuestion.preview?(args) or context[:preview_only] == true or
-             Map.has_key?(link, "later_ref")) ->
+             (Map.has_key?(link, "later_ref") and not Map.has_key?(link, "material_refs"))) ->
+        material_error()
+
+      link["material_refs"] && materials != link["material_refs"] ->
         material_error()
 
       materials == [] ->
@@ -258,8 +353,12 @@ defmodule NovelApplication.AuthorQuestionTool do
 
         if Enum.all?(materials, fn material ->
              case entries[material] do
-               nil -> false
-               entry -> supplied_candidate?(context.actual_request, material, entry)
+               nil ->
+                 false
+
+               entry ->
+                 link["material_refs"] == materials or
+                   supplied_candidate?(context.actual_request, material, entry)
              end
            end) do
           if effects do
@@ -319,8 +418,13 @@ defmodule NovelApplication.AuthorQuestionTool do
        ) do
     with true <- ref in materials,
          %{} = entry <- entries[ref],
-         %{} = action <- Enum.find(entry["available_actions"], &(&1["action_type"] == type)) do
-      name = entry["title"]
+         %{} = action <-
+           Enum.find(
+             entry["available_actions"],
+             &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
+                 &1["enabled"] != false)
+           ) do
+      name = entry["title"] || get_in(entry, ["payload", "chapter_title"]) || "原稿"
       version = if entry["draft_number"], do: " · 第#{entry["draft_number"]}稿", else: ""
       label = if type == "accept", do: "正式采用", else: "不采用"
 

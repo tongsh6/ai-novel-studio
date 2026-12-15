@@ -14,7 +14,7 @@ defmodule NovelApplication.QuestionWait do
       name: @tool,
       schema_version: "wait_for_author/v3",
       description:
-        "本组问题（含重提）备齐后调用一次。界面按顺序逐题展示，答齐后整组提交。默认 finish，选择本身就是作者要的结果，收齐即结束。只有作者要求答后另交内容时选 resume，必须填写 follow_up_quote。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
+        "本组问题（含重提）备齐后调用一次。界面按顺序逐题展示，答齐后整组提交。原任务尚有内容要交付时用 resume，follow_up_quote 逐字复制一段连续原话，不能用省略号拼接。仅在选择本身就是最终结果时用 finish。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -55,7 +55,8 @@ defmodule NovelApplication.QuestionWait do
 
       mode != "finish" and
           not AuthorQuestionTool.from_goal?(context.actual_request, args["follow_up_quote"]) ->
-        {:error, :question_goal_required, "请用 follow_up_quote 摘录作者要求答后再做的事。若只需收集答案，请选 finish。"}
+        {:error, :question_goal_required,
+         "请重试。follow_up_quote 必须是本次原话中一段连续的委托，保留标点，不得拼接或概括。引用失败不代表任务已完成。"}
 
       mode == "finish" and Map.has_key?(args, "follow_up_quote") ->
         {:error, :invalid_wait_mode, "finish 表示收齐即结束，不填写 follow_up_quote。"}

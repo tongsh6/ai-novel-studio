@@ -174,4 +174,36 @@ defmodule NovelDomain.CandidateLineage do
       _ -> []
     end
   end
+
+  @doc "先按真实来路分组，组内按交付次序编号。对话、档案和模型均用此号，操作只按原件定位。"
+  def number_drafts(entries, %{versions: versions} = lineage) do
+    numbers =
+      entries
+      |> Enum.filter(fn entry ->
+        ref = Version.reference(entry["artifact_id"])
+        match?(%Version{kind: :prose, text: text} when is_binary(text), versions[ref])
+      end)
+      |> Enum.group_by(
+        &draft_origin(
+          lineage,
+          Version.reference(&1["artifact_id"])
+        )
+      )
+      |> Enum.flat_map(fn {origin, group} ->
+        group
+        |> Enum.sort_by(&{&1["source_delivered_at"], &1["artifact_id"]})
+        |> Enum.with_index(1)
+        |> Enum.map(fn {entry, index} ->
+          {entry["artifact_id"], %{"draft_origin" => origin, "draft_number" => index}}
+        end)
+      end)
+      |> Map.new()
+
+    Enum.map(entries, fn entry ->
+      case numbers[entry["artifact_id"]] do
+        nil -> entry
+        identity -> Map.merge(entry, identity)
+      end
+    end)
+  end
 end

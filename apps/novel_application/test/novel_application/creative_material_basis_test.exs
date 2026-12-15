@@ -705,7 +705,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     context = %{
       work_id: "work",
-      draft_review: %{
+      material_reference: %{
         "selection" => %{"start_byte" => 0, "end_byte" => 3},
         "candidate_ref" => "artifact:draft",
         "version" => "prior"

@@ -18,6 +18,10 @@ defmodule NovelApplication.AuthorInput do
       current = run.goal["source_ref"] == "author_input:" <> turn
 
       case submission do
+        %{"kind" => "start", "material" => material} ->
+          current and purpose == :decision and
+            not NovelApplication.DraftDiscussion.consulting?(material)
+
         %{"kind" => kind} when kind in ["start", "steer"] ->
           current
 
@@ -26,9 +30,7 @@ defmodule NovelApplication.AuthorInput do
             (id == run.run_id or turn in answers)
 
         _ ->
-          # 改稿意见可表达作者决定，不因此授予原文登记或试读写入权限。
-          current and purpose == :decision and
-            NovelApplication.DraftDiscussion.revision_submission?(submission)
+          false
       end
     else
       _ -> false

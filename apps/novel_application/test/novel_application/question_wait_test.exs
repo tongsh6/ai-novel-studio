@@ -3,7 +3,7 @@ defmodule NovelApplication.QuestionWaitTest do
   alias NovelApplication.{QuestionWait, LaterQuestion}
 
   test "只试读的目的继续适用于后续选稿，不再提供越过这个范围的交稿按钮" do
-    q = LaterQuestion.scope_answer(%{"later_ref" => "review:second"}, true)
+    q = LaterQuestion.scope_answer(%{"later_ref" => "work_decision:second"}, true)
 
     reply = %{
       "question_ref" => "q",
@@ -14,8 +14,9 @@ defmodule NovelApplication.QuestionWaitTest do
     }
 
     actions = LaterQuestion.actions(q, [], reply)
-    assert Enum.any?(actions, &(&1["delivery"] == "preview"))
-    refute Enum.any?(actions, &(&1["delivery"] == "draft"))
+    assert q["answer_scope"] == "current_goal"
+    assert Enum.map(actions, & &1["response_kind"]) == ["free_text", "inquire"]
+    refute "propose_prose" in LaterQuestion.allowed(%{preview_only: true})
   end
 
   test "重开只接未答问题，稿号选择和未发答复沿用原出处，旧动作没有发送权" do

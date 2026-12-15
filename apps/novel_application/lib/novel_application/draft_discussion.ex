@@ -1,39 +1,30 @@
 defmodule NovelApplication.DraftDiscussion do
-  @moduledoc "将作者本次审稿的底稿和选区绑定到真实交付。原文由模型按需读取，未发手改不进入请求。"
+  @moduledoc "将会话输入附带的正文引用、选段与真实交付绑定。阅读位置和未发送内容留在桌面端。"
   alias NovelPersistence.AdoptionRepository
   alias NovelCommon.RequestIR
   alias NovelDomain.{AuthorSelection, ProseCandidate}
-  @kind "draft_review"
-  @consult "consult"
-  @revise "revise"
   @unavailable {:error, :candidate_revision_unavailable}
 
   def submission(nil), do: %{"kind" => "start"}
-  def submission(value), do: %{"kind" => @kind, "review" => value}
-
-  def revision_submission?(%{"kind" => @kind, "review" => %{"purpose" => @revise}}), do: true
-  def revision_submission?(_), do: false
-
-  def bind(_, %{"kind" => kind}) when kind in ["start", "steer"], do: {:ok, nil}
-  def bind(_, %{"kind" => "adoption_reconsideration"}), do: {:ok, nil}
+  def submission(value), do: %{"kind" => "start", "material" => value}
 
   def bind(work, %{
-        "review" =>
-          %{
-            "candidate_ref" => "artifact:" <> id = ref,
-            "purpose" => purpose,
-            "source_turn_ref" => turn
-          } = request
+        "kind" => "start",
+        "material" =>
+          %{"candidate_ref" => "artifact:" <> id = ref, "source_turn_ref" => turn} = request
       })
-      when purpose in [@consult, @revise] do
-    with {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
+      when is_binary(turn) do
+    read_only = Map.get(request, "read_only", false)
+
+    with true <- is_boolean(read_only),
+         {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
            AdoptionRepository.pending_prose_candidate(work, id),
          {:ok, body} <- ProseCandidate.revision_body(payload),
          {:ok, selection} <- selection(body, request["byte_range"]) do
       {:ok,
        %{
          "candidate_ref" => ref,
-         "purpose" => purpose,
+         "read_only" => read_only,
          "source_turn_ref" => turn,
          "selection" => selection,
          "version" => ProseCandidate.body_hash(body)
@@ -42,6 +33,11 @@ defmodule NovelApplication.DraftDiscussion do
       _ -> @unavailable
     end
   end
+
+  def bind(_, %{"material" => _}), do: @unavailable
+
+  def bind(_, %{"kind" => kind}) when kind in ["start", "steer", "adoption_reconsideration"],
+    do: {:ok, nil}
 
   def bind(_, _), do: @unavailable
 
@@ -59,34 +55,34 @@ defmodule NovelApplication.DraftDiscussion do
       RequestIR.message(:scope_update, :application, [
         RequestIR.scope_block(%{
           "work_id" => work,
-          "context" => %{"draft_review" => review, "effect" => effect(review)}
+          "context" => %{"material" => review, "effect" => effect(review)}
         })
       ])
     ]
   end
 
-  defp effect(%{"purpose" => @consult}),
+  defp effect(%{"read_only" => true}),
     do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_prose_candidate 查这份未定稿，不交付新稿。"
 
   defp effect(review) do
-    "按 candidate_ref 用 read_prose_candidate 读取作者选定的底稿。选这份稿不表示恢复当时的取舍。结合当前有效取舍和本次要求修订，保留其他版本。" <>
+    "作者引用了这份底稿，引用本身不授权采用或修订。按原话判断是在讨论、查证、改稿还是明确要求定稿。需要原文时用 read_prose_candidate。改稿遵循当前有效取舍，保留其他版本。" <>
       revision_scope(review["selection"])
   end
 
   defp revision_scope(nil),
     do:
-      "用 propose_prose 修订这份候选，局部用 revise_candidate_segments。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
+      "仅在作者要求修改时用 propose_prose 修订这份候选，局部用 revise_candidate_segments。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
 
   defp revision_scope(_selection),
     do:
-      "selected_text 标出选中的原字。只用 replace_selection 提交选段新文字。能完成选段就先改，若发现选段外有牵连，在回复里指出原句，不为扩大范围暂停改稿。"
+      "selected_text 标出选中的原字。若要求修改，只用 replace_selection 提交选段新文字；选段不授予整稿采用权。能完成选段就先改，若发现选段外有牵连，在回复里指出原句，不为扩大范围暂停改稿。"
 
-  def consulting?(%{"purpose" => @consult}), do: true
+  def consulting?(%{"read_only" => true}), do: true
   def consulting?(_), do: false
 
   def check_base(nil, _), do: :ok
 
-  def check_base(%{"purpose" => @revise, "candidate_ref" => ref}, %{
+  def check_base(%{"read_only" => false, "candidate_ref" => ref}, %{
         "candidate_ref" => ref,
         "mode" => mode
       })

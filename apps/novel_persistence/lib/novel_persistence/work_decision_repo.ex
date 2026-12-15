@@ -396,27 +396,38 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
-  @review_prefix NovelDomain.DraftReview.prefix()
-  @doc "恢复与答复共用当前绑定。原题已解决或版本已变时，不再沿旧问题交付。"
-  def current_question?(
-        work,
-        %{"later_ref" => @review_prefix <> _ = ref, "later_version" => version},
-        inbox
-      ) do
-    entries = (inbox || NovelPersistence.AdoptionRepository.inbox(work)).pending_adoptions
-
-    case NovelDomain.DraftReview.groups(entries)[ref] do
-      nil -> false
-      items -> NovelDomain.DraftReview.version(items) == version
-    end
-  end
-
-  def current_question?(work, %{"later_ref" => ref, "later_version" => version}, _) do
-    match?(%WorkDecision{version: ^version}, deferred(work, ref))
+  @doc "恢复和提交都要核对原问题版本，以及题中仍能执行的真实动作。"
+  def current_question?(work, %{"later_ref" => ref, "later_version" => version} = question, inbox) do
+    match?(%WorkDecision{version: ^version}, deferred(work, ref)) and
+      NovelPersistence.AdoptionRepository.question_effects_current?(work, question, inbox)
   end
 
   def current_question?(work, question, inbox),
     do: NovelPersistence.AdoptionRepository.question_effects_current?(work, question, inbox)
+
+  # 明确的正式效果已解决所指的选稿问题。结束该问题，不把操作名当作创作事实。
+  def settle_candidate!(work, session, action_id, receipt) do
+    # 原样采用与手改定稿都产生正式正文。以实际提交的稿件和交付回合核对原题，不靠标题或稿号。
+    kind = if receipt.action_status == "adopted", do: "accept", else: "discard"
+
+    for item <- deferred(work),
+        Enum.any?(item.source["candidate_effects"] || [], fn effect ->
+          effect["target_ref"] == receipt.target_artifact_ref and
+            effect["source_turn_ref"] == receipt.source_turn_ref and
+            effect["action_type"] == kind
+        end),
+        kind == "accept" or length(item.source["material_refs"]) == 1 do
+      source = %{
+        "session_id" => session,
+        "submission_id" => receipt.decision_ref <> ":" <> item.ref,
+        "action_id" => action_id,
+        "candidate_decision" => receipt.decision_ref
+      }
+
+      {:ok, closed} = WorkDecision.change(item, @withdraw, nil, source)
+      commit!(work, session, [closed])
+    end
+  end
 
   @doc "提交时核对原题版本。只有已授权的显式点选直接更新取舍，自由答复保留给主模型按需提取。"
   def commit_reply!(
@@ -435,8 +446,21 @@ defmodule NovelPersistence.WorkDecisionRepo do
           "options" => Enum.map(question["options"], & &1["label"])
         }
 
+        source =
+          case question["material_refs"] do
+            [_ | _] = refs ->
+              effects = Enum.flat_map(question["options"], &List.wrap(&1["candidate_effect"]))
+              Map.merge(source, %{"material_refs" => refs, "candidate_effects" => effects})
+
+            _ ->
+              source
+          end
+
         item = WorkDecision.defer(question["question"], %{"kind" => "work"}, source)
         commit!(work, session, [item])
+
+      {_, ref} when is_binary(ref) and is_map_key(question, "committed_candidate_effect") ->
+        :ok
 
       {kind, ref}
       when is_binary(ref) and

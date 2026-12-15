@@ -1,22 +1,17 @@
 defmodule NovelDomain.CandidateAttention do
   @moduledoc """
-  作者对一份交付的关注选择。比较、暂缓、收起互不代替，也不产生文学裁决。
+  作者对版本的比较与收起选择，不产生文学裁决。暂缓由真实问题负责。
   在解读已有回执时核对原件身份，按有效选择生成动作和下一条记录。
   """
   alias NovelDomain.CandidateVersion, as: Version
 
-  @defer "defer_candidate"
-  @resume "resume_candidate"
   @close "close_candidate"
   @join "join_revision"
   @separate "separate_revision"
   @closed_reason "author_resolved_by_successor"
-  @deferred_reason "author_deferred"
   @occupied_reason "prose_creation_target_occupied"
   @initial "initial"
   @results %{
-    @defer => "deferred",
-    @resume => "resumed",
     @close => "closed",
     @join => "joined",
     @separate => "separated"
@@ -29,17 +24,14 @@ defmodule NovelDomain.CandidateAttention do
     :action_id,
     :decision_ref,
     :solution,
-    :review,
     :comparison,
     :session,
     revision: 0
   ]
 
-  def focus_actions, do: [@defer, @resume]
   def actions, do: Map.keys(@results)
   def closing_action, do: @close
   def closed_reason, do: @closed_reason
-  def deferred_reason, do: @deferred_reason
   def occupied_reason, do: @occupied_reason
   def closed?(%__MODULE__{last: @close, solution: solution}), do: is_map(solution)
   def closed?(%__MODULE__{}), do: false
@@ -47,12 +39,13 @@ defmodule NovelDomain.CandidateAttention do
   def load(source, record) do
     case record do
       %{
+        "action_type" => type,
         "artifact_ref" => ref,
         "source_interaction_id" => id,
         "source_session_id" => session,
         "source_turn_ref" => turn
       }
-      when ref == source.ref and id == source.interaction and
+      when is_map_key(@results, type) and ref == source.ref and id == source.interaction and
              session == source.session and turn == source.turn ->
         restore(source, record)
 
@@ -72,7 +65,6 @@ defmodule NovelDomain.CandidateAttention do
       revision: record["revision"],
       session: record["session_id"],
       solution: record["solution"],
-      review: record["review"],
       comparison: comparison(record)
     }
   end
@@ -87,11 +79,9 @@ defmodule NovelDomain.CandidateAttention do
       "action_type" => choice.last,
       "action_id" => choice.action_id,
       "revision" => choice.revision,
-      "deferred" => choice.last == @defer,
       "decision_ref" => choice.decision_ref,
       "session_id" => choice.session,
       "solution" => choice.solution,
-      "review" => choice.review,
       "comparison" => selection(choice.comparison)
     }
     |> Map.reject(fn {_, value} -> is_nil(value) end)
@@ -124,18 +114,12 @@ defmodule NovelDomain.CandidateAttention do
         entry
 
       true ->
-        entry |> focus(choice) |> add_closures(choice, solutions)
+        add_closures(entry, choice, solutions)
     end
   end
 
   def actionable?(%{"requires_adoption" => true, "available_actions" => [_ | _]}), do: true
   def actionable?(_), do: false
-
-  defp focus(entry, %__MODULE__{last: @defer} = choice) do
-    entry |> Map.put("attention_reason", @deferred_reason) |> offer(choice, @resume)
-  end
-
-  defp focus(entry, choice), do: offer(entry, choice, @defer)
 
   def offer_comparison(entry, choice, %NovelDomain.CandidateLineage.Link{
         parent: ref,
@@ -156,7 +140,7 @@ defmodule NovelDomain.CandidateAttention do
     end)
   end
 
-  defp offer(entry, choice, kind, refs \\ [], solution \\ nil) do
+  defp offer(entry, choice, kind, refs, solution \\ nil) do
     id = entry["artifact_id"]
     identity = [kind, id] ++ refs ++ [choice.decision_ref || @initial]
 

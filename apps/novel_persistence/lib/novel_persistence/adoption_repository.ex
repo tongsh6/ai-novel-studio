@@ -53,7 +53,6 @@ defmodule NovelPersistence.AdoptionRepository do
   @close_action CandidateAttention.closing_action()
   @closed_reason CandidateAttention.closed_reason()
   @occupied_reason CandidateAttention.occupied_reason()
-  @deferred_reason CandidateAttention.deferred_reason()
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["work_profile" | @structured_creative_types]
 
@@ -169,7 +168,7 @@ defmodule NovelPersistence.AdoptionRepository do
           entry
         end
       end)
-      |> NovelDomain.DraftReview.number(lineage)
+      |> CandidateLineage.number_drafts(lineage)
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
     {inactive, current} = Enum.split_with(pending, &is_binary(&1["attention_reason"]))
@@ -202,9 +201,7 @@ defmodule NovelPersistence.AdoptionRepository do
               @occupied_reason,
               @closed_reason
             ])
-        ),
-      deferred_candidate_count:
-        Enum.count(inactive, &(&1["attention_reason"] == @deferred_reason))
+        )
     }
   end
 
@@ -427,7 +424,7 @@ defmodule NovelPersistence.AdoptionRepository do
              }
            } <-
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
-           true <- question_effects_current?(work_id, question, nil) do
+           true <- WorkDecisionRepo.current_question?(work_id, question, nil) do
         commit_bound_answer!(work_id, session_id, effect, resolution["submission_id"])
       else
         _ -> Repo.rollback(:question_changed)
@@ -450,6 +447,61 @@ defmodule NovelPersistence.AdoptionRepository do
       _ ->
         Repo.rollback(:question_changed)
     end
+  end
+
+  @doc "普通对话的原输入只执行一次。先核对作者提交之前就存在的交付及此刻仍开放的实际动作。"
+  def apply_dialogue_decision(work, session, submission, id, {turn, call}, type, quote)
+      when type in ["accept", "discard"] do
+    Repo.transaction(
+      fn ->
+        with {:ok, %{status: "ACTIVE"}} <- author_session(work, session),
+             %Interaction{content: %{"submission" => %{"kind" => kind}} = content} = row <-
+               InteractionRepo.author_submission({work, session}, submission),
+             true <- kind in ["start", "steer"] do
+          case content["committed_candidate_effect"] do
+            %{"target_ref" => ^id, "action_type" => ^type, "receipt" => receipt} ->
+              Map.put(receipt, "duplicate", true)
+
+            nil ->
+              with %{
+                     "source_turn_ref" => ^turn,
+                     "source_delivered_at" => time,
+                     "available_actions" => actions
+                   } = offered <-
+                     Enum.find(inbox(work).pending_adoptions, &(&1["artifact_id"] == id)),
+                   true <- is_nil(call) or offered["source_tool_result_ref"] == call,
+                   {:ok, delivered, _} <- DateTime.from_iso8601(time),
+                   :lt <- DateTime.compare(delivered, row.inserted_at),
+                   %{} = effect <-
+                     Enum.find(
+                       actions,
+                       &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
+                           &1["enabled"] == true)
+                     ) do
+                committed = commit_bound_answer!(work, session, effect, submission)
+
+                updated =
+                  Map.put(
+                    content,
+                    "committed_candidate_effect",
+                    Map.put(committed, "decision_quote", quote)
+                  )
+
+                row |> Ecto.Changeset.change(content: updated) |> Repo.update!()
+                committed["receipt"]
+              else
+                _ -> Repo.rollback(:adoption_action_unavailable)
+              end
+
+            _ ->
+              Repo.rollback(:submission_conflict)
+          end
+        else
+          _ -> Repo.rollback(:author_source_required)
+        end
+      end,
+      mode: :immediate
+    )
   end
 
   @doc "Apply only an effect bound to an actually answered question, preserving its author source."
@@ -491,6 +543,9 @@ defmodule NovelPersistence.AdoptionRepository do
               Map.put(receipt, "duplicate", true)
 
             nil ->
+              unless WorkDecisionRepo.current_question?(work_id, question, nil),
+                do: Repo.rollback(:question_changed)
+
               committed = commit_bound_answer!(work_id, session_id, effect, submission)
               result = Map.put(question, "committed_candidate_effect", committed)
               content = put_in(row.content, ["turn_result", "author_question"], result)
@@ -553,9 +608,6 @@ defmodule NovelPersistence.AdoptionRepository do
 
             type == AuthorActionInput.remove_empty_chapter_type() ->
               correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
-
-            Map.has_key?(action, "review") ->
-              decide_review(work_id, session_id, InteractionRepo.stringify_keys(action))
 
             type == @close_action ->
               close_selected(work_id, session_id, InteractionRepo.stringify_keys(action))
@@ -844,37 +896,6 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp decide_review(work, session, command) do
-    entries = inbox(work).pending_adoptions
-
-    case NovelDomain.DraftReview.decide(entries, command) do
-      {:ok, choices} ->
-        [choice | _] =
-          Enum.map(choices, fn choice ->
-            case InteractionRepo.record_candidate_attention(work, session, choice) do
-              {:ok, row} -> %{choice | decision_ref: "interaction:" <> row.id}
-              {:error, reason} -> Repo.rollback(reason)
-            end
-          end)
-
-        review_receipt(choice, command, false)
-
-      {:replayed, prior} ->
-        review_receipt(prior, command, true)
-
-      error ->
-        error
-    end
-  end
-
-  defp review_receipt(choice, command, duplicate) do
-    {:ok,
-     Map.merge(
-       CandidateAttention.receipt(choice, choice.decision_ref, duplicate),
-       %{source_turn_ref: command["source_turn_ref"], target_artifact_ref: command["target_ref"]}
-     )}
-  end
-
   defp decide_attention(work_id, session_id, entry, action, receipt) do
     case CandidateAttention.decide(entry, InteractionRepo.stringify_keys(action)) do
       {:replayed, prior} ->
@@ -1100,7 +1121,9 @@ defmodule NovelPersistence.AdoptionRepository do
              status,
              extra
            ) do
-      {:ok, Map.put(receipt, :decision_ref, "interaction:#{decision.id}")}
+      saved = Map.put(receipt, :decision_ref, "interaction:#{decision.id}")
+      WorkDecisionRepo.settle_candidate!(work_id, session_id, action_id, saved)
+      {:ok, saved}
     end
   end
 

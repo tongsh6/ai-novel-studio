@@ -180,7 +180,7 @@ defmodule NovelApplication.ProseTool do
 
   def prepare(
         %{"mode" => @selection_mode} = args,
-        %{draft_review: %{"selection" => range, "candidate_ref" => ref, "version" => hash}} =
+        %{material_reference: %{"selection" => range, "candidate_ref" => ref, "version" => hash}} =
           context,
         nil
       )
@@ -212,7 +212,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def prepare(_, %{draft_review: %{"selection" => range}}, _) when is_map(range),
+  def prepare(_, %{material_reference: %{"selection" => range}}, _) when is_map(range),
     do: {:error, :outside_review_selection}
 
   def prepare(%{"mode" => mode} = args, context, nil)
@@ -226,7 +226,7 @@ defmodule NovelApplication.ProseTool do
       do: {:error, :candidate_revision_unavailable}
 
   def prepare(args, context, author_source) do
-    with :ok <- DraftDiscussion.check_base(context[:draft_review], args),
+    with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- validate_input(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind(
@@ -245,7 +245,7 @@ defmodule NovelApplication.ProseTool do
   end
 
   defp prepare_bound(args, context, entry) do
-    with :ok <- DraftDiscussion.check_base(context[:draft_review], args),
+    with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- validate_input(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind(
@@ -293,7 +293,7 @@ defmodule NovelApplication.ProseTool do
            Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
          {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
          {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
-      {:ok, DraftDiscussion.annotate(observation, context[:draft_review], entry)}
+      {:ok, DraftDiscussion.annotate(observation, context[:material_reference], entry)}
     end
   end
 

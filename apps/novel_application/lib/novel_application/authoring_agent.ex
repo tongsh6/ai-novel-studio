@@ -49,7 +49,7 @@ defmodule NovelApplication.AuthoringAgent do
     :inquiry,
     :discussion_scope,
     :collecting_questions,
-    :draft_review,
+    :material_reference,
     :preview_only,
     :operation_kind,
     :operation_result,
@@ -89,7 +89,7 @@ defmodule NovelApplication.AuthoringAgent do
         session_id,
         turn_id,
         text,
-        DraftDiscussion.submission(field(params, :draft_review)),
+        DraftDiscussion.submission(field(params, :material)),
         nil
       )
     end
@@ -138,7 +138,7 @@ defmodule NovelApplication.AuthoringAgent do
       }
 
       with {:ok, review} <- DraftDiscussion.bind(work_id, submission),
-           {:ok, _pid, state} <- start_owner(Map.put(init_args, :draft_review, review)) do
+           {:ok, _pid, state} <- start_owner(Map.put(init_args, :material_reference, review)) do
         {:ok, %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
       end
     end)
@@ -381,7 +381,7 @@ defmodule NovelApplication.AuthoringAgent do
         next = %{
           state
           | goal_text: text,
-            draft_review: nil,
+            material_reference: nil,
             preview_only: false,
             discussion_scope: nil,
             saved_answers: [],
@@ -828,7 +828,7 @@ defmodule NovelApplication.AuthoringAgent do
         goal_text: source.goal_text,
         goal_source_ref: saved["goal_source_ref"],
         goal_version: saved["goal_version"],
-        draft_review: review,
+        material_reference: review,
         preview_only: saved["preview_only"],
         answer_refs: saved["answer_refs"],
         saved_answers: Map.get(saved, "saved_answers", []),
@@ -847,14 +847,14 @@ defmodule NovelApplication.AuthoringAgent do
       session_id: args.session_id,
       turn_id: args.turn_id,
       goal_text: args.text,
-      draft_review: args.draft_review,
-      preview_only: DraftDiscussion.consulting?(args.draft_review),
+      material_reference: args.material_reference,
+      preview_only: DraftDiscussion.consulting?(args.material_reference),
       goal_source_ref: "author_input:#{args.turn_id}"
     }
 
     messages =
       SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
-        DraftDiscussion.scope(args.work_id, args.draft_review) ++
+        DraftDiscussion.scope(args.work_id, args.material_reference) ++
         adoption_intent_messages(args) ++ [author_message(args.text, args.turn_id)]
 
     metadata = %{"submission" => args.submission}
@@ -978,7 +978,7 @@ defmodule NovelApplication.AuthoringAgent do
     start_task(state, "calling_model", fn token ->
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
-      tools = LaterQuestion.tools(state, AgentTools.specs(state.draft_review))
+      tools = LaterQuestion.tools(state, AgentTools.specs(state.material_reference))
       ir = SessionHistory.build_request_ir(scope, messages, tools)
 
       call_provider(ir, scope, token, owner)
@@ -1197,6 +1197,7 @@ defmodule NovelApplication.AuthoringAgent do
          assistant_msg
        ) do
     permitted = LaterQuestion.permitted_calls(state, call_blocks)
+    conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
 
     batch =
       WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
@@ -1220,8 +1221,9 @@ defmodule NovelApplication.AuthoringAgent do
             discussion_scope: acc_state.discussion_scope,
             preview_only: acc_state.preview_only,
             decision_batch: batch,
+            conflicting_inputs: conflicts,
             permitted_calls: permitted,
-            draft_review: acc_state.draft_review,
+            material_reference: acc_state.material_reference,
             open_questions: acc_state.open_questions ++ qs,
             answer_refs: acc_state.answer_refs,
             goal_text: acc_state.goal_text,
@@ -1231,8 +1233,10 @@ defmodule NovelApplication.AuthoringAgent do
             wait_requested: not is_nil(wait)
           })
 
-        if tool_out[:author_effect_committed],
-          do: broadcast(state.work_id, {:session_facts_changed, state.session_id})
+        if tool_out[:author_effect_committed] do
+          broadcast(state.work_id, {:session_facts_changed, state.session_id})
+          broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+        end
 
         acc_state = emit_event(acc_state, :tool_completed, "已完成：#{label}", %{tool: tc.name})
 
@@ -1292,7 +1296,6 @@ defmodule NovelApplication.AuthoringAgent do
           runtime_live: true
         })
         |> WorkDecisionBatch.attach(batch)
-        |> LaterQuestion.contextualize(new_questions)
       end
 
     question_results = question_results(next, new_questions)
