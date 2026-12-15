@@ -432,6 +432,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **CP1 后续建议，协议待定稿。** 沿 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 与 [VS-00M §14](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。让主 Agent 显式表达单稿是否请作者确认及答后意图，应用从已核实的交付生成题干、合法动作与本题等待。保留普通创作问题、多题、试读及作者自由答复。同步核对单稿当前三种操作与统一写入确认的舍弃要求。空书开篇用明确创作目标和题名交由现有结构能力生成同一稿内的位置计划，复用已读依据与提交前复核。独立规划、跳写、既有空位和共同预留仍须明确目标。后续在 Mac 对照只试读、交稿不询问、交稿后确认、确认后继续、断连重开与旧目标被占，核同一原稿、无多余卷提案、无越权及实际回执。保留前述连续创作和旧路径退役义务。
 
+**2026-12-16 作者确认方案 A，CP1 仍在进行。** 已确定单稿交付时可在同一次调用中请求确认，见 [VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途)。本次只记录该项决定，未改产品实现。空书结构参数、具体字段以及故障复验仍待推进。
+
 **反例与改动位置**
 
 | 如果只做局部修改 | 基线中的依据及失败风险 | 在哪里解决 |
