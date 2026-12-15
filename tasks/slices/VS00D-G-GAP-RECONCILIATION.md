@@ -475,11 +475,13 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 作者选择一次性生成整组内容，待实现。** 见[生成与提问顺序](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[逐题呈现](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)。只读核查发现，现有 `QuestionWait` 可收集多题、按顺序等待，但 `request` 校验的是已提出的问题引用，不能据此证明同组对象已全部生成。以五个人物为例，第一题出现前应已有五份完整资料，随后逐人确认，全部确认后统一写入。关联修改的处理时点见下方裁决。
 
-**2026-12-15 关联影响在整组确认后、写入前检查，待实现。** 见[一致性与写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)及[整组接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查：当前绑定动作可在 `InteractionRepo.resolve_author_questions` 中由 `AdoptionRepository.commit_question_effect!` 执行，`AuthoringAgent` 完成分支在成功后才唤醒 `ReviewDispatch`。该路径未体现写入前的整组关联检查。后续核对手改创派时间与入派时间冲突的情形，以及无冲突直接写入的对照。检查范围见下方裁决。
+**2026-12-15 早期方案（写入前检查已撤销，以下保留核查记录）。** 见[一致性与写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)及[整组接续](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查：当前绑定动作可在 `InteractionRepo.resolve_author_questions` 中由 `AdoptionRepository.commit_question_effect!` 执行，`AuthoringAgent` 完成分支在成功后才唤醒 `ReviewDispatch`。该路径未体现写入前的整组关联检查。后续核对手改创派时间与入派时间冲突的情形，以及无冲突直接写入的对照。检查范围见下方裁决。
 
-**2026-12-15 检查本组及相关作品事实，已确认，待实现。** 见[检查范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需查阅](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核对发现，主 Agent 已有 `read_archive` 查人物、设定、大纲和作者决定，`search_prose` 定位正文，`read_chapter` 回读章节。后续需核对本组内部一致但与第三章原文存在实质冲突的情形，并对照仅同名或人物转述的情形。现有查阅入口不能证明写入前已执行这项检查。
+**2026-12-15 检查本组及相关作品事实，已确认，待实现。** 见[检查范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需查阅](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核对发现，主 Agent 已有 `read_archive` 查人物、设定、大纲和作者决定，`search_prose` 定位正文，`read_chapter` 回读章节。后续需核对本组内部一致但与第三章原文存在实质冲突的情形，并对照仅同名或人物转述的情形。查阅范围仍适用，时点及写入条件以下方最新裁决为准。
 
-**2026-12-15 单项和整组均按实际改动判断是否检查，待实现。** 见[检查条件](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需核对](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。整组仍在全部确认后统一处理。只读核对发现，`ProseTool.revision_material` 和 `ProseRepository.commit_prose` 的纯排版路径按换行操作生成、复核预览，局部替换路径可取得原句与改句。仅有替换记录不能证明事实未变。后续对照纯排版、原意不变的润色和删去否定词导致知情状态变化，覆盖作者手改后的实际文本。
+**2026-12-15 单项和整组均按实际改动判断是否检查，待实现。** 见[检查条件](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需核对](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。按需判断仅用于文学建议。只读核对发现，`ProseTool.revision_material` 和 `ProseRepository.commit_prose` 的纯排版路径按换行操作生成、复核预览，局部替换路径可取得原句与改句。仅有替换记录不能证明事实未变。后续对照纯排版、原意不变的润色和删去否定词导致知情状态变化，覆盖作者手改后的实际文本。
+
+**2026-12-15 最新裁决，文学一致性仅作辅助建议。** [写入边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[主 Agent](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)和[工作台](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)已同步。撤销此前写入前必须检查和消解文学冲突的要求。保留按实际改动查阅相关材料的范围。只读核对：现有 `AdoptionService` 在成功回执后唤醒 `ReviewDispatch`，`WorkReview` 和 `ReviewAnalysis` 已有小传整理、人物言行提取等职责，不能据此认定已实现文学提示。后续核对模型离线或误报时合法确认仍能写入、无额外待答，及真实版本冲突时仍保护原文。本轮仅更新设计。
 
 ###### 船期从稍后决定回到当前问答
 
