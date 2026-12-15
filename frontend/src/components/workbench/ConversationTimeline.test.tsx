@@ -72,13 +72,13 @@ function render(
       followLatestRequest={0}
       readOnlySession={readOnly}
       factsReady={true}
+      onReview={() => {}}
       factsLoading={false}
       factsError={false}
       hasOlderPages={false}
       fetchingOlder={false}
       messages={messages}
       adoptionsByInteraction={adoptionsByInteraction}
-      pendingActionKey={null}
       isRunning={running}
       runtimeRunId="run-1"
       runtimeEvents={events}
@@ -89,7 +89,6 @@ function render(
       onReturnLatest={() => {}}
       onLoadOlder={() => {}}
       onSelectStarterPrompt={() => {}}
-      onAdoption={() => {}}
     />,
   );
 }
@@ -105,12 +104,6 @@ describe("ConversationTimeline source handoff", () => {
     const wait=row("wait","等待答复");
     Object.assign(wait.turnResult!.agent_run!,{transition_reason:{code:"author_decision_required"}});
     expect(render([wait],[])).not.toContain("等待答复");
-  });
-  it("同次选稿提问的试想可以展开，不作为已经选定的续写铺开",()=>{
-    const message=row("question");
-    Object.assign(message.turnResult!.assistant_message,{review_ref:"draft-review"});
-    const html=render([message],[]);
-    expect(html).toMatch(/<details[^>]*><summary>查看提问时的说明<\/summary>.*唯一来源回复.*<\/details>/);
   });
   it("does not render a committed public reply again as a live preview", () => {
     expect(count(render([row("a")], [delta(1, "a"), committed(2, "a")]))).toBe(1);
@@ -157,7 +150,7 @@ describe("ConversationTimeline source handoff", () => {
     expect(render([], events, true, true)).not.toContain("第一行");
   });
 
-  it("shows an actionable committed candidate without narrative while the run continues", () => {
+  it("shows a single link to the delivered original with no duplicate decision controls", () => {
     const delivery = row("candidate", "");
     delivery.turnResult!.assistant_message = { text: "" };
     const candidate: AdoptionInboxEntry = {
@@ -185,7 +178,9 @@ describe("ConversationTimeline source handoff", () => {
     const entries = new Map([[delivery.interactionId, [candidate]]]);
 
     const running = render([delivery], [], true, false, entries);
-    expect(running.match(/灯影落在石阶上。/g)).toHaveLength(1);
+    expect(running).not.toContain("灯影落在石阶上。");
+    expect(running.match(/查看原稿/g)).toHaveLength(1);
+    expect(running).not.toContain(">采纳</button>");
     expect(running).toContain("待采纳");
     expect(running).toContain("<button");
 
@@ -199,7 +194,7 @@ describe("ConversationTimeline source handoff", () => {
       ],
     ]);
     const finished = render([delivery, final], [], false, false, resolved);
-    expect(finished.match(/灯影落在石阶上。/g)).toHaveLength(1);
+    expect(finished.match(/查看原稿/g)).toHaveLength(1);
     expect(finished).toContain("本轮回复结束。");
     expect(finished).toContain("已采纳");
     expect(finished).not.toContain("待采纳");

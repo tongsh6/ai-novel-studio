@@ -7,12 +7,12 @@ import { narrativePreviews } from "../../lib/agentRunStateWire";
 import { Feather, Loader2 } from "lucide-react";
 import type { Channel } from "phoenix";
 
-import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
+import type { AdoptionInboxEntry } from "../../lib/schemas";
 import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
-import { DRAFT_REVIEW, WORKBENCH } from "../../lib/copy";
-import { AdoptionCards, type CandidateEditing } from "../shared/AdoptionCards";
+import { WORKBENCH } from "../../lib/copy";
+import { AdoptionCards } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import { Banner, Button, EmptyState } from "../ui";
 import { TranscriptCompactionNotice } from "./TranscriptCompactionNotice";
@@ -57,8 +57,6 @@ export interface ConversationTimelineProps {
   fetchingOlder: boolean;
   messages: ChatMessageFromTranscript[];
   adoptionsByInteraction: Map<string, AdoptionInboxEntry[]>;
-  pendingActionKey: string | null;
-  editing?: CandidateEditing;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   isRunning: boolean;
   runtimeRunId: string | null;
@@ -71,7 +69,6 @@ export interface ConversationTimelineProps {
   onLoadOlder: () => void;
   onSelectStarterPrompt: (prompt: string) => void;
   onReview?:(entry:AdoptionInboxEntry)=>void;
-  onAdoption: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 export function ConversationTimeline({
@@ -93,8 +90,6 @@ export function ConversationTimeline({
   fetchingOlder,
   messages,
   adoptionsByInteraction,
-  pendingActionKey,
-  editing,
   draftSources,
   isRunning,
   runtimeRunId,
@@ -107,7 +102,6 @@ export function ConversationTimeline({
   onReturnLatest,
   onLoadOlder,
   onSelectStarterPrompt,
-  onAdoption,
   onReview,
 }: ConversationTimelineProps) {
   const chatAreaRef = useRef<HTMLDivElement | null>(null);
@@ -259,14 +253,7 @@ export function ConversationTimeline({
               </div>
               {msg.text !== "" && (
                 <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-                  {msg.turnResult?.assistant_message.review_ref ? (
-                    <details className={styles.reviewContext}>
-                      <summary>{DRAFT_REVIEW.context}</summary>
-                      <MarkdownText text={msg.text}/>
-                    </details>
-                  ) : (
-                    <MarkdownText text={msg.text} />
-                  )}
+                  <MarkdownText text={msg.text} />
                 </div>
               )}
               {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
@@ -280,14 +267,12 @@ export function ConversationTimeline({
             </div>
             <AdoptionCards
               draftSources={draftSources}
-              editing={editing}
               entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
               channel={channel}
               workId={workId}
-              pendingActionKey={pendingActionKey}
-              readOnly={readOnlySession || !factsReady}
+              readOnly
+              disabled={!factsReady}
               onReview={onReview}
-              onAction={onAdoption}
             />
           </div>
         ))}

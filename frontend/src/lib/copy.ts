@@ -62,33 +62,13 @@ export const COMMON = {
     [position, title].filter(Boolean).join(" "),
 } as const;
 
-export const DRAFT_REVIEW = {
-  independent:"单独", original: "查看原稿", expand: "展开", shrink: "收起", read: "全文", change:"看改动",
-  changedBasis: "取舍已变，仍可继续改。原样采用需重新讨论。",
-  basis:"版本与依据", choose:"以这稿继续改", compare:"对照", more:"更多操作",
-  compareWith: (name:string)=>"对照"+name,
-  authoring: (name:string)=>"基于"+name+"修改", returnToBase:"回到底稿",
-  version:(n:number)=>"第"+n+"稿", revision:(name:string)=>"从"+name+"改来",
-  selected:(name:string)=>"正在看"+name, draft:"正文稿",
-  adoption:(name:string)=>"采用"+name, edit:"手动修改", later:"稍后决定", resume:"继续审阅",
-  group:(n:number)=>n>1?"这 "+n+" 稿稍后决定":"稍后决定",
-  justOne:"只暂缓这一稿", count:(n:number)=>n+" 个版本",
-  unsent:"有未发手改", keepEdit:"保留手改，查看原稿", returnEdit:"继续手改",
-  submitEdit:(name:string)=>"修改后采用"+name,
-  consult:"查证或试读", revise:"发送", pick:"仅改选段", clearSelection:"取消选段",
-  selection:(excerpt:string)=>"选段「"+excerpt+"」",
-  input:(name:string)=>"就"+name+"提问，或说说想怎么改…",
-  note:"这份稿的未发意见", finalEdit:"查看实际采用的手改正文", origin:"查看交付原文", context:"查看提问时的说明", trial:"只在对话里试读", deliver:"另交新稿", keepOriginals:"选择只用于这次创作，原稿仍保留。",
-  delivery:"回答后怎么继续",
-  unavailable:"这些稿件的状态已改变，请停止本轮后重新核对。",
-  scroll:"稿件正文",
+export const MATERIALS = {
+  original:"查看原稿", expand:"展开", shrink:"收起", close:"关闭", read:"全文", change:"看改动",
+  version:(n:number)=>"第"+n+"稿", draft:"正文稿", quote:"引用", excerpt:"引用选段", remove:"取消引用",
+  readOnly:"仅查证", finalEdit:"查看手改正文", origin:"查看交付原文", scroll:"稿件正文", compare:"选择对照稿",
   before:"原写法", after:"新写法", unchanged:"这两稿的正文相同。",
-  discussion:"回到对话", review:"回到审稿",
-  paused:(n:number)=>"已保留 "+n+" 份稿件，可在「稍后决定」继续审阅。",
-  ready:"已恢复审阅，尚未定稿。",
-  saveFailed:"未能在本机保存审阅进度。请先保留手改和未发的内容。",
-  last:(name:string)=>"上次看到"+name,
-  viewDrafts:"对照原稿", showQuestion:"返回问题",
+  unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
+  saveFailed:"本机保存失败，请先保留手改和未发送的内容。",
 } as const;
 
 export const WORKBENCH = {
@@ -260,12 +240,6 @@ export const WORKBENCH = {
   adoptionAccept: "采纳",
   adoptionDiscussCandidate: "重新讨论",
   adoptionOccupiedReference: "历史参考 · 尚未采纳",
-  adoptionDeferred: "已暂缓 · 尚未采纳",
-  adoptionDeferredEffect: "此候选由你暂缓处理，原内容与裁决状态保留。恢复关注不等于采纳。",
-  adoptionDefer: "暂缓",
-  adoptionResume: "恢复待处理",
-  adoptionDeferredNotice: "已暂缓该候选，未改变作品或采纳状态。",
-  adoptionResumedNotice: "已恢复该候选的关注，采纳仍需核定当前资格。",
   fulfilled: "已随创作采纳",
   fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
   fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
@@ -569,7 +543,6 @@ export const WORKBENCH = {
   questionLater: "稍后决定",
   questionLaterHint: "放入作品档案的「稍后决定」，留到以后的创作再处理。",
   laterCheck: "先查证",
-  laterAnswerHint: "输入问题先查证，或写下你的决定…",
   authorQuestionReplyPlaceholder: "输入对此问题的答复…",
 
   // Transcript Compaction
@@ -852,7 +825,6 @@ export const ARCHIVE = {
   pendingEmptyTitle: "暂无待采纳候选",
   currentDecisionsEmpty: "暂无当前待决定事项",
   referenceCandidates: (count: number) => `历史参考（${count} 份）`,
-  deferredCandidates: (count: number) => `已暂缓（${count} 份）`,
   decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
   decisionExcerpt: (body: string) => {
     const text = Array.from(body.trim().replace(/\s+/g, " "));

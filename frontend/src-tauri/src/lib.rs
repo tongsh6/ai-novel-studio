@@ -359,16 +359,16 @@ fn submission_component(value: &str) -> Result<&str, String> {
 }
 
 // 未发送的审稿手记与投递箱分开。只读写当前桌面配置下的作品文件，绝不自动投递。
-fn review_path(app: &tauri::AppHandle, work_id: &str) -> Result<PathBuf, String> {
-    Ok(profiled_config_dir(app)?.join(format!("review-{}.json", submission_component(work_id)?)))
+fn composer_path(app: &tauri::AppHandle, work_id: &str) -> Result<PathBuf, String> {
+    Ok(profiled_config_dir(app)?.join(format!("composer-{}.json", submission_component(work_id)?)))
 }
 
 #[tauri::command]
-fn read_review_notes(
+fn read_composer_drafts(
     app: tauri::AppHandle,
     work_id: String,
 ) -> Result<Option<serde_json::Value>, String> {
-    let path = review_path(&app, &work_id)?;
+    let path = composer_path(&app, &work_id)?;
     if preference_metadata(&path)?.is_none() {
         return Ok(None);
     }
@@ -379,12 +379,12 @@ fn read_review_notes(
 }
 
 #[tauri::command]
-fn save_review_notes(
+fn save_composer_drafts(
     app: tauri::AppHandle,
     work_id: String,
     notes: serde_json::Value,
 ) -> Result<(), String> {
-    let path = review_path(&app, &work_id)?;
+    let path = composer_path(&app, &work_id)?;
     let bytes = serde_json::to_vec(&notes).map_err(|e| e.to_string())?;
     write_settings_bytes(&path, &bytes, true)
 }
@@ -1922,8 +1922,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_work_cover,
             save_user_message,
-            read_review_notes,
-            save_review_notes,
+            read_composer_drafts,
+            save_composer_drafts,
             list_user_messages,
             remove_user_message,
             get_sidecar_startup_status,

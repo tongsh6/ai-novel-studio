@@ -1,0 +1,70 @@
+import { describe, it, expect } from "vitest";
+import {
+  compareDrafts,
+  versions,
+  manuscript,
+  canQuote,
+  materialReference,
+  availableMaterial,
+} from "../manuscript";
+import { candidateBody } from "../candidateDecision";
+import { AdoptionInboxEntrySchema } from "../schemas";
+
+function draft(id: string, group = "first") {
+  return AdoptionInboxEntrySchema.parse({
+    artifact_id: id,
+    artifact_type: "prose_fragment",
+    title: "秤",
+    draft_number: Number(id),
+    draft_origin: group,
+    requires_adoption: true,
+    adoption_status: "TENTATIVE",
+    source_session_id: "s",
+    source_turn_ref: id,
+    source_interaction_id: id,
+    source_delivered_at: "2026-12-14T00:00:00Z",
+    decision_group_ref: group,
+    payload: { body: "秤。\r\n布。" },
+    available_actions: [],
+  });
+}
+describe("对话里的原稿", () => {
+  it("同名原件不串组，换稿不重写已选的引用，选区按原件 UTF-8 字节保存", () => {
+    const first = draft("1"),
+      second = draft("2"),
+      other = draft("3", "other");
+    const sources = new Map(
+      [second, first, other].map((entry) => ["artifact:" + entry.artifact_id, entry]),
+    );
+    const ref = materialReference(second, [4, 6]);
+    expect(versions(first, sources)).toEqual([first, second]);
+    expect(ref).toEqual({ source_turn_ref: "2", candidate_ref: "artifact:2", byte_range: [8, 14] });
+    expect(availableMaterial(ref, sources)).toEqual(second);
+    expect(availableMaterial({ ...ref, source_turn_ref: "1" }, sources)).toBeUndefined();
+    expect(materialReference(first)).not.toHaveProperty("byte_range");
+  });
+  it("手改采纳后原稿与实际正文仍能分开回查，不能再按原件提交", () => {
+    const entry = AdoptionInboxEntrySchema.parse({
+      ...draft("4"),
+      adoption_status: "EDITED_ACCEPTED",
+      edited_content: "手改后。",
+      available_actions: [],
+    });
+    expect(manuscript(entry)).toBe("秤。\r\n布。");
+    expect(candidateBody(entry)).toBe("手改后。");
+    expect(canQuote(entry)).toBe(false);
+  });
+  it("两个修改点分别看到原话、新写法和上下文，不丢空行", () => {
+    const before = "针脚。\r\n\r\n认得。\n这布，我要了。\n走了。";
+    const after = "针脚。\r\n\r\n空的他还看。\n这布，我要了。\n回头。";
+    const changes = compareDrafts(before, after);
+    expect(changes[0]).toEqual({
+      leading: "针脚。\r\n",
+      before: "\r\n认得。\n",
+      after: "\r\n空的他还看。\n",
+      trailing: "这布，我要了。\n",
+    });
+    expect(changes[1].after).toBe("回头。");
+    expect(compareDrafts(before, before)).toEqual([]);
+  });
+});

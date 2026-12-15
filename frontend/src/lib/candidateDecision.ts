@@ -224,8 +224,6 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
     entry.requires_adoption && !direct(adoption) && !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
-  const attention = actionable
-    ? byKind.get(CandidateAction.defer_candidate) ?? byKind.get(CandidateAction.resume_candidate) : undefined;
   const comparison = actionable
     ? byKind.get(CandidateAction.join_revision) ?? byKind.get(CandidateAction.separate_revision) : undefined;
   return {
@@ -234,11 +232,8 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
     staleCharacter: reason === DiscussionReason.character_revision_target_changed,
     staleSetting: reason === DiscussionReason.setting_revision_target_changed,
     actions: {
-      accept: actionable ? direct(adoption) : undefined,
       edit, discuss, discussEdit: edit?.discussion_reason ? edit : staleProse ? discuss : undefined,
-      discard: actionable ? byKind.get(CandidateAction.discard) : undefined,
-      attention, comparison,
-      deferredAction: attention?.action_type === CandidateAction.defer_candidate,
+      comparison,
       joining: comparison?.action_type === CandidateAction.join_revision,
       closureActions: actionable ? entry.available_actions.filter((action) =>
         action.action_type === CandidateAction.close_candidate && action.solution) : [],
@@ -250,8 +245,7 @@ export function attentionView(entry: AdoptionInboxEntry) {
   const closed = entry.attention_reason === CandidateFocus.author_resolved_by_successor;
   const occupiedReference = entry.attention_reason === CandidateFocus.prose_creation_target_occupied;
   const historical = closed || occupiedReference;
-  const deferred = entry.attention_reason === CandidateFocus.author_deferred;
-  return { closed, occupiedReference, historical, deferred };
+  return { closed, occupiedReference, historical };
 }
 
 export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean) {
@@ -260,7 +254,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const { items, effect, formatting } = proseView(entry);
   const rights = permissions(entry, actionable);
   const { discussion, reason, unavailable: executionUnavailable } = rights;
-  const { closed, occupiedReference, historical, deferred } = attentionView(entry);
+  const { closed, occupiedReference, historical } = attentionView(entry);
   const body = candidateBody(entry);
   const parsedReplacement = WorldSettingReplacementSchema.safeParse(entry.payload?.replacement);
   const replacement =
@@ -273,7 +267,6 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const statusLabel = fulfilled ? WORKBENCH.fulfilled : closed
     ? WORKBENCH.adoptionClosed
     : occupiedReference ? WORKBENCH.adoptionOccupiedReference
-    : deferred ? WORKBENCH.adoptionDeferred
     : reason ? WORKBENCH.adoptionPendingDiscussion
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
@@ -283,7 +276,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     ((entry.adoption_status === CandidateStatus.TENTATIVE && !executionUnavailable) || entry.adopted_effect)
       ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
       : null;
-  const tone = historical || deferred ? "muted" : cardTone(entry.adoption_status);
+  const tone = historical ? "muted" : cardTone(entry.adoption_status);
   const isProse = entry.artifact_type === Kind.prose_fragment;
   const pending = entry.adoption_status === CandidateStatus.TENTATIVE;
   const material = MaterialBasisSchema.safeParse(entry.payload?.material_basis);
@@ -299,7 +292,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     ? items.map(({ item_id, body }) => ({ item_id, body }))
     : characterFields ? (characterFields.summary ?? "") : body;
   return {
-    header: { statusLabel, typeLabel, tone, closed, deferred },
+    header: { statusLabel, typeLabel, tone, closed },
     fulfillment: fulfilled
       ? entry.artifact_type === Kind.work_profile ? WORKBENCH.fulfilledProfile : WORKBENCH.fulfilledCharacter
       : null,
@@ -328,14 +321,13 @@ export type MaterialView = NonNullable<ReturnType<typeof candidateDecision>["mat
 
 export function groupDecisions(entries: AdoptionInboxEntry[]) {
   const current = new Map<string, AdoptionInboxEntry[]>();
-  const deferred = new Map<string, AdoptionInboxEntry[]>();
   const reference = new Map<string, AdoptionInboxEntry[]>();
   for (const entry of entries) {
     const focus = attentionView(entry);
-    const target = focus.historical ? reference : focus.deferred ? deferred : current;
+    const target = focus.historical ? reference : current;
     const family = target.get(entry.decision_group_ref) ?? [];
     family.push(entry);
     target.set(entry.decision_group_ref, family);
   }
-  return { current, deferred, reference };
+  return { current, reference };
 }

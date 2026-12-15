@@ -1,0 +1,91 @@
+// Design: docs/design/07-workbench-ui-contract.md §2.6，docs/design/ui/42-card-system.md 统一问答中的稿件
+import { MATERIALS as copy } from "./copy";
+import { attentionView, candidateBody, candidateDecision } from "./candidateDecision";
+import {
+  CandidateStatus,
+  type AdoptionInboxEntry as Entry,
+  type MaterialReference,
+} from "./schemas";
+
+export function label(entry: Entry) {
+  const title = entry.title || candidateDecision(entry, false).header.typeLabel;
+  return entry.draft_number ? title + " · " + copy.version(entry.draft_number) : title;
+}
+export const reference = (entry: Entry) => "artifact:" + entry.artifact_id;
+export function manuscript(entry: Entry) {
+  const original = entry.payload?.body;
+  return typeof original === "string" ? original : candidateBody(entry);
+}
+export function canQuote(entry: Entry) {
+  return (
+    entry.artifact_type === "prose_fragment" &&
+    typeof entry.payload?.body === "string" &&
+    entry.adoption_status === CandidateStatus.TENTATIVE &&
+    !attentionView(entry).historical
+  );
+}
+export function versions(current: Entry, sources: ReadonlyMap<string, Entry>) {
+  if (!current.draft_origin) return [current];
+  return Array.from(sources.values())
+    .filter((e) => e.draft_origin === current.draft_origin)
+    .sort((a, b) => (a.draft_number ?? 0) - (b.draft_number ?? 0));
+}
+export function materialReference(entry: Entry, selection?: [number, number]): MaterialReference {
+  const request = { source_turn_ref: entry.source_turn_ref, candidate_ref: reference(entry) };
+  if (!selection) return request;
+  const body = manuscript(entry);
+  const offset = (i: number) => new TextEncoder().encode(body.slice(0, i)).byteLength;
+  return { ...request, byte_range: [offset(selection[0]), offset(selection[1])] };
+}
+export function availableMaterial(ref: MaterialReference, sources?: ReadonlyMap<string, Entry>) {
+  const entry = sources?.get(ref.candidate_ref);
+  return entry && canQuote(entry) && ref.source_turn_ref === entry.source_turn_ref
+    ? entry
+    : undefined;
+}
+
+export type Difference = { before: string; after: string; leading: string; trailing: string };
+// 按整行核对，保留原字、空行和换行符。相同段落作为锚点，分开呈现不相邻的修改。
+function lines(text: string) {
+  return text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? [];
+}
+function neighbor(parts: string[], i: number, step: number) {
+  const from = i;
+  while (i >= 0 && i < parts.length && !parts[i].trim()) i += step;
+  return step < 0
+    ? parts.slice(Math.max(0, i), from + 1).join("")
+    : parts.slice(from, i + 1).join("");
+}
+export function compareDrafts(before: string, after: string): Difference[] {
+  const left = lines(before),
+    right = lines(after);
+  const indices = new Map<string, number[]>();
+  right.forEach((line, i) => {
+    if (!line.trim()) return;
+    const at = indices.get(line) ?? [];
+    at.push(i);
+    indices.set(line, at);
+  });
+  const result: Difference[] = [];
+  let a = 0,
+    b = 0;
+  function change(x: number, y: number) {
+    const original = left.slice(a, x).join(""),
+      replacement = right.slice(b, y).join("");
+    if (original !== replacement)
+      result.push({
+        before: original,
+        after: replacement,
+        leading: neighbor(right, b - 1, -1),
+        trailing: neighbor(right, y, 1),
+      });
+    a = x + 1;
+    b = y + 1;
+  }
+  left.forEach((line, i) => {
+    const match = indices.get(line)?.find((j) => j >= b);
+    if (match !== undefined) change(i, match);
+  });
+  change(left.length, right.length);
+  return result;
+}

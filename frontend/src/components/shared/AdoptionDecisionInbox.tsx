@@ -39,12 +39,12 @@ function DecisionVersions({
   );
 }
 
-// 只按服务端确认的修订关系分组，每份稿件保留独立的裁决入口。
+// 只按服务端确认的修订关系分组，各稿仍保留真实的来源。
 export function AdoptionDecisionInbox({
   entries,
   ...props
 }: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
-  const { current, reference, deferred } = groupDecisions(entries);
+  const { current, reference } = groupDecisions(entries);
   const groups = (byDecision: Map<string, AdoptionInboxEntry[]>) => {
     return [...byDecision.entries()].map(([key, family]) => (
       <DecisionVersions key={key} entries={family} {...props} />
@@ -54,12 +54,6 @@ export function AdoptionDecisionInbox({
   return (
     <div className={styles.cardsStack}>
       {current.size ? groups(current) : <p className={styles.decisionEmpty}>{ARCHIVE.currentDecisionsEmpty}</p>}
-      {deferred.size > 0 && (
-        <details className={styles.decisionGroup}>
-          <summary>{ARCHIVE.deferredCandidates([...deferred.values()].flat().length)}</summary>
-          {groups(deferred)}
-        </details>
-      )}
       {reference.size > 0 && (
         <details className={styles.decisionGroup}>
           <summary>{ARCHIVE.referenceCandidates([...reference.values()].flat().length)}</summary>

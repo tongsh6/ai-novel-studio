@@ -99,7 +99,7 @@ describe("AdoptionCards", () => {
     const closed: AdoptionInboxEntry = {
       ...candidate, attention_reason: "author_resolved_by_successor",
       author_attention: {
-        action_id: close.action_id, action_type: "close_candidate", deferred: false,
+        action_id: close.action_id, action_type: "close_candidate",
         revision: 1, decision_ref: "interaction:closure", session_id: "session-1", solution,
       },
       available_actions: [{
@@ -114,31 +114,6 @@ describe("AdoptionCards", () => {
     expect(html).toContain("重新讨论");
     expect(html).not.toContain("创建本章正文。");
     expect(html.match(/<button\b/g)).toHaveLength(1);
-  });
-
-  it("separates author-deferred candidates from historical references and preserves their actual actions", () => {
-    const deferred: AdoptionInboxEntry = {
-      ...candidate,
-      artifact_id: "paused",
-      decision_group_ref: "artifact:paused",
-      attention_reason: "author_deferred",
-      title: "待以后处理",
-      payload: { body: "仍然保留的原稿。" },
-      available_actions: [{
-        action_id: "resume_candidate:paused:interaction:real",
-        action_type: "resume_candidate", target_ref: "paused",
-        source_turn_ref: candidate.source_turn_ref, enabled: true,
-      }],
-    };
-    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
-      entries: [candidate, deferred], onAction: vi.fn(), compact: true,
-    }));
-    expect(html).toContain("已暂缓（1 份）");
-    expect(html).toContain("已暂缓 · 尚未采纳");
-    expect(html).toContain("恢复待处理");
-    expect(html).toContain("仍然保留的原稿。");
-    expect(html).not.toContain("历史参考（1 份）");
-    expect(markup([deferred], true)).not.toContain("<button");
   });
 
   it("groups actual revision siblings without hiding independent decisions and keeps occupied references discussion-only", () => {
@@ -534,12 +509,12 @@ describe("AdoptionCards", () => {
     }
   });
 
-  it("only offers actual available author actions, in both discussion and archive", () => {
+  it("keeps an eligible candidate readable without a second accept action", () => {
     for (const compact of [false, true]) {
       const html = markup([candidate], false, compact);
       expect(html).toContain("雪落无声。");
       expect(html).toContain("待采纳");
-      expect(html).toContain("<button");
+      expect(html).not.toContain("<button");
       expect(html).not.toContain("修改后采纳");
       expect(html).not.toContain("舍弃");
       expect(markup([{ ...candidate, available_actions: [] }], false, compact)).not.toContain(
@@ -628,7 +603,7 @@ describe("AdoptionCards", () => {
       ...candidate,
       payload: { ...candidate.payload, schema_version: "server-owned-future-version" },
     };
-    expect(markup([next])).toContain("<button");
+    expect(markup([next])).not.toContain("<button");
     expect(markup([next])).not.toContain("请重新提出或舍弃");
     const unavailable = { ...candidate, available_actions: [] };
     expect(markup([unavailable])).toContain("请重新提出或舍弃");
@@ -765,7 +740,7 @@ describe("AdoptionCards", () => {
     expect(pending).toContain("采纳前须确认共同结构规划已采纳");
     expect(pending).toContain("无需等待其他正文候选");
     expect(pending).toContain("雪落无声。");
-    expect(pending).toContain("<button");
+    expect(pending).not.toContain("<button");
     expect(pending).not.toContain("shared-private-id");
   });
 

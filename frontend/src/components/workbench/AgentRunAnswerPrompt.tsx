@@ -1,14 +1,9 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { useId, useState } from "react";
+import { useId } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
-import {
-  AuthorChoiceType,
-  DraftDelivery,
-  QuestionResponseKind,
-  QuestionStatus,
-} from "../../lib/schemas";
-import { DRAFT_REVIEW, WORKBENCH } from "../../lib/copy";
+import { AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
+import { WORKBENCH } from "../../lib/copy";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
 import styles from "./AgentRunAnswerPrompt.module.css";
@@ -16,7 +11,6 @@ import styles from "./AgentRunAnswerPrompt.module.css";
 type Action = NonNullable<WireTurnResult["available_actions"]>[number];
 
 type Question = NonNullable<WireTurnResult["author_question"]>;
-type Delivery = keyof typeof DraftDelivery;
 type AnswerProps = {
   disabled: boolean;
   reply: string;
@@ -26,7 +20,6 @@ type AnswerProps = {
 
 // 只使用本题本版本的动作。显示原话和模型给出的选项，都不会改变答复的用途。
 class AnswerOffer {
-  readonly deliveries;
   readonly choices;
   readonly deferred;
   readonly inquire;
@@ -37,13 +30,10 @@ class AnswerOffer {
   constructor(
     question: Question,
     available: Action[],
-    delivery: Delivery,
     waiting: boolean,
     progress?: AnswerProgress,
   ) {
-    const offered = available.filter((action) => AnswerOffer.matches(action, question));
-    this.deliveries = [...new Set(offered.flatMap((action) => action.delivery ?? []))];
-    const actions = offered.filter((action) => !action.delivery || action.delivery === delivery);
+    const actions = available.filter((action) => AnswerOffer.matches(action, question));
     const effects = new Map(question.options.map((o) => [o.value, o.effect]));
     this.choices = actions.filter(AnswerOffer.isChoice).map((action) => ({
       action,
@@ -93,48 +83,21 @@ class AnswerOffer {
         input: WORKBENCH.authorQuestionReplyPlaceholder,
         submit: WORKBENCH.authorQuestionReplyLabel,
       };
-    if (this.deliveries.length)
-      return {
-        badge: WORKBENCH.authorQuestionRequired,
-        input: WORKBENCH.laterAnswerHint,
-        submit: WORKBENCH.authorQuestionResume,
-      };
     return question.answer_scope ? WORKBENCH.trialAnswer : WORKBENCH.decisionAnswer;
   }
 }
 
 function AnswerOptions({
   offer,
-  delivery,
-  setDelivery,
   disabled,
   onAnswer,
 }: Pick<AnswerProps, "disabled" | "onAnswer"> & {
   offer: AnswerOffer;
-  delivery: Delivery;
-  setDelivery: (delivery: Delivery) => void;
 }) {
-  const { deliveries, choices } = offer;
+  const { choices } = offer;
   const explanationId = useId();
   return (
     <>
-      {deliveries.length > 0 && (
-        <div role="group" aria-label={DRAFT_REVIEW.delivery} className={styles.delivery}>
-          {deliveries.map((value) => (
-            <Button
-              variant="ghost"
-              size="sm"
-              key={value}
-              active={value === delivery}
-              aria-pressed={value === delivery}
-              disabled={disabled}
-              onClick={() => setDelivery(value)}
-            >
-              {value === DraftDelivery.preview ? DRAFT_REVIEW.trial : DRAFT_REVIEW.deliver}
-            </Button>
-          ))}
-        </div>
-      )}
       {choices.length > 0 && (
         <ul className={styles.choices}>
           {choices.map(({ action, effect }, index) => (
@@ -223,10 +186,9 @@ export function AgentRunAnswerPrompt({
   progress,
   ...answer
 }: AnswerProps & { result: WireTurnResult; waiting: boolean; progress?: AnswerProgress }) {
-  const [delivery, setDelivery] = useState<Delivery>(DraftDelivery.preview);
   const question = result.author_question;
   if (!question || question.status !== QuestionStatus.open) return null;
-  const offer = new AnswerOffer(question, result.available_actions ?? [], delivery, waiting, progress);
+  const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
   return (
     <div className={styles.prompt} role="group" aria-label={question.question}>
       <div className={styles.material}>
@@ -238,13 +200,7 @@ export function AgentRunAnswerPrompt({
           )}
         </div>
         <span className={styles.brief}>{question.question}</span>
-        <AnswerOptions
-          offer={offer}
-          delivery={delivery}
-          setDelivery={setDelivery}
-          disabled={answer.disabled}
-          onAnswer={answer.onAnswer}
-        />
+        <AnswerOptions offer={offer} disabled={answer.disabled} onAnswer={answer.onAnswer} />
       </div>
       <AnswerField offer={offer} {...answer} />
     </div>

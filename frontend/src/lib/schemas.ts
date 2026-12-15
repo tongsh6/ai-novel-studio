@@ -10,8 +10,8 @@ const CandidateStatusSchema = z.enum([
       "INVALIDATED",
       "ARCHIVED",
     ]);
-const CandidateFocusSchema = z.enum(["prose_creation_target_occupied", "author_deferred", "author_resolved_by_successor"]);
-const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "defer_candidate", "resume_candidate", "close_candidate", "join_revision", "separate_revision"]);
+const CandidateFocusSchema = z.enum(["prose_creation_target_occupied", "author_resolved_by_successor"]);
+const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "close_candidate", "join_revision", "separate_revision"]);
 export const CandidateStatus = CandidateStatusSchema.enum;
 export const CandidateFocus = CandidateFocusSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
@@ -77,7 +77,6 @@ export const AdoptionActionSchema = z.object({
   idempotency_key: z.string().optional(),
   solution: AdoptedSolutionSchema.optional(),
   also_close: z.array(OriginalIdentitySchema).min(1).optional(),
-  review: z.object({base_id:z.string(), also:z.array(OriginalIdentitySchema)}).optional(),
   changed_scopes: z.array(ChangedScopeSchema).optional(),
   discussion_reason: DiscussionReasonSchema.optional(),
 });
@@ -250,10 +249,8 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   attention_reason: CandidateFocusSchema.optional(),
   author_attention: z.object({
     action_id: z.string(),
-    action_type: CandidateActionSchema.extract(["defer_candidate", "resume_candidate", "close_candidate", "join_revision", "separate_revision"]),
+    action_type: CandidateActionSchema.extract(["close_candidate", "join_revision", "separate_revision"]),
     solution: AdoptedSolutionSchema.optional(),
-    deferred: z.boolean(),
-    review: z.object({ref:z.string(),viewing:z.string(),base:z.string()}).optional(),
     revision: z.number().int().positive(),
     decision_ref: z.string(),
     session_id: z.string(),
@@ -451,8 +448,6 @@ export type WorkDecisionAction = z.infer<typeof WorkDecisionActionSchema>;
 export type WorkDecision = z.infer<typeof WorkDecisionSchema>;
 export type WorkDecisionReceipt = z.infer<typeof WorkDecisionReceiptSchema>;
 
-const DraftDeliverySchema=z.enum(["preview","draft"]);
-export const DraftDelivery=DraftDeliverySchema.enum;
 export const TurnResultV3Schema = z
   .object({
     schema_version: z.string().optional(),
@@ -463,7 +458,6 @@ export const TurnResultV3Schema = z
     status: z.string(),
     assistant_message: z.object({
       text: z.string(),
-      review_ref:z.string().optional(),
       provider_call_ref: z.string().min(1).optional(),
     }),
     available_actions: z
@@ -480,7 +474,6 @@ export const TurnResultV3Schema = z
           question_ref: z.string().min(1).optional(),
           expected_goal_version: z.number().int().gte(1).optional(),
           response_kind: z.enum(QuestionResponseKind).optional(),
-          delivery:DraftDeliverySchema.optional(),
           label: z.string().min(1).optional(),
         }),
       )
@@ -602,7 +595,7 @@ export const AuthorActionResultSchema = z
     received: z.boolean(),
     action_status: z.enum([
       "adopted", "discarded", "already_resolved", "corrected",
-      "discussion_required", "discussion_started", "deferred", "resumed", "closed", "joined", "separated",
+      "discussion_required", "discussion_started", "closed", "joined", "separated",
     ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
@@ -613,32 +606,31 @@ export const AuthorActionResultSchema = z
   .catchall(z.unknown());
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
-const DraftPurposeSchema=z.enum(["consult","revise"]);
-export const DraftPurpose = DraftPurposeSchema.enum;
-const DraftRequestSchema=z.object({
-  source_turn_ref:z.string(),candidate_ref:z.string(),purpose:DraftPurposeSchema,
+export const MaterialReferenceSchema=z.object({
+  source_turn_ref:z.string().min(1), candidate_ref:z.string().startsWith("artifact:"), read_only:z.boolean().optional(),
   byte_range:z.tuple([z.number().int().nonnegative(),z.number().int().positive()]).optional(),
 });
-export type DraftRequest=z.infer<typeof DraftRequestSchema>;
+export type MaterialReference=z.infer<typeof MaterialReferenceSchema>;
 
-// 桌面只保存作者自己的输入和阅读位置。动作、原件、采纳状态均以重开后的查询为准。
-const ReviewPageSchema=z.object({
-  comment:z.string().optional(),selection:z.tuple([z.number(),z.number()]).optional(),
-  compare:z.string().nullable().optional(),top:z.number().optional(),changeTop:z.number().optional(),
-  editing:z.boolean().optional(),edit:z.string().optional()
-});
-const ReviewReadingSchema=z.object({viewing:z.string(),base:z.string()});
 export const QuestionWaitSchema=z.object({
   run_id:z.string().min(1),origin_ref:z.string().min(1),question:z.string().min(1),
   remaining:z.number().int().positive(),changed:z.boolean()
 });
 export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
-export const ReviewNotesSchema=z.object({
-  sessions:z.record(z.string(),z.object({reading:ReviewReadingSchema.nullable(),queue:z.array(z.string()),minimized:z.boolean().optional(),replies:z.record(z.string(),z.string()).optional()})),
-  pages:z.record(z.string(),ReviewPageSchema)
+// 本机只记作者尚未提交的输入、引用与阅读位置，动作资格来自作品当前查询。
+const ReadingPageSchema=z.object({
+  top:z.number().optional(),changeTop:z.number().optional(),
+  edit:z.union([z.string(),z.array(EditedProseItemSchema)]).optional(),
 });
-export type ReviewNotes=z.infer<typeof ReviewNotesSchema>;
-export type ReviewPage=z.infer<typeof ReviewPageSchema>;
+export const ComposerDraftsSchema=z.object({
+  sessions:z.record(z.string(),z.object({
+    text:z.string().optional(),reading:z.string().optional(),material:MaterialReferenceSchema.optional(),
+    replies:z.record(z.string(),z.string()).optional()
+  })),
+  pages:z.record(z.string(),ReadingPageSchema)
+});
+export type ComposerDrafts=z.infer<typeof ComposerDraftsSchema>;
+export type ReadingPage=z.infer<typeof ReadingPageSchema>;
 
 export const UserMessageSubmissionSchema = z
   .object({
@@ -648,7 +640,7 @@ export const UserMessageSubmissionSchema = z
     text: z.string().min(1),
     created_at: z.string(),
     run_mode: z.enum(["bounded", "durable"]).optional(),
-    draft_review: DraftRequestSchema.optional(),
+    material: MaterialReferenceSchema.optional(),
     command: z.enum(["steer", "author_choice"]).optional(),
     run_id: z.string().min(1).optional(),
     expected_goal_version: z.number().int().gte(1).optional(),
@@ -709,7 +701,6 @@ export type StructureCorrectionAction = z.infer<typeof StructureCorrectionAction
 const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
   also_close: true,
-  review: true,
   action_type: true,
   discussion_reason: true,
   changed_scopes: true,
@@ -726,16 +717,6 @@ const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
     action_type: z.literal(CandidateAction.discuss_candidate),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: AuthorEditSchema.optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.defer_candidate),
-    review: AdoptionActionSchema.shape.review,
-    payload: z.undefined().optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.resume_candidate),
-    review: AdoptionActionSchema.shape.review,
-    payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.enum([CandidateAction.join_revision, CandidateAction.separate_revision]),

@@ -1,0 +1,59 @@
+/* Design: docs/design/ui/41-workbench-layout.md §6.3 */
+.reader {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 40vh;
+  gap: var(--space-2);
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.prose {
+  white-space: pre-wrap;
+  user-select: text;
+  overflow-wrap: anywhere;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  line-height: 1.7;
+}
+.body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.tabs select {
+  max-width: 100%;
+  color: inherit;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+.change + .change {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+.change div {
+  display: flex;
+  gap: var(--space-3);
+  margin-block: var(--space-1);
+}
+.change span {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--fg-secondary);
+}
+.change del {
+  text-decoration: none;
+  color: var(--fg-secondary);
+}
+.change ins {
+  text-decoration: none;
+  background: var(--accent-bg);
+}

@@ -7,11 +7,11 @@
   background-color: var(--surface-canvas);
 }
 
-.dock[data-review="true"] {
+.dock[data-reading="true"] {
   max-height: calc(100vh - var(--size-topbar) - var(--space-6));
   overflow-y: auto;
 }
-.dock[data-review="true"] .requiredQuestion {
+.dock[data-reading="true"] .requiredQuestion {
   flex-shrink: 0;
   max-height: 44vh;
 }
@@ -31,31 +31,14 @@
   display: flex;
 }
 
-.questionMaterials {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 40vh;
-  gap: var(--space-2);
-}
-.materialTabs {
+.attachment {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-2);
+  align-items: center;
+  padding-inline: var(--space-3);
   font-size: var(--text-sm);
-}
-.materialProse {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  line-height: 1.7;
-}
-.materialBody {
-  min-height: 0;
-  overflow-y: auto;
+  color: var(--fg-secondary);
 }
 
 .answerControls {

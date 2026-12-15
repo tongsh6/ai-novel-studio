@@ -1,10 +1,10 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
 import type { Channel } from "phoenix";
-import { Check, Pencil, X } from "lucide-react";
+import { Pencil } from "lucide-react";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import { candidateDecision, changeLabel, characterFieldValue, originalText, CHARACTER_BIOGRAPHY } from "../../lib/candidateDecision";
-import { DRAFT_REVIEW, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
+import { MATERIALS, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
 import { AdoptionEditor } from "./AdoptionEditor";
@@ -27,6 +27,7 @@ export interface AdoptionCardCallbacks {
   pendingActionKey?: string | null;
   readOnly?: boolean;
   compact?: boolean;
+  disabled?: boolean;
   onAction?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
@@ -41,10 +42,10 @@ export function AdoptionCards({
   if (entries.length === 0) return null;
   return (
     <div className={styles.cardsStack}>
-      {entries.map((entry) => entry.draft_number && props.onReview ? (
+      {entries.map((entry) => props.onReview && !props.compact ? (
         <div className={styles.record} key={entry.artifact_id}>
-          <span>{entry.title} · {DRAFT_REVIEW.version(entry.draft_number)} · {candidateDecision(entry,false).header.statusLabel}</span>
-          <Button size="sm" variant="ghost" onClick={()=>props.onReview?.(entry)}>{DRAFT_REVIEW.original}</Button>
+          <span>{entry.title}{entry.draft_number ? " · " + MATERIALS.version(entry.draft_number) : ""} · {candidateDecision(entry,false).header.statusLabel}</span>
+          <Button size="sm" variant="ghost" disabled={props.disabled} onClick={()=>props.onReview?.(entry)}>{MATERIALS.original}</Button>
         </div>
       ) : (
         <AdoptionCard
@@ -87,6 +88,7 @@ function DraftOrigin({ entry, sources }: {
 
 function AdoptionCard({
   entry,
+  onReview,
   editing,
   draftSources,
   busy,
@@ -102,8 +104,8 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const {
-    header: { statusLabel, typeLabel, tone, closed, deferred }, fulfillment,
-    actions: { accept, edit, discard, discuss, discussEdit, attention, comparison, closureActions, deferredAction, joining },
+    header: { statusLabel, typeLabel, tone, closed }, fulfillment,
+    actions: { edit, discuss, discussEdit, comparison, closureActions, joining },
     staleCharacter, staleSetting, pending, notice, proseNotice,
     executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
     replacement, body, items, formatting, isProse, materials, editValue,
@@ -129,7 +131,7 @@ function AdoptionCard({
         </time>
       </div>
       {fulfillment && <div className={styles.effect}>{fulfillment}</div>}
-      {deferred && <div className={styles.effect}>{WORKBENCH.adoptionDeferredEffect}</div>}
+      {onReview && entry.draft_number && <Button size="sm" variant="ghost" onClick={()=>onReview(entry)}>{MATERIALS.original}</Button>}
       <DraftOrigin entry={entry} sources={draftSources} />
       {comparison && draft === null && (
         <div className={styles.actions}>
@@ -258,20 +260,8 @@ function AdoptionCard({
             </div>
           )}
           {discuss && editing?.discussionBlock && <div className={styles.effect}>{editing.discussionBlock}</div>}
-          {(accept || edit || discard || discuss || attention || closureActions.length > 0) && (
+          {(edit || discuss || closureActions.length > 0) && (
             <div className={styles.actions}>
-              {accept && (
-                <Button
-                  variant="accent"
-                  size="sm"
-                  loading={busy}
-                  disabled={actionInProgress}
-                  leadingIcon={<Check size={14} aria-hidden="true" />}
-                  onClick={() => onAction?.(accept)}
-                >
-                  {WORKBENCH.adoptionAccept}
-                </Button>
-              )}
               {edit && (
                 <Button
                   variant="secondary"
@@ -294,33 +284,12 @@ function AdoptionCard({
                   {WORKBENCH.adoptionDiscussCandidate}
                 </Button>
               )}
-              {attention && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={actionInProgress}
-                  onClick={() => onAction?.(attention)}
-                >
-                  {deferredAction ? WORKBENCH.adoptionDefer : WORKBENCH.adoptionResume}
-                </Button>
-              )}
               {closureActions.map((action) => (
                 <Button key={action.action_id} variant="secondary" size="sm"
                   disabled={actionInProgress} onClick={() => onAction?.(action)}>
                   {WORKBENCH.adoptionCloseWith(action.solution!.title, action.solution!.source_delivered_at)}
                 </Button>
               ))}
-              {discard && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={actionInProgress}
-                  leadingIcon={<X size={14} aria-hidden="true" />}
-                  onClick={() => onAction?.(discard)}
-                >
-                  {WORKBENCH.adoptionDiscard}
-                </Button>
-              )}
             </div>
           )}
         </>

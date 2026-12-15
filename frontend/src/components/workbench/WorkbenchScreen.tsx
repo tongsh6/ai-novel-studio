@@ -37,10 +37,9 @@ import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
 import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
-import { useDraftReview } from "../../hooks/useDraftReview";
-import { DRAFT_REVIEW } from "../../lib/copy";
-import { LaterDrafts } from "../archive/DecisionShelf";
-import { AuthorChoiceType, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type DraftRequest, type AdoptionInboxEntry } from "../../lib/schemas";
+import { availableMaterial, reference } from "../../lib/manuscript";
+import { useComposerDrafts } from "../../hooks/useComposerDrafts";
+import { AuthorChoiceType, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -93,8 +92,6 @@ export function WorkbenchScreen() {
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
 
   // Scoped drafts & submission state
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [candidateEdits, setCandidateEdits] = useState<Record<string, AdoptionEdit>>({});
   const [sendingScopes, setSendingScopes] = useState<string[]>([]);
   const [pendingActions, setPendingActions] = useState<Record<string, AuthorDecisionAction>>({});
   const decisionOwners = useRef(
@@ -153,41 +150,28 @@ export function WorkbenchScreen() {
   const factsReady =
     socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
 
-  const manuscripts=useDraftReview(workId,sessionId,draftSources,!!snapshot&&!readOnlySession);
+  const manuscripts = useComposerDrafts(workId,sessionId);
   const openDraft=(entry:AdoptionInboxEntry)=>{
-    manuscripts.open(entry);
+    manuscripts.open(reference(entry));
     setDrawerOpen(false);
   };
   const decisions = useWorkDecisions(channel,workId,sessionId,factsReady && !readOnlySession);
   const receiptDecisions=useDecisionReceipts(decisions,messages);
   const draftKey = JSON.stringify([workId, sessionId]);
-  const inputText = drafts[draftKey] ?? "";
-  const setInputText = useCallback(
-    (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text })),
-    [draftKey],
-  );
+  const {inputText,setInputText} = manuscripts;
   const sending = sendingScopes.includes(draftKey);
   const pendingAction = workId ? pendingActions[workId] : undefined;
   const pendingActionKey = pendingAction?.target_ref ?? null;
 
   // 作者编辑属于作品中的原稿。档案和对话里的同一份稿件共享改句。
-  const editKey = (id: string) => JSON.stringify([workId, id]);
   const discussionBlock = runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
     ? WORKBENCH.discussionWaiting
     : runtime.runtimeState?.runtime_live || sending
       ? WORKBENCH.discussionBusy
       : inputText.trim() ? WORKBENCH.discussionHasDraft : null;
   const editing: CandidateEditing = {
-    draftFor: (id) => manuscripts.pages[id]?.edit ?? candidateEdits[editKey(id)],
-    change: (id, draft) => {
-      const key = editKey(id);
-      setCandidateEdits((previous) => {
-        const next = { ...previous };
-        if (draft === null) delete next[key];
-        else next[key] = draft;
-        return next;
-      });
-    },
+    draftFor: (id) => manuscripts.pages[id]?.edit,
+    change: manuscripts.changeEdit,
     discussionBlock,
   };
   const originals = statusNotice && typeof statusNotice !== "string" && factsReady && !readOnlySession
@@ -218,7 +202,7 @@ export function WorkbenchScreen() {
     [readOnlySession, runtime.agentRunState, snapshot, manuscripts.replies],
   );
 
-  const canSend = factsReady && runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
+  const canSend = manuscripts.ready && factsReady && runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
   const canCompact =
     factsReady &&
     runtime.runtimeKnown &&
@@ -307,9 +291,10 @@ export function WorkbenchScreen() {
     actionId: string;
     candidateRef?: string | null;
     text: string;
-  },review?:{request:DraftRequest;text:string}) => {
-    const text = review?.text ?? answer?.text ?? inputText;
-    if(review&&runtime.agentRunState?.runtime_live)return;
+  }) => {
+    const text = answer?.text ?? inputText;
+    const material = manuscripts.material;
+    if (!answer && material && (runtime.agentRunState?.runtime_live || !availableMaterial(material,draftSources))) return;
     const questionTurn = answer
       ? openQuestions.find(
           ({ result }) => result.author_question?.question_ref === answer.questionRef,
@@ -370,15 +355,10 @@ export function WorkbenchScreen() {
           runtime.agentRunState.goal.version,
         );
       } else {
-        await sendMessage(channel, text, workId, sessionId, turnId,review?.request);
+        await sendMessage(channel, text, workId, sessionId, turnId,material);
       }
 
-      if(review){
-        const base=draftSources.get(review.request.candidate_ref);
-        if(base)manuscripts.sent(base.artifact_id,text);
-        return;
-      }
-      setDrafts((prev)=>prev[draftKey]===text?{...prev,[draftKey]:""}:prev);
+      manuscripts.sent(text,material);
     } catch (err) {
       if (navigation.current === request) {
         if(answer)void refreshSessionFacts(queryClient,workId);
@@ -492,27 +472,14 @@ export function WorkbenchScreen() {
       );
       if (feedback && editedContent !== undefined && (feedback.followDiscussion || feedback.resolved)) {
         manuscripts.clearEdit(action.target_ref,editedContent);
-        const key = editKey(action.target_ref);
-        setCandidateEdits((previous) => {
-          if (previous[key] !== editedContent) return previous;
-          const next = { ...previous };
-          delete next[key];
-          return next;
-        });
       }
       if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
         setStatusNotice(feedback.resolved === "adopted"
           ? { message: feedback.notice, adoptedId: action.target_ref }
           : feedback.notice);
-        if(feedback.resolved)manuscripts.complete(action.target_ref);
-        if(feedback.focus && "review" in action && action.review){
-          const resumed=feedback.focus==="resumed";
-          manuscripts.show(resumed?{viewing:action.target_ref,base:action.review.base_id}:null,resumed);
-          setDrawerOpen(false);
-          setStatusNotice(resumed?DRAFT_REVIEW.ready:DRAFT_REVIEW.paused(1+action.review.also.length));
-        }
-        if (feedback.followDiscussion) {
-          manuscripts.show(null);
+        if (feedback.resolved && manuscripts.reading==="artifact:"+action.target_ref) manuscripts.open();
+        if(feedback.followDiscussion){
+          manuscripts.open();
           setDrawerOpen(false);
           setFollowLatestRequest((value) => value + 1);
         }
@@ -530,7 +497,6 @@ export function WorkbenchScreen() {
   };
 
   const live=!!runtime.runtimeState?.runtime_live;
-  const reviewBusy=!!pendingAction||sending||!canSend;
   const wait=snapshot?.question_wait;
   const recoverable=wait&&!readOnlySession&&runtime.runtimeKnown&&(!live||
     (wait.changed&&runtime.agentRunState?.run_id===wait.run_id&&runtime.agentRunState.status==="awaiting_author"));
@@ -539,9 +505,6 @@ export function WorkbenchScreen() {
   const current = openQuestions[0];
   const skip = current?.skip;
   const skipCurrent = skip ? () => void handleQuestionControl(current.runId, skip) : undefined;
-  const later=[...manuscripts.book.later].filter(([ref])=>!openQuestions.some(q=>q.result.author_question?.later_ref===ref));
-  const laterDrafts=later.length?<LaterDrafts groups={later} book={manuscripts.book} disabled={reviewBusy||live} openDraft={openDraft}
-    onResume={action=>void handleAuthorDecision(action)}/>:null;
 
   const handleSubmitWorkDialog = async () => {
     const trimmed = workTitleInput.trim();
@@ -660,7 +623,7 @@ export function WorkbenchScreen() {
         <section className={styles.leftColumn}>
           <ConversationTimeline
             interruptedRunId={recoverable?wait.run_id:undefined}
-            onReview={manuscripts.ready?openDraft:undefined}
+            onReview={openDraft}
             decisions={receiptDecisions}
             channel={channel}
             workId={workId}
@@ -680,8 +643,6 @@ export function WorkbenchScreen() {
             messages={messages}
             adoptionsByInteraction={adoptionsByInteraction}
             draftSources={draftSources}
-            pendingActionKey={pendingActionKey}
-            editing={readOnlySession ? undefined : editing}
             isRunning={runtime.isRunning}
             runtimeRunId={runtime.agentRunState?.run_id ?? null}
             runtimeEvents={runtime.agentEvents}
@@ -703,13 +664,10 @@ export function WorkbenchScreen() {
               setInputText(prompt);
               composerRef.current?.focus();
             }}
-            onAdoption={(action, body) => void handleAuthorDecision(action, body)}
           />
 
           <ComposerDock
-            manuscripts={{controller:manuscripts,channel,workId,live,disabled:reviewBusy,readOnly:readOnlySession,
-              onStop:()=>void handleCancel(),onAction:(action,edited)=>void handleAuthorDecision(action,edited),
-              onSend:(request,text)=>void handleSend(undefined,{request,text})}}
+            manuscripts={{controller:manuscripts,channel,workId}}
             draftSources={draftSources}
             composerRef={composerRef}
             inputText={inputText}
@@ -741,7 +699,6 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
-            laterDrafts={laterDrafts}
             onReview={manuscripts.ready?openDraft:undefined}
             key={workId}
             readOnlySession={readOnlySession}

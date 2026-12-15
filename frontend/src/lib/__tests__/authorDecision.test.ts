@@ -194,7 +194,7 @@ describe("author decision wait follows real scoped facts", () => {
       ...current.inbox_pending_adoptions[0],
       attention_reason: "author_resolved_by_successor",
       author_attention: { action_id: close.action_id, action_type: "close_candidate",
-        deferred: false, revision: 1, decision_ref: "interaction:closure", session_id: "s1", solution },
+        revision: 1, decision_ref: "interaction:closure", session_id: "s1", solution },
     };
     current.inbox_current_decision_count = 1;
     setServer(current);
@@ -211,9 +211,8 @@ describe("author decision wait follows real scoped facts", () => {
     const { w, client, start, setServer } = setup();
     const solution = { artifact_ref: "artifact:final", title: "阿芦",
       decision_ref: "interaction:adopted", source_delivered_at: "2026-12-11T12:00:00Z" };
-    const originals = ["parent", "root", "paused", "editing", "branch"].map((id) => ({
+    const originals = ["parent", "root", "editing", "branch"].map((id) => ({
       ...entry(id, "TENTATIVE"), title: "阿芦",
-      attention_reason: id === "paused" ? "author_deferred" as const : undefined,
       available_actions: id === "branch" ? [] : [{ ...action(id, "close_candidate"), solution }],
     }));
     const offers = closuresAfterAdoption(originals, "final", (id) => id === "editing" ? "" : undefined);
@@ -232,44 +231,13 @@ describe("author decision wait follows real scoped facts", () => {
     current.inbox_pending_adoptions = offers.map(({ original, action }, index) => complete || index === 0
       ? { ...original, available_actions: [], attention_reason: "author_resolved_by_successor",
         author_attention: { action_id: action.action_id, action_type: "close_candidate", solution,
-          deferred: false, revision: 1, decision_ref: "interaction:" + index, session_id: "s1" } }
+          revision: 1, decision_ref: "interaction:" + index, session_id: "s1" } }
       : original);
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
     expect(await result).toEqual({
       notice: complete ? WORKBENCH.adoptionClosedNotice : WORKBENCH.adoptionUnknownNotice,
-      followDiscussion: false,
-    });
-    expect(w.actionFrames()).toHaveLength(1);
-  });
-
-  it("recovers an actual attention choice without treating the candidate as adopted or sending a model turn", async () => {
-    const { w, client, start, setServer } = setup();
-    const defer = action("a", "defer_candidate");
-    const result = start(defer);
-    expect(w.actionFrames()[0].payload).toMatchObject({ action: {
-      action_type: "defer_candidate", target_ref: "a",
-    } });
-    expect(w.actionFrames()[0].payload).not.toHaveProperty("action.discussion_submission_id");
-    w.disconnect();
-    await Promise.resolve();
-    const current = snapshot();
-    current.inbox_pending_adoptions[0] = {
-      ...current.inbox_pending_adoptions[0],
-      attention_reason: "author_deferred",
-      author_attention: {
-        action_id: defer.action_id, action_type: "defer_candidate", deferred: true,
-        revision: 1, decision_ref: "interaction:attention", session_id: "s1",
-      },
-    };
-    current.inbox_current_decision_count = 1;
-    setServer(current);
-    w.rejoin();
-    await refreshSessionFacts(client, "w1");
-    expect(await result).toEqual({
-      notice: WORKBENCH.adoptionDeferredNotice,
-      focus: "deferred",
       followDiscussion: false,
     });
     expect(w.actionFrames()).toHaveLength(1);

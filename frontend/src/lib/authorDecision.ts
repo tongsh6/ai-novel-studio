@@ -27,7 +27,6 @@ type SessionPages = InfiniteData<WorkspaceSessionSnapshot | WorkspaceSessionTran
 type DecisionFeedback = {
   notice: string;
   followDiscussion: boolean;
-  focus?: "deferred"|"resumed";
   resolved?: "adopted" | "discarded" | "already_resolved";
 };
 
@@ -72,8 +71,6 @@ function adoptionFeedback(status: AuthorActionResult["action_status"]): Decision
   const notices = {
     adopted: WORKBENCH.adoptionAdoptedNotice,
     discarded: WORKBENCH.adoptionDiscardedNotice,
-    deferred: WORKBENCH.adoptionDeferredNotice,
-    resumed: WORKBENCH.adoptionResumedNotice,
     closed: WORKBENCH.adoptionClosedNotice,
     joined: WORKBENCH.joinedRevision,
     separated: WORKBENCH.separatedRevision,
@@ -82,7 +79,6 @@ function adoptionFeedback(status: AuthorActionResult["action_status"]): Decision
     corrected: WORKBENCH.adoptionUnknownNotice,
   };
   const feedback = noticeOnly(notices[status]);
-  if(status==="deferred"||status==="resumed")feedback.focus=status;
   if (status === "adopted" || status === "already_resolved" || status === "discarded") {
     feedback.resolved = status;
   }
@@ -156,24 +152,11 @@ function recoveredAdoption(
     });
     return complete ? adoptionFeedback("closed") : null;
   }
-  if (action.action_type === CandidateAction.defer_candidate || action.action_type === CandidateAction.resume_candidate ||
-      action.action_type === CandidateAction.join_revision || action.action_type === CandidateAction.separate_revision) {
+  if (action.action_type === CandidateAction.join_revision || action.action_type === CandidateAction.separate_revision) {
     const attention = snapshot.inbox_pending_adoptions.find(matches)?.author_attention;
-    if (attention?.session_id === snapshot.session.id &&
-        attention.action_id === action.action_id &&
-        attention.action_type === action.action_type &&
-        attention.deferred === (action.action_type === CandidateAction.defer_candidate)) {
-      if(action.review){
-        const batch=attention.review;
-        if(!batch || batch.base!==action.review.base_id || batch.viewing!==action.target_ref ||
-            !action.review.also.every(other=>snapshot.inbox_pending_adoptions.some(entry=>
-              entry.artifact_id===other.target_ref&&entry.source_turn_ref===other.source_turn_ref&&
-              entry.author_attention?.action_id===other.action_id&&entry.author_attention.review?.ref===batch.ref)))return null;
-      }
-      if (action.action_type === CandidateAction.join_revision) return adoptionFeedback("joined");
-      if (action.action_type === CandidateAction.separate_revision) return adoptionFeedback("separated");
-      return adoptionFeedback(attention.deferred ? "deferred" : "resumed");
-    }
+    if (attention?.session_id !== snapshot.session.id || attention.action_id !== action.action_id ||
+        attention.action_type !== action.action_type) return null;
+    return adoptionFeedback(action.action_type === CandidateAction.join_revision ? "joined" : "separated");
   }
 
   const resolved = snapshot.inbox_resolved_adoptions.find(matches);
