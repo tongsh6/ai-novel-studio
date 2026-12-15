@@ -394,6 +394,10 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **doing · 设计审查 · 基线 `44b0f3a7`。** 作者确认主 Agent 发起的交互只保留统一问答，采纳只是决定的业务效果；长文材料在原工作台共享阅读，底部轻量回答；明确自然语言与快捷选择同等有效，不二次确认。保留 P1 原九项判据、已定取舍与稍后决定、连续创作和所有未闭环义务。产品裁决写入 [愿景](../../docs/design/00-vision-and-engineering-roadmap.md#22-ai-引导式创作)、[VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[07](../../docs/design/07-workbench-ui-contract.md#统一创作决策问答)，运行技术建议见 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)，补充验收见 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。本节不是已实现/已验收声明；具体调用和事务契约待定稿。12-14 的原检查点保留为证据，下一实施按本节。
 
+**2026-12-15 取消独立候选业务概念，作者已确认，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。只读审计基线 `6028dbfe`。当前 `AgentTools.exec_propose` 默认要求采纳，`AuthoringAgent` 将产物放入 pending，`AuthorQuestionTool.bind_options` 再按作品收件箱绑定。撤除这条依赖时须覆盖工具回执、档案读取、问答与自然语言办理、正文续改、会话恢复、上下文供给、人物补查及明确暂缓的接续。保留正式记忆更新、版本保护、作者直接操作与真实回执。旧清单中的身份和来路归属实际交付版本。
+
+**建议优先核对的场景（未验）。** 同组两人，第一人手改后确认，第二人继续讨论。主对话明确回改第一人，停止并重开后接回第二人，舍弃第二人。预期只写入更新后的第一人一次，讨论和中断均不提前写入，不产生额外待办。先核现有会话记录能否在没有开放题目时保留这组进度，未决定新增实体或变更 CP 编排。
+
 **实际缺口与改造清单（设计建议）**
 
 | 现役落点 | 核定与目标 |
