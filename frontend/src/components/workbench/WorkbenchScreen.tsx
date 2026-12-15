@@ -39,7 +39,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -342,7 +342,11 @@ export function WorkbenchScreen() {
             text,
           },
         });
-        manuscripts.changeReply(q.origin_ref??q.question_ref,"",text);
+        manuscripts.answered(
+          q.origin_ref ?? q.question_ref,
+          text,
+          action.response_kind === QuestionResponseKind.inquire ? undefined : q.material_refs,
+        );
         return;
       } else if (runtime.agentRunState?.runtime_live === true) {
         await sendSteerMessage(

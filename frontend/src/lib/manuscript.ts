@@ -75,6 +75,11 @@ export function compareDrafts(before: string, after: string): Difference[] {
   let a = 0,
     b = 0;
   function change(x: number, y: number) {
+    // 两稿共有的段间空行保留在上下文里，避免把整行空白标成改写。
+    while (a < x && b < y && left[a] === right[b] && !left[a].trim()) {
+      a++;
+      b++;
+    }
     const original = left.slice(a, x).join(""),
       replacement = right.slice(b, y).join("");
     if (original !== replacement)

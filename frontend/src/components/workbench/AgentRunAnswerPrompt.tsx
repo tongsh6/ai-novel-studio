@@ -1,9 +1,10 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
 import { WORKBENCH } from "../../lib/copy";
+import { isImeComposing } from "../../lib/ime";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { Badge, Button, Textarea } from "../ui";
 import styles from "./AgentRunAnswerPrompt.module.css";
@@ -140,12 +141,18 @@ function AnswerField({
   return (
     <div className={styles.reply}>
       <Textarea
-        rows={2}
+        rows={1}
         aria-label={required ? copy.input : WORKBENCH.authorQuestionReplyLabel}
         placeholder={copy.input}
         value={reply}
         disabled={disabled}
         onChange={(event) => onReplyChange(event.target.value)}
+        onKeyDown={(event) => {
+          // 查证和正式答复共用文字时，保留两种显式提交，回车只换行。
+          if (event.key !== "Enter" || event.shiftKey || isImeComposing(event) || inquire) return;
+          event.preventDefault();
+          if (!cannotSubmit) onAnswer(freeText, reply);
+        }}
       />
       {deferred && (
         <Button
@@ -169,7 +176,7 @@ function AnswerField({
         </Button>
       )}
       <Button
-        variant={required ? "primary" : "secondary"}
+        variant={cannotSubmit ? "ghost" : "primary"}
         size="sm"
         disabled={cannotSubmit}
         onClick={() => onAnswer(freeText, reply)}
@@ -184,8 +191,14 @@ export function AgentRunAnswerPrompt({
   result,
   waiting,
   progress,
+  tools,
   ...answer
-}: AnswerProps & { result: WireTurnResult; waiting: boolean; progress?: AnswerProgress }) {
+}: AnswerProps & {
+  result: WireTurnResult;
+  waiting: boolean;
+  progress?: AnswerProgress;
+  tools?: ReactNode;
+}) {
   const question = result.author_question;
   if (!question || question.status !== QuestionStatus.open) return null;
   const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
@@ -194,12 +207,13 @@ export function AgentRunAnswerPrompt({
       <div className={styles.material}>
         <div className={styles.head}>
           <Badge tone="tentative">{offer.copy.badge}</Badge>
-          {offer.copy.hint && <span className={styles.hint}>{offer.copy.hint}</span>}
-          {question.later_statement && question.later_statement !== question.question && (
-            <span className={styles.hint}>{question.later_statement}</span>
-          )}
+          <span className={styles.brief}>{question.question}</span>
+          {tools && <div className={styles.tools}>{tools}</div>}
         </div>
-        <span className={styles.brief}>{question.question}</span>
+        {offer.copy.hint && <span className={styles.hint}>{offer.copy.hint}</span>}
+        {question.later_statement && question.later_statement !== question.question && (
+          <span className={styles.hint}>{question.later_statement}</span>
+        )}
         <AnswerOptions offer={offer} disabled={answer.disabled} onAnswer={answer.onAnswer} />
       </div>
       <AnswerField offer={offer} {...answer} />

@@ -5,7 +5,7 @@ import { useId, useState, type RefObject } from "react";
 import type { OriginalOffer } from "../../lib/authorDecision";
 import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
 
-import { Send, Square } from "lucide-react";
+import { Ellipsis, Send, Square } from "lucide-react";
 import type {
   AdoptionInboxEntry,
   AgentRuntimeState,
@@ -15,7 +15,16 @@ import type {
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
-import { Banner, Button } from "../ui";
+import {
+  Banner,
+  Button,
+  IconButton,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
 import { MaterialReader, type ReaderContext } from "./MaterialReader";
 import { availableMaterial, label } from "../../lib/manuscript";
@@ -80,7 +89,6 @@ function useQuestionFocus(
   let hint: string | null = null;
   if (changingGoal) hint = WORKBENCH.replaceGoalHint;
   else if (mainInput) hint = WORKBENCH.composerShortcutHint;
-  else if (answering && required) hint = WORKBENCH.laterPauseHint;
   return {
     current,
     required,
@@ -91,6 +99,53 @@ function useQuestionFocus(
     mainInput,
     hint,
   };
+}
+
+function QuestionMenu({
+  busy,
+  changeGoal,
+  startDiscussion,
+  stop,
+  required,
+}: {
+  busy: boolean;
+  changeGoal: () => void;
+  startDiscussion: () => void;
+  stop?: () => void;
+  required: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger>
+        <IconButton
+          label={WORKBENCH.questionMore}
+          onClick={(event) => {
+            // 菜单已处理指针和按键。系统辅助功能也能直接激活按钮。
+            if (event.detail === 0) setOpen(true);
+          }}
+        >
+          <Ellipsis size={16} aria-hidden="true" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem disabled={busy} onSelect={changeGoal}>
+          {WORKBENCH.changeGoal}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={startDiscussion}>
+          {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
+        </DropdownMenuItem>
+        {stop && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={busy} onSelect={stop}>
+              {required ? WORKBENCH.stopAndKeepQuestion : WORKBENCH.creationStopLabel}
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 export function ComposerDock({
@@ -144,18 +199,21 @@ export function ComposerDock({
     useQuestionFocus(openQuestions, recovery, readOnlySession);
   const controller = manuscripts?.controller;
   const questionRefs = answering ? (current?.result.author_question?.material_refs ?? []) : [];
-  const materialRefs = questionRefs.length
-    ? questionRefs
-    : !recovery && controller?.reading
-      ? [controller.reading]
-      : [];
+  // 只有作者主动打开原件才占用阅读区。读哪份稿不会改写题目或答复。
+  const reading = recovery ? undefined : controller?.reading;
+  const readingQuestion = !!reading && questionRefs.includes(reading);
+  const [folded, setFolded] = useState<{ question: string; reading: string }>();
+  const reopen =
+    folded && folded.question === ref && questionRefs.includes(folded.reading)
+      ? folded.reading
+      : questionRefs[0];
   const material = controller?.material;
   const attached = material && availableMaterial(material, draftSources);
   const blocked = !!material && (!attached || runLive);
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
 
   return (
-    <div className={styles.dock} data-reading={materialRefs.length > 0}>
+    <div className={styles.dock} data-reading={!!reading}>
       <div className={styles.inner}>
         {notice && (
           <Banner
@@ -193,11 +251,15 @@ export function ComposerDock({
             </div>
           </section>
         )}
-        {materialRefs.length > 0 && (
+        {reading && (
           <MaterialReader
-            key={questionRefs.length ? ref : "reading"}
-            question={questionRefs.length > 0}
-            refs={materialRefs}
+            active={reading}
+            onClose={() => {
+              if (ref && readingQuestion) setFolded({ question: ref, reading });
+              controller?.open();
+            }}
+            question={readingQuestion}
+            refs={questionRefs}
             sources={draftSources}
             context={manuscripts}
             allowQuote={!readOnlySession && !runLive && !answering && !sending}
@@ -207,6 +269,50 @@ export function ComposerDock({
           <div className={styles.requiredQuestion}>
             <AgentRunAnswerPrompt
               key={ref}
+              tools={
+                <>
+                  {!materialsReady && <span role="status">{MATERIALS.questionUnavailable}</span>}
+                  {materialsReady && questionRefs.length > 0 && !readingQuestion && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!controller?.ready}
+                      onClick={() => controller?.open(reopen)}
+                    >
+                      {questionRefs.length === 1
+                        ? MATERIALS.original
+                        : MATERIALS.originals(questionRefs.length)}
+                    </Button>
+                  )}
+                  {onSkip && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title={WORKBENCH.skipQuestionHint}
+                      disabled={sending || !canSend || isCancelling}
+                      onClick={onSkip}
+                    >
+                      {WORKBENCH.skipQuestion}
+                    </Button>
+                  )}
+                  {runLive && !current.waiting && (
+                    <IconButton
+                      label={WORKBENCH.creationStopLabel}
+                      disabled={isCancelling}
+                      onClick={onCancel}
+                    >
+                      <Square size={12} aria-hidden="true" />
+                    </IconButton>
+                  )}
+                  <QuestionMenu
+                    busy={sending || isCancelling}
+                    changeGoal={changeGoal}
+                    startDiscussion={onStartNewDiscussion}
+                    stop={runLive && current.waiting ? onCancel : undefined}
+                    required={!!required}
+                  />
+                </>
+              }
               result={current.result}
               waiting={current.waiting}
               progress={current.progress}
@@ -233,133 +339,124 @@ export function ComposerDock({
           </div>
         )}
 
-        <div className={!mainInput ? styles.answerControls : styles.composerCard}>
-          {mainInput && material && controller && (
-            <div className={styles.attachment}>
-              <span>
-                {attached
-                  ? label(attached) + (material.byte_range ? " · " + MATERIALS.excerpt : "")
-                  : MATERIALS.unavailable}
-              </span>
-              {attached && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!!material.read_only}
-                    onChange={(ev) =>
-                      controller.attach({ ...material, read_only: ev.target.checked })
-                    }
-                  />
-                  {MATERIALS.readOnly}
-                </label>
-              )}
-              <Button variant="ghost" size="sm" onClick={() => controller.attach()}>
-                {MATERIALS.remove}
-              </Button>
-            </div>
-          )}
-          {positionHint && (
-            <p id={positionHintId} className={styles.positionHint}>
-              {positionHint}
-            </p>
-          )}
-          {mainInput && (
-            <textarea
-              ref={composerRef}
-              aria-describedby={positionHint ? positionHintId : undefined}
-              className={styles.inputBox}
-              rows={2}
-              disabled={
-                controller?.ready === false || readOnlySession || !socketConnected || isCancelling
-              }
-              value={inputText}
-              placeholder={
-                runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
-              }
-              onChange={(event) => onInputChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
-                  event.preventDefault();
-                  onSend();
+        {!answering && (
+          <div className={mainInput ? styles.composerCard : undefined}>
+            {mainInput && material && controller && (
+              <div className={styles.attachment}>
+                <span>
+                  {attached
+                    ? label(attached) + (material.byte_range ? " · " + MATERIALS.excerpt : "")
+                    : MATERIALS.unavailable}
+                </span>
+                {attached && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!material.read_only}
+                      onChange={(ev) =>
+                        controller.attach({ ...material, read_only: ev.target.checked })
+                      }
+                    />
+                    {MATERIALS.readOnly}
+                  </label>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => controller.attach()}>
+                  {MATERIALS.remove}
+                </Button>
+              </div>
+            )}
+            {positionHint && (
+              <p id={positionHintId} className={styles.positionHint}>
+                {positionHint}
+              </p>
+            )}
+            {mainInput && (
+              <textarea
+                ref={composerRef}
+                aria-describedby={positionHint ? positionHintId : undefined}
+                className={styles.inputBox}
+                rows={2}
+                disabled={
+                  controller?.ready === false || readOnlySession || !socketConnected || isCancelling
                 }
-              }}
-            />
-          )}
-          <div className={styles.footer}>
-            <span className={styles.hint}>{hint}</span>
-            <div className={styles.actions}>
-              {!readOnlySession && !recovery && !isCompacting && !runLive && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  title={WORKBENCH.compactSessionHint}
-                  disabled={!canCompact}
-                  onClick={onCompact}
-                >
-                  {WORKBENCH.compactSession}
-                </Button>
-              )}
-              {answering && onSkip && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  title={WORKBENCH.skipQuestionHint}
-                  disabled={sending || !canSend || isCancelling}
-                  onClick={onSkip}
-                >
-                  {WORKBENCH.skipQuestion}
-                </Button>
-              )}
-              {ref && !readOnlySession && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={sending || isCancelling}
-                  onClick={changeGoal}
-                >
-                  {changingGoal ? WORKBENCH.returnToQuestion : WORKBENCH.changeGoal}
-                </Button>
-              )}
-              {!readOnlySession && (recovery || openQuestions.length > 0) && (
-                <Button variant="ghost" size="sm" onClick={onStartNewDiscussion}>
-                  {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
-                </Button>
-              )}
-              {!readOnlySession && (runLive || isCompacting) ? (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  aria-label={
-                    isCompacting ? WORKBENCH.compactSessionStop : WORKBENCH.creationStopLabel
+                value={inputText}
+                placeholder={
+                  runLive ? WORKBENCH.creationSupplementHint : WORKBENCH.composerDefaultPlaceholder
+                }
+                onChange={(event) => onInputChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
+                    event.preventDefault();
+                    onSend();
                   }
-                  disabled={isCancelling}
-                  leadingIcon={<Square size={12} aria-hidden="true" />}
-                  onClick={onCancel}
-                >
-                  {isCancelling
-                    ? WORKBENCH.creationStopping
-                    : isCompacting
-                      ? WORKBENCH.compactSessionStop
-                      : WORKBENCH.creationStop}
-                </Button>
-              ) : null}
-              {mainInput && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={sending}
-                  disabled={
-                    blocked || !canSend || sending || isCancelling || inputText.trim() === ""
-                  }
-                  leadingIcon={<Send size={13} aria-hidden="true" />}
-                  onClick={() => onSend()}
-                >
-                  {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
-                </Button>
-              )}
+                }}
+              />
+            )}
+            <div className={styles.footer}>
+              <span className={styles.hint}>{hint}</span>
+              <div className={styles.actions}>
+                {!readOnlySession && !recovery && !isCompacting && !runLive && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title={WORKBENCH.compactSessionHint}
+                    disabled={!canCompact}
+                    onClick={onCompact}
+                  >
+                    {WORKBENCH.compactSession}
+                  </Button>
+                )}
+                {ref && !readOnlySession && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={sending || isCancelling}
+                    onClick={changeGoal}
+                  >
+                    {changingGoal ? WORKBENCH.returnToQuestion : WORKBENCH.changeGoal}
+                  </Button>
+                )}
+                {!readOnlySession && (recovery || openQuestions.length > 0) && (
+                  <Button variant="ghost" size="sm" onClick={onStartNewDiscussion}>
+                    {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
+                  </Button>
+                )}
+                {!readOnlySession && (runLive || isCompacting) ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    aria-label={
+                      isCompacting ? WORKBENCH.compactSessionStop : WORKBENCH.creationStopLabel
+                    }
+                    disabled={isCancelling}
+                    leadingIcon={<Square size={12} aria-hidden="true" />}
+                    onClick={onCancel}
+                  >
+                    {isCancelling
+                      ? WORKBENCH.creationStopping
+                      : isCompacting
+                        ? WORKBENCH.compactSessionStop
+                        : WORKBENCH.creationStop}
+                  </Button>
+                ) : null}
+                {mainInput && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={sending}
+                    disabled={
+                      blocked || !canSend || sending || isCancelling || inputText.trim() === ""
+                    }
+                    leadingIcon={<Send size={13} aria-hidden="true" />}
+                    onClick={() => onSend()}
+                  >
+                    {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

@@ -66,12 +66,15 @@ describe("对话里的原稿", () => {
     const after = "针脚。\r\n\r\n空的他还看。\n这布，我要了。\n回头。";
     const changes = compareDrafts(before, after);
     expect(changes[0]).toEqual({
-      leading: "针脚。\r\n",
-      before: "\r\n认得。\n",
-      after: "\r\n空的他还看。\n",
+      leading: "针脚。\r\n\r\n",
+      before: "认得。\n",
+      after: "空的他还看。\n",
       trailing: "这布，我要了。\n",
     });
     expect(changes[1].after).toBe("回头。");
     expect(compareDrafts(before, before)).toEqual([]);
+    expect(compareDrafts("甲\n\n乙", "甲\n\n\n乙")).toEqual([
+      { leading: "甲\n\n", before: "", after: "\n", trailing: "乙" },
+    ]);
   });
 });

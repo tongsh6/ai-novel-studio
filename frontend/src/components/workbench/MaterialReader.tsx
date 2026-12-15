@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §6.3、42-card-system.md
-import { useRef, useLayoutEffect, useState } from "react";
+import { useRef, useLayoutEffect, useState, type ReactNode } from "react";
 import type { Channel } from "phoenix";
 import type { ComposerDraftController } from "../../hooks/useComposerDrafts";
 import { MATERIALS as copy, WORKBENCH } from "../../lib/copy";
@@ -21,11 +21,16 @@ import { AdoptionCards } from "../shared/AdoptionCards";
 import styles from "./MaterialReader.module.css";
 
 export interface ReaderContext {
-  controller: ComposerDraftController;
+  controller: Pick<
+    ComposerDraftController,
+    "ready" | "error" | "pages" | "changePage" | "open" | "attach" | "reading" | "material"
+  >;
   workId: string | null;
   channel: Channel | null;
 }
 type ReaderProps = {
+  active: string;
+  onClose: () => void;
   refs: string[];
   sources?: ReadonlyMap<string, Entry>;
   context?: ReaderContext;
@@ -42,13 +47,17 @@ function DraftChanges({ current, other }: { current: Entry; other: Entry }) {
           {change.leading}
           {change.before && (
             <div>
-              <span>{original.draft_number ? copy.version(original.draft_number) : label(original)}</span>
+              <span>
+                {original.draft_number ? copy.version(original.draft_number) : label(original)}
+              </span>
               <del>{change.before}</del>
             </div>
           )}
           {change.after && (
             <div>
-              <span>{revised.draft_number ? copy.version(revised.draft_number) : label(revised)}</span>
+              <span>
+                {revised.draft_number ? copy.version(revised.draft_number) : label(revised)}
+              </span>
               <ins>{change.after}</ins>
             </div>
           )}
@@ -63,8 +72,8 @@ function Reading({
   context,
   sources,
   allowQuote,
-  question,
-}: Omit<ReaderProps, "refs"> & { entry: Entry }) {
+  heading,
+}: Pick<ReaderProps, "context" | "sources" | "allowQuote"> & { entry: Entry; heading: ReactNode }) {
   const { body, materials, notice } = candidateDecision(entry, false);
   const controller = context?.controller;
   const [comparison, setComparison] = useState<string>();
@@ -85,6 +94,7 @@ function Reading({
   const compare = compareTo.find((e) => reference(e) === comparison);
   const quote = allowQuote && !edited && !compare && canQuote(entry) && controller;
   const pos = compare ? "changeTop" : "top";
+  const showSource = materials && (materials.basis !== 0 || materials.original);
   const page = controller?.pages[entry.artifact_id];
   const initial = useRef(page);
   useLayoutEffect(() => {
@@ -104,72 +114,74 @@ function Reading({
   };
   if (!prose)
     return (
-      <div className={styles.body}>
-        <AdoptionCards
-          entries={[entry]}
-          draftSources={sources}
-          channel={context?.channel}
-          workId={context?.workId}
-          readOnly
-        />
-      </div>
+      <>
+        <div className={styles.tabs}>{heading}</div>
+        <div className={styles.body}>
+          <AdoptionCards
+            entries={[entry]}
+            draftSources={sources}
+            channel={context?.channel}
+            workId={context?.workId}
+            readOnly
+          />
+        </div>
+      </>
     );
   return (
     <>
-      {(parent || quote || entry.edited_content || materials) && (
-        <div className={styles.tabs}>
-          {parent && !edited && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setSelection(undefined);
-                setComparison(compare ? undefined : reference(parent));
-              }}
-            >
-              {compare ? copy.read : copy.change}
-            </Button>
-          )}
-          {compare && (
-            <select
-              aria-label={copy.compare}
-              value={comparison}
-              onChange={(ev) => setComparison(ev.target.value)}
-            >
-              {compareTo.map((other) => (
-                <option key={reference(other)} value={reference(other)}>
-                  {label(other)}
-                </option>
-              ))}
-            </select>
-          )}
-          {entry.edited_content && !compare && (
-            <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
-              {edited ? copy.origin : copy.finalEdit}
-            </Button>
-          )}
-          {materials && (
-            <CandidateMaterialDisclosure
-              material={materials}
-              channel={context?.channel}
-              workId={context?.workId}
-            />
-          )}
-          {quote && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                quote.attach(materialReference(entry, selection));
-                if (!question) quote.open();
-              }}
-            >
-              {selection ? copy.excerpt : copy.quote}
-            </Button>
-          )}
-        </div>
-      )}
+      <div className={styles.tabs}>
+        {heading}
+        {parent && !edited && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSelection(undefined);
+              setComparison(compare ? undefined : reference(parent));
+            }}
+          >
+            {compare ? copy.read : copy.change}
+          </Button>
+        )}
+        {compare && compareTo.length > 1 && (
+          <select
+            aria-label={copy.compare}
+            value={comparison}
+            onChange={(ev) => setComparison(ev.target.value)}
+          >
+            {compareTo.map((other) => (
+              <option key={reference(other)} value={reference(other)}>
+                {label(other)}
+              </option>
+            ))}
+          </select>
+        )}
+        {entry.edited_content && !compare && (
+          <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
+            {edited ? copy.origin : copy.finalEdit}
+          </Button>
+        )}
+        {showSource && (
+          <CandidateMaterialDisclosure
+            material={materials}
+            channel={context?.channel}
+            workId={context?.workId}
+          />
+        )}
+        {quote && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              quote.attach(materialReference(entry, selection));
+              quote.open();
+            }}
+          >
+            {selection ? copy.excerpt : copy.quote}
+          </Button>
+        )}
+      </div>
       {notice && <span role="status">{notice}</span>}
       <div
         ref={scroller}
@@ -203,60 +215,60 @@ function Reading({
 }
 
 // 只显示当前问题关联的原件，或作者主动打开的版本。阅读和引用相互独立。
-export function MaterialReader({ refs, sources, context, question, allowQuote }: ReaderProps) {
-  const [viewed, setViewed] = useState(refs[0]);
-  const [collapsed, setCollapsed] = useState(false);
-  const active = question && refs.includes(viewed) ? viewed : refs[0];
+export function MaterialReader({
+  active,
+  onClose,
+  refs,
+  sources,
+  context,
+  question,
+  allowQuote,
+}: ReaderProps) {
   const entry = sources?.get(active);
   const choices = question
     ? refs.flatMap((ref) => sources?.get(ref) ?? [])
     : entry && sources
       ? versions(entry, sources)
       : [];
+  const heading = (
+    <>
+      {entry ? (
+        choices.length > 1 ? (
+          <select
+            aria-label={copy.original}
+            value={active}
+            onChange={(event) => context?.controller.open(event.target.value)}
+          >
+            {choices.map((v) => (
+              <option key={reference(v)} value={reference(v)}>
+                {label(v)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <strong>{label(entry)}</strong>
+        )
+      ) : (
+        <span role="status">{WORKBENCH.adoptionMaterialUnavailable}</span>
+      )}
+      <Button variant="ghost" size="sm" onClick={onClose}>
+        {question ? copy.shrink : copy.close}
+      </Button>
+    </>
+  );
   return (
     <section className={styles.reader}>
-      <div className={styles.tabs}>
-        {entry ? (
-          choices.length > 1 ? (
-            <select
-              aria-label={copy.original}
-              value={active}
-              onChange={(event) => {
-                if (question) setViewed(event.target.value);
-                else context?.controller.open(event.target.value);
-              }}
-            >
-              {choices.map((v) => (
-                <option key={reference(v)} value={reference(v)}>
-                  {label(v)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <strong>{label(entry)}</strong>
-          )
-        ) : (
-          <span role="status">{WORKBENCH.adoptionMaterialUnavailable}</span>
-        )}
-        {question ? (
-          <Button variant="ghost" size="sm" onClick={() => setCollapsed(!collapsed)}>
-            {collapsed ? copy.expand : copy.shrink}
-          </Button>
-        ) : (
-          <Button variant="ghost" size="sm" onClick={() => context?.controller.open()}>
-            {copy.close}
-          </Button>
-        )}
-      </div>
-      {!collapsed && entry && (
+      {entry ? (
         <Reading
           key={active}
           entry={entry}
+          heading={heading}
           sources={sources}
           context={context}
           allowQuote={allowQuote}
-          question={question}
         />
+      ) : (
+        <div className={styles.tabs}>{heading}</div>
       )}
     </section>
   );

@@ -415,7 +415,7 @@ describe("AdoptionCards", () => {
       const html = markup([original], false, compact);
       expect(html).toContain("人物档案已变");
       expect(html).toContain("待重新讨论");
-      expect(html).not.toContain("待采纳");
+      expect(html).not.toContain("尚未采用");
       expect(html).toContain("提案时的档案");
       expect(html).toContain("送信人");
       expect(html).toContain("你的原句");
@@ -513,7 +513,7 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([candidate], false, compact);
       expect(html).toContain("雪落无声。");
-      expect(html).toContain("待采纳");
+      expect(html).toContain("尚未采用");
       expect(html).not.toContain("<button");
       expect(html).not.toContain("修改后采纳");
       expect(html).not.toContain("舍弃");

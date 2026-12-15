@@ -181,7 +181,8 @@ describe("ConversationTimeline source handoff", () => {
     expect(running).not.toContain("灯影落在石阶上。");
     expect(running.match(/查看原稿/g)).toHaveLength(1);
     expect(running).not.toContain(">采纳</button>");
-    expect(running).toContain("待采纳");
+    expect(running).toContain("尚未采用");
+    expect(running).not.toContain("待采纳");
     expect(running).toContain("<button");
 
     const final = row("final", "本轮回复结束。");
@@ -197,7 +198,7 @@ describe("ConversationTimeline source handoff", () => {
     expect(finished.match(/查看原稿/g)).toHaveLength(1);
     expect(finished).toContain("本轮回复结束。");
     expect(finished).toContain("已采纳");
-    expect(finished).not.toContain("待采纳");
+    expect(finished).not.toContain("尚未采用");
   });
 
   it("a structured question does not consume an independent public narrative from the same call", () => {

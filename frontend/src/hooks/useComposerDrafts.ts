@@ -85,13 +85,24 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     [update],
   );
   // 问题引用随重新交付而变，未发草稿只按原问题在原会话内找回。
-  function changeReply(origin: string, text: string, submitted?: string) {
+  function changeReply(origin: string, text: string) {
     setSession((old) => {
       const replies = { ...old.replies };
-      if (submitted !== undefined && replies[origin] !== submitted) return old;
       if (text) replies[origin] = text;
       else delete replies[origin];
       return { ...old, replies };
+    });
+  }
+  // 回复途中切换到别的原件或继续打字，旧回执均不能清掉新内容。
+  function answered(origin: string, submitted: string, materials?: string[]) {
+    setSession((old) => {
+      const clearText = old.replies?.[origin] === submitted;
+      const close =
+        old.reading && old.reading === session.reading && materials?.includes(old.reading);
+      if (!clearText && !close) return old;
+      const replies = { ...old.replies };
+      if (clearText) delete replies[origin];
+      return { ...old, replies, reading: close ? undefined : old.reading };
     });
   }
   const setInputText = (text: string) => setSession((old) => ({ ...old, text }));
@@ -118,6 +129,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     pages: notes.pages,
     changePage,
     changeReply,
+    answered,
     open,
     attach,
     changeEdit,

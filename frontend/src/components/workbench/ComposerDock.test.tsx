@@ -129,12 +129,37 @@ describe("ComposerDock live questions", () => {
       openQuestions: [{ result, waiting: true, reply: "" }],
     };
     const html = render(null, false, { ...props, draftSources: sources });
-    expect(html).toContain("沈砚站在渡口，望着江面。");
+    expect(html).toContain("查看原稿");
+    expect(html).not.toContain("沈砚站在渡口，望着江面。");
+    expect(html).toContain('aria-label="更多操作"');
+    expect(html).not.toContain("开始新讨论");
+    const opened = render(null, false, {
+      ...props,
+      draftSources: sources,
+      manuscripts: {
+        channel: null, workId: "w",
+        controller: {
+          ready: true,
+          error: undefined,
+          pages: {},
+          changePage: vi.fn(),
+          open: vi.fn(),
+          attach: vi.fn(),
+          reading: "artifact:draft",
+          material: undefined,
+        },
+      },
+    });
+    expect(opened).toContain("沈砚站在渡口，望着江面。");
+    expect(opened).toContain("收起原稿");
+    expect(opened).toContain("正式采用「渡口」");
+    expect(opened.match(/<textarea/g)).toHaveLength(1);
     expect(html).toContain("正式采用「渡口」");
     expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).not.toContain(">采纳<");
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
+    expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");
     expect(missing).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*aria-label="正式采用「渡口」")[^>]*>/);
   });
 
@@ -418,9 +443,10 @@ describe("ComposerDock live questions", () => {
     expect(html).toContain("保留第一问草稿");
     expect(html).not.toContain("保留第二问草稿");
     expect(html.match(/>下一题<\/button>/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="停止创作"');
+    expect(html).toContain('aria-label="更多操作"');
+    expect(html).not.toContain("停止创作");
     expect(html).not.toContain("补充整体要求");
-    expect(html).toContain("改做别的");
+    expect(html).not.toContain("改做别的");
     expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).not.toContain(">整理上下文</button>");
   });

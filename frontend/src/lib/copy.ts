@@ -63,11 +63,12 @@ export const COMMON = {
 } as const;
 
 export const MATERIALS = {
-  original:"查看原稿", expand:"展开", shrink:"收起", close:"关闭", read:"全文", change:"看改动",
+  original:"查看原稿", originals:(count:number)=>`查看原稿（${count}）`, shrink:"收起原稿", close:"关闭", read:"全文", change:"看改动",
   version:(n:number)=>"第"+n+"稿", draft:"正文稿", quote:"引用", excerpt:"引用选段", remove:"取消引用",
   readOnly:"仅查证", finalEdit:"查看手改正文", origin:"查看交付原文", scroll:"稿件正文", compare:"选择对照稿",
   unchanged:"这两稿的正文相同。",
   unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
+  questionUnavailable:"原稿尚未加载完整，暂时无法答复。",
   saveFailed:"本机保存失败，请先保留手改和未发送的内容。",
 } as const;
 
@@ -432,7 +433,7 @@ export const WORKBENCH = {
     work_profile: "作品概况候选",
   } as Record<string, string>,
   adoptionStatusLabels: {
-    TENTATIVE: "待采纳",
+    TENTATIVE: "尚未采用",
     ACCEPTED: "已采纳",
     EDITED_ACCEPTED: "修改后已采纳",
     DISCARDED: "已舍弃",
@@ -538,7 +539,8 @@ export const WORKBENCH = {
     input: "先查证，或写下你对这件事的决定…",
     submit: "提交答复",
   },
-  laterPauseHint: "可以停止本轮，原问题会保留。",
+  questionMore: "更多操作",
+  stopAndKeepQuestion: "停止本轮，保留问题",
   authorQuestionDeferred: "已放到稍后决定",
   questionLater: "稍后决定",
   questionLaterHint: "放入作品档案的「稍后决定」，留到以后的创作再处理。",
@@ -821,8 +823,8 @@ export const ARCHIVE = {
   outlineLoading:"正在读取全书大纲…",
   outlineFailed:"读取失败，点此重试",
 
-  pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
-  pendingEmptyTitle: "暂无待采纳候选",
+  pendingNotReady: "尚未取得最新稿件，请查看当前讨论。",
+  pendingEmptyTitle: "暂无可查看的提案",
   currentDecisionsEmpty: "暂无当前待决定事项",
   referenceCandidates: (count: number) => `历史参考（${count} 份）`,
   decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
