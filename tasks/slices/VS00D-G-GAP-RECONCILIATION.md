@@ -432,15 +432,15 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **CP1 后续建议，协议待定稿。** 沿 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 与 [VS-00M §14](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。让主 Agent 显式表达单稿是否请作者确认及答后意图，应用从已核实的交付生成题干、合法动作与本题等待。保留普通创作问题、多题、试读及作者自由答复。同步核对单稿当前三种操作与统一写入确认的舍弃要求。空书开篇用明确创作目标和题名交由现有结构能力生成同一稿内的位置计划，复用已读依据与提交前复核。独立规划、跳写、既有空位和共同预留仍须明确目标。后续在 Mac 对照只试读、交稿不询问、交稿后确认、确认后继续、断连重开与旧目标被占，核同一原稿、无多余卷提案、无越权及实际回执。保留前述连续创作和旧路径退役义务。
 
-**2026-12-16 CP1 的十四项作者决定，仍在进行。** 主 Agent 可在同一次调用中交稿并请求确认。每次单稿交付都必须明确选择仅交付或交付并请求确认，遗漏时由工具反馈模型补正。若正文完整且仅需补正交付方式，模型引用原调用并补交选择，应用取回原文重新校验。主 Agent 结束前须对照作者委托和实际工具结果，发现漏问时引用已交稿件补问。
+**2026-12-16 CP1 的十五项作者决定，仍在进行。** 主 Agent 可在同一次调用中交稿并请求确认。每次单稿交付都必须明确选择仅交付或交付并请求确认，遗漏时由工具反馈模型补正。若正文完整且仅需补正交付方式，模型引用原调用并补交选择，应用取回原文重新校验。主 Agent 结束前须对照作者委托和实际工具结果，发现漏问时引用已交稿件补问。
 
 空白作品开篇由主 Agent 表达创作意图，应用生成随稿确认的卷章场计划。同卷顺序续写新章由主 Agent 指定真实前章，应用核实位置并生成新章和场的计划，取材与写入位置分开。已有空章由主 Agent 读取并指定原章，提供场名和正文，应用核实版本与空章状态，拟建首场并绑定正文。作者要求开新卷并写首章时，主 Agent 指定前卷并一次交稿，新卷、章、场和正文共用一道写入确认题。作者明确指定两章间插章时，主 Agent 同时指定前后两章，应用核实同卷相邻关系并展示目录影响。填补正式预留空章位时，主 Agent 指定原章位，应用在原位准备章、场和正文，后续章号不变。
 
 应用从本次实际供应的有效读取记录中列出可用文学依据，主 Agent 只选择本稿实际采用的材料。目录与位置只用于定位，已读未用的材料不自动成为依赖。模型用简短引用选择材料，应用还原到原读取记录与具体来源，重排不改变其指向，过期或跨请求误用均拒绝。正文完整、创作依据未发生实质变化且仅取材引用有误时，主 Agent 可引用原调用只补正材料选择，应用逐字保留正文并重新执行完整校验。
 
-所有模型工具在业务执行前统一按本次实际提供的输入 Schema 校验参数，向模型精确反馈字段问题，不猜测改名。保留原调用补正能力与业务核验。
+所有模型工具在业务执行前统一按本次实际提供的输入 Schema 校验参数，向模型精确反馈字段问题，不猜测改名。保留原调用补正能力与业务核验。同用途的模型可见引用在后续工具中原样复用。提问与等待共用一种问题引用，应用登记问题、解析身份并核实未答状态。
 
-见 [VS-00C §3.0.1](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate)、[VS-00J §4](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)、[VS-00M §6.3](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#63-r07-原始工具接收结果回执与执行事实实施前裁决)、[VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途) 和 [AU-05 对照组](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。本次仅更新设计和验收判据。已核 `RequestIR.tool_call_block` 和 `SessionHistory.hydrate_block` 有调用身份与参数。实施前核实失败调用与回执是否完整可回读。等待问题的引用形式、具体字段和实际复验仍待推进。
+见 [VS-00C §3.0.1](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate)、[VS-00J §4](../../docs/design/contracts/VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)、[VS-00M §6.3](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#63-r07-原始工具接收结果回执与执行事实实施前裁决)、[VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途) 和 [AU-05 对照组](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。本次仅更新设计和验收判据。已核 `RequestIR.tool_call_block` 和 `SessionHistory.hydrate_block` 有调用身份与参数。实施前核实失败调用与回执是否完整可回读。普通创作提问的题干职责、具体字段和实际复验仍待推进。
 
 **补核开篇提交记录（2026-12-16）。** 上述同一日志中，第 2、3 次模型请求发起的两次 `propose_prose` 调用，入参只有 `used_materials` 和 `body` 不同。正文均为 251 个字符，第 248 个字符从“那张船板”的“张”变为“那块船板”的“块”。第 3 次请求发起的调用仍因结构引用错误被拒。两次均为交付前的工具输入，未改动作者已采纳的正文。
 

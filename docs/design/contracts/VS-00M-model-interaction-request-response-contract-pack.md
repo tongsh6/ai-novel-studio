@@ -512,6 +512,8 @@ whole 允许合法压缩重复和改变自然段结构，取消源/候选重分�
 
 校验失败沿原调用返回结构化错误，指明工具名、错误字段路径及预期要求。缺失字段与未允许的字段可同时反馈。例如 `ask_author` 收到 `prompt` 而缺少 `question` 时明确列出两项，不猜测改名、不静默过滤、不发题。保留原始调用以便追溯，符合 §14.1 范围的失败仍可引用原调用补正。参数合规后仍需核实实际来源、权限、状态、版本和业务语义。
 
+**所有模型工具的引用原样复用（2026-12-16 作者确认，待实现）。** 应用为同一种用途向模型提供的引用，必须能在接受该类引用的后续工具中原样传入。模型无需增删前缀、拼接、截取或转换内部编号。若同一引用在不同回执字段中出现，取值须一致。应用负责在边界解析内部身份，按实际来源、适用范围、版本、状态和权限复核。引用格式统一不扩大使用资格，定位、取材和写入授权各守原有边界。
+
 **候选原参数闭合。** 复用 `submit_tentative_artifact`。根仅接收 `items/companion_artifacts/self_report`；item 公共字段为 `item_id/title/body/rationale`，现专属字段为 `target_segment_ids/line_break_changes/chapter_ref/narrative_role/role/aliases/memory_subtype/planned_reveal/resolution_target/resolved_at_seq`；companion 另带现 `artifact_type`，限当前四类；self_report 仅 `assumptions/intended_reader_effect/used_context_refs/risk_flags`。嵌套对象同样 closed，类型/枚举沿现 Foundation/ToolOutputContract/CreativeItemAttributes；字段适用性按实际 artifact type/task 核验。应用派生的 `provider_call_ref/quality_action` 不作为模型输入字段。
 `skeleton_field/skeleton_value` 的现真实消费者是 FactInventory 的 `work_skeleton_suggestion` 包装，不属于当前 creative artifact 或四种 companion；内部 normalize 保留其原职责，普通 world_rule_seed 等 raw creative 类型不能借此新增 carrier。
 
