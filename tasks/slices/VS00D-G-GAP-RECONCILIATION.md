@@ -414,6 +414,24 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 - 最终轮 32 次模型请求。追问保留原题，继续讨论保留输入，手改第二稿后读回 268 字符逐字一致，确认未追加请求。续写调用 read_chapter，交付引用该次读取，接上“两短，一长”和左脚胶靴。同窗目录从 0 到 1 到 2，最后无待答题。后端 602 项、前端 178 项通过。三轮均已回滚，开发库主文件摘要不变。
 - 首题前共 18 次请求，模型多次传错引用或参数，另有未采用的作品结构候选和目录重复章号。一次跑通不能证明稳定交题和停止。失联重开和独立物理提交未验。
 
+**2026-12-16 CP1 单稿交付与问答故障复核（进行中，基线 `0e7fa028`）**
+
+取 Mac 上 `artifacts/p1-live-20261215-01/final/llm/2026-12-15.jsonl`（SHA-256 `15385af7d9ba494493f77f2b55d67d13d338684fced0fde12a2627a79c8c6e0c`）与同轮 `evidence.jsonl`。下表按发起调用的请求从 1 编号，以 `tool_call_id` 关联后续请求首次带回的结果，历史重复出现只算一次。第 16 次请求成功建题，第 18 次请求成功等待，第 19 次请求可见该回执。前 18 次请求均为 HTTP 200，首个响应有两次调用，共 19 次工具执行，6 次成功、13 次被拒。其中 12 次有具体业务错误码，另 1 次只有通用 `unavailable`。范围截至首次进入等待，不含改稿和第二章。
+
+| 请求 | 原始结果 | 直接原因与应用责任 |
+|---|---|---|
+| 2 | `creative_material_required` | 把目录的作品根引用填入文学依据。位置与正式材料资格不同。保留 [CreativeMaterialBasis](../../apps/novel_application/lib/novel_application/creative_material_basis.ex) 的拒绝，明确哪些已读引用可用，不替模型猜实际采用的材料。 |
+| 3、4、5、6、12 | `invalid_local_structure_ref` | 前四次都先使用未声明的卷位置 `local:vol_slot`。第 12 次把前一份提案的 `local:vol_new` 当成本份对象。当前普通首稿也要手排卷、章、场的六步操作，反馈未定位到具体操作和字段。 |
+| 8、11 | `structure_target_unavailable`、`invalid_reserved_prose_target` | 第 7 次另交了一份卷提案。第 8 次把拟建卷当正式父级，第 11 次又将它当作共同预留的空章。两次均应拒绝。第 13 次另拟卷并成功交稿，原卷提案没有参与该稿。 |
+| 9、10、14、15 | `empty_question` | 原始参数都写成了 `prompt`，契约要求 `question`。前两次还在追问已委托代拟的卷名。第 15 次到第 16 次只改字段名即成功。[AuthorQuestionTool](../../apps/novel_application/lib/novel_application/author_question_tool.ex) 先要求模型写题干，单稿确认命中 `writing_choices` 后又由 `question_text` 重建。 |
+| 17 | 等待失败，无具体业务码 | 同一回执内 `source_refs` 给 `question:q_…`，`question_ref` 给 `q_…`。[QuestionWait](../../apps/novel_application/lib/novel_application/question_wait.ex) 只接受当前开放题的后者。第 18 次仅换引用即成功。省略参数会等待所有未答题，不能泛用于只等一部分的请求。 |
+
+**取证与边界。** 首段 18 次均带相同的 18 个原生工具，`tool_choice=auto`。日志中 19 次工具调用的原始参数与解析结果一致。对照同一作者要求，首轮第 4 次请求就进入等待，第二轮 `fixed/` 第 4 次只用文字问是否采用，实际无题，作者追加要求后才进入等待。各轮工具说明或回执有过调整，不能据此推断模型错误率。现有 [AgentTools](../../apps/novel_application/lib/novel_application/agent_tools.ex) 提供提出问题、请求等待和办理明确答复的工具，但普通正文回执用文字交代后续调用，工具选择仍由模型决定。真实问题、等待、答复、正式写入各有独立证据。
+
+离线用现有编译模块、空作品结构与日志中的实际结构观察重建最小请求。复现材料、结构、预留、缺题干及等待引用的拒绝。第 4 次只补第 13 次首个 `reserve` 后，完整入参相同，[StructureTool](../../apps/novel_application/lib/novel_application/structure_tool.ex) 与 [ProseCreation](../../apps/novel_domain/lib/novel_domain/prose_creation.ex) 产出合格的一卷一章一场计划，251 字符正文不变。同样补法用于第 3、5 次仍分别被目标和父级类型校验拒绝。第 3、4、5、8、11、12、13 次正文逐字相同。不能靠事后补别名、清空材料或默认写入解决。未连接数据库，未重跑模型或桌面。
+
+**CP1 后续建议，协议待定稿。** 沿 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 与 [VS-00M §14](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#14-p1-内部起草与实际交付)。让主 Agent 显式表达单稿是否请作者确认及答后意图，应用从已核实的交付生成题干、合法动作与本题等待。保留普通创作问题、多题、试读及作者自由答复。同步核对单稿当前三种操作与统一写入确认的舍弃要求。空书开篇用明确创作目标和题名交由现有结构能力生成同一稿内的位置计划，复用已读依据与提交前复核。独立规划、跳写、既有空位和共同预留仍须明确目标。后续在 Mac 对照只试读、交稿不询问、交稿后确认、确认后继续、断连重开与旧目标被占，核同一原稿、无多余卷提案、无越权及实际回执。保留前述连续创作和旧路径退役义务。
+
 **反例与改动位置**
 
 | 如果只做局部修改 | 基线中的依据及失败风险 | 在哪里解决 |
