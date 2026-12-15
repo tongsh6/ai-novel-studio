@@ -400,6 +400,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 原会话管理跨 Run 创作进度，作者已确认，待实现。** 见 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核查基线 `e0f694db`。现 `QuestionWait.checkpoint` 仅在仍有等待题目时保存等待信息，`WorkSessionRepo.waiting` 只读取最近创作段的 `question_wait`，跨 Run 接管题目时 `AuthoringSessionLog` 清除前段等待。需在原会话内补齐无开放题时的接续依据，不能依赖恢复旧题或新增独立任务实体。以上两人场景应覆盖跨 Run、无等待题和同会话不同请求的进度隔离。
 
+**2026-12-15 作者选择主 Agent 读历史判断进度，待实现。** 按 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 不新增创作进度快照。只读核查基线 `d61198a0`。现 `RequestIR.select_supply` 会压缩和选取上下文，`session_message_read` 支持同会话检索和分页读取原文，`SessionHistory.supply_decisions` 仍涉及提案回执。后续用上述两人场景核对早期回改已移出当前窗口时，模型能否回读所指版本、接续第二人，且不把推断当授权。现有读取能力不等于已验证接续。
+
 **实际缺口与改造清单（设计建议）**
 
 | 现役落点 | 核定与目标 |
