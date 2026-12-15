@@ -460,6 +460,10 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 作者确认交付前自修只交一次，待实现。** 见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 和 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。本次只读回看两类旧证据。
 
+**交付边界核查（基线 `0406befe`，设计推导，未验）。** `AgentTools.exec_propose_prose` 经 `ProseTool.prepare` 成功后直接进入 `exec_propose`，`AuthoringAgent` 汇集 `tool_out.artifact` 并构造交付，即使没有叙述也会发布。`AuthoringSessionLog.append_messages` 已可在同一事务分别记录执行消息和可选的交互结果。建议在工具产出进入交付集合前区分内部修订与交稿，保持先提交再广播。同步核对 `SessionHistory` 指令、工具回执、`AuthorQuestionTool` 引用和 `WorkReviewQueue` 消费，避免内部稿被当成已交付材料。具体接口待定，不新增作者操作。
+
+后续对照下列旧样本，补核同一请求明确要两稿时两者均保留、首份已交付后第二份中断仍能读回首份、保存后推送中断重开不重复交稿。仅凭卡片数量不能证明内部稿没有形成创作版本。
+
 - 《渡口》改稿要求明确只要一份完整新稿。`artifacts/p1-revision-20261214-01a26b24/verified.json` 第 43–48 次请求属同一运行，第四、五稿指向同一条作者输入和同一底稿。逐字对比仅把「 came」改成「，来」，两次交付均已成为候选。现行 `propose_prose` 成功后由 `AgentTools` 创建候选，`AuthoringAgent` 随工具交换提交并发布。须在交稿前区分自行纠错和真实交付，不能靠隐藏卡片、覆盖已交付原件或拒绝本轮后续产出来消除积压。
 - 《雾渡》第六章先交初稿，代理作者读后多次提出校稿要求，分别涉及日期、船期、无依据细节等。属于交付后继续改同一章。交付前自查可能减少返工，不能据此断言每次都会发现全部问题。原记录见上文第六章续接与 CP1 采纳。
 
