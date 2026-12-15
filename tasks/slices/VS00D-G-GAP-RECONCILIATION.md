@@ -479,6 +479,8 @@ C 轨定义（NEXT §4）：被 A 轨拉动才做——explore 方向质量 live
 
 **2026-12-15 检查本组及相关作品事实，已确认，待实现。** 见[检查范围](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需查阅](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。只读核对发现，主 Agent 已有 `read_archive` 查人物、设定、大纲和作者决定，`search_prose` 定位正文，`read_chapter` 回读章节。后续需核对本组内部一致但与第三章原文存在实质冲突的情形，并对照仅同名或人物转述的情形。现有查阅入口不能证明写入前已执行这项检查。
 
+**2026-12-15 单项和整组均按实际改动判断是否检查，待实现。** 见[检查条件](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)与[按需核对](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。整组仍在全部确认后统一处理。只读核对发现，`ProseTool.revision_material` 和 `ProseRepository.commit_prose` 的纯排版路径按换行操作生成、复核预览，局部替换路径可取得原句与改句。仅有替换记录不能证明事实未变。后续对照纯排版、原意不变的润色和删去否定词导致知情状态变化，覆盖作者手改后的实际文本。
+
 ###### 船期从稍后决定回到当前问答
 
 **doing · 2026-12-14 · 产品提交 `9dd31107`。** 原第一步在无稿问题上通过正反向桌面对照。P1 继续按上方范围推进。只用合成作品《桥西候渡》，正式原文只到沈砚请求将接船时间从明早改到后天，锣声盖住答复。没有操作《雾渡》的稿件、取舍或候选。
