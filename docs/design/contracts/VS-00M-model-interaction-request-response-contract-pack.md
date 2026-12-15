@@ -879,7 +879,9 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 **填补已预留的空章位（2026-12-16 作者确认，待实现）。** 主 Agent 在 `propose_prose` 中用已读取的真实章位引用标明填空目标，提供章名、场名、正文、取材依据及交付方式。应用按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 核实原位置及必要的前后关系，在原位准备章、场和正文绑定。模型无需提供拟建章场别名或结构操作。实际空位引用与待采纳结构提案引用分开。示例字段名尚未定稿。
 
-**单稿可用取材依据（2026-12-16 作者确认，待实现）。** 应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 的现有规则向主 Agent 明列本次可选的文学依据，无可用项时给出空列表。主 Agent 在 `propose_prose` 的 `used_materials` 中只选择实际采用的来源。读取返回中的通用 `source_refs` 仍可用于定位，不能直接当作取材清单。应用按实际供给和版本复核选择，错误反馈给模型修正。清单示例名 `available_materials` 与具体回传形式尚未定稿。
+**单稿可用取材依据（2026-12-16 作者确认，待实现）。** 应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 的现有规则向主 Agent 明列本次可选的文学依据，无可用项时给出空列表。主 Agent 在 `propose_prose` 的 `used_materials` 中只选择实际采用的来源。读取返回中的通用 `source_refs` 仍可用于定位，不能直接当作取材清单。应用按实际供给和版本复核选择，错误反馈给模型修正。清单示例名 `available_materials` 尚未定稿。
+
+**单稿材料短引用（2026-12-16 作者确认，待实现）。** 可用材料清单为每项提供可辨认的内容说明和简短引用。主 Agent 交稿时只在 `used_materials` 中回传实际选中的短引用，如 `["M1", "M2"]`，无需复制长读取编号和来源编号。未采用已有材料时明确传 `[]`。应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 还原并核验原始引用对，失效或越界时反馈模型，不自动清空。示例短码并非跨请求固定编号，具体编码待定。
 
 现有 `propose_prose` 的 mode 描述写在哪里、如何改。题目的 `delivery=preview/unchanged` 限制后续行为。两者均不能说明某次工具结果是否要交给作者。建议复用各 `propose_*` 的业务参数与准备逻辑，以一个明确且必填的用途区分以下两种调用。协议遗漏或无效走现有工具反馈，不默认公开或猜测。作者原文登记、普通文本答复、只读工具和作者决定继续各守原权限。
 
