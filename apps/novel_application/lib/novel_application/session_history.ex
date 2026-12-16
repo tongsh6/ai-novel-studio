@@ -182,7 +182,12 @@ defmodule NovelApplication.SessionHistory do
           NovelApplication.QuestionWait.supply(spec, request)
 
         %{requires: :prose_target} = spec ->
-          NovelApplication.ProseInput.supply(request, receipts, offers_wait?(spec))
+          request
+          |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec))
+          |> Enum.map(&NovelApplication.ProseInput.offer_materials(&1, request))
+
+        %{name: "propose_prose"} = spec ->
+          [NovelApplication.ProseInput.offer_materials(spec, request)]
 
         spec ->
           [spec]

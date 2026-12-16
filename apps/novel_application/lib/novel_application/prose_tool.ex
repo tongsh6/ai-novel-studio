@@ -75,7 +75,7 @@ defmodule NovelApplication.ProseTool do
     with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- ProseInput.validate_proposal(args, author_source),
          {:ok, basis} <-
-           CreativeMaterialBasis.bind(
+           CreativeMaterialBasis.bind_prose(
              context.work_id,
              context[:actual_request],
              args["used_materials"]
@@ -94,7 +94,7 @@ defmodule NovelApplication.ProseTool do
     with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- ProseInput.validate_input(args),
          {:ok, basis} <-
-           CreativeMaterialBasis.bind(
+           CreativeMaterialBasis.bind_prose(
              context.work_id,
              context[:actual_request],
              args["used_materials"]

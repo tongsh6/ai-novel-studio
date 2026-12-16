@@ -114,9 +114,53 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       ])
 
     {_, stale} = request([read], [revoked])
+    assert CreativeMaterialBasis.prose_choices(stale) == %{}
 
     assert {:error, {:creative_material_required, [{0, :observation_unavailable}]}} =
              CreativeMaterialBasis.bind("work", stale, [selection("search", "chapter:a")])
+  end
+
+  test "同章不同读取各有自己的取材引用，重排不换来源，失效和跨轮引用不交稿" do
+    hit = hit("a", "渡口", "伞下落着雨。", 1)
+
+    read = fn query, id ->
+      obs =
+        AgentTools.search_observation(query, id, %{
+          hits: [hit],
+          more_chapters: false,
+          source_version: "same"
+        })
+
+      {"search_prose", %{"query" => query}, "tools/v1", obs}
+    end
+
+    a = read.("伞", "umbrella")
+    b = read.("雨", "rain")
+    {_, request1} = request([a, b])
+    {_, request2} = request([b, a])
+    choices = CreativeMaterialBasis.prose_choices(request1)
+    assert map_size(choices) == 2
+    assert Map.keys(choices) == Map.keys(CreativeMaterialBasis.prose_choices(request2))
+
+    assert [key] =
+             for(
+               {key, %{selection: %{"observation_ref" => "observation:rain"}}} <- choices,
+               do: key
+             )
+
+    assert {:ok, [%{"kind" => "search_excerpt", "observation_refs" => ["observation:rain"]}]} =
+             CreativeMaterialBasis.bind_prose("work", request2, [key])
+
+    {_, other} = request([a, b], [], %{@run | run_id: "run-2"})
+    {_, missing} = request([a])
+
+    for invalid <- [other, missing] do
+      assert {:error, {:creative_material_required, [{0, :unavailable_material}]}} =
+               CreativeMaterialBasis.bind_prose("work", invalid, [key])
+    end
+
+    assert {:error, {:creative_material_required, [{1, :unavailable_material}]}} =
+             CreativeMaterialBasis.bind_prose("work", request1, [key, "Mforged"])
   end
 
   test "a long targeted design is qualified by actual continuous pages, not a directory or a partial page" do
@@ -163,6 +207,15 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, {:creative_material_required, [{0, :outline_incomplete}]}} =
              CreativeMaterialBasis.bind("work", partial, [selection("first", ref)])
 
+    assert CreativeMaterialBasis.prose_choices(partial) == %{}
+    {_, complete} = request([r1, r2, rd])
+    choices = CreativeMaterialBasis.prose_choices(complete)
+    assert map_size(choices) == 2
+
+    refute Enum.any?(choices, fn {_, x} ->
+             x.selection["observation_ref"] == "observation:directory"
+           end)
+
     rejected =
       AgentTools.execute(
         "propose_prose",
@@ -177,10 +230,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
             "scene_title" => "开场"
           },
           "body" => "新正文。",
-          "used_materials" => [
-            selection("first", ref),
-            selection("not-supplied", ref)
-          ]
+          "used_materials" => Map.keys(choices)
         },
         "rejected-material",
         %{work_id: "work", actual_request: partial}
@@ -189,10 +239,17 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert rejected.artifact == nil
     assert rejected.observation.retryable == false
     assert rejected.observation.content["error_code"] == "creative_material_required"
-    assert rejected.observation.content["summary"] =~ "used_materials[0]：定点大纲尚未完整读取"
-    assert rejected.observation.content["summary"] =~ "used_materials[1]：observation_ref 未在本次实际供应"
+    assert rejected.observation.content["summary"] =~ "used_materials[0]"
+    assert rejected.observation.content["summary"] =~ "used_materials[1]"
 
-    {_, complete} = request([r1, r2, rd])
+    assert {:error,
+            {:creative_material_required,
+             [{0, :outline_incomplete}, {1, :observation_unavailable}]}} =
+             CreativeMaterialBasis.bind("work", partial, [
+               selection("first", ref),
+               selection("not-supplied", ref)
+             ])
+
     assert {:ok, [basis]} = CreativeMaterialBasis.bind("work", complete, [selection("last", ref)])
     assert basis["version"] == first.source_version
     assert basis["kind"] == "outline"
@@ -497,6 +554,15 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:a")])
 
     assert basis["version"] == a["material_version"]
+
+    by_ref =
+      Map.new(CreativeMaterialBasis.prose_choices(actual), fn {key, choice} ->
+        {choice.selection["source_ref"], {key, choice.label}}
+      end)
+
+    assert %{"character:a" => {key_a, label_a}, "character:b" => {_, label_b}} = by_ref
+    refute label_a == label_b
+    assert {:ok, [^basis]} = CreativeMaterialBasis.bind_prose("work", actual, [key_a])
 
     assert {:error, :creative_material_required} =
              CreativeMaterialBasis.bind("wrong-work", actual, [selection("assets", "character:a")])
@@ -855,7 +921,13 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       observation = %{
         call_id: call,
         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
-        source_refs: [%{ref: "chapter:" <> chapter.id, label: chapter.title}],
+        source_refs: [
+          %{
+            ref: "chapter:" <> chapter.id,
+            label: chapter.title,
+            material_version: CreativeMaterialRepo.version("chapter", chapter)
+          }
+        ],
         versions:
           Observation.version_binding(
             call,
@@ -871,6 +943,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         content: %{
           "tool" => "read_chapter",
           "chapter_id" => chapter.id,
+          "summary" => "《第3章 #{chapter.title}》",
           "base_hash" => chapter.base_hash,
           "segments" => RequestIR.json_value(page.segments)
         }
@@ -883,6 +956,15 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     last = read.(6_000, "last-body")
     {unsupplied, partial} = request([last])
     {_, full} = request([first, last])
+
+    pages = CreativeMaterialBasis.prose_choices(full)
+    assert map_size(pages) == 2
+
+    assert [last_page] =
+             for({key, %{label: label}} <- pages, String.contains?(label, "[6000,"), do: key)
+
+    assert {:ok, [%{"kind" => "chapter", "observation_refs" => ["observation:last-body"]}]} =
+             CreativeMaterialBasis.bind_prose("work", full, [last_page])
 
     args = %{"chapter_id" => chapter.id, "base_hash" => chapter.base_hash}
     append = Map.merge(args, %{"mode" => "append", "body" => "续写。"})

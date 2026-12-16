@@ -476,13 +476,10 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert source_ref =~ "character:"
           args = initial_prose_args(work.id, "寒夜清账", "沈砚拨开油灯灯芯，在旧账册夹缝里摸到一张残页。")
 
-          args =
-            Map.put(args, "used_materials", [
-              %{
-                "observation_ref" => NovelCommon.RequestIR.Observation.identity(character),
-                "source_ref" => source_ref
-              }
-            ])
+          assert [key] = props["used_materials"]["items"]["enum"]
+          assert is_binary(key)
+          assert props["used_materials"]["description"] =~ "沈砚"
+          args = Map.put(args, "used_materials", [key])
 
           {:ok,
            %{

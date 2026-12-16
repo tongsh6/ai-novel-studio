@@ -35,6 +35,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     Stub.set_handler(fn ir ->
       send(parent, {:request, ir})
+      calls = if is_function(calls, 1), do: calls.(ir), else: calls
 
       if Enum.any?(
            ir.messages,
@@ -1460,6 +1461,16 @@ defmodule NovelApplication.WorkDecisionsTest do
   defp decision_material(id, ref),
     do: %{"observation_ref" => "observation:" <> id, "source_ref" => ref}
 
+  defp prose_source(ir, call, ref) do
+    pair = decision_material(call, ref)
+
+    [key] =
+      for {key, %{selection: ^pair}} <- NovelApplication.CreativeMaterialBasis.prose_choices(ir),
+          do: key
+
+    key
+  end
+
   defp draft_with_two_decisions(work) do
     alias NovelPersistence.{AdoptionRepository, DataCase}
     old = "姐姐不上船"
@@ -1487,15 +1498,19 @@ defmodule NovelApplication.WorkDecisionsTest do
     body = start <> passage <> tail
     initial = DataCase.initial_prose_args(work, "渡口", body)
 
-    args =
-      Map.put(
-        initial,
-        "used_materials",
-        Enum.map([changed, independent], &decision_material(read.id, &1))
-      )
+    calls = fn ir ->
+      sources = Enum.map([changed, independent], &prose_source(ir, read.id, &1))
 
-    {^s, _} =
-      play(work, "写一稿", [%{id: "original", name: "propose_prose", arguments: args}], "original")
+      [
+        %{
+          id: "original",
+          name: "propose_prose",
+          arguments: Map.put(initial, "used_materials", sources)
+        }
+      ]
+    end
+
+    {^s, _} = play(work, "写一稿", calls, "original")
 
     [first] = AdoptionRepository.inbox(work).pending_adoptions
 
@@ -1562,7 +1577,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
         %{call_id: "after"} ->
           {:ok,
-           %{content: "", tool_calls: [submit.("revised", [decision_material("after", changed)])]}}
+           %{content: "", tool_calls: [submit.("revised", [prose_source(ir, "after", changed)])]}}
 
         %{call_id: "revised"} ->
           {:ok, %{content: "下文仍写她在岸上。", tool_calls: []}}

@@ -479,6 +479,13 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
 
+      assert [chosen] =
+               for(
+                 {key, %{selection: %{"source_ref" => "character:" <> ^a}}} <-
+                   NovelApplication.CreativeMaterialBasis.prose_choices(selected),
+                 do: key
+               )
+
       result =
         AgentTools.execute(
           "propose_prose",
@@ -489,12 +496,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
             "chapter_id" => chapter.id,
             "base_hash" => read.content["base_hash"],
             "body" => text,
-            "used_materials" => [
-              %{
-                "observation_ref" => "observation:" <> archive.call_id,
-                "source_ref" => "character:" <> a
-              }
-            ]
+            "used_materials" => [chosen]
           },
           ID.unique("call"),
           Map.put(context, :actual_request, selected)

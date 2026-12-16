@@ -30,6 +30,78 @@ defmodule NovelApplication.CreativeMaterialBasis do
     }
   end
 
+  @doc "仅把本次请求里有取材资格的原件映射到短引用。清单顺序不参与引用身份。"
+  def prose_choices(%RequestIR{supply: %{}, run: run} = request) do
+    observations = Observation.usable_observations(request)
+    index = Map.new(observations, &{Observation.identity(&1), &1})
+    scope = Map.take(run, [:work_id, :session_id, :run_id, :parent_turn_ref])
+
+    entries =
+      for {obs, position} <- Enum.with_index(observations, 1),
+          material_kind(obs.content) != nil,
+          {%{"ref" => source} = item, ordinal} <- sources(obs),
+          selection = %{"observation_ref" => Observation.identity(obs), "source_ref" => source},
+          {:ok, basis} <- [selection_basis(run.work_id, request, index, selection)] do
+        identity = :erlang.term_to_binary({scope, selection, basis["version"]}, [:deterministic])
+        <<digest::binary-size(5), _::binary>> = :crypto.hash(:sha256, identity)
+        key = "M" <> Base.encode16(digest)
+
+        {key,
+         %{selection: selection, label: label(obs, item, basis["kind"], "#{position}.#{ordinal}")}}
+      end
+
+    # 同码多义就不供应，也不允许在执行时挑其中一个。
+    for {key, [choice]} <- Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1)),
+        into: %{},
+        do: {key, choice}
+  end
+
+  # 长档案的单页可能只有分片，没有独立来源。资格仍由 asset_refs 按同版完整供给核实。
+  defp sources(%{content: %{"tool" => "read_archive", "facts" => facts}}),
+    do: facts |> Enum.with_index(1) |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
+
+  defp sources(obs),
+    do: obs.source_refs |> Enum.map(&RequestIR.json_value/1) |> Enum.with_index(1)
+
+  defp label(obs, item, kind, position) do
+    data = item["data"] || %{}
+
+    title =
+      item["label"] || data["name"] || data["statement"] || data["title"] || data["summary"] ||
+        item["ref"]
+
+    page =
+      case obs.coverage do
+        %{"kind" => "character_range", "offset" => offset, "returned" => count} ->
+          " [#{offset},#{offset + count})"
+
+        _ ->
+          ""
+      end
+
+    "读取#{position} #{kind} " <> String.slice(title, 0, 40) <> page
+  end
+
+  @doc "正文从短引用恢复实际读取和来源，仍由原有绑定及入库校验复核。"
+  def bind_prose(_, _, []), do: {:ok, []}
+
+  def bind_prose(work, %RequestIR{supply: %{}} = request, keys) when is_list(keys) do
+    choices = prose_choices(request)
+
+    unknown =
+      for {key, index} <- Enum.with_index(keys),
+          not Map.has_key?(choices, key),
+          do: {index, :unavailable_material}
+
+    if unknown == [] do
+      bind(work, request, Enum.map(keys, &choices[&1].selection))
+    else
+      {:error, {:creative_material_required, unknown}}
+    end
+  end
+
+  def bind_prose(_, _, _), do: {:error, :creative_material_required}
+
   def error_message({:creative_material_required, issues}) do
     details =
       Enum.map_join(issues, "；", fn {index, reason} ->
@@ -259,6 +331,9 @@ defmodule NovelApplication.CreativeMaterialBasis do
   end
 
   defp selection_basis(_, _, _, _), do: {:error, :invalid_selection}
+
+  def selection_error_message(:unavailable_material),
+    do: "请从本次可用材料中选择实际用过的短引用。缺少依据就补读，已定取舍查 decisions。"
 
   def selection_error_message(:asset_incomplete),
     do: "该对象的全部字段片段尚未在当前实际请求中供给；沿同版next_offset补齐，不能将单个片段当完整人物或设定。"
