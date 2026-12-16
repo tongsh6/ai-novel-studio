@@ -835,7 +835,20 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     candidate = %{artifact_type: "prose_fragment", payload: local}
 
+    # 同一底稿上，两份不同的改法在正式采用前都能选择。
+    alternative = put_in(candidate, [:payload, "items", Access.at(0), "body"], "另一种动作。")
+    {older, prior_edit} = propose_fixture(work.id, alternative, "edit_then_accept")
+    {_, prior_accept} = propose_fixture(work.id, alternative)
     {row, action} = propose_fixture(work.id, candidate)
+
+    offered =
+      for entry <- AdoptionRepository.inbox(work.id).pending_adoptions,
+          %{"enabled" => true, "action_id" => id} <- entry["available_actions"],
+          do: id
+
+    assert prior_accept["action_id"] in offered
+    assert prior_edit["action_id"] in offered
+
     assert {:ok, %{content: content}} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert content == base.content
     expected = "开篇。\r\n重复。\r\n新动作。\r\n末尾。\n\n" <> other
@@ -856,11 +869,13 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert Repo.get!(Draft, other_draft.id) == other_draft
     assert Enum.map(revised.scenes, & &1.id) == Enum.map(base.scenes, & &1.id)
 
-    {original, prior_edit} = propose_fixture(work.id, candidate, "edit_then_accept")
     [item] = local["items"]
     edits = [%{"item_id" => item["item_id"], "body" => "他拢住衣领。"}]
     hand_edit = %{"edited_items" => edits}
-    decide = &AdoptionRepository.decide(work.id, original.session_id, &1)
+    decide = &AdoptionRepository.decide(work.id, older.session_id, &1)
+
+    assert {:ok, %{duplicate: true}} = decide.(action)
+    assert {:error, :adoption_action_unavailable} = decide.(prior_accept)
 
     assert {:error, :adoption_action_unavailable} =
              decide.(Map.put(prior_edit, "payload", hand_edit))
@@ -876,6 +891,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     wrong = put_in(request, ["payload", "edited_items", Access.at(0), "item_id"], "other")
     assert {:error, :adoption_edit_unavailable} = decide.(wrong)
     assert AdoptionRepository.inbox(work.id) == current
+    assert {:ok, ^revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
 
     for selection <- [prior, fresh] do
       assert {:error, :creative_material_stale} =

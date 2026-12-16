@@ -2241,6 +2241,21 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert started.turn_result["status"] == "completed"
     inbox = AdoptionRepository.inbox(work.id)
 
+    if mode == :attached do
+      # 已经采用的原件退出待选后，重传仍应取回原回执，不重新绑定或启动创作。
+      run = started.run_id
+      resend = Map.put(params, :session_id, started.session_id)
+      history = SessionHistory.load_messages(work.id, started.session_id)
+
+      assert {:ok, %{run_id: ^run, agent_run_state: nil}} = AuthoringAgent.start_turn(resend)
+
+      assert {:error, :submission_conflict} =
+               AuthoringAgent.start_turn(Map.delete(resend, :material))
+
+      assert SessionHistory.load_messages(work.id, started.session_id) == history
+      assert AdoptionRepository.inbox(work.id) == inbox
+    end
+
     if mode in [:attached, :directory, :discard] do
       assert [resolved] = inbox.resolved_adoptions
       assert resolved["artifact_id"] == action["target_ref"]
