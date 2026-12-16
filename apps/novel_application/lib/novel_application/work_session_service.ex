@@ -4,6 +4,7 @@ defmodule NovelApplication.WorkSessionService do
   """
 
   alias NovelApplication.WorkService
+  alias NovelDomain.AuthorActionInput
   alias NovelPersistence.WorkSessionRepo
 
   @default_limit 30
@@ -49,7 +50,8 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
-         inbox_pending_adoptions: inbox.pending_adoptions,
+         inbox_pending_adoptions:
+           Enum.map(inbox.pending_adoptions, &AuthorActionInput.standalone/1),
          inbox_current_decision_count: inbox.current_decision_count,
          inbox_resolved_adoptions: inbox.resolved_adoptions
        }}

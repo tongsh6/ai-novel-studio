@@ -462,6 +462,13 @@ defmodule NovelApplication.AgentTools do
           {:error, {:candidate_version_required, _} = reason} ->
             error_result(call_id, ProseTool.error_message(reason), :candidate_version_required)
 
+          {:error, :creative_material_stale} ->
+            error_result(
+              call_id,
+              ProseTool.error_message(:creative_material_stale),
+              :creative_material_stale
+            )
+
           {:error, :stale_candidate_base} ->
             error_result(call_id, "未写入。所选正文与提交时的版本不一致，请核对作者所指底稿。", :stale_candidate_base)
 

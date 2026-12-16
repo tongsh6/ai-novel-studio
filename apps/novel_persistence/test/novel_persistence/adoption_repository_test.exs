@@ -131,7 +131,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                []
              )
 
-    assert {:ok, %{kind: :prose, chapter_id: ^ch1_id}} =
+    assert {:ok, %{"kind" => "prose", "chapter_id" => ^ch1_id}} =
              adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: candidate})
 
     assert {:ok, %{content: "第一版正文。", base_hash: original_hash}} =
@@ -149,7 +149,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                []
              )
 
-    assert {:ok, %{kind: :prose}} =
+    assert {:ok, %{"kind" => "prose"}} =
              adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: replacement})
 
     assert {:ok, %{content: "修订后正文。"}} = ReadingProjectionRepo.chapter_content(ch1_id, work.id)
@@ -267,7 +267,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     {:ok, work} = WorkRepo.create(%{title: "判断依据"})
 
-    assert {:ok, %{chapter_id: first_id}} =
+    assert {:ok, %{"chapter_id" => first_id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "旧章", "旧章事实。"))
 
     assert {:ok, old_chapter} = ReadingProjectionRepo.chapter_content(first_id, work.id)
@@ -666,7 +666,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     original = "甲。乙。\r\n丙。 "
     expected = "甲。\n\n乙。\r\n丙。 "
 
-    assert {:ok, %{chapter_id: chapter_id}} =
+    assert {:ok, %{"chapter_id" => chapter_id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "排版", original))
 
     assert {:ok, base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
@@ -732,7 +732,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     original = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
     other = "另一个场景。\n重复。"
 
-    assert {:ok, %{chapter_id: chapter_id}} =
+    assert {:ok, %{"chapter_id" => chapter_id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
 
     scene = %{
@@ -931,7 +931,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       assert action in entry["available_actions"]
     end
 
-    assert {:ok, %{kind: :prose, chapter_id: ^chapter_id}} =
+    assert {:ok, %{"kind" => "prose", "chapter_id" => ^chapter_id}} =
              adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: append})
 
     inbox = AdoptionRepository.inbox(work.id)
@@ -1051,7 +1051,9 @@ defmodule NovelPersistence.AdoptionTransactionTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import NovelPersistence.DataCase, only: [propose_fixture: 2, initial_prose_fixture: 3]
+
+  import NovelPersistence.DataCase,
+    only: [propose_fixture: 2, initial_prose_fixture: 3, prose_approval_fixture: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelPersistence.{AdoptionRepository, Repo, WorkRepo}
@@ -1081,6 +1083,8 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       {row, action} =
         propose_fixture(work_id, initial_prose_fixture(work_id, "雨夜", body))
 
+      approve = prose_approval_fixture(work_id, row.session_id, action)
+
       # Real SQLite rejects the interaction update only after verifying the
       # draft is present in that very transaction. No replacement Repo or
       # mocked transaction/receipt is involved.
@@ -1098,7 +1102,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       """)
 
       assert_raise Exqlite.Error, ~r/candidate_decision_rejected_after_effect/, fn ->
-        AdoptionRepository.decide(work_id, row.session_id, action)
+        approve.()
       end
 
       # Read after the business transaction failed, before any fixture cleanup.
@@ -1127,7 +1131,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
         for _ <- 1..2 do
           Task.async(fn ->
             receive do
-              :decide -> AdoptionRepository.decide(work_id, row.session_id, action)
+              :decide -> approve.()
             end
           end)
         end
@@ -1135,8 +1139,11 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       Enum.each(tasks, &send(&1.pid, :decide))
       receipts = Task.await_many(tasks, 5_000)
 
-      assert Enum.sort(Enum.map(receipts, fn {:ok, receipt} -> receipt.action_status end)) ==
-               ["adopted", "already_resolved"]
+      assert Enum.sort(
+               for {:ok, %{"action_status" => "adopted", "duplicate" => duplicate}} <- receipts,
+                   do: duplicate
+             ) ==
+               [false, true]
 
       assert [%Draft{document: document}] =
                Repo.all(from(d in Draft, where: d.work_id == ^work_id))

@@ -233,10 +233,10 @@ defmodule NovelWeb.WorkspaceChannelTest do
     alias NovelCommon.RequestIR
     alias NovelPersistence.DataCase
 
-    {:ok, %{chapter_id: first}} =
+    {:ok, %{"chapter_id" => first}} =
       DataCase.adopt_fixture(work.id, DataCase.initial_prose_fixture(work.id, "旧渡口", "旧渡口正文。"))
 
-    {:ok, %{chapter_id: second}} =
+    {:ok, %{"chapter_id" => second}} =
       DataCase.adopt_fixture(work.id, DataCase.initial_prose_fixture(work.id, "新山道", "新山道正文。"))
 
     author = self()
@@ -389,13 +389,14 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
   end
 
-  test "full dialogue -> tentative prose -> accept -> toc/chapter/export flow", %{
+  test "只交稿时旧档案动作被拒，主对话明确采用后可以阅读和导出", %{
     socket: socket,
     work: work,
     session_id: session_id
   } do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
     author = self()
+    decision = "把刚才这份开篇原样写入第一章。"
 
     Stub.set_handler(fn ir ->
       step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
@@ -446,7 +447,30 @@ defmodule NovelWeb.WorkspaceChannelTest do
             5_000 -> flunk("author did not release the next request")
           end
 
-          {:ok, %{content: "第一章正文候选已生成，请审阅。", tool_calls: []}}
+          {:ok, %{content: "第一章开篇已交付。", tool_calls: []}}
+
+        4 ->
+          [draft] = NovelApplication.SessionHistory.proposal_receipts(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "adopt-opening",
+                 name: "apply_author_answer",
+                 arguments: %{
+                   "author_input_ref" => ir.run.goal["source_ref"],
+                   "decision_quote" => decision,
+                   "action_type" => "accept",
+                   "artifact_ref" => draft.artifact_ref
+                 }
+               }
+             ]
+           }}
+
+        5 ->
+          {:ok, %{content: "已写入第一章。", tool_calls: []}}
       end
     end)
 
@@ -476,7 +500,9 @@ defmodule NovelWeb.WorkspaceChannelTest do
              }
            ] = snapshot.transcript
 
-    assert [%{"artifact_id" => art_id}] = snapshot.inbox_pending_adoptions
+    assert [%{"artifact_id" => art_id, "available_actions" => []}] =
+             snapshot.inbox_pending_adoptions
+
     assert art["artifact_id"] == art_id
     assert art["payload"]["schema_version"] == "prose-candidate/v3"
 
@@ -487,7 +513,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     toc_ref = push(socket, "get_toc", %{"work_id" => work.id})
     assert_reply(toc_ref, :ok, %{volumes: []})
 
-    # 采纳候选
+    # 交付与确认分开，旧请求不能代替作者输入。
     act_ref =
       push(socket, "author_action", %{
         "action" => %{
@@ -498,11 +524,38 @@ defmodule NovelWeb.WorkspaceChannelTest do
         }
       })
 
-    assert_reply(act_ref, :ok, %{
-      received: true,
-      action_status: "adopted",
-      effect: %{chapter_id: ch_id}
-    })
+    assert_reply(act_ref, :error, %{reason: "adoption_action_unavailable"})
+    send(worker, :proceed)
+    assert_push("agent_runtime", %{kind: "state", state: %{"status" => "completed"}}, 2_000)
+    assert {:ok, original} = WorkSessionService.show(work.id, session_id)
+    assert original.open_author_question_turn_results == []
+
+    assert [%{"artifact_id" => ^art_id, "available_actions" => []}] =
+             original.inbox_pending_adoptions
+
+    assert original.inbox_resolved_adoptions == []
+    toc = push(socket, "get_toc", %{"work_id" => work.id})
+    assert_reply(toc, :ok, %{volumes: []})
+
+    approval = push(socket, "user_message", %{"text" => decision, "turn_id" => "use-opening"})
+    assert_reply(approval, :ok, %{received: true, run_id: approval_id})
+
+    assert_push(
+      "agent_runtime",
+      %{kind: "state", state: %{"run_id" => ^approval_id, "status" => "completed"}},
+      2_000
+    )
+
+    assert {:ok, finished} = WorkSessionService.show(work.id, session_id)
+    assert finished.inbox_pending_adoptions == []
+
+    assert [
+             %{
+               "artifact_id" => ^art_id,
+               "adoption_status" => "ACCEPTED",
+               "adopted_effect" => %{"chapter_id" => ch_id}
+             }
+           ] = finished.inbox_resolved_adoptions
 
     assert ch_id == proposed_chapter_id
 
@@ -511,19 +564,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert [%{id: ^proposed_scene_id}] = actual.scenes
 
-    assert_broadcast("session_facts_changed", %{kind: "adoption"})
-    assert {:ok, adopted} = WorkSessionService.show(work.id, session_id)
-    assert adopted.inbox_pending_adoptions == []
-    assert [%{"artifact_id" => ^art_id}] = adopted.inbox_resolved_adoptions
-
-    send(worker, :proceed)
-    assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
-    assert {:ok, finished} = WorkSessionService.show(work.id, session_id)
-    assert finished.inbox_pending_adoptions == []
-    assert Agent.get(step_counter, & &1) == 3
-
-    assert [%{"artifact_id" => ^art_id, "adoption_status" => "ACCEPTED"}] =
-             finished.inbox_resolved_adoptions
+    assert Agent.get(step_counter, & &1) == 5
 
     assert %{turn_result: %{"status" => "completed", "adoption_state" => %{"pending" => []}}} =
              List.last(finished.transcript)

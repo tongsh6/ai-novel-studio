@@ -30,7 +30,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     %{work: work}
   end
 
-  test "accept makes the author's prose immediately readable and replay needs no provider call",
+  test "只交稿时档案只能查阅，作者在主对话明确采用后能立即回读且重放不重复写入",
        %{
          work: work
        } do
@@ -97,22 +97,38 @@ defmodule NovelApplication.AdoptionServiceTest do
                "source_turn_ref" => turn.turn_id
              })
 
-    assert {:ok, receipt} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "accept",
-               "action_id" => "accept:#{art_id}",
-               "target_ref" => art_id,
-               "source_turn_ref" => turn.turn_id
-             })
+    for action <- pending["available_actions"],
+        action["action_type"] in ~w(accept edit_then_accept discard) do
+      input =
+        if action["action_type"] == "edit_then_accept",
+          do: Map.put(action, "payload", %{"edited_content" => "不应由档案写入。"}),
+          else: action
 
-    assert receipt.action_status == "adopted"
-    assert receipt.duplicate == false
-    chapter_id = receipt.effect.chapter_id
+      assert {:error, :adoption_action_unavailable} =
+               AdoptionService.handle_action(work.id, turn.session_id, input)
+    end
+
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+
+    assert {:ok, %{inbox_pending_adoptions: [original], open_author_question_turn_results: []}} =
+             NovelApplication.WorkSessionService.show(work.id, turn.session_id)
+
+    assert original["artifact_id"] == art_id
+    assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
+    assert original["available_actions"] == []
+
+    action = Enum.find(pending["available_actions"], &(&1["action_type"] == "accept"))
+    approve = NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action)
+
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => false, "effect" => effect}} =
+             approve.()
+
+    chapter_id = effect["chapter_id"]
 
     assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
     assert chapter.content == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
-    assert receipt.effect.source_hash == chapter.source_hash
-    refute Map.has_key?(receipt.effect, :summary_targets)
+    assert effect["source_hash"] == chapter.source_hash
+    refute Map.has_key?(effect, "summary_targets")
 
     %{observation: page} =
       NovelApplication.AgentTools.execute(
@@ -130,17 +146,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert Enum.map_join(page.content["segments"], "", & &1["text"]) == chapter.content
     assert NovelCommon.RequestIR.Observation.usable?(page)
 
-    # 幂等重放
-    assert {:ok, replay} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "accept",
-               "action_id" => "accept:#{art_id}",
-               "target_ref" => art_id,
-               "source_turn_ref" => turn.turn_id
-             })
-
-    assert replay.action_status == "already_resolved"
-    assert replay.duplicate == true
+    assert {:ok, %{"duplicate" => true, "effect" => ^effect}} = approve.()
     assert Agent.get(step_counter, & &1) == 3
     Agent.stop(step_counter)
   end
@@ -416,17 +422,20 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [prose_art, char_art] =
              NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
 
-    assert {:ok, edited} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "edit_then_accept",
-               "action_id" => "edit_then_accept:#{prose_art["artifact_id"]}",
-               "target_ref" => prose_art["artifact_id"],
-               "source_turn_ref" => turn.turn_id,
-               "payload" => %{"edited_content" => "作者亲手改写的定稿正文。"}
-             })
+    accept = Enum.find(prose_art["available_actions"], &(&1["action_type"] == "accept"))
+
+    approve =
+      NovelPersistence.DataCase.prose_approval_fixture(
+        work.id,
+        turn.session_id,
+        accept,
+        "作者亲手改写的定稿正文。"
+      )
+
+    assert {:ok, %{"effect" => %{"chapter_id" => chapter_id}}} = approve.()
 
     assert {:ok, %{content: "作者亲手改写的定稿正文。"}} =
-             ReadingProjectionService.chapter_content(edited.effect.chapter_id, work.id)
+             ReadingProjectionService.chapter_content(chapter_id, work.id)
 
     assert {:ok, discarded} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
@@ -451,7 +460,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert map_size(by_status) == 2
     edited_fact = by_status["EDITED_ACCEPTED"]
     assert edited_fact["edited_content"] == "作者亲手改写的定稿正文。"
-    assert edited_fact["adopted_effect"]["chapter_id"] == edited.effect.chapter_id
+    assert edited_fact["adopted_effect"]["chapter_id"] == chapter_id
     refute Map.has_key?(edited_fact["adopted_effect"], "prose_text")
     assert by_status["DISCARDED"]["adopted_effect"] == nil
     assert Agent.get(step_counter, & &1) == 3

@@ -8,6 +8,16 @@ defmodule NovelDomain.AuthorActionInput do
   @decisions ~w(accept edit_then_accept discard)
   def decision_types, do: @decisions
 
+  @doc "档案不单独裁决连续正文。是否发过确认题不改变这条边界，讨论和原稿对照仍可用。"
+  def standalone(%{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry)
+      when is_binary(body) do
+    Map.update!(entry, "available_actions", fn actions ->
+      Enum.reject(actions, &(&1["action_type"] in @decisions))
+    end)
+  end
+
+  def standalone(entry), do: entry
+
   @doc "交付时只提供这份候选真实可执行的取舍。"
   def delivery_actions(entry) do
     turn = entry["source_turn_ref"]

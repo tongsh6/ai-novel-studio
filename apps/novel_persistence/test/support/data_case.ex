@@ -30,9 +30,52 @@ defmodule NovelPersistence.DataCase do
   def adopt_fixture(work_id, artifact) do
     {row, action} = propose_fixture(work_id, artifact)
 
-    case AdoptionRepository.decide(work_id, row.session_id, action) do
-      {:ok, %{action_status: "adopted", effect: effect}} -> {:ok, effect}
-      error -> error
+    case InteractionRepo.stringify_keys(artifact) do
+      %{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}}
+      when is_binary(body) ->
+        approve = prose_approval_fixture(work_id, row.session_id, action)
+
+        with {:ok, %{"action_status" => "adopted", "effect" => effect}} <- approve.(),
+             do: {:ok, effect}
+
+      _ ->
+        with {:ok, %{action_status: "adopted", effect: effect}} <-
+               AdoptionRepository.decide(work_id, row.session_id, action),
+             do: {:ok, effect}
+    end
+  end
+
+  # 主对话引用已交付原稿。重试复用同一条作者输入，和真实的决定事务一致。
+  def prose_approval_fixture(work, session, action, edit \\ nil) do
+    id = action["target_ref"]
+    turn = action["source_turn_ref"]
+    input = ID.unique("turn")
+    material = %{"candidate_ref" => "artifact:" <> id, "source_turn_ref" => turn}
+    material = if edit, do: Map.put(material, "edited_content", edit), else: material
+    quote = if edit, do: "采用我改过的这一稿。", else: "原样采用这份正文。"
+
+    {:ok, _} =
+      InteractionRepo.record_user_message(%{
+        work_id: work,
+        session_id: session,
+        turn_id: input,
+        text: quote,
+        metadata: %{"submission" => %{"kind" => "start", "material" => material}}
+      })
+
+    hash = if edit, do: NovelDomain.ProseCandidate.body_hash(edit)
+
+    fn ->
+      AdoptionRepository.apply_dialogue_decision(
+        work,
+        session,
+        input,
+        id,
+        {turn, nil},
+        "accept",
+        quote,
+        hash
+      )
     end
   end
 

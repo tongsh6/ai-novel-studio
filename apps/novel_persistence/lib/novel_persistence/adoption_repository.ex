@@ -499,6 +499,10 @@ defmodule NovelPersistence.AdoptionRepository do
           "author_input_ref" => "author_input:" <> submission
         })
 
+      # 资格核准之后仍可能因实际文稿或取材变化回滚，保留写入端的业务原因。
+      {:error, reason} when is_atom(reason) ->
+        Repo.rollback(reason)
+
       _ ->
         Repo.rollback(:question_changed)
     end
@@ -914,6 +918,8 @@ defmodule NovelPersistence.AdoptionRepository do
           current_candidate(work_id, entry, action_type)
         end
 
+      entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
+
       offered =
         Enum.find(entry["available_actions"], fn available ->
           available["action_id"] == action_id and available["action_type"] == action_type
@@ -926,9 +932,7 @@ defmodule NovelPersistence.AdoptionRepository do
         action_type in @attention_actions ->
           decide_attention(work_id, session_id, entry, action, receipt)
 
-        is_nil(offered) or
-            (origin == :standalone and action_type in @decision_actions and
-               is_binary(entry["question_ref"])) ->
+        is_nil(offered) ->
           {:error, :adoption_action_unavailable}
 
         action_type == "discuss_candidate" ->
@@ -1427,23 +1431,6 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
-    # 随稿确认与事后提问共用已绑定的采用动作。提问的调用或回合可以与原稿不同。
-    # 按新到旧取最近的确认题，结束讨论或暂缓也不恢复独立写入口。
-    confirmations =
-      for row <- rows,
-          %{"question_ref" => q, "material_refs" => ["artifact:" <> id], "options" => options} <-
-            [get_in(row.content, ["turn_result", "author_question"])],
-          %{
-            "candidate_effect" => %{
-              "action_type" => "accept",
-              "source_turn_ref" => turn,
-              "target_ref" => ^id
-            }
-          } <- options,
-          reduce: %{} do
-        index -> Map.put_new(index, {turn, id}, q)
-      end
-
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
       Enum.flat_map(rows, fn row ->
@@ -1461,14 +1448,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
 
-          question = confirmations[{row.turn_id, entry["artifact_id"]}]
-
-          if question && entry["artifact_type"] == "prose_fragment" &&
-               is_binary(get_in(entry, ["payload", "body"])) do
-            {row, Map.put(projected, "question_ref", question)}
-          else
-            {row, projected}
-          end
+          {row, projected}
         end)
       end)
     end)

@@ -1624,7 +1624,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
     alias NovelDomain.{ProseCreation, ProseCandidate, StructureProposal}
 
-    assert {:ok, %{chapter_id: left}} =
+    assert {:ok, %{"chapter_id" => left}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "空票", "他取了票。"))
 
     a = "chapter:" <> left
@@ -1649,7 +1649,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, prepared} = ProseCreation.prepare(state, args, plan, nil)
     {:ok, candidate} = ProseCandidate.build(Map.put(prepared, "observation_refs", []), [])
 
-    {:ok, %{chapter_id: right}} =
+    {:ok, %{"chapter_id" => right}} =
       adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: candidate})
 
     b = "chapter:" <> right
@@ -1826,15 +1826,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert after_turn.turn_result["status"] == "completed"
     assert [^delivered] = AdoptionRepository.inbox(work.id).pending_adoptions
 
-    edit = Enum.find(delivered["available_actions"], &(&1["action_type"] == "edit_then_accept"))
+    accept = Enum.find(delivered["available_actions"], &(&1["action_type"] == "accept"))
     final = "凌晨三点，大雪封了路。"
 
-    assert {:ok, %{action_status: "adopted"}} =
-             NovelApplication.AdoptionService.handle_action(
-               work.id,
-               res.session_id,
-               Map.put(edit, "payload", %{"edited_content" => final})
-             )
+    approve =
+      NovelPersistence.DataCase.prose_approval_fixture(work.id, res.session_id, accept, final)
+
+    assert {:ok, %{"action_status" => "adopted"}} = approve.()
 
     assert %{artifact: nil, observation: %{status: "unavailable"}} =
              AgentTools.execute("propose_prose", args, "after-edit", context)
@@ -2676,7 +2674,12 @@ defmodule NovelApplication.AuthoringAgentTest do
         {:ok, delivered} = run_turn(%{work_id: work.id, turn_id: "deliver-only", text: "只起草第一章。"})
         await_idle({work.id, delivered.session_id})
         [original] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
-        refute original["question_ref"]
+        assert original["payload"]["body"] == body
+
+        assert {:ok, %{open_author_question_turn_results: [], inbox_pending_adoptions: [item]}} =
+                 NovelApplication.WorkSessionService.show(work.id, delivered.session_id)
+
+        assert item["available_actions"] == []
 
         %{
           work_id: work.id,
@@ -2701,7 +2704,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:error, :adoption_action_unavailable} =
              NovelApplication.AdoptionService.handle_action(work.id, started.session_id, action)
 
-    assert draft["question_ref"] == q["question_ref"]
+    assert q["material_refs"] == ["artifact:" <> draft["artifact_id"]]
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
     later = Enum.find(actions, &(&1["response_kind"] == "defer"))
@@ -2828,7 +2831,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     # 档案只能查原稿。即使旧客户端重放独立动作，也不能绕过正在等待的确认题。
     [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
-    assert draft["question_ref"] == q["question_ref"]
+    assert option["candidate_effect"]["target_ref"] == draft["artifact_id"]
 
     for action <- draft["available_actions"],
         action["action_type"] in ~w(accept edit_then_accept discard) do
@@ -2883,7 +2886,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                option["candidate_effect"]
              )
 
-    assert latest["question_ref"] == fresh["question_ref"]
+    assert fresh["material_refs"] == ["artifact:" <> latest["artifact_id"]]
     assert latest["payload"]["body"] == "铜铃响了。\n她收起伞。\n雾更浓了。"
     assert latest["revision_source"]["artifact_ref"] == ref
 
@@ -3859,7 +3862,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   test "supplement while waiting keeps the original goal and question, replays once and still allows cancellation",
        %{work: work} do
-    {:ok, %{chapter_id: chapter}} =
+    {:ok, %{"chapter_id" => chapter}} =
       adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", "他攥紧了票。"))
 
     {:ok, calls} = Agent.start_link(fn -> 0 end)
@@ -5035,7 +5038,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelPersistence.WorkReviewQueue, as: Queue
     alias NovelApplication.WorkReview
 
-    assert {:ok, %{chapter_id: id}} =
+    assert {:ok, %{"chapter_id" => id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "岸", "沈砚走了。"))
 
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
@@ -5082,7 +5085,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   test "只按实际读到的正文整理人物，未建小传也能跨会话查回原句", %{work: work} do
     original = "夜潮渐退。\n沈砚把旧信收进口袋。"
 
-    assert {:ok, %{chapter_id: id}} =
+    assert {:ok, %{"chapter_id" => id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "潮线", original))
 
     parent = self()
@@ -5192,7 +5195,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   test "讨论时读过原文，下一轮改稿仍须读取实际底稿并用本轮坐标", %{work: work} do
     original = "开篇。\n重复。\n末尾。"
 
-    assert {:ok, %{chapter_id: chapter_id}} =
+    assert {:ok, %{"chapter_id" => chapter_id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
 
     read = %{name: "read_chapter", id: "discuss", arguments: %{"chapter_id" => chapter_id}}
