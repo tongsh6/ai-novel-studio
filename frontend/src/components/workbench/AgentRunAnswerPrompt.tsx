@@ -1,6 +1,6 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
 import { COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
@@ -206,6 +206,16 @@ export function AgentRunAnswerPrompt({
   tools?: ReactNode;
 }) {
   const [selection, setSelection] = useState<[number, number]>();
+  // macOS 整行选择时按键事件可能早于选区变化，直接读取编辑区最终选区。
+  const observeSelection = useCallback((area: HTMLTextAreaElement | null) => {
+    if (!area) return;
+    const update = () => {
+      const { selectionStart: start, selectionEnd: end } = area;
+      setSelection(area.value.slice(start, end).trim() ? [start, end] : undefined);
+    };
+    area.addEventListener("selectionchange", update);
+    return () => area.removeEventListener("selectionchange", update);
+  }, []);
   const question = result.author_question;
   if (!question || question.status !== QuestionStatus.open) return null;
   const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
@@ -239,10 +249,7 @@ export function AgentRunAnswerPrompt({
           </div>
           {editing ? (
             <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
-              onSelect={({ currentTarget: area }) => {
-                const { selectionStart: start, selectionEnd: end } = area;
-                setSelection(area.value.slice(start, end).trim() ? [start, end] : undefined);
-              }}
+              ref={observeSelection}
               onChange={(event) => {
                 setSelection(undefined);
                 prose.change(event.target.value);

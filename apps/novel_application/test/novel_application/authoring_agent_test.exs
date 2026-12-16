@@ -1428,7 +1428,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                      "context" => %{
                        "material" => %{
                          "candidate_ref" => ^ref,
-                         "selection" => %{"start_byte" => 10, "end_byte" => 25}
+                         "selection" => %{
+                           "start_byte" => 10,
+                           "end_byte" => 25,
+                           "selected_text" => "他拿走布。"
+                         }
                        }
                      }
                    }
@@ -1993,6 +1997,16 @@ defmodule NovelApplication.AuthoringAgentTest do
            }}
 
         true ->
+          assert [%{"selection" => %{"start_byte" => ^start, "selected_text" => "给他"}} = material] =
+                   for(
+                     %{role: "scope_update", blocks: blocks} <- RequestIR.supplied_messages(ir),
+                     %{content: %{"context" => %{"material" => m}}} <- blocks,
+                     do: m
+                   )
+
+          refute Map.has_key?(material, "edited_content")
+          assert material["version"] == NovelDomain.ProseCandidate.body_hash(edited)
+
           {:ok,
            %{
              content: "",

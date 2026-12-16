@@ -48,26 +48,30 @@ defmodule NovelApplication.DraftDiscussion do
   defp selection(_, nil), do: {:ok, nil}
 
   defp selection(body, range) do
-    with {:ok, _, span} <- AuthorSelection.excerpt(body, %{"byte_range" => range}),
-         do: {:ok, Map.drop(span, ["path"])}
+    with {:ok, text, span} <- AuthorSelection.excerpt(body, %{"byte_range" => range}) do
+      {:ok, span |> Map.delete("path") |> Map.put("selected_text", text)}
+    end
   end
 
   def scope(_, nil), do: []
 
   def scope(work, review) do
+    # 选段随消息给出原字。整份手改保留在作者提交里，按同一版本查阅和修订。
+    material = if review["selection"], do: Map.delete(review, "edited_content"), else: review
+
     [
       RequestIR.message(:scope_update, :application, [
         RequestIR.Scope.block(%{
           "work_id" => work,
-          "context" => %{"material" => review, "effect" => effect(review)}
+          "context" => %{"material" => material, "effect" => effect(review)}
         })
       ])
     ]
   end
 
   defp effect(%{"edited_content" => _} = review) do
-    "本次附手改全文。version 是这份手改的 candidate_base_hash，查阅、修订及明确采用时核对这一版。" <>
-      effect(Map.delete(review, "edited_content"))
+    scope = if review["selection"], do: "本次引用手改版的选段。", else: "本次附手改全文。"
+    scope <> "version 是这份手改的 candidate_base_hash。" <> effect(Map.delete(review, "edited_content"))
   end
 
   defp effect(%{"read_only" => true}),
