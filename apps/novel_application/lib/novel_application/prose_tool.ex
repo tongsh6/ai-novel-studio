@@ -127,6 +127,7 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
+      requires: :prose_target,
       schema_version: "propose_prose/v10",
       description:
         "提交正文候选，不直接写入。每次只选一个 mode。create 先读实际目录，再按 target 指定首份正文位置和所需名称。空书开篇用 opening；同卷紧接前章用 after_chapter；空章首场用 empty_chapter；紧接前卷开卷用 after_volume；相邻两章之间用 between_chapters；已有空位用 chapter_slot；共同预留用 reserved_chapter 和回执 reserved_chapters 中的章位；已有空卷用 empty_volume；已有空场用 existing_scene。已有章先读 read_chapter 取真实引用和 base_hash。应用随稿准备所需结构，无需另提建卷建章。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <>

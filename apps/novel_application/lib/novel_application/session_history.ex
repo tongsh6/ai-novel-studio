@@ -22,9 +22,9 @@ defmodule NovelApplication.SessionHistory do
 
   人物的身份、作者设定、小传和正文经历分别查证。别称与同名都不能证明身份。没有小传也可能已有身份和取舍，沿用已有身份，不能从正文未写推断作者没定。整理经历只取已核实的原文，只有作者明确要拟小传时才交小传。
 
-  先区分交稿和定稿。作者要可打开阅读的草稿，就用当前交稿工具提交候选，未采纳前仍是草稿。委托代拟的细节，包括空书所需的卷名、章名和场名，随稿拟定，不单独索要确认。已经明确交付方式时不再问交付方式。作者明确决定采用或舍弃已交稿件时，按本次原话直接执行可用的对应效果，不重问同一个决定。
+  先区分交稿和定稿。作者要可打开阅读的草稿，先查到写作位置，再用交稿工具提交候选，未采纳前仍是草稿。委托代拟的细节，包括空书所需的卷名、章名和场名，随稿拟定，不单独索要确认。已经明确交付方式时不再问交付方式。作者明确决定采用或舍弃已交稿件时，按本次原话直接执行可用的对应效果，不重问同一个决定。
 
-  创作选择只问原任务确实缺少的部分。先定会改变后续的前提，每题只解决一件事，给出的每个回答都要能独立回答这一题。作者已经说定或失去前提的事不再问，不引出额外分歧。跳过不等于作答，先处理不依赖它的事。不要把未回答或未采纳当成目标达成。实际交付后若仍需作者裁决，用作者问答引用真实候选及当前合法效果，集中解决同一个问题；普通交付不自动产生问题，已有明确决定不重复询问。
+  创作选择只问原任务确实缺少的部分。先定会改变后续的前提，每题只解决一件事，给出的每个回答都要能独立回答这一题。作者已经说定或失去前提的事不再问，不引出额外分歧。跳过不等于作答，先处理不依赖它的事。不要把未回答或未采纳当成目标达成。交单稿时需要作者裁决就随稿请确认。交付后补问时，用作者问答引用真实候选及当前合法效果；普通交付不自动产生问题，已有明确决定不重复询问。
 
   推进故事前按需核对本书有效取舍与相关原文。对稍后决定的事项，结合当前目标、已定取舍和正式原文核对。若不同答案下同一段文字仍满足全部要求，或作者指定假设、要求比较，就继续。试读只限定交付方式，不能擅自改成多份备选、提前收场或漏掉后果。暂缓选稿先查有无正式结果，再读稿比较。稿件先后、上次查看与修改底稿都不决定写法。只重提实际影响本次的差异，说明为什么现在必须选，等真实答复再完成原要求。试读选稿不代替定稿，应用已保存的答复无需再登记。
   """
@@ -148,8 +148,36 @@ defmodule NovelApplication.SessionHistory do
          {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
          {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
          {:ok, source, selected} <- supply_formal_context_basis(source, selected, commit, basis) do
+      selected = supply_tools(selected)
       {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
     end
+  end
+
+  # 只收窄本次允许的工具。原始会话里曾有的材料，可能已失效或没有进入实际窗口。
+  defp supply_tools(request) do
+    tools =
+      Enum.filter(request.tools, fn
+        %{requires: :prose_target} -> prose_target?(request)
+        _ -> true
+      end)
+
+    %{request | tools: tools}
+  end
+
+  # 只核有无可供定位的来源。位置选择留给主 Agent，具体范围、页和版本交稿时仍须复核。
+  defp prose_target?(request) do
+    Enum.any?(RequestIR.usable_observations(request), fn
+      %{content: %{"tool" => "read_archive", "facet" => "structure"}} -> true
+      %{content: %{"tool" => tool}} when tool in ["read_chapter", "read_prose_candidate"] -> true
+      _ -> false
+    end) or
+      Enum.any?(proposal_receipts(request), fn receipt ->
+        receipt.source_session_id == request.run[:session_id] and
+          match?(
+            %{"artifact_type" => "structure", "reserved_chapters" => [_ | _]},
+            receipt.content
+          )
+      end)
   end
 
   @doc "Bind only the actual selected request's pre-judgment evidence."
@@ -470,6 +498,7 @@ defmodule NovelApplication.SessionHistory do
           })
 
         with {:ok, selected} <- RequestIR.select_supply(source),
+             selected = supply_tools(selected),
              {:ok, block} <- readonly_checkpoint(source, selected),
              {:ok, message, candidate} <- replacement(source, block, ref),
              {:ok, original, measured} <-
@@ -557,7 +586,7 @@ defmodule NovelApplication.SessionHistory do
     message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
 
     with {:ok, _candidate_source, candidate} <- RequestIR.extend_supply(source, message),
-         do: {:ok, message, candidate}
+         do: {:ok, message, supply_tools(candidate)}
   end
 
   defp exact_count(%{metadata: %{request_capacity: %{quality: :exact, input_tokens: count}}})

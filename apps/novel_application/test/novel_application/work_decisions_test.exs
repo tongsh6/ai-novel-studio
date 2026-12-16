@@ -212,7 +212,20 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert RequestIR.Tools.tool_choice(after_read) == "auto"
     assert Enum.map(after_read.tools, & &1.name) == Enum.map(before.tools, & &1.name)
 
-    assert Enum.all?(~w(identify_author_decisions propose_prose wait_for_author), fn name ->
+    refute Enum.any?(after_read.tools, &(&1.name == "propose_prose"))
+
+    blocked =
+      NovelApplication.AgentTools.execute(
+        "propose_prose",
+        NovelPersistence.DataCase.initial_prose_args(work, "渡口", "天亮了。"),
+        "unoffered",
+        %{work_id: work, actual_request: after_read}
+      )
+
+    assert blocked.observation.content["error_code"] == "prose_target_required"
+    assert is_nil(blocked.artifact) and is_nil(blocked.question) and is_nil(blocked[:wait])
+
+    assert Enum.all?(~w(identify_author_decisions wait_for_author), fn name ->
              Enum.any?(after_read.tools, &(&1.name == name))
            end)
 

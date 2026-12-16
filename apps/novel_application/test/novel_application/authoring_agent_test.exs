@@ -1654,7 +1654,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "when" in ids and not Enum.any?(ir.tools, &(&1.name == "propose_prose")) ->
+        "when" in ids and not Enum.any?(ir.tools, &(&1.name == "identify_author_decisions")) ->
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
           send(parent, {:consulting, ir.messages})
           {:ok, %{content: "原文只写了沈砚的请求。", tool_calls: []}}
 
@@ -2001,6 +2002,9 @@ defmodule NovelApplication.AuthoringAgentTest do
       calls =
         case step do
           1 ->
+            refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+            assert Enum.any?(ir.tools, &(&1.name == "read_archive"))
+
             [
               %{
                 id: "read-structure",
@@ -2010,6 +2014,8 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           2 ->
+            assert Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+
             [
               %{
                 id: "draft",
