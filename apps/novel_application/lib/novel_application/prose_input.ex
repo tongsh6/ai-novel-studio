@@ -357,11 +357,15 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
+  def target_help,
+    do:
+      "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_prose_candidate 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+
   @doc "先核本次发出的声明，再解释交稿意图。未声明的操作不能借同批新读取放行。"
   def delivery(args, %RequestIR{supply: %{}} = request) do
     case Enum.find(request.tools, &(RequestIR.Tools.name(&1) == "propose_prose")) do
       nil ->
-        {:error, :prose_target_required, "本次没有正文交付依据。新章先查 structure，改稿先读原稿。"}
+        {:error, :prose_target_required, target_help()}
 
       spec ->
         properties = RequestIR.Tools.input_schema(spec)["properties"]

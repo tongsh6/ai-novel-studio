@@ -608,6 +608,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "propose_character",
                  arguments: %{"name" => "船家", "summary" => "住在渡口。", "used_materials" => []}
                },
+               %{
+                 id: "preview-draft",
+                 name: "propose_prose",
+                 arguments: initial_prose_args(work.id, "渡口", "潮水落了。")
+               },
                %{wait_call("finish") | id: "already-answered"}
              ]
            }}
@@ -712,7 +717,16 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:guarded, after_call}, 3000
 
-    assert ["extra", "unrequested", "already-answered"] ==
+    refusal =
+      Enum.find(
+        RequestIR.Observation.visible_observations(after_call),
+        &(&1.call_id == "preview-draft")
+      )
+
+    assert refusal.content["summary"] =~ "只可查阅"
+    refute refusal.content["summary"] =~ "read_archive"
+
+    assert ["extra", "unrequested", "preview-draft", "already-answered"] ==
              for(
                %{
                  call_id: id,
@@ -1426,6 +1440,46 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:error, :submission_conflict} =
              AuthoringAgent.start_turn(%{params | material: Map.delete(review, "byte_range")})
+  end
+
+  test "未取得章位时，主 Agent 能按拒绝回执自行补读再交稿，不要求作者处理工具权限", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    args = initial_prose_args(work.id, "雨脚", "雨从檐角落下来。")
+
+    call = fn id, name, input ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: input}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      last = List.last(RequestIR.Observation.visible_observations(ir))
+
+      case last && last.call_id do
+        nil ->
+          call.("early", "propose_prose", args)
+
+        "early" ->
+          assert last.content["error_code"] == "tool_not_offered"
+          assert last.content["summary"] =~ "read_archive(facet=structure)"
+          assert SessionHistory.proposal_receipts(ir) == []
+          call.("directory", "read_archive", %{"facet" => "structure"})
+
+        "directory" ->
+          call.("retry", "propose_prose", args)
+
+        "retry" ->
+          assert last.status == "ok", inspect(last.content)
+          assert last.content["summary"] =~ "read_prose_candidate"
+          assert [%{content: %{"artifact_id" => _}}] = SessionHistory.proposal_receipts(ir)
+          {:ok, %{content: "请读这一稿。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, res} = run_turn(%{work_id: work.id, text: "给我看一稿开头。"})
+    assert res.turn_result["status"] == "completed"
+    assert [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert draft["payload"]["body"] == args["body"]
+    assert [] == ReadingProjectionService.chapter_directory(work.id)
   end
 
   test "同批试写两个开篇，按引用原样交付第一份，后续委托无权复用内部稿", %{work: work} do

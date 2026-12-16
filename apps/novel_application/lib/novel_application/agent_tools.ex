@@ -232,7 +232,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   @doc "在任何业务准备之前核对本次输入。原批次仍用于权限、冲突和题数判定。"
-  def rejected_calls(request, calls) do
+  def rejected_calls(request, calls, permitted \\ :all) do
     specs = RequestIR.Tools.tool_specs(request)
 
     rejected =
@@ -240,7 +240,7 @@ defmodule NovelApplication.AgentTools do
           result = NovelCommon.Contracts.ToolArgumentSchema.validate(call, specs),
           result != :ok,
           into: %{},
-          do: {call.call_id, rejection(call, result)}
+          do: {call.call_id, rejection(call, result, permitted)}
 
     # 同批取舍会竞争同一原话。缺少完整输入时不能把剩余项当成无冲突的单独授权。
     decisions = for %{name: @decision_tool, call_id: id} <- calls, do: id
@@ -248,7 +248,7 @@ defmodule NovelApplication.AgentTools do
     if Enum.any?(decisions, &Map.has_key?(rejected, &1)) do
       Enum.reduce(decisions, rejected, fn id, acc ->
         Map.put_new_lazy(acc, id, fn ->
-          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch)
+          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch, permitted)
         end)
       end)
     else
@@ -256,11 +256,20 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp rejection(call, reason) do
+  @read_only "本次只可查阅或在对话中回应，请按当前用途完成，不要交稿或登记。"
+
+  defp rejection(call, reason, permitted) do
     {code, message, errors} =
       case reason do
         :not_offered ->
-          {:tool_not_offered, "本次未提供该工具，调用未执行。请核对当前工具说明，缺少依据时先补读，再按实际可用操作继续。", []}
+          message =
+            cond do
+              permitted != :all and call.name not in permitted -> @read_only
+              call.name == "propose_prose" -> ProseInput.target_help()
+              true -> "本次未提供该工具，调用未执行。请核对当前工具说明，缺少依据时先补读，再按实际可用操作继续。"
+            end
+
+          {:tool_not_offered, message, []}
 
         :incomplete_batch ->
           {:incomplete_decision_batch, "同批取舍参数有误，尚未登记。请核对后一起重提。", []}
@@ -296,7 +305,7 @@ defmodule NovelApplication.AgentTools do
 
     cond do
       allowed != :all and name not in allowed ->
-        error_result(call_id, "本次只可查阅或在对话中回应，请按当前用途完成，不要交稿或登记。", :awaiting_author)
+        error_result(call_id, @read_only, :awaiting_author)
 
       true ->
         dispatch(name, args, call_id, context)
@@ -1005,7 +1014,7 @@ defmodule NovelApplication.AgentTools do
                     "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。此稿为 artifact:#{artifact_id}。核对或修改此稿用 read_prose_candidate 读取原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
                     "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"

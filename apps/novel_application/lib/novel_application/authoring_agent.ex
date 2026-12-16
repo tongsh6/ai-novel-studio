@@ -1276,8 +1276,8 @@ defmodule NovelApplication.AuthoringAgent do
          assistant_msg
        ) do
     request = request_scope(state)
-    rejected = AgentTools.rejected_calls(actual_request, call_blocks)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
+    rejected = AgentTools.rejected_calls(actual_request, call_blocks, permitted)
     conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
     new_question_count = AgentTools.question_count(call_blocks)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
