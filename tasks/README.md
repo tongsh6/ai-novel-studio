@@ -42,6 +42,8 @@
 | [BUG-004](slices/VS00D-G-GAP-RECONCILIATION.md#bug-004) | 确认按钮文案被当作作者原话登记为作品取舍 | 作者输入来源 |
 | [BUG-005](slices/VS00D-G-GAP-RECONCILIATION.md#bug-005) | 断线后原样提交生成新编号，无法与原投递查重 | 工作台投递 |
 | [BUG-006](slices/VS00D-G-GAP-RECONCILIATION.md#bug-006) | 新版已经生效，重开后旧投递的未送达提示未区分版本 | 工作台回执提示 |
+| [BUG-007](slices/VS00D-G-GAP-RECONCILIATION.md#bug-007) | 同组两人的相容取舍被判为冲突 | 同组授权 |
+| [BUG-008](slices/VS00D-G-GAP-RECONCILIATION.md#bug-008) | 手改确认后历史消息误示正式采用原名 | 同组回执 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
