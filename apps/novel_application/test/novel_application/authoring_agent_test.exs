@@ -1300,6 +1300,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "propose_prose",
                  arguments: %{
                    "mode" => "replace_selection",
+                   "purpose" => "deliver",
+                   "request_confirmation" => false,
                    "body" => "给她",
                    "used_materials" => []
                  }
@@ -1972,6 +1974,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   for mode <- [
         :choice,
+        :discard,
+        :continue,
         :explicit_text,
         :discussion,
         :main,
@@ -1988,7 +1992,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   defp assert_unified_question_effect(work, mode) do
     {:ok, calls} = Agent.start_link(fn -> 0 end)
-    goal = "拟写第一章并由我决定是否正式采用"
+    goal = "拟写第一章并由我决定是否正式采用" <> if(mode == :continue, do: "，采用后请核对正式正文", else: "")
     body = "风沿着渡口的石阶吹来，沈砚收起湿透的信。"
 
     Stub.set_handler(fn ir ->
@@ -2010,30 +2014,22 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "draft",
                 name: "propose_prose",
-                arguments: initial_prose_args(work.id, "渡口", body)
+                arguments:
+                  Map.merge(initial_prose_args(work.id, "渡口", body), %{
+                    "request_confirmation" => true,
+                    "after_answer" => if(mode == :continue, do: "continue", else: "finish")
+                  })
               }
             ]
 
-          3 ->
-            [draft] = SessionHistory.proposal_receipts(ir)
-            ask = ask_call("ask-draft", goal, "这一稿采用，还是舍弃？")
-            ask = put_in(ask, [:arguments, "material_refs"], [draft.artifact_ref])
+          3 when mode == :continue ->
+            assert ir.run.goal["text"] == goal
+            assert [receipt] = SessionHistory.proposal_receipts(ir)
+            assert receipt.source_tool_result_ref == "draft"
+            assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+            []
 
-            ask =
-              put_in(ask, [:arguments, "replies"], [
-                %{
-                  "answer" => "正式采用",
-                  "candidate_effect" => %{
-                    "artifact_ref" => draft.artifact_ref,
-                    "action_type" => "accept"
-                  }
-                },
-                %{"answer" => "暂不采用，讨论修改"}
-              ])
-
-            [ask, wait_call("finish")]
-
-          4 when mode in [:excerpt, :read_only] ->
+          3 when mode in [:excerpt, :read_only] ->
             assert ir.run.goal["text"] == goal
             [draft] = SessionHistory.proposal_receipts(ir)
             assert Enum.any?(ir.tools, &(&1.name == "propose_prose")) == (mode == :excerpt)
@@ -2047,7 +2043,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               }
             ]
 
-          5 when mode in [:excerpt, :read_only] ->
+          4 when mode in [:excerpt, :read_only] ->
             assert Enum.any?(NovelCommon.RequestIR.usable_observations(ir), fn obs ->
                      Enum.any?(obs.content["segments"] || [], &(&1["selected_text"] == "渡口"))
                    end)
@@ -2067,13 +2063,13 @@ defmodule NovelApplication.AuthoringAgentTest do
               }
             ]
 
-          6 when mode in [:excerpt, :read_only] ->
+          5 when mode in [:excerpt, :read_only] ->
             assert Jason.encode!(ir.messages) =~
                      if(mode == :excerpt, do: "author_source_required", else: "本次只可查阅")
 
             []
 
-          4 when mode in [:main, :unseen] ->
+          3 when mode in [:main, :unseen] ->
             assert ir.run.goal["text"] == goal
             [draft] = SessionHistory.proposal_receipts(ir)
 
@@ -2090,13 +2086,13 @@ defmodule NovelApplication.AuthoringAgentTest do
               }
             ]
 
-          5 when mode in [:main, :unseen] ->
+          4 when mode in [:main, :unseen] ->
             assert Jason.encode!(ir.messages) =~
                      if(mode == :main, do: "adopted", else: "author_source_required")
 
             []
 
-          4 when mode == :explicit_text ->
+          3 when mode == :explicit_text ->
             [draft] = SessionHistory.proposal_receipts(ir)
 
             [
@@ -2129,14 +2125,14 @@ defmodule NovelApplication.AuthoringAgentTest do
               }
             ]
 
-          5 when mode == :explicit_text ->
+          4 when mode == :explicit_text ->
             encoded = Jason.encode!(ir.messages)
             assert encoded =~ "question_changed"
             assert encoded =~ "adopted"
             assert encoded =~ ~s("duplicate":true)
             []
 
-          4 when mode == :discussion ->
+          3 when mode == :discussion ->
             []
 
           _ ->
@@ -2150,7 +2146,16 @@ defmodule NovelApplication.AuthoringAgentTest do
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"status" => "running", "author_question" => q}}, 5_000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5_000
-    assert [option, %{"value" => "discuss:" <> _}] = q["options"]
+    assert Agent.get(calls, & &1) == 2
+    assert [option, %{"value" => "discuss:" <> _} = discuss, discard] = q["options"]
+    assert discard["candidate_effect"]["action_type"] == "discard"
+    assert discard["candidate_effect"]["target_ref"] == option["candidate_effect"]["target_ref"]
+    assert q["material_refs"] == ["artifact:" <> option["candidate_effect"]["target_ref"]]
+    assert q["source_tool_result_ref"] == "draft"
+    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert pending["artifact_id"] == option["candidate_effect"]["target_ref"]
+    assert option["candidate_effect"] in pending["available_actions"]
+    assert discard["candidate_effect"] in pending["available_actions"]
     assert option["candidate_effect"]["action_type"] == "accept"
     assert q["question"] == option["label"] <> "？"
     assert ReadingProjectionService.chapter_directory(work.id) == []
@@ -2178,7 +2183,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       else
         answer =
           case mode do
-            :choice ->
+            :discard ->
+              Map.merge(reply_to(q, "answer-draft", discard["label"]), %{
+                action_id: "choice:" <> q["question_ref"] <> ":3",
+                candidate_ref: discard["value"]
+              })
+
+            choice when choice in [:choice, :continue] ->
               choose(q, "answer-draft", option["label"])
 
             :edited ->
@@ -2191,8 +2202,6 @@ defmodule NovelApplication.AuthoringAgentTest do
               Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, edit)
 
             :return ->
-              [_, discuss] = q["options"]
-
               edit = %{
                 "artifact_ref" => hd(q["material_refs"]),
                 "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
@@ -2283,17 +2292,26 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     work_id = work.id
 
-    if mode in [:discussion, :unseen, :return] do
-      refute_received {:work_decisions_changed, ^work_id}
-      assert ReadingProjectionService.chapter_directory(work.id) == []
-    else
-      assert_received {:work_decisions_changed, ^work_id}
-      assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
+    cond do
+      mode == :discard ->
+        assert_received {:work_decisions_changed, ^work_id}
+        assert ReadingProjectionService.chapter_directory(work.id) == []
+        assert {:ok, slots} = NovelPersistence.WorkStructureRepo.slot_snapshot(work.id)
+        assert {:ok, %{volumes: []}} = NovelDomain.WorkStructure.slot_directory(slots)
+        assert [] == NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
 
-      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
-               if(mode == :edited, do: "风停了。\n沈砚把信塞进袖口。", else: body)
+      mode in [:discussion, :unseen, :return] ->
+        refute_received {:work_decisions_changed, ^work_id}
+        assert ReadingProjectionService.chapter_directory(work.id) == []
 
-      assert WorkArchiveService.stats(work.id).words_total > 0
+      true ->
+        assert_received {:work_decisions_changed, ^work_id}
+        assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
+
+        assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
+                 if(mode == :edited, do: "风停了。\n沈砚把信塞进袖口。", else: body)
+
+        assert WorkArchiveService.stats(work.id).words_total > 0
     end
 
     assert {:ok, _} = submit.()
@@ -2301,15 +2319,17 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert Agent.get(calls, & &1) ==
              %{
-               choice: 3,
-               explicit_text: 5,
-               discussion: 4,
-               main: 5,
-               unseen: 5,
-               excerpt: 6,
-               read_only: 6,
-               edited: 3,
-               return: 3
+               choice: 2,
+               discard: 2,
+               continue: 3,
+               explicit_text: 4,
+               discussion: 3,
+               main: 4,
+               unseen: 4,
+               excerpt: 5,
+               read_only: 5,
+               edited: 2,
+               return: 2
              }[mode]
   end
 
@@ -3782,6 +3802,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "propose_prose",
                  arguments: %{
                    "mode" => "replace_segments",
+                   "purpose" => "deliver",
+                   "request_confirmation" => false,
                    "chapter_id" => chapter_id,
                    "base_hash" => observation.content["base_hash"],
                    "items" => [

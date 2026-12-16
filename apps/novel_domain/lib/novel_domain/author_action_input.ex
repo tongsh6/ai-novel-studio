@@ -3,7 +3,93 @@ defmodule NovelDomain.AuthorActionInput do
   确定性作者动作的实际资格与输入契约。
   不生成模型候选、伪造消息身份或独立写入。结构变化组合既有位置操作。
   """
-  alias NovelDomain.StructureProposal
+  alias NovelDomain.{OutlineProposal, ProseCandidate, StructureProposal, WorldSetting}
+
+  @decisions ~w(accept edit_then_accept discard)
+  def decision_types, do: @decisions
+
+  @doc "交付时只提供这份候选真实可执行的取舍。"
+  def delivery_actions(entry) do
+    turn = entry["source_turn_ref"]
+    id = entry["artifact_id"]
+
+    for type <- candidate_types(entry) do
+      key = if type == "edit_then_accept", do: "edit_accept", else: type
+
+      %{
+        "action_id" => "#{type}:#{id}",
+        "action_type" => type,
+        "label_key" => "adoption.#{type}",
+        "source_turn_ref" => turn,
+        "target_ref" => id,
+        "enabled" => true,
+        "idempotency_key" => "#{key}:#{turn}:#{id}"
+      }
+    end
+  end
+
+  @doc "历史回读只能收窄当时实际交付的动作，不从当前规则补发权限。"
+  def recorded_actions(entry, turn, offered) do
+    types = candidate_types(entry)
+
+    Enum.filter(offered, fn action ->
+      action["enabled"] == true and action["source_turn_ref"] == turn and
+        action["target_ref"] == entry["artifact_id"] and action["action_type"] in types
+    end)
+  end
+
+  defp candidate_types(%{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry) do
+    cond do
+      not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
+      is_nil(editable_field(entry)) -> ["accept", "discard"]
+      true -> @decisions
+    end
+  end
+
+  defp candidate_types(_), do: []
+
+  defp qualified?(type, %{"origin" => "author_verbatim"} = payload) do
+    get_in(payload, ["author_source", "version"]) == 1 and qualified_payload?(type, payload)
+  end
+
+  defp qualified?(type, payload), do: qualified_payload?(type, payload)
+
+  defp qualified_payload?("prose_fragment", payload), do: ProseCandidate.qualified?(payload)
+  defp qualified_payload?("outline", payload), do: OutlineProposal.qualified_candidate?(payload)
+
+  defp qualified_payload?("structure", payload),
+    do: StructureProposal.qualified_candidate?(payload)
+
+  defp qualified_payload?("work_profile", payload), do: is_map(payload)
+
+  defp qualified_payload?("character_seed", %{"material_basis" => basis, "mode" => mode}),
+    do: is_list(basis) and mode in ["create", "revise"]
+
+  defp qualified_payload?("world_setting", %{"material_basis" => basis} = payload),
+    do: is_list(basis) and not is_nil(WorldSetting.memory_type(payload))
+
+  defp qualified_payload?(_, _), do: false
+
+  @doc "作者修改后采纳时允许编辑的字段。"
+  def editable_field(%{
+        "artifact_type" => "prose_fragment",
+        "payload" => %{"mode" => "format_only"}
+      }),
+      do: nil
+
+  def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
+  def editable_field(%{"artifact_type" => "world_setting"}), do: "content"
+
+  def editable_field(%{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}}),
+    do: "summary"
+
+  def editable_field(%{
+        "artifact_type" => "character_seed",
+        "payload" => %{"mode" => "revise", "summary" => _}
+      }),
+      do: "summary"
+
+  def editable_field(_), do: nil
 
   @remove_empty_chapter "remove_empty_chapter"
 

@@ -16,6 +16,16 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   @old_text "这段早期长答的逐字论证不再常驻请求。\n" <> @promise
   @targets ~w(chat_completions anthropic_messages responses_api)
 
+  test "随交付发出的确认同样保护原交换，普通交稿仍可参与压缩" do
+    for confirm <- [true, false] do
+      call =
+        RequestIR.tool_call_block("propose_prose", %{"request_confirmation" => confirm}, "draft")
+
+      message = RequestIR.message(:assistant, :model, [call])
+      assert Compaction.exchange_eligible?(message, "active") == not confirm
+    end
+  end
+
   test "从实际工作窗口派生旧只读完整组，保留作者、当前回合与非只读交换" do
     pair = fn owner, sequence, names, status ->
       calls =

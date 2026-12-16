@@ -168,6 +168,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         "propose_prose",
         %{
           "mode" => "create",
+          "purpose" => "deliver",
+          "request_confirmation" => false,
           "target" => %{
             "kind" => "empty_chapter",
             "chapter_ref" => "chapter:actual",
@@ -701,6 +703,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
   test "选段修订列明多交的整稿参数，不能借此换稿" do
     args = %{
       "mode" => "replace_selection",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
       "body" => "踩上跳板。",
       "used_materials" => [],
       "candidate_ref" => "artifact:draft",
@@ -722,6 +726,54 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert result.observation.content["summary"] =~ "candidate_base_hash, candidate_ref"
   end
 
+  test "交稿选择必须明确，漏填或冲突不创建稿件或题目" do
+    for fields <- [
+          %{},
+          %{"purpose" => "deliver"},
+          %{"request_confirmation" => false},
+          %{"purpose" => "draft", "request_confirmation" => true, "after_answer" => "finish"},
+          %{"purpose" => "deliver", "request_confirmation" => "false"},
+          %{
+            "purpose" => "deliver",
+            "request_confirmation" => false,
+            "after_answer" => "continue"
+          },
+          %{"purpose" => "deliver", "request_confirmation" => true},
+          %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => "resume"}
+        ] do
+      result = AgentTools.execute("propose_prose", fields, "invalid-delivery", %{work_id: "work"})
+      assert result.observation.content["error_code"] == "invalid_prose_delivery"
+      assert result.artifact == nil and result.question == nil and result[:wait] == nil
+    end
+
+    confirm = %{
+      "purpose" => "deliver",
+      "request_confirmation" => true,
+      "after_answer" => "finish"
+    }
+
+    for context <- [
+          %{open_questions: [%{"question_ref" => "first"}]},
+          %{wait_requested: true},
+          %{preview_only: true}
+        ] do
+      result =
+        AgentTools.execute(
+          "propose_prose",
+          confirm,
+          "wrong-group",
+          Map.put(context, :work_id, "work")
+        )
+
+      assert result.observation.content["error_code"] == "confirmation_unavailable"
+      assert result.artifact == nil and result.question == nil and result[:wait] == nil
+    end
+
+    failed = AgentTools.execute("propose_prose", confirm, "no-body", %{work_id: "work"})
+    assert failed.observation.status == "unavailable"
+    assert failed.artifact == nil and failed.question == nil and failed[:wait] == nil
+  end
+
   test "prose creation rejects incomplete material declarations and invalid mode fields before storage" do
     cases = [
       {%{"mode" => "create"}, ["used_materials"]},
@@ -738,6 +790,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     ]
 
     for {args, expected_fields} <- cases do
+      args = Map.merge(args, %{"purpose" => "deliver", "request_confirmation" => false})
       result = AgentTools.execute("propose_prose", args, "invalid-prose", %{work_id: "work"})
       assert result.artifact == nil
       assert result.observation.status == "unavailable"
@@ -957,13 +1010,17 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, :candidate_revision_unavailable} = ProseCandidate.revision_body(candidate)
 
     assert nil ==
-             NovelPersistence.AdoptionRepository.editable_field(%{
+             NovelDomain.AuthorActionInput.editable_field(%{
                "artifact_type" => "prose_fragment",
                "payload" => candidate
              })
 
     # Actual tool admission rejects a conflicting body before reading the DB.
-    invalid = args |> Map.put("body", "换字") |> Map.put("used_materials", [])
+    invalid =
+      args
+      |> Map.put("body", "换字")
+      |> Map.put("used_materials", [])
+      |> Map.merge(%{"purpose" => "deliver", "request_confirmation" => false})
 
     result =
       AgentTools.execute("propose_prose", invalid, "illegal-format", %{work_id: chapter.work_id})

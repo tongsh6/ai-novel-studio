@@ -102,6 +102,8 @@ defmodule NovelPersistence.DataCase do
   def initial_prose_args(_work_id, title, body) do
     %{
       "mode" => "create",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
       "target" => %{
         "kind" => "opening",
         "volume_title" => "卷",
@@ -118,7 +120,7 @@ defmodule NovelPersistence.DataCase do
     alias NovelPersistence.WorkStructureRepo
 
     {:ok, state} = WorkStructureRepo.slot_snapshot(work_id)
-    input = initial_prose_args(work_id, title, body)
+    input = initial_prose_args(work_id, title, body) |> Map.drop(~w(purpose request_confirmation))
     {:ok, %{volumes: volumes}} = NovelDomain.WorkStructure.slot_directory(state)
 
     target =

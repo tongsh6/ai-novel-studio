@@ -5,7 +5,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   """
   alias NovelApplication.{AuthorInput, LaterQuestion, SessionHistory}
   alias NovelCommon.RequestIR
-  alias NovelDomain.AuthorSelection
+  alias NovelDomain.{AuthorActionInput, AuthorSelection}
   alias NovelFoundation.ID
   alias NovelPersistence.AdoptionRepository
   @name "ask_author"
@@ -13,9 +13,9 @@ defmodule NovelApplication.AuthorQuestionTool do
   def spec do
     %{
       name: @name,
-      schema_version: "ask_author/v4",
+      schema_version: "ask_author/v5",
       description:
-        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
+        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。交稿时请确认直接用 propose_prose。补问单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -128,6 +128,41 @@ defmodule NovelApplication.AuthorQuestionTool do
           }
         end
     end
+  end
+
+  # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
+  def confirm_delivery(%{artifact: art} = result, mode) do
+    ref = ID.unique("q")
+    material = "artifact:" <> art["artifact_id"]
+    entry = Map.put(art, "available_actions", AuthorActionInput.delivery_actions(art))
+
+    accept = effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"})
+    options = single_choices(accept, entry, ref)
+
+    question = %{
+      "question_ref" => ref,
+      "source_tool_result_ref" => art["source_tool_result_ref"],
+      "independent" => true,
+      "material_refs" => [material],
+      "question" => question_text(options, accept["label"]),
+      "options" => options
+    }
+
+    result
+    |> Map.put(:question, question)
+    |> Map.put(:wait, %{"question_refs" => [ref], "after_answer" => mode})
+    |> update_in([:observation, :source_refs], &(&1 ++ [%{ref: "question:" <> ref}]))
+    |> update_in(
+      [:observation, :content],
+      &Map.merge(&1, %{
+        "question_ref" => ref,
+        "after_answer" => mode,
+        "confirmation" => "registered",
+        "wait" => "awaiting_author",
+        "production_write_performed" => false,
+        "summary" => "正文「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
+      })
+    )
   end
 
   @doc "核定原题答复或当前对话中针对既有稿件的明确决定。"
@@ -414,7 +449,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   end
 
   # 单稿题的题干与动作取同一份已核定效果，避免问到实际没有的选项。
-  defp question_text([%{"label" => label}, %{"value" => "discuss:" <> _}], _),
+  defp question_text([%{"label" => label}, %{"value" => "discuss:" <> _} | _], _),
     do: label <> "？"
 
   defp question_text(_, question), do: String.trim(question)
@@ -423,7 +458,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp writing_choices(bound, [key], entries, link, ref) when not is_map_key(link, "later_ref") do
     with %{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry
          when is_binary(body) <- entries[key],
-         "body" <- AdoptionRepository.editable_field(entry),
+         "body" <- AuthorActionInput.editable_field(entry),
          %{} = accept <-
            Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
          true <-
@@ -432,13 +467,19 @@ defmodule NovelApplication.AuthorQuestionTool do
              &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
                  is_nil(&1["discussion_reason"]))
            ) do
-      [accept, %{"kind" => "choice", "value" => "discuss:" <> ref, "label" => "继续讨论"}]
+      single_choices(accept, entry, ref)
     else
       _ -> bound
     end
   end
 
   defp writing_choices(bound, _, _, _, _), do: bound
+
+  defp single_choices(accept, entry, ref) do
+    discuss = %{"kind" => "choice", "value" => "discuss:" <> ref, "label" => "继续讨论"}
+    discard = effect_option(entry, "discard", %{"kind" => "choice", "value" => "choice:#{ref}:3"})
+    [accept, discuss] ++ List.wrap(discard)
+  end
 
   defp material_error,
     do:
@@ -478,9 +519,13 @@ defmodule NovelApplication.AuthorQuestionTool do
          materials,
          entries
        ) do
-    with true <- ref in materials,
-         %{} = entry <- entries[ref],
-         %{} = action <-
+    if ref in materials and is_map(entries[ref]), do: effect_option(entries[ref], type, option)
+  end
+
+  defp bind_effect(_, option, _, _), do: option
+
+  defp effect_option(entry, type, option) do
+    with %{} = action <-
            Enum.find(
              entry["available_actions"],
              &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
@@ -497,8 +542,6 @@ defmodule NovelApplication.AuthorQuestionTool do
       _ -> nil
     end
   end
-
-  defp bind_effect(_, option, _, _), do: option
 
   defp options(replies, ref) do
     Enum.with_index(replies, 1)

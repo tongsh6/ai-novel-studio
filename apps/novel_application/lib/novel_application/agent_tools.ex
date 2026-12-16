@@ -849,7 +849,27 @@ defmodule NovelApplication.AgentTools do
       "total" => total
     }
 
-  defp exec_propose_prose(args, call_id, context, source \\ nil) do
+  defp exec_propose_prose(args, call_id, context) do
+    case ProseTool.delivery(args) do
+      {:ok, input, nil} ->
+        exec_propose_prose(input, call_id, context, nil)
+
+      {:ok, input, mode} ->
+        if context[:wait_requested] || context[:preview_only] ||
+             Map.get(context, :open_questions, []) != [] do
+          error_result(call_id, "本次未交稿。已有待答题或当前只供讨论，不可追加随稿等待。", :confirmation_unavailable)
+        else
+          with %{artifact: %{}} = result <- exec_propose_prose(input, call_id, context, nil) do
+            AuthorQuestionTool.confirm_delivery(result, mode)
+          end
+        end
+
+      {:error, code, message} ->
+        error_result(call_id, message, code)
+    end
+  end
+
+  defp exec_propose_prose(args, call_id, context, source) do
     case ProseTool.prepare(args, context, source) do
       {:ok, payload} ->
         result = exec_propose("prose_fragment", payload, call_id, context, source)
@@ -950,7 +970,7 @@ defmodule NovelApplication.AgentTools do
                     "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。若作者要求确认，直接用 ask_author 引用本回执的 artifact:#{artifact_id} 并提供 accept，随后用 wait_for_author 等待。普通文字提问无法操作。没有后续委托时选 finish。"
+                    "正文「#{title}」已交付，尚未写入。若还需请作者确认原稿，可用 ask_author 引用本回执的 artifact:#{artifact_id}，无需重交。"
 
                   true ->
                     "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"

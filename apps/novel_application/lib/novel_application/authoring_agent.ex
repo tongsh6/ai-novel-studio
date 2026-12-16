@@ -1811,7 +1811,8 @@ defmodule NovelApplication.AuthoringAgent do
             %{"text" => opts.assistant_text}
         end,
       "available_actions" =>
-        Map.get(opts, :available_actions, []) ++ build_adoption_actions(state.turn_id, artifacts),
+        Map.get(opts, :available_actions, []) ++
+          Enum.flat_map(artifacts, &NovelDomain.AuthorActionInput.delivery_actions/1),
       "adoption_state" => %{
         "pending" => artifacts,
         "resolved" => []
@@ -1837,46 +1838,6 @@ defmodule NovelApplication.AuthoringAgent do
       nil -> base
       q -> Map.put(base, "author_question", q)
     end
-  end
-
-  defp build_adoption_actions(turn_id, artifacts) do
-    Enum.flat_map(artifacts, fn art ->
-      art_id = art["artifact_id"]
-
-      [
-        %{
-          "action_id" => "accept:#{art_id}",
-          "action_type" => "accept",
-          "label_key" => "adoption.accept",
-          "source_turn_ref" => turn_id,
-          "target_ref" => art_id,
-          "enabled" => true,
-          "idempotency_key" => "accept:#{turn_id}:#{art_id}"
-        },
-        %{
-          "action_id" => "edit_then_accept:#{art_id}",
-          "action_type" => "edit_then_accept",
-          "label_key" => "adoption.edit_then_accept",
-          "source_turn_ref" => turn_id,
-          "target_ref" => art_id,
-          "enabled" => true,
-          "idempotency_key" => "edit_accept:#{turn_id}:#{art_id}"
-        },
-        %{
-          "action_id" => "discard:#{art_id}",
-          "action_type" => "discard",
-          "label_key" => "adoption.discard",
-          "source_turn_ref" => turn_id,
-          "target_ref" => art_id,
-          "enabled" => true,
-          "idempotency_key" => "discard:#{turn_id}:#{art_id}"
-        }
-      ]
-      |> Enum.reject(fn action ->
-        action["action_type"] == "edit_then_accept" and
-          NovelPersistence.AdoptionRepository.editable_field(art) == nil
-      end)
-    end)
   end
 
   defp question_answer(%{inquiry: ref}, _) when is_binary(ref), do: {:error, :question_changed}

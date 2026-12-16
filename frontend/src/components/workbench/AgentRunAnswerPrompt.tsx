@@ -208,9 +208,11 @@ export function AgentRunAnswerPrompt({
   if (!question || question.status !== QuestionStatus.open) return null;
   const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
   const prose = answer.prose;
-  const accept = offer.choices.find(({ action }) => question.options.some(
-    (o) => o.value === action.candidate_ref && o.candidate_effect?.action_type === "accept",
+  const choiceFor = (type: "accept" | "discard") => offer.choices.find(({ action }) => question.options.some(
+    (o) => o.value === action.candidate_ref && o.candidate_effect?.action_type === type,
   ))?.action;
+  const accept = choiceFor("accept");
+  const discard = choiceFor("discard");
   const discuss = offer.choices.find(({ action }) => action.candidate_ref?.startsWith("discuss:"))?.action;
   if (prose && accept && discuss) {
     const editing = prose.draft !== undefined;
@@ -235,6 +237,11 @@ export function AgentRunAnswerPrompt({
           {!editing && <Button className={styles.choice} size="sm" variant="secondary"
             disabled={answer.disabled || accept.enabled === false} onClick={() => prose.change(prose.body)}>
             {MATERIALS.editAndConfirm}
+          </Button>}
+          {discard && <Button className={styles.choice} size="sm" variant="secondary"
+            disabled={answer.disabled || discard.enabled === false}
+            onClick={() => answer.onAnswer(discard, discard.label)}>
+            {WORKBENCH.adoptionDiscard}
           </Button>}
           <Button className={styles.choice} size="sm" variant="secondary"
             disabled={answer.disabled || discuss.enabled === false}

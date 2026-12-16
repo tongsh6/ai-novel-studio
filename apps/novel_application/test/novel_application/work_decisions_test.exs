@@ -1485,6 +1485,8 @@ defmodule NovelApplication.WorkDecisionsTest do
         name: "propose_prose",
         arguments: %{
           "mode" => "replace_selection",
+          "purpose" => "deliver",
+          "request_confirmation" => false,
           "body" => replacement,
           "used_materials" => sources
         }
@@ -1578,6 +1580,8 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     args = %{
       "mode" => "replace_candidate",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
       "candidate_ref" => ref,
       "candidate_base_hash" => NovelDomain.ProseCandidate.body_hash(first["payload"]["body"]),
       "body" => "弟弟把信收在手里。水面起了雾。",

@@ -3,6 +3,7 @@ defmodule NovelDomain.CoreDomainTest do
 
   alias NovelDomain.{
     AdoptionStatus,
+    AuthorActionInput,
     ExportDocument,
     ProseWordCount,
     WorkDecisionSubject
@@ -30,6 +31,38 @@ defmodule NovelDomain.CoreDomainTest do
     assert Enum.uniq_by([north, south, other], & &1["ref"]) == [north, south, other]
     assert {:error, :missing_person_name} = choose.("a", 3)
     assert {:ok, ^north} = WorkDecisionSubject.inherit(north)
+  end
+
+  test "候选交付和回读共享资格，回读不补发或恢复未授权动作" do
+    entry = %{
+      "adoption_status" => "TENTATIVE",
+      "requires_adoption" => true,
+      "artifact_id" => "draft",
+      "source_turn_ref" => "origin",
+      "artifact_type" => "character_seed",
+      "payload" => %{"mode" => "create", "material_basis" => []}
+    }
+
+    assert [accept, edit, discard] = AuthorActionInput.delivery_actions(entry)
+
+    assert Enum.map([accept, edit, discard], & &1["action_type"]) ==
+             ~w(accept edit_then_accept discard)
+
+    assert [accept] ==
+             AuthorActionInput.recorded_actions(entry, "origin", [
+               accept,
+               Map.put(edit, "enabled", false),
+               Map.put(discard, "target_ref", "other")
+             ])
+
+    assert [] == AuthorActionInput.recorded_actions(entry, "other", [accept])
+    assert [] == AuthorActionInput.delivery_actions(Map.put(entry, "adoption_status", "ACCEPTED"))
+
+    invalid = Map.put(entry, "payload", %{"mode" => "create"})
+    assert [^discard] = AuthorActionInput.delivery_actions(invalid)
+
+    assert [^discard] =
+             AuthorActionInput.recorded_actions(invalid, "origin", [accept, edit, discard])
   end
 
   test "adoption status transitions protect tentative -> accepted/discarded boundary" do

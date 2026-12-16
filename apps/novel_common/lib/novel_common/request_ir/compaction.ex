@@ -366,10 +366,16 @@ defmodule NovelCommon.RequestIR.Compaction do
         Map.get(ref, :run_status) != "completed"
 
     asks_author =
-      Enum.any?(
-        Map.get(message, :blocks, []),
-        &(Map.get(&1, :type) == "tool_call" and Map.get(&1, :name) == "ask_author")
-      )
+      Enum.any?(Map.get(message, :blocks, []), fn
+        %{type: "tool_call", name: "ask_author"} ->
+          true
+
+        %{type: "tool_call", name: "propose_prose", arguments: %{"request_confirmation" => true}} ->
+          true
+
+        _ ->
+          false
+      end)
 
     not foreign_active and not asks_author
   end

@@ -36,16 +36,20 @@ defmodule NovelApplication.ProseTool do
 
   @selection_mode "replace_selection"
   @selection_fields @common_required ++ ~w(body)
+  @delivery_required ~w(purpose request_confirmation)
+  @delivery_fields @delivery_required ++ ~w(after_answer)
+  @after_answer ~w(finish continue)
+  @delivery_help "交稿填 purpose=deliver，并明确 request_confirmation。只交稿填 false，省略 after_answer。请作者裁决本稿填 true，并用 after_answer 指明答后结束 finish 或继续创作 continue，应用随稿等待，无需另行发题或等待。"
   @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   def spec(review \\ nil)
 
   def spec(%{"selection" => selection}) when is_map(selection) do
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/selection-v1",
+      schema_version: "propose_prose/selection-v2",
       description:
-        "底稿、版本和选段已由作者操作确定。只提交 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
-          @revision_basis,
+        "底稿、版本和选段已由作者操作确定。选段内容字段为 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
+          @revision_basis <> @delivery_help,
       input_schema:
         object(
           %{
@@ -55,6 +59,7 @@ defmodule NovelApplication.ProseTool do
           },
           @selection_fields
         )
+        |> delivery_schema()
     }
   end
 
@@ -110,7 +115,7 @@ defmodule NovelApplication.ProseTool do
     modes =
       Enum.map(@mode_fields, fn {mode, required, optional} ->
         required = @common_required ++ required
-        allowed = required ++ optional
+        allowed = required ++ optional ++ @delivery_fields
 
         object(
           Map.new(allowed, &{&1, %{}})
@@ -121,13 +126,49 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v9",
+      schema_version: "propose_prose/v10",
       description:
         "提交正文候选，不直接写入。每次只选一个 mode。create 先读实际目录，再按 target 指定首份正文位置和所需名称。空书开篇用 opening；同卷紧接前章用 after_chapter；空章首场用 empty_chapter；紧接前卷开卷用 after_volume；相邻两章之间用 between_chapters；已有空位用 chapter_slot；共同预留用 reserved_chapter 和回执 reserved_chapters 中的章位；已有空卷用 empty_volume；已有空场用 existing_scene。已有章先读 read_chapter 取真实引用和 base_hash。应用随稿准备所需结构，无需另提建卷建章。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <>
-          @revision_basis,
-      input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
+          @revision_basis <> @delivery_help,
+      input_schema:
+        object(fields, @common_required) |> Map.put("anyOf", modes) |> delivery_schema()
     }
   end
+
+  defp delivery_schema(schema) do
+    fields = %{
+      "purpose" => %{"type" => "string", "enum" => ["deliver"]},
+      "request_confirmation" => %{"type" => "boolean"},
+      "after_answer" => %{"type" => "string", "enum" => @after_answer}
+    }
+
+    schema
+    |> Map.update!("properties", &Map.merge(&1, fields))
+    |> Map.update!("required", &(&1 ++ @delivery_required))
+    |> Map.put("oneOf", [
+      %{
+        "properties" => %{"request_confirmation" => %{"enum" => [true]}},
+        "required" => ["after_answer"]
+      },
+      %{
+        "properties" => %{"request_confirmation" => %{"enum" => [false]}},
+        "not" => %{"required" => ["after_answer"]}
+      }
+    ])
+  end
+
+  # 交稿选择只控制本次对话，不能混入稿件内容或成为写入权限。
+  def delivery(%{"purpose" => "deliver", "request_confirmation" => false} = args)
+      when not is_map_key(args, "after_answer"),
+      do: {:ok, Map.drop(args, @delivery_fields), nil}
+
+  def delivery(
+        %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => mode} = args
+      )
+      when mode in @after_answer,
+      do: {:ok, Map.drop(args, @delivery_fields), mode}
+
+  def delivery(_), do: {:error, :invalid_prose_delivery, @delivery_help}
 
   defp object(properties, required),
     do: %{

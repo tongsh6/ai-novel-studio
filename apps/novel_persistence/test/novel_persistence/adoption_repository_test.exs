@@ -691,7 +691,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert {:ok, candidate} = ProseCandidate.build(plan, [])
 
-    refute AdoptionRepository.editable_field(%{
+    refute NovelDomain.AuthorActionInput.editable_field(%{
              "artifact_type" => "prose_fragment",
              "payload" => candidate
            })

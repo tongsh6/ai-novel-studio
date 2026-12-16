@@ -159,6 +159,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
   defp fill_args(slot_ref, title, body) do
     %{
       "mode" => "create",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
       "target" => %{
         "kind" => "chapter_slot",
         "slot_ref" => slot_ref,
@@ -193,6 +195,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     args = %{
       "mode" => "create",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
       "target" => %{
         "kind" => "empty_chapter",
         "chapter_ref" => ref,
@@ -480,6 +484,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
           "propose_prose",
           %{
             "mode" => "append",
+            "purpose" => "deliver",
+            "request_confirmation" => false,
             "chapter_id" => chapter.id,
             "base_hash" => read.content["base_hash"],
             "body" => text,

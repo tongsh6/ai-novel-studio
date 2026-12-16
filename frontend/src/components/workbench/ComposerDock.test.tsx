@@ -179,12 +179,19 @@ describe("ComposerDock live questions", () => {
     expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).not.toContain(">采纳<");
     const discussion = { label: "继续讨论", value: "discuss:q-material" };
+    const discard = {
+      label: "不采用「渡口」", value: "choice:q-material:3",
+      candidate_effect: { ...effect, action_id: "discard:draft", action_type: "discard" as const },
+    };
     const single = {
       ...result,
-      author_question: { ...result.author_question!, options: [...result.author_question!.options, discussion] },
+      author_question: { ...result.author_question!, options: [...result.author_question!.options, discussion, discard] },
       available_actions: [...result.available_actions!, {
         ...result.available_actions![0], action_id: "choice:q-material:2",
         label: discussion.label, candidate_ref: discussion.value,
+      }, {
+        ...result.available_actions![0], action_id: discard.value,
+        label: discard.label, candidate_ref: discard.value,
       }],
     };
     const writing = (edit?: string) => render(null, false, {
@@ -200,7 +207,7 @@ describe("ComposerDock live questions", () => {
     const original = writing();
     expect(original).toContain("沈砚站在渡口，望着江面。");
     expect(original).toContain("主对话草稿");
-    expect(original).toMatch(/>确认<.*>修改后确认<.*>继续讨论</s);
+    expect(original).toMatch(/>确认<.*>修改后确认<.*>舍弃<.*>继续讨论</s);
     expect(original).not.toContain("查看原稿");
     expect(original.match(/<textarea/g)).toHaveLength(1);
     const edited = writing("沈砚回到渡口。");

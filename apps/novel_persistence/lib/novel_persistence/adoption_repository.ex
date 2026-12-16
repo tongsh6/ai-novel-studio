@@ -20,7 +20,6 @@ defmodule NovelPersistence.AdoptionRepository do
     CandidateLineage,
     CandidateVersion,
     FulfilledProposal,
-    OutlineProposal,
     ProseCandidate,
     StructureProposal,
     WorkProfile,
@@ -47,7 +46,7 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   @tentative AdoptionStatus.tentative()
-  @decision_actions ["accept", "edit_then_accept", "discard"]
+  @decision_actions AuthorActionInput.decision_types()
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
   @attention_actions CandidateAttention.actions()
   @close_action CandidateAttention.closing_action()
@@ -55,27 +54,6 @@ defmodule NovelPersistence.AdoptionRepository do
   @occupied_reason CandidateAttention.occupied_reason()
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["work_profile" | @structured_creative_types]
-
-  @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
-  def editable_field(%{
-        "artifact_type" => "prose_fragment",
-        "payload" => %{"mode" => "format_only"}
-      }),
-      do: nil
-
-  def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
-  def editable_field(%{"artifact_type" => "world_setting"}), do: "content"
-
-  def editable_field(%{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}}),
-    do: "summary"
-
-  def editable_field(%{
-        "artifact_type" => "character_seed",
-        "payload" => %{"mode" => "revise", "summary" => _}
-      }),
-      do: "summary"
-
-  def editable_field(_), do: nil
 
   @doc "Work-wide decisions and current attention, in one authoritative read snapshot."
   def inbox(work_id) do
@@ -448,7 +426,7 @@ defmodule NovelPersistence.AdoptionRepository do
          }
        ) do
     with {:ok, entry} <- pending_prose_candidate(work, id),
-         "body" <- editable_field(entry),
+         "body" <- AuthorActionInput.editable_field(entry),
          %{} = edit <-
            Enum.find(
              entry["available_actions"],
@@ -1322,7 +1300,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp edited_input(entry, input) when is_map(input) and map_size(input) == 1 do
     text = field(input, :edited_content)
 
-    with key when is_binary(key) <- editable_field(entry),
+    with key when is_binary(key) <- AuthorActionInput.editable_field(entry),
          true <- is_binary(text) and String.trim(text) != "" do
       payload = Map.put(entry["payload"] || %{}, key, text)
       {:ok, Map.put(entry, "payload", payload), %{"edited_content" => text}}
@@ -1503,41 +1481,16 @@ defmodule NovelPersistence.AdoptionRepository do
          %{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry,
          turn_id
        ) do
-    missing_category =
-      entry["artifact_type"] == "world_setting" and
-        is_nil(WorldSetting.memory_type(entry["payload"]))
-
     actions =
-      Enum.filter(result["available_actions"] || [], fn action ->
-        action["enabled"] == true and
-          action["source_turn_ref"] == turn_id and
-          action["target_ref"] == entry["artifact_id"] and
-          action["action_type"] in @decision_actions and
-          (action["action_type"] == "discard" or entry["artifact_type"] != "prose_fragment" or
-             ProseCandidate.qualified?(entry["payload"])) and
-          (action["action_type"] == "discard" or
-             (entry["artifact_type"] != "chapter_plan" and
-                (entry["artifact_type"] != "outline" or
-                   OutlineProposal.qualified_candidate?(entry["payload"])))) and
-          (action["action_type"] == "discard" or entry["artifact_type"] != "structure" or
-             StructureProposal.qualified_candidate?(entry["payload"])) and
-          (action["action_type"] == "discard" or
-             get_in(entry, ["payload", "origin"]) != "author_verbatim" or
-             get_in(entry, ["payload", "author_source", "version"]) == 1) and
-          (action["action_type"] == "discard" or entry["artifact_type"] != "character_seed" or
-             get_in(entry, ["payload", "mode"]) in ["create", "revise"]) and
-          (action["action_type"] == "discard" or
-             entry["artifact_type"] not in @structured_creative_types or
-             (not missing_category and is_list(get_in(entry, ["payload", "material_basis"])))) and
-          (action["action_type"] != "edit_then_accept" or editable_field(entry) != nil)
-      end)
+      AuthorActionInput.recorded_actions(entry, turn_id, result["available_actions"] || [])
 
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
          is_binary(entry["artifact_id"]) and
          not Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])) do
       discuss = discussion_action(entry, turn_id)
 
-      if missing_category do
+      if entry["artifact_type"] == "world_setting" and
+           is_nil(WorldSetting.memory_type(entry["payload"])) do
         [Map.put(discuss, "discussion_reason", "setting_category_required") | actions]
       else
         [discuss | actions]
