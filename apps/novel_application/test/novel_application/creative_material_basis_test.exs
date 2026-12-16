@@ -168,8 +168,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         "propose_prose",
         %{
           "mode" => "create",
-          "chapter_ref" => "chapter:actual",
-          "scene_ref" => "local:scene",
+          "target" => %{
+            "kind" => "empty_chapter",
+            "chapter_ref" => "chapter:actual",
+            "base_hash" => "existing",
+            "scene_title" => "开场"
+          },
           "body" => "新正文。",
           "used_materials" => [
             selection("first", ref),
@@ -730,7 +734,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
          "chapter_seq" => "7",
          "body" => "新正文。",
          "used_materials" => []
-       }, ["scene_ref", "chapter_id, chapter_seq"]}
+       }, ["target", "chapter_id, chapter_ref, chapter_seq"]}
     ]
 
     for {args, expected_fields} <- cases do

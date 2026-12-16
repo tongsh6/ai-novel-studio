@@ -99,37 +99,15 @@ defmodule NovelPersistence.DataCase do
 
   # A model fixture still has to read the real empty structure before using
   # this wire input. No synthetic observations or writes are generated here.
-  def initial_prose_args(work_id, title, body) do
-    operations =
-      [
-        {"work:" <> work_id, "volume", "卷"},
-        {"local:volume", "chapter", title},
-        {"local:chapter", "scene", "开场"}
-      ]
-      |> Enum.flat_map(fn {owner, key, name} ->
-        [
-          %{
-            "op" => "reserve",
-            "kind" => key,
-            "owner_ref" => owner,
-            "position" => %{"kind" => "last"},
-            "as" => key <> "-slot"
-          },
-          %{
-            "op" => "create_attach",
-            "kind" => key,
-            "slot_ref" => "local:" <> key <> "-slot",
-            "object" => %{"title" => name},
-            "as" => key
-          }
-        ]
-      end)
-
+  def initial_prose_args(_work_id, title, body) do
     %{
       "mode" => "create",
-      "chapter_ref" => "local:chapter",
-      "scene_ref" => "local:scene",
-      "structure" => %{"operations" => operations},
+      "target" => %{
+        "kind" => "opening",
+        "volume_title" => "卷",
+        "chapter_title" => title,
+        "scene_title" => "开场"
+      },
       "body" => body,
       "used_materials" => []
     }
@@ -140,7 +118,22 @@ defmodule NovelPersistence.DataCase do
     alias NovelPersistence.WorkStructureRepo
 
     {:ok, state} = WorkStructureRepo.slot_snapshot(work_id)
-    args = initial_prose_args(work_id, title, body)
+    input = initial_prose_args(work_id, title, body)
+    {:ok, %{volumes: volumes}} = NovelDomain.WorkStructure.slot_directory(state)
+
+    target =
+      case List.last(volumes) do
+        nil ->
+          input["target"]
+
+        last ->
+          Map.merge(input["target"], %{
+            "kind" => "after_volume",
+            "after_volume_ref" => StructureProposal.wire(last.object_ref)
+          })
+      end
+
+    {:ok, args} = ProseCreation.creation_input(state, Map.put(input, "target", target))
     {:ok, structure} = StructureProposal.prepare(state, args["structure"])
     structure = %{structure | payload: qualify_structure_fixture(structure.payload)}
 

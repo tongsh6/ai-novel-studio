@@ -29,7 +29,7 @@ defmodule NovelApplication.AgentTools do
   alias NovelFoundation.ID
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
 
-  alias NovelDomain.{OutlineProposal, ProseRevision, StructureProposal, WorkProfile, WorldSetting}
+  alias NovelDomain.{OutlineProposal, ProseRevision, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
   alias NovelApplication.MaterialSource
   alias NovelCommon.RequestIR.Observation
@@ -868,12 +868,9 @@ defmodule NovelApplication.AgentTools do
         if payload["mode"] == "create" do
           update_in(result, [:observation, :content], fn content ->
             content
-            |> Map.put("proposed_chapter_ref", "chapter:" <> payload["chapter_id"])
-            |> Map.put("proposed_scene_ref", "scene:" <> payload["scene_id"])
-            |> Map.put(
-              "structure_changes",
-              get_in(payload, ["structure", "structure_changes"]) || []
-            )
+            |> Map.put("chapter_title", payload["chapter_title"])
+            |> Map.put("scene_title", payload["scene_title"])
+            |> Map.put("structure_preview", get_in(payload, ["structure", "preview"]))
           end)
         else
           result
@@ -1195,18 +1192,16 @@ defmodule NovelApplication.AgentTools do
             }
           }
 
-        {:ok, %{payload: payload} = plan} ->
+        {:ok, %{payload: payload}} ->
           result = exec_propose("structure", payload, call_id, context)
           # The candidate receipt describes a prospective effect, not canon.
           update_in(result, [:observation, :content], fn content ->
             content
             |> Map.put("summary", "已形成待采纳的结构候选；尚未建立或改变正式位置。")
             |> Map.put(
-              "proposed_slot_refs",
-              Enum.map(plan.slot_changes, &StructureProposal.wire(&1.slot_ref))
+              "reserved_chapters",
+              NovelApplication.ProseCreationTool.reserved_chapters(payload)
             )
-            |> Map.put("proposed_objects", payload["created_objects"])
-            |> Map.put("structure_changes", payload["structure_changes"])
             |> Map.put("preview", payload["preview"])
           end)
 

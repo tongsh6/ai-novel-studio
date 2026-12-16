@@ -5,6 +5,177 @@ defmodule NovelDomain.ProseCreation do
   """
   alias NovelDomain.{ProseText, StructureProposal, WorkStructure}
 
+  @doc "The independent coordinates an author can choose for first prose."
+  def target_fields do
+    [
+      {"opening", ~w(volume_title chapter_title scene_title)},
+      {"after_chapter", ~w(after_chapter_ref chapter_title scene_title)},
+      {"empty_chapter", ~w(chapter_ref base_hash scene_title)},
+      {"after_volume", ~w(after_volume_ref volume_title chapter_title scene_title)},
+      {"between_chapters", ~w(after_chapter_ref before_chapter_ref chapter_title scene_title)},
+      {"chapter_slot", ~w(slot_ref chapter_title scene_title)},
+      {"reserved_chapter", ~w(slot_ref chapter_title scene_title)},
+      {"empty_volume", ~w(volume_ref chapter_title scene_title)},
+      {"existing_scene", ~w(chapter_ref base_hash scene_ref)}
+    ]
+  end
+
+  def validate_target(%{"kind" => kind} = target) do
+    case List.keyfind(target_fields(), kind, 0) do
+      {_, fields} ->
+        missing =
+          for field <- fields, not ProseText.present?(target[field]), do: "target." <> field
+
+        extra = for field <- Map.keys(target) -- ["kind" | fields], do: "target." <> field
+
+        if missing == [] and extra == [],
+          do: :ok,
+          else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: extra}}}
+
+      nil ->
+        {:error, :invalid_creation_target}
+    end
+  end
+
+  def validate_target(_), do: {:error, :invalid_creation_target}
+
+  @doc "Resolve an explicit location against the reachable directory, before allocating any identity."
+  def creation_input(state, %{"target" => target} = args) do
+    with :ok <- validate_target(target),
+         {:ok, directory} <- WorkStructure.slot_directory(state),
+         {:ok, placement} <- placement(target, state, directory.volumes) do
+      {:ok, Map.merge(Map.delete(args, "target"), placement)}
+    end
+  end
+
+  defp placement(%{"kind" => "opening"} = t, state, []) do
+    if state.slots == [] and state.volumes == [] and state.chapters == [] and state.scenes == [],
+      do: new_volume(t, state.work_id, %{"kind" => "first"}),
+      else: {:error, :work_not_empty}
+  end
+
+  defp placement(%{"kind" => "opening"}, _, _), do: {:error, :work_not_empty}
+
+  defp placement(%{"kind" => "after_volume", "after_volume_ref" => ref} = t, state, volumes) do
+    with %{object_ref: {:volume, _} = object} = last <- List.last(volumes),
+         true <- StructureProposal.wire(object) == ref do
+      new_volume(t, state.work_id, after_slot(last))
+    else
+      _ -> {:error, :volume_position_changed}
+    end
+  end
+
+  defp placement(%{"kind" => "empty_volume", "volume_ref" => ref} = t, _, volumes) do
+    case Enum.find(volumes, &(StructureProposal.wire(&1.object_ref) == ref)) do
+      %{children: []} -> new_chapter(t, [], ref, %{"kind" => "first"})
+      _ -> {:error, :volume_position_changed}
+    end
+  end
+
+  defp placement(%{"kind" => "reserved_chapter"} = t, _, _), do: fill_chapter(t)
+
+  defp placement(%{"kind" => "chapter_slot", "slot_ref" => ref} = t, _, volumes) do
+    case Enum.find(chapters(volumes), &(StructureProposal.wire(&1.slot_ref) == ref)) do
+      %{occupancy: :empty} -> fill_chapter(t)
+      _ -> {:error, :chapter_slot_unavailable}
+    end
+  end
+
+  defp placement(%{"after_chapter_ref" => ref} = t, _, volumes) do
+    with %{owner_ref: owner} = left <- by_ref(chapters(volumes), ref),
+         volume <- Enum.find(volumes, &(&1.object_ref == owner)),
+         [^left | rest] <- Enum.drop_while(volume.children, &(&1 != left)),
+         true <- right_boundary?(rest, t["before_chapter_ref"]) do
+      new_chapter(t, [], StructureProposal.wire(owner), after_slot(left))
+    else
+      _ -> {:error, :chapter_position_changed}
+    end
+  end
+
+  defp placement(%{"chapter_ref" => ref} = t, _, volumes) do
+    with %{children: scenes} <- by_ref(chapters(volumes), ref) do
+      case t["kind"] do
+        "empty_chapter" when scenes == [] ->
+          new_scene(t, [], ref)
+
+        "existing_scene" ->
+          if by_ref(scenes, t["scene_ref"]),
+            do: {:ok, Map.take(t, ~w(chapter_ref scene_ref base_hash))},
+            else: {:error, :invalid_prose_target}
+
+        _ ->
+          {:error, :chapter_not_empty}
+      end
+    else
+      _ -> {:error, :invalid_prose_target}
+    end
+  end
+
+  defp chapters(volumes), do: Enum.flat_map(volumes, &(&1.children || []))
+  defp by_ref(items, ref), do: Enum.find(items, &(StructureProposal.wire(&1.object_ref) == ref))
+  defp right_boundary?([], nil), do: true
+
+  defp right_boundary?([next | _], ref) when is_binary(ref),
+    do: StructureProposal.wire(next.object_ref) == ref
+
+  defp right_boundary?(_, _), do: false
+
+  defp after_slot(slot),
+    do: %{"kind" => "after", "anchor_slot_ref" => StructureProposal.wire(slot.slot_ref)}
+
+  defp new_volume(t, work, position) do
+    new_chapter(
+      t,
+      create("volume", "work:" <> work, t["volume_title"], position),
+      "local:volume",
+      %{"kind" => "first"}
+    )
+  end
+
+  defp new_chapter(t, ops, parent, position) do
+    new_scene(t, ops ++ create("chapter", parent, t["chapter_title"], position), "local:chapter")
+  end
+
+  defp fill_chapter(t) do
+    new_scene(t, [attach("chapter", t["slot_ref"], t["chapter_title"])], "local:chapter")
+  end
+
+  defp new_scene(t, ops, chapter) do
+    ops = ops ++ create("scene", chapter, t["scene_title"], %{"kind" => "first"})
+
+    {:ok,
+     Map.merge(Map.take(t, ["base_hash"]), %{
+       "chapter_ref" => chapter,
+       "scene_ref" => "local:scene",
+       "structure" => %{"operations" => ops}
+     })}
+  end
+
+  defp create(kind, owner, title, position) do
+    slot = kind <> "_slot"
+
+    [
+      %{
+        "op" => "reserve",
+        "kind" => kind,
+        "owner_ref" => owner,
+        "position" => position,
+        "as" => slot
+      },
+      attach(kind, "local:" <> slot, title)
+    ]
+  end
+
+  defp attach(kind, slot, title) do
+    %{
+      "op" => "create_attach",
+      "kind" => kind,
+      "slot_ref" => slot,
+      "object" => %{"title" => title},
+      "as" => kind
+    }
+  end
+
   def plan?(
         %{
           "mode" => "create",
@@ -155,10 +326,25 @@ defmodule NovelDomain.ProseCreation do
     end
   end
 
+  # The structure operation anchors the left slot and its parent's order.
+  # The author also named the right *chapter*, which can move without the slots moving.
+  defp verify_right_boundary(state, chapter, %{"before_chapter_ref" => ref}) do
+    if Enum.any?(state.slots, fn slot ->
+         slot.kind == :chapter and slot.owner_id == elem(chapter.owner_ref, 1) and
+           slot.seq == chapter.seq + 1 and is_binary(slot.object_id) and
+           "chapter:" <> slot.object_id == ref
+       end),
+       do: :ok,
+       else: {:error, :prose_target_stale}
+  end
+
+  defp verify_right_boundary(_state, _chapter, _payload), do: :ok
+
   def verify_target(state, payload) do
     with true <- plan?(payload) || {:error, :invalid_prose_create},
          {:ok, target} <- target(state, payload["chapter_id"], payload["scene_id"]),
-         true <- target.path == payload["target_path"] || {:error, :prose_target_stale} do
+         true <- target.path == payload["target_path"] || {:error, :prose_target_stale},
+         :ok <- verify_right_boundary(state, target.chapter, payload) do
       :ok
     end
   end

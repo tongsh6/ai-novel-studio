@@ -25,7 +25,7 @@ defmodule NovelApplication.ProseTool do
   # coordinate.
   @common_required ~w(mode used_materials)
   @mode_fields [
-    {"create", ~w(chapter_ref scene_ref body), ~w(base_hash structure reservation_ref)},
+    {"create", ~w(target body), []},
     {"append", ~w(chapter_id base_hash body), []},
     {"replace_scope", ~w(chapter_id base_hash body), []},
     {"replace_segments", ~w(chapter_id base_hash items), []},
@@ -61,10 +61,7 @@ defmodule NovelApplication.ProseTool do
   def spec(_) do
     fields = %{
       "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
-      "chapter_ref" => string("create 的目标章：实际 chapter:ref 或同候选新建的 local:key。"),
-      "scene_ref" => string("create 的目标场：实际 scene:ref 或同候选新建场的 local:key；不是 slot:scene。"),
-      "reservation_ref" => string("仅当填充实际未采纳的共同空章位置提案时，复制 artifact:ref。"),
-      "structure" => creation_structure_schema(),
+      "target" => creation_target_schema(),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
       "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
       "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
@@ -124,9 +121,9 @@ defmodule NovelApplication.ProseTool do
 
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/v8",
+      schema_version: "propose_prose/v9",
       description:
-        "提交正文候选，不直接写入。每次只选一个 mode。create 写一个明确场的首份正文：已有章先 read_chapter 取 chapter_ref 与实际 base_hash；已有空场用真实 scene:ref。新章/场在同一候选 structure.operations 组合 reserve（kind、父对象 owner_ref、position、位置 as）和 create_attach（同 kind、slot_ref=local:位置别名、object.title、对象 as）。真实层级 work→volume→chapter→scene；空白书先在 work 下建卷，再以卷对象 local:key 建章，以章对象 local:key 建场；chapter_ref/scene_ref 必须分别指章/场对象别名，不是位置别名。已有父级应复用，读实际 structure；新位置无已有正文时不填 base_hash。明确连续创作且采用共同空章预留时，reservation_ref 绑定实际待采纳结构候选，填一个明确拟建空章；正文采纳前先采纳共同规划。已采纳规划走普通 create。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <>
+        "提交正文候选，不直接写入。每次只选一个 mode。create 先读实际目录，再按 target 指定首份正文位置和所需名称。空书开篇用 opening；同卷紧接前章用 after_chapter；空章首场用 empty_chapter；紧接前卷开卷用 after_volume；相邻两章之间用 between_chapters；已有空位用 chapter_slot；共同预留用 reserved_chapter 和回执 reserved_chapters 中的章位；已有空卷用 empty_volume；已有空场用 existing_scene。已有章先读 read_chapter 取真实引用和 base_hash。应用随稿准备所需结构，无需另提建卷建章。append/replace_scope/replace_segments 修改已有正式正文，使用 chapter_id 与实际 base_hash，局部替换仅 items。仅调整分段、不改字句时使用 format_only：先 read_chapter(formatting=true) 按 next_offset 读全，再提交 line_break_changes（实际 boundary_id 与 lines：0无换行、1换行、2空行）；只提交边界计划，不提交 body/items，应用计算保真预览。已有待采纳普通正文的修改先 read_prose_candidate 读取指定候选，局部使用 revise_candidate_segments（candidate_ref、candidate_base_hash、items），只替换指定段；作者明确要求整稿重写才使用 replace_candidate（candidate_ref、candidate_base_hash、body），须本轮实际读全。两者保留原候选及其合法写入目标，交付独立新候选，不自动采纳。新方案仍可 create，不用拟建章场冒充正式章场。未采纳稿、对话、结构、目录、位置和历史摘要不作为正式材料引用。文学创作或改写的已有目标存在前序未写缺口、已有后文或未知位置范围时，先 read_archive facet=chapters 定点 for_operation=propose_prose 取得真实前后关系；应用自动按目标与当前实际请求绑定位置依据。普通顺序或独立新位置不增加固定步骤。章号不是身份。" <>
           @revision_basis,
       input_schema: Map.put(object(fields, @common_required), "anyOf", modes)
     }
@@ -143,18 +140,34 @@ defmodule NovelApplication.ProseTool do
   defp string(description),
     do: %{"type" => "string", "minLength" => 1, "description" => description}
 
-  defp creation_structure_schema do
-    update_in(
-      StructureTool.spec().input_schema,
-      ["properties", "operations", "items", "anyOf"],
-      fn modes ->
-        Enum.filter(
-          modes,
-          &(get_in(&1, ["properties", "op", "enum"]) in [["reserve"], ["create_attach"]])
-        )
+  defp creation_target_schema do
+    variants =
+      for {kind, fields} <- NovelDomain.ProseCreation.target_fields() do
+        properties = Map.new(fields, &{&1, %{"type" => "string", "minLength" => 1}})
+
+        object(Map.put(properties, "kind", %{"type" => "string", "enum" => [kind]}), [
+          "kind" | fields
+        ])
       end
+
+    %{"type" => "object", "anyOf" => variants}
+  end
+
+  defp validate_proposal(%{"mode" => "create"} = args, author_source)
+       when not is_nil(author_source) do
+    validate_fields(
+      args,
+      @common_required ++ ~w(chapter_ref scene_ref body),
+      ~w(base_hash structure reservation_ref)
     )
   end
+
+  defp validate_proposal(%{"mode" => "create"} = args, nil) do
+    with :ok <- validate_input(args),
+         do: NovelDomain.ProseCreation.validate_target(args["target"])
+  end
+
+  defp validate_proposal(args, _), do: validate_input(args)
 
   defp validate_input(args) do
     case Enum.find(@mode_fields, &(elem(&1, 0) == args["mode"])) do
@@ -227,7 +240,7 @@ defmodule NovelApplication.ProseTool do
 
   def prepare(args, context, author_source) do
     with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
-         :ok <- validate_input(args),
+         :ok <- validate_proposal(args, author_source),
          {:ok, basis} <-
            CreativeMaterialBasis.bind(
              context.work_id,
@@ -832,12 +845,16 @@ defmodule NovelApplication.ProseTool do
     do:
       "修订项须绑定同场连续、非重复实际引用并明确 operation。replace_text 仅选择 t 文字引用且新文字不含 CR/LF；需改变分隔或删除范围时选择 replace_range 和实际范围。不同区域分别提交。"
 
-  def error_message(:invalid_prose_create),
-    do: "create 的输入或拟议目标不符合首份正文契约；核对 chapter_ref、scene_ref、结构和正文。此错误不表示该章已有正文。"
+  def error_message(:invalid_prose_create), do: "首稿目标或正文有误，请核对 target 与 body。"
+  def error_message(:invalid_creation_target), do: "请按 target.kind 指定一个创作位置及其对应字段。"
+  def error_message(:work_not_empty), do: "作品已有结构，请重读 structure 后明确已有卷、章或空位。"
+  def error_message(:volume_position_changed), do: "前卷已不是末卷，或所选卷并非空卷。请重读 structure 核实。"
+  def error_message(:chapter_position_changed), do: "请重读 structure。顺序续章须紧接卷内末章；插章须给出同卷相邻的前后两章。"
+  def error_message(:chapter_slot_unavailable), do: "章位不存在或已占用，请重读 structure 核对真实空位。"
+  def error_message(:chapter_not_empty), do: "该章已有场位置，请重读章节，核对实际场和正文。"
 
   def error_message(:invalid_prose_target),
-    do:
-      "chapter_ref 必须是章对象，scene_ref 必须是该章内的场对象；同候选用对应 create_attach.as 的 local:key，而非 reserve 的位置别名。待采纳稿的拟建章场不是正式对象；修改已有候选先 read_prose_candidate。核对 kind 与父级，不要只改别名。"
+    do: "请按实际目录或 read_chapter 回执选择当前目标。要修改待确认稿，先 read_prose_candidate。"
 
   def error_message(:candidate_revision_unavailable),
     do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"

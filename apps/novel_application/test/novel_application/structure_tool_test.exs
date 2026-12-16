@@ -229,6 +229,136 @@ defmodule NovelApplication.StructureToolTest do
     actual
   end
 
+  defp single(state, target, opts \\ []) do
+    args = %{"mode" => "create", "body" => "他把缆绳又绕了一圈。", "target" => target}
+    NovelApplication.ProseCreationTool.prepare_snapshot(state, args, request(state, nil, opts))
+  end
+
+  defp open_book do
+    %{"kind" => "opening", "volume_title" => "夜航", "chapter_title" => "空票", "scene_title" => "船头"}
+  end
+
+  test "one opening uses only the actual blank structure, retains the prose and rejects a race" do
+    state = blank()
+
+    assert {:error, {:structure_read_required, _}} =
+             single(state, open_book(), work_id: ID.uuid())
+
+    assert {:error, {:structure_read_required, _}} = single(state, open_book(), returned: 0)
+    assert {:ok, first} = single(state, open_book())
+    assert first["body"] == "他把缆绳又绕了一圈。"
+    assert first["chapter_title"] == "空票"
+    assert first["scene_title"] == "船头"
+    assert NovelDomain.ProseCreation.qualified_plan?(first)
+    assert {:ok, other} = single(state, open_book())
+    assert {:ok, accepted} = StructureProposal.replay(state, other["structure"])
+
+    assert {:error, :structure_basis_stale} =
+             StructureProposal.replay(accepted.next, first["structure"])
+
+    assert {:error, :work_not_empty} = single(accepted.next, open_book())
+    assert {:error, :work_not_empty} = single(fixture().state, open_book())
+
+    assert {:error, {:invalid_prose_input, %{missing: ["target.scene_title"]}}} =
+             single(state, Map.delete(open_book(), "scene_title"))
+  end
+
+  test "continuation, explicit insertion and new volumes retain different boundaries" do
+    s = blank()
+    {:ok, first} = single(s, open_book())
+    {:ok, %{next: s}} = StructureProposal.replay(s, first["structure"])
+    [volume] = s.volumes
+    a = "chapter:" <> first["chapter_id"]
+
+    next = %{
+      "kind" => "after_chapter",
+      "after_chapter_ref" => a,
+      "chapter_title" => "回声",
+      "scene_title" => "脚步"
+    }
+
+    assert {:ok, second} = single(s, next)
+    assert {:ok, %{next: pair}} = StructureProposal.replay(s, second["structure"])
+    assert {:error, :chapter_position_changed} = single(pair, next)
+    b = "chapter:" <> second["chapter_id"]
+
+    insert =
+      Map.merge(next, %{
+        "kind" => "between_chapters",
+        "before_chapter_ref" => b,
+        "chapter_title" => "暗流"
+      })
+
+    assert {:ok, middle} = single(pair, insert)
+    assert {:ok, %{next: triple}} = StructureProposal.replay(pair, middle["structure"])
+    assert :ok = NovelDomain.ProseCreation.verify_target(triple, middle)
+    assert {:ok, %{volumes: [%{children: chapters}]}} = WorkStructure.slot_directory(triple)
+    assert Enum.map(chapters, & &1.title) == ["空票", "暗流", "回声"]
+    assert {:error, :chapter_position_changed} = single(triple, insert)
+    [_, _, right] = chapters
+    right_gone = apply!(triple, [{:detach, right.slot_ref}])
+
+    assert {:error, :prose_target_stale} =
+             NovelDomain.ProseCreation.verify_target(right_gone, middle)
+
+    new_volume =
+      Map.merge(open_book(), %{
+        "kind" => "after_volume",
+        "after_volume_ref" => "volume:" <> volume.id,
+        "volume_title" => "渡河"
+      })
+
+    assert {:ok, third} = single(pair, new_volume)
+    assert {:ok, %{next: next_book}} = StructureProposal.replay(pair, third["structure"])
+
+    assert {:ok, %{volumes: [_, %{title: "渡河", children: [%{chapter_seq: 3}]}]}} =
+             WorkStructure.slot_directory(next_book)
+
+    assert {:error, :volume_position_changed} = single(next_book, new_volume)
+
+    assert {:error, :chapter_position_changed} =
+             single(
+               next_book,
+               %{
+                 insert
+                 | "after_chapter_ref" => b,
+                   "before_chapter_ref" => "chapter:" <> third["chapter_id"]
+               }
+             )
+  end
+
+  test "a formal empty slot cannot be guessed, filled twice or silently appended" do
+    x = fixture()
+
+    target = %{
+      "kind" => "chapter_slot",
+      "slot_ref" => wire(x.a),
+      "chapter_title" => "渡口",
+      "scene_title" => "小屋"
+    }
+
+    assert {:ok, first} = single(x.state, target)
+    assert {:ok, %{next: next}} = StructureProposal.replay(x.state, first["structure"])
+    assert {:error, :chapter_slot_unavailable} = single(next, target)
+
+    assert {:error, :chapter_slot_unavailable} =
+             single(next, %{target | "slot_ref" => wire(x.volume)})
+
+    assert {:ok, %{volumes: [%{children: [%{title: "渡口"}, %{chapter_seq: 2, object_ref: nil}]}]}} =
+             WorkStructure.slot_directory(next)
+
+    assert {:error, :chapter_not_empty} =
+             single(
+               next,
+               %{
+                 "kind" => "empty_chapter",
+                 "chapter_ref" => "chapter:" <> first["chapter_id"],
+                 "scene_title" => "替换",
+                 "base_hash" => "old"
+               }
+             )
+  end
+
   test "ten prose candidates share a delivered reservation without materializing or chaining it" do
     x = fixture()
     state = x.state
@@ -275,7 +405,8 @@ defmodule NovelApplication.StructureToolTest do
           "artifact_type" => "structure",
           "artifact_id" => "reservation",
           "status" => "tentative_created",
-          "structure_changes" => parent.payload["structure_changes"]
+          "reserved_chapters" =>
+            NovelApplication.ProseCreationTool.reserved_chapters(parent.payload)
         }
       })
 
@@ -345,6 +476,9 @@ defmodule NovelApplication.StructureToolTest do
 
     children =
       Enum.map(Enum.with_index(new_slots, 3), fn {change, n} ->
+        assert {:ok, "artifact:reservation"} =
+                 NovelApplication.ProseCreationTool.reservation_for(supplied, change["slot_ref"])
+
         assert {:ok, payload} =
                  NovelApplication.ProseCreationTool.prepare_reserved_snapshot(
                    state,

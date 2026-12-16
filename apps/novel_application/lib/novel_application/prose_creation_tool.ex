@@ -6,6 +6,21 @@ defmodule NovelApplication.ProseCreationTool do
   alias NovelDomain.{ProseCreation, StructureProposal}
   alias NovelPersistence.{AdoptionRepository, WorkStructureRepo}
 
+  def prepare(
+        work_id,
+        %{"target" => %{"kind" => "reserved_chapter", "slot_ref" => slot}} = args,
+        request
+      ) do
+    with {:ok, ref} <- reservation_for(request, slot),
+         "artifact:" <> id <- ref,
+         {:ok, entry} <- AdoptionRepository.structure_candidate(work_id, id),
+         {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
+         {:ok, input} <- ProseCreation.creation_input(state, args) do
+      prepare_reserved_snapshot(state, Map.put(input, "reservation_ref", ref), entry, request)
+    end
+  end
+
+  # Verbatim registrations already carry a separately checked source and coordinates.
   def prepare(work_id, %{"reservation_ref" => "artifact:" <> id} = args, request) do
     with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
          {:ok, entry} <- AdoptionRepository.structure_candidate(work_id, id) do
@@ -15,17 +30,54 @@ defmodule NovelApplication.ProseCreationTool do
 
   def prepare(work_id, args, request) do
     with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
-         {:ok, structure} <- structure(state, args, request),
-         {:ok, {:chapter, id}} <- ProseCreation.resolve(args["chapter_ref"], locals(structure)),
+         do: prepare_snapshot(state, args, request)
+  end
+
+  def prepare_snapshot(state, args, request) do
+    with {:ok, input} <- coordinates(state, args),
+         {:ok, structure} <- structure(state, input, request),
+         {:ok, {:chapter, id}} <- ProseCreation.resolve(input["chapter_ref"], locals(structure)),
          {:ok, prior} <- prior(state, id),
-         {:ok, refs} <- qualify_prior(work_id, prior, request),
-         {:ok, payload} <- ProseCreation.prepare(state, args, structure, prior) do
-      {:ok, Map.put(payload, "observation_refs", refs)}
+         {:ok, refs} <- qualify_prior(state.work_id, prior, request),
+         {:ok, payload} <- ProseCreation.prepare(state, input, structure, prior) do
+      boundary = Map.take(args["target"] || %{}, ["before_chapter_ref"])
+      {:ok, Map.merge(Map.put(payload, "observation_refs", refs), boundary)}
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_prose_target}
     end
   end
+
+  defp coordinates(state, %{"target" => _} = args), do: ProseCreation.creation_input(state, args)
+  defp coordinates(_, args), do: {:ok, args}
+
+  @doc "Only new, still empty chapter slots can be consumed from a proposed structure."
+  def reserved_chapters(payload) do
+    for %{
+          "before" => nil,
+          "slot_ref" => "slot:chapter:" <> _ = slot,
+          "after" => %{"object_ref" => nil, "seq" => seq}
+        } <- payload["structure_changes"] do
+      %{"slot_ref" => slot, "position" => seq}
+    end
+  end
+
+  def reservation_for(%RequestIR{supply: %{}} = request, slot) do
+    refs =
+      for receipt <- SessionHistory.proposal_receipts(request),
+          receipt.source_session_id == request.run[:session_id],
+          receipt.content["artifact_type"] == "structure",
+          %{"slot_ref" => ^slot} <- receipt.content["reserved_chapters"] || [],
+          uniq: true,
+          do: receipt.artifact_ref
+
+    case refs do
+      [ref] -> {:ok, ref}
+      _ -> {:error, :structure_reservation_read_required}
+    end
+  end
+
+  def reservation_for(_, _), do: {:error, :structure_reservation_read_required}
 
   @doc "Prepare against an actually supplied pending reservation. The projected plan is not written or returned as canon."
   def prepare_reserved_snapshot(state, args, entry, %RequestIR{} = request) do
@@ -82,7 +134,7 @@ defmodule NovelApplication.ProseCreationTool do
         r.source_turn_ref == entry["source_turn_ref"] and
         r.source_tool_result_ref == entry["source_tool_result_ref"] and
         r.content["artifact_type"] == "structure" and
-        r.content["structure_changes"] == entry["payload"]["structure_changes"]
+        r.content["reserved_chapters"] == reserved_chapters(entry["payload"])
     end)
   end
 

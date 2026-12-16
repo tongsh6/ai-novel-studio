@@ -159,22 +159,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
   defp fill_args(slot_ref, title, body) do
     %{
       "mode" => "create",
-      "chapter_ref" => "local:chapter",
-      "scene_ref" => "local:scene",
+      "target" => %{
+        "kind" => "chapter_slot",
+        "slot_ref" => slot_ref,
+        "chapter_title" => title,
+        "scene_title" => "开场"
+      },
       "body" => body,
-      "used_materials" => [],
-      "structure" => %{
-        "operations" => [
-          %{
-            "op" => "create_attach",
-            "kind" => "chapter",
-            "slot_ref" => slot_ref,
-            "as" => "chapter",
-            "object" => %{"title" => title}
-          }
-          | create_ops("scene", "local:chapter", "scene", "开场")
-        ]
-      }
+      "used_materials" => []
     }
   end
 
@@ -201,12 +193,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     args = %{
       "mode" => "create",
-      "chapter_ref" => ref,
-      "scene_ref" => "local:scene",
-      "base_hash" => chapter.content["base_hash"],
+      "target" => %{
+        "kind" => "empty_chapter",
+        "chapter_ref" => ref,
+        "base_hash" => chapter.content["base_hash"],
+        "scene_title" => "开场"
+      },
       "body" => body,
-      "used_materials" => [],
-      "structure" => %{"operations" => create_ops("scene", ref, "scene", "开场")}
+      "used_materials" => []
     }
 
     result = propose(work, session, "propose_prose", args, request)
