@@ -6,6 +6,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import {
   agentCommandErrorReason,
   newUserMessageId,
+  reconcileOutbox,
   sendAgentCommand,
   sendMessage,
   sendSteerMessage,
@@ -150,7 +151,21 @@ export function WorkbenchScreen() {
   const factsReady =
     socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
 
-  const manuscripts = useComposerDrafts(workId,sessionId);
+  const manuscripts = useComposerDrafts(workId, sessionId);
+  const { ready: draftsReady, sent } = manuscripts;
+  // 连接与草稿恢复先后不定。两者就绪后才核销本会话的投递。
+  useEffect(() => {
+    if (!channel || !workId || !sessionId || !draftsReady) return;
+    let current = true;
+    void reconcileOutbox(channel, workId, sessionId, sent)
+      .catch(() => false)
+      .then((confirmed) => {
+        if (current && channel.state === "joined" && !confirmed) {
+          setStatusNotice(WORKBENCH.receiptUnknown);
+        }
+      });
+    return () => { current = false; };
+  }, [channel, workId, sessionId, draftsReady, sent]);
   const openDraft=(entry:AdoptionInboxEntry)=>{
     manuscripts.open(reference(entry));
     setDrawerOpen(false);
@@ -360,7 +375,10 @@ export function WorkbenchScreen() {
           action.response_kind === QuestionResponseKind.inquire ? undefined : q.material_refs,
         );
         return;
-      } else if (runtime.agentRunState?.runtime_live === true) {
+      }
+
+      manuscripts.submitting(turnId);
+      if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
         const visibleMaterial = visible && manuscripts.pages[visible.artifact_id]?.edit === undefined
@@ -380,7 +398,7 @@ export function WorkbenchScreen() {
         await sendMessage(channel, text, workId, sessionId, turnId,material);
       }
 
-      manuscripts.sent(text,material);
+      sent(turnId);
     } catch (err) {
       if (navigation.current === request) {
         if(answer)void refreshSessionFacts(queryClient,workId);

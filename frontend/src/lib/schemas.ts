@@ -629,6 +629,7 @@ const ReadingPageSchema=z.object({
 export const ComposerDraftsSchema=z.object({
   sessions:z.record(z.string(),z.object({
     text:z.string().optional(),reading:z.string().optional(),material:MaterialReferenceSchema.optional(),
+    submittedTurnId:z.string().min(1).optional(),
     replies:z.record(z.string(),z.string()).optional()
   })),
   pages:z.record(z.string(),ReadingPageSchema)

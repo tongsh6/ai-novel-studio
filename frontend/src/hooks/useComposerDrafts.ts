@@ -105,9 +105,12 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
       return { ...old, replies, reading: close ? undefined : old.reading };
     });
   }
-  const setInputText = (text: string) => setSession((old) => ({ ...old, text }));
+  // 一旦作者重新编辑，哪怕改回相同文字，也不再属于上次发送。
+  const setInputText = (text: string) =>
+    setSession((old) => ({ ...old, text, submittedTurnId: undefined }));
   const open = (reading?: string) => setSession((old) => ({ ...old, reading }));
-  const attach = (material?: MaterialReference) => setSession((old) => ({ ...old, material }));
+  const attach = (material?: MaterialReference) =>
+    setSession((old) => ({ ...old, material, submittedTurnId: undefined }));
   const changeEdit = (id: string, draft: AdoptionEdit | null) =>
     changePage(id, { edit: draft ?? undefined });
   const clearEdit = (id: string, value: AdoptionEdit) =>
@@ -116,13 +119,16 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
       if (!page || page !== notes.pages[id] || page.edit !== value) return old;
       return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined } } };
     });
-  // 回执只清除实际发送的那份输入，期间继续打的字和新引用都保留。
-  const sent = (text: string, material?: MaterialReference) =>
-    setSession((old) =>
-      old === session && old.text === text && old.material === material
-        ? { ...old, text: "", material: undefined }
-        : old,
-    );
+  // 即时回执和重开后核实的回执共用原投递身份，阅读位置和题内回复独立保留。
+  const submitting = (turnId: string) =>
+    setSession((old) => old === session ? { ...old, submittedTurnId: turnId } : old);
+  const sent = useCallback(
+    (turnId: string) =>
+      setSession((old) => old.submittedTurnId === turnId
+        ? { ...old, text: "", material: undefined, submittedTurnId: undefined }
+        : old),
+    [setSession],
+  );
   return {
     ready,
     error,
@@ -134,6 +140,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     attach,
     changeEdit,
     clearEdit,
+    submitting,
     sent,
     replies: session.replies,
     reading: session.reading,

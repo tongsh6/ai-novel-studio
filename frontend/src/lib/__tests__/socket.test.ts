@@ -55,6 +55,43 @@ describe("socket client", () => {
     const saved = mockChannel("ok", { turn_id: "t", action_status: "saved" });
     await expect(checkSubmission(saved.channel, message)).resolves.toMatchObject({ action_status: "saved" });
   });
+  it("重开只通知本会话已核实的主输入，未确认、拒绝和题内回答不清主输入", async () => {
+    const base = { work_id: "w", session_id: "s", created_at: "now", text: "讨论结尾" };
+    const entries = [
+      { ...base, turn_id: "main" },
+      { ...base, turn_id: "supplement", command: "steer", run_id: "run" },
+      { ...base, turn_id: "answer", command: "author_choice" },
+      { ...base, turn_id: "unknown" },
+      { ...base, turn_id: "rejected", delivery_status: "rejected" },
+      { ...base, turn_id: "other", session_id: "other" },
+    ];
+    const removed: string[] = [];
+    const received: string[] = [];
+    const invoke = (cmd: string, args: { turnId: string }) => {
+      if (cmd === "list_user_messages") return entries;
+      if (cmd === "remove_user_message") removed.push(args.turnId);
+    };
+    vi.resetModules();
+    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+    try {
+      const { reconcileOutbox } = await import("../socket");
+      const { channel } = mockChannel("ok");
+      channel.push = (event, payload) => {
+        const { turn_id } = payload as { turn_id: string };
+        const reply = { turn_id: turn_id === "unknown" ? "other" : turn_id, action_status: "received" };
+        return mockChannel("ok", reply).channel.push(event, payload);
+      };
+      const done = await reconcileOutbox(channel, "w", "s", (id) => received.push(id));
+      expect(done).toBe(false);
+      expect(received).toEqual(["main", "supplement"]);
+      expect(removed).toEqual(["main", "supplement", "answer"]);
+    } finally {
+      vi.doUnmock("../env");
+      vi.doUnmock("@tauri-apps/api/core");
+      vi.resetModules();
+    }
+  });
   it("reads only the requested candidate material and rejects mismatched responses", async () => {
     const reply = {
       work_id: "work-1",

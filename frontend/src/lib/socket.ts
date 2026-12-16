@@ -134,13 +134,19 @@ export async function checkSubmission(channel: Channel, message: UserMessageSubm
   }));
 }
 
-export async function reconcileOutbox(channel: Channel, work: string, session: string) {
+export async function reconcileOutbox(
+  channel: Channel,
+  work: string,
+  session: string,
+  onReceived: (turnId: string) => void,
+) {
   let unresolved = false;
   for (const message of await pendingUserMessages(work, session)) {
     if (channel.state !== "joined") return false;
     if (message.delivery_status === "rejected") continue;
     try {
-      await checkSubmission(channel, message);
+      const receipt = await checkSubmission(channel, message);
+      if (message.command !== "author_choice") onReceived(receipt.turn_id);
       await acknowledgeUserMessage(work, session, message.turn_id);
     } catch {
       unresolved = true;
