@@ -203,7 +203,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: goal.source_ref}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v11")
+        RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v12")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.Observation.block("position-read", observation)
@@ -434,7 +434,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
       RequestIR.message(:user, :author, [RequestIR.text_block("查看这一章的位置")]),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v11")
+        RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v12")
       ]),
       RequestIR.message(:tool, :tool_result, [RequestIR.Observation.block("first", observation)])
     ]
@@ -544,7 +544,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
                 "read_archive",
                 %{"facet" => "outline", "target_ref" => target},
                 call,
-                "read_archive/v11"
+                "read_archive/v12"
               )
             ]),
             RequestIR.message(:tool, :tool_result, [observation])
@@ -1112,7 +1112,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         source_refs: [%{ref: "author_input:turn"}]
       }),
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v11")
+        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v12")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.Observation.block("pending-read", observation)

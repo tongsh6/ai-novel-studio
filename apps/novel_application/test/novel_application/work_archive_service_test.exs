@@ -15,6 +15,38 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     %{work: work}
   end
 
+  test "读目录和绑定已有章位使用互斥参数，误传时明确告知如何重读", %{work: work} do
+    tools = AgentTools.specs()
+    archive = Enum.find(tools, &(&1.name == "read_archive"))
+    [ordinary, binding] = archive.input_schema["oneOf"]
+    refute Map.has_key?(ordinary["properties"], "for_operation")
+    assert binding["properties"]["facet"]["enum"] == ["chapters"]
+    assert binding["required"] == ~w(facet target_ref for_operation)
+
+    context = %{
+      work_id: work.id,
+      actual_request: %NovelCommon.RequestIR{run: %{work_id: work.id}, tools: tools}
+    }
+
+    for args <- [
+          %{"facet" => "structure", "for_operation" => "propose_prose"},
+          %{"facet" => "chapters", "for_operation" => "propose_prose"},
+          %{"facet" => "chapters", "target_ref" => "chapter:wrong", "expected_chapter_seq" => 2}
+        ] do
+      result = AgentTools.execute("read_archive", args, "wrong-position", context)
+      assert result.observation.content["error_code"] == "invalid_archive_position"
+      assert result.observation.content["summary"] =~ ~s({"facet":"structure"})
+      refute Map.has_key?(result.observation.content, "creation_target")
+    end
+
+    result =
+      AgentTools.execute("read_archive", %{"facet" => "structure"}, "read-directory", context)
+
+    assert result.observation.status == "ok"
+    assert result.observation.content["facts"] != []
+    refute Map.has_key?(result.observation.content, "creation_target")
+  end
+
   test "the same sentence can be proposed and filed for different purposes", %{work: work} do
     text = "城里的钟倒着走。"
     context = %{work_id: work.id, turn_id: "turn"}

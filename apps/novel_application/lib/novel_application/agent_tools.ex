@@ -38,7 +38,7 @@ defmodule NovelApplication.AgentTools do
   @decision_tool NovelDomain.WorkDecision.tool()
   @decision_facet NovelDomain.WorkDecision.facet()
   @passage_tool NovelDomain.CharacterPassage.tool()
-  @archive_version "read_archive/v11"
+  @archive_version "read_archive/v12"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs(map() | nil, [String.t()]) :: [map()]
@@ -79,23 +79,38 @@ defmodule NovelApplication.AgentTools do
               "description" =>
                 "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用实际人物、设定或作品概况候选 artifact:ref。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
             },
-            "for_operation" => %{
-              "type" => "string",
-              "enum" => ["propose_prose"],
-              "description" => "仅在定点读取真实章位置服务于本轮拟写目标时提供；普通查询不提供"
-            },
-            "expected_chapter_seq" => %{
-              "type" => "integer",
-              "minimum" => 1,
-              "description" => "作者明确以全书章号指定目标时提供"
-            },
             "offset" => %{
               "type" => "integer",
               "minimum" => 0,
               "description" => "默认0；全部类别为实际facts单位偏移，续读仅用同源实际next_offset"
             }
           },
-          "required" => ["facet"]
+          "required" => ["facet"],
+          "oneOf" => [
+            %{
+              "properties" => %{"facet" => %{}, "target_ref" => %{}, "offset" => %{}},
+              "additionalProperties" => false
+            },
+            %{
+              "properties" => %{
+                "facet" => %{"enum" => ["chapters"]},
+                "target_ref" => %{"type" => "string", "minLength" => 1},
+                "offset" => %{},
+                "for_operation" => %{
+                  "type" => "string",
+                  "enum" => ["propose_prose"],
+                  "description" => "仅定点绑定已有章或章位。读目录新增卷章用 facet=structure，不带该字段。"
+                },
+                "expected_chapter_seq" => %{
+                  "type" => "integer",
+                  "minimum" => 1,
+                  "description" => "核对已指定的真实章位是否对应作者给出的全书章号。"
+                }
+              },
+              "required" => ~w(facet target_ref for_operation),
+              "additionalProperties" => false
+            }
+          ]
         }
       },
       %{
@@ -417,13 +432,31 @@ defmodule NovelApplication.AgentTools do
   defp declared_version?(_, _, _), do: false
 
   defp exec_read_archive(work_id, args, call_id, context) do
-    facet = to_string(args["facet"] || "")
+    facet = args["facet"]
     offset = parse_non_neg_int(args["offset"], 0)
 
-    with {:ok, page} <- WorkArchiveService.read(work_id, facet, offset, args["target_ref"]),
+    with :ok <- archive_input(args),
+         {:ok, page} <- WorkArchiveService.read(work_id, facet, offset, args["target_ref"]),
          {:ok, observation} <- archive_observation(page, args, context[:actual_request], call_id) do
       %{observation: observation, artifact: nil, question: nil}
     else
+      {:error, :invalid_archive_position} ->
+        error_result(
+          call_id,
+          "未读取。for_operation 和 expected_chapter_seq 仅用于 chapters 定点核对已有章位。新建卷章请只传 {\"facet\":\"structure\"} 读取目录，再用 create。append 只会改动旧章。",
+          :invalid_archive_position
+        )
+
+      {:error, :structure_target_unavailable} ->
+        error_result(
+          call_id,
+          "此范围内没有可定位的对象。先省略 target_ref 读目录，再复制真实位置引用。",
+          :structure_target_unavailable
+        )
+
+      {:error, :prose_position_stale} ->
+        error_result(call_id, "指定章位与实际序号或版本不符，请重新核对 chapters，再按实际位置读取。", :prose_position_stale)
+
       {:error, {:unknown_facet, _, _} = reason} ->
         error_result(call_id, "读取档案失败：#{inspect(reason)}", :unknown_facet)
 
@@ -437,6 +470,30 @@ defmodule NovelApplication.AgentTools do
         error_result(call_id, "读取档案失败：#{inspect(reason)}")
     end
   end
+
+  # 普通查阅不声明拟写目标。只有 chapters 的定点读取才能绑定已有位置。
+  defp archive_input(%{"facet" => facet} = args) when is_binary(facet) do
+    extra = Map.keys(args) -- ~w(facet target_ref offset)
+
+    cond do
+      extra -- ~w(for_operation expected_chapter_seq) != [] ->
+        {:error, :invalid_archive_target}
+
+      extra == [] ->
+        :ok
+
+      facet == "chapters" and is_binary(args["target_ref"]) and args["target_ref"] != "" and
+        args["for_operation"] == "propose_prose" and
+          (not Map.has_key?(args, "expected_chapter_seq") or
+             (is_integer(args["expected_chapter_seq"]) and args["expected_chapter_seq"] > 0)) ->
+        :ok
+
+      true ->
+        {:error, :invalid_archive_position}
+    end
+  end
+
+  defp archive_input(_), do: {:error, :invalid_archive_target}
 
   @doc "Project actual archive material and an optional explicit creative target, never a hidden target inference."
   def archive_observation(%{facts: facts} = page, args, request, call_id) do

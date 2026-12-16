@@ -453,7 +453,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           Enum.flat_map(
             [
               {"read_chapter", read_args, "tools/v1", read},
-              {"read_archive", archive_args, "read_archive/v11", archive}
+              {"read_archive", archive_args, "read_archive/v12", archive}
             ],
             fn {name, args, version, obs} ->
               [
