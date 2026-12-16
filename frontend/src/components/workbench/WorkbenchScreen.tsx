@@ -40,7 +40,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type ProfileEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -310,6 +310,7 @@ export function WorkbenchScreen() {
     actionId: string;
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
+    profileEdit?: ProfileEdit;
     text: string;
   }, material?: MaterialReference) => {
     const text = answer?.text ?? inputText;
@@ -356,6 +357,7 @@ export function WorkbenchScreen() {
           payload: {
             submission_id: turnId,
             prose_edit: answer.proseEdit,
+            profile_edit: answer.profileEdit,
             question_ref: q.question_ref,
             expected_goal_version: q.goal_version,
             run_id: q.run_id,
@@ -366,6 +368,10 @@ export function WorkbenchScreen() {
         if (answer.proseEdit && !discussing && receipt.action_status === "answered") {
           const source = draftSources.get(answer.proseEdit.artifact_ref);
           if (source) manuscripts.clearEdit(source.artifact_id, answer.proseEdit.edited_content);
+        }
+        if (q.confirmation_ref && q.material_refs && receipt.action_status === "answered") {
+          const source = draftSources.get(q.material_refs[0]);
+          if (source) manuscripts.clearProfileEdit(source.artifact_id);
         }
         if (discussing && navigation.current === request) composerRef.current?.focus();
         manuscripts.answered(

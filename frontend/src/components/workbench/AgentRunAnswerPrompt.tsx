@@ -2,11 +2,11 @@
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
 import { useCallback, useId, useState, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
-import { AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
-import { COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
+import { type ProfileEdit, AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
+import { ARCHIVE, COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
 import type { WireTurnResult } from "../../lib/turnResultWire";
-import { Badge, Button, Textarea } from "../ui";
+import { Badge, Button, Input, Select, Textarea } from "../ui";
 import styles from "./AgentRunAnswerPrompt.module.css";
 
 type Action = NonNullable<WireTurnResult["available_actions"]>[number];
@@ -16,7 +16,8 @@ type AnswerProps = {
   disabled: boolean;
   reply: string;
   onReplyChange: (text: string) => void;
-  onAnswer: (action: Action, text: string, edited?: string) => void;
+  onAnswer: (action: Action, text: string, edited?: string | ProfileEdit) => void;
+  profile?: { original: ProfileEdit; draft?: ProfileEdit; change: (draft: ProfileEdit) => void };
   prose?: {
     body: string;
     draft?: string;
@@ -193,6 +194,47 @@ function AnswerField({
   );
 }
 
+function CharacterContent({ original, draft, change }: NonNullable<AnswerProps["profile"]>) {
+  const profile = { ...original, ...draft };
+  const roles = ARCHIVE.narrativeRoleLabels;
+  if (!draft) {
+    const identity = [profile.role, profile.narrative_role && roles[profile.narrative_role],
+      ...(profile.aliases ?? [])].filter(Boolean).join(" · ");
+    return (
+      <div className={styles.prose}>
+        {identity && <div className={styles.identity}>{identity}</div>}
+        {profile.summary}
+      </div>
+    );
+  }
+  return (
+    <div className={styles.profile}>
+      {WORKBENCH.characterProfileFields.map(([key, label]) => {
+        const value = profile[key];
+        const set = (next: ProfileEdit[typeof key]) => change({ ...draft, [key]: next });
+        return (
+          <label key={key} className={styles.field}>
+            <span>{label}</span>
+            {key === "narrative_role" ? (
+              <Select value={profile.narrative_role ?? ""} onChange={(event) => set(event.target.value || null)}>
+                <option value="">{WORKBENCH.characterFieldEmpty}</option>
+                {Object.entries(roles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </Select>
+            ) : key === "aliases" ? (
+              <Textarea rows={1} placeholder={MATERIALS.aliasesHint} value={profile.aliases?.join("\n") ?? ""}
+                onChange={(event) => set(event.target.value.split("\n"))} />
+            ) : key === "summary" ? (
+              <Textarea rows={4} value={profile.summary ?? ""} onChange={(event) => set(event.target.value)} />
+            ) : (
+              <Input value={typeof value === "string" ? value : ""} onChange={(event) => set(event.target.value)} />
+            )}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AgentRunAnswerPrompt({
   result,
   waiting,
@@ -226,15 +268,20 @@ export function AgentRunAnswerPrompt({
   const accept = choiceFor("accept");
   const discard = choiceFor("discard");
   const discuss = offer.choices.find(({ action }) => action.candidate_ref?.startsWith("discuss:"))?.action;
-  if (prose && accept && discuss) {
-    const editing = prose.draft !== undefined;
+  const profile = answer.profile;
+  if ((prose || profile) && accept && discuss) {
+    const draft = profile?.draft ?? prose?.draft;
+    const editing = draft !== undefined;
+    const invalid = profile
+      ? !(profile.draft?.name ?? profile.original.name)?.trim()
+      : editing && !prose?.draft?.trim();
     return (
       <div className={styles.prompt} role="group" aria-label={question.question}>
         <div className={styles.material}>
           <div className={styles.head}>
             <span className={styles.brief}>{question.question}</span>
             <div className={styles.tools}>
-              {selection && prose.quote && prose.draft && (
+              {selection && prose?.quote && prose.draft && (
                 <Button size="sm" variant="ghost" disabled={answer.disabled}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
@@ -247,23 +294,23 @@ export function AgentRunAnswerPrompt({
               {tools}
             </div>
           </div>
-          {editing ? (
+          {profile ? <CharacterContent {...profile} /> : prose && (editing ? (
             <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
               ref={observeSelection}
               onChange={(event) => {
                 setSelection(undefined);
                 prose.change(event.target.value);
               }} />
-          ) : <div className={styles.prose}>{prose.body}</div>}
+          ) : <div className={styles.prose}>{prose.body}</div>)}
         </div>
         <div className={styles.choices}>
           <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || accept.enabled === false || (editing && !prose.draft?.trim())}
-            onClick={() => answer.onAnswer(accept, accept.label, prose.draft)}>
+            disabled={answer.disabled || accept.enabled === false || invalid}
+            onClick={() => answer.onAnswer(accept, accept.label, draft)}>
             {editing ? MATERIALS.confirmChanges : COMMON.confirm}
           </Button>
           {!editing && <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || accept.enabled === false} onClick={() => prose.change(prose.body)}>
+            disabled={answer.disabled || accept.enabled === false} onClick={() => profile ? profile.change({}) : prose?.change(prose.body)}>
             {MATERIALS.editAndConfirm}
           </Button>}
           {discard && <Button className={styles.choice} size="sm" variant="secondary"
@@ -272,8 +319,8 @@ export function AgentRunAnswerPrompt({
             {WORKBENCH.adoptionDiscard}
           </Button>}
           <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || discuss.enabled === false || (editing && !prose.draft?.trim())}
-            onClick={() => answer.onAnswer(discuss, discuss.label, prose.draft || undefined)}>
+            disabled={answer.disabled || discuss.enabled === false || invalid}
+            onClick={() => answer.onAnswer(discuss, discuss.label, draft)}>
             {discuss.label}
           </Button>
         </div>

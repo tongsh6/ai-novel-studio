@@ -12,8 +12,10 @@ import type {
   CreationTarget,
   QuestionWait,
   ProseEdit,
+  ProfileEdit,
   MaterialReference,
 } from "../../lib/schemas";
+import { CharacterProfileFieldsSchema } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
@@ -62,6 +64,7 @@ export interface ComposerDockProps {
     actionId: string;
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
+    profileEdit?: ProfileEdit;
     text: string;
   }, material?: MaterialReference) => void;
   onCancel: () => void;
@@ -155,6 +158,13 @@ export function ComposerDock({
         },
       }
     : undefined;
+  const profile = entry && controller && current?.result.author_question?.confirmation_ref
+    ? {
+        original: CharacterProfileFieldsSchema.parse(entry.payload),
+        draft: controller.pages[entry.artifact_id]?.profileEdit,
+        change: (profileEdit: ProfileEdit) => controller.changePage(entry.artifact_id, { profileEdit }),
+      }
+    : undefined;
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
   // 显式引用优先。只有本题正在修改的正文可以随主消息发送，题内回复独立。
   const material = controller?.material;
@@ -237,7 +247,7 @@ export function ComposerDock({
               tools={
                 <>
                   {!materialsReady && <span role="status">{MATERIALS.questionUnavailable}</span>}
-                  {!prose && materialsReady && questionRefs.length > 0 && !readingQuestion && (
+                  {!prose && !profile && materialsReady && questionRefs.length > 0 && !readingQuestion && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -278,12 +288,14 @@ export function ComposerDock({
                 (required && !current.waiting)
               }
               prose={prose}
-              onAnswer={(action: QuestionAction, text: string, edited?: string) =>
+              profile={profile}
+              onAnswer={(action: QuestionAction, text: string, edited?: string | ProfileEdit) =>
                 onSend({
                   questionRef: ref,
                   actionId: action.action_id,
                   candidateRef: action.candidate_ref,
-                  proseEdit: edited !== undefined && entry ? {
+                  profileEdit: typeof edited === "object" && Object.keys(edited).length ? edited : undefined,
+                  proseEdit: typeof edited === "string" && entry ? {
                     artifact_ref: questionRefs[0],
                     source_turn_ref: entry.source_turn_ref,
                     edited_content: edited,

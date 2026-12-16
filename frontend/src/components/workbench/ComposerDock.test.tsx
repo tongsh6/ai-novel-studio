@@ -72,7 +72,7 @@ describe("ComposerDock live questions", () => {
     expect(ordinary).toContain("补充");
   });
 
-  it("问答引用真实正文，只提供本题选择，不另开采纳入口", () => {
+  it("正文和同组人物在原题内取舍，卡内手改与主对话草稿相互独立", () => {
     const ref = "q-material";
     const effect = {
       action_id: "accept:draft",
@@ -215,6 +215,39 @@ describe("ComposerDock live questions", () => {
     expect(edited).toContain("确认修改");
     expect(edited).not.toContain("沈砚站在渡口，望着江面。");
     expect(edited.match(/<textarea/g)).toHaveLength(2);
+
+    // 同一套选择用于同组人物。默认可直接阅读，只有作者主动编辑才展开字段。
+    const person = {
+      ...single,
+      author_question: {
+        ...single.author_question,
+        confirmation_ref: ref,
+        question: "人物 1/2 · 陈钟（全部处理后统一入档）",
+      },
+    };
+    const profile = (profileEdit?: { name: string }) => render(null, false, {
+      ...props,
+      inputText: "主对话草稿",
+      openQuestions: [{ result: person, waiting: true, reply: "" }],
+      draftSources: new Map([["artifact:draft", {
+        ...sources.get("artifact:draft")!, artifact_type: "character_seed", title: "陈钟",
+        payload: { mode: "create", name: "陈钟", role: "钟匠", summary: "只修午夜停摆的钟。" },
+      }]]),
+      manuscripts: { channel: null, workId: "w", controller: {
+        ready: true, error: undefined, pages: { draft: { profileEdit }, other: { profileEdit: { name: "别人的手改" } } },
+        changePage: vi.fn(), open: vi.fn(), attach: vi.fn(), reading: undefined, material: undefined,
+      }},
+    });
+    const reading = profile();
+    expect(reading).toContain("只修午夜停摆的钟。");
+    expect(reading).toMatch(/>确认<.*>修改后确认<.*>舍弃<.*>继续讨论</s);
+    expect(reading).not.toContain("别人的手改");
+    expect(reading.match(/<textarea/g)).toHaveLength(1);
+    const changing = profile({ name: "陈时" });
+    expect(changing).toContain('value="陈时"');
+    expect(changing).toContain('value="钟匠"');
+    expect(changing).toContain("确认修改");
+    expect(changing).toContain("主对话草稿");
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
     expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");

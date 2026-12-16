@@ -119,6 +119,12 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
       if (!page || page !== notes.pages[id] || page.edit !== value) return old;
       return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined } } };
     });
+  const clearProfileEdit = (id: string) =>
+    update((old) => {
+      const page = old.pages[id];
+      if (!page?.profileEdit || page !== notes.pages[id]) return old;
+      return { ...old, pages: { ...old.pages, [id]: { ...page, profileEdit: undefined } } };
+    });
   // 即时回执和重开后核实的回执共用原投递身份，阅读位置和题内回复独立保留。
   const submitting = (turnId: string) =>
     setSession((old) => old === session ? { ...old, submittedTurnId: turnId } : old);
@@ -140,6 +146,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     attach,
     changeEdit,
     clearEdit,
+    clearProfileEdit,
     submittedTurnId: session.submittedTurnId,
     submitting,
     sent,

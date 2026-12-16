@@ -162,6 +162,7 @@ export const CharacterProfileFieldsSchema = z.object({
   summary: z.string().nullable().optional(),
   aliases: z.array(z.string()).optional(),
 });
+export type ProfileEdit = z.infer<typeof CharacterProfileFieldsSchema>;
 export const PersonSchema = CharacterProfileFieldsSchema.extend({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -541,6 +542,8 @@ export const TurnResultV3Schema = z
         source_turn_ref: z.string().min(1),
         question: z.string().min(1),
         origin_ref:z.string().min(1).optional(),
+        confirmation_ref: z.string().min(1).optional(),
+        confirmation_order: z.array(z.string().min(1)).optional(),
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
         later_statement: z.string().min(1).optional(),
@@ -624,6 +627,7 @@ export const QuestionWaitSchema=z.object({
 export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
 // 本机只记作者尚未提交的输入、引用与阅读位置，动作资格来自作品当前查询。
 const ReadingPageSchema=z.object({
+  profileEdit: CharacterProfileFieldsSchema.strict().optional(),
   top:z.number().optional(),changeTop:z.number().optional(),
   edit:z.union([z.string(),z.array(EditedProseItemSchema)]).optional(),
 });
@@ -672,6 +676,7 @@ export const UserMessageSubmissionSchema = z
           .object({
             submission_id: z.string().min(1),
             prose_edit: ProseEditSchema.optional(),
+            profile_edit: CharacterProfileFieldsSchema.strict().optional(),
             question_ref: z.string().min(1),
             expected_goal_version: z.number().int().gte(1),
             text: z.string().min(1).optional(),

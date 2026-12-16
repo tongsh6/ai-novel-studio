@@ -70,6 +70,7 @@ export const MATERIALS = {
   unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
   editAndConfirm: "修改后确认",
   confirmChanges: "确认修改",
+  aliasesHint: "每行一个别名",
   sendEdit: "随这条消息发送当前手改",
   edited: "手改版",
   composerLabel: "主对话输入",
