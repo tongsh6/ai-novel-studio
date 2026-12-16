@@ -1273,13 +1273,19 @@ defmodule NovelApplication.AuthoringAgent do
          assistant_msg
        ) do
     request = request_scope(state)
+    rejected = AgentTools.rejected_calls(actual_request, call_blocks)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
     conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
     new_question_count = AgentTools.question_count(call_blocks)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
+    admitted =
+      if permitted == :all,
+        do: Enum.reject(call_blocks, &Map.has_key?(rejected, &1.call_id)),
+        else: []
+
     batch =
-      WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
+      WorkDecisionBatch.prepare(admitted, %{
         answer_refs: state.answer_refs,
         work_id: state.work_id,
         session_id: state.session_id,
@@ -1293,26 +1299,27 @@ defmodule NovelApplication.AuthoringAgent do
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
         tool_out =
-          AgentTools.execute(tc.name, tc.arguments, tc.call_id, %{
-            work_id: acc_state.work_id,
-            session_id: acc_state.session_id,
-            actual_request: actual_request,
-            new_question_count: new_question_count,
-            preview_only: acc_state.preview_only || request.preview_only,
-            decision_batch: batch,
-            conflicting_inputs: conflicts,
-            supplement: acc_state.supplement && acc_state.supplement.turn_id,
-            saved_answers: acc_state.saved_answers,
-            permitted_calls: permitted,
-            material_reference: request.material_reference,
-            open_questions: acc_state.open_questions ++ qs,
-            answer_refs: acc_state.answer_refs,
-            goal_text: acc_state.goal_text,
-            new_artifacts: arts,
-            turn_id: acc_state.turn_id,
-            open_question_refs: open_refs,
-            wait_requested: not is_nil(wait) or not is_nil(acc_state.waiting)
-          })
+          rejected[tc.call_id] ||
+            AgentTools.execute(tc.name, tc.arguments, tc.call_id, %{
+              work_id: acc_state.work_id,
+              session_id: acc_state.session_id,
+              actual_request: actual_request,
+              new_question_count: new_question_count,
+              preview_only: acc_state.preview_only || request.preview_only,
+              decision_batch: batch,
+              conflicting_inputs: conflicts,
+              supplement: acc_state.supplement && acc_state.supplement.turn_id,
+              saved_answers: acc_state.saved_answers,
+              permitted_calls: permitted,
+              material_reference: request.material_reference,
+              open_questions: acc_state.open_questions ++ qs,
+              answer_refs: acc_state.answer_refs,
+              goal_text: acc_state.goal_text,
+              new_artifacts: arts,
+              turn_id: acc_state.turn_id,
+              open_question_refs: open_refs,
+              wait_requested: not is_nil(wait) or not is_nil(acc_state.waiting)
+            })
 
         if tool_out[:author_effect_committed] do
           broadcast(state.work_id, {:session_facts_changed, state.session_id})

@@ -1273,6 +1273,23 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert one == hd(last)
   end
 
+  test "同批取舍有错误时不把剩余项当成单独授权，独立查阅仍返回", %{work: work} do
+    good = identify("batch", [choice(hd(@clauses))])
+    bad = %{good | id: "bad", arguments: Map.put(good.arguments, "extra", true)}
+    read = %{id: "profile", name: "read_archive", arguments: %{"facet" => "profile"}}
+    {session, next} = play(work, @text, [good, bad, read], "batch")
+    assert [] = visible(work, session)
+
+    assert [
+             %{
+               call_id: "identify-batch",
+               content: %{"error_code" => "incomplete_decision_batch"}
+             },
+             %{call_id: "bad", content: %{"errors" => [%{"path" => ["extra"]}]}},
+             %{call_id: "profile", status: "ok"}
+           ] = NovelCommon.RequestIR.Observation.visible_observations(next)
+  end
+
   test "同名两项分开重试成功，对话只留真实决定，工具调用的失败仍可核对", %{work: work} do
     north = "北岸的柳三娘是船娘"
     south = "南岸的柳三娘是掌柜"
@@ -1311,7 +1328,15 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     {:ok, start} = AuthoringAgent.start_turn(%{work_id: work, text: text, turn_id: turn})
     assert_receive {:turn_result, %{"turn_id" => ^turn, "status" => "completed"}}, 5000
-    assert_receive {:rejected, %{"facts" => [%{"outcome" => "unresolved"}]}}
+
+    assert_receive {:rejected,
+                    %{
+                      "error_code" => "invalid_tool_arguments",
+                      "errors" => [
+                        %{"path" => ["items"], "expected" => "array", "actual_type" => "string"}
+                      ]
+                    }}
+
     assert {:ok, view} = WorkSessionService.show(work, start.session_id)
 
     assert [_, %{turn_result: %{"work_decisions" => rows}}, %{text: "两个人分别记下了。"}] =

@@ -165,7 +165,12 @@ defmodule NovelApplication.ReviewAnalysis do
   defp step(ir, execute) do
     with {:ok, selected} <- RequestIR.Transcript.select_supply(ir),
          {:ok, %{result: result, actual_request: actual, provider_run: run}} <- execute.(selected),
-         [call] <- ToolCalls.blocks(actual, RequestIR.call_ids(ir.messages), result.tool_calls) do
+         [call] <- ToolCalls.blocks(actual, RequestIR.call_ids(ir.messages), result.tool_calls),
+         :ok <-
+           NovelCommon.Contracts.ToolArgumentSchema.validate(
+             call,
+             RequestIR.Tools.tool_specs(actual)
+           ) do
       message =
         RequestIR.message(:assistant, :model, [call], %{
           provider_call_ref: run.provider_call_ref,

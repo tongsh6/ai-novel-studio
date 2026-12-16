@@ -115,6 +115,7 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "read_chapter",
+        schema_version: "read_chapter/v2",
         description:
           "读取当前作品指定章节已采纳正文。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
@@ -131,11 +132,14 @@ defmodule NovelApplication.AgentTools do
             },
             "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"},
             "formatting" => %{"type" => "boolean", "description" => "仅排版时设 true，返回实际页可选换行边界。"}
-          }
+          },
+          "anyOf" => [%{"required" => ["chapter_id"]}, %{"required" => ["chapter_seq"]}],
+          "additionalProperties" => false
         }
       },
       %{
         name: "search_prose",
+        schema_version: "search_prose/v2",
         description: "在当前作品已采纳正文中全文检索关键词，返回命中章节与上下文片段。",
         input_schema: %{
           "type" => "object",
@@ -143,7 +147,8 @@ defmodule NovelApplication.AgentTools do
             "query" => %{"type" => "string", "description" => "搜索关键词"},
             "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 10}
           },
-          "required" => ["query"]
+          "required" => ["query"],
+          "additionalProperties" => false
         }
       },
       %{
@@ -221,6 +226,51 @@ defmodule NovelApplication.AgentTools do
       NovelApplication.QuestionInput.spec(),
       AuthorQuestionTool.answer_effect_spec()
     ] ++ QuestionWait.specs(open_refs)
+  end
+
+  @doc "在任何业务准备之前核对本次输入。原批次仍用于权限、冲突和题数判定。"
+  def rejected_calls(request, calls) do
+    specs = RequestIR.Tools.tool_specs(request)
+
+    rejected =
+      for call <- calls,
+          result = NovelCommon.Contracts.ToolArgumentSchema.validate(call, specs),
+          result != :ok,
+          into: %{},
+          do: {call.call_id, rejection(call, result)}
+
+    # 同批取舍会竞争同一原话。缺少完整输入时不能把剩余项当成无冲突的单独授权。
+    decisions = for %{name: @decision_tool, call_id: id} <- calls, do: id
+
+    if Enum.any?(decisions, &Map.has_key?(rejected, &1)) do
+      Enum.reduce(decisions, rejected, fn id, acc ->
+        Map.put_new_lazy(acc, id, fn ->
+          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch)
+        end)
+      end)
+    else
+      rejected
+    end
+  end
+
+  defp rejection(call, reason) do
+    {code, message, errors} =
+      case reason do
+        :not_offered ->
+          {:tool_not_offered, "本次请求没有提供该工具。请核对可用工具与所需的读取依据。", []}
+
+        :incomplete_batch ->
+          {:incomplete_decision_batch, "同批取舍参数有误，尚未登记。请核对后一起重提。", []}
+
+        {:error, issues} ->
+          {:invalid_tool_arguments, "未执行。请按本次工具声明修正参数，数组下标从零开始。", issues}
+      end
+
+    error_result(call.call_id, message, code)
+    |> update_in(
+      [:observation, :content],
+      &Map.merge(&1, %{"tool" => call.name, "errors" => errors})
+    )
   end
 
   # 按整个回复预先核对，等待不能因调用的排列顺序而纳入尚未回传的新题。

@@ -246,6 +246,87 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
   end
 
+  test "发题前一次指出缺项、多项与嵌套类型，保留原调用，修正后只登记一次", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    raw =
+      ~s({"mode":"register","delivery":"unchanged","prompt":"风停了吗？","replies":[{"answer":false}]})
+
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "malformed" not in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               NovelAgent.Provider.native_tool_call("malformed", "ask_author", raw),
+               put_in(ask_call("encoded", "风停了吗？"), [:arguments, "replies"], "[]"),
+               put_in(ask_call("mixed", "风停了吗？"), [:arguments, "after_answer"], "continue")
+             ]
+           }}
+
+        "corrected" not in ids ->
+          send(parent, {:before_correction, ir})
+          {:ok, %{content: "", tool_calls: [ask_call("corrected", "风停了吗？")]}}
+
+        true ->
+          send(parent, {:after_correction, delivered_question_refs(ir)})
+          {:ok, %{content: "等你选定再写。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, _} = run_turn(%{work_id: work.id, text: "先问我风停没停。"})
+    assert_receive {:before_correction, ir}
+    assert Enum.any?(ir.messages, fn m -> Enum.any?(m.blocks, &(&1[:raw_arguments] == raw)) end)
+
+    assert [
+             %{
+               call_id: "malformed",
+               status: "unavailable",
+               content: %{"tool" => "ask_author", "errors" => issues}
+             },
+             %{
+               call_id: "encoded",
+               status: "unavailable",
+               content: %{
+                 "errors" => [
+                   %{"path" => ["replies"], "actual_type" => "string", "expected" => "array"}
+                 ]
+               }
+             },
+             %{
+               call_id: "mixed",
+               status: "unavailable",
+               content: %{"errors" => [%{"path" => ["after_answer"], "expected" => "omitted"}]}
+             }
+           ] = RequestIR.Observation.visible_observations(ir)
+
+    assert Enum.any?(issues, &match?(%{"path" => ["question"], "actual_type" => "missing"}, &1))
+
+    assert Enum.any?(
+             issues,
+             &match?(%{"path" => ["prompt"], "rule" => "additionalProperties"}, &1)
+           )
+
+    assert Enum.any?(
+             issues,
+             &match?(
+               %{
+                 "path" => ["replies", 0, "answer"],
+                 "expected" => "string",
+                 "actual_type" => "boolean"
+               },
+               &1
+             )
+           )
+
+    assert_receive {:after_correction, ["question:" <> _]}
+  end
+
   test "a corrected operation continues after deterministic rejection feedback",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)
@@ -579,12 +660,21 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert q["answer_scope"] == "current_goal"
     assert_receive {:still_asking, before_reply}
 
-    assert Enum.any?(
-             RequestIR.Observation.visible_observations(before_reply),
-             &(&1.content["error_code"] == "invalid_question_refs")
-           )
-
     ref = q["question_ref"]
+
+    assert %{
+             content: %{
+               "error_code" => "invalid_tool_arguments",
+               "errors" => [
+                 %{"path" => ["question_refs", 0], "rule" => "enum", "expected" => [^ref]}
+               ]
+             }
+           } =
+             Enum.find(
+               RequestIR.Observation.visible_observations(before_reply),
+               &(&1.call_id == "no-basis")
+             )
+
     assert "question:q_" <> _ = ref
 
     assert [registered] =
@@ -625,15 +715,16 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:guarded, after_call}, 3000
 
-    assert Enum.any?(
-             RequestIR.Observation.visible_observations(after_call),
-             &(&1.content["error_code"] == "question_wait_unavailable")
-           )
-
-    assert Enum.count(
-             RequestIR.Observation.visible_observations(after_call),
-             &(&1.content["error_code"] == "awaiting_author")
-           ) == 2
+    assert ["extra", "unrequested", "already-answered"] ==
+             for(
+               %{
+                 call_id: id,
+                 status: "unavailable",
+                 content: %{"error_code" => "tool_not_offered"}
+               } <-
+                 RequestIR.Observation.visible_observations(after_call),
+               do: id
+             )
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
@@ -771,10 +862,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, first.session_id})
     assert_receive {:rejected, ir}
 
-    assert Enum.count(
-             RequestIR.Observation.visible_observations(ir),
-             &(&1.content["error_code"] == "registration_request_required")
-           ) == 2
+    assert [
+             %{
+               call_id: "no-instruction",
+               content: %{
+                 "errors" => [%{"path" => ["registration_request"], "rule" => "required"}]
+               }
+             },
+             %{call_id: "invented", content: %{"error_code" => "registration_request_required"}}
+           ] = RequestIR.Observation.visible_observations(ir)
 
     assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
 
@@ -1028,7 +1124,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert Enum.any?(
                    NovelCommon.RequestIR.Observation.visible_observations(ir),
-                   &(&1.content["error_code"] == "question_receipt_required")
+                   &(&1.call_id == "premature" and &1.content["error_code"] == "tool_not_offered")
                  )
 
           {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
@@ -1540,6 +1636,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         :wrong_quote,
         :no_read,
         :conflict,
+        :malformed_conflict,
         :discard
       ] do
     test "ordinary conversation applies only an eligible earlier delivery: #{mode}", %{work: work} do
@@ -1620,7 +1717,16 @@ defmodule NovelApplication.AuthoringAgentTest do
           ]
 
           calls =
-            if mode == :conflict, do: calls ++ [apply_call.("other", "discard")], else: calls
+            case mode do
+              :conflict ->
+                calls ++ [apply_call.("other", "discard")]
+
+              :malformed_conflict ->
+                calls ++ [put_in(apply_call.("other", "discard"), [:arguments, "extra"], true)]
+
+              _ ->
+                calls
+            end
 
           {:ok, %{content: "", tool_calls: calls}}
       end
@@ -2205,8 +2311,14 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           5 when mode in [:excerpt, :read_only] ->
-            assert Jason.encode!(ir.messages) =~
-                     if(mode == :excerpt, do: "author_source_required", else: "本次只可查阅")
+            rejected =
+              Enum.find(
+                NovelCommon.RequestIR.Observation.visible_observations(ir),
+                &(&1.call_id == "out-of-scope")
+              )
+
+            assert rejected.content["error_code"] ==
+                     if(mode == :excerpt, do: "author_source_required", else: "tool_not_offered")
 
             []
 
@@ -4035,6 +4147,15 @@ defmodule NovelApplication.AuthoringAgentTest do
               "scene_title" => "归途"
             }
           }
+
+          call = %{name: "propose_prose", arguments: attempted, call_id: "undeclared"}
+          rejected_call = NovelApplication.AgentTools.rejected_calls(ir, [call])["undeclared"]
+
+          assert [%{"expected" => ~w(append replace_scope replace_segments)}] =
+                   Enum.filter(
+                     rejected_call.observation.content["errors"],
+                     &(&1["path"] == ["mode"])
+                   )
 
           rejected =
             NovelApplication.AgentTools.execute("propose_prose", attempted, "undeclared", %{
