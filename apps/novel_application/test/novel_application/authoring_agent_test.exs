@@ -2076,7 +2076,9 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           2 ->
-            assert Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+            prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+            assert prose.input_schema["properties"]["after_answer"]["enum"] == ~w(continue finish)
+            refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
 
             [
               %{
@@ -2095,6 +2097,23 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert [receipt] = SessionHistory.proposal_receipts(ir)
             assert receipt.source_tool_result_ref == "draft"
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+            refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
+
+            rejected =
+              NovelApplication.AgentTools.execute(
+                "wait_for_author",
+                %{"after_answer" => "continue"},
+                "repeat-wait",
+                %{
+                  work_id: work.id,
+                  actual_request: ir,
+                  open_questions: [],
+                  open_question_refs: []
+                }
+              )
+
+            assert rejected.observation.content["error_code"] == "question_wait_unavailable"
+            assert is_nil(rejected[:wait])
             []
 
           3 when mode in [:excerpt, :read_only] ->

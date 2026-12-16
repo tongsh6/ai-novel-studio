@@ -12,7 +12,8 @@ defmodule NovelApplication.QuestionWait do
     %{
       "type" => "string",
       "enum" => @modes,
-      "description" => "答后仍需追问、创作、核对或回应选 continue。只需收齐选择选 finish。自由答复仍会交回你理解。"
+      "description" =>
+        "continue 让你收到作者决定和执行结果，再处理原委托中的剩余事项，包括核对正式稿、回答、追问或继续创作。finish 会在收齐点选后直接结束运行，你将无法再读取或回复，只在原委托到此全部完成时选择。自由答复仍交回你理解。"
     }
   end
 

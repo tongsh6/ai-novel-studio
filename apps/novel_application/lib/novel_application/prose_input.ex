@@ -23,8 +23,7 @@ defmodule NovelApplication.ProseInput do
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
   @delivery_fields @delivery_required ++ ~w(after_answer)
-  @after_answer ~w(finish continue)
-  @delivery_help "交稿填 purpose=deliver，并明确 request_confirmation。只交稿填 false，省略 after_answer。请作者裁决本稿填 true，并用 after_answer 指明仅需作者做决定时填 finish，答后还有核对、答复、创作等任务时填 continue，应用随稿等待，无需另行发题或等待。"
+  @delivery_help "交稿填 purpose=deliver。只交稿填 request_confirmation=false，省略 after_answer。请作者裁决本稿填 true，并用 after_answer 明确答后是否还需要你继续工作。应用随稿等待，无需另行发题或等待。"
   @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   def spec(review \\ nil)
 
@@ -244,7 +243,7 @@ defmodule NovelApplication.ProseInput do
     fields = %{
       "purpose" => %{"type" => "string", "enum" => ["deliver"]},
       "request_confirmation" => %{"type" => "boolean"},
-      "after_answer" => %{"type" => "string", "enum" => @after_answer}
+      "after_answer" => NovelApplication.QuestionWait.after_answer_schema()
     }
 
     schema
@@ -299,11 +298,14 @@ defmodule NovelApplication.ProseInput do
 
   defp delivery(
          %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => mode} = args
-       )
-       when mode in @after_answer,
-       do: {:ok, Map.drop(args, @delivery_fields), mode}
+       ) do
+    if NovelApplication.QuestionWait.valid_mode?(mode),
+      do: {:ok, Map.drop(args, @delivery_fields), mode},
+      else: invalid_delivery()
+  end
 
-  defp delivery(_), do: {:error, :invalid_prose_delivery, @delivery_help}
+  defp delivery(_), do: invalid_delivery()
+  defp invalid_delivery, do: {:error, :invalid_prose_delivery, @delivery_help}
 
   defp object(properties, required),
     do: %{

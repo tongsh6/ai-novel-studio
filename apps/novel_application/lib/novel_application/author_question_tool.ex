@@ -19,7 +19,12 @@ defmodule NovelApplication.AuthorQuestionTool do
         "type" => "object",
         "properties" => %{
           "delivery" => LaterQuestion.delivery_schema(),
-          "after_answer" => QuestionWait.after_answer_schema(),
+          "after_answer" =>
+            Map.update!(
+              QuestionWait.after_answer_schema(),
+              "description",
+              &("仅单题立即等待才填。多题先备齐时每题都省略本字段，收到登记回执后再统一等待。" <> &1)
+            ),
           "independent" => %{
             "type" => "boolean",
             "description" => "本组前面的题暂时跳过时，这题仍可独立回答就填 true。依赖前题答案填 false。"
