@@ -376,14 +376,14 @@ export function WorkbenchScreen() {
         return;
       }
 
-      manuscripts.submitting(turnId);
+      let delivery;
       if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
         const edit = visible && manuscripts.pages[visible.artifact_id]?.edit;
         const visibleMaterial = visible && (edit === undefined || edit === visible.payload?.body ||
           material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
-        await sendSteerMessage(
+        delivery = await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
           text,
@@ -393,12 +393,13 @@ export function WorkbenchScreen() {
           runtime.agentRunState.goal.version,
           visibleMaterial,
           material,
+          manuscripts,
         );
       } else {
-        await sendMessage(channel, text, workId, sessionId, turnId,material);
+        delivery = await sendMessage(channel, text, workId, sessionId, turnId, material, manuscripts);
       }
 
-      sent(turnId);
+      if (delivery.turn_id) sent(delivery.turn_id);
     } catch (err) {
       if (navigation.current === request) {
         if(answer)void refreshSessionFacts(queryClient,workId);

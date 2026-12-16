@@ -140,6 +140,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     attach,
     changeEdit,
     clearEdit,
+    submittedTurnId: session.submittedTurnId,
     submitting,
     sent,
     replies: session.replies,

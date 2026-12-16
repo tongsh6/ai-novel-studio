@@ -185,14 +185,14 @@ export function transmitUserMessage(
       message.command === "author_choice" ? { action: message.author_action } : message;
     channel
       .push(event, payload, message.command === "steer" ? undefined : LLM_TURN_TIMEOUT_MS)
-      .receive("ok", (response: SendMessageResult) => {
+      .receive("ok", async (response: SendMessageResult) => {
         if (!response.received || response.turn_id !== message.turn_id) {
           reject(new MessageDeliveryError("transport", "message receipt identity mismatch"));
           return;
         }
         // The matching receipt follows the actual committed author input.
         // Outbox delivery is settled here, independent of model completion.
-        void acknowledgeUserMessage(message.work_id, message.session_id, message.turn_id).catch(
+        await acknowledgeUserMessage(message.work_id, message.session_id, message.turn_id).catch(
           console.warn,
         );
         resolve(response);
@@ -209,13 +209,60 @@ export function transmitUserMessage(
   });
 }
 
+// 主输入由原草稿关联投递，题内提交由原问题和具体动作定位。两边均经同一
+// 严格 schema 解析，按完整载荷核对，保留版本、引用范围和手改原文。
+type MainDraft = {
+  submittedTurnId?: string;
+  submitting: (id: string) => void;
+};
+
+function sameSubmission(saved: UserMessageSubmission, next: UserMessageSubmission) {
+  const action = next.author_action;
+  const original = {
+    ...next,
+    turn_id: saved.turn_id,
+    created_at: saved.created_at,
+    author_action: action && {
+      ...action,
+      payload: { ...action.payload, submission_id: saved.turn_id },
+    },
+  };
+  return JSON.stringify(saved) === JSON.stringify(original);
+}
+
+async function submitMessage(channel: Channel, next: UserMessageSubmission, draft?: MainDraft) {
+  if (next.author_action || draft?.submittedTurnId) {
+    const saved = await pendingUserMessages(next.work_id, next.session_id);
+    const prior = saved.find((entry) =>
+      !entry.delivery_status &&
+      (next.author_action ? entry.author_action?.action_id === next.author_action.action_id
+        : entry.turn_id === draft?.submittedTurnId) &&
+      sameSubmission(entry, next),
+    );
+    if (prior) {
+      // 只在作者再次提交且后端明确查无原输入时重发。不确定或冲突不能另发。
+      const receipt = await checkSubmission(channel, prior).catch((error: unknown) => {
+        if (agentCommandErrorReason(error) !== "not_found") throw error;
+        return null;
+      });
+      if (!receipt) return transmitUserMessage(channel, prior);
+      await acknowledgeUserMessage(prior.work_id, prior.session_id, prior.turn_id);
+      return { received: true, ...receipt };
+    }
+  }
+  draft?.submitting(next.turn_id);
+  await saveUserMessage(next);
+  return transmitUserMessage(channel, next);
+}
+
 export async function sendMessage(
   channel: Channel,
   text: string,
   workId: string,
   sessionId: string,
   turnId = newUserMessageId(),
-  material?:MaterialReference,
+  material?: MaterialReference,
+  draft?: MainDraft,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     ...(material ? { material } : {}),
@@ -226,8 +273,7 @@ export async function sendMessage(
     created_at: new Date().toISOString(),
     run_mode: "bounded",
   });
-  await saveUserMessage(message);
-  return transmitUserMessage(channel, message);
+  return submitMessage(channel, message, draft);
 }
 
 export async function sendSteerMessage(
@@ -240,6 +286,7 @@ export async function sendSteerMessage(
   expectedGoalVersion: number,
   visibleMaterialRef?: string,
   material?: MaterialReference,
+  draft?: MainDraft,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -253,8 +300,7 @@ export async function sendSteerMessage(
     ...(material ? { material } : {}),
     created_at: new Date().toISOString(),
   });
-  await saveUserMessage(message);
-  return transmitUserMessage(channel, message);
+  return submitMessage(channel, message, draft);
 }
 
 /** Question answers use the same persisted author-input identity and acknowledgement. */
@@ -277,8 +323,7 @@ export async function sendQuestionReply(
     created_at: new Date().toISOString(),
     author_action: action,
   });
-  await saveUserMessage(message);
-  return transmitUserMessage(channel, message);
+  return submitMessage(channel, message);
 }
 
 export interface AgentEventData {

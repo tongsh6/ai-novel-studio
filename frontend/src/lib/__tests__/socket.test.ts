@@ -92,6 +92,84 @@ describe("socket client", () => {
       vi.resetModules();
     }
   });
+  it("重开后只有作者再次按原操作，才用原提交重试未送达的手改；改稿后另发", async () => {
+    const action = (id: string, body: string) => ({
+      source_turn_ref: "source", action_id: "confirm", target_ref: "question:q",
+      action_type: "author_choice" as const, idempotency_key: "confirm",
+      payload: { question_ref: "question:q", submission_id: id, text: "采用", run_id: "run",
+        expected_goal_version: 1, prose_edit: {
+          artifact_ref: "artifact:one", source_turn_ref: "source", edited_content: body,
+        } },
+    });
+    const original = { work_id: "w", session_id: "s", turn_id: "old", text: "采用",
+      command: "author_choice", run_id: "run", expected_goal_version: 1,
+      created_at: "before", author_action: action("old", "纸船朝着来路。") };
+    const submitted: unknown[] = [];
+    const stored: unknown[] = [];
+    const invoke = (cmd: string, args: { message: unknown }) => {
+      if (cmd === "list_user_messages") return [original];
+      if (cmd === "save_user_message") stored.push(args.message);
+    };
+    vi.resetModules();
+    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+    try {
+      const { sendQuestionReply } = await import("../socket");
+      const { channel } = mockChannel("ok");
+      channel.push = (event, payload) => {
+        submitted.push([event, payload]);
+        const reply = event === "get_submission_receipt" ? mockChannel("error", { reason: "not_found" })
+          : mockChannel("ok", { received: true, turn_id: (payload as { action: ReturnType<typeof action> }).action.payload.submission_id });
+        return reply.channel.push(event, payload);
+      };
+      await sendQuestionReply(channel, "w", "s", "new", "采用", action("new", "纸船朝着来路。"));
+      expect(submitted).toEqual([["get_submission_receipt", original], ["author_action", { action: original.author_action }]]);
+      expect(stored).toHaveLength(0);
+      const changed = action("changed", "纸船朝着车门。");
+      await sendQuestionReply(channel, "w", "s", "changed", "采用", changed);
+      expect(submitted.at(-1)).toEqual(["author_action", { action: changed }]);
+      expect(stored).toEqual([expect.objectContaining({ turn_id: "changed", author_action: changed })]);
+    } finally {
+      vi.doUnmock("../env");
+      vi.doUnmock("@tauri-apps/api/core");
+      vi.resetModules();
+    }
+  });
+
+  it("主输入原样重试先查回执，超时不重派，已收仅清原投递，重新输入的同文用新编号", async () => {
+    const pending = { work_id: "w", session_id: "s", turn_id: "first", created_at: "then",
+      text: "车票呢？", run_mode: "bounded" };
+    const invoke = vi.fn((cmd: string) => cmd === "list_user_messages" ? [pending] : undefined);
+    vi.resetModules();
+    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
+    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+    try {
+      const { sendMessage } = await import("../socket");
+      const submitting = vi.fn();
+      const draft = { submittedTurnId: pending.turn_id, submitting };
+      const lost = mockChannel("timeout");
+      await expect(sendMessage(lost.channel, pending.text, "w", "s", "retry", undefined, draft))
+        .rejects.toMatchObject({ reason: "timeout" });
+      expect(lost.pushes).toEqual([{ event: "get_submission_receipt", payload: pending }]);
+      expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["list_user_messages"]);
+      const late = mockChannel("ok", { turn_id: "first", action_status: "received" });
+      const result = await sendMessage(late.channel, pending.text, "w", "s", "retry", undefined, draft);
+      expect(late.pushes).toEqual(lost.pushes);
+      expect(result.turn_id).toBe("first");
+      expect(invoke).toHaveBeenCalledWith("remove_user_message", { workId: "w", sessionId: "s", turnId: "first" });
+      expect(submitting).not.toHaveBeenCalled();
+
+      const fresh = mockChannel("ok", { received: true, turn_id: "second" });
+      await sendMessage(fresh.channel, pending.text, "w", "s", "second", undefined, { submitting });
+      expect(submitting).toHaveBeenCalledWith("second");
+      expect(fresh.pushes[0]).toMatchObject({ event: "user_message", payload: { turn_id: "second" } });
+    } finally {
+      vi.doUnmock("../env");
+      vi.doUnmock("@tauri-apps/api/core");
+      vi.resetModules();
+    }
+  });
+
   it("reads only the requested candidate material and rejects mismatched responses", async () => {
     const reply = {
       work_id: "work-1",
