@@ -93,11 +93,31 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   def character_passages(work_id) do
     read_transaction(fn ->
       notes =
-        NovelPersistence.AuthoringSessionLog.character_passages(work_id) ++
+        recorded_passages(work_id) ++
           NovelPersistence.ReviewFindings.passages(work_id)
 
       current_passages(work_id, Enum.group_by(notes, & &1["chapter_id"]))
     end)
+  end
+
+  # 仅投影已提交的选段工具结果，候选与讨论不作为整理记录。
+  defp recorded_passages(work_id) do
+    rows =
+      Repo.query!(
+        """
+        SELECT json_extract(b.value,'$.content')
+        FROM authoring_session_messages AS m, json_each(m.message,'$.blocks') AS b
+        WHERE m.work_id = ? AND m.role = 'tool'
+          AND json_extract(m.message,'$.provenance') = 'tool_result'
+          AND json_extract(b.value,'$.type') = 'observation'
+          AND json_extract(b.value,'$.status') = 'ok'
+          AND json_extract(b.value,'$.content.tool') = ?
+        ORDER BY m.inserted_at DESC, m.sequence DESC, b.key DESC
+        """,
+        [work_id, NovelDomain.CharacterPassage.tool()]
+      ).rows
+
+    Enum.map(rows, fn [data] -> Jason.decode!(data) end)
   end
 
   defp current_passages(_, by_chapter) when map_size(by_chapter) == 0, do: {:ok, []}

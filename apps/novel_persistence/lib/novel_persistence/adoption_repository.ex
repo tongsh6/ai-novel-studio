@@ -403,7 +403,7 @@ defmodule NovelPersistence.AdoptionRepository do
              }
            } <-
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
-           true <- WorkDecisionRepo.current_question?(work_id, question, nil) do
+           true <- current_question?(work_id, question, nil) do
         action = question_action!(work_id, effect, submitted["prose_edit"])
         commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
       else
@@ -556,7 +556,7 @@ defmodule NovelPersistence.AdoptionRepository do
               Map.put(receipt, "duplicate", true)
 
             nil ->
-              unless WorkDecisionRepo.current_question?(work_id, question, nil),
+              unless current_question?(work_id, question, nil),
                 do: Repo.rollback(:question_changed)
 
               committed = commit_bound_answer!(work_id, session_id, effect, submission)
@@ -609,8 +609,13 @@ defmodule NovelPersistence.AdoptionRepository do
       DateTime.compare(row.inserted_at, author.inserted_at) == :lt
   end
 
-  @doc "A recovered question can only offer the same currently eligible effects."
-  def question_effects_current?(work_id, question, inbox) do
+  @doc "恢复和提交按同一份待决版本和实际可用动作核验。"
+  def current_question?(work_id, question, inbox) do
+    WorkDecisionRepo.current_version?(work_id, question) and
+      question_effects_current?(work_id, question, inbox)
+  end
+
+  defp question_effects_current?(work_id, question, inbox) do
     effects = Enum.flat_map(question["options"] || [], &List.wrap(&1["candidate_effect"]))
 
     if effects == [] do

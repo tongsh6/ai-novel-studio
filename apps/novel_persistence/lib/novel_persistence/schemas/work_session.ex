@@ -7,6 +7,7 @@ defmodule NovelPersistence.Schemas.WorkSession do
   use Ecto.Schema
 
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -26,6 +27,16 @@ defmodule NovelPersistence.Schemas.WorkSession do
   end
 
   @type t :: %__MODULE__{}
+
+  @doc "按作品和会话共同限定查询，非法身份不匹配任何记录。"
+  def scoped(work, session) do
+    with {:ok, w} <- Ecto.UUID.cast(work),
+         {:ok, id} <- Ecto.UUID.cast(session) do
+      from(s in __MODULE__, where: s.work_id == ^w and s.id == ^id)
+    else
+      _ -> from(s in __MODULE__, where: false)
+    end
+  end
 
   @doc false
   def changeset(session, attrs) do

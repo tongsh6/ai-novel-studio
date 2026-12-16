@@ -109,7 +109,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
           {:check_questions, questions} ->
             unless Enum.all?(
                      questions,
-                     &NovelPersistence.WorkDecisionRepo.current_question?(work_id, &1, nil)
+                     &NovelPersistence.AdoptionRepository.current_question?(work_id, &1, nil)
                    ),
                    do: Repo.rollback(:question_changed)
 
@@ -149,7 +149,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
             end
 
           {:question_resolutions, attrs} ->
-            attrs |> InteractionRepo.resolve_author_questions() |> written()
+            attrs |> NovelPersistence.AuthorQuestionResolution.commit() |> written()
         end)
 
         length(inserted)
@@ -167,26 +167,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
     |> select([m], {m.session_id, m.message, m.inserted_at})
     |> Repo.all()
     |> Enum.group_by(&elem(&1, 0), fn {_, message, at} -> Map.put(message, :recorded_at, at) end)
-  end
-
-  @doc "仅投影已经提交的选段工具结果。一次调用的正文、候选与讨论不作为整理记录。"
-  def character_passages(work_id) do
-    rows =
-      Repo.query!(
-        """
-        SELECT json_extract(b.value,'$.content')
-        FROM authoring_session_messages AS m, json_each(m.message,'$.blocks') AS b
-        WHERE m.work_id = ? AND m.role = 'tool'
-          AND json_extract(m.message,'$.provenance') = 'tool_result'
-          AND json_extract(b.value,'$.type') = 'observation'
-          AND json_extract(b.value,'$.status') = 'ok'
-          AND json_extract(b.value,'$.content.tool') = ?
-        ORDER BY m.inserted_at DESC, m.sequence DESC, b.key DESC
-        """,
-        [work_id, NovelDomain.CharacterPassage.tool()]
-      ).rows
-
-    Enum.map(rows, fn [data] -> Jason.decode!(data) end)
   end
 
   @doc "读取完整历史，并从已持久化的行与执行段恢复真实归属。"

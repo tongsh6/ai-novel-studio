@@ -2,8 +2,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
   @moduledoc "按作品保存作者决定。每次变更追加一条有前序的记录，撤销也参与当前版本选择。"
   import Ecto.Query
   alias NovelDomain.{WorkDecision, WorkDecisionAction}
-  alias NovelPersistence.{Repo, WorkSessionRepo}
-  alias NovelPersistence.Schemas.Interaction
+  alias NovelPersistence.Repo
+  alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
   @kind WorkDecision.kind()
   @system "system"
@@ -382,9 +382,10 @@ defmodule NovelPersistence.WorkDecisionRepo do
   end
 
   def commit!(work, session, items) do
-    case WorkSessionRepo.get_by_work(work, session) do
-      %{status: "ACTIVE"} -> Enum.each(items, &commit_one!(work, session, &1))
-      _ -> Repo.rollback(:session_read_only)
+    if WorkSession.scoped(work, session) |> where([s], s.status == "ACTIVE") |> Repo.exists?() do
+      Enum.each(items, &commit_one!(work, session, &1))
+    else
+      Repo.rollback(:session_read_only)
     end
   end
 
@@ -396,14 +397,11 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
-  @doc "恢复和提交都要核对原问题版本，以及题中仍能执行的真实动作。"
-  def current_question?(work, %{"later_ref" => ref, "later_version" => version} = question, inbox) do
-    match?(%WorkDecision{version: ^version}, deferred(work, ref)) and
-      NovelPersistence.AdoptionRepository.question_effects_current?(work, question, inbox)
-  end
+  @doc "已暂缓的问题只核对原取舍版本。稿件资格由实际采纳入口复核。"
+  def current_version?(work, %{"later_ref" => ref, "later_version" => version}),
+    do: match?(%WorkDecision{version: ^version}, deferred(work, ref))
 
-  def current_question?(work, question, inbox),
-    do: NovelPersistence.AdoptionRepository.question_effects_current?(work, question, inbox)
+  def current_version?(_work, _question), do: true
 
   # 明确的正式效果已解决所指的选稿问题。结束该问题，不把操作名当作创作事实。
   def settle_candidate!(work, session, action_id, receipt) do
@@ -428,77 +426,6 @@ defmodule NovelPersistence.WorkDecisionRepo do
       commit!(work, session, [closed])
     end
   end
-
-  @doc "提交时核对原题版本。只有已授权的显式点选直接更新取舍，自由答复保留给主模型按需提取。"
-  def commit_reply!(
-        work,
-        session,
-        %{"submission_id" => turn} = answer,
-        %{"question_ref" => id} = question
-      ) do
-    case {answer["response_kind"], question["later_ref"]} do
-      {@defer, nil} ->
-        source = %{
-          "session_id" => session,
-          "submission_id" => turn,
-          "action_id" => answer["action_id"],
-          "question_ref" => id,
-          "options" => Enum.map(question["options"], & &1["label"])
-        }
-
-        source =
-          case question["material_refs"] do
-            [_ | _] = refs ->
-              effects = Enum.flat_map(question["options"], &List.wrap(&1["candidate_effect"]))
-              Map.merge(source, %{"material_refs" => refs, "candidate_effects" => effects})
-
-            _ ->
-              source
-          end
-
-        item = WorkDecision.defer(question["question"], %{"kind" => "work"}, source)
-        commit!(work, session, [item])
-
-      {_, ref} when is_binary(ref) and is_map_key(question, "committed_candidate_effect") ->
-        :ok
-
-      {kind, ref}
-      when is_binary(ref) and
-             (kind != "choice" or is_map_key(question, "answer_scope") or
-                is_map_key(answer, "answer_scope")) ->
-        unless current_question?(work, question, nil), do: Repo.rollback(:question_changed)
-
-      {_, ref} when is_binary(ref) ->
-        with %WorkDecision{version: version} = item <- deferred(work, ref),
-             true <- version == question["later_version"],
-             %Interaction{content: %{"text" => text, "author_question_ref" => ^id}} = row <-
-               NovelPersistence.InteractionRepo.author_submission({work, session}, turn) do
-          source = %{
-            "work_id" => work,
-            "session_id" => session,
-            "input_ref" => "author_input:" <> turn,
-            "input_id" => row.id,
-            "start_byte" => 0,
-            "end_byte" => byte_size(text),
-            "message_hash" => NovelDomain.AuthorLiteral.hash(text),
-            "question_ref" => id,
-            "question" => question["question"]
-          }
-
-          case WorkDecision.change(item, WorkDecision.adjust_operation(), text, source) do
-            {:ok, settled} -> commit!(work, session, [settled])
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        else
-          _ -> Repo.rollback(:question_changed)
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
-  def commit_reply!(_, _, _, _), do: :ok
 
   @doc "调用者已持有作者动作写事务。按所见版本核对动作，旧操作重放只恢复回执。"
   def act(

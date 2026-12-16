@@ -53,7 +53,8 @@ be found at <https://hexdocs.pm/novel_persistence>.
 
 - [authoring_session_integrity.ex](lib/novel_persistence/authoring_session_integrity.ex)：读写共享的纯身份/格式规则与快照完整性校验，绑定真实 run、段头、消息序号/首尾和角色；不执行查询、不产生第二历史源。由 `AuthoringSessionLog` 的段读写和 `AgentRunLog` 的 durable checkpoint header 写入校验共同消费，事务与回滚仍留在各自存储入口。
 
-- [authoring_session_log.ex](lib/novel_persistence/authoring_session_log.ex)：唯一会话 canonical 存储边界——消息流 + run 执行段头；事务内读快照、追加（`run_sequence`/会话 `sequence` 接续）、前缀不可变校验、坏段/未知版本 fail-closed；`segment_format_version/0`、`task_checkpoint_version/0`、`header_data_keys/0` 为存储格式契约的单一来源。
+- [authoring_session_log.ex](lib/novel_persistence/authoring_session_log.ex) 在同一立即事务内追加原会话消息、更新执行段并提交本次交互。
+- [author_question_resolution.ex](lib/novel_persistence/author_question_resolution.ex) 读取实际待答题，按绑定的效果调用稿件采纳或作品取舍，最后更新原题。复用会话写事务，原始交互读写不发起采纳。
 - [schemas/authoring_session_message.ex](lib/novel_persistence/schemas/authoring_session_message.ex)：会话消息行（append-only；`session_id`+`sequence` 与 `run_id`+`run_sequence` 双唯一）。
 - [schemas/authoring_run_segment.ex](lib/novel_persistence/schemas/authoring_run_segment.ex)：run 执行段头（身份五元组、格式版本、header data 键契约、消息数/首尾序号）。
 - [migration 20261108000001](priv/repo/migrations/20261108000001_create_authoring_session_canonical.exs)：新建会话级 canonical 两表；旧 `agent_runs.authoring_transcript` 列按未发布原则退役（不迁移旧数据、零残留）。

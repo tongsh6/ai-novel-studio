@@ -93,12 +93,7 @@ defmodule NovelPersistence.WorkSessionRepo do
 
   @spec get_by_work(String.t(), String.t()) :: WorkSession.t() | nil
   def get_by_work(work_id, session_id) when is_binary(work_id) and is_binary(session_id) do
-    with {:ok, w_uuid} <- Ecto.UUID.cast(work_id),
-         {:ok, s_uuid} <- Ecto.UUID.cast(session_id) do
-      Repo.one(from(s in WorkSession, where: s.work_id == ^w_uuid and s.id == ^s_uuid))
-    else
-      _ -> nil
-    end
+    Repo.one(WorkSession.scoped(work_id, session_id))
   end
 
   @spec search(String.t(), String.t()) :: [WorkSession.t()]
@@ -246,7 +241,7 @@ defmodule NovelPersistence.WorkSessionRepo do
         changed =
           Enum.any?(
             questions,
-            &(!NovelPersistence.WorkDecisionRepo.current_question?(work, &1, inbox))
+            &(!AdoptionRepository.current_question?(work, &1, inbox))
           )
 
         %{
