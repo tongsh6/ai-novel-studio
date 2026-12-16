@@ -3,28 +3,23 @@ defmodule NovelApplication.AuthorQuestionTool do
   模型提出一个创作问题和作者可以直接说出的答复。选项身份由应用分配，
   原稿选择来自绑定的真实版本，模型不提供按钮权限或机器代号。
   """
-  alias NovelApplication.{AuthorInput, LaterQuestion, SessionHistory}
+  alias NovelApplication.{AuthorInput, LaterQuestion, QuestionWait, SessionHistory}
   alias NovelCommon.RequestIR
-  alias NovelDomain.{AuthorActionInput, AuthorSelection}
-  alias NovelFoundation.ID
+  alias NovelDomain.AuthorActionInput
   alias NovelPersistence.AdoptionRepository
   @name "ask_author"
 
   def spec do
     %{
       name: @name,
-      schema_version: "ask_author/v5",
+      schema_version: "ask_author/v6",
       description:
-        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。将需要的题按顺序提出，备齐后用 wait_for_author 一起等待。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。交稿时请确认直接用 propose_prose。补问单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
+        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。单题现在就等作者回复时填 after_answer。多题先分别登记，省略 after_answer，收到各题回执后再用 wait_for_author 指定顺序。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。交稿时请确认直接用 propose_prose。补问单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
           "delivery" => LaterQuestion.delivery_schema(),
-          "goal_quote" => %{
-            "type" => "string",
-            "minLength" => 1,
-            "description" => "从本次最初的作者要求逐字摘出本题要解决的那一小句。只问这一步需要的选择，不把它改成另一个问题。"
-          },
+          "after_answer" => QuestionWait.after_answer_schema(),
           "independent" => %{
             "type" => "boolean",
             "description" => "本组前面的题暂时跳过时，这题仍可独立回答就填 true。依赖前题答案填 false。"
@@ -35,7 +30,7 @@ defmodule NovelApplication.AuthorQuestionTool do
           },
           "question" => %{
             "type" => "string",
-            "description" => "用一句直接的问句问清 goal_quote 所指的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
+            "description" => "用一句直接的问句问清 当前委托涉及的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
           },
           "material_refs" => %{
             "type" => "array",
@@ -45,31 +40,21 @@ defmodule NovelApplication.AuthorQuestionTool do
           },
           "replies" => replies_schema()
         },
-        "required" => ~w(delivery goal_quote question),
+        "required" => ~w(delivery question),
         "additionalProperties" => false
       }
     }
   end
 
-  # 模型决定题意。原请求片段只证明来源，不授权交稿或登记。
-  def from_goal?(request, quote) do
-    ref = get_in(request.run, [:goal, "source_ref"])
+  # 原始委托由当前请求绑定。普通提问无需模型复制作者原话，也不授予写入权限。
+  defp current_goal?(%RequestIR{run: run} = request) do
+    ref = get_in(run, [:goal, "source_ref"])
 
-    with {:ok, source} <- AuthorInput.supplied_source(request, ref),
-         {:ok, _, _} <- AuthorSelection.excerpt(source.text, %{"quote" => quote}) do
-      true
-    else
-      _ -> false
-    end
+    Enum.any?(request.tools, &(RequestIR.Tools.name(&1) == @name)) and
+      match?({:ok, _}, AuthorInput.supplied_source(request, ref))
   end
 
-  # 只有等候前明确留下的原请求片段能继续引出普通追问。真正的旧分歧另有同书引用与版本核对。
-  defp in_scope?(%{"later_ref" => _}, _, _), do: true
-  defp in_scope?(_, nil, _), do: true
-  defp in_scope?(_, :complete, _), do: false
-
-  defp in_scope?(_, scope, quote),
-    do: match?({:ok, _, _}, AuthorSelection.excerpt(scope, %{"quote" => quote}))
+  defp current_goal?(_), do: false
 
   def prepare(args, call_id, link, context) do
     question = args["question"]
@@ -86,15 +71,24 @@ defmodule NovelApplication.AuthorQuestionTool do
         {:error, :question_delivery_required,
          "请按作者原要求声明 delivery。只在对话讨论、试读或比较用 preview，其他用途用 unchanged。"}
 
-      not in_scope?(link, context[:discussion_scope], args["goal_quote"]) or
-          not from_goal?(context.actual_request, args["goal_quote"]) ->
-        {:error, :question_goal_required, "请从当前原始创作要求摘录本题依据 goal_quote。只处理该要求尚需作者选择的部分，已经完成就收束。"}
+      not current_goal?(context[:actual_request]) ->
+        {:error, :question_goal_required, "本次未提供可提问的作者委托。"}
+
+      Map.keys(args) -- Map.keys(spec().input_schema["properties"]) != [] ->
+        {:error, :invalid_question_input, "仅填写当前提问工具列出的参数。无需摘录原始委托。"}
+
+      Map.has_key?(args, "after_answer") and not QuestionWait.valid_mode?(args["after_answer"]) ->
+        {:error, :invalid_wait_mode, "单题立即等待填 continue 或 finish。只登记时省略 after_answer。"}
+
+      args["after_answer"] != nil and
+          (context[:wait_requested] || Map.get(context, :new_question_count, 1) != 1) ->
+        {:error, :question_group_required, "多题请分别登记，省略 after_answer。收到各题回执后再指定等待范围。"}
 
       not valid_replies?(replies) ->
         {:error, :invalid_question_replies, "replies 每项用 answer 提供一个能直接回答题干的选项。写法的影响另填 effect。"}
 
       true ->
-        ref = ID.unique("q")
+        ref = QuestionWait.new_ref()
 
         with {:ok, options, materials} <- bind_options(args, replies, link, context, ref) do
           question =
@@ -102,7 +96,6 @@ defmodule NovelApplication.AuthorQuestionTool do
               "question_ref" => ref,
               "source_tool_result_ref" => call_id,
               "independent" => args["independent"] == true,
-              "goal_quote" => args["goal_quote"],
               "question" => question_text(options, question),
               "options" => options
             })
@@ -114,25 +107,30 @@ defmodule NovelApplication.AuthorQuestionTool do
             observation: %{
               call_id: call_id,
               status: "ok",
-              source_refs: [%{ref: "question:#{ref}"}],
+              source_refs: [%{ref: ref}],
               content: %{
                 "tool" => @name,
                 "question_ref" => ref,
                 "status" => "open",
-                "summary" => "本题已收。请继续提交同组的其他问题，备齐后用 wait_for_author 一次等待，作者逐题回答。"
+                "summary" =>
+                  if(args["after_answer"],
+                    do: "本题已登记并请求等待。",
+                    else: "本题已登记。核对本组回执后用 wait_for_author 等待。"
+                  )
               }
             },
             artifact: nil,
             preview_only: LaterQuestion.preview?(args),
             question: question
           }
+          |> QuestionWait.attach(args["after_answer"], Map.get(context, :open_questions, []))
         end
     end
   end
 
   # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
   def confirm_delivery(%{artifact: art} = result, mode) do
-    ref = ID.unique("q")
+    ref = QuestionWait.new_ref()
     material = "artifact:" <> art["artifact_id"]
     entry = Map.put(art, "available_actions", AuthorActionInput.delivery_actions(art))
 
@@ -150,15 +148,13 @@ defmodule NovelApplication.AuthorQuestionTool do
 
     result
     |> Map.put(:question, question)
-    |> Map.put(:wait, %{"question_refs" => [ref], "after_answer" => mode})
-    |> update_in([:observation, :source_refs], &(&1 ++ [%{ref: "question:" <> ref}]))
+    |> QuestionWait.attach(mode, [])
+    |> update_in([:observation, :source_refs], &(&1 ++ [%{ref: ref}]))
     |> update_in(
       [:observation, :content],
       &Map.merge(&1, %{
         "question_ref" => ref,
-        "after_answer" => mode,
         "confirmation" => "registered",
-        "wait" => "awaiting_author",
         "production_write_performed" => false,
         "summary" => "正文「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
       })
@@ -346,7 +342,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   def replies_schema do
     %{
       "type" => "array",
-      "description" => "每个 answer 单独拿出来都要直接回答题干和 goal_quote。遵守作者要求的选项数，没有合适选项或重提选稿时省略。",
+      "description" => "每个 answer 单独拿出来都要直接回答题干。遵守作者要求的选项数，没有合适选项或重提选稿时省略。",
       "items" => %{
         "type" => "object",
         "additionalProperties" => false,

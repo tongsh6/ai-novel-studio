@@ -157,6 +157,9 @@ defmodule NovelApplication.SessionHistory do
   defp supply_tools(request) do
     tools =
       Enum.flat_map(request.tools, fn
+        %{name: "wait_for_author"} = spec ->
+          NovelApplication.QuestionWait.supply(spec, request)
+
         %{requires: :prose_target} ->
           NovelApplication.ProseInput.supply(request, proposal_receipts(request))
 

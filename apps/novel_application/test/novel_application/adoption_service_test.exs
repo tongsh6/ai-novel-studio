@@ -291,14 +291,9 @@ defmodule NovelApplication.AdoptionServiceTest do
                  id: "which-name",
                  arguments: %{
                    "delivery" => "unchanged",
-                   "goal_quote" => "重新讨论",
+                   "after_answer" => "continue",
                    "question" => "这次沿用以前选的名字，还是另起一个？"
                  }
-               },
-               %{
-                 name: "wait_for_author",
-                 id: "wait",
-                 arguments: %{"after_answer" => "resume", "follow_up_quote" => "重新讨论"}
                }
              ]
            }}

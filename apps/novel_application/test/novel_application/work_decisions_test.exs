@@ -129,12 +129,12 @@ defmodule NovelApplication.WorkDecisionsTest do
             arguments: %{
               "delivery" => "unchanged",
               "later_ref" => ref,
-              "goal_quote" => "她到底有没有返场",
+              "after_answer" => "continue",
               "question" => "她还要返场吗？"
             }
           }
 
-          {:ok, %{content: "", tool_calls: [ask, wait_group("wait-song", "她到底有没有返场")]}}
+          {:ok, %{content: "", tool_calls: [ask]}}
 
         true ->
           read = %{name: "read_archive", id: "music-question", arguments: %{"facet" => "later"}}
@@ -225,9 +225,8 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert blocked.observation.content["error_code"] == "prose_target_required"
     assert is_nil(blocked.artifact) and is_nil(blocked.question) and is_nil(blocked[:wait])
 
-    assert Enum.all?(~w(identify_author_decisions wait_for_author), fn name ->
-             Enum.any?(after_read.tools, &(&1.name == name))
-           end)
+    assert Enum.any?(after_read.tools, &(&1.name == "identify_author_decisions"))
+    refute Enum.any?(after_read.tools, &(&1.name == "wait_for_author"))
 
     assert {:error, _} =
              CreativeMaterialBasis.bind(work, after_read, [
@@ -236,13 +235,6 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert WorkDecisionRepo.deferred(work) == [pending]
   end
-
-  defp wait_group(id, quote),
-    do: %{
-      name: "wait_for_author",
-      id: id,
-      arguments: %{"after_answer" => "resume", "follow_up_quote" => quote}
-    }
 
   defp grouped_questions(work, preview \\ false) do
     alias NovelCommon.RequestIR
@@ -264,7 +256,6 @@ defmodule NovelApplication.WorkDecisionsTest do
           "delivery" => delivery,
           "independent" => true,
           "later_ref" => ref,
-          "goal_quote" => "写清同行和交票",
           "question" => question,
           "replies" => [%{"answer" => label}]
         }
@@ -276,19 +267,32 @@ defmodule NovelApplication.WorkDecisionsTest do
 
       calls =
         cond do
-          "ticket" in ids ->
+          "wait" in ids ->
             send(parent, {:continued, ir})
             []
+
+          "ticket" in ids ->
+            [first, _] =
+              Enum.find(ir.tools, &(&1.name == "wait_for_author")).input_schema["properties"][
+                "question_refs"
+              ]["items"]["enum"]
+
+            [
+              %{
+                name: "wait_for_author",
+                id: "wait",
+                arguments: %{"after_answer" => "continue", "question_refs" => [first]}
+              }
+            ]
 
           "lookup" in ids and preview ->
             [
               ask.("boat", a.ref, "她上船吗？", "不同行。"),
-              ask.("ticket", b.ref, "交给掌柜吗？", "交给掌柜。"),
-              wait_group("wait", "写清同行和交票")
+              ask.("ticket", b.ref, "交给掌柜吗？", "交给掌柜。")
             ]
 
           "boat" in ids ->
-            [ask.("ticket", b.ref, "交给掌柜吗？", "交给掌柜。"), wait_group("wait", "写清同行和交票")]
+            [ask.("ticket", b.ref, "交给掌柜吗？", "交给掌柜。")]
 
           "lookup" in ids ->
             [ask.("boat", a.ref, "她上船吗？", "不同行。")]

@@ -35,6 +35,50 @@ defmodule NovelApplication.QuestionAnswers do
     end
   end
 
+  # 同组暂存后，补充已经进了会话，答复尚未提交。只记录次序和实际来源，不判断有无改口。
+  def note_input([], _turn), do: []
+
+  def note_input(saved, turn) do
+    List.update_at(
+      saved,
+      -1,
+      &Map.update(&1, "following_inputs", [turn], fn refs -> refs ++ [turn] end)
+    )
+  end
+
+  def interleaved?(replies) do
+    Enum.any?(replies, &(&1.following_inputs != [])) and
+      Enum.all?(
+        replies,
+        &(is_nil(&1.question["later_ref"]) and is_nil(&1.question["material_refs"]))
+      )
+  end
+
+  def sequence(state, replies) do
+    if interleaved?(replies) do
+      order =
+        Enum.flat_map(replies, fn reply ->
+          [
+            %{
+              "reply_to" => reply.question["question_ref"],
+              "answer_source" => "author_input:" <> reply.turn
+            }
+            | Enum.map(reply.following_inputs, &%{"main_input" => "author_input:" <> &1})
+          ]
+        end)
+
+      [
+        NovelCommon.RequestIR.Scope.question_progress(state.work_id, %{
+          "continue_author_request" => state.goal_source_ref,
+          "answer_order" => order,
+          "effect" => "按实际先后核对暂存答复和其间主输入。结合原委托处理，不按整组提交的时间推断作者最后的意思。"
+        })
+      ]
+    else
+      []
+    end
+  end
+
   def visible(%{saved_answers: [], open_questions: questions}), do: questions
 
   def visible(state) do
@@ -118,6 +162,7 @@ defmodule NovelApplication.QuestionAnswers do
       question: q,
       action: action,
       turn: item["turn"],
+      following_inputs: Map.get(item, "following_inputs", []),
       text: item["text"],
       metadata: meta,
       deferred: action["response_kind"] == @defer

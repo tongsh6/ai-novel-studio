@@ -41,8 +41,8 @@ defmodule NovelApplication.AgentTools do
   @archive_version "read_archive/v11"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
-  @spec specs(map() | nil) :: [map()]
-  def specs(review \\ nil) do
+  @spec specs(map() | nil, [String.t()]) :: [map()]
+  def specs(review \\ nil, open_refs \\ []) do
     setting_metadata = %{
       "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
       "replacement" => %{
@@ -204,9 +204,17 @@ defmodule NovelApplication.AgentTools do
       NovelApplication.CharacterPassageTool.spec(),
       AuthorContentTool.spec(setting_metadata),
       AuthorQuestionTool.spec(),
-      AuthorQuestionTool.answer_effect_spec(),
-      QuestionWait.spec()
-    ]
+      AuthorQuestionTool.answer_effect_spec()
+    ] ++ QuestionWait.specs(open_refs)
+  end
+
+  # 按整个回复预先核对，等待不能因调用的排列顺序而纳入尚未回传的新题。
+  def question_count(calls) do
+    Enum.count(calls, fn
+      %{name: "ask_author"} -> true
+      %{name: "propose_prose", arguments: %{"request_confirmation" => true}} -> true
+      _ -> false
+    end)
   end
 
   @doc """
@@ -773,8 +781,9 @@ defmodule NovelApplication.AgentTools do
 
       {:ok, input, mode} ->
         if context[:wait_requested] || context[:preview_only] ||
+             Map.get(context, :new_question_count, 1) != 1 ||
              Map.get(context, :open_questions, []) != [] do
-          error_result(call_id, "本次未交稿。已有待答题或当前只供讨论，不可追加随稿等待。", :confirmation_unavailable)
+          error_result(call_id, "本次未交稿。有其他问题或当前只供讨论，不可追加随稿等待。", :confirmation_unavailable)
         else
           with %{artifact: %{}} = result <- exec_propose_prose(input, call_id, context, nil) do
             AuthorQuestionTool.confirm_delivery(result, mode)

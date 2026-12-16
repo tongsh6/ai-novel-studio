@@ -48,7 +48,6 @@ defmodule NovelApplication.AuthoringAgent do
     :wait_timer,
     :inquiry,
     :supplement,
-    :discussion_scope,
     :collecting_questions,
     :material_reference,
     :preview_only,
@@ -553,7 +552,8 @@ defmodule NovelApplication.AuthoringAgent do
           _ ->
             [author_message(reply.text, reply.turn) | answer_continuation(reply, action, next)]
         end
-      end) ++ question_resolution_messages(next, resolutions)
+      end) ++
+        QuestionAnswers.sequence(next, replies) ++ question_resolution_messages(next, resolutions)
 
     effects =
       Enum.map(replies, &author_interaction(next, &1.turn, &1.text, &1.metadata)) ++
@@ -582,10 +582,8 @@ defmodule NovelApplication.AuthoringAgent do
       Enum.any?(chosen_effects, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept"))
 
     semantic_reply? =
-      Enum.any?(replies, fn reply ->
-        reply.action["response_kind"] == "free_text" and
-          Enum.any?(reply.question["options"], &is_map(&1["candidate_effect"]))
-      end)
+      Enum.any?(replies, &(&1.action["response_kind"] == "free_text")) or
+        QuestionAnswers.interleaved?(replies)
 
     discussing = Enum.any?(replies, &match?("discuss:" <> _, &1.action["candidate_ref"]))
 
@@ -660,7 +658,7 @@ defmodule NovelApplication.AuthoringAgent do
             send(self(), :execute_step)
 
             target
-            |> answered_wait()
+            |> clear_wait()
             |> emit_event(:run_resumed, "已收到答复。")
             |> broadcast_run_state()
           else
@@ -1003,7 +1001,11 @@ defmodule NovelApplication.AuthoringAgent do
       messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
 
       request = request_scope(state)
-      tools = LaterQuestion.tools(request, AgentTools.specs(request.material_reference))
+      open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
+
+      tools =
+        LaterQuestion.tools(request, AgentTools.specs(request.material_reference, open_refs))
+
       ir = SessionHistory.build_request_ir(scope, messages, tools)
 
       call_provider(ir, scope, token, owner)
@@ -1025,10 +1027,16 @@ defmodule NovelApplication.AuthoringAgent do
       state.waiting ||
         %{
           "question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
-          "after_answer" => "resume"
+          "after_answer" => "continue"
         }
 
-    %{state | status: "running", supplement: %{turn_id: turn, material: review}, waiting: waiting}
+    %{
+      state
+      | status: "running",
+        supplement: %{turn_id: turn, material: review},
+        waiting: waiting,
+        saved_answers: QuestionAnswers.note_input(state.saved_answers, turn)
+    }
   end
 
   defp steer_target(state, turn, text, review) do
@@ -1040,7 +1048,6 @@ defmodule NovelApplication.AuthoringAgent do
         creation_target: nil,
         material_reference: review,
         preview_only: DraftDiscussion.consulting?(review),
-        discussion_scope: nil,
         answer_refs: [],
         status: "running"
     }
@@ -1240,7 +1247,7 @@ defmodule NovelApplication.AuthoringAgent do
       is_nil(state.inquiry) and LaterQuestion.waiting_for_choice?(state) ->
         wait = %{
           "question_refs" => Enum.map(state.open_questions, & &1["question_ref"]),
-          "after_answer" => "resume"
+          "after_answer" => "continue"
         }
 
         wait_for_reply(state, wait, [assistant_msg], [], [])
@@ -1268,6 +1275,8 @@ defmodule NovelApplication.AuthoringAgent do
     request = request_scope(state)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
     conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
+    new_question_count = AgentTools.question_count(call_blocks)
+    open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
     batch =
       WorkDecisionBatch.prepare(if(permitted == :all, do: call_blocks, else: []), %{
@@ -1288,7 +1297,7 @@ defmodule NovelApplication.AuthoringAgent do
             work_id: acc_state.work_id,
             session_id: acc_state.session_id,
             actual_request: actual_request,
-            discussion_scope: acc_state.discussion_scope,
+            new_question_count: new_question_count,
             preview_only: acc_state.preview_only || request.preview_only,
             decision_batch: batch,
             conflicting_inputs: conflicts,
@@ -1301,8 +1310,8 @@ defmodule NovelApplication.AuthoringAgent do
             goal_text: acc_state.goal_text,
             new_artifacts: arts,
             turn_id: acc_state.turn_id,
-            open_question_refs: Enum.map(acc_state.open_questions ++ qs, & &1["question_ref"]),
-            wait_requested: not is_nil(wait)
+            open_question_refs: open_refs,
+            wait_requested: not is_nil(wait) or not is_nil(acc_state.waiting)
           })
 
         if tool_out[:author_effect_committed] do
@@ -1317,7 +1326,7 @@ defmodule NovelApplication.AuthoringAgent do
 
         acc_state =
           if tool_out[:author_effect_committed] && acc_state.supplement do
-            answered_wait(%{acc_state | open_questions: []})
+            clear_wait(%{acc_state | open_questions: []})
           else
             acc_state
           end
@@ -1386,7 +1395,7 @@ defmodule NovelApplication.AuthoringAgent do
       wait ->
         wait_for_reply(
           next,
-          QuestionWait.group(next.open_questions, wait),
+          wait,
           messages,
           deliveries,
           effects
@@ -1910,13 +1919,6 @@ defmodule NovelApplication.AuthoringAgent do
     Enum.filter(state.waiting["question_refs"], &MapSet.member?(open, &1))
   end
 
-  defp answered_wait(%{open_questions: []} = state) do
-    scope = QuestionWait.next_scope(state.waiting, state.preview_only)
-    clear_wait(%{state | discussion_scope: scope})
-  end
-
-  defp answered_wait(state), do: clear_wait(state)
-
   defp stop_wait_timer(state) do
     if state.wait_timer, do: Process.cancel_timer(elem(state.wait_timer, 0))
     %{state | wait_timer: nil}
@@ -1961,7 +1963,7 @@ defmodule NovelApplication.AuthoringAgent do
         ],
         %{
           versions: %{"change_reason" => "author_question_resolved"},
-          source_refs: Enum.map(resolutions, &%{ref: "question:#{&1["question_ref"]}"})
+          source_refs: Enum.map(resolutions, &%{ref: &1["question_ref"]})
         }
       )
     ]

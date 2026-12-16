@@ -39,7 +39,7 @@ defmodule NovelApplication.LaterQuestion do
   @dialogue_tools ["ask_author", "wait_for_author" | @read_tools]
   # 等答时的查证只读。讨论中仍可把同一目标内的其他问题逐一问完。
   def allowed(%{inquiry: ref}) when not is_nil(ref), do: @read_tools
-  def allowed(%{discussion_scope: :complete}), do: @read_tools
+
   def allowed(%{preview_only: true}), do: @dialogue_tools
 
   def allowed(state) do
@@ -104,22 +104,22 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   def continuation(
-        %{"question_ref" => ref},
-        %{"response_kind" => kind},
+        %{"question_ref" => ref, "question" => question},
+        %{"response_kind" => kind, "submission_id" => turn},
         %{waiting: %{"after_answer" => mode}} = state
       )
-      when kind != @defer and mode != "finish" do
+      when kind != @defer and (mode == "continue" or kind == "free_text") do
     [
       RequestIR.Scope.question_progress(state.work_id, %{
         "continue_author_request" => state.goal_source_ref,
         "reply_to" => ref,
-        "follow_up_quote" => state.waiting["follow_up_quote"],
+        "question" => question,
+        "answer_source" => "author_input:" <> turn,
         "effect" =>
-          cond do
-            mode == "ask_next" -> "核对刚才的答复后，只问 follow_up_quote 里仍需选择的内容，已回答或不成立的略过。"
-            not state.preview_only -> "只继续作者原先要求的工作。回答说明这道题的选择，不能由此推出新增任务。"
-            true -> "本组回答只供本次讨论。仅交付 follow_up_quote 中作者要求的回应，不再新增问题。"
-          end
+          if(state.preview_only,
+            do: "答复仅供原委托的讨论或试读。按实际答复判断是否还需追问或回应，不能交稿或登记。",
+            else: "根据原委托、实际答复和当前权限判断是否仍需追问、回应或创作。答复本身不扩大权限。"
+          )
       })
     ]
   end

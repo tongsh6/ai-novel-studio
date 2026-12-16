@@ -1,84 +1,129 @@
 defmodule NovelApplication.QuestionWait do
-  @moduledoc "用真实未答问题控制等待、逐题推进与恢复。还有下一题时记录原要求中的对应片段。"
+  @moduledoc "按实际登记回执和当前未答状态限定等待、逐题推进与恢复。"
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
-  alias NovelApplication.{AuthorQuestionTool, LaterQuestion}
   @timeout "awaiting_author_timeout"
-
   @tool "wait_for_author"
-  @next "ask_next"
-  @modes [@next, "resume", "finish"]
+  @modes ~w(continue finish)
 
-  def spec do
+  def new_ref, do: "question:" <> ID.unique("q")
+
+  def after_answer_schema do
     %{
-      name: @tool,
-      schema_version: "wait_for_author/v3",
-      description:
-        "本组问题（含重提）备齐后调用一次。界面按顺序逐题展示，答齐后整组提交。原任务尚有内容要交付时用 resume，follow_up_quote 逐字复制一段连续原话，不能用省略号拼接。仅在选择本身就是最终结果时用 finish。须根据回答才能拟出的下一题用 ask_next，同样要引用依据。",
-      input_schema: %{
-        "type" => "object",
-        "properties" => %{
-          "question_refs" => %{
-            "type" => "array",
-            "description" => "省略时等待当前所有未答题，包含同组先提交的题。",
-            "items" => %{"type" => "string"},
-            "minItems" => 1
-          },
-          "after_answer" => %{
-            "type" => "string",
-            "enum" => @modes,
-            "description" => "本组答完后需要执行的工作。"
-          },
-          "follow_up_quote" => %{
-            "type" => "string",
-            "description" =>
-              "逐字引用作者要求在回答之后再做的事。resume 引用要交付的内容，ask_next 引用下一项问题。没有剩余委托就选 finish，省略此字段。"
-          }
-        },
-        "required" => ["after_answer"],
-        "additionalProperties" => false
-      }
+      "type" => "string",
+      "enum" => @modes,
+      "description" => "答后仍需追问、创作、核对或回应选 continue。只需收齐选择选 finish。自由答复仍会交回你理解。"
     }
   end
 
+  def valid_mode?(mode), do: mode in @modes
+
+  def eligible_refs(%{waiting: nil} = state, questions) do
+    for %{"question_ref" => ref, "status" => "open", "run_id" => run, "goal_version" => version} <-
+          questions,
+        run == state.run_id and version == state.goal_version,
+        do: ref
+  end
+
+  def eligible_refs(_, _), do: []
+
+  def specs([]), do: []
+
+  def specs(refs) do
+    [
+      %{
+        name: @tool,
+        schema_version: "wait_for_author/v4",
+        description: "已经收到本组各题的登记回执后，再一次请求等待。不能和新提问同批。作者逐题回答，答齐后整组提交。",
+        input_schema: %{
+          "type" => "object",
+          "properties" => %{
+            "question_refs" => %{
+              "type" => "array",
+              "minItems" => 1,
+              "uniqueItems" => true,
+              "description" => "按顺序原样复制各题的 question_ref。省略即等待全部未答题，重提的同组前提始终保留。",
+              "items" => %{"type" => "string", "enum" => refs}
+            },
+            "after_answer" => after_answer_schema()
+          },
+          "required" => ["after_answer"],
+          "additionalProperties" => false
+        }
+      }
+    ]
+  end
+
+  # 省略范围必须仍表示全部未答题。收窄窗口后缺少任一登记结果就不能替模型补选。
+  def supply(spec, request) do
+    refs = declared(spec)
+
+    registered =
+      for %{
+            status: "ok",
+            content: %{"tool" => "ask_author", "status" => "open", "question_ref" => ref}
+          } <-
+            RequestIR.Observation.visible_observations(request),
+          do: ref
+
+    restored =
+      for %{role: "scope_update", blocks: blocks} <- RequestIR.supplied_messages(request),
+          %{type: "scope", content: %{"context" => %{"prior_run" => _, "questions" => questions}}} <-
+            blocks,
+          is_list(questions),
+          %{"question_ref" => ref} <- questions,
+          do: ref
+
+    if refs != [] and refs -- (registered ++ restored) == [], do: [spec], else: []
+  end
+
+  defp declared(spec) do
+    get_in(RequestIR.Tools.input_schema(spec), ["properties", "question_refs", "items", "enum"]) ||
+      []
+  end
+
+  defp supplied(%RequestIR{supply: %{}} = request) do
+    case Enum.find(request.tools, &(RequestIR.Tools.name(&1) == @tool)) do
+      nil -> []
+      spec -> if supply(spec, request) == [], do: [], else: declared(spec)
+    end
+  end
+
+  defp supplied(_), do: []
+
   def request(args, call_id, context) do
-    open_refs = Map.get(context, :open_question_refs, [])
-    refs = Map.get(args, "question_refs", open_refs)
+    open = Map.get(context, :open_question_refs, [])
+    refs = Map.get(args, "question_refs", open)
     mode = args["after_answer"]
 
     cond do
       context[:wait_requested] ->
-        {:error, nil, "本组已有等待请求，请使用一个明确的等待条件。"}
+        {:error, :question_wait_unavailable, "已请求等待，请勿重复。"}
 
-      mode not in @modes ->
-        {:error, :invalid_wait_mode, "请说明答完后还有下一题（ask_next）、继续交付（resume）或结束（finish）。"}
+      Map.get(context, :new_question_count, 0) > 0 ->
+        {:error, :question_receipt_required, "本批不另行等待。先核对各题实际登记回执，尚未等待时再按未答题引用请求。"}
 
-      mode != "finish" and
-          not AuthorQuestionTool.from_goal?(context.actual_request, args["follow_up_quote"]) ->
-        {:error, :question_goal_required,
-         "请重试。follow_up_quote 必须是本次原话中一段连续的委托，保留标点，不得拼接或概括。引用失败不代表任务已完成。"}
+      open == [] or supplied(context[:actual_request]) != open ->
+        {:error, :question_wait_unavailable, "本次没有可等待的未答登记回执。已答题不再等待。"}
 
-      mode == "finish" and Map.has_key?(args, "follow_up_quote") ->
-        {:error, :invalid_wait_mode, "finish 表示收齐即结束，不填写 follow_up_quote。"}
+      mode not in @modes or Map.keys(args) -- ~w(question_refs after_answer) != [] ->
+        {:error, :invalid_wait_mode, "仅填写 after_answer（continue 或 finish）和可选的 question_refs。"}
 
-      not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or
-          not Enum.all?(refs, &(&1 in open_refs)) ->
-        {:error, nil, "等待必须绑定当前真实未回答的问题，请核对 question_ref。"}
+      not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or refs -- open != [] ->
+        {:error, :invalid_question_refs, "请原样复制未答题的 question_ref，并按需要的顺序提交。"}
 
       true ->
-        wait =
-          Map.take(args, ["after_answer", "follow_up_quote"]) |> Map.put("question_refs", refs)
-
-        receipt(call_id, refs, wait)
+        wait = group(context.open_questions, %{"after_answer" => mode, "question_refs" => refs})
+        receipt(call_id, wait)
     end
   end
 
-  defp receipt(call_id, refs, wait) do
+  defp receipt(call_id, wait) do
     %{
       observation: %{
         call_id: call_id,
         status: "ok",
-        source_refs: Enum.map(refs, &%{ref: "question:#{&1}"}),
+        source_refs: Enum.map(wait["question_refs"], &%{ref: &1}),
         content:
           Map.merge(wait, %{
             "tool" => @tool,
@@ -92,15 +137,24 @@ defmodule NovelApplication.QuestionWait do
     }
   end
 
-  def next_scope(%{"after_answer" => @next, "follow_up_quote" => quote}, _), do: quote
-  def next_scope(_, true), do: :complete
-  def next_scope(_, _), do: nil
+  def attach(result, nil, _), do: result
+
+  def attach(%{question: %{"question_ref" => ref}} = result, mode, prior) when mode in @modes do
+    wait = group(prior, %{"question_refs" => [ref], "after_answer" => mode})
+
+    result
+    |> Map.put(:wait, wait)
+    |> update_in(
+      [:observation, :content],
+      &Map.merge(&1, Map.put(wait, "wait", "awaiting_author"))
+    )
+  end
 
   @skip "skip_question"
   def skip_command, do: @skip
 
   # 模型指定等待范围和次序。已重提的真实前提不能因漏填题号而从本组消失。
-  def group(questions, wait) do
+  defp group(questions, wait) do
     linked = for %{"later_ref" => _, "question_ref" => ref} <- questions, do: ref
     Map.update!(wait, "question_refs", &Enum.uniq(&1 ++ linked))
   end
@@ -118,7 +172,7 @@ defmodule NovelApplication.QuestionWait do
   def collecting?(%{open_questions: [_, _ | _]}, _), do: true
 
   def collecting?(state, new_questions),
-    do: new_questions != [] or LaterQuestion.waiting_for_choice?(state)
+    do: new_questions != [] or Enum.any?(state.open_questions, &Map.has_key?(&1, "later_ref"))
 
   def origin(q), do: q["origin_ref"] || q["question_ref"]
 
@@ -204,7 +258,7 @@ defmodule NovelApplication.QuestionWait do
   end
 
   def reissue(saved, questions, run) do
-    identities = Map.new(questions, &{&1["question_ref"], ID.unique("q")})
+    identities = Map.new(questions, &{&1["question_ref"], new_ref()})
 
     waiting =
       for {field, refs} <- saved["waiting"], into: %{} do
