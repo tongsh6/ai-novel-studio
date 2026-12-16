@@ -40,6 +40,8 @@
 | [BUG-002](slices/VS00D-G-GAP-RECONCILIATION.md#bug-002) | 从主输入追问当前正文后，原确认卡仍在等待 | 单稿讨论 |
 | [BUG-003](slices/VS00D-G-GAP-RECONCILIATION.md#bug-003) | 先交稿再发确认题时，档案仍能独立写入同一稿 | 正文裁决 |
 | [BUG-004](slices/VS00D-G-GAP-RECONCILIATION.md#bug-004) | 确认按钮文案被当作作者原话登记为作品取舍 | 作者输入来源 |
+| [BUG-005](slices/VS00D-G-GAP-RECONCILIATION.md#bug-005) | 断线后原样提交生成新编号，无法与原投递查重 | 工作台投递 |
+| [BUG-006](slices/VS00D-G-GAP-RECONCILIATION.md#bug-006) | 新版已经生效，重开后旧投递的未送达提示未区分版本 | 工作台回执提示 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
