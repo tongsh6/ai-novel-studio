@@ -117,7 +117,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v2",
         description:
-          "读取当前作品指定章节已采纳正文。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取当前作品指定章节已采纳正文。修改或追加已有章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -257,7 +257,7 @@ defmodule NovelApplication.AgentTools do
     {code, message, errors} =
       case reason do
         :not_offered ->
-          {:tool_not_offered, "本次请求没有提供该工具。请核对可用工具与所需的读取依据。", []}
+          {:tool_not_offered, "本次未提供该工具，调用未执行。请核对当前工具说明，缺少依据时先补读，再按实际可用操作继续。", []}
 
         :incomplete_batch ->
           {:incomplete_decision_batch, "同批取舍参数有误，尚未登记。请核对后一起重提。", []}

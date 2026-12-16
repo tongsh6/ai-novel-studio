@@ -79,7 +79,7 @@ defmodule NovelApplication.QuestionInput do
   def spec(refs \\ []) do
     candidate_help =
       if refs == [],
-        do: "普通讨论直接提问。需对待定稿件发题时先查 pending 或取得本次交付回执。",
+        do: "需对待定稿件发题时先查 pending 或取得本次交付回执。",
         else:
           "决定待定稿件时用 material_refs 引用候选，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
 
@@ -102,7 +102,7 @@ defmodule NovelApplication.QuestionInput do
       },
       "question" => %{
         "type" => "string",
-        "description" => "用一句直接的问句问清当前委托涉及的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
+        "description" => "直接问作者要决定的那件事。重提时交代为什么现在需要选。各选项的影响写在各自的 effect 里。"
       },
       "replies" => replies_schema(refs)
     }
@@ -123,7 +123,7 @@ defmodule NovelApplication.QuestionInput do
       name: @name,
       schema_version: "ask_author/v7",
       description:
-        "只问完成委托需要作者选择的事。勿追问已授权代拟的细节、临时卷名、交付方式或已确认的事项。多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。交稿时请确认直接用 propose_prose。重提原事项带已读 later_ref。" <>
+        "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。交稿时请确认直接用 propose_prose。重提原事项带已读 later_ref。" <>
           candidate_help,
       input_schema: %{
         "type" => "object",

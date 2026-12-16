@@ -4106,11 +4106,22 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "character_passages")
   end
 
-  test "local proposal uses source coordinates actually delivered to the model", %{work: work} do
+  test "讨论时读过原文，下一轮改稿仍须读取实际底稿并用本轮坐标", %{work: work} do
     original = "开篇。\n重复。\n末尾。"
 
     assert {:ok, %{chapter_id: chapter_id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
+
+    read = %{name: "read_chapter", id: "discuss", arguments: %{"chapter_id" => chapter_id}}
+
+    Stub.set_handler(fn ir ->
+      if "discuss" in NovelCommon.RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "第二行重复了。", tool_calls: []}},
+        else: {:ok, %{content: "", tool_calls: [read]}}
+    end)
+
+    {:ok, discussion} = run_turn(%{work_id: work.id, text: "这段哪里读着别扭？"})
+    await_idle({work.id, discussion.session_id})
 
     Stub.set_handler(fn ir ->
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
@@ -4200,6 +4211,14 @@ defmodule NovelApplication.AuthoringAgentTest do
            }}
 
         true ->
+          assert Enum.any?(
+                   NovelCommon.RequestIR.Observation.usable_observations(ir),
+                   &(&1.call_id == "discuss" and &1.content["chapter_id"] == chapter_id)
+                 )
+
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+          assert Enum.any?(ir.tools, &(&1.name == "read_chapter"))
+
           {:ok,
            %{
              content: "",
@@ -4215,7 +4234,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, res} =
-             run_turn(%{work_id: work.id, text: "只修订第二行，不保存。"})
+             run_turn(%{work_id: work.id, session_id: discussion.session_id, text: "只修订第二行，不保存。"})
 
     assert res.turn_result["adoption_state"]["pending"] == []
 
