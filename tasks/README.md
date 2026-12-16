@@ -44,6 +44,7 @@
 | [BUG-006](slices/VS00D-G-GAP-RECONCILIATION.md#bug-006) | 新版已经生效，重开后旧投递的未送达提示未区分版本 | 工作台回执提示 |
 | [BUG-007](slices/VS00D-G-GAP-RECONCILIATION.md#bug-007) | 同组两人的相容取舍被判为冲突 | 同组授权 |
 | [BUG-008](slices/VS00D-G-GAP-RECONCILIATION.md#bug-008) | 手改确认后历史消息误示正式采用原名 | 同组回执 |
+| [BUG-009](slices/VS00D-G-GAP-RECONCILIATION.md#bug-009) | 外部已补小传，旧确认被拒后无法重新取舍 | 同组事务 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
