@@ -677,6 +677,7 @@ export function WorkbenchScreen() {
             hasOlderPages={Boolean(facts.hasNextPage)}
             fetchingOlder={facts.isFetchingNextPage}
             messages={messages}
+            replies={manuscripts.replies}
             inQuestion={openQuestions[0]?.result.author_question?.options.some((o) => o.value.startsWith("discuss:"))
               ? openQuestions[0].result.author_question?.material_refs?.[0] : undefined}
             adoptionsByInteraction={adoptionsByInteraction}

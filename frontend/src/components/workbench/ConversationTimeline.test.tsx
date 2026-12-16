@@ -1,7 +1,7 @@
 // Direct production timeline regression. No browser or desktop claim.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ConversationTimeline } from "./ConversationTimeline";
+import { ConversationTimeline, type ConversationTimelineProps } from "./ConversationTimeline";
 import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
 import type { AgentEventData } from "../../lib/socket";
 import type { AdoptionInboxEntry } from "../../lib/schemas";
@@ -56,21 +56,17 @@ const emptyOverview: WorkCreationOverview = {
 function render(
   messages: ChatMessageFromTranscript[],
   events: AgentEventData[],
-  running = true,
-  readOnly = false,
-  adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>(),
-  overview: WorkCreationOverview | null = emptyOverview,
-  pendingCount: number | null = 0,
+  options: Partial<ConversationTimelineProps> = {},
 ) {
   return renderToStaticMarkup(
     <ConversationTimeline
       workTitle="合成作品"
-      workOverview={overview}
-      pendingCount={pendingCount}
+      workOverview={emptyOverview}
+      pendingCount={0}
       sessionId="session-1"
       aroundTurnId={null}
       followLatestRequest={0}
-      readOnlySession={readOnly}
+      readOnlySession={false}
       factsReady={true}
       onReview={() => {}}
       factsLoading={false}
@@ -78,8 +74,8 @@ function render(
       hasOlderPages={false}
       fetchingOlder={false}
       messages={messages}
-      adoptionsByInteraction={adoptionsByInteraction}
-      isRunning={running}
+      adoptionsByInteraction={new Map()}
+      isRunning={true}
       runtimeRunId="run-1"
       runtimeEvents={events}
       latestActivity={undefined}
@@ -89,6 +85,7 @@ function render(
       onReturnLatest={() => {}}
       onLoadOlder={() => {}}
       onSelectStarterPrompt={() => {}}
+      {...options}
     />,
   );
 }
@@ -100,11 +97,61 @@ describe("ConversationTimeline source handoff", () => {
     const item=row("provider","船家是否改期？");
     Object.assign(item.turnResult!,{author_question:{status:"open",run_id:"run-1",question_ref:"q1"}});
     expect(render([item],[])).not.toContain("船家是否改期？");
-    expect(render([item],[],false,true)).toContain("船家是否改期？");
+    expect(render([item], [], { isRunning: false, readOnlySession: true })).toContain("船家是否改期？");
     const wait=row("wait","等待答复");
     Object.assign(wait.turnResult!.agent_run!,{transition_reason:{code:"author_decision_required"}});
     expect(render([wait],[])).not.toContain("等待答复");
   });
+  it("原题收起后能回看本机草稿，当前题和没看过的题不重复展示", () => {
+    const original = row("q1", "橘子放在哪儿？");
+    original.turnResult!.author_question = {
+      question_ref: "q1", run_id: "run-1", source_turn_ref: "turn-1", goal_version: 1,
+      question: original.text, options: [{ value: "drawer", label: "抽屉", effect: "他看不见了" }],
+      provider_call_ref: "q1", status: "closed", close_reason: "covered",
+    };
+    const next = row("q2", "下一站呢？");
+    next.turnResult!.author_question = {
+      ...original.turnResult!.author_question, question_ref: "q2", question: next.text,
+      status: "open", close_reason: null,
+    };
+    const unseen = row("q3", "何时出发？");
+    unseen.turnResult!.author_question = {
+      ...original.turnResult!.author_question, question_ref: "q3", question: unseen.text,
+    };
+    const html = render([original, next, unseen], [], {
+      replies: { q1: "先放柜台。\n**再想想**", q2: "下一题草稿" },
+    });
+    expect(html).toContain(original.text);
+    expect(html).toContain("此问题已结束");
+    expect(html).toContain("抽屉");
+    expect(html).toContain("他看不见了");
+    expect(html).toContain("本机回答草稿");
+    expect(html).toContain("先放柜台。\n**再想想**");
+    expect(html).not.toContain("已收到回复");
+    expect(html).not.toContain(next.text);
+    expect(html).not.toContain("下一题草稿");
+    expect(html).not.toContain(unseen.text);
+    expect(html).not.toMatch(/<button|<textarea/);
+  });
+
+  it("接回后主输入答题，原草稿只在接回的题下出现一次", () => {
+    const old = row("q1", "渡口在哪？");
+    old.turnResult!.author_question = {
+      question_ref: "q1", run_id: "old", source_turn_ref: "turn-1", goal_version: 1,
+      question: old.text, options: [], provider_call_ref: "q1",
+      status: "closed", close_reason: "transferred",
+    };
+    const resumed = row("q2", old.text);
+    resumed.turnResult!.author_question = {
+      ...old.turnResult!.author_question, question_ref: "q2", origin_ref: "q1",
+      run_id: "run-1", status: "answered", close_reason: "answered",
+    };
+    const html = render([old, resumed], [], { replies: { q1: "河口老街。" } });
+    expect(html.match(/河口老街。/g)).toHaveLength(1);
+    expect(html).toContain("已收到回复");
+    expect(render([resumed], [])).not.toContain("本机回答草稿");
+  });
+
   it("does not render a committed public reply again as a live preview", () => {
     expect(count(render([row("a")], [delta(1, "a"), committed(2, "a")]))).toBe(1);
   });
@@ -115,8 +162,8 @@ describe("ConversationTimeline source handoff", () => {
 
   it("does not erase a successful reply while the terminal HTTP refresh is still pending", () => {
     const events = [delta(1, "a"), committed(2, "a"), event(3, "run_completed")];
-    expect(count(render([], events, false))).toBe(1);
-    expect(count(render([row("a")], events, false))).toBe(1);
+    expect(count(render([], events, { isRunning: false }))).toBe(1);
+    expect(count(render([row("a")], events, { isRunning: false }))).toBe(1);
   });
 
   it("keeps a committed earlier reply while cancelling or steering an unfinished call", () => {
@@ -131,7 +178,7 @@ describe("ConversationTimeline source handoff", () => {
     expect(count(html)).toBe(1);
     expect(html).not.toContain("未完成内容");
     expect(html).toContain("新的内容");
-    const cancelled = render([], [...events, event(6, "run_cancelled")], false);
+    const cancelled = render([], [...events, event(6, "run_cancelled")], { isRunning: false });
     expect(count(cancelled)).toBe(1);
     expect(cancelled).not.toContain("新的内容");
   });
@@ -147,7 +194,7 @@ describe("ConversationTimeline source handoff", () => {
     expect(narrativePreviews("session-1", "run-1", true, events, [])).toEqual([
       { providerCallRef: "a", text: "第一行\n\n    第二行", committed: false },
     ]);
-    expect(render([], events, true, true)).not.toContain("第一行");
+    expect(render([], events, { readOnlySession: true })).not.toContain("第一行");
   });
 
   it("shows a single link to the delivered original with no duplicate decision controls", () => {
@@ -177,7 +224,7 @@ describe("ConversationTimeline source handoff", () => {
     };
     const entries = new Map([[delivery.interactionId, [candidate]]]);
 
-    const running = render([delivery], [], true, false, entries);
+    const running = render([delivery], [], { adoptionsByInteraction: entries });
     expect(running).not.toContain("灯影落在石阶上。");
     expect(running.match(/查看原稿/g)).toHaveLength(1);
     expect(running).not.toContain(">采纳</button>");
@@ -194,7 +241,7 @@ describe("ConversationTimeline source handoff", () => {
         [{ ...candidate, adoption_status: "ACCEPTED", available_actions: [] }],
       ],
     ]);
-    const finished = render([delivery, final], [], false, false, resolved);
+    const finished = render([delivery, final], [], { isRunning: false, adoptionsByInteraction: resolved });
     expect(finished.match(/查看原稿/g)).toHaveLength(1);
     expect(finished).toContain("本轮回复结束。");
     expect(finished).toContain("已采纳");
@@ -207,29 +254,29 @@ describe("ConversationTimeline source handoff", () => {
     const html = render(
       [question],
       [delta(1, "a"), committed(2, "a"), event(3, "awaiting_author")],
-      false,
+      { isRunning: false },
     );
     expect(count(html)).toBe(1);
     expect(html.match(/请确定方向/g)).toHaveLength(1);
   });
   it("uses actual work facts for an empty conversation instead of assuming a new novel", () => {
     const existing = { ...emptyOverview, volumes: 1, volume_positions: 1, chapters: 4, chapter_positions: 4, chapters_with_prose: 4 };
-    const continued = render([], [], false, false, new Map(), existing, 2);
+    const continued = render([], [], { isRunning: false, workOverview: existing, pendingCount: 2 });
     expect(continued).toContain("继续《合成作品》的创作");
     expect(continued).toContain("梳理创作进度");
     expect(continued).toContain("回看之前的稿件");
     expect(continued).not.toContain("讨论故事开篇");
 
-    const pendingOnly = render([], [], false, false, new Map(), emptyOverview, 1);
+    const pendingOnly = render([], [], { isRunning: false, pendingCount: 1 });
     expect(pendingOnly).toContain("继续《合成作品》的创作");
     expect(pendingOnly).toContain("回看之前的稿件");
     expect(pendingOnly).not.toContain("讨论故事开篇");
 
-    const fresh = render([], [], false);
+    const fresh = render([], [], { isRunning: false });
     expect(fresh).toContain("讨论故事开篇");
     expect(fresh).not.toContain("回看之前的稿件");
 
-    const unknown = render([], [], false, false, new Map(), null, null);
+    const unknown = render([], [], { isRunning: false, workOverview: null, pendingCount: null });
     expect(unknown).not.toContain("讨论故事开篇");
     expect(unknown).toContain("梳理创作进度");
   });

@@ -517,6 +517,7 @@ export const WORKBENCH = {
   recheckQuestion: "重新核对",
   recheckHint: "会按当前作品和原来的要求再核对一次。未发的意见不会自动提交。",
   unsentReply: "未发送的回答",
+  localReplyDraft: "本机回答草稿",
   skipQuestion: "跳过本题",
   skipQuestionHint: "先回答下一题，这一题仍保留。",
   authorQuestionAnswered: "已收到回复",

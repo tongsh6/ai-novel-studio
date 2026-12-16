@@ -29,12 +29,15 @@ function readingAnchor(area: HTMLDivElement) {
   return null;
 }
 
-// 提问的操作和等待状态只在底部出现。已回答的原话仍留在过程里。
-function inConversation(message:ChatMessageFromTranscript, current?:string|null){
-  const result=message.turnResult;
-  if(result?.agent_run?.transition_reason?.code==="author_decision_required")return false;
-  const question=result?.author_question;
-  return !question || (question.close_reason!=="transferred" && question.close_reason!=="covered" && !(question.status==="open"&&question.run_id===current));
+// 已接回的题在新记录下沿用原草稿。退出等待的题只能回看，不能再提交。
+function inConversation(message: ChatMessageFromTranscript, current: string | null, reply?: string) {
+  const result = message.turnResult;
+  if (result?.agent_run?.transition_reason?.code === "author_decision_required") return false;
+  const question = result?.author_question;
+  if (!question) return true;
+  if (question.close_reason === "transferred") return false;
+  if (question.close_reason === "covered") return !!reply;
+  return question.status !== "open" || question.run_id !== current;
 }
 
 export interface ConversationTimelineProps {
@@ -57,6 +60,7 @@ export interface ConversationTimelineProps {
   hasOlderPages: boolean;
   fetchingOlder: boolean;
   messages: ChatMessageFromTranscript[];
+  replies?: Readonly<Record<string, string>>;
   adoptionsByInteraction: Map<string, AdoptionInboxEntry[]>;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   isRunning: boolean;
@@ -90,6 +94,7 @@ export function ConversationTimeline({
   hasOlderPages,
   fetchingOlder,
   messages,
+  replies,
   adoptionsByInteraction,
   inQuestion,
   draftSources,
@@ -238,53 +243,77 @@ export function ConversationTimeline({
           />
         )}
 
-        {messages.filter((msg) => {
-          if (readOnlySession) return true;
-          if (!inConversation(msg, interruptedRunId ?? runtimeRunId)) return false;
-          if (!inQuestion || msg.text || msg.turnResult?.work_decisions) return true;
-          return !adoptionsByInteraction.get(msg.interactionId)?.length || entriesFor(msg.interactionId).length > 0;
-        }).map((msg) => (
-          <div
-            key={msg.interactionId}
-            id={`discussion-${msg.interactionId}`}
-            className={styles.messageGroup}
-          >
-            <div className={msg.role === "user" ? styles.userMsg : styles.assistantMsg}>
-              <div className={styles.role}>
-                {msg.role === "user"
-                  ? WORKBENCH.authorRoleLabel
-                  : (msg.turnResult?.work_decisions && !msg.text) || msg.turnResult?.status === "failed" ||
-                      msg.turnResult?.status === "cancelled" ||
-                      (msg.turnResult?.agent_run?.transition_reason &&
-                        !msg.turnResult.assistant_message.provider_call_ref)
-                    ? WORKBENCH.creationSystemNotice
-                    : WORKBENCH.creationAssistantLabel}
-              </div>
-              {msg.text !== "" && (
-                <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-                  <MarkdownText text={msg.text} />
+        {messages.map((msg) => {
+          const question = msg.turnResult?.author_question;
+          const reply =
+            question && question.status !== "open" && question.close_reason !== "transferred"
+              ? replies?.[question.origin_ref ?? question.question_ref]
+              : undefined;
+          if (!readOnlySession && !inConversation(msg, interruptedRunId ?? runtimeRunId, reply))
+            return null;
+          const entries = entriesFor(msg.interactionId);
+          if (
+            !readOnlySession && inQuestion && !msg.text && !msg.turnResult?.work_decisions &&
+            adoptionsByInteraction.get(msg.interactionId)?.length && !entries.length
+          ) return null;
+          return (
+            <div
+              key={msg.interactionId}
+              id={`discussion-${msg.interactionId}`}
+              className={styles.messageGroup}
+            >
+              <div className={msg.role === "user" ? styles.userMsg : styles.assistantMsg}>
+                <div className={styles.role}>
+                  {msg.role === "user"
+                    ? WORKBENCH.authorRoleLabel
+                    : (msg.turnResult?.work_decisions && !msg.text) || msg.turnResult?.status === "failed" ||
+                        msg.turnResult?.status === "cancelled" ||
+                        (msg.turnResult?.agent_run?.transition_reason &&
+                          !msg.turnResult.assistant_message.provider_call_ref)
+                      ? WORKBENCH.creationSystemNotice
+                      : WORKBENCH.creationAssistantLabel}
                 </div>
-              )}
-              {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
-              {msg.turnResult?.author_question?.status === "answered" && (
-                <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
-              )}
-              {msg.turnResult?.author_question?.status === "closed" && (
-                <div className={styles.role}>{msg.turnResult.author_question.close_reason === "deferred"
-                  ? WORKBENCH.authorQuestionDeferred : WORKBENCH.authorQuestionClosed}</div>
-              )}
+                {msg.text !== "" && (
+                  <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
+                    <MarkdownText text={msg.text} />
+                  </div>
+                )}
+                {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
+                {question?.status === "answered" && (
+                  <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
+                )}
+                {question?.status === "closed" && (
+                  <div className={styles.role}>{question.close_reason === "deferred"
+                    ? WORKBENCH.authorQuestionDeferred : WORKBENCH.authorQuestionClosed}</div>
+                )}
+                {question && reply && (
+                  <details className={styles.reviewContext}>
+                    <summary>{WORKBENCH.localReplyDraft}</summary>
+                    {question.options.length > 0 && (
+                      <ul>
+                        {question.options.map((option) => (
+                          <li key={option.value}>
+                            {option.label}{option.effect && ` · ${option.effect}`}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className={styles.reply}>{reply}</div>
+                  </details>
+                )}
+              </div>
+              <AdoptionCards
+                draftSources={draftSources}
+                entries={entries}
+                channel={channel}
+                workId={workId}
+                readOnly
+                disabled={!factsReady}
+                onReview={onReview}
+              />
             </div>
-            <AdoptionCards
-              draftSources={draftSources}
-              entries={entriesFor(msg.interactionId)}
-              channel={channel}
-              workId={workId}
-              readOnly
-              disabled={!factsReady}
-              onReview={onReview}
-            />
-          </div>
-        ))}
+          );
+        })}
 
         {previews.map((preview) => (
           <div key={preview.providerCallRef} className={styles.assistantMsg}>
