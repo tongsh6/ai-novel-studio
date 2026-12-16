@@ -1277,9 +1277,9 @@ defmodule NovelApplication.AuthoringAgent do
        ) do
     request = request_scope(state)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
-    rejected = AgentTools.rejected_calls(actual_request, call_blocks, permitted)
+    {execution_calls, rejected} = AgentTools.prepare_calls(actual_request, call_blocks, permitted)
     conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
-    new_question_count = AgentTools.question_count(call_blocks)
+    new_question_count = AgentTools.question_count(execution_calls)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
     admitted =
@@ -1296,8 +1296,8 @@ defmodule NovelApplication.AuthoringAgent do
       })
 
     {state, obs_blocks, artifacts, questions, wait} =
-      Enum.reduce(call_blocks, {state, [], [], [], nil}, fn tc,
-                                                            {acc_state, obs, arts, qs, wait} ->
+      Enum.reduce(execution_calls, {state, [], [], [], nil}, fn tc,
+                                                                {acc_state, obs, arts, qs, wait} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 

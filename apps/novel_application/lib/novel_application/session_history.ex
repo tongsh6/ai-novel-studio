@@ -185,16 +185,22 @@ defmodule NovelApplication.SessionHistory do
         %{requires: :prose_target} = spec ->
           request
           |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec), internal)
-          |> Enum.map(&NovelApplication.ProseInput.offer_materials(&1, request))
+          |> Enum.map(&offer_prose(&1, request))
 
         %{name: "propose_prose"} = spec ->
-          [NovelApplication.ProseInput.offer_materials(spec, request)]
+          [offer_prose(spec, request)]
 
         spec ->
           [spec]
       end)
 
     %{request | tools: tools}
+  end
+
+  defp offer_prose(spec, request) do
+    spec
+    |> NovelApplication.ProseInput.offer_materials(request)
+    |> NovelApplication.ProseCorrection.offer(prose_corrections(request))
   end
 
   # 重投影实际读页或压缩窗口时，保留原目录给出的等待权限。
@@ -298,7 +304,23 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "只从本次创作请求实际可见的闭合调用取得试稿，绝不从提案、作者文字或历史摘要推测。"
-  def prose_drafts(%RequestIR{supply: %{}, run: run} = request) do
+  def prose_drafts(request) do
+    for {_, %{"purpose" => "draft"} = args,
+         %{status: "ok", content: %{"material_kind" => "internal_prose", "draft_ref" => ref}} =
+           obs} <- prose_exchanges(request),
+        ref == RequestIR.Observation.identity(obs),
+        into: %{},
+        do: {ref, {Map.delete(args, "purpose"), RequestIR.Observation.source_version(obs)}}
+  end
+
+  def prose_corrections(request) do
+    NovelApplication.ProseCorrection.pending(
+      prose_exchanges(request),
+      supplied_formal_context_basis(request)
+    )
+  end
+
+  defp prose_exchanges(%RequestIR{supply: %{}, run: run} = request) do
     keys = [:work_id, :session_id, :run_id, :parent_turn_ref]
     scope = Map.take(run, keys)
 
@@ -320,17 +342,11 @@ defmodule NovelApplication.SessionHistory do
           type: "tool_call",
           name: "propose_prose",
           call_id: id,
-          arguments: %{"purpose" => "draft"} = args
+          arguments: args
         } <- calls,
-        %{
-          type: "observation",
-          call_id: ^id,
-          status: "ok",
-          content: %{"material_kind" => "internal_prose", "draft_ref" => ref}
-        } = obs <- results,
-        ref == RequestIR.Observation.identity(obs),
-        into: %{},
-        do: {ref, {Map.delete(args, "purpose"), RequestIR.Observation.source_version(obs)}}
+        is_map(args),
+        %{type: "observation", call_id: ^id} = obs <- results,
+        do: {a.run_sequence, args, obs}
   end
 
   @doc "Actual supplied native proposal receipts, bound to their canonical source."

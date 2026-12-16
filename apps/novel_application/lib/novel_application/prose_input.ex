@@ -37,7 +37,7 @@ defmodule NovelApplication.ProseInput do
   def spec(%{"selection" => selection}, can_confirm) when is_map(selection) do
     %{
       name: "propose_prose",
-      schema_version: "propose_prose/selection-v3",
+      schema_version: "propose_prose/selection-v4",
       description:
         "底稿、版本和选段已由作者操作确定。选段内容字段为 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
           @revision_basis,
@@ -269,7 +269,7 @@ defmodule NovelApplication.ProseInput do
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v13",
+      schema_version: "propose_prose/v14",
       description:
         "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>

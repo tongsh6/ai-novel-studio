@@ -16,6 +16,7 @@ defmodule NovelApplication.AgentTools do
     CreativeMaterialBasis,
     LaterQuestion,
     OutlineTool,
+    ProseCorrection,
     ProseInput,
     ProseTool,
     QuestionWait,
@@ -231,6 +232,44 @@ defmodule NovelApplication.AgentTools do
     ] ++ QuestionWait.specs(open_refs)
   end
 
+  @doc "校验原始调用后，只在执行批次还原补正。题数与实际授权按还原后的请求核对。"
+  def prepare_calls(request, calls, permitted) do
+    rejected = rejected_calls(request, calls, permitted)
+
+    patches =
+      for %{name: "propose_prose", arguments: %{"correction_of" => ref}, call_id: id} <- calls,
+          not Map.has_key?(rejected, id),
+          do: ref
+
+    if patches == [] do
+      {calls, rejected}
+    else
+      pending = SessionHistory.prose_corrections(request)
+      counts = Enum.frequencies(patches)
+      specs = RequestIR.Tools.tool_specs(request)
+
+      Enum.map_reduce(calls, rejected, fn
+        %{name: "propose_prose", arguments: %{"correction_of" => ref} = patch, call_id: id} = call,
+        errors
+        when not is_map_key(errors, id) ->
+          if counts[ref] == 1 and Map.has_key?(pending, ref) do
+            effective = %{call | arguments: ProseCorrection.restore(pending, patch)}
+
+            case NovelCommon.Contracts.ToolArgumentSchema.validate(effective, specs) do
+              :ok -> {effective, errors}
+              error -> {effective, Map.put(errors, id, rejection(effective, error, permitted))}
+            end
+          else
+            result = error_result(id, "未交稿。请只引用一份本次可核实的失败输入，同一稿一次只补正一笔。", :invalid_correction)
+            {call, Map.put(errors, id, result)}
+          end
+
+        call, errors ->
+          {call, errors}
+      end)
+    end
+  end
+
   @doc "在任何业务准备之前核对本次输入。原批次仍用于权限、冲突和题数判定。"
   def rejected_calls(request, calls, permitted \\ :all) do
     specs = RequestIR.Tools.tool_specs(request)
@@ -281,7 +320,12 @@ defmodule NovelApplication.AgentTools do
     error_result(call.call_id, message, code)
     |> update_in(
       [:observation, :content],
-      &Map.merge(&1, %{"tool" => call.name, "errors" => errors})
+      fn content ->
+        ProseCorrection.feedback(
+          call,
+          Map.merge(content, %{"tool" => call.name, "errors" => errors})
+        )
+      end
     )
   end
 
@@ -890,7 +934,7 @@ defmodule NovelApplication.AgentTools do
     material = fn obs ->
       obs
       |> Map.take([:status, :source_refs, :coverage, :omissions, :next_offset, :content])
-      |> Map.update!(:content, &Map.delete(&1, "progress_feedback"))
+      |> Map.update!(:content, &Map.drop(&1, ~w(progress_feedback correction_ref)))
       |> NovelCommon.RequestIR.json_value()
     end
 
