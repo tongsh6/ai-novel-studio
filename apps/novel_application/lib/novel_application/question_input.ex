@@ -31,7 +31,7 @@ defmodule NovelApplication.QuestionInput do
   def valid_wait?(_), do: false
 
   # 历史交付记录不是当前待决定的证明。排除已决项。实际执行还会按原件复核版本和动作。
-  def supply(request, receipts, resolved) do
+  def supply(request, receipts, resolved, can_wait) do
     from_receipts = for r <- receipts, r.artifact_ref not in resolved, do: r.artifact_ref
 
     from_reads =
@@ -44,7 +44,7 @@ defmodule NovelApplication.QuestionInput do
           ref not in resolved,
           do: ref
 
-    spec(Enum.uniq(from_receipts ++ from_reads))
+    spec(Enum.uniq(from_receipts ++ from_reads), can_wait)
   end
 
   defp materials("pending", %{
@@ -76,7 +76,7 @@ defmodule NovelApplication.QuestionInput do
 
   def allowed?(_, _), do: false
 
-  def spec(refs \\ []) do
+  def spec(refs, can_wait) do
     candidate_help =
       if refs == [],
         do: "需对待定稿件发题时先查 pending 或取得本次交付回执。",
@@ -119,29 +119,46 @@ defmodule NovelApplication.QuestionInput do
             "description" => "仅限需要作者阅读或决定的待定稿件。普通讨论省略。"
           })
 
+    schema = %{
+      "type" => "object",
+      "properties" => properties,
+      "required" => ~w(mode delivery question),
+      "additionalProperties" => false
+    }
+
     %{
       name: @name,
       schema_version: "ask_author/v7",
       description:
-        "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。交稿时请确认直接用 propose_prose。重提原事项带已读 later_ref。" <>
-          candidate_help,
-      input_schema: %{
-        "type" => "object",
-        "properties" => properties,
-        "required" => ~w(mode delivery question),
-        "additionalProperties" => false,
-        "oneOf" => [
-          %{
-            "properties" => %{"mode" => %{"enum" => [@register]}},
-            "not" => %{"required" => ["after_answer"]}
-          },
-          %{
-            "properties" => %{"mode" => %{"enum" => [@immediate]}},
-            "required" => ["after_answer"]
-          }
-        ]
-      }
+        "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。重提原事项带已读 later_ref。" <>
+          mode_help(can_wait) <> candidate_help,
+      input_schema: wait_schema(schema, can_wait)
     }
+  end
+
+  defp mode_help(false), do: "已在等答。能按作者补充直接修改时，继续改稿。只在确有新决定时登记独立问题。"
+
+  defp mode_help(true),
+    do:
+      "多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。随稿请求确认直接用 propose_prose。"
+
+  defp wait_schema(schema, false) do
+    schema
+    |> update_in(["properties"], &Map.delete(&1, "after_answer"))
+    |> put_in(["properties", "mode"], %{"type" => "string", "enum" => [@register]})
+  end
+
+  defp wait_schema(schema, true) do
+    Map.put(schema, "oneOf", [
+      %{
+        "properties" => %{"mode" => %{"enum" => [@register]}},
+        "not" => %{"required" => ["after_answer"]}
+      },
+      %{
+        "properties" => %{"mode" => %{"enum" => [@immediate]}},
+        "required" => ["after_answer"]
+      }
+    ])
   end
 
   defp replies_schema(refs) do

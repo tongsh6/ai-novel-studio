@@ -1004,7 +1004,10 @@ defmodule NovelApplication.AuthoringAgent do
       open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
       tools =
-        LaterQuestion.tools(request, AgentTools.specs(request.material_reference, open_refs))
+        LaterQuestion.tools(
+          request,
+          AgentTools.specs(request.material_reference, open_refs, request)
+        )
 
       ir = SessionHistory.build_request_ir(scope, messages, tools)
 

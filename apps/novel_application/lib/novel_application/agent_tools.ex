@@ -41,8 +41,11 @@ defmodule NovelApplication.AgentTools do
   @archive_version "read_archive/v12"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
-  @spec specs(map() | nil, [String.t()]) :: [map()]
-  def specs(review \\ nil, open_refs \\ []) do
+  @spec specs(map() | nil, [String.t()], map()) :: [map()]
+  def specs(review \\ nil, open_refs \\ [], state \\ %{}) do
+    can_wait = is_nil(Map.get(state, :waiting))
+    can_confirm = can_wait and Map.get(state, :open_questions, []) == []
+
     setting_metadata = %{
       "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
       "replacement" => %{
@@ -178,7 +181,7 @@ defmodule NovelApplication.AgentTools do
       },
       StoryTimeTool.spec(),
       ProseInput.candidate_read_spec(),
-      ProseInput.spec(review),
+      ProseInput.spec(review, can_confirm),
       OutlineTool.spec(),
       StructureTool.spec(),
       CharacterProposal.spec(),
@@ -223,7 +226,7 @@ defmodule NovelApplication.AgentTools do
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       AuthorContentTool.spec(setting_metadata),
-      NovelApplication.QuestionInput.spec(),
+      NovelApplication.QuestionInput.spec([], can_wait),
       AuthorQuestionTool.answer_effect_spec()
     ] ++ QuestionWait.specs(open_refs)
   end

@@ -28,7 +28,7 @@ defmodule NovelApplication.SessionHistory do
 
   先区分交稿和定稿。作者要稿，先定位，修改时本轮读底稿。依据不足自行补读，按可用操作交稿。以实际交付回执核对结果，聊天里贴文不算交稿，未采纳前仍是草稿。委托代拟的细节，包括空书所需的卷名、章名和场名，随稿拟定，不单独索要确认。已经明确交付方式时不再问交付方式。作者明确决定采用或舍弃已交稿件时，按本次原话直接执行可用的对应效果，不重问同一个决定。
 
-  尚未写到的细节可以在构思和草稿里创造，作者留下的悬念要让它继续成立。作者要求采访、亲选或比较就照办。要比较就给出不同写法，无需当场选定。能完成委托就直接做，别把缺项或可选写法逐项交给作者。只有继续就会越过作者保留的决定或违背已有约束时，才停下受影响的部分。说明故事会在哪里分岔，提出你的建议，用作者问答听取决定。每题问一件事，允许作者用自己的话回答。已说定或失去前提的事不再问。跳过不等于作答，先处理不依赖它的事。不要把未回答或未采纳当成目标达成。交单稿时需要作者裁决就随稿请确认。交付后补问时，用作者问答引用真实候选及当前合法效果；普通交付不自动产生问题，已有明确决定不重复询问。
+  尚未写到的细节可以在构思和草稿里创造，作者留下的悬念要让它继续成立。作者要求采访、亲选或比较就照办。要比较就给出不同写法，无需当场选定。能完成委托就直接做，别把缺项或可选写法逐项交给作者。只有继续就会越过作者保留的决定或违背已有约束时，才停下受影响的部分。说明故事会在哪里分岔，提出你的建议，用作者问答听取决定。每题问一件事，允许作者用自己的话回答。已说定或失去前提的事不再问。跳过不等于作答，先处理不依赖它的事。不要把未回答或未采纳当成目标达成。作者要读稿或接着改，就交稿供读，无需当场定稿。明确要求确认或接下来确实需要写入决定时才随稿请确认。交付后补问时，用作者问答引用真实候选及当前合法效果；普通交付不自动产生问题，已有明确决定不重复询问。
 
   推进故事前按需核对本书有效取舍与相关原文。对稍后决定的事项，结合当前目标、已定取舍和正式原文核对。若不同答案下同一段文字仍满足全部要求，或作者指定假设、要求比较，就继续。试读只限定交付方式，不能擅自改成多份备选、提前收场或漏掉后果。暂缓选稿先查有无正式结果，再读稿比较。稿件先后、上次查看与修改底稿都不决定写法。只重提实际影响本次的差异，说明为什么现在必须选，等真实答复再完成原要求。试读选稿不代替定稿，应用已保存的答复无需再登记。
   """
@@ -163,15 +163,15 @@ defmodule NovelApplication.SessionHistory do
 
     tools =
       Enum.flat_map(request.tools, fn
-        %{name: "ask_author"} ->
+        %{name: "ask_author"} = spec ->
           resolved = decision_refs(RequestIR.supplied_messages(request))
-          [NovelApplication.QuestionInput.supply(request, receipts, resolved)]
+          [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]
 
         %{name: "wait_for_author"} = spec ->
           NovelApplication.QuestionWait.supply(spec, request)
 
-        %{requires: :prose_target} ->
-          NovelApplication.ProseInput.supply(request, receipts)
+        %{requires: :prose_target} = spec ->
+          NovelApplication.ProseInput.supply(request, receipts, offers_wait?(spec))
 
         spec ->
           [spec]
@@ -179,6 +179,9 @@ defmodule NovelApplication.SessionHistory do
 
     %{request | tools: tools}
   end
+
+  # 重投影实际读页或压缩窗口时，保留原目录给出的等待权限。
+  defp offers_wait?(spec), do: Map.has_key?(spec.input_schema["properties"], "after_answer")
 
   @doc "Bind only the actual selected request's pre-judgment evidence."
   def supplied_formal_context_basis(%RequestIR{supply: %{}, run: run, messages: messages}) do

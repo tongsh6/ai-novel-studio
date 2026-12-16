@@ -23,17 +23,22 @@ defmodule NovelApplication.ProseInput do
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
   @delivery_fields @delivery_required ++ ~w(after_answer)
-  @delivery_help "交稿填 purpose=deliver。只交稿填 request_confirmation=false，省略 after_answer。请作者裁决本稿填 true，并用 after_answer 明确答后是否还需要你继续工作。应用随稿等待，无需另行发题或等待。"
+  @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否正式采用才填 true 并指定 after_answer，应用随稿等待，无需另行发题。"
   @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
-  def spec(review \\ nil)
+  defp delivery_help(true), do: @delivery_help
 
-  def spec(%{"selection" => selection}) when is_map(selection) do
+  defp delivery_help(false),
+    do: "已有待答问题。可交稿供读，填 purpose=deliver、request_confirmation=false，不再发起等待。"
+
+  def spec(review \\ nil, can_confirm \\ true)
+
+  def spec(%{"selection" => selection}, can_confirm) when is_map(selection) do
     %{
       name: "propose_prose",
       schema_version: "propose_prose/selection-v2",
       description:
         "底稿、版本和选段已由作者操作确定。选段内容字段为 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
-          @revision_basis <> @delivery_help,
+          @revision_basis,
       input_schema:
         object(
           %{
@@ -43,14 +48,14 @@ defmodule NovelApplication.ProseInput do
           },
           @selection_fields
         )
-        |> delivery_schema()
+        |> delivery_schema(can_confirm)
     }
   end
 
-  def spec(_), do: proposal(@mode_fields, ProseCreation.target_fields())
+  def spec(_, can_confirm), do: proposal(@mode_fields, ProseCreation.target_fields(), can_confirm)
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts) do
+  def supply(request, receipts, can_confirm \\ true) do
     visible = Observation.usable_observations(request)
 
     chapters =
@@ -83,7 +88,7 @@ defmodule NovelApplication.ProseInput do
         {mode, _, _} -> mode in edits
       end)
 
-    if modes == [], do: [], else: [proposal(modes, targets)]
+    if modes == [], do: [], else: [proposal(modes, targets, can_confirm)]
   end
 
   # 本章追加要有末页，整稿替换要读全同一版，局部修订只绑定实际读过的段落。
@@ -158,7 +163,7 @@ defmodule NovelApplication.ProseInput do
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
   defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
 
-  defp proposal(operations, targets) do
+  defp proposal(operations, targets, can_confirm) do
     fields = %{
       "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
       "target" => creation_target_schema(targets),
@@ -216,7 +221,9 @@ defmodule NovelApplication.ProseInput do
     modes =
       Enum.map(operations, fn {mode, required, optional} ->
         required = @common_required ++ required
-        allowed = required ++ optional ++ @delivery_fields
+
+        allowed =
+          required ++ optional ++ if(can_confirm, do: @delivery_fields, else: @delivery_required)
 
         object(
           Map.new(allowed, &{&1, %{}})
@@ -233,22 +240,35 @@ defmodule NovelApplication.ProseInput do
         "只交正文候选，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。已有章先 read_chapter 取 chapter_id 和 base_hash，排版用 formatting=true。改候选先读 read_prose_candidate。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
-          @revision_basis <> @delivery_help,
+          @revision_basis,
       input_schema:
-        object(fields, @common_required) |> Map.put("anyOf", modes) |> delivery_schema()
+        object(fields, @common_required)
+        |> Map.put("anyOf", modes)
+        |> delivery_schema(can_confirm)
     }
   end
 
-  defp delivery_schema(schema) do
+  defp delivery_schema(schema, can_confirm) do
     fields = %{
       "purpose" => %{"type" => "string", "enum" => ["deliver"]},
-      "request_confirmation" => %{"type" => "boolean"},
-      "after_answer" => NovelApplication.QuestionWait.after_answer_schema()
+      "request_confirmation" => %{
+        "type" => "boolean",
+        "description" => delivery_help(can_confirm)
+      }
     }
 
     schema
     |> Map.update!("properties", &Map.merge(&1, fields))
     |> Map.update!("required", &(&1 ++ @delivery_required))
+    |> confirmation_schema(can_confirm)
+  end
+
+  defp confirmation_schema(schema, false),
+    do: put_in(schema, ["properties", "request_confirmation", "enum"], [false])
+
+  defp confirmation_schema(schema, true) do
+    schema
+    |> put_in(["properties", "after_answer"], NovelApplication.QuestionWait.after_answer_schema())
     |> Map.put("oneOf", [
       %{
         "properties" => %{"request_confirmation" => %{"enum" => [true]}},

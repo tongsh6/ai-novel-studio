@@ -2790,6 +2790,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   test "supplement while waiting keeps the original goal and question, replays once and still allows cancellation",
        %{work: work} do
+    {:ok, %{chapter_id: chapter}} =
+      adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", "他攥紧了票。"))
+
     {:ok, calls} = Agent.start_link(fn -> 0 end)
 
     Stub.set_handler(fn ir ->
@@ -2805,6 +2808,17 @@ defmodule NovelApplication.AuthoringAgentTest do
           refute Jason.encode!(ir.messages) =~ "superseded"
           assert Jason.encode!(ir.messages) =~ "调整方向"
           assert ir.run.goal["text"] == "讨论方向"
+          read = %{name: "read_chapter", id: "review", arguments: %{"chapter_id" => chapter}}
+          {:ok, %{content: "", tool_calls: [read]}}
+
+        3 ->
+          ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+          prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+          assert ask.input_schema["properties"]["mode"]["enum"] == ["register"]
+          assert prose.input_schema["properties"]["request_confirmation"]["enum"] == [false]
+          refute Map.has_key?(ask.input_schema["properties"], "after_answer")
+          refute Map.has_key?(prose.input_schema["properties"], "after_answer")
+          refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
           {:ok, %{content: "可以，先聊聊方向。", tool_calls: []}}
 
         _ ->
@@ -2840,7 +2854,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       for row <- transcript, %{"author_question" => q} <- [row.turn_result], do: q["close_reason"]
 
     assert closed == ["cancelled"]
-    assert Agent.get(calls, & &1) == 2
+    assert Agent.get(calls, & &1) == 3
   end
 
   test "同组尚在备题时不能抢先把第一题送入下一次模型请求", %{work: work} do
