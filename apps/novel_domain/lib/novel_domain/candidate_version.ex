@@ -102,15 +102,17 @@ defmodule NovelDomain.CandidateVersion do
 
   def new_character_fields(attrs), do: Map.put_new(attrs, "aliases", [])
 
-  defp revision(%{
-         "artifact_ref" => ref,
-         "base_hash" => hash,
-         "source_session_id" => session,
-         "source_turn_ref" => turn,
-         "source_tool_result_ref" => call
-       }) do
+  defp revision(
+         %{
+           "artifact_ref" => ref,
+           "base_hash" => hash,
+           "source_session_id" => session,
+           "source_turn_ref" => turn,
+           "source_tool_result_ref" => call
+         } = revision
+       ) do
     if Enum.all?([session, turn, call], &(is_binary(&1) and &1 != "")),
-      do: {ref, session, turn, call, hash}
+      do: {ref, session, turn, call, get_in(revision, ["edit_source", "original_hash"]) || hash}
   end
 
   defp revision(_), do: nil

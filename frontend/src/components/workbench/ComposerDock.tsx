@@ -12,6 +12,7 @@ import type {
   CreationTarget,
   QuestionWait,
   ProseEdit,
+  MaterialReference,
 } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
@@ -19,7 +20,7 @@ import { isImeComposing } from "../../lib/ime";
 import { Banner, Button, IconButton } from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
 import { MaterialReader, type ReaderContext } from "./MaterialReader";
-import { availableMaterial, label } from "../../lib/manuscript";
+import { availableMaterial, label, materialReference } from "../../lib/manuscript";
 import styles from "./ComposerDock.module.css";
 
 type QuestionAction = NonNullable<WireTurnResult["available_actions"]>[number];
@@ -62,7 +63,7 @@ export interface ComposerDockProps {
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
     text: string;
-  }) => void;
+  }, material?: MaterialReference) => void;
   onCancel: () => void;
 }
 
@@ -140,9 +141,7 @@ export function ComposerDock({
     folded && folded.question === ref && questionRefs.includes(folded.reading)
       ? folded.reading
       : questionRefs[0];
-  const material = controller?.material;
-  const attached = material && availableMaterial(material, draftSources);
-  const sendDisabled = (!!material && !attached) || !canSend || sending || isCancelling || !inputText.trim();
+  const [excluded, setExcluded] = useState<string>();
   const entry = questionRefs.length === 1 ? draftSources?.get(questionRefs[0]) : undefined;
   const draft = entry && controller?.pages[entry.artifact_id]?.edit;
   const prose = entry && controller && typeof entry.payload?.body === "string" &&
@@ -151,9 +150,23 @@ export function ComposerDock({
         body: entry.payload.body,
         draft: typeof draft === "string" ? draft : undefined,
         change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
+        quote: (range: [number, number], body: string) => {
+          controller.attach(materialReference(entry, range, body));
+        },
       }
     : undefined;
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
+  // 显式引用优先。只有本题正在修改的正文可以随主消息发送，题内回复独立。
+  const material = controller?.material;
+  const edit = !material && prose?.draft !== undefined && prose.draft !== prose.body
+    ? prose.draft : undefined;
+  const includeEdit = edit !== undefined && excluded !== ref;
+  const attached = material && availableMaterial(material, draftSources);
+  const sendDisabled = (!!material && !attached) || (includeEdit && !edit?.trim()) ||
+    !canSend || sending || isCancelling || !inputText.trim();
+  const sendMain = () => onSend(undefined,
+    includeEdit && entry ? materialReference(entry, undefined, edit) : material,
+  );
 
   return (
     <div className={styles.dock} data-reading={!!reading}>
@@ -283,11 +296,21 @@ export function ComposerDock({
         )}
 
         <div className={styles.composerCard}>
+          {edit !== undefined && (
+            <div className={styles.attachment}>
+              <label>
+                <input type="checkbox" checked={includeEdit}
+                  onChange={(event) => setExcluded(event.target.checked ? undefined : ref)} />
+                {MATERIALS.sendEdit}
+              </label>
+            </div>
+          )}
           {material && controller && (
             <div className={styles.attachment}>
               <span>
                 {attached
-                  ? label(attached) + (material.byte_range ? " · " + MATERIALS.excerpt : "")
+                  ? [label(attached), material.edited_content && MATERIALS.edited,
+                      material.byte_range && MATERIALS.excerpt].filter(Boolean).join(" · ")
                   : MATERIALS.unavailable}
               </span>
               {attached && (
@@ -314,6 +337,7 @@ export function ComposerDock({
           )}
           <textarea
             ref={composerRef}
+            aria-label={MATERIALS.composerLabel}
             aria-describedby={positionHint ? positionHintId : undefined}
             className={styles.inputBox}
             rows={2}
@@ -328,7 +352,7 @@ export function ComposerDock({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
                 event.preventDefault();
-                if (!sendDisabled) onSend();
+                if (!sendDisabled) sendMain();
               }
             }}
           />
@@ -370,7 +394,7 @@ export function ComposerDock({
                 loading={sending}
                 disabled={sendDisabled}
                 leadingIcon={<Send size={13} aria-hidden="true" />}
-                onClick={() => onSend()}
+                onClick={sendMain}
               >
                 {runLive ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
               </Button>

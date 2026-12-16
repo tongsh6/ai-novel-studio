@@ -1937,7 +1937,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   test "作者划定范围时由应用绑定段落和字节，模型只交选段的新写法", %{work: work} do
     alias NovelCommon.RequestIR
-    original = "纸。\r\n还给他。\r\n还给他。\r\n完。"
+    original = "最初一稿。\r\n还给他。\r\n完。"
+    edited = "纸。\r\n还给他。\r\n还给他。\r\n完。"
 
     {row, action} =
       NovelPersistence.DataCase.propose_fixture(
@@ -1956,6 +1957,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       "candidate_ref" => ref,
       "source_turn_ref" => row.turn_id,
       "read_only" => false,
+      "edited_content" => edited,
       "byte_range" => [start, start + byte_size("给他")]
     }
 
@@ -2710,6 +2712,142 @@ defmodule NovelApplication.AuthoringAgentTest do
     test "unified author question commits only authorized real prose: #{mode}", %{work: work} do
       assert_unified_question_effect(work, unquote(mode))
     end
+  end
+
+  for target <- [:main_edit, :discussed_edit, :original] do
+    test "主输入明确采用实际指定的版本，漏传版本时零写入 #{target}", %{work: work} do
+      verify_sent_version(work, unquote(target))
+    end
+  end
+
+  defp verify_sent_version(work, target) do
+    alias NovelCommon.RequestIR
+    alias NovelDomain.ProseCandidate
+    original = "老周把船票从兜里摸出来。\n风停了。"
+    edited = "老周的袖口缝着一粒青瓷纽扣。\n风停了。"
+    expected = if target == :original, do: original, else: edited
+    decision = if target == :original, do: "改用最初交付原稿写入第一章。", else: "只采用手改版，写入第一章。"
+    hash = ProseCandidate.body_hash(expected)
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      [draft | _] = SessionHistory.proposal_receipts(ir) ++ [nil]
+      ref = draft && draft.artifact_ref
+
+      args = %{
+        "artifact_ref" => ref,
+        "action_type" => "accept",
+        "author_input_ref" => "author_input:decision",
+        "decision_quote" => decision
+      }
+
+      call = fn id, name, input -> [%{id: id, name: name, arguments: input}] end
+
+      calls =
+        cond do
+          "commit" in ids ->
+            assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
+            []
+
+          "read" in ids ->
+            assert Enum.any?(RequestIR.Observation.usable_observations(ir), fn obs ->
+                     obs.call_id == "read" and obs.content["base_hash"] == hash and
+                       hd(obs.content["segments"])["text"] == hd(String.split(expected, "\n"))
+                   end)
+
+            call.("commit", "apply_author_answer", Map.put(args, "candidate_base_hash", hash))
+
+          "missing" in ids and target == :main_edit and "mismatch" not in ids ->
+            assert ReadingProjectionService.chapter_directory(work.id) == []
+
+            call.(
+              "mismatch",
+              "apply_author_answer",
+              Map.put(args, "candidate_base_hash", ProseCandidate.body_hash(original))
+            )
+
+          "missing" in ids ->
+            if target == :main_edit,
+              do: assert(Jason.encode!(ir.messages) =~ "stale_candidate_base")
+
+            assert ReadingProjectionService.chapter_directory(work.id) == []
+            assert Jason.encode!(ir.messages) =~ "candidate_version_required"
+            selection = if target == :main_edit, do: %{}, else: %{"candidate_base_hash" => hash}
+            call.("read", "read_prose_candidate", Map.put(selection, "candidate_ref", ref))
+
+          "delivery" in ids ->
+            assert Jason.encode!(ir.messages) =~ "青瓷纽扣"
+            call.("missing", "apply_author_answer", args)
+
+          "check" in ids ->
+            call.(
+              "delivery",
+              "propose_prose",
+              Map.merge(
+                initial_prose_args(work.id, "候船", original),
+                %{"request_confirmation" => true, "after_answer" => "finish"}
+              )
+            )
+
+          true ->
+            call.("check", "read_archive", %{"facet" => "structure"})
+        end
+
+      {:ok, %{content: if(calls == [], do: "已采用。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写一稿，等我决定。"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [accept, discuss, _] = q["options"]
+    [ref] = q["material_refs"]
+    turn = accept["candidate_effect"]["source_turn_ref"]
+
+    if target == :main_edit do
+      opts = %{
+        turn_id: "decision",
+        expected_goal_version: 1,
+        visible_material_ref: ref,
+        material: %{"candidate_ref" => ref, "source_turn_ref" => turn, "edited_content" => edited}
+      }
+
+      assert {:ok, _} = AuthoringAgent.steer(started.run_id, decision, opts, scope)
+      assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+      changed = put_in(opts, [:material, "edited_content"], "发送后新增。")
+
+      assert {:error, :submission_conflict} =
+               AuthoringAgent.steer(started.run_id, decision, changed, scope)
+    else
+      reply =
+        Map.merge(reply_to(q, "handoff", discuss["label"]), %{
+          action_id: "choice:" <> q["question_ref"] <> ":2",
+          candidate_ref: discuss["value"],
+          prose_edit: %{
+            "artifact_ref" => ref,
+            "source_turn_ref" => turn,
+            "edited_content" => edited
+          }
+        })
+
+      assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+      await_idle(scope)
+      assert ReadingProjectionService.chapter_directory(work.id) == []
+
+      params = %{
+        work_id: work.id,
+        session_id: started.session_id,
+        turn_id: "decision",
+        text: decision
+      }
+
+      assert {:ok, %{turn_result: %{"status" => "completed"}}} = run_turn(params)
+      assert {:ok, _} = AuthoringAgent.start_turn(params)
+    end
+
+    await_idle(scope)
+    assert [_] = ReadingProjectionService.chapter_directory(work.id)
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
   end
 
   defp assert_unified_question_effect(work, mode) do

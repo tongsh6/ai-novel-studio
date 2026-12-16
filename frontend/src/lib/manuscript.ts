@@ -35,10 +35,18 @@ export function comparisonOrder(current: Entry, other: Entry): [Entry, Entry] {
     ? [current, other]
     : [other, current];
 }
-export function materialReference(entry: Entry, selection?: [number, number]): MaterialReference {
-  const request = { source_turn_ref: entry.source_turn_ref, candidate_ref: reference(entry) };
+export function materialReference(
+  entry: Entry,
+  selection?: [number, number],
+  edit?: string,
+): MaterialReference {
+  const request: MaterialReference = {
+    source_turn_ref: entry.source_turn_ref,
+    candidate_ref: reference(entry),
+  };
+  const body = edit ?? manuscript(entry);
+  if (edit !== undefined && edit !== manuscript(entry)) request.edited_content = edit;
   if (!selection) return request;
-  const body = manuscript(entry);
   const offset = (i: number) => new TextEncoder().encode(body.slice(0, i)).byteLength;
   return { ...request, byte_range: [offset(selection[0]), offset(selection[1])] };
 }

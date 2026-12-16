@@ -33,7 +33,7 @@ defmodule NovelApplication.ProseTool do
       when is_map(range) do
     with :ok <- ProseInput.validate_selection(args),
          true <- is_binary(args["body"]) || {:error, :outside_review_selection},
-         {:ok, entry} <- MaterialSource.candidate_source(context.work_id, ref),
+         {:ok, entry} <- DraftDiscussion.candidate(context, ref, hash),
          body = entry["payload"]["body"],
          true <- ProseCandidate.body_hash(body) == hash || {:error, :stale_candidate_base} do
       span = ProseRevision.selection(body, range)
@@ -80,7 +80,8 @@ defmodule NovelApplication.ProseTool do
 
   def prepare(%{"mode" => mode} = args, context, nil)
       when mode in ["revise_candidate_segments", "replace_candidate"] do
-    with {:ok, entry} <- MaterialSource.candidate_source(context.work_id, args["candidate_ref"]),
+    with {:ok, entry} <-
+           DraftDiscussion.candidate(context, args["candidate_ref"], args["candidate_base_hash"]),
          do: prepare_bound(args, context, entry)
   end
 
@@ -224,8 +225,10 @@ defmodule NovelApplication.ProseTool do
 
   def read_candidate(args, call_id, context) do
     with true <-
-           Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
-         {:ok, entry} <- MaterialSource.candidate_source(context.work_id, args["candidate_ref"]),
+           Map.keys(args) -- ["candidate_ref", "candidate_base_hash", "offset"] == [] ||
+             {:error, :invalid_prose_input},
+         {:ok, entry} <-
+           DraftDiscussion.candidate(context, args["candidate_ref"], args["candidate_base_hash"]),
          {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
       {:ok, DraftDiscussion.annotate(observation, context[:material_reference], entry)}
     end
@@ -246,6 +249,7 @@ defmodule NovelApplication.ProseTool do
            Map.merge(content, %{
              "tool" => "read_prose_candidate",
              "candidate_ref" => ref,
+             "edit_source" => entry["edit_source"],
              "source_session_id" => entry["source_session_id"],
              "source_turn_ref" => entry["source_turn_ref"],
              "source_tool_result_ref" => entry["source_tool_result_ref"]
@@ -338,6 +342,7 @@ defmodule NovelApplication.ProseTool do
         |> Map.put("body", body)
         |> Map.put("revision_of", %{
           "artifact_ref" => args["candidate_ref"],
+          "edit_source" => entry["edit_source"],
           "base_hash" => hash,
           "source_session_id" => entry["source_session_id"],
           "source_turn_ref" => entry["source_turn_ref"],
@@ -683,6 +688,9 @@ defmodule NovelApplication.ProseTool do
   def error_feedback({code, _} = reason) when is_atom(code), do: {error_message(reason), code}
   def error_feedback(code) when is_atom(code), do: {error_message(code), code}
   def error_feedback(reason), do: {error_message(reason), nil}
+
+  def error_message({:candidate_version_required, choices}),
+    do: "同稿有手改。核对作者所指的版本，传 candidate_base_hash，不能猜用原稿或最近一次编辑。" <> Enum.join(choices, "；")
 
   def error_message(:trial_unavailable), do: "本次没有可复核的这份内部稿。按当前委托、底稿和材料重新准备。"
 

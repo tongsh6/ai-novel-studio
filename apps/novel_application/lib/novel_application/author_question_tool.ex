@@ -129,7 +129,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   def answer_effect_spec do
     %{
       name: "apply_author_answer",
-      schema_version: "apply_author_answer/v2",
+      schema_version: "apply_author_answer/v3",
       description:
         "仅按作者本次明确要求正式采用或舍弃一份已经交付的候选。自由答复只可对应原题已展示的效果。等答中的主输入是原目标的补充，未明确决定时回应后保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
@@ -145,6 +145,11 @@ defmodule NovelApplication.AuthorQuestionTool do
             "description" => "普通对话必填。逐字保留这次作者输入全文，不能截断条件、否定和所指。"
           },
           "artifact_ref" => %{"type" => "string", "description" => "实际目标稿件的 artifact:ref"},
+          "candidate_base_hash" => %{
+            "type" => "string",
+            "description" =>
+              "同稿有手改时，采用必须逐字复制作者所指版本的 candidate_base_hash 或查稿返回的 base_hash。只认可明确决定。"
+          },
           "action_type" => %{"enum" => ["accept", "discard"]}
         },
         "required" => ~w(author_input_ref artifact_ref action_type),
@@ -159,7 +164,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     |> Enum.filter(&(&1.name == "apply_author_answer" and is_map(&1.arguments)))
     |> Enum.group_by(
       & &1.arguments["author_input_ref"],
-      &Map.take(&1.arguments, ~w(artifact_ref action_type))
+      &Map.take(&1.arguments, ~w(artifact_ref action_type candidate_base_hash))
     )
     |> Enum.flat_map(fn {source, effects} ->
       if length(Enum.uniq(effects)) > 1, do: [source], else: []
@@ -204,7 +209,8 @@ defmodule NovelApplication.AuthorQuestionTool do
               row.turn_id,
               id,
               type,
-              q
+              q,
+              args["candidate_base_hash"]
             )
           else
             _ -> {:error, :author_source_required}
@@ -217,7 +223,9 @@ defmodule NovelApplication.AuthorQuestionTool do
               context.session_id,
               row.turn_id,
               id,
-              type
+              type,
+              nil,
+              args["candidate_base_hash"]
             )
           else
             {:error, :author_source_required}
@@ -239,7 +247,8 @@ defmodule NovelApplication.AuthorQuestionTool do
               id,
               origin,
               type,
-              quote
+              quote,
+              args["candidate_base_hash"]
             )
           else
             _ -> {:error, :author_source_required}

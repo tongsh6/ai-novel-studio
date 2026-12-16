@@ -611,6 +611,7 @@ export const AuthorActionResultSchema = z
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
 export const MaterialReferenceSchema=z.object({
+  edited_content:z.string().min(1).optional(),
   source_turn_ref:z.string().min(1), candidate_ref:z.string().startsWith("artifact:"), read_only:z.boolean().optional(),
   byte_range:z.tuple([z.number().int().nonnegative(),z.number().int().positive()]).optional(),
 });

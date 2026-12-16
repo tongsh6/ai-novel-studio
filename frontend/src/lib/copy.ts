@@ -70,6 +70,9 @@ export const MATERIALS = {
   unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
   editAndConfirm: "修改后确认",
   confirmChanges: "确认修改",
+  sendEdit: "随这条消息发送当前手改",
+  edited: "手改版",
+  composerLabel: "主对话输入",
   questionUnavailable:"原稿尚未加载完整，暂时无法答复。",
   saveFailed:"本机保存失败，请先保留手改和未发送的内容。",
 } as const;

@@ -545,6 +545,10 @@ defmodule NovelApplication.AuthoringAgent do
                 "reply_to" => reply.question["question_ref"],
                 "material_refs" => reply.question["material_refs"],
                 "prose_edit" => reply.metadata["submission"]["prose_edit"],
+                "candidate_base_hash" =>
+                  if(edit = reply.metadata["submission"]["prose_edit"],
+                    do: NovelDomain.ProseCandidate.body_hash(edit["edited_content"])
+                  ),
                 "effect" => "作者选择回到主对话，尚未确认写入。后续讨论沿用所指稿件及手改。"
               })
             ]

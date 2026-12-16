@@ -40,6 +40,16 @@ defmodule NovelApplication.MaterialSource do
       when tool in ["read_chapter", @passage_tool],
       do: {:chapter, id}
 
+  def key(%{
+        content: %{
+          "tool" => "read_prose_candidate",
+          "candidate_ref" => ref,
+          "edit_source" => %{"session_id" => session},
+          "base_hash" => hash
+        }
+      }),
+      do: {:prose_edit, ref, session, hash}
+
   def key(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
     do: {:prose_candidate, ref}
 
@@ -74,6 +84,12 @@ defmodule NovelApplication.MaterialSource do
   def version(work_id, {:chapter, id}) do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
          do: {:ok, ReadingProjectionService.material_version(chapter)}
+  end
+
+  def version(work_id, {:prose_edit, ref, session, hash}) do
+    with {:ok, entry} <- candidate_source(work_id, ref),
+         {:ok, _} <- AdoptionRepository.prose_version(work_id, session, entry, hash),
+         do: {:ok, hash}
   end
 
   def version(work_id, {:prose_candidate, ref}) do
@@ -185,6 +201,9 @@ defmodule NovelApplication.MaterialSource do
 
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
   defp reread({:chapter, id}, _), do: [path("read_chapter", %{"chapter_id" => id})]
+
+  defp reread({:prose_edit, ref, _, hash}, _),
+    do: [path("read_prose_candidate", %{"candidate_ref" => ref, "candidate_base_hash" => hash})]
 
   defp reread({:prose_candidate, ref}, _),
     do: [path("read_prose_candidate", %{"candidate_ref" => ref})]

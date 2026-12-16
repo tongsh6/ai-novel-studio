@@ -20,7 +20,9 @@ defmodule NovelApplication.DraftDiscussion do
     with true <- is_boolean(read_only),
          {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
            AdoptionRepository.pending_prose_candidate(work, id),
-         {:ok, body} <- ProseCandidate.revision_body(payload),
+         {:ok, original} <- ProseCandidate.revision_body(payload),
+         body = Map.get(request, "edited_content", original),
+         true <- is_binary(body) and String.trim(body) != "",
          {:ok, selection} <- selection(body, request["byte_range"]) do
       {:ok,
        %{
@@ -29,7 +31,8 @@ defmodule NovelApplication.DraftDiscussion do
          "source_turn_ref" => turn,
          "selection" => selection,
          "version" => ProseCandidate.body_hash(body)
-       }}
+       }
+       |> Map.merge(Map.take(request, ["edited_content"]))}
     else
       _ -> @unavailable
     end
@@ -62,6 +65,11 @@ defmodule NovelApplication.DraftDiscussion do
     ]
   end
 
+  defp effect(%{"edited_content" => _} = review) do
+    "本次附手改全文。version 是这份手改的 candidate_base_hash，查阅、修订及明确采用时核对这一版。" <>
+      effect(Map.delete(review, "edited_content"))
+  end
+
   defp effect(%{"read_only" => true}),
     do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_prose_candidate 查这份未定稿，不交付新稿。"
 
@@ -80,6 +88,16 @@ defmodule NovelApplication.DraftDiscussion do
 
   def consulting?(%{"read_only" => true}), do: true
   def consulting?(_), do: false
+
+  def candidate(context, ref, hash) do
+    review = context[:material_reference]
+    bound = if review && review["candidate_ref"] == ref, do: review["version"]
+
+    with true <- (is_nil(bound) or is_nil(hash) or hash == bound) || {:error, :wrong_review_base},
+         {:ok, entry} <- NovelApplication.MaterialSource.candidate_source(context.work_id, ref) do
+      AdoptionRepository.prose_version(context.work_id, context.session_id, entry, bound || hash)
+    end
+  end
 
   def check_base(nil, _), do: :ok
 

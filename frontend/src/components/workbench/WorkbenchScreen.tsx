@@ -40,7 +40,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -311,9 +311,8 @@ export function WorkbenchScreen() {
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
     text: string;
-  }) => {
+  }, material?: MaterialReference) => {
     const text = answer?.text ?? inputText;
-    const material = manuscripts.material;
     if (!answer && material && !availableMaterial(material, draftSources)) return;
     const questionTurn = answer
       ? openQuestions.find(
@@ -381,8 +380,9 @@ export function WorkbenchScreen() {
       if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
-        const visibleMaterial = visible && manuscripts.pages[visible.artifact_id]?.edit === undefined
-          ? refs?.[0] : undefined;
+        const edit = visible && manuscripts.pages[visible.artifact_id]?.edit;
+        const visibleMaterial = visible && (edit === undefined || edit === visible.payload?.body ||
+          material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
         await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
@@ -731,7 +731,7 @@ export function WorkbenchScreen() {
             compactionState={runtime.compactionState}
             canCompact={canCompact}
             onCompact={() => void handleCompact()}
-            onSend={(answer) => void handleSend(answer)}
+            onSend={(answer, material) => void handleSend(answer, material)}
             onCancel={() => void handleCancel()}
           />
         </section>

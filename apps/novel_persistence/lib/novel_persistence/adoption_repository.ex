@@ -285,6 +285,53 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "沿真实提交核版本。已有手改时，裸稿号不能再唯一标识正文。"
+  def prose_version(
+        work,
+        session,
+        %{"artifact_id" => id, "source_turn_ref" => turn, "payload" => %{"body" => original}} =
+          entry,
+        hash
+      )
+      when is_binary(original) do
+    ref = "artifact:" <> id
+    original_hash = ProseCandidate.body_hash(original)
+
+    edits =
+      InteractionRepo.prose_edits(work, session, ref, turn)
+      |> Map.new(fn {input, text} -> {ProseCandidate.body_hash(text), {input, text}} end)
+      |> Map.delete(original_hash)
+
+    cond do
+      hash == original_hash or (is_nil(hash) and edits == %{}) ->
+        {:ok, entry}
+
+      Map.has_key?(edits, hash) ->
+        {input, body} = Map.fetch!(edits, hash)
+
+        {:ok,
+         entry
+         |> put_in(["payload", "body"], body)
+         |> Map.put("edit_source", %{
+           "session_id" => session,
+           "original_hash" => original_hash,
+           "author_input_ref" => "author_input:" <> input
+         })}
+
+      is_nil(hash) ->
+        choices =
+          Enum.map(edits, fn {version, {input, _}} -> "author_input:#{input} 手改 #{version}" end)
+
+        {:error, {:candidate_version_required, ["交付原文 " <> original_hash | choices]}}
+
+      true ->
+        {:error, :stale_candidate_base}
+    end
+  end
+
+  def prose_version(_, _, entry, nil), do: {:ok, entry}
+  def prose_version(_, _, _, _), do: {:error, :stale_candidate_base}
+
   @doc "Read the stored basis of a real work-scoped candidate, not user-provided observation IDs."
   def candidate_materials(work_id, artifact_id) do
     case candidate_record(work_id, artifact_id) do
@@ -457,8 +504,52 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  # 自然语言决定只引用已收到的版本。工具不能提交正文，手改仍走题内修改后确认的动作。
+  defp commit_dialogue!(work, session, action, row, hash, entry) do
+    id = action["target_ref"]
+    type = action["action_type"]
+    material = row.content["submission"]["material"]
+
+    edit =
+      if type == "accept" and entry["artifact_type"] == "prose_fragment" do
+        version =
+          case prose_version(work, session, entry, hash) do
+            {:ok, value} -> value
+            {:error, reason} -> Repo.rollback(reason)
+          end
+
+        body = version["payload"]["body"]
+
+        if material && (material["edited_content"] || entry["payload"]["body"]) != body,
+          do: Repo.rollback(:stale_candidate_base)
+
+        if version["edit_source"] do
+          %{
+            "artifact_ref" => "artifact:" <> id,
+            "source_turn_ref" => entry["source_turn_ref"],
+            "edited_content" => body
+          }
+        end
+      end
+
+    effect = question_action!(work, action, edit)
+    committed = commit_bound_answer!(work, session, effect, row.turn_id)
+    Map.put(committed, "candidate_base_hash", hash)
+  end
+
+  defp replay_decision!(committed, type, hash) do
+    expected =
+      if committed["action_type"] == "edit_then_accept",
+        do: "accept",
+        else: committed["action_type"]
+
+    if type == expected and hash == committed["candidate_base_hash"],
+      do: Map.put(committed["receipt"], "duplicate", true),
+      else: Repo.rollback(:submission_conflict)
+  end
+
   @doc "普通对话的原输入只执行一次。先核对作者提交之前就存在的交付及此刻仍开放的实际动作。"
-  def apply_dialogue_decision(work, session, submission, id, {turn, call}, type, quote)
+  def apply_dialogue_decision(work, session, submission, id, {turn, call}, type, quote, hash)
       when type in ["accept", "discard"] do
     Repo.transaction(
       fn ->
@@ -467,8 +558,8 @@ defmodule NovelPersistence.AdoptionRepository do
                InteractionRepo.author_submission({work, session}, submission),
              true <- kind in ["start", "steer"] do
           case content["committed_candidate_effect"] do
-            %{"target_ref" => ^id, "action_type" => ^type, "receipt" => receipt} ->
-              Map.put(receipt, "duplicate", true)
+            %{"target_ref" => ^id} = committed ->
+              replay_decision!(committed, type, hash)
 
             nil ->
               with %{
@@ -486,7 +577,7 @@ defmodule NovelPersistence.AdoptionRepository do
                        &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
                            &1["enabled"] == true)
                      ) do
-                committed = commit_bound_answer!(work, session, effect, submission)
+                committed = commit_dialogue!(work, session, effect, row, hash, offered)
 
                 updated =
                   Map.put(
@@ -519,7 +610,8 @@ defmodule NovelPersistence.AdoptionRepository do
         submission,
         artifact_id,
         type,
-        visible_ref \\ nil
+        visible_ref,
+        hash
       )
       when type in ["accept", "discard"] do
     Repo.transaction(
@@ -552,14 +644,17 @@ defmodule NovelPersistence.AdoptionRepository do
                  end
                end) do
           case question["committed_candidate_effect"] do
-            %{"target_ref" => ^artifact_id, "action_type" => ^type, "receipt" => receipt} ->
-              Map.put(receipt, "duplicate", true)
+            %{"target_ref" => ^artifact_id} = committed ->
+              replay_decision!(committed, type, hash)
 
             nil ->
-              unless current_question?(work_id, question, nil),
+              current = inbox(work_id)
+
+              unless current_question?(work_id, question, current),
                 do: Repo.rollback(:question_changed)
 
-              committed = commit_bound_answer!(work_id, session_id, effect, submission)
+              entry = Enum.find(current.pending_adoptions, &(&1["artifact_id"] == artifact_id))
+              committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
 
               result =
                 Map.merge(question, %{
