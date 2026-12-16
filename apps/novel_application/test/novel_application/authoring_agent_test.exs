@@ -2587,7 +2587,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   end
 
   for route <- [:direct, :manual] do
-    test "暂缓后通过真实交付回执或档案手改定稿，只结清该稿问题 #{route}", %{work: work} do
+    test "先交稿再发确认题，档案不能另行写入，暂缓后由主对话采用指定版本 #{route}", %{work: work} do
       settle_deferred_draft(work, unquote(route))
     end
   end
@@ -2596,34 +2596,41 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
     goal = "起草第一章，再让我决定是否采用。"
     body = "水声从门外传来。"
-    decision = "就用第一稿，原样正式采用。"
+    edited = "水声从门后传来。"
+    expected = if route == :manual, do: edited, else: body
+    decision = if route == :manual, do: "正式采用我附的手改稿。", else: "就用第一稿，原样正式采用。"
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
 
       calls =
         cond do
-          ir.run.goal["source_ref"] == "author_input:use-original" ->
-            if "accept-original" in ids do
-              []
-            else
-              [draft] = SessionHistory.proposal_receipts(ir)
+          "accept-draft" in ids ->
+            []
 
-              [
-                %{
-                  id: "accept-original",
-                  name: "apply_author_answer",
-                  arguments: %{
-                    "author_input_ref" => "author_input:use-original",
-                    "action_type" => "accept",
-                    "artifact_ref" => draft.artifact_ref,
-                    "decision_quote" => decision
-                  }
-                }
-              ]
-            end
+          ir.run.goal["source_ref"] == "author_input:use-draft" ->
+            [draft] = SessionHistory.proposal_receipts(ir)
 
-          "draft" in ids ->
+            args = %{
+              "author_input_ref" => "author_input:use-draft",
+              "action_type" => "accept",
+              "artifact_ref" => draft.artifact_ref,
+              "decision_quote" => decision
+            }
+
+            args =
+              if route == :manual do
+                Map.put(args, "candidate_base_hash", NovelDomain.ProseCandidate.body_hash(edited))
+              else
+                args
+              end
+
+            [%{id: "accept-draft", name: "apply_author_answer", arguments: args}]
+
+          ir.run.goal["source_ref"] == "author_input:deliver-only" and "draft" in ids ->
+            []
+
+          "draft" in ids or ir.run.goal["source_ref"] == "author_input:confirm-later" ->
             [draft] = SessionHistory.proposal_receipts(ir)
             ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
             props = ask.input_schema["properties"]
@@ -2664,10 +2671,39 @@ defmodule NovelApplication.AuthoringAgentTest do
       {:ok, %{content: if(calls == [], do: "已处理。", else: ""), tool_calls: calls}}
     end)
 
-    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: goal})
+    params =
+      if route == :manual do
+        {:ok, delivered} = run_turn(%{work_id: work.id, turn_id: "deliver-only", text: "只起草第一章。"})
+        await_idle({work.id, delivered.session_id})
+        [original] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+        refute original["question_ref"]
+
+        %{
+          work_id: work.id,
+          session_id: delivered.session_id,
+          turn_id: "confirm-later",
+          text: "就刚才那稿问我是否正式采用。"
+        }
+      else
+        %{work_id: work.id, text: goal}
+      end
+
+    {:ok, started} = AuthoringAgent.start_turn(params)
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"author_question" => q, "available_actions" => actions}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert q["source_tool_result_ref"] == "adopt"
+    assert draft["source_tool_result_ref"] == "draft"
+    edit = Enum.find(draft["available_actions"], &(&1["action_type"] == "edit_then_accept"))
+    action = Map.put(edit, "payload", %{"edited_content" => edited})
+
+    assert {:error, :adoption_action_unavailable} =
+             NovelApplication.AdoptionService.handle_action(work.id, started.session_id, action)
+
+    assert draft["question_ref"] == q["question_ref"]
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+
     later = Enum.find(actions, &(&1["response_kind"] == "defer"))
     answer = %{reply_to(q, "defer-draft", later["label"]) | action_id: later["action_id"]}
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
@@ -2675,36 +2711,28 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "later")
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
-    expected =
-      case route do
-        :manual ->
-          [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
-          edit = Enum.find(draft["available_actions"], &(&1["action_type"] == "edit_then_accept"))
-          edited = "水声从门后传来。"
-          action = Map.put(edit, "payload", %{"edited_content" => edited})
+    assert {:error, :adoption_action_unavailable} =
+             NovelApplication.AdoptionService.handle_action(work.id, started.session_id, action)
 
-          assert {:ok, %{action_status: "adopted"}} =
-                   NovelApplication.AdoptionService.handle_action(
-                     work.id,
-                     started.session_id,
-                     action
-                   )
-
-          edited
-
-        :direct ->
-          {:ok, _} =
-            run_turn(%{
-              work_id: work.id,
-              session_id: started.session_id,
-              turn_id: "use-original",
-              text: decision
-            })
-
-          await_idle(scope)
-          body
+    material =
+      if route == :manual do
+        %{
+          "candidate_ref" => hd(q["material_refs"]),
+          "source_turn_ref" => draft["source_turn_ref"],
+          "edited_content" => edited
+        }
       end
 
+    {:ok, _} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        turn_id: "use-draft",
+        text: decision,
+        material: material
+      })
+
+    await_idle(scope)
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "decisions")

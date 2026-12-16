@@ -1427,14 +1427,22 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
-    # 随稿确认与交付来自同一次工具调用。沿原始记录关联，换题或结束讨论也不恢复独立写入口。
+    # 随稿确认与事后提问共用已绑定的采用动作。提问的调用或回合可以与原稿不同。
+    # 按新到旧取最近的确认题，结束讨论或暂缓也不恢复独立写入口。
     confirmations =
       for row <- rows,
-          %{"question_ref" => q, "source_tool_result_ref" => call, "material_refs" => [ref]} <-
+          %{"question_ref" => q, "material_refs" => ["artifact:" <> id], "options" => options} <-
             [get_in(row.content, ["turn_result", "author_question"])],
-          is_binary(call),
-          into: %{},
-          do: {{row.session_id, row.turn_id, call, ref}, q}
+          %{
+            "candidate_effect" => %{
+              "action_type" => "accept",
+              "source_turn_ref" => turn,
+              "target_ref" => ^id
+            }
+          } <- options,
+          reduce: %{} do
+        index -> Map.put_new(index, {turn, id}, q)
+      end
 
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
@@ -1453,10 +1461,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
 
-          ref = CandidateVersion.reference(entry["artifact_id"])
-
-          question =
-            confirmations[{row.session_id, row.turn_id, entry["source_tool_result_ref"], ref}]
+          question = confirmations[{row.turn_id, entry["artifact_id"]}]
 
           if question && entry["artifact_type"] == "prose_fragment" &&
                is_binary(get_in(entry, ["payload", "body"])) do
