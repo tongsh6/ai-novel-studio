@@ -16,6 +16,9 @@ defmodule NovelDomain.AuthorActionInput do
     end)
   end
 
+  def standalone(%{"character_confirmation" => _} = entry),
+    do: Map.put(entry, "available_actions", [])
+
   def standalone(entry), do: entry
 
   @doc "交付时只提供这份候选真实可执行的取舍。"

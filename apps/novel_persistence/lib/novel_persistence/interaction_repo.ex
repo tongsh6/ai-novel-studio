@@ -308,7 +308,13 @@ defmodule NovelPersistence.InteractionRepo do
       "adoption_status" => status
     }
     |> Map.merge(
-      Map.take(stringify_keys(extra), ["edited_content", "edited_items", "adopted_effect"])
+      Map.take(stringify_keys(extra), [
+        "edited_content",
+        "edited_items",
+        "adopted_effect",
+        "confirmation_ref",
+        "author_input_ref"
+      ])
     )
     |> Map.update("adopted_effect", nil, &Map.drop(&1, ["prose_text"]))
   end

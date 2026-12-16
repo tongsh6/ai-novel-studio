@@ -475,6 +475,7 @@ defmodule NovelWeb.WorkspaceChannel do
       text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
       candidate_ref: Map.get(action, "candidate_ref"),
       prose_edit: Map.get(payload, "prose_edit"),
+      profile_edit: Map.get(payload, "profile_edit"),
       action_id: Map.get(action, "action_id"),
       question_ref: Map.get(payload, "question_ref"),
       expected_goal_version: Map.get(payload, "expected_goal_version"),

@@ -9,6 +9,19 @@ defmodule NovelApplication.QuestionAnswers do
   @defer WorkDecision.defer_operation()
 
   def capture(question, action, turn, text, submitted, submission) do
+    text =
+      case {question["confirmation_ref"], submission["profile_edit"], action["candidate_ref"]} do
+        {group, %{} = edit, "discuss:" <> _} when is_binary(group) ->
+          if(map_size(edit) > 0, do: "带着修改继续讨论", else: text)
+
+        {group, %{} = edit, _} when is_binary(group) ->
+          target = if name = edit["name"], do: "「#{String.trim(name)}」", else: "这份人物资料"
+          "按修改确认" <> target <> "，整组处理后入档"
+
+        _ ->
+          text
+      end
+
     %{
       "origin" => QuestionWait.origin(question),
       "run_id" => question["run_id"],
@@ -79,6 +92,7 @@ defmodule NovelApplication.QuestionAnswers do
     end
   end
 
+  def visible(%{open_questions: [%{"confirmation_ref" => _} = current | _]}), do: [current]
   def visible(%{saved_answers: [], open_questions: questions}), do: questions
 
   def visible(state) do

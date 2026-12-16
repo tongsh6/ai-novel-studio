@@ -81,7 +81,7 @@ defmodule NovelApplication.QuestionInput do
       if refs == [],
         do: "需对待定稿件发题时先查 pending 或取得本次交付回执。",
         else:
-          "决定待定稿件时用 material_refs 引用候选，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+          "同组新人物逐人确认入档用一次 ask_and_wait，confirm_separately=true，material_refs 按序列全组，省略 replies。其他决定待定稿件时用 material_refs 引用候选，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
 
     properties = %{
       "mode" => %{
@@ -111,7 +111,12 @@ defmodule NovelApplication.QuestionInput do
       if refs == [],
         do: properties,
         else:
-          Map.put(properties, "material_refs", %{
+          properties
+          |> Map.put("confirm_separately", %{
+            "type" => "boolean",
+            "description" => "本次已交付的多名新人物逐项决定、整组写入。互斥选稿、试读、一般提问均省略。"
+          })
+          |> Map.put("material_refs", %{
             "type" => "array",
             "items" => %{"type" => "string", "enum" => refs},
             "uniqueItems" => true,
@@ -128,7 +133,7 @@ defmodule NovelApplication.QuestionInput do
 
     %{
       name: @name,
-      schema_version: "ask_author/v7",
+      schema_version: "ask_author/v8",
       description:
         "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。重提原事项带已读 later_ref。" <>
           mode_help(can_wait) <> candidate_help,

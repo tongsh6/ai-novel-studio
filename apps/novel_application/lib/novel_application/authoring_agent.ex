@@ -537,6 +537,21 @@ defmodule NovelApplication.AuthoringAgent do
     messages =
       Enum.flat_map(replies, fn reply ->
         case reply do
+          %{question: %{"confirmation_ref" => group, "material_refs" => [ref]}} ->
+            choice = get_in(reply.effect_option, ["candidate_effect", "action_type"])
+
+            [
+              RequestIR.Scope.question_progress(next.work_id, %{
+                "confirmation_ref" => group,
+                "artifact_ref" => ref,
+                "author_input_ref" => "author_input:" <> reply.turn,
+                "profile_edit" => reply.metadata["submission"]["profile_edit"],
+                "decision" => choice || "discuss",
+                "effect" =>
+                  "仅代表这名人物的取舍。手改覆盖原件同名字段，讨论不算确认。正式入档须有整组写入回执，查原件与当前取舍用 read_archive 的 pending。"
+              })
+            ]
+
           # 原题的裁决与实际业务回执已经供给后续请求。操作标签不能再次作为作者原话。
           %{effect_option: %{}} ->
             []
@@ -594,18 +609,47 @@ defmodule NovelApplication.AuthoringAgent do
       not semantic_reply? and (discussing or deferred or next.waiting["after_answer"] == "finish") and
         next.open_questions == []
 
-    if finish do
-      finished = finish_questions(next, deferred, messages, effects, chosen_effects, discussing)
+    group = hd(replies).question["confirmation_ref"]
+    adopted? = adopted? or (not is_nil(group) and not discussing)
 
-      if finished.status == "completed" do
-        if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
-        if adopted?, do: NovelApplication.ReviewDispatch.wake()
-        {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
-      else
-        {:stop, :normal, {:error, :persistence_failed}, finished}
-      end
-    else
-      resume_answers(state, next, messages, effects, notify, adopted?)
+    cond do
+      is_binary(group) and not discussing and next.open_questions != [] ->
+        [following | _] = next.open_questions
+        wait = Map.put(next.waiting, "question_refs", [following["question_ref"]])
+        target = %{next | waiting: wait}
+
+        case persist_facts(target, messages, effects, wait_reason(target)) do
+          {:ok, _} ->
+            broadcast(state.work_id, {:session_facts_changed, state.session_id})
+            saved = broadcast_run_state(target)
+            {:reply, {:ok, answer_receipt(saved)}, saved}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      finish or (is_binary(group) and discussing) ->
+        # 末项与中间答复一致。原子提交未生效时，保留提交前的等待及已确认版本。
+        case finish_questions(
+               next,
+               deferred,
+               messages,
+               effects,
+               chosen_effects,
+               discussing,
+               group
+             ) do
+          {:ok, finished} ->
+            if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+            if adopted?, do: NovelApplication.ReviewDispatch.wake()
+            {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      true ->
+        resume_answers(state, next, messages, effects, notify, adopted?)
     end
   end
 
@@ -675,10 +719,12 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp finish_questions(next, defer?, messages, effects, chosen_effects, discussing) do
+  defp finish_questions(next, defer?, messages, effects, chosen_effects, discussing, group) do
     # 效果、答复和此结果在同一事务提交；失败不发布成功提示。
     receipt_text =
       case chosen_effects do
+        _ when is_binary(group) and discussing -> "已保留这组人物的取舍和手改，可以接着讨论。尚未入档。"
+        _ when is_binary(group) -> "本组已处理完。确认的人物已入档，舍弃的内容未写入。"
         [] when discussing -> "可以接着讨论这份稿件。"
         [] -> "已记录你的答复，本轮讨论已结束。"
         options -> "已执行你的决定：" <> Enum.map_join(options, "；", & &1["label"]) <> "。"
@@ -697,7 +743,7 @@ defmodule NovelApplication.AuthoringAgent do
         runtime_live: false
       })
 
-    persist_transition(
+    commit_transition(
       next,
       result,
       messages,
@@ -1286,7 +1332,7 @@ defmodule NovelApplication.AuthoringAgent do
     request = request_scope(state)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
     {execution_calls, rejected} = AgentTools.prepare_calls(actual_request, call_blocks, permitted)
-    conflicts = NovelApplication.AuthorQuestionTool.conflicting_inputs(call_blocks)
+    shared = NovelApplication.AuthorQuestionTool.shared_inputs(call_blocks, rejected)
     new_question_count = AgentTools.question_count(execution_calls)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
@@ -1319,7 +1365,7 @@ defmodule NovelApplication.AuthoringAgent do
               new_question_count: new_question_count,
               preview_only: acc_state.preview_only || request.preview_only,
               decision_batch: batch,
-              conflicting_inputs: conflicts,
+              shared_inputs: shared,
               supplement: acc_state.supplement && acc_state.supplement.turn_id,
               sent_refs: if(acc_state.supplement, do: acc_state.supplement.ordinary, else: []),
               ordinary_refs: QuestionAnswers.ordinary_refs(acc_state),
@@ -1736,6 +1782,22 @@ defmodule NovelApplication.AuthoringAgent do
          preceding \\ [],
          effects \\ []
        ) do
+    case commit_transition(
+           state,
+           turn_result,
+           messages,
+           event,
+           summary,
+           reason,
+           preceding,
+           effects
+         ) do
+      {:ok, saved} -> saved
+      {:error, error} -> persistence_failed(state, error)
+    end
+  end
+
+  defp commit_transition(state, turn_result, messages, event, summary, reason, preceding, effects) do
     reason = transition_reason(reason)
     turn_result = put_in(turn_result, ["agent_run", "transition_reason"], reason)
 
@@ -1782,19 +1844,17 @@ defmodule NovelApplication.AuthoringAgent do
 
     messages = messages ++ question_resolution_messages(state, resolutions) ++ [message]
 
-    case persist_facts(next, messages, interactions, reason) do
-      {:ok, _} ->
-        next = if terminal?, do: clear_wait(%{next | open_questions: []}), else: next
+    with {:ok, _} <- persist_facts(next, messages, interactions, reason) do
+      next = if terminal?, do: clear_wait(%{next | open_questions: []}), else: next
 
-        next
-        |> then(fn saved -> Enum.reduce(preceding, saved, &publish_delivery(&2, &1)) end)
+      saved =
+        Enum.reduce(preceding, next, &publish_delivery(&2, &1))
         |> mark_narration_committed(turn_result)
         |> emit_event(event, summary)
         |> broadcast_turn_result(turn_result)
         |> broadcast_run_state()
 
-      {:error, reason} ->
-        persistence_failed(state, reason)
+      {:ok, saved}
     end
   end
 
@@ -1914,6 +1974,15 @@ defmodule NovelApplication.AuthoringAgent do
       is_nil(action) ->
         {:error, :question_changed}
 
+      not is_nil(field(answer, :profile_edit)) and
+          (is_nil(question["confirmation_ref"]) or not is_nil(field(answer, :prose_edit)) or
+             not NovelPersistence.CharacterConfirmation.valid_edit?(field(answer, :profile_edit)) or
+             get_in(Enum.find(question["options"], &(&1["value"] == action["candidate_ref"])), [
+               "candidate_effect",
+               "action_type"
+             ]) == "discard") ->
+        {:error, :question_changed}
+
       not is_nil(field(answer, :prose_edit)) and
           not valid_prose_edit?(question, action, field(answer, :prose_edit)) ->
         {:error, :question_changed}
@@ -1934,7 +2003,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp valid_prose_edit?(
-         %{"material_refs" => ["artifact:" <> id], "options" => options},
+         %{"material_refs" => ["artifact:" <> id], "options" => options} = question,
          action,
          %{
            "artifact_ref" => "artifact:" <> id,
@@ -1943,7 +2012,7 @@ defmodule NovelApplication.AuthoringAgent do
          } = edit
        )
        when map_size(edit) == 3 and is_binary(text) do
-    String.trim(text) != "" and
+    is_nil(question["confirmation_ref"]) and String.trim(text) != "" and
       Enum.any?(options, fn option ->
         (option["value"] == action["candidate_ref"] or
            match?("discuss:" <> _, action["candidate_ref"])) and
@@ -2054,7 +2123,9 @@ defmodule NovelApplication.AuthoringAgent do
       "response_kind" => "free_text"
     }
 
-    LaterQuestion.actions(question, option_actions, reply_action)
+    if question["confirmation_ref"],
+      do: option_actions,
+      else: LaterQuestion.actions(question, option_actions, reply_action)
   end
 
   defp emit_event(state, event_type, summary, payload \\ %{}) do
@@ -2168,6 +2239,12 @@ defmodule NovelApplication.AuthoringAgent do
       &{Atom.to_string(&1), field(answer, &1)}
     )
     |> Map.put("kind", "answer")
+    |> then(fn submission ->
+      case field(answer, :profile_edit) do
+        nil -> submission
+        edit -> Map.put(submission, "profile_edit", edit)
+      end
+    end)
     |> then(fn submission ->
       case field(answer, :prose_edit) do
         nil -> submission
