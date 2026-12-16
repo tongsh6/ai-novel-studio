@@ -329,7 +329,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              NovelApplication.ProseTool.qualify_position_context(snapshot, rebound, steered)
 
     refute Map.has_key?(
-             NovelApplication.ProseTool.spec().input_schema["properties"],
+             NovelApplication.ProseInput.spec().input_schema["properties"],
              "position_observation_ref"
            )
   end

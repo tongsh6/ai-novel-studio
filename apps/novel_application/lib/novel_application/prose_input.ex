@@ -1,0 +1,386 @@
+defmodule NovelApplication.ProseInput do
+  @moduledoc """
+  正文工具的原生输入契约。只按本次请求实际获得的依据声明操作和位置，
+  执行时复核同一份声明。作品当前状态和具体写入范围仍由正文用例核定。
+  """
+  alias NovelApplication.{ArchiveReadBasis, CreativeMaterialBasis, StructureMaterial}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
+  alias NovelDomain.ProseCreation
+
+  @common_required ~w(mode used_materials)
+  @mode_fields [
+    {"create", ~w(target body), []},
+    {"append", ~w(chapter_id base_hash body), []},
+    {"replace_scope", ~w(chapter_id base_hash body), []},
+    {"replace_segments", ~w(chapter_id base_hash items), []},
+    {"format_only", ~w(chapter_id base_hash line_break_changes), []},
+    {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
+    {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
+  ]
+
+  @selection_mode "replace_selection"
+  @selection_fields @common_required ++ ~w(body)
+  @delivery_required ~w(purpose request_confirmation)
+  @delivery_fields @delivery_required ++ ~w(after_answer)
+  @after_answer ~w(finish continue)
+  @delivery_help "交稿填 purpose=deliver，并明确 request_confirmation。只交稿填 false，省略 after_answer。请作者裁决本稿填 true，并用 after_answer 指明仅需作者做决定时填 finish，答后还有核对、答复、创作等任务时填 continue，应用随稿等待，无需另行发题或等待。"
+  @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
+  def spec(review \\ nil)
+
+  def spec(%{"selection" => selection}) when is_map(selection) do
+    %{
+      name: "propose_prose",
+      schema_version: "propose_prose/selection-v2",
+      description:
+        "底稿、版本和选段已由作者操作确定。选段内容字段为 #{Enum.join(@selection_fields, "、")}。body 写所有 selected_text 合起来的替换文字，包含所需换行。应用原样保留选区外文字并生成修订稿。" <>
+          @revision_basis <> @delivery_help,
+      input_schema:
+        object(
+          %{
+            "mode" => %{"type" => "string", "enum" => [@selection_mode]},
+            "body" => %{"type" => "string", "description" => "选段的新文字。不重复选段外的原文。"},
+            "used_materials" => CreativeMaterialBasis.selection_schema()
+          },
+          @selection_fields
+        )
+        |> delivery_schema()
+    }
+  end
+
+  def spec(_), do: proposal(@mode_fields, ProseCreation.target_fields())
+
+  @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
+  def supply(request, receipts) do
+    visible = Observation.usable_observations(request)
+
+    chapters =
+      for %{
+            content:
+              %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter
+          } <- visible,
+          is_binary(id) and is_binary(hash),
+          do: chapter
+
+    pages = ArchiveReadBasis.complete_pages(visible, "structure")
+    positions = StructureMaterial.prose_targets(pages, chapters)
+
+    reserved =
+      Enum.any?(receipts, fn receipt ->
+        receipt.source_session_id == request.run[:session_id] and
+          match?(
+            %{"artifact_type" => "structure", "reserved_chapters" => [%{"slot_ref" => _} | _]},
+            receipt.content
+          )
+      end)
+
+    kinds = if reserved, do: ["reserved_chapter" | positions], else: positions
+    targets = Enum.filter(ProseCreation.target_fields(), fn {kind, _} -> kind in kinds end)
+    edits = revision_modes(Observation.current_turn_observations(request))
+
+    modes =
+      Enum.filter(@mode_fields, fn
+        {"create", _, _} -> targets != []
+        {mode, _, _} -> mode in edits
+      end)
+
+    if modes == [], do: [], else: [proposal(modes, targets)]
+  end
+
+  # 本章追加要有末页，整稿替换要读全同一版，局部修订只绑定实际读过的段落。
+  defp revision_modes(observations) do
+    pages =
+      for %{
+            status: status,
+            content: %{"tool" => tool, "base_hash" => hash, "segments" => [_ | _]} = c
+          } = obs <- observations,
+          status in ["ok", "partial"] and is_binary(hash),
+          tool in ["read_chapter", "read_prose_candidate"],
+          c["mode"] != "format_only",
+          tool == "read_chapter" or Observation.source_version(obs) == hash,
+          do: c
+
+    pages
+    |> Enum.group_by(
+      &{&1["tool"], &1["chapter_id"] || &1["candidate_ref"], &1["base_hash"], &1["total_chars"]}
+    )
+    |> Enum.flat_map(fn {{tool, _, _, total}, group} ->
+      full = complete?(group, total)
+
+      case tool do
+        "read_prose_candidate" ->
+          if full,
+            do: ~w(revise_candidate_segments replace_candidate),
+            else: ["revise_candidate_segments"]
+
+        "read_chapter" ->
+          ["replace_segments"] ++
+            if(Enum.any?(group, &is_nil(&1["next_offset"])), do: ["append"], else: []) ++
+            if(full, do: ["replace_scope"], else: []) ++
+            if full and Enum.any?(group, &is_list(&1["formatting_boundaries"])),
+              do: ["format_only"],
+              else: []
+      end
+    end)
+  end
+
+  defp complete?(pages, total) do
+    is_integer(total) and total > 0 and
+      pages
+      |> Enum.sort_by(& &1["offset"])
+      |> Enum.reduce(0, fn page, upto ->
+        if page["offset"] <= upto, do: max(upto, page["next_offset"] || total), else: upto
+      end) == total
+  end
+
+  @locations %{
+    "opening" => "空书开篇",
+    "after_chapter" => "同卷紧接前章",
+    "between_chapters" => "相邻两章之间",
+    "after_volume" => "紧接前卷另开新卷",
+    "empty_chapter" => "已读空章的首场",
+    "empty_volume" => "空卷首章",
+    "existing_scene" => "已读章中未写的场",
+    "chapter_slot" => "已有空章位",
+    "reserved_chapter" => "本会话回执 reserved_chapters 中的预留章位"
+  }
+
+  defp help("create", targets) do
+    choices =
+      Enum.map_join(targets, "、", fn {kind, _} -> "#{kind}（#{Map.fetch!(@locations, kind)}）" end)
+
+    "create 以 target.kind 选择#{choices}，随稿准备所需目录。"
+  end
+
+  defp help("append", _), do: "append 只追加到本章末尾，不能用于另写一章。"
+  defp help("replace_scope", _), do: "replace_scope 替换已读全的本章。"
+  defp help("replace_segments", _), do: "replace_segments 局部改已有章，只提交 items。"
+  defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
+  defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
+  defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
+
+  defp proposal(operations, targets) do
+    fields = %{
+      "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
+      "target" => creation_target_schema(targets),
+      "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
+      "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
+      "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
+      "used_materials" => CreativeMaterialBasis.selection_schema(),
+      "body" => string("创建、追加、整章或整份候选替换的正文。"),
+      "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
+      "line_break_changes" => %{
+        "type" => "array",
+        "minItems" => 1,
+        "items" =>
+          object(
+            %{
+              "boundary_id" => string("复制 read_chapter(formatting=true) 的实际 boundary_id。"),
+              "lines" => %{"type" => "integer", "enum" => [0, 1, 2]}
+            },
+            ~w(boundary_id lines)
+          )
+      },
+      "items" => %{
+        "type" => "array",
+        "minItems" => 1,
+        "items" =>
+          object(
+            %{
+              "operation" => %{
+                "type" => "string",
+                "enum" => NovelDomain.ProseDocument.operations(),
+                "description" =>
+                  "replace_text 只改文字(t引用)，保留分隔，不含CR/LF；replace_range 明确改写范围结构，可选实际b分隔引用或插入换行，删除可用空串。"
+              },
+              "target_segment_refs" => %{
+                "type" => "array",
+                "minItems" => 1,
+                "items" => string("复制对应原文读取的 segments.ref。")
+              },
+              "body" => %{
+                "type" => "string",
+                "description" => "替换实际选择的区间。文字操作只提交新文字，不复制分隔；范围操作明确给出新范围内容。"
+              }
+            },
+            ~w(operation target_segment_refs body)
+          )
+      }
+    }
+
+    fields =
+      Map.take(
+        fields,
+        Enum.flat_map(operations, fn {_, req, opt} -> req ++ opt end) ++ @common_required
+      )
+
+    modes =
+      Enum.map(operations, fn {mode, required, optional} ->
+        required = @common_required ++ required
+        allowed = required ++ optional ++ @delivery_fields
+
+        object(
+          Map.new(allowed, &{&1, %{}})
+          |> Map.put("mode", %{"type" => "string", "enum" => [mode]}),
+          required
+        )
+      end)
+
+    %{
+      name: "propose_prose",
+      requires: :prose_target,
+      schema_version: "propose_prose/v11",
+      description:
+        "只交正文候选，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。已有章先 read_chapter 取 chapter_id 和 base_hash，排版用 formatting=true。改候选先读 read_prose_candidate。" <>
+          Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
+          "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
+          @revision_basis <> @delivery_help,
+      input_schema:
+        object(fields, @common_required) |> Map.put("anyOf", modes) |> delivery_schema()
+    }
+  end
+
+  defp delivery_schema(schema) do
+    fields = %{
+      "purpose" => %{"type" => "string", "enum" => ["deliver"]},
+      "request_confirmation" => %{"type" => "boolean"},
+      "after_answer" => %{"type" => "string", "enum" => @after_answer}
+    }
+
+    schema
+    |> Map.update!("properties", &Map.merge(&1, fields))
+    |> Map.update!("required", &(&1 ++ @delivery_required))
+    |> Map.put("oneOf", [
+      %{
+        "properties" => %{"request_confirmation" => %{"enum" => [true]}},
+        "required" => ["after_answer"]
+      },
+      %{
+        "properties" => %{"request_confirmation" => %{"enum" => [false]}},
+        "not" => %{"required" => ["after_answer"]}
+      }
+    ])
+  end
+
+  @doc "先核本次发出的声明，再解释交稿意图。未声明的操作不能借同批新读取放行。"
+  def delivery(args, %RequestIR{supply: %{}} = request) do
+    case Enum.find(request.tools, &(RequestIR.Tools.name(&1) == "propose_prose")) do
+      nil ->
+        {:error, :prose_target_required, "本次没有正文交付依据。新章先查 structure，改稿先读原稿。"}
+
+      spec ->
+        properties = RequestIR.Tools.input_schema(spec)["properties"]
+        mode = args["mode"]
+        target = args["target"]
+
+        cond do
+          mode not in (properties["mode"]["enum"] || []) ->
+            {:error, :prose_mode_unavailable, "本次没有此正文操作。新章先查完整 structure，改写先查相应原稿。"}
+
+          mode == "create" and is_map(target) and
+              not Enum.any?(
+                properties["target"]["anyOf"] || [],
+                &(target["kind"] in &1["properties"]["kind"]["enum"])
+              ) ->
+            {:error, :prose_target_required, "本次尚未提供此位置。核对已读目录、空章或预留章位。"}
+
+          true ->
+            delivery(args)
+        end
+    end
+  end
+
+  def delivery(_, _), do: {:error, :prose_target_required, "请先取得当前请求中的正文交付依据。"}
+
+  # 交稿选择只控制本次对话，不能混入稿件内容或成为写入权限。
+  defp delivery(%{"purpose" => "deliver", "request_confirmation" => false} = args)
+       when not is_map_key(args, "after_answer"),
+       do: {:ok, Map.drop(args, @delivery_fields), nil}
+
+  defp delivery(
+         %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => mode} = args
+       )
+       when mode in @after_answer,
+       do: {:ok, Map.drop(args, @delivery_fields), mode}
+
+  defp delivery(_), do: {:error, :invalid_prose_delivery, @delivery_help}
+
+  defp object(properties, required),
+    do: %{
+      "type" => "object",
+      "properties" => properties,
+      "required" => required,
+      "additionalProperties" => false
+    }
+
+  defp string(description),
+    do: %{"type" => "string", "minLength" => 1, "description" => description}
+
+  defp creation_target_schema(targets) do
+    variants =
+      for {kind, fields} <- targets do
+        properties = Map.new(fields, &{&1, %{"type" => "string", "minLength" => 1}})
+
+        object(Map.put(properties, "kind", %{"type" => "string", "enum" => [kind]}), [
+          "kind" | fields
+        ])
+      end
+
+    %{"type" => "object", "anyOf" => variants}
+  end
+
+  def validate_proposal(%{"mode" => "create"} = args, author_source)
+      when not is_nil(author_source) do
+    validate_fields(
+      args,
+      @common_required ++ ~w(chapter_ref scene_ref body),
+      ~w(base_hash structure reservation_ref)
+    )
+  end
+
+  def validate_proposal(%{"mode" => "create"} = args, nil) do
+    with :ok <- validate_input(args),
+         do: NovelDomain.ProseCreation.validate_target(args["target"])
+  end
+
+  def validate_proposal(args, _), do: validate_input(args)
+
+  def validate_selection(args), do: validate_fields(args, @selection_fields, [])
+
+  def validate_input(args) do
+    case Enum.find(@mode_fields, &(elem(&1, 0) == args["mode"])) do
+      {_mode, required, optional} ->
+        validate_fields(args, @common_required ++ required, optional)
+
+      nil ->
+        {:error, :invalid_prose_mode}
+    end
+  end
+
+  defp validate_fields(args, required, optional) do
+    supplied = Map.keys(args)
+    missing = Enum.sort(required -- supplied)
+    unexpected = Enum.sort(supplied -- (required ++ optional))
+
+    if missing == [] and unexpected == [],
+      do: :ok,
+      else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: unexpected}}}
+  end
+
+  def candidate_read_spec do
+    %{
+      name: "read_prose_candidate",
+      schema_version: "read_prose_candidate/v3",
+      description:
+        "按实际 artifact:ref 读取本作品待采纳正文。普通稿按 segments 读取，text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效，整稿替换须本轮读全。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
+      input_schema:
+        object(
+          %{
+            "candidate_ref" => string("实际 artifact:ref"),
+            "offset" => %{"type" => "integer", "minimum" => 0}
+          },
+          ["candidate_ref"]
+        )
+    }
+  end
+end

@@ -16,6 +16,7 @@ defmodule NovelApplication.AgentTools do
     CreativeMaterialBasis,
     LaterQuestion,
     OutlineTool,
+    ProseInput,
     ProseTool,
     QuestionWait,
     ReadingProjectionService,
@@ -156,8 +157,8 @@ defmodule NovelApplication.AgentTools do
         }
       },
       StoryTimeTool.spec(),
-      ProseTool.candidate_read_spec(),
-      ProseTool.spec(review),
+      ProseInput.candidate_read_spec(),
+      ProseInput.spec(review),
       OutlineTool.spec(),
       StructureTool.spec(),
       CharacterProposal.spec(),
@@ -220,14 +221,6 @@ defmodule NovelApplication.AgentTools do
     cond do
       allowed != :all and name not in allowed ->
         error_result(call_id, "本次只可查阅或在对话中回应，请按当前用途完成，不要交稿或登记。", :awaiting_author)
-
-      name == "propose_prose" and match?(%RequestIR{supply: %{}}, context[:actual_request]) and
-          is_nil(RequestIR.Tools.schema_version(context.actual_request, name)) ->
-        error_result(
-          call_id,
-          "当前请求尚无正文交付依据。新稿先查 structure，修改已有正文或候选先读原稿。",
-          :prose_target_required
-        )
 
       true ->
         dispatch(name, args, call_id, context)
@@ -774,7 +767,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_propose_prose(args, call_id, context) do
-    case ProseTool.delivery(args) do
+    case ProseInput.delivery(args, context[:actual_request]) do
       {:ok, input, nil} ->
         exec_propose_prose(input, call_id, context, nil)
 

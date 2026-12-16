@@ -75,6 +75,7 @@ defmodule NovelApplication.ReadingProjectionService do
              "slot_ref" => ch.slot_ref,
              "reachable" => ch.reachable,
              "scene_positions" => RequestIR.json_value(ch.scene_positions),
+             "empty_scene_refs" => for(%{id: id, draft_id: nil} <- ch.scenes, do: "scene:" <> id),
              "source_hash" => ch.source_hash,
              "base_hash" => ch.base_hash,
              "segments" =>

@@ -9,6 +9,79 @@ defmodule NovelApplication.StructureMaterial do
   @objects %{volume: :volumes, chapter: :chapters, scene: :scenes}
   @parent %{volume: :work, chapter: :volume, scene: :chapter}
 
+  @doc "根据已供应的完整目录或定点读取，列出有实际定位依据的正文位置类型。"
+  def prose_targets(pages, chapters) do
+    whole = Map.has_key?(pages, nil)
+
+    facts =
+      for %{"data" => %{"reachable" => true} = data} <- List.flatten(Map.values(pages)),
+          do: data
+
+    # 目录的父级顺序与锚点的实际绑定分别取证，与 StructureTool.bind_basis 同范围。
+    by_owner =
+      facts
+      |> Enum.filter(& &1["owner_ref"])
+      |> Enum.uniq_by(& &1["slot_ref"])
+      |> Enum.group_by(& &1["owner_ref"])
+
+    objects =
+      for %{"material_kind" => "structure_object", "object_ref" => ref} <- facts,
+          whole or Map.has_key?(pages, ref),
+          do: ref
+
+    ordered =
+      Enum.flat_map(objects, fn owner ->
+        slots = Map.get(by_owner, owner, []) |> Enum.sort_by(& &1["local_seq"])
+        positions(owner, slots, whole, pages)
+      end)
+
+    holes =
+      for %{"slot_ref" => "slot:chapter:" <> _ = slot, "occupancy" => "empty"} <- facts,
+          whole or Map.has_key?(pages, slot),
+          do: "chapter_slot"
+
+    existing =
+      Enum.flat_map(chapters, fn
+        %{"reachable" => true, "chapter_id" => id, "scene_positions" => []} ->
+          if ("chapter:" <> id) in objects, do: ["empty_chapter"], else: []
+
+        %{"reachable" => true, "empty_scene_refs" => [_ | _]} ->
+          ["existing_scene"]
+
+        _ ->
+          []
+      end)
+
+    Enum.uniq(ordered ++ holes ++ existing)
+  end
+
+  defp positions("work:" <> _, [], _, _), do: ["opening"]
+  defp positions("volume:" <> _, [], _, _), do: ["empty_volume"]
+
+  defp positions(owner, slots, whole, pages) do
+    slots
+    |> Enum.chunk_every(2, 1, [])
+    |> Enum.flat_map(fn [slot | rest] ->
+      if whole or Map.has_key?(pages, slot["slot_ref"]) do
+        case {owner, slot["object_ref"], rest} do
+          {"work:" <> _, "volume:" <> _, []} ->
+            ["after_volume"]
+
+          {"volume:" <> _, "chapter:" <> _, []} ->
+            ["after_chapter"]
+
+          {"volume:" <> _, "chapter:" <> _, [%{"object_ref" => "chapter:" <> _}]} ->
+            ["between_chapters"]
+
+          _ ->
+            []
+        end
+      else
+        []
+      end
+    end)
+  end
+
   def entries(state, target_ref) do
     with {:ok, directory} <- WorkStructure.slot_directory(state) do
       visible = reachable_slots(directory.volumes)

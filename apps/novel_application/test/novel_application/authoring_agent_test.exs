@@ -375,6 +375,13 @@ defmodule NovelApplication.AuthoringAgentTest do
         2 ->
           encoded = Jason.encode!(ir.messages)
           assert encoded =~ "沈砚"
+          spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+          props = spec.input_schema["properties"]
+          assert props["mode"]["enum"] == ["create"]
+          assert [opening] = props["target"]["anyOf"]
+          assert opening["properties"]["kind"]["enum"] == ["opening"]
+          refute Map.has_key?(props, "chapter_id")
+
           refute encoded =~ "他作机密人物"
 
           assert [character] =
@@ -3798,6 +3805,38 @@ defmodule NovelApplication.AuthoringAgentTest do
             )
 
           assert observation.content["chapter_id"] == chapter_id
+          spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+          props = spec.input_schema["properties"]
+          assert props["mode"]["enum"] == ~w(append replace_scope replace_segments)
+          refute Map.has_key?(props, "target")
+          refute Jason.encode!(spec.input_schema) =~ "after_chapter"
+
+          attempted = %{
+            "mode" => "create",
+            "body" => "下一章。",
+            "used_materials" => [],
+            "purpose" => "deliver",
+            "request_confirmation" => true,
+            "after_answer" => "continue",
+            "target" => %{
+              "kind" => "after_chapter",
+              "after_chapter_ref" => "chapter:" <> chapter_id,
+              "chapter_title" => "回声",
+              "scene_title" => "归途"
+            }
+          }
+
+          rejected =
+            NovelApplication.AgentTools.execute("propose_prose", attempted, "undeclared", %{
+              work_id: work.id,
+              actual_request: ir
+            })
+
+          assert rejected.observation.content["error_code"] == "prose_mode_unavailable"
+
+          assert is_nil(rejected.artifact) and is_nil(rejected.question) and
+                   is_nil(rejected[:wait])
+
           assert Enum.map_join(observation.content["segments"], & &1["text"]) == original
 
           assert [_, %{"kind" => "line_break"}, %{"ref" => segment_ref, "kind" => "text"}, _, _] =

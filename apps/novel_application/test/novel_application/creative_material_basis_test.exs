@@ -700,6 +700,15 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.evidence(bases, %{@run.session_id => [record]})
   end
 
+  defp declared_prose_context(review \\ nil) do
+    {source, _} = request([])
+
+    assert {:ok, selected} =
+             RequestIR.Transcript.select_supply(%{source | tools: AgentTools.specs(review)})
+
+    %{work_id: "work", actual_request: selected}
+  end
+
   test "选段修订列明多交的整稿参数，不能借此换稿" do
     args = %{
       "mode" => "replace_selection",
@@ -720,6 +729,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       }
     }
 
+    context = Map.merge(context, declared_prose_context(context.material_reference))
     result = AgentTools.execute("propose_prose", args, "wrong-fields", context)
     assert is_nil(result.artifact)
     assert result.observation.content["error_code"] == "invalid_prose_input"
@@ -741,12 +751,17 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
           %{"purpose" => "deliver", "request_confirmation" => true},
           %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => "resume"}
         ] do
-      result = AgentTools.execute("propose_prose", fields, "invalid-delivery", %{work_id: "work"})
+      fields = Map.put(fields, "mode", "create")
+
+      result =
+        AgentTools.execute("propose_prose", fields, "invalid-delivery", declared_prose_context())
+
       assert result.observation.content["error_code"] == "invalid_prose_delivery"
       assert result.artifact == nil and result.question == nil and result[:wait] == nil
     end
 
     confirm = %{
+      "mode" => "create",
       "purpose" => "deliver",
       "request_confirmation" => true,
       "after_answer" => "finish"
@@ -762,14 +777,14 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
           "propose_prose",
           confirm,
           "wrong-group",
-          Map.put(context, :work_id, "work")
+          Map.merge(context, declared_prose_context())
         )
 
       assert result.observation.content["error_code"] == "confirmation_unavailable"
       assert result.artifact == nil and result.question == nil and result[:wait] == nil
     end
 
-    failed = AgentTools.execute("propose_prose", confirm, "no-body", %{work_id: "work"})
+    failed = AgentTools.execute("propose_prose", confirm, "no-body", declared_prose_context())
     assert failed.observation.status == "unavailable"
     assert failed.artifact == nil and failed.question == nil and failed[:wait] == nil
   end
@@ -791,7 +806,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     for {args, expected_fields} <- cases do
       args = Map.merge(args, %{"purpose" => "deliver", "request_confirmation" => false})
-      result = AgentTools.execute("propose_prose", args, "invalid-prose", %{work_id: "work"})
+
+      result =
+        AgentTools.execute("propose_prose", args, "invalid-prose", declared_prose_context())
+
       assert result.artifact == nil
       assert result.observation.status == "unavailable"
       assert result.observation.retryable == false
@@ -1031,7 +1049,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       |> Map.merge(%{"purpose" => "deliver", "request_confirmation" => false})
 
     result =
-      AgentTools.execute("propose_prose", invalid, "illegal-format", %{work_id: chapter.work_id})
+      AgentTools.execute("propose_prose", invalid, "illegal-format", declared_prose_context())
 
     assert result.artifact == nil
     assert result.observation.content["error_code"] == "invalid_prose_input"

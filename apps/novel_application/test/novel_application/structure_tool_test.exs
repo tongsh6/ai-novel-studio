@@ -238,6 +238,36 @@ defmodule NovelApplication.StructureToolTest do
     %{"kind" => "opening", "volume_title" => "夜航", "chapter_title" => "空票", "scene_title" => "船头"}
   end
 
+  test "正文工具只声明完整定位的章节位置，拒绝伪造的目标种类" do
+    s = blank()
+    {:ok, first} = single(s, open_book())
+    {:ok, %{next: s}} = StructureProposal.replay(s, first["structure"])
+    assert [] == NovelApplication.ProseInput.supply(request(s, nil, returned: 1), [])
+    actual = request(s, nil)
+    assert [spec] = NovelApplication.ProseInput.supply(actual, [])
+    props = spec.input_schema["properties"]
+    assert props["mode"]["enum"] == ["create"]
+
+    assert Enum.map(props["target"]["anyOf"], & &1["properties"]["kind"]["enum"]) == [
+             ["after_chapter"],
+             ["after_volume"]
+           ]
+
+    args = %{
+      "mode" => "create",
+      "target" => open_book(),
+      "body" => "又一开篇。",
+      "used_materials" => [],
+      "purpose" => "deliver",
+      "request_confirmation" => false
+    }
+
+    assert {:error, :prose_target_required, _} =
+             NovelApplication.ProseInput.delivery(args, %{actual | tools: [spec]})
+
+    assert {:error, :prose_target_required, _} = NovelApplication.ProseInput.delivery(args, nil)
+  end
+
   test "one opening uses only the actual blank structure, retains the prose and rejects a race" do
     state = blank()
 

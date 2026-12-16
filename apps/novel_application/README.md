@@ -132,7 +132,8 @@ be found at <https://hexdocs.pm/novel_application>.
 
 ## B93 正文候选与实际材料
 
-- [ProseTool](lib/novel_application/prose_tool.ex)：现役正文工具契约及准备用例，组合创建/修订、真实位置和材料资格；AgentTools 保持统一交付。
+- [ProseInput](lib/novel_application/prose_input.ex) 根据本次模型请求实际提供的材料收窄正文工具的操作、位置和参数，执行时按同一声明核验。
+- [ProseTool](lib/novel_application/prose_tool.ex) 组合创建和修订用例，核实当前位置、版本和材料资格。AgentTools 统一交付。
 - [ProseCreationTool](lib/novel_application/prose_creation_tool.ex)：显式首稿目标及同候选结构或已交付共同预留的真实来源绑定。
 - [CreativeMaterialBasis](lib/novel_application/creative_material_basis.ex)：实际请求中明确采用的文学材料及设定修订来源绑定。
 - [CreativeMaterialBasisTest](test/novel_application/creative_material_basis_test.exs)：实际供应、材料版本、修订区间覆盖及现役候选资格的直接产品测试。

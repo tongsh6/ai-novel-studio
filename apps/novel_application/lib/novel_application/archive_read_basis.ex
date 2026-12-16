@@ -76,41 +76,59 @@ defmodule NovelApplication.ArchiveReadBasis do
 
   def refs(%RequestIR{supply: %{}} = request, work_id, facet, target, %{total: total} = page) do
     if request.run[:work_id] == work_id do
-      ranges =
-        request
-        |> RequestIR.Observation.usable_observations()
-        |> Enum.flat_map(fn obs ->
-          content = obs.content
-          coverage = obs.coverage
-
-          if content["tool"] == "read_archive" and content["facet"] == facet and
-               content["target_ref"] == target and
-               Observation.source_version(obs) == page.source_version and
-               coverage["kind"] == "archive_fact_range" and coverage["total"] == total and
-               is_integer(coverage["offset"]) and is_integer(coverage["returned"]) and
-               coverage["offset"] >= 0 and coverage["returned"] > 0 and
-               coverage["offset"] + coverage["returned"] <= total and
-               is_list(content["facts"]) and length(content["facts"]) == coverage["returned"] do
-            [
-              {coverage["offset"], coverage["offset"] + coverage["returned"],
-               Observation.identity(obs)}
-            ]
-          else
-            []
-          end
-        end)
-        |> Enum.sort()
-
-      {covered, refs} =
-        Enum.reduce(ranges, {0, []}, fn {start, stop, ref}, {end_offset, refs} ->
-          if start <= end_offset and stop > end_offset and is_binary(ref),
-            do: {stop, [ref | refs]},
-            else: {end_offset, refs}
-        end)
-
-      if covered == total and refs != [], do: Enum.reverse(refs), else: nil
+      request
+      |> Observation.usable_observations()
+      |> ranges(facet)
+      |> Map.get({target, page.source_version, total}, [])
+      |> covered_refs(total)
     end
   end
 
   def refs(_, _, _, _, _), do: nil
+
+  @doc "只返回实际读全的同一选择范围、同一版本。声明工具时不为模型补读目录。"
+  def complete_pages(observations, facet) do
+    for {{target, _, total}, pages} <- ranges(observations, facet),
+        refs = covered_refs(pages, total),
+        is_list(refs),
+        into: %{} do
+      facts = for {_, _, ref, facts} <- pages, ref in refs, fact <- facts, do: fact
+      {target, Enum.uniq_by(facts, & &1["ref"])}
+    end
+  end
+
+  defp ranges(observations, facet) do
+    for %{
+          content: %{"tool" => "read_archive", "facet" => ^facet, "facts" => facts} = content,
+          coverage: %{
+            "kind" => "archive_fact_range",
+            "offset" => first,
+            "returned" => size,
+            "total" => total
+          }
+        } = obs <- observations,
+        is_integer(first) and is_integer(size) and is_integer(total),
+        first >= 0 and size > 0 and first + size <= total,
+        is_list(facts) and length(facts) == size,
+        version = Observation.source_version(obs),
+        is_binary(version),
+        ref = Observation.identity(obs),
+        is_binary(ref),
+        reduce: %{} do
+      groups ->
+        range = {first, first + size, ref, facts}
+        Map.update(groups, {content["target_ref"], version, total}, [range], &[range | &1])
+    end
+  end
+
+  defp covered_refs(pages, total) do
+    {covered, refs} =
+      Enum.reduce(Enum.sort(pages), {0, []}, fn {start, stop, ref, _}, {end_offset, refs} ->
+        if start <= end_offset and stop > end_offset,
+          do: {stop, [ref | refs]},
+          else: {end_offset, refs}
+      end)
+
+    if covered == total and refs != [], do: Enum.reverse(refs), else: nil
+  end
 end

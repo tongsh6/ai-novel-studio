@@ -156,28 +156,15 @@ defmodule NovelApplication.SessionHistory do
   # 只收窄本次允许的工具。原始会话里曾有的材料，可能已失效或没有进入实际窗口。
   defp supply_tools(request) do
     tools =
-      Enum.filter(request.tools, fn
-        %{requires: :prose_target} -> prose_target?(request)
-        _ -> true
+      Enum.flat_map(request.tools, fn
+        %{requires: :prose_target} ->
+          NovelApplication.ProseInput.supply(request, proposal_receipts(request))
+
+        spec ->
+          [spec]
       end)
 
     %{request | tools: tools}
-  end
-
-  # 只核有无可供定位的来源。位置选择留给主 Agent，具体范围、页和版本交稿时仍须复核。
-  defp prose_target?(request) do
-    Enum.any?(RequestIR.Observation.usable_observations(request), fn
-      %{content: %{"tool" => "read_archive", "facet" => "structure"}} -> true
-      %{content: %{"tool" => tool}} when tool in ["read_chapter", "read_prose_candidate"] -> true
-      _ -> false
-    end) or
-      Enum.any?(proposal_receipts(request), fn receipt ->
-        receipt.source_session_id == request.run[:session_id] and
-          match?(
-            %{"artifact_type" => "structure", "reserved_chapters" => [_ | _]},
-            receipt.content
-          )
-      end)
   end
 
   @doc "Bind only the actual selected request's pre-judgment evidence."
