@@ -983,7 +983,7 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 **2026-12-16 作者已确认工具职责基线，实施进度见[原任务](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md)。** 按[愿景 §2.1–2.6](../00-vision-and-engineering-roadmap.md)和[五十项审查编号](../notes/2026-12-16-cp1-agent-responsibility-review.md)整理。已确认行为见 §14.1–14.3。六类能力、共用规则及两项新增动作按本节推进。具体字段与回执示例以实际工具契约为准。
 
-作者保留创作方向、指定选择和正式决定。主 Agent 结合持续目标、原话、真实作品和回执，选择下一步。应用提供可靠事实，核实权限、版本并执行。六类能力可以按需组合，没有固定顺序。
+作者保留创作方向、指定选择和正式决定。主 Agent 结合持续目标、原话、真实作品和回执，选择下一步。应用提供可靠事实，核实权限、版本并执行。六类能力按需组合，没有固定顺序。普通讨论可以只用自然语言回应，给出创作建议不必随即要求作者选择。提问和等待只在需要作者参与时使用。何时自主创作、何时停下，见[创作职责复核](VS-00D-ai-guided-authoring-contract-pack.md#主-agent-的创作职责)。
 
 **当前单稿实现范围。** `propose_prose/v11` 和已选段的 `propose_prose/selection-v2` 只开放 `purpose=deliver`。主 Agent 明示是否请求确认，有确认才指定 `after_answer`。原会话负责把交付、原题与等待一起提交。领域层 `AuthorActionInput` 决定该稿可提供的动作，历史记录只能收窄，提交时复核版本、授权和实际作品。原生参数的操作与位置由本次实际供应限定。已有正文的章节读取本身不授予接续建章位置，必须取得目录定位依据。`read_archive/v12` 普通查阅与定点绑定章位互斥。只有 `facet=chapters`、真实 `target_ref` 和 `for_operation=propose_prose` 一起提供时才可请求绑定位置并选填 `expected_chapter_seq`。查卷章目录用 `facet=structure`，不绑定已有章位。具体进度和续章反例见[原任务](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md)。下文的内部稿、失败补正和拟议新动作仍是目标契约。
 
