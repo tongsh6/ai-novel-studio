@@ -376,12 +376,13 @@ defmodule NovelAgent.Provider.SSEStream do
 
   @tool_argument_progress_stride 512
 
-  # 写作类 provider 的正文在工具参数 JSON（如 submit_tentative_artifact 的
-  # arguments.body）里：工具参数增量只作内部增量事实，喂 AuthorProseStream 后
-  # 只把提取出的正文文本作为作者可见 chunk（content_length/accumulated 均为
-  # 正文口径，不携带协议字节、工具参数或私有 reasoning）。非 author 用途不提取
-  # 也不暴露任何参数字节，仅按步幅记录 developer 级长度推进事实。
+  # 主会话中参数可以是内部稿、交付稿或替换片段。用途在收齐参数前未知，
+  # 这里只报长度，稿件由提交后的交付事件展示。公开叙述仍走 append_delta。
   defp append_tool_argument_delta(acc, _ctx, ""), do: acc
+
+  defp append_tool_argument_delta(acc, %{purpose: purpose} = ctx, delta)
+       when purpose in [:conversation, "conversation"] and is_binary(delta),
+       do: append_redacted_tool_progress(acc, ctx, String.length(delta))
 
   defp append_tool_argument_delta(acc, ctx, delta) when is_binary(delta) do
     if Map.get(ctx, :content_visibility) == :author do

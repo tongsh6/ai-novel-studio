@@ -1428,6 +1428,235 @@ defmodule NovelApplication.AuthoringAgentTest do
              AuthoringAgent.start_turn(%{params | material: Map.delete(review, "byte_range")})
   end
 
+  test "同批试写两个开篇，按引用原样交付第一份，后续委托无权复用内部稿", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+    alias NovelApplication.AgentTools
+
+    first = "夜里下了一场雪。\r\n\r\n送信人迟到了。"
+    second = "送信人站在街角。"
+
+    trial = fn id, text ->
+      args =
+        initial_prose_args(work.id, "雪", text)
+        |> Map.delete("request_confirmation")
+        |> Map.put("purpose", "draft")
+
+      %{id: id, name: "propose_prose", arguments: args}
+    end
+
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      seen = RequestIR.Observation.visible_observations(ir)
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "publish" in ids ->
+          assert List.last(seen).status == "ok", inspect(List.last(seen).content)
+          {:ok, %{content: "给你这版。", tool_calls: []}}
+
+        "other" in ids ->
+          assert [] == AdoptionRepository.inbox(work.id).pending_adoptions
+          assert [] == SessionHistory.proposal_receipts(ir)
+          assert [] == ReadingProjectionService.chapter_directory(work.id)
+
+          assert [%{content: %{"draft_ref" => ref1}}, %{content: %{"draft_ref" => ref2}}] =
+                   Enum.filter(seen, &(&1.call_id in ["chosen", "other"]))
+
+          assert ref1 != ref2
+
+          args = %{
+            "mode" => "reuse_draft",
+            "draft_ref" => ref1,
+            "purpose" => "deliver",
+            "request_confirmation" => false,
+            "used_materials" => []
+          }
+
+          send(parent, {:chosen_trial, args, ir})
+
+          {:ok,
+           %{content: "", tool_calls: [%{id: "publish", name: "propose_prose", arguments: args}]}}
+
+        "directory" in ids ->
+          {:ok, %{content: "", tool_calls: [trial.("chosen", first), trial.("other", second)]}}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "directory", name: "read_archive", arguments: %{"facet" => "structure"}}
+             ]
+           }}
+      end
+    end)
+
+    {:ok, res} = run_turn(%{work_id: work.id, text: "试写两个开头，选一版给我。"})
+    assert res.turn_result["status"] == "completed"
+    assert_receive {:chosen_trial, args, prior}
+    context = %{work_id: work.id, actual_request: prior, turn_id: res.turn_id}
+
+    for invalid <- [
+          Map.put(args, "purpose", "draft"),
+          Map.delete(args, "request_confirmation"),
+          args
+          |> Map.put("purpose", "draft")
+          |> Map.delete("request_confirmation")
+          |> Map.put("after_answer", "finish")
+        ] do
+      assert %{
+               "mixed" => %{
+                 artifact: nil,
+                 observation: %{content: %{"error_code" => "invalid_tool_arguments"}}
+               }
+             } =
+               AgentTools.rejected_calls(prior, [
+                 %{call_id: "mixed", name: "propose_prose", arguments: invalid}
+               ])
+    end
+
+    unread =
+      Map.put(args, "items", [
+        %{"operation" => "replace_text", "target_segment_refs" => ["t1"], "body" => "风大了。"}
+      ])
+
+    assert %{artifact: nil, observation: %{content: %{"error_code" => "trial_read_required"}}} =
+             AgentTools.execute("propose_prose", unread, "unread", context)
+
+    assert [delivered] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert delivered["payload"]["body"] == first
+    refute Jason.encode!(delivered) =~ second
+
+    Stub.set_handler(fn ir ->
+      assert SessionHistory.prose_drafts(ir) == %{}
+
+      assert %{"old" => %{artifact: nil}} =
+               AgentTools.rejected_calls(ir, [
+                 %{call_id: "old", name: "propose_prose", arguments: args}
+               ])
+
+      {:ok, %{content: "先放着。", tool_calls: []}}
+    end)
+
+    {:ok, after_turn} = run_turn(%{work_id: work.id, session_id: res.session_id, text: "先放着。"})
+    assert after_turn.turn_result["status"] == "completed"
+    assert [^delivered] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    edit = Enum.find(delivered["available_actions"], &(&1["action_type"] == "edit_then_accept"))
+    final = "凌晨三点，大雪封了路。"
+
+    assert {:ok, %{action_status: "adopted"}} =
+             NovelApplication.AdoptionService.handle_action(
+               work.id,
+               res.session_id,
+               Map.put(edit, "payload", %{"edited_content" => final})
+             )
+
+    assert %{artifact: nil, observation: %{status: "unavailable"}} =
+             AgentTools.execute("propose_prose", args, "after-edit", context)
+
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == final
+  end
+
+  test "先读合成的内部稿，再改另一段，作者只收到保留两处改动的一稿", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+
+    original = "风停了。\r\n他举着伞。\r\n她去关窗。"
+
+    {_, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "窗", original),
+          :source_tool_result_ref,
+          "call:prose"
+        )
+      )
+
+    ref = "artifact:" <> action["target_ref"]
+
+    patch = fn part, body ->
+      [%{"operation" => "replace_text", "target_segment_refs" => [part], "body" => body}]
+    end
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      obs = RequestIR.Observation.visible_observations(ir)
+      last = List.last(obs)
+
+      case last && last.call_id do
+        nil ->
+          call.("original", "read_prose_candidate", %{"candidate_ref" => ref})
+
+        "original" ->
+          call.("first", "propose_prose", %{
+            "purpose" => "draft",
+            "mode" => "revise_candidate_segments",
+            "candidate_ref" => ref,
+            "candidate_base_hash" => last.content["base_hash"],
+            "items" => patch.("t1", "雨停了。"),
+            "used_materials" => []
+          })
+
+        "first" ->
+          assert last.status == "ok", inspect(last.content)
+          assert %{"draft_ref" => draft} = last.content
+          refute Map.has_key?(last.content, "artifact_id")
+          assert [before] = AdoptionRepository.inbox(work.id).pending_adoptions
+          assert before["payload"]["body"] == original
+          call.("reread", "read_prose_candidate", %{"draft_ref" => draft})
+
+        "reread" ->
+          assert last.status == "ok", inspect(last.content)
+          assert Enum.map_join(last.content["segments"], & &1["text"]) == "雨停了。\r\n他举着伞。\r\n她去关窗。"
+
+          call.("revised", "propose_prose", %{
+            "purpose" => "draft",
+            "mode" => "reuse_draft",
+            "draft_ref" => last.content["draft_ref"],
+            "items" => patch.("t2", "他收了伞。"),
+            "used_materials" => []
+          })
+
+        "revised" ->
+          assert last.status == "ok", inspect(last.content)
+          assert [before] = AdoptionRepository.inbox(work.id).pending_adoptions
+          assert before["payload"]["body"] == original
+          assert [] == SessionHistory.proposal_receipts(ir)
+          assert map_size(SessionHistory.prose_drafts(ir)) == 2
+
+          call.("deliver", "propose_prose", %{
+            "purpose" => "deliver",
+            "mode" => "reuse_draft",
+            "draft_ref" => last.content["draft_ref"],
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "deliver" ->
+          assert last.status == "ok", inspect(last.content)
+
+          assert [%{content: %{"revision_of" => %{"artifact_ref" => ^ref}}}] =
+                   SessionHistory.proposal_receipts(ir)
+
+          {:ok, %{content: "改好了。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, res} = run_turn(%{work_id: work.id, text: "替我顺一下，只给我看最后的稿子。"})
+    assert res.turn_result["status"] == "completed"
+    assert [final, first] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert final["payload"]["body"] == "雨停了。\r\n他收了伞。\r\n她去关窗。"
+    assert final["revision_source"]["artifact_ref"] == ref
+    assert first["payload"]["body"] == original
+  end
+
   test "作者划定范围时由应用绑定段落和字节，模型只交选段的新写法", %{work: work} do
     alias NovelCommon.RequestIR
     original = "纸。\r\n还给他。\r\n还给他。\r\n完。"

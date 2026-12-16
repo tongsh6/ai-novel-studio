@@ -668,7 +668,29 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
 
   defp anthropic_tool_stop, do: anthropic_sse("message_stop", %{"type" => "message_stop"})
 
-  defp execute_terminal_stream(provider, chunks) do
+  test "对话工具参数不流向作者，即使正文先到、内部用途最后到，普通叙述也照常送达" do
+    first = native_chat_call(0, "trial", "propose_prose", ~s({"body":"原句先不交",))
+    last = %{"index" => 0, "function" => %{"arguments" => ~s("purpose":"draft"})}}
+    public = sse(%{"choices" => [%{"index" => 0, "delta" => %{"content" => "再读一遍。"}}]})
+
+    assert {:ok, %{result: result, events: events}} =
+             execute_terminal_stream(
+               :openai,
+               [chat_calls([first]), chat_calls([last]), public, "data: [DONE]\n\n"],
+               %{content_visibility: :author}
+             )
+
+    assert [%{"raw_arguments" => ~s({"body":"原句先不交","purpose":"draft"})}] = result.tool_calls
+
+    chunks =
+      for %{event_type: :chunk, visibility: :author, payload: payload} <- events, do: payload
+
+    assert Enum.map_join(chunks, &(&1[:author_narrative_delta] || "")) == "再读一遍。"
+    refute Enum.any?(chunks, &Map.has_key?(&1, :author_content_delta))
+    assert Enum.any?(events, &(&1.event_type == :chunk and &1.visibility == :developer))
+  end
+
+  defp execute_terminal_stream(provider, chunks, opts \\ %{}) do
     eventsource = fn _url, _body, _opts, on_data ->
       Enum.each(chunks, on_data)
       {:ok, 200, ""}
@@ -701,7 +723,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
       nil,
       TestRequestIR.selected(prompt_ir()),
       %InferenceParams{},
-      provider_ctx(provider)
+      Map.merge(provider_ctx(provider), opts)
     )
   end
 

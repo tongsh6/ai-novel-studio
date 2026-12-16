@@ -61,6 +61,23 @@ defmodule NovelApplication.ProseTool do
   def prepare(_, %{material_reference: %{"selection" => range}}, _) when is_map(range),
     do: {:error, :outside_review_selection}
 
+  def prepare(%{"mode" => "reuse_draft"} = args, context, nil) do
+    request = context.actual_request
+
+    with :ok <- ProseInput.validate_input(args),
+         {:ok, payload} <- restore_trial(args["draft_ref"], context),
+         {:ok, body} <- ProseCandidate.revision_body(payload),
+         {:ok, body} <- revise_trial(args, body, request),
+         {:ok, extra} <-
+           CreativeMaterialBasis.bind_prose(context.work_id, request, args["used_materials"]),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, extra) do
+      ProseCandidate.build(
+        Map.put(payload, "body", body),
+        Enum.uniq(payload["material_basis"] ++ extra)
+      )
+    end
+  end
+
   def prepare(%{"mode" => mode} = args, context, nil)
       when mode in ["revise_candidate_segments", "replace_candidate"] do
     with {:ok, entry} <- MaterialSource.candidate_source(context.work_id, args["candidate_ref"]),
@@ -108,6 +125,100 @@ defmodule NovelApplication.ProseTool do
              candidate["position_basis"]
            ) do
       {:ok, candidate}
+    end
+  end
+
+  @doc "只把准备成功的事实交还主循环。沿原生调用取原文，不生成可采纳稿或复制正文。"
+  def trial(args, call_id, context) do
+    with {:ok, payload} <- prepare(args, context),
+         {:ok, _body} <- ProseCandidate.revision_body(payload) do
+      ref = RequestIR.Observation.identity(%{type: "observation", call_id: call_id})
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: "ok",
+         source_refs: [],
+         versions: RequestIR.Observation.version_binding(call_id, trial_version(payload)),
+         content: %{
+           "material_kind" => "internal_prose",
+           "draft_ref" => ref,
+           "summary" =>
+             "已内部试写，尚未交稿。可用 read_prose_candidate 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
+         }
+       }}
+    end
+  end
+
+  # 新建章场仅在交付时保留拟建标识。原调用绑定目标，复算时核实既有位置、底稿与取材。
+  defp trial_version(payload) do
+    basis = Map.take(payload, ~w(mode body base_hash material_basis revision_of position_basis))
+    MaterialPage.version({basis, get_in(payload, ["structure", "basis"])})
+  end
+
+  defp restore_trial(ref, %{work_id: work, actual_request: request} = context) do
+    with true <- request.run.work_id == work,
+         {input, version} <- Map.get(SessionHistory.prose_drafts(request), ref),
+         {:ok, payload} <- prepare(input, context),
+         true <- trial_version(payload) == version do
+      {:ok, payload}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :trial_unavailable}
+    end
+  end
+
+  defp revise_trial(%{"items" => _} = args, body, request) do
+    hash = ProseCandidate.body_hash(body)
+    ref = args["draft_ref"]
+
+    seen =
+      for %{content: %{"draft_ref" => ^ref, "segments" => segments}} = page <-
+            RequestIR.Observation.current_turn_observations(request),
+          page.status in ["ok", "partial"],
+          RequestIR.Observation.source_version(page) == hash,
+          %{"ref" => part} <- segments,
+          into: %{},
+          do: {part, RequestIR.Observation.identity(page)}
+
+    case candidate_replacement(
+           %{"mode" => "revise_candidate_segments", "items" => args["items"]},
+           body,
+           seen
+         ) do
+      {:ok, revised, _} -> {:ok, revised}
+      {:error, :candidate_read_required} -> {:error, :trial_read_required}
+      error -> error
+    end
+  end
+
+  defp revise_trial(_, body, _), do: {:ok, body}
+
+  def read_candidate(%{"draft_ref" => ref} = args, call_id, context) do
+    with true <- Map.keys(args) -- ["draft_ref", "offset"] == [] || {:error, :invalid_prose_input},
+         {:ok, payload} <- restore_trial(ref, context),
+         {:ok, body} <- ProseCandidate.revision_body(payload),
+         hash = ProseCandidate.body_hash(body),
+         {:ok, page, content} <-
+           candidate_page(
+             {:body, body},
+             Map.get(args, "offset", 0),
+             hash,
+             payload["chapter_title"]
+           ) do
+      {:ok,
+       Map.merge(page, %{
+         call_id: call_id,
+         source_refs: [],
+         versions: RequestIR.Observation.version_binding(call_id, hash),
+         content:
+           Map.merge(content, %{
+             "tool" => "read_prose_candidate",
+             "material_kind" => "internal_prose_page",
+             "draft_ref" => ref,
+             "summary" => "本次内部稿，尚未交付。只用 reuse_draft 沿这份稿子修改或交付。"
+           })
+       })}
     end
   end
 
@@ -572,6 +683,11 @@ defmodule NovelApplication.ProseTool do
   def error_feedback({code, _} = reason) when is_atom(code), do: {error_message(reason), code}
   def error_feedback(code) when is_atom(code), do: {error_message(code), code}
   def error_feedback(reason), do: {error_message(reason), nil}
+
+  def error_message(:trial_unavailable), do: "本次没有可复核的这份内部稿。按当前委托、底稿和材料重新准备。"
+
+  def error_message(:trial_read_required),
+    do: "先用 read_prose_candidate 的 draft_ref 读取这份内部稿的对应段落，再用 reuse_draft 修改。"
 
   def error_message(:wrong_review_base), do: "修改须使用作者选定的 candidate_ref，先读对应原稿，再修订候选。"
 

@@ -19,6 +19,8 @@ defmodule NovelApplication.ProseInput do
     {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
   ]
 
+  @reuse {"reuse_draft", ["draft_ref"], ["items"]}
+  @draft_modes ~w(create append replace_scope revise_candidate_segments replace_candidate reuse_draft)
   @selection_mode "replace_selection"
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
@@ -80,7 +82,7 @@ defmodule NovelApplication.ProseInput do
   end
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts, can_confirm \\ true) do
+  def supply(request, receipts, can_confirm \\ true, drafts \\ []) do
     visible = Observation.usable_observations(request)
 
     chapters =
@@ -113,7 +115,7 @@ defmodule NovelApplication.ProseInput do
         {mode, _, _} -> mode in edits
       end)
 
-    if modes == [], do: [], else: [proposal(modes, targets, can_confirm)]
+    if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
   end
 
   # 本章追加要有末页，整稿替换要读全同一版，局部修订只绑定实际读过的段落。
@@ -125,7 +127,7 @@ defmodule NovelApplication.ProseInput do
           } = obs <- observations,
           status in ["ok", "partial"] and is_binary(hash),
           tool in ["read_chapter", "read_prose_candidate"],
-          c["mode"] != "format_only",
+          c["mode"] != "format_only" and is_nil(c["draft_ref"]),
           tool == "read_chapter" or Observation.source_version(obs) == hash,
           do: c
 
@@ -188,8 +190,15 @@ defmodule NovelApplication.ProseInput do
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
   defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
 
-  defp proposal(operations, targets, can_confirm) do
+  defp help("reuse_draft", _),
+    do:
+      "沿内部稿修改或原样交付，用 reuse_draft + draft_ref。只改已读过的该稿段落时附 items，保留其余全文。沿用原取材，used_materials 只填新增来源，没有填 []。"
+
+  defp proposal(operations, targets, can_confirm, drafts \\ []) do
+    operations = if drafts == [], do: operations, else: operations ++ [@reuse]
+
     fields = %{
+      "draft_ref" => %{"type" => "string", "enum" => drafts},
       "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
       "target" => creation_target_schema(targets),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
@@ -260,9 +269,9 @@ defmodule NovelApplication.ProseInput do
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v12",
+      schema_version: "propose_prose/v13",
       description:
-        "只交正文候选，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           @revision_basis,
@@ -274,36 +283,78 @@ defmodule NovelApplication.ProseInput do
   end
 
   defp delivery_schema(schema, can_confirm) do
+    draft_modes = Enum.filter(schema["properties"]["mode"]["enum"], &(&1 in @draft_modes))
+    purposes = if draft_modes == [], do: ["deliver"], else: ["deliver", "draft"]
+
     fields = %{
-      "purpose" => %{"type" => "string", "enum" => ["deliver"]},
+      "purpose" => %{
+        "type" => "string",
+        "enum" => purposes,
+        "description" =>
+          if(draft_modes == [],
+            do: "此操作只能交付。",
+            else: "deliver 交给作者。draft 只在内部准备正文，不传 request_confirmation 或 after_answer，不让作者选择。"
+          )
+      },
       "request_confirmation" => %{
         "type" => "boolean",
         "description" => delivery_help(can_confirm)
       }
     }
 
-    schema
-    |> Map.update!("properties", &Map.merge(&1, fields))
-    |> Map.update!("required", &(&1 ++ @delivery_required))
-    |> confirmation_schema(can_confirm)
-  end
+    schema =
+      schema
+      |> Map.update!("properties", &Map.merge(&1, fields))
+      |> Map.update!("required", &(&1 ++ ["purpose"]))
 
-  defp confirmation_schema(schema, false),
-    do: put_in(schema, ["properties", "request_confirmation", "enum"], [false])
-
-  defp confirmation_schema(schema, true) do
-    schema
-    |> put_in(["properties", "after_answer"], NovelApplication.QuestionWait.after_answer_schema())
-    |> Map.put("oneOf", [
-      %{
-        "properties" => %{"request_confirmation" => %{"enum" => [true]}},
-        "required" => ["after_answer"]
+    direct = %{
+      "properties" => %{
+        "purpose" => %{"enum" => ["deliver"]},
+        "request_confirmation" => %{"enum" => [false]}
       },
-      %{
-        "properties" => %{"request_confirmation" => %{"enum" => [false]}},
-        "not" => %{"required" => ["after_answer"]}
+      "required" => ["request_confirmation"],
+      "not" => %{"required" => ["after_answer"]}
+    }
+
+    confirm = %{
+      "properties" => %{
+        "purpose" => %{"enum" => ["deliver"]},
+        "request_confirmation" => %{"enum" => [true]}
+      },
+      "required" => ["request_confirmation", "after_answer"]
+    }
+
+    {schema, choices} =
+      if can_confirm do
+        {put_in(
+           schema,
+           ["properties", "after_answer"],
+           NovelApplication.QuestionWait.after_answer_schema()
+         ), [direct, confirm]}
+      else
+        {put_in(schema, ["properties", "request_confirmation", "enum"], [false]), [direct]}
+      end
+
+    if draft_modes == [] do
+      schema
+      |> Map.put("oneOf", choices)
+      |> Map.update!("required", &(&1 ++ ["request_confirmation"]))
+    else
+      internal = %{
+        "properties" => %{
+          "purpose" => %{"enum" => ["draft"]},
+          "mode" => %{"enum" => draft_modes}
+        },
+        "not" => %{
+          "anyOf" => [
+            %{"required" => ["request_confirmation"]},
+            %{"required" => ["after_answer"]}
+          ]
+        }
       }
-    ])
+
+      Map.put(schema, "oneOf", choices ++ [internal])
+    end
   end
 
   @doc "先核本次发出的声明，再解释交稿意图。未声明的操作不能借同批新读取放行。"
@@ -335,6 +386,11 @@ defmodule NovelApplication.ProseInput do
   end
 
   def delivery(_, _), do: {:error, :prose_target_required, "请先取得当前请求中的正文交付依据。"}
+
+  defp delivery(%{"purpose" => "draft", "mode" => mode} = args)
+       when mode in @draft_modes and not is_map_key(args, "request_confirmation") and
+              not is_map_key(args, "after_answer"),
+       do: {:draft, Map.delete(args, "purpose")}
 
   # 交稿选择只控制本次对话，不能混入稿件内容或成为写入权限。
   defp delivery(%{"purpose" => "deliver", "request_confirmation" => false} = args)
@@ -395,7 +451,7 @@ defmodule NovelApplication.ProseInput do
   def validate_selection(args), do: validate_fields(args, @selection_fields, [])
 
   def validate_input(args) do
-    case Enum.find(@mode_fields, &(elem(&1, 0) == args["mode"])) do
+    case Enum.find([@reuse | @mode_fields], &(elem(&1, 0) == args["mode"])) do
       {_mode, required, optional} ->
         validate_fields(args, @common_required ++ required, optional)
 
@@ -428,20 +484,32 @@ defmodule NovelApplication.ProseInput do
     "本会话的正文交稿记录（仅定位，非选定）：" <> entries <> "。其他稿件查 pending。"
   end
 
-  def candidate_read_spec(receipts \\ []) do
+  def candidate_read_spec(receipts \\ [], drafts \\ []) do
+    properties = %{
+      "candidate_ref" => string(candidate_hint(receipts)),
+      "offset" => %{"type" => "integer", "minimum" => 0}
+    }
+
+    schema =
+      if drafts == [] do
+        object(properties, ["candidate_ref"])
+      else
+        properties
+        |> Map.put("draft_ref", %{
+          "type" => "string",
+          "enum" => drafts,
+          "description" => "读本次内部试稿的合成正文。与已交稿的 candidate_ref 二选一。"
+        })
+        |> object([])
+        |> Map.put("oneOf", [%{"required" => ["candidate_ref"]}, %{"required" => ["draft_ref"]}])
+      end
+
     %{
       name: "read_prose_candidate",
-      schema_version: "read_prose_candidate/v3",
+      schema_version: "read_prose_candidate/v4",
       description:
         "沿已交付的草稿讨论或修改，用交稿回执或 pending 的 artifact:ref 读对应原件。修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
-      input_schema:
-        object(
-          %{
-            "candidate_ref" => string(candidate_hint(receipts)),
-            "offset" => %{"type" => "integer", "minimum" => 0}
-          },
-          ["candidate_ref"]
-        )
+      input_schema: schema
     }
   end
 end

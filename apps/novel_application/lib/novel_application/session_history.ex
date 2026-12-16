@@ -16,7 +16,7 @@ defmodule NovelApplication.SessionHistory do
 
   讨论时，拿原话和原文作依据，分清写明的事实、你的解读和新构想。想法多时自己先取舍，沿着你认为最有力量的细节把戏往深处想，讲出具体主张和理由。可以有不同意见。作者只想聊时，不把创作拆成题目让作者选，也不布置下一步。
 
-  受托写稿时，顺着原作的语气和节奏，想清人物知道什么、为什么这样做、读者能察觉什么。收到对稿子的反馈，回到那一版，改出作者想读到的效果。交稿前把新稿接在前文后面读，检查新增的动作有没有依据，有没有破坏之前写对的地方。问题改在正文里。只要正文就只给正文。
+  受托写稿时，顺着原作的语气和节奏，想清人物知道什么、为什么这样做、读者能察觉什么。收到对稿子的反馈，回到那一版，改出作者想读到的效果。需要先试写时，用 propose_prose 内部起草，读回合成后的稿子，沿这一版修好再交。能直接交稿就直接交。把新稿接在前文后面读，检查新增的动作有没有依据，有没有破坏之前写对的地方。问题改在正文里。只要正文就只给正文。
 
   面向作者谈小说。用人物、章节、稿件的实际称呼和原话沟通。按作者要求的范围和形式完成当前任务，完成就收束。不让作者安排内部操作，不向作者汇报机器编号或查询步骤。技术讨论或作者明确需要标识时如实保留。只使用本次提供的工具，以实际回执说明结果。
 
@@ -160,6 +160,7 @@ defmodule NovelApplication.SessionHistory do
   # 只收窄本次允许的工具。原始会话里曾有的材料，可能已失效或没有进入实际窗口。
   defp supply_tools(request) do
     receipts = proposal_receipts(request)
+    internal = Map.keys(prose_drafts(request))
 
     resolved = decision_refs(RequestIR.supplied_messages(request))
 
@@ -173,7 +174,7 @@ defmodule NovelApplication.SessionHistory do
                 r.artifact_ref not in resolved,
                 do: r
 
-          [NovelApplication.ProseInput.candidate_read_spec(drafts)]
+          [NovelApplication.ProseInput.candidate_read_spec(drafts, internal)]
 
         %{name: "ask_author"} = spec ->
           [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]
@@ -183,7 +184,7 @@ defmodule NovelApplication.SessionHistory do
 
         %{requires: :prose_target} = spec ->
           request
-          |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec))
+          |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec), internal)
           |> Enum.map(&NovelApplication.ProseInput.offer_materials(&1, request))
 
         %{name: "propose_prose"} = spec ->
@@ -294,6 +295,42 @@ defmodule NovelApplication.SessionHistory do
       nil ->
         nil
     end
+  end
+
+  @doc "只从本次创作请求实际可见的闭合调用取得试稿，绝不从提案、作者文字或历史摘要推测。"
+  def prose_drafts(%RequestIR{supply: %{}, run: run} = request) do
+    keys = [:work_id, :session_id, :run_id, :parent_turn_ref]
+    scope = Map.take(run, keys)
+
+    exchanges =
+      request
+      |> RequestIR.supplied_messages()
+      |> Enum.reverse()
+      |> Enum.take_while(&(&1.role != "user"))
+      |> Enum.reverse()
+      |> Enum.chunk_every(2, 1, :discard)
+
+    for [
+          %{role: "assistant", provenance: "model", canonical_ref: a, blocks: calls},
+          %{role: "tool", provenance: "tool_result", canonical_ref: b, blocks: results}
+        ] <- exchanges,
+        Map.take(a, keys) == scope and Map.take(b, keys) == scope,
+        b.run_sequence == a.run_sequence + 1,
+        %{
+          type: "tool_call",
+          name: "propose_prose",
+          call_id: id,
+          arguments: %{"purpose" => "draft"} = args
+        } <- calls,
+        %{
+          type: "observation",
+          call_id: ^id,
+          status: "ok",
+          content: %{"material_kind" => "internal_prose", "draft_ref" => ref}
+        } = obs <- results,
+        ref == RequestIR.Observation.identity(obs),
+        into: %{},
+        do: {ref, {Map.delete(args, "purpose"), RequestIR.Observation.source_version(obs)}}
   end
 
   @doc "Actual supplied native proposal receipts, bound to their canonical source."

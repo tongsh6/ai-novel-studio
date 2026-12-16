@@ -423,7 +423,11 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_read_prose_candidate(args, call_id, context) do
-    case ProseTool.read_candidate(args, call_id, context) do
+    prose_observation(ProseTool.read_candidate(args, call_id, context), call_id)
+  end
+
+  defp prose_observation(result, call_id) do
+    case result do
       {:ok, observation} ->
         %{observation: observation, artifact: nil, question: nil}
 
@@ -886,6 +890,9 @@ defmodule NovelApplication.AgentTools do
 
   defp exec_propose_prose(args, call_id, context) do
     case ProseInput.delivery(args, context[:actual_request]) do
+      {:draft, input} ->
+        prose_observation(ProseTool.trial(input, call_id, context), call_id)
+
       {:ok, input, nil} ->
         exec_propose_prose(input, call_id, context, nil)
 
