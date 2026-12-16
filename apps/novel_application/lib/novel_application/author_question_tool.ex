@@ -3,53 +3,11 @@ defmodule NovelApplication.AuthorQuestionTool do
   模型提出一个创作问题和作者可以直接说出的答复。选项身份由应用分配，
   原稿选择来自绑定的真实版本，模型不提供按钮权限或机器代号。
   """
-  alias NovelApplication.{AuthorInput, LaterQuestion, QuestionWait, SessionHistory}
+  alias NovelApplication.{AuthorInput, LaterQuestion, QuestionInput, QuestionWait, SessionHistory}
   alias NovelCommon.RequestIR
   alias NovelDomain.AuthorActionInput
   alias NovelPersistence.AdoptionRepository
   @name "ask_author"
-
-  def spec do
-    %{
-      name: @name,
-      schema_version: "ask_author/v6",
-      description:
-        "只问为完成原要求不可缺且作者没有决定或授权代拟的一件事。不要追问已委托的细节、内部交付方式、临时卷名或已经明确的采纳。单题现在就等作者回复时填 after_answer。多题先分别登记，省略 after_answer，收到各题回执后再用 wait_for_author 指定顺序。每次展示一题，答齐后整组提交。写入确认用 material_refs 引用实际读过或交付的原件，选项用 candidate_effect 指明对象和效果。交稿时请确认直接用 propose_prose。补问单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论；普通创作选择只填回答。重提原事项带已读 later_ref。",
-      input_schema: %{
-        "type" => "object",
-        "properties" => %{
-          "delivery" => LaterQuestion.delivery_schema(),
-          "after_answer" =>
-            Map.update!(
-              QuestionWait.after_answer_schema(),
-              "description",
-              &("仅单题立即等待才填。多题先备齐时每题都省略本字段，收到登记回执后再统一等待。" <> &1)
-            ),
-          "independent" => %{
-            "type" => "boolean",
-            "description" => "本组前面的题暂时跳过时，这题仍可独立回答就填 true。依赖前题答案填 false。"
-          },
-          "later_ref" => %{
-            "type" => "string",
-            "description" => "有稍后决定时，先读 read_archive 的 later。重提原问题填其 ref，独立新问题填 new。"
-          },
-          "question" => %{
-            "type" => "string",
-            "description" => "用一句直接的问句问清 当前委托涉及的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
-          },
-          "material_refs" => %{
-            "type" => "array",
-            "items" => %{"type" => "string"},
-            "uniqueItems" => true,
-            "description" => "供作者阅读和决定的实际候选 artifact:ref，须来自本次真实供应的交付回执或 pending 档案观察。引用本身不授权写入。"
-          },
-          "replies" => replies_schema()
-        },
-        "required" => ~w(delivery question),
-        "additionalProperties" => false
-      }
-    }
-  end
 
   # 原始委托由当前请求绑定。普通提问无需模型复制作者原话，也不授予写入权限。
   defp current_goal?(%RequestIR{run: run} = request) do
@@ -72,22 +30,23 @@ defmodule NovelApplication.AuthorQuestionTool do
       not is_binary(question) or String.trim(question) == "" ->
         {:error, :empty_question, "请先说明当前要决定的一件事。"}
 
-      not LaterQuestion.valid_delivery?(args["delivery"]) ->
+      not QuestionInput.valid_delivery?(args["delivery"]) ->
         {:error, :question_delivery_required,
          "请按作者原要求声明 delivery。只在对话讨论、试读或比较用 preview，其他用途用 unchanged。"}
 
       not current_goal?(context[:actual_request]) ->
         {:error, :question_goal_required, "本次未提供可提问的作者委托。"}
 
-      Map.keys(args) -- Map.keys(spec().input_schema["properties"]) != [] ->
-        {:error, :invalid_question_input, "仅填写当前提问工具列出的参数。无需摘录原始委托。"}
+      not QuestionInput.allowed?(args, context.actual_request) ->
+        {:error, :invalid_question_input, "请核对本次提问参数。普通讨论省略 material_refs，选稿只传列出的待定稿件，不能用章节引用。"}
 
-      Map.has_key?(args, "after_answer") and not QuestionWait.valid_mode?(args["after_answer"]) ->
-        {:error, :invalid_wait_mode, "单题立即等待填 continue 或 finish。只登记时省略 after_answer。"}
+      not QuestionInput.valid_wait?(args) ->
+        {:error, :invalid_wait_mode,
+         "用 register 只登记并省略 after_answer，或用 ask_and_wait 立即等待并填 after_answer 为 continue 或 finish。"}
 
       args["after_answer"] != nil and
           (context[:wait_requested] || Map.get(context, :new_question_count, 1) != 1) ->
-        {:error, :question_group_required, "多题请分别登记，省略 after_answer。收到各题回执后再指定等待范围。"}
+        {:error, :question_group_required, "多题请逐条用 register 登记，省略 after_answer。收到各题回执后再指定等待范围。"}
 
       not valid_replies?(replies) ->
         {:error, :invalid_question_replies, "replies 每项用 answer 提供一个能直接回答题干的选项。写法的影响另填 effect。"}
@@ -125,7 +84,7 @@ defmodule NovelApplication.AuthorQuestionTool do
               }
             },
             artifact: nil,
-            preview_only: LaterQuestion.preview?(args),
+            preview_only: QuestionInput.preview?(args),
             question: question
           }
           |> QuestionWait.attach(args["after_answer"], Map.get(context, :open_questions, []))
@@ -344,40 +303,6 @@ defmodule NovelApplication.AuthorQuestionTool do
     end)
   end
 
-  def replies_schema do
-    %{
-      "type" => "array",
-      "description" => "每个 answer 单独拿出来都要直接回答题干。遵守作者要求的选项数，没有合适选项或重提选稿时省略。",
-      "items" => %{
-        "type" => "object",
-        "additionalProperties" => false,
-        "required" => ["answer"],
-        "properties" => %{
-          "answer" => %{
-            "type" => "string",
-            "minLength" => 1,
-            "description" => "作者点选后实际提交的回答。只写题目所问的内容，不用写法的意义或后续动作代替。"
-          },
-          "effect" => %{
-            "type" => "string",
-            "minLength" => 1,
-            "description" => "可选。用一句话解释这种写法的影响，不当作作者答复。"
-          },
-          "candidate_effect" => %{
-            "type" => "object",
-            "additionalProperties" => false,
-            "required" => ["artifact_ref", "action_type"],
-            "properties" => %{
-              "artifact_ref" => %{"type" => "string"},
-              "action_type" => %{"enum" => ["accept", "discard"]}
-            },
-            "description" => "可选。仅在作者点选时明确正式采用或舍弃已展示的同一真实候选。不能用于试读、评价或继续改稿；应用核可用动作并生成实际标签。"
-          }
-        }
-      }
-    }
-  end
-
   defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
 
   defp valid_reply?(%{"answer" => text} = item) do
@@ -403,7 +328,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         material_error()
 
       effects and
-          (materials == [] or LaterQuestion.preview?(args) or context[:preview_only] == true or
+          (materials == [] or QuestionInput.preview?(args) or context[:preview_only] == true or
              (Map.has_key?(link, "later_ref") and not Map.has_key?(link, "material_refs"))) ->
         material_error()
 

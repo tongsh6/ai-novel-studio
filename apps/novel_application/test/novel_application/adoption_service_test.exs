@@ -290,6 +290,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                  name: "ask_author",
                  id: "which-name",
                  arguments: %{
+                   "mode" => "ask_and_wait",
                    "delivery" => "unchanged",
                    "after_answer" => "continue",
                    "question" => "这次沿用以前选的名字，还是另起一个？"

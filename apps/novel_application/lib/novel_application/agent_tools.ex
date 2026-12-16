@@ -203,7 +203,7 @@ defmodule NovelApplication.AgentTools do
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       AuthorContentTool.spec(setting_metadata),
-      AuthorQuestionTool.spec(),
+      NovelApplication.QuestionInput.spec(),
       AuthorQuestionTool.answer_effect_spec()
     ] ++ QuestionWait.specs(open_refs)
   end

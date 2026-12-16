@@ -1,0 +1,184 @@
+defmodule NovelApplication.QuestionInput do
+  @moduledoc "普通提问的原生参数。只从当前请求投影附件候选，不读取作品或执行裁决。"
+  alias NovelApplication.QuestionWait
+  alias NovelCommon.RequestIR
+  @name "ask_author"
+  @preview "preview"
+  @limits [@preview, "unchanged"]
+  @register "register"
+  @immediate "ask_and_wait"
+
+  # 模型可把当前目标收窄到试读，不能替作者开启新的写入权限。
+  defp delivery_schema do
+    %{
+      "type" => "string",
+      "enum" => @limits,
+      "description" =>
+        "按作者原目标选择。只有纯讨论、当场试读或比较用 preview，后续只查阅和问答。交付未定稿给作者阅读仍用 unchanged。作者还要求形成候选或登记取舍才用 unchanged，维持原权限。"
+    }
+  end
+
+  def valid_delivery?(delivery), do: delivery in @limits
+
+  def preview?(%{"delivery" => @preview}), do: true
+  def preview?(_), do: false
+
+  def valid_wait?(%{"mode" => @register} = args), do: not Map.has_key?(args, "after_answer")
+
+  def valid_wait?(%{"mode" => @immediate, "after_answer" => mode}),
+    do: QuestionWait.valid_mode?(mode)
+
+  def valid_wait?(_), do: false
+
+  # 历史交付记录不是当前待决定的证明。排除已决项。实际执行还会按原件复核版本和动作。
+  def supply(request, receipts, resolved) do
+    from_receipts = for r <- receipts, r.artifact_ref not in resolved, do: r.artifact_ref
+
+    from_reads =
+      for %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}} <-
+            RequestIR.Observation.usable_observations(request),
+          facet in ["pending", "later"],
+          is_list(facts),
+          fact <- facts,
+          "artifact:" <> _ = ref <- materials(facet, fact),
+          ref not in resolved,
+          do: ref
+
+    spec(Enum.uniq(from_receipts ++ from_reads))
+  end
+
+  defp materials("pending", %{
+         "ref" => ref,
+         "data" => %{"source_session_id" => _, "source_turn_ref" => _}
+       }),
+       do: [ref]
+
+  defp materials("later", %{"data" => %{"material_refs" => refs}}) when is_list(refs), do: refs
+  defp materials(_, _), do: []
+
+  def allowed?(args, %RequestIR{supply: %{}} = request) do
+    with %{} = actual <- Enum.find(request.tools, &(RequestIR.Tools.name(&1) == @name)),
+         %{} = fields <- RequestIR.Tools.input_schema(actual)["properties"] do
+      refs = get_in(fields, ["material_refs", "items", "enum"]) || []
+      selected = Map.get(args, "material_refs", [])
+
+      Map.keys(args) -- Map.keys(fields) == [] and is_list(selected) and
+        (not Map.has_key?(args, "material_refs") or selected != []) and
+        Enum.all?(selected, &(&1 in refs)) and
+        Enum.all?(List.wrap(args["replies"]), fn
+          %{"candidate_effect" => %{"artifact_ref" => ref}} -> ref in refs
+          _ -> true
+        end)
+    else
+      _ -> false
+    end
+  end
+
+  def allowed?(_, _), do: false
+
+  def spec(refs \\ []) do
+    candidate_help =
+      if refs == [],
+        do: "普通讨论直接提问。需对待定稿件发题时先查 pending 或取得本次交付回执。",
+        else:
+          "决定待定稿件时用 material_refs 引用候选，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+
+    properties = %{
+      "mode" => %{
+        "type" => "string",
+        "enum" => [@register, @immediate],
+        "description" =>
+          "register 只登记本题。需要一起准备的多道独立题逐题用 register，全部登记后再统一等待。ask_and_wait 立即展示并等待本题，适用于单题或后题依赖本题答复。"
+      },
+      "delivery" => delivery_schema(),
+      "after_answer" => QuestionWait.after_answer_schema(),
+      "independent" => %{
+        "type" => "boolean",
+        "description" => "本组前面的题暂时跳过时，这题仍可独立回答就填 true。依赖前题答案填 false。"
+      },
+      "later_ref" => %{
+        "type" => "string",
+        "description" => "有稍后决定时，先读 read_archive 的 later。重提原问题填其 ref，独立新问题填 new。"
+      },
+      "question" => %{
+        "type" => "string",
+        "description" => "用一句直接的问句问清当前委托涉及的具体选择。题干只提问，分析放在各项 effect。重提时交代为什么现在需要选。"
+      },
+      "replies" => replies_schema(refs)
+    }
+
+    properties =
+      if refs == [],
+        do: properties,
+        else:
+          Map.put(properties, "material_refs", %{
+            "type" => "array",
+            "items" => %{"type" => "string", "enum" => refs},
+            "uniqueItems" => true,
+            "minItems" => 1,
+            "description" => "仅限需要作者阅读或决定的待定稿件。普通讨论省略。"
+          })
+
+    %{
+      name: @name,
+      schema_version: "ask_author/v7",
+      description:
+        "只问完成委托需要作者选择的事。勿追问已授权代拟的细节、临时卷名、交付方式或已确认的事项。多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。交稿时请确认直接用 propose_prose。重提原事项带已读 later_ref。" <>
+          candidate_help,
+      input_schema: %{
+        "type" => "object",
+        "properties" => properties,
+        "required" => ~w(mode delivery question),
+        "additionalProperties" => false,
+        "oneOf" => [
+          %{
+            "properties" => %{"mode" => %{"enum" => [@register]}},
+            "not" => %{"required" => ["after_answer"]}
+          },
+          %{
+            "properties" => %{"mode" => %{"enum" => [@immediate]}},
+            "required" => ["after_answer"]
+          }
+        ]
+      }
+    }
+  end
+
+  defp replies_schema(refs) do
+    schema = %{
+      "type" => "array",
+      "description" => "每个 answer 单独拿出来都要直接回答题干。遵守作者要求的选项数，没有合适选项或重提选稿时省略。",
+      "items" => %{
+        "type" => "object",
+        "additionalProperties" => false,
+        "required" => ["answer"],
+        "properties" => %{
+          "answer" => %{
+            "type" => "string",
+            "minLength" => 1,
+            "description" => "作者点选后实际提交的回答。只写题目所问的内容，不用写法的意义或后续动作代替。"
+          },
+          "effect" => %{
+            "type" => "string",
+            "minLength" => 1,
+            "description" => "可选。用一句话解释这种写法的影响，不当作作者答复。"
+          },
+          "candidate_effect" => %{
+            "type" => "object",
+            "additionalProperties" => false,
+            "required" => ["artifact_ref", "action_type"],
+            "properties" => %{
+              "artifact_ref" => %{"type" => "string", "enum" => refs},
+              "action_type" => %{"enum" => ["accept", "discard"]}
+            },
+            "description" => "可选。仅在作者点选时明确正式采用或舍弃已展示的同一真实候选。不能用于试读、评价或继续改稿；应用核可用动作并生成实际标签。"
+          }
+        }
+      }
+    }
+
+    if refs == [],
+      do: update_in(schema, ["items", "properties"], &Map.delete(&1, "candidate_effect")),
+      else: schema
+  end
+end

@@ -130,6 +130,13 @@ be found at <https://hexdocs.pm/novel_application>.
 - [provider_activity_projector_test.exs](test/novel_application/provider_activity_projector_test.exs)：发布时 DB 已存在对应 run/event/output、冲突失败不发布且保留真实模型结果、author narrative 落库后发布、禁用开关回归。
 - [TestAgenticLoopFixtures](test/support/agentic_loop_fixtures.exs) 提供每次实际 Provider 调用唯一身份；[TestProviderFactFixtures](test/support/provider_fact_fixtures.exs) 统一 `assert_provider_fact_pairs/1` 持久配对断言；[agent_run_judgment_plan_flow_test.exs](test/novel_application/agent_run_judgment_plan_flow_test.exs)、[agent_run_prose_drafting_flow_test.exs](test/novel_application/agent_run_prose_drafting_flow_test.exs) 不再复用固定 writer/continuation 身份，[dialogue_planning_service_test.exs](test/novel_application/dialogue_planning_service_test.exs) 明确持有 Sandbox 连接，事实写入不再以 OwnershipError 日志噪音代替真实持久验证。
 
+## 问题登记与等待
+
+- [QuestionInput](lib/novel_application/question_input.ex) 定义单题立即等待和分组登记的参数，只列出实际回执或已读档案支持的候选引用。
+- [AuthorQuestionTool](lib/novel_application/author_question_tool.ex) 核实当前委托、候选原件和可选动作，创建真实问题。
+- [QuestionWait](lib/novel_application/question_wait.ex) 按模型已收到的登记回执和仍未答的题目限定等待范围。答后意图同时用于单稿确认。
+- [QuestionAnswers](lib/novel_application/question_answers.ex) 保留逐题暂存和期间主输入的实际顺序，收齐后交回原会话处理。
+
 ## B93 正文候选与实际材料
 
 - [ProseInput](lib/novel_application/prose_input.ex) 根据本次模型请求实际提供的材料收窄正文工具的操作、位置和参数，执行时按同一声明核验。

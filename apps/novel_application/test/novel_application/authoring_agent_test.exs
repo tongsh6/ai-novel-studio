@@ -462,6 +462,22 @@ defmodule NovelApplication.AuthoringAgentTest do
       refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
       missing = put_in(ir.run.goal["source_ref"], "author_input:missing")
       args = ask_call("drift", "他喝什么茶？").arguments
+      assert ask.input_schema["properties"]["mode"]["enum"] == ["register", "ask_and_wait"]
+
+      for bad <- [
+            Map.delete(args, "mode"),
+            Map.put(args, "after_answer", "finish"),
+            Map.put(args, "mode", "ask_and_wait")
+          ] do
+        rejected =
+          NovelApplication.AgentTools.execute("ask_author", bad, "ambiguous", %{
+            work_id: work.id,
+            actual_request: ir
+          })
+
+        assert rejected.observation.content["error_code"] == "invalid_wait_mode"
+        assert is_nil(rejected.question) and is_nil(rejected[:wait])
+      end
 
       rejected =
         NovelApplication.AgentTools.execute("ask_author", args, "drift", %{
@@ -538,6 +554,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "ask_author",
                  id: "job",
                  arguments: %{
+                   "mode" => "register",
                    "delivery" => "preview",
                    "question" => title,
                    "replies" => [
@@ -1430,6 +1447,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     ask = fn facet, link ->
       Stub.set_handler(fn ir ->
         if "inspect" in RequestIR.call_ids(ir.messages) do
+          ask_spec = Enum.find(ir.tools, &(&1.name == "ask_author"))
+
+          expected =
+            if facet == "pending", do: ["artifact:" <> separate["target_ref"] | refs], else: refs
+
+          assert Enum.sort(ask_spec.input_schema["properties"]["material_refs"]["items"]["enum"]) ==
+                   Enum.sort(expected)
+
           replies =
             Enum.map(refs, fn ref ->
               %{
@@ -1751,6 +1776,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             NovelApplication.AgentTools.execute(
               "ask_author",
               %{
+                "mode" => "register",
                 "delivery" => "unchanged",
                 "question" => "哪一种视角？",
                 "later_ref" => "new"
@@ -1771,6 +1797,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             arguments: %{
               "later_ref" => ref,
               "question" => "要写次晨来不来接人，改期定了吗？",
+              "mode" => "register",
               "delivery" => "unchanged",
               "replies" => [%{"answer" => answer}]
             }
@@ -1957,6 +1984,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "draft" in ids ->
             [draft] = SessionHistory.proposal_receipts(ir)
+            ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+            props = ask.input_schema["properties"]
+            assert props["material_refs"]["items"]["enum"] == [draft.artifact_ref]
+
+            assert props["replies"]["items"]["properties"]["candidate_effect"]["properties"][
+                     "artifact_ref"
+                   ]["enum"] == [draft.artifact_ref]
 
             ask =
               ask_call("adopt", "是否正式采用？")
@@ -2098,6 +2132,26 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert receipt.source_tool_result_ref == "draft"
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
             refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
+            ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+            refute Map.has_key?(ask.input_schema["properties"], "material_refs")
+
+            refute Map.has_key?(
+                     ask.input_schema["properties"]["replies"]["items"]["properties"],
+                     "candidate_effect"
+                   )
+
+            for ref <- [receipt.artifact_ref, "chapter:wrong"] do
+              args = Map.put(ask_call("view", "要用什么视角？").arguments, "material_refs", [ref])
+
+              bad =
+                NovelApplication.AgentTools.execute("ask_author", args, "not-pending", %{
+                  work_id: work.id,
+                  actual_request: ir
+                })
+
+              assert bad.observation.content["error_code"] == "invalid_question_input"
+              assert is_nil(bad.question) and is_nil(bad[:wait])
+            end
 
             rejected =
               NovelApplication.AgentTools.execute(
@@ -2437,6 +2491,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              arguments: %{
                "after_answer" => "finish",
                "question" => "采用哪个方案？",
+               "mode" => "ask_and_wait",
                "delivery" => "unchanged",
                "replies" => [%{"answer" => "方案甲"}]
              }
@@ -4177,6 +4232,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              arguments: %{
                "after_answer" => "continue",
                "question" => question,
+               "mode" => "ask_and_wait",
                "delivery" => "unchanged",
                "replies" => [%{"answer" => "克制"}]
              }
@@ -4237,13 +4293,18 @@ defmodule NovelApplication.AuthoringAgentTest do
       id: id,
       name: "ask_author",
       arguments: %{
+        "mode" => "register",
         "delivery" => "unchanged",
         "question" => question,
         "replies" => []
       }
     }
 
-  defp immediate(ask, mode), do: put_in(ask, [:arguments, "after_answer"], mode)
+  defp immediate(ask, mode) do
+    ask
+    |> put_in([:arguments, "mode"], "ask_and_wait")
+    |> put_in([:arguments, "after_answer"], mode)
+  end
 
   defp wait_call(mode, refs \\ nil) do
     args = %{"after_answer" => mode}

@@ -127,6 +127,7 @@ defmodule NovelApplication.WorkDecisionsTest do
             name: "ask_author",
             id: "encore",
             arguments: %{
+              "mode" => "ask_and_wait",
               "delivery" => "unchanged",
               "later_ref" => ref,
               "after_answer" => "continue",
@@ -253,6 +254,7 @@ defmodule NovelApplication.WorkDecisionsTest do
         id: id,
         name: "ask_author",
         arguments: %{
+          "mode" => "register",
           "delivery" => delivery,
           "independent" => true,
           "later_ref" => ref,

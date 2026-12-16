@@ -155,13 +155,19 @@ defmodule NovelApplication.SessionHistory do
 
   # 只收窄本次允许的工具。原始会话里曾有的材料，可能已失效或没有进入实际窗口。
   defp supply_tools(request) do
+    receipts = proposal_receipts(request)
+
     tools =
       Enum.flat_map(request.tools, fn
+        %{name: "ask_author"} ->
+          resolved = decision_refs(RequestIR.supplied_messages(request))
+          [NovelApplication.QuestionInput.supply(request, receipts, resolved)]
+
         %{name: "wait_for_author"} = spec ->
           NovelApplication.QuestionWait.supply(spec, request)
 
         %{requires: :prose_target} ->
-          NovelApplication.ProseInput.supply(request, proposal_receipts(request))
+          NovelApplication.ProseInput.supply(request, receipts)
 
         spec ->
           [spec]
@@ -382,17 +388,19 @@ defmodule NovelApplication.SessionHistory do
 
   def current_goal_proposals(_), do: []
 
+  defp decision_refs(messages) do
+    for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} <- messages,
+        fact <- facts,
+        do: fact["artifact_ref"] || fact["decision_ref"]
+  end
+
   defp supply_decisions(source, selected, commit, read) do
     proposals =
       selected
       |> proposal_receipts()
       |> Enum.map(&Map.drop(&1, [:observation, :content]))
 
-    delivered =
-      for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} <-
-            source.messages,
-          fact <- facts,
-          do: fact["artifact_ref"] || fact["decision_ref"]
+    delivered = decision_refs(source.messages)
 
     with {:ok, facts} <-
            read.(

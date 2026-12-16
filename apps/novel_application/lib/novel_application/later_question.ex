@@ -5,8 +5,7 @@ defmodule NovelApplication.LaterQuestion do
   alias NovelApplication.WorkArchiveService
   @facet WorkDecision.later_facet()
   @defer WorkDecision.defer_operation()
-  @preview "preview"
-  @limits [@preview, "unchanged"]
+
   @inquire "inquire"
   def scope_answer(link, true),
     do:
@@ -16,21 +15,6 @@ defmodule NovelApplication.LaterQuestion do
       })
 
   def scope_answer(link, _), do: link
-
-  @doc "模型可把当前目标收窄到试读，不能替作者开启新的写入权限。"
-  def delivery_schema do
-    %{
-      "type" => "string",
-      "enum" => @limits,
-      "description" =>
-        "按作者原目标选择。只有纯讨论、当场试读或比较用 preview，后续只查阅和问答。交付未定稿给作者阅读仍用 unchanged。作者还要求形成候选或登记取舍才用 unchanged，维持原权限。"
-    }
-  end
-
-  def valid_delivery?(delivery), do: delivery in @limits
-
-  def preview?(%{"delivery" => @preview}), do: true
-  def preview?(_), do: false
 
   @new "new"
   @read_tools ~w(read_archive read_chapter search_prose session_message_read read_prose_candidate analyze_story_time)
@@ -66,7 +50,9 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   defp discussion_call?(%{name: "ask_author", arguments: args}) when is_map(args),
-    do: (is_binary(args["later_ref"]) and args["later_ref"] != @new) or preview?(args)
+    do:
+      (is_binary(args["later_ref"]) and args["later_ref"] != @new) or
+        NovelApplication.QuestionInput.preview?(args)
 
   defp discussion_call?(_), do: false
 
