@@ -536,10 +536,12 @@ defmodule NovelApplication.AuthoringAgent do
 
     messages =
       Enum.flat_map(replies, fn reply ->
-        action = Map.put(reply.action, "submission_id", reply.turn)
+        case reply do
+          # 原题的裁决与实际业务回执已经供给后续请求。操作标签不能再次作为作者原话。
+          %{effect_option: %{}} ->
+            []
 
-        case action["candidate_ref"] do
-          "discuss:" <> _ ->
+          %{action: %{"candidate_ref" => "discuss:" <> _}} ->
             [
               RequestIR.Scope.question_progress(next.work_id, %{
                 "reply_to" => reply.question["question_ref"],
@@ -554,6 +556,7 @@ defmodule NovelApplication.AuthoringAgent do
             ]
 
           _ ->
+            action = Map.put(reply.action, "submission_id", reply.turn)
             [author_message(reply.text, reply.turn) | answer_continuation(reply, action, next)]
         end
       end) ++
@@ -566,11 +569,7 @@ defmodule NovelApplication.AuthoringAgent do
     deferred = Enum.any?(replies, & &1.deferred)
 
     chosen_effects =
-      for reply <- replies,
-          reply.action["response_kind"] == "choice",
-          option <- reply.question["options"],
-          option["value"] == reply.action["candidate_ref"],
-          is_map(option["candidate_effect"]),
+      for %{effect_option: %{} = option} = reply <- replies,
           do:
             if(reply.metadata["submission"]["prose_edit"],
               do: Map.put(option, "label", "按你的修改写入正文"),

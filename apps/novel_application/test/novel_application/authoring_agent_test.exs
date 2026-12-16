@@ -3079,6 +3079,22 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert ir.run.goal["text"] == goal
             assert [receipt] = SessionHistory.proposal_receipts(ir)
             assert receipt.source_tool_result_ref == "draft"
+
+            # 按钮执行的是已绑定的操作。续行能看到裁决，不能再拿标签登记另一条取舍。
+            assert {:error, :author_source_required} =
+                     SessionHistory.supplied_author_source(ir, "author_input:answer-draft")
+
+            assert [receipt.artifact_ref] ==
+                     for(
+                       %{
+                         role: "scope_update",
+                         provenance: "application",
+                         blocks: [%{content: %{"author_decisions" => facts}}]
+                       } <- ir.messages,
+                       %{"adoption_status" => "ACCEPTED", "artifact_ref" => ref} <- facts,
+                       do: ref
+                     )
+
             reader = Enum.find(ir.tools, &(&1.name == "read_prose_candidate"))
 
             refute reader.input_schema["properties"]["candidate_ref"]["description"] =~

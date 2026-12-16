@@ -249,7 +249,13 @@ defmodule NovelApplication.QuestionAnswers do
     replies = Enum.map(entries, fn {q, e} -> bind(q, e, targets, preview) end)
     closed = MapSet.new(replies, & &1.question["question_ref"])
     remaining = Enum.reject(state.open_questions, &MapSet.member?(closed, &1["question_ref"]))
-    refs = for r <- replies, not r.deferred, is_nil(r.metadata["answer_scope"]), do: r.turn
+
+    refs =
+      for r <- replies,
+          not r.deferred,
+          is_nil(r.effect_option),
+          is_nil(r.metadata["answer_scope"]),
+          do: r.turn
 
     next = %{
       state
@@ -291,9 +297,17 @@ defmodule NovelApplication.QuestionAnswers do
         true -> meta
       end
 
+    effect_option =
+      if action["response_kind"] == "choice" do
+        Enum.find(q["options"], fn option ->
+          option["value"] == action["candidate_ref"] and is_map(option["candidate_effect"])
+        end)
+      end
+
     %{
       question: q,
       action: action,
+      effect_option: effect_option,
       turn: item["turn"],
       following_inputs: Map.get(item, "following_inputs", []),
       text: item["text"],
