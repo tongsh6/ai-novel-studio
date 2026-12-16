@@ -33,7 +33,7 @@ v3 的质量门禁分三层：
 ```bash
 mix compile --warnings-as-errors
 mix format --check-formatted
-mix xref graph --format cycles --label compile-connected --fail-above 0
+mix check.cycles
 mix run --no-start scripts/arch_check.exs
 ```
 
@@ -43,7 +43,7 @@ mix run --no-start scripts/arch_check.exs
 
 1. 编译零警告。
 2. 测试全通过。
-3. 无编译期循环依赖。
+3. `mix check.cycles` 同时检查全仓编译关联环，以及 `novel_application` 和 `novel_domain` 各自包含运行时调用的完整文件依赖图。三项均须无环。单独运行 `mix xref graph --format cycles` 可核对其他层现状。
 4. `arch_check` 无架构违规。
 5. 直接测试保护当前核心业务判据与独立风险。新增模块本身不构成新增测试理由；优先复用或调整现有判据，不为实现结构逐模块配套测试。
 
@@ -480,7 +480,7 @@ v3 implementation plan 如果复用或改造 v2 已实现代码，必须额外�
 ### 工程门禁
 - [ ] mix compile --warnings-as-errors
 - [ ] mix format --check-formatted
-- [ ] mix xref graph --format cycles --label compile-connected --fail-above 0
+- [ ] mix check.cycles
 - [ ] mix run --no-start scripts/arch_check.exs
 - [ ] 根目录运行 mix test 覆盖八 app，记录所用资源与事务边界。实际独立提交另用获批临时库验证。
 - [ ] git diff --check 与直接核查现役工程/设计边界
