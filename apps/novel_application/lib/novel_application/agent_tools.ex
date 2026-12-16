@@ -120,7 +120,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v2",
         description:
-          "读取当前作品指定章节已采纳正文。修改或追加已有章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "只读已采纳正文。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -1006,7 +1006,7 @@ defmodule NovelApplication.AgentTools do
                     "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。若还需请作者确认原稿，可用 ask_author 引用本回执的 artifact:#{artifact_id}，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。此稿为 artifact:#{artifact_id}。核对或修改此稿用 read_prose_candidate 读取原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
                     "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"

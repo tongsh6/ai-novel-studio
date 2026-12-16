@@ -24,7 +24,7 @@ defmodule NovelApplication.ProseInput do
   @delivery_required ~w(purpose request_confirmation)
   @delivery_fields @delivery_required ++ ~w(after_answer)
   @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否正式采用才填 true 并指定 after_answer，应用随稿等待，无需另行发题。"
-  @revision_basis "按 used_materials 说明引用实际采用的有效材料。底稿来历由应用保留。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
+  @revision_basis "used_materials 只引实际采用的有效文学材料。修订底稿由应用记录，未采纳稿和回执不能当正式材料。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   defp delivery_help(true), do: @delivery_help
 
   defp delivery_help(false),
@@ -394,7 +394,7 @@ defmodule NovelApplication.ProseInput do
       name: "read_prose_candidate",
       schema_version: "read_prose_candidate/v3",
       description:
-        "按实际 artifact:ref 读取本作品待采纳正文。修改普通稿须在作者最新发言后用本工具读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
+        "沿已交付的草稿讨论或修改，用交稿回执或 pending 的 artifact:ref 读对应原件。修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
       input_schema:
         object(
           %{
