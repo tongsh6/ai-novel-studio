@@ -37,7 +37,16 @@ defmodule NovelApplication.WorkDecisionTool do
       "statement" =>
         Map.put(selector, "description", "取可独立改口的一项原话。不同人物分项，保留区分人物的上下文、否定与适用条件，排除讨论和操作要求。"),
       "scope" =>
-        object(%{"kind" => %{"enum" => ["work", "chapter"]}, "chapter" => selection}, ["kind"])
+        object(
+          %{
+            "kind" => %{
+              "enum" => ["chapter", "work"],
+              "description" => "按作者本意确定范围。仅限本章的取舍选 chapter 并引用已读章节。适用于全书才选 work。只改眼前一版的写法无需登记。"
+            },
+            "chapter" => selection
+          },
+          ["kind"]
+        )
     }
 
     new =
@@ -46,7 +55,7 @@ defmodule NovelApplication.WorkDecisionTool do
         "subject" => %{
           "anyOf" => [person, selection],
           "description" =>
-            "已有角色补设定，从 read_archive 的 characters 或 decisions 选已读人物编号和所在观察。只有作者明确引入新人，才选择原话中的 new_person。人物归属不清先问。"
+            "已有角色补设定，从 read_archive 的 characters 或 decisions 选已读人物编号和所在观察。只有作者明确引入新人，才选择原话中的 new_person。称呼或代词所指不清先核对，不省掉人物改记为全书设定。"
         }
       })
 
@@ -82,7 +91,7 @@ defmodule NovelApplication.WorkDecisionTool do
       name: @tool,
       schema_version: @tool <> "/v5",
       description:
-        "作者明确说定、纠正、否定或留白时，逐项选择真实原话。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只在本书生效，限章时 scope.chapter 选已读章节。旧话、台词、猜测、请教、试写及本次操作要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
+        "保存作者明确说定、纠正、否定或留白的作品决定。选取原话，保留语境。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。旧话、台词、猜测、请教、试写及本次改稿要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
       input_schema:
         object(
           %{

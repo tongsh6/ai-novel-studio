@@ -910,27 +910,19 @@ defmodule NovelApplication.AgentTools do
       {:ok, payload} ->
         result = exec_propose("prose_fragment", payload, call_id, context, source)
 
-        result =
-          if is_map(payload["revision_of"]) do
-            update_in(
-              result,
-              [:observation, :content],
-              &Map.put(&1, "revision_of", payload["revision_of"])
-            )
-          else
-            result
-          end
+        update_in(result, [:observation, :content], fn content ->
+          # 交付时的底稿关系供后续定位。正式章仍需单独读取，不能从回执取得写入依据。
+          content =
+            Map.merge(content, Map.take(payload, ~w(chapter_seq chapter_title revision_of)))
 
-        if payload["mode"] == "create" do
-          update_in(result, [:observation, :content], fn content ->
+          if payload["mode"] == "create" do
             content
-            |> Map.put("chapter_title", payload["chapter_title"])
             |> Map.put("scene_title", payload["scene_title"])
             |> Map.put("structure_preview", get_in(payload, ["structure", "preview"]))
-          end)
-        else
-          result
-        end
+          else
+            content
+          end
+        end)
 
       {:error, reason} ->
         {message, code} = ProseTool.error_feedback(reason)

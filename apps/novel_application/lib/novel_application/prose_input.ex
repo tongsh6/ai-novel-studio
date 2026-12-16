@@ -157,8 +157,8 @@ defmodule NovelApplication.ProseInput do
   end
 
   defp help("append", _), do: "append 只追加到本章末尾，不能用于另写一章。"
-  defp help("replace_scope", _), do: "replace_scope 替换已读全的本章。"
-  defp help("replace_segments", _), do: "replace_segments 局部改已有章，只提交 items。"
+  defp help("replace_scope", _), do: "replace_scope 从正式章另起一稿。"
+  defp help("replace_segments", _), do: "replace_segments 局部改正式章，只提交 items。"
   defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
   defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
@@ -237,7 +237,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v11",
       description:
-        "只交正文候选，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。已有章先 read_chapter 取 chapter_id 和 base_hash，排版用 formatting=true。改候选先读 read_prose_candidate。" <>
+        "只交正文候选，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           @revision_basis,
@@ -389,7 +389,21 @@ defmodule NovelApplication.ProseInput do
       else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: unexpected}}}
   end
 
-  def candidate_read_spec do
+  # 只列实际窗口中的交付。历史关系用于找稿，不能当作作者已指定某稿。
+  defp candidate_hint([]), do: "实际 artifact:ref。其他稿件查 pending。"
+
+  defp candidate_hint(receipts) do
+    entries =
+      Enum.map_join(receipts, "、", fn %{artifact_ref: ref, content: content} ->
+        chapter = if seq = content["chapter_seq"], do: "第#{seq}章 ", else: ""
+        origin = get_in(content, ["revision_of", "artifact_ref"])
+        chapter <> ref <> if(origin, do: "（修自#{origin}）", else: "")
+      end)
+
+    "本会话的正文交稿记录（仅定位，非选定）：" <> entries <> "。其他稿件查 pending。"
+  end
+
+  def candidate_read_spec(receipts \\ []) do
     %{
       name: "read_prose_candidate",
       schema_version: "read_prose_candidate/v3",
@@ -398,7 +412,7 @@ defmodule NovelApplication.ProseInput do
       input_schema:
         object(
           %{
-            "candidate_ref" => string("实际 artifact:ref"),
+            "candidate_ref" => string(candidate_hint(receipts)),
             "offset" => %{"type" => "integer", "minimum" => 0}
           },
           ["candidate_ref"]

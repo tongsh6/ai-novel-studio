@@ -2236,6 +2236,11 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert ir.run.goal["text"] == goal
             assert [receipt] = SessionHistory.proposal_receipts(ir)
             assert receipt.source_tool_result_ref == "draft"
+            reader = Enum.find(ir.tools, &(&1.name == "read_prose_candidate"))
+
+            refute reader.input_schema["properties"]["candidate_ref"]["description"] =~
+                     receipt.artifact_ref
+
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
             refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
             ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
@@ -2279,6 +2284,11 @@ defmodule NovelApplication.AuthoringAgentTest do
           3 when mode in [:excerpt, :read_only] ->
             assert ir.run.goal["text"] == goal
             [draft] = SessionHistory.proposal_receipts(ir)
+            reader = Enum.find(ir.tools, &(&1.name == "read_prose_candidate"))
+
+            assert reader.input_schema["properties"]["candidate_ref"]["description"] =~
+                     draft.artifact_ref
+
             assert Enum.any?(ir.tools, &(&1.name == "propose_prose")) == (mode == :excerpt)
             assert Enum.any?(ir.tools, &(&1.name == "apply_author_answer")) == (mode == :excerpt)
 
