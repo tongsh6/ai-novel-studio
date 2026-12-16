@@ -1,6 +1,6 @@
 # VS-00D AI-Guided Authoring Contract Pack（AI 引导式创作三层 + Message 契约）
 
-> 2026-12-16 · 统一主 Agent 的[创作职责复核](#主-agent-的创作职责)供设计确认。旧 Planner 分工、固定步骤和消息封装按当时基线阅读，不作为当前实现要求。真实调用链沿 [ADR-0037 §5](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md#5-收敛后的唯一核心产品边界)和 [VS-00M](VS-00M-model-interaction-request-response-contract-pack.md#144-cp1-主-agent-的创作工具)。
+> 2026-12-16 · 作者已确认统一主 Agent 的[创作职责](#主-agent-的创作职责)。旧 Planner 分工、固定步骤和消息封装按当时基线阅读，不作为当前实现要求。真实调用链沿 [ADR-0037 §5](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md#5-收敛后的唯一核心产品边界)和 [VS-00M](VS-00M-model-interaction-request-response-contract-pack.md#144-cp1-主-agent-的创作工具)。
 
 > **2026-10-24 联合修订已接受**：作者确认“确定 开工”，接受 B26/B27 联合设计及 ADR-0001 普通回复来源修订，并授权共享入口实现与验证。下文历史“待 Accepted / 本轮只改文档”描述保留当时语境，不再构成本次实施阻塞；实现和验收仍按各 slice 逐项留证。
 
@@ -151,7 +151,7 @@ AI 应该探索、结构化、执行、质量诊断，还是先澄清/确认？
 
 ### 主 Agent 的创作职责
 
-2026-12-16 重新核定。沿用[统一创作 Agent 与作者主权](../00-vision-and-engineering-roadmap.md#22-ai-引导式创作)、[有效场景](../00-vision-and-engineering-roadmap.md#25-文学创作元原则有效场景优先篇幅自然形成2026-12-10-作者裁决)和[统一问答](VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。以下是对主 Agent 如何参与创作的设计建议，待作者确认。现有授权和已确认的交互不变。
+2026-12-16 重新核定。沿用[统一创作 Agent 与作者主权](../00-vision-and-engineering-roadmap.md#22-ai-引导式创作)、[有效场景](../00-vision-and-engineering-roadmap.md#25-文学创作元原则有效场景优先篇幅自然形成2026-12-10-作者裁决)和[统一问答](VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)。作者确认主 Agent 在委托范围内独立判断并完成创作。现有授权和已确认的交互不变。
 
 **主 Agent 对委托范围内的创作结果负责。作者可以只说自己想读到什么，或哪里读着不对。** 即使作者没有指定手法，主 Agent 也要有自己的读法、判断和写法。作者保留对作品方向、亲自选择的事项、最终文字和正式写入的决定权。
 
