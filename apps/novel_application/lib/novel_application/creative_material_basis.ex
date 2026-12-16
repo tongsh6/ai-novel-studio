@@ -50,7 +50,10 @@ defmodule NovelApplication.CreativeMaterialBasis do
   def bind(work, %RequestIR{supply: %{}} = request, selections) when is_list(selections) do
     if request.run[:work_id] == work and is_binary(request.run[:session_id]) do
       observations =
-        Map.new(RequestIR.usable_observations(request), &{Observation.identity(&1), &1})
+        Map.new(
+          RequestIR.Observation.usable_observations(request),
+          &{Observation.identity(&1), &1}
+        )
 
       {bases, issues} =
         selections

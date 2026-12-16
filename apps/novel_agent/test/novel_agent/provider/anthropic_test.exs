@@ -458,7 +458,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
             |> Map.put(:raw_arguments, "{\"query\":}")
         })
 
-      assert {:ok, prepared} = RequestIR.select_supply(ir)
+      assert {:ok, prepared} = RequestIR.Transcript.select_supply(ir)
 
       assert {:error, %{error: %{type: :invalid_request}}} =
                Anthropic.execute(
@@ -584,7 +584,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
             call
           ]),
           RequestIR.message(:tool, :tool_result, [
-            RequestIR.observation_block("call-1", %{
+            RequestIR.Observation.block("call-1", %{
               status: "ok",
               source_refs: [%{ref: "character:1", version: 2}],
               content: %{"narrative_role" => "ENSEMBLE_POV"}

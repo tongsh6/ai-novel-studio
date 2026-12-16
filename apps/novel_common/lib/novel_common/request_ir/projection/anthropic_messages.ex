@@ -8,7 +8,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Content
 
   @spec project(struct(), keyword()) :: map() | {:error, term()}
   def project(ir, _opts \\ []) do
@@ -24,12 +24,12 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
           Enum.flat_map(messages, fn message ->
             projected = project_message(message)
 
-            case Projection.author_source_text(message, ir) do
+            case Content.author_source_text(message, ir) do
               nil -> projected
               text -> [%{role: "user", content: [%{type: "text", text: text}]} | projected]
             end
           end),
-        stream: Projection.usage_streaming?(ir)
+        stream: RequestIR.usage_streaming?(ir)
       }
       |> put_tools(Enum.map(ir.tools, &tool_schema/1))
       |> put_tool_choice(RequestIR.Tools.tool_choice(ir))
@@ -40,7 +40,10 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   # 不降级为 user，也不改变 messages 的顺序或工具交换。
   defp system_blocks(system_messages, system) do
     text =
-      [Projection.system_text(system) | Enum.map(system_messages, &Projection.text_of(&1.blocks))]
+      [
+        RequestIR.SystemEnvelope.system_text(system)
+        | Enum.map(system_messages, &Content.text_of(&1.blocks))
+      ]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n\n")
 
@@ -60,7 +63,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
 
   @doc "Messages 的 tool_use 只接受对象；不能把其它协议的坏参数原文替换成空对象。"
   def parse_arguments(arguments, _call_id) when is_map(arguments),
-    do: {:ok, Projection.json_value(arguments)}
+    do: {:ok, RequestIR.json_value(arguments)}
 
   def parse_arguments(arguments, call_id) when is_binary(arguments) do
     case Jason.decode(arguments) do
@@ -106,7 +109,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
        do: user_text(message.blocks, role)
 
   defp project_message(%{role: "checkpoint"} = message) do
-    case Projection.checkpoint_text(message.blocks) do
+    case Content.checkpoint_text(message.blocks) do
       "" ->
         []
 
@@ -114,7 +117,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
         [
           %{
             role: "user",
-            content: [%{type: "text", text: Projection.provenance_header("checkpoint") <> text}]
+            content: [%{type: "text", text: Content.provenance_header("checkpoint") <> text}]
           }
         ]
     end
@@ -124,7 +127,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
     [
       %{
         role: "user",
-        content: [%{type: "text", text: Projection.scope_update_text(message)}]
+        content: [%{type: "text", text: Content.scope_update_text(message)}]
       }
     ]
   end
@@ -133,7 +136,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
 
   defp project_message(%{role: "assistant"} = message) do
     text_blocks =
-      case Projection.text_of(message.blocks) do
+      case Content.text_of(message.blocks) do
         "" -> []
         text -> [%{type: "text", text: text}]
       end
@@ -164,7 +167,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
         %{
           type: "tool_result",
           tool_use_id: Map.get(block, :call_id),
-          content: Projection.structured_content(block)
+          content: Content.structured_content(block)
         }
       end)
 
@@ -177,7 +180,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   defp project_message(_message), do: []
 
   defp user_text(blocks, provenance) do
-    text = Projection.text_of(blocks)
+    text = Content.text_of(blocks)
 
     case text do
       "" ->
@@ -187,7 +190,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
         content =
           case provenance do
             nil -> text
-            kind -> Projection.provenance_header(kind) <> text
+            kind -> Content.provenance_header(kind) <> text
           end
 
         [%{role: "user", content: [%{type: "text", text: content}]}]
@@ -196,9 +199,9 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
 
   defp tool_schema(tool) do
     %{
-      name: Projection.tool_name(tool),
-      description: Projection.tool_description(tool),
-      input_schema: Projection.tool_schema(tool)
+      name: RequestIR.Tools.name(tool),
+      description: RequestIR.Tools.description(tool),
+      input_schema: RequestIR.Tools.input_schema(tool)
     }
   end
 end

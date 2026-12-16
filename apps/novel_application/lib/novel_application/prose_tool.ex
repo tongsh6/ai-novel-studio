@@ -623,7 +623,7 @@ defmodule NovelApplication.ProseTool do
         Map.put(target["basis"], "observation_ref", target["observation_ref"])
       else
         request
-        |> RequestIR.usable_observations()
+        |> RequestIR.Observation.usable_observations()
         |> Enum.reverse()
         |> Enum.find_value(fn
           %{

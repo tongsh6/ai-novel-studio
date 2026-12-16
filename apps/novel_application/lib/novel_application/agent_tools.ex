@@ -470,7 +470,7 @@ defmodule NovelApplication.AgentTools do
 
   defp fact_continuation(page, %RequestIR{supply: %{}} = request) do
     if request.run[:work_id] == page.work_id and
-         Enum.any?(RequestIR.usable_observations(request), fn obs ->
+         Enum.any?(RequestIR.Observation.usable_observations(request), fn obs ->
            obs.content["tool"] == "read_archive" and obs.content["facet"] == page.facet and
              obs.content["target_ref"] == page[:target_ref] and
              obs.coverage["kind"] == "archive_fact_range" and obs[:next_offset] == page.offset and

@@ -5,7 +5,7 @@ defmodule NovelCommon.RequestIRTest do
   alias NovelCommon.RequestIR.Projection
 
   defp selected(source) do
-    assert {:ok, request} = RequestIR.select_supply(source)
+    assert {:ok, request} = RequestIR.Transcript.select_supply(source)
     request
   end
 
@@ -65,7 +65,7 @@ defmodule NovelCommon.RequestIRTest do
           )
         ]),
         message(:tool, :tool_result, [
-          RequestIR.observation_block("call-1", %{
+          RequestIR.Observation.block("call-1", %{
             status: "ok",
             source_refs: [%{ref: "character:1", version: 2}],
             coverage: %{fields: ["narrative_role"]},
@@ -84,7 +84,7 @@ defmodule NovelCommon.RequestIRTest do
           base_refs: base_refs()
         })
 
-      assert {:error, :invalid_text_block} = RequestIR.validate(ir([base]))
+      assert {:error, :invalid_text_block} = RequestIR.Transcript.validate(ir([base]))
     end
 
     @tag :r05_base_binding_content
@@ -92,10 +92,10 @@ defmodule NovelCommon.RequestIRTest do
       raw = " \r\n\t "
       base = message(:application_base, :application, [RequestIR.text_block(raw)])
       unbound = ir([base])
-      assert :ok = RequestIR.validate(unbound)
+      assert :ok = RequestIR.Transcript.validate(unbound)
       assert hd(unbound.messages).blocks == [RequestIR.text_block(raw)]
       bound = %{base | source_refs: base_refs(), base_refs: base_refs()}
-      assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([bound]))
+      assert {:error, :invalid_base_binding_content} = RequestIR.Transcript.validate(ir([bound]))
     end
 
     @tag :r05_base_binding_content
@@ -107,7 +107,8 @@ defmodule NovelCommon.RequestIRTest do
             base_refs: base_refs()
           })
 
-        assert {:error, :invalid_base_binding_content} = RequestIR.validate(ir([empty]))
+        assert {:error, :invalid_base_binding_content} =
+                 RequestIR.Transcript.validate(ir([empty]))
       end
     end
 
@@ -124,10 +125,10 @@ defmodule NovelCommon.RequestIRTest do
 
       request = ir([base])
       unbound = %{request | messages: [Map.delete(base, :base_refs)]}
-      assert :ok = RequestIR.validate(request)
-      assert RequestIR.usable_base_refs(selected(request)) == base_refs()
-      assert RequestIR.usable_base_refs(selected(unbound)) == []
-      assert Projection.text_of(base.blocks) == raw
+      assert :ok = RequestIR.Transcript.validate(request)
+      assert RequestIR.Scope.usable_refs(selected(request)) == base_refs()
+      assert RequestIR.Scope.usable_refs(selected(unbound)) == []
+      assert RequestIR.Content.text_of(base.blocks) == raw
 
       for target <- ~w(chat_completions responses_api anthropic_messages) do
         assert {:ok, body} = Projection.project(selected(request), target)
@@ -154,19 +155,19 @@ defmodule NovelCommon.RequestIRTest do
     test "累计目录和普通来源本身不授信，只有已登记的显式消息绑定可用" do
       [source_only | authors] = g1_messages()
       request = ir([source_only | authors])
-      assert :ok = RequestIR.validate(request)
-      assert RequestIR.usable_base_refs(selected(request)) == []
+      assert :ok = RequestIR.Transcript.validate(request)
+      assert RequestIR.Scope.usable_refs(selected(request)) == []
 
       bound = %{request | messages: [Map.put(source_only, :base_refs, base_refs()) | authors]}
-      assert RequestIR.usable_base_refs(selected(bound)) == base_refs()
+      assert RequestIR.Scope.usable_refs(selected(bound)) == base_refs()
 
       missing = %{bound | refs: %{bound.refs | base_refs: []}}
 
       assert {:error, {:base_binding_not_registered, ["work:work-1"]}} =
-               RequestIR.validate(missing)
+               RequestIR.Transcript.validate(missing)
 
       assert {:error, {:base_binding_not_registered, ["work:work-1"]}} =
-               RequestIR.select_supply(missing)
+               RequestIR.Transcript.select_supply(missing)
     end
 
     @tag :r05_base_bindings
@@ -185,7 +186,7 @@ defmodule NovelCommon.RequestIRTest do
           })
 
         assert {:error, :invalid_base_binding_owner} = RequestIR.Scope.validate_owner(forged)
-        assert {:error, _} = RequestIR.select_supply(ir([forged]))
+        assert {:error, _} = RequestIR.Transcript.select_supply(ir([forged]))
       end
 
       for refs <- [nil, false, %{}, "work:work-1", [nil], [" "], [%{}]] do
@@ -194,7 +195,7 @@ defmodule NovelCommon.RequestIRTest do
             base_refs: refs
           })
 
-        assert {:error, :invalid_base_binding} = RequestIR.validate(ir([invalid]))
+        assert {:error, :invalid_base_binding} = RequestIR.Transcript.validate(ir([invalid]))
       end
     end
   end
@@ -209,7 +210,7 @@ defmodule NovelCommon.RequestIRTest do
                 RequestIR.tool_call_block("read_archive", %{"facet" => "characters"}, "read-page")
               ]),
               message(:tool, :tool_result, [
-                RequestIR.observation_block("read-page", %{
+                RequestIR.Observation.block("read-page", %{
                   status: "partial",
                   source_refs: [%{ref: "character:actual"}],
                   versions: %{"observation:read-page" => "v4"},
@@ -226,9 +227,9 @@ defmodule NovelCommon.RequestIRTest do
           }
         )
 
-      assert :ok = RequestIR.validate(request)
+      assert :ok = RequestIR.Transcript.validate(request)
       actual = selected(request)
-      assert [character, page] = RequestIR.visible_observations(actual)
+      assert [character, page] = RequestIR.Observation.visible_observations(actual)
       assert character.content == %{"narrative_role" => "ENSEMBLE_POV"}
       assert character.source_refs == [%{ref: "character:1", version: 2}]
 
@@ -255,7 +256,7 @@ defmodule NovelCommon.RequestIRTest do
       }
 
       assert {:ok, supplied} =
-               RequestIR.select_supply(ir(g1_messages(), tools: [versioned]))
+               RequestIR.Transcript.select_supply(ir(g1_messages(), tools: [versioned]))
 
       assert RequestIR.Tools.schema_version(supplied, "read_archive") == "read_archive/v2"
       assert RequestIR.Tools.schema_version(supplied, "unknown") == nil
@@ -272,15 +273,17 @@ defmodule NovelCommon.RequestIRTest do
             ]
         )
 
-      assert :ok = RequestIR.validate(pending)
-      assert {:error, {:pending_tool_calls, ["pending"]}} = RequestIR.select_supply(pending)
+      assert :ok = RequestIR.Transcript.validate(pending)
+
+      assert {:error, {:pending_tool_calls, ["pending"]}} =
+               RequestIR.Transcript.select_supply(pending)
 
       interleaved = %{
         pending
         | messages: pending.messages ++ [message(:user, :author, [RequestIR.text_block("继续")])]
       }
 
-      assert {:error, :interrupted_tool_exchange} = RequestIR.validate(interleaved)
+      assert {:error, :interrupted_tool_exchange} = RequestIR.Transcript.validate(interleaved)
     end
 
     test "工具结果不能先于其调用出现" do
@@ -289,7 +292,7 @@ defmodule NovelCommon.RequestIRTest do
           g1_messages() ++
             [
               message(:tool, :tool_result, [
-                RequestIR.observation_block("late", %{
+                RequestIR.Observation.block("late", %{
                   status: "unavailable",
                   content: %{"error_code" => "invalid"}
                 })
@@ -300,11 +303,11 @@ defmodule NovelCommon.RequestIRTest do
             ]
         )
 
-      assert {:error, :tool_result_before_call} = RequestIR.validate(reversed)
+      assert {:error, :tool_result_before_call} = RequestIR.Transcript.validate(reversed)
     end
 
     test "G1 合法 IR 通过校验" do
-      assert :ok = RequestIR.validate(ir(g1_messages()))
+      assert :ok = RequestIR.Transcript.validate(ir(g1_messages()))
     end
 
     test "观察的来源和版本在进入压缩边界前必须合法" do
@@ -315,20 +318,20 @@ defmodule NovelCommon.RequestIRTest do
         observation = %{observation | blocks: [Map.merge(block, invalid)]}
 
         assert {:error, :invalid_observation_block} =
-                 RequestIR.validate(ir(List.replace_at(messages, -1, observation)))
+                 RequestIR.Transcript.validate(ir(List.replace_at(messages, -1, observation)))
       end
     end
 
     test "缺少 system identity_ref 拒绝" do
       ir = %{ir(g1_messages()) | system: %{}}
-      assert {:error, :missing_system_identity_ref} = RequestIR.validate(ir)
+      assert {:error, :missing_system_identity_ref} = RequestIR.Transcript.validate(ir)
     end
 
     test "禁止 adopt/canon_write 类工具（I-ART-6）" do
       bad_tools = [%{name: "adopt", input_schema: %{}}]
 
       assert {:error, :forbidden_tool_schema} =
-               RequestIR.validate(ir(g1_messages(), tools: bad_tools))
+               RequestIR.Transcript.validate(ir(g1_messages(), tools: bad_tools))
 
       messages =
         g1_messages() ++
@@ -338,10 +341,10 @@ defmodule NovelCommon.RequestIRTest do
             ])
           ]
 
-      assert :ok = RequestIR.validate(ir(messages))
+      assert :ok = RequestIR.Transcript.validate(ir(messages))
 
       assert {:error, {:pending_tool_calls, ["call-1"]}} =
-               RequestIR.select_supply(ir(messages))
+               RequestIR.Transcript.select_supply(ir(messages))
     end
 
     test "观察必须绑定已有 call_id，且 status 如实（I-ART-4）" do
@@ -349,11 +352,11 @@ defmodule NovelCommon.RequestIRTest do
         g1_messages() ++
           [
             message(:tool, :tool_result, [
-              RequestIR.observation_block("call-orphan", %{status: "ok"})
+              RequestIR.Observation.block("call-orphan", %{status: "ok"})
             ])
           ]
 
-      assert {:error, :orphan_tool_result} = RequestIR.validate(ir(orphan))
+      assert {:error, :orphan_tool_result} = RequestIR.Transcript.validate(ir(orphan))
 
       invalid_status =
         g1_messages() ++
@@ -362,12 +365,12 @@ defmodule NovelCommon.RequestIRTest do
               RequestIR.tool_call_block("read_character", %{}, "call-1")
             ]),
             message(:tool, :tool_result, [
-              RequestIR.observation_block("call-1", %{status: "pretend_ok"})
+              RequestIR.Observation.block("call-1", %{status: "pretend_ok"})
             ])
           ]
 
       assert {:error, {:invalid_observation_status, "pretend_ok"}} =
-               RequestIR.validate(ir(invalid_status))
+               RequestIR.Transcript.validate(ir(invalid_status))
     end
 
     test "重复 call_id 拒绝" do
@@ -382,7 +385,7 @@ defmodule NovelCommon.RequestIRTest do
             ])
           ]
 
-      assert {:error, :duplicate_call_id} = RequestIR.validate(ir(messages))
+      assert {:error, :duplicate_call_id} = RequestIR.Transcript.validate(ir(messages))
     end
   end
 
@@ -399,7 +402,7 @@ defmodule NovelCommon.RequestIRTest do
     message(
       :scope_update,
       :application,
-      [RequestIR.scope_block(scope)],
+      [RequestIR.Scope.block(scope)],
       Map.merge(%{source_refs: base_refs(), versions: %{"work" => 3}}, extra)
     )
   end
@@ -416,14 +419,14 @@ defmodule NovelCommon.RequestIRTest do
                 :scope_update,
                 :application,
                 [
-                  RequestIR.scope_block(%{work_id: "work-1", goal: goal})
+                  RequestIR.Scope.block(%{work_id: "work-1", goal: goal})
                 ],
                 %{versions: %{"scope_revision" => 1}}
               )
             ]
         )
 
-      assert :ok = RequestIR.validate(request)
+      assert :ok = RequestIR.Transcript.validate(request)
       [scope] = Enum.filter(request.messages, &(&1.role == "scope_update"))
 
       assert hd(scope.blocks).content["goal"] ==
@@ -437,7 +440,7 @@ defmodule NovelCommon.RequestIRTest do
       end
 
       independent =
-        RequestIR.scope_block(%{goal: %{text: @author_text, provenance: "application"}})
+        RequestIR.Scope.block(%{goal: %{text: @author_text, provenance: "application"}})
 
       assert independent.content["goal"]["text"] == @author_text
     end
@@ -458,7 +461,7 @@ defmodule NovelCommon.RequestIRTest do
           message(:user, :author, [RequestIR.text_block(author)], %{source_refs: [author_ref]})
         ])
 
-      assert :ok = RequestIR.validate(request)
+      assert :ok = RequestIR.Transcript.validate(request)
       assert [%{type: "scope", content: content}] = scope.blocks
       assert content["facts"]["work"]["version"] == 3
       assert content["goal"]["source_input_ref"] == author_ref.ref
@@ -478,11 +481,11 @@ defmodule NovelCommon.RequestIRTest do
             %{valid | blocks: valid.blocks ++ [RequestIR.text_block("旁路材料")]},
             %{valid | blocks: valid.blocks ++ valid.blocks}
           ] do
-        assert {:error, :invalid_scope_owner} = RequestIR.validate(ir([invalid]))
+        assert {:error, :invalid_scope_owner} = RequestIR.Transcript.validate(ir([invalid]))
       end
 
       assert {:error, :malformed_block} =
-               RequestIR.validate(ir([%{valid | blocks: [nil]}]))
+               RequestIR.Transcript.validate(ir([%{valid | blocks: [nil]}]))
     end
 
     test "同作品、唯一对象与实际供应来源分别校验，嵌套关系 ref 不算第二实体" do
@@ -499,18 +502,18 @@ defmodule NovelCommon.RequestIRTest do
       ]
 
       for {scope, reason} <- invalid do
-        assert {:error, ^reason} = RequestIR.validate(ir([scope]))
+        assert {:error, ^reason} = RequestIR.Transcript.validate(ir([scope]))
       end
 
       assert {:error, :scope_source_not_supplied} =
-               RequestIR.validate(
+               RequestIR.Transcript.validate(
                  ir([scope_message()],
                    refs: %{base_refs: [], observation_refs: []}
                  )
                )
 
       related = Map.put(work, :related, %{ref: "work:work-1", role: "reference"})
-      assert :ok = RequestIR.validate(ir([scope_message(%{facts: %{work: related}})]))
+      assert :ok = RequestIR.Transcript.validate(ir([scope_message(%{facts: %{work: related}})]))
     end
 
     test "版本只约束同一快照内一致；合法的新事实版本不被历史 scope 阻断" do
@@ -522,19 +525,19 @@ defmodule NovelCommon.RequestIRTest do
           %{versions: %{"work" => 4, "scope_revision" => 2}}
         )
 
-      assert :ok = RequestIR.validate(ir([older, newer]))
+      assert :ok = RequestIR.Transcript.validate(ir([older, newer]))
       assert hd(ir([older, newer]).messages) == older
 
       for versions <- [%{"work" => 2}, %{}] do
         assert {:error, :scope_work_version_mismatch} =
-                 RequestIR.validate(ir([scope_message(%{}, %{versions: versions})]))
+                 RequestIR.Transcript.validate(ir([scope_message(%{}, %{versions: versions})]))
       end
 
       assert {:error, :scope_work_version_mismatch} =
-               RequestIR.validate(ir([scope_message(%{facts: %{}})]))
+               RequestIR.Transcript.validate(ir([scope_message(%{facts: %{}})]))
 
       assert :ok =
-               RequestIR.validate(
+               RequestIR.Transcript.validate(
                  ir([scope_message(%{facts: %{}}, %{versions: %{"scope_revision" => 1}})])
                )
     end
@@ -545,7 +548,7 @@ defmodule NovelCommon.RequestIRTest do
       }
 
       scope = scope_message(%{context: opaque})
-      assert :ok = RequestIR.validate(ir([scope]))
+      assert :ok = RequestIR.Transcript.validate(ir([scope]))
       assert hd(scope.blocks).content["context"] == opaque
 
       omissions = [
@@ -559,12 +562,12 @@ defmodule NovelCommon.RequestIRTest do
       ]
 
       scope = scope_message(%{omissions: omissions})
-      assert :ok = RequestIR.validate(ir([scope]))
+      assert :ok = RequestIR.Transcript.validate(ir([scope]))
       assert hd(scope.blocks).content["omissions"] == RequestIR.json_value(omissions)
 
       for value <- [self(), fn -> :ok end, {:tuple, 1}, ~D[2026-11-14], <<255>>] do
         assert {:error, :invalid_scope_content} =
-                 RequestIR.validate(ir([scope_message(%{context: %{value: value}})]))
+                 RequestIR.Transcript.validate(ir([scope_message(%{context: %{value: value}})]))
       end
 
       for content <- [
@@ -582,12 +585,12 @@ defmodule NovelCommon.RequestIRTest do
             %{omissions: [%{source: nil, reason: "budget_limited"}]}
           ] do
         assert {:error, :invalid_scope_content} =
-                 RequestIR.validate(ir([scope_message(content)]))
+                 RequestIR.Transcript.validate(ir([scope_message(content)]))
       end
 
       for metadata <- [%{versions: nil}, %{source_refs: [nil]}, %{source_refs: "work:work-1"}] do
         assert {:error, :invalid_scope_metadata} =
-                 RequestIR.validate(ir([scope_message(%{}, metadata)]))
+                 RequestIR.Transcript.validate(ir([scope_message(%{}, metadata)]))
       end
     end
 
@@ -600,7 +603,9 @@ defmodule NovelCommon.RequestIRTest do
             %{status: "stale", count: 2}
           ] do
         assert :ok =
-                 RequestIR.validate(ir([scope_message(%{coverage: %{chapters: coverage}})]))
+                 RequestIR.Transcript.validate(
+                   ir([scope_message(%{coverage: %{chapters: coverage}})])
+                 )
       end
 
       for coverage <- [
@@ -614,7 +619,9 @@ defmodule NovelCommon.RequestIRTest do
             nil
           ] do
         assert {:error, :invalid_scope_content} =
-                 RequestIR.validate(ir([scope_message(%{coverage: %{chapters: coverage}})]))
+                 RequestIR.Transcript.validate(
+                   ir([scope_message(%{coverage: %{chapters: coverage}})])
+                 )
       end
     end
 
@@ -624,9 +631,9 @@ defmodule NovelCommon.RequestIRTest do
       current = hd(scope_message().blocks).content
       appended = ir([historical, scope_message()])
 
-      assert :ok = RequestIR.validate(appended)
+      assert :ok = RequestIR.Transcript.validate(appended)
       assert hd(appended.messages) == historical
-      assert List.last(appended.messages).blocks == [RequestIR.scope_block(current)]
+      assert List.last(appended.messages).blocks == [RequestIR.Scope.block(current)]
       assert hd(hd(appended.messages).blocks).text == text
     end
   end

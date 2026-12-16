@@ -260,6 +260,6 @@ defmodule NovelApplication.QuestionWait do
         )
     }
 
-    RequestIR.question_progress(state.work_id, context)
+    RequestIR.Scope.question_progress(state.work_id, context)
   end
 end

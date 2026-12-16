@@ -132,9 +132,9 @@ defmodule NovelApplication.SessionHistoryTest do
     refute observation.content["summary"] =~ "chapter:"
     assert observation.versions == %{"observation:search" => "version-1"}
 
-    block = RequestIR.observation_block("search", observation)
+    block = RequestIR.Observation.block("search", observation)
     assert :ok = RequestIR.Observation.validate(block)
-    encoded = RequestIR.Projection.structured_content(block) |> Jason.decode!()
+    encoded = RequestIR.Content.structured_content(block) |> Jason.decode!()
     assert encoded["data"]["source_refs"] == RequestIR.json_value(observation.source_refs)
     assert encoded["data"]["content"]["hits"] == observation.content["hits"]
 
@@ -165,7 +165,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     select = fn history ->
       {source, _} = history_source(run, "逐项核查正文线索", history)
-      {:ok, selected} = RequestIR.select_supply(source)
+      {:ok, selected} = RequestIR.Transcript.select_supply(source)
       selected
     end
 
@@ -180,7 +180,7 @@ defmodule NovelApplication.SessionHistoryTest do
       call = RequestIR.tool_call_block("search_prose", %{"query" => query}, id)
 
       block =
-        RequestIR.observation_block(
+        RequestIR.Observation.block(
           id,
           AgentTools.search_observation(query, id, %{
             hits: [],
@@ -250,7 +250,7 @@ defmodule NovelApplication.SessionHistoryTest do
         "candidate"
       )
 
-    proposal_obs = RequestIR.observation_block("candidate", proposal.observation)
+    proposal_obs = RequestIR.Observation.block("candidate", proposal.observation)
 
     assert {[_repeat, ^proposal_obs], nil} =
              AgentTools.repeat_feedback(actual, [c, proposal_call], [oc, proposal_obs])
@@ -268,7 +268,7 @@ defmodule NovelApplication.SessionHistoryTest do
       args = %{"facet" => facet}
       call = RequestIR.tool_call_block("read_archive", args, id)
       obs = AgentTools.execute("read_archive", args, id, %{work_id: "work-1"}).observation
-      {call, RequestIR.observation_block(id, obs)}
+      {call, RequestIR.Observation.block(id, obs)}
     end
 
     {ea, eoa} = invalid.("error-a", "not-a-facet")
@@ -373,7 +373,7 @@ defmodule NovelApplication.SessionHistoryTest do
           RequestIR.tool_call_block("propose_character", args, "proposal")
         ]),
         RequestIR.message(:tool, :tool_result, [
-          RequestIR.observation_block("proposal", proposal.observation)
+          RequestIR.Observation.block("proposal", proposal.observation)
         ])
       ])
 
@@ -549,7 +549,7 @@ defmodule NovelApplication.SessionHistoryTest do
         [
           RequestIR.message(:assistant, :model, [RequestIR.tool_call_block(tool, args, id)]),
           RequestIR.message(:tool, :tool_result, [
-            RequestIR.observation_block(id, %{
+            RequestIR.Observation.block(id, %{
               status: status,
               source_refs: [],
               versions: if(version, do: %{"observation:#{id}" => version}, else: %{}),
@@ -914,7 +914,7 @@ defmodule NovelApplication.SessionHistoryTest do
     }
 
     {plain, messages} = history_source(run, "重新讨论原候选", [])
-    assert {:ok, plain_actual} = RequestIR.select_supply(plain)
+    assert {:ok, plain_actual} = RequestIR.Transcript.select_supply(plain)
     assert SessionHistory.supplied_reconsideration(plain_actual) == nil
 
     scope =
@@ -922,7 +922,7 @@ defmodule NovelApplication.SessionHistoryTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => run.work_id,
             "turn_id" => run.parent_turn_ref,
             "context" => %{"author_adoption_intent" => intent}
@@ -1057,7 +1057,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert different.artifact["artifact_id"] != id
     assert different.artifact["payload"]["summary"] == "独立构想"
 
-    {:ok, no_basis} = RequestIR.select_supply(source)
+    {:ok, no_basis} = RequestIR.Transcript.select_supply(source)
     unavailable = put_in(repeated_context.actual_request, no_basis)
 
     fresh = AgentTools.execute("propose_character", args, "missing-basis", unavailable)
@@ -1089,12 +1089,12 @@ defmodule NovelApplication.SessionHistoryTest do
         RequestIR.tool_call_block("propose_character", args, "first-proposal")
       ]),
       RequestIR.message(:tool, :tool_result, [
-        RequestIR.observation_block("first-proposal", first.observation)
+        RequestIR.Observation.block("first-proposal", first.observation)
       ])
     ]
 
     {prior, _} = history_source(run, "提出一个角色", exchange)
-    assert {:ok, prior_actual} = RequestIR.select_supply(prior)
+    assert {:ok, prior_actual} = RequestIR.Transcript.select_supply(prior)
 
     assert [%{artifact_ref: ref, source_tool_result_ref: "first-proposal"}] =
              SessionHistory.current_goal_proposals(prior_actual)
@@ -1108,7 +1108,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     next_run = %{run | goal: %{text: "另一个独立方向", version: 2, source_ref: "author_input:turn-2"}}
     {next, _} = history_source(next_run, "提出一个角色", exchange ++ [later])
-    assert {:ok, next_actual} = RequestIR.select_supply(next)
+    assert {:ok, next_actual} = RequestIR.Transcript.select_supply(next)
     assert SessionHistory.current_goal_proposals(next_actual) == []
   end
 
@@ -1196,7 +1196,7 @@ defmodule NovelApplication.SessionHistoryTest do
             :tool,
             :tool_result,
             [
-              RequestIR.observation_block(id, %{
+              RequestIR.Observation.block(id, %{
                 source_refs: ["archive:profile"],
                 content: %{"summary" => "早期只读资料"}
               })
@@ -1315,7 +1315,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     copies =
       for {read, id} <- [{first, "find"}, {page, "read"}] do
-        RequestIR.observation_block(id, read)
+        RequestIR.Observation.block(id, read)
       end
 
     history = [user, model, row(:tool, :tool_result, copies, "live", 3)]
@@ -1339,7 +1339,7 @@ defmodule NovelApplication.SessionHistoryTest do
     literal = String.duplicate("字面 \"引号\" e\u0301\r\n", 2_400) <> "末尾 "
 
     obs =
-      RequestIR.observation_block("real-call", %{
+      RequestIR.Observation.block("real-call", %{
         content: %{
           "facts" => [
             %{
@@ -1427,7 +1427,7 @@ defmodule NovelApplication.SessionHistoryTest do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(%{
+            RequestIR.Scope.block(%{
               work_id: run.work_id,
               facts: %{work: Map.put(work_ref, :work_id, run.work_id)},
               operation_materials: %{},
@@ -1467,11 +1467,11 @@ defmodule NovelApplication.SessionHistoryTest do
         :tool,
         :tool_result,
         [
-          RequestIR.observation_block("old-read", %{
+          RequestIR.Observation.block("old-read", %{
             source_refs: ["archive:profile"],
             content: %{"summary" => "三条旧驿道"}
           }),
-          RequestIR.observation_block("old-chapter", %{
+          RequestIR.Observation.block("old-chapter", %{
             source_refs: ["chapter:1"],
             content: %{"summary" => "旧章正文"}
           })

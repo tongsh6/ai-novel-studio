@@ -48,7 +48,7 @@ defmodule NovelAgent.Test.RequestIRFixture do
 
   @doc "为直接测试真实传输边界准备已选定请求；无效来源不伪造可用输入。"
   def selected(source) do
-    {:ok, request} = RequestIR.select_supply(source)
+    {:ok, request} = RequestIR.Transcript.select_supply(source)
     request
   end
 end

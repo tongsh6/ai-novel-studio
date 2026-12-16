@@ -206,12 +206,12 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         RequestIR.tool_call_block("read_archive", args, "position-read", "read_archive/v11")
       ]),
       RequestIR.message(:tool, :tool_result, [
-        RequestIR.observation_block("position-read", observation)
+        RequestIR.Observation.block("position-read", observation)
       ])
     ]
 
     source = %{source | messages: MessageCoverage.annotate(messages, run)}
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
 
     supplied_target = SessionHistory.supplied_creation_target(source, selected)
 
@@ -300,7 +300,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => run.work_id,
             "coverage" => %{"observation:position-read" => %{"status" => "stale"}}
           })
@@ -308,7 +308,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         %{versions: %{"change_reason" => "observation_qualification_changed"}}
       )
 
-    assert {:ok, _, revoked} = RequestIR.extend_supply(source, revoke)
+    assert {:ok, _, revoked} = RequestIR.Transcript.extend_supply(source, revoke)
     assert SessionHistory.supplied_creation_target(source, revoked) == nil
 
     assert {:ok, ^payload} = NovelApplication.ProseTool.bind_prose_position(payload, revoked)
@@ -317,7 +317,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              NovelApplication.ProseTool.qualify_position_context(snapshot, payload, revoked)
 
     steered_source = put_in(source.run.goal["version"], 2)
-    assert {:ok, steered} = RequestIR.select_supply(steered_source)
+    assert {:ok, steered} = RequestIR.Transcript.select_supply(steered_source)
     assert SessionHistory.supplied_creation_target(source, steered) == nil
 
     assert {:error, {:prose_position_required, _}} =
@@ -436,7 +436,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       RequestIR.message(:assistant, :model, [
         RequestIR.tool_call_block("read_archive", args, "first", "read_archive/v11")
       ]),
-      RequestIR.message(:tool, :tool_result, [RequestIR.observation_block("first", observation)])
+      RequestIR.message(:tool, :tool_result, [RequestIR.Observation.block("first", observation)])
     ]
 
     request =
@@ -448,7 +448,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         tools: AgentTools.specs()
       })
 
-    assert {:ok, selected} = RequestIR.select_supply(request)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(request)
     alias_page = first_page.(target.slot_ref, first.next_offset)
     assert alias_page.source_version == first.source_version
 
@@ -512,7 +512,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     call = "actual-outline-read"
 
     result = fn version, returned ->
-      RequestIR.observation_block(call, %{
+      RequestIR.Observation.block(call, %{
         status: if(returned == page.total, do: "ok", else: "partial"),
         source_refs: Enum.take(page.refs, returned),
         versions: Observation.version_binding(call, version),
@@ -552,7 +552,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
           tools: AgentTools.specs()
         })
 
-      assert {:ok, actual} = RequestIR.select_supply(source)
+      assert {:ok, actual} = RequestIR.Transcript.select_supply(source)
       actual
     end
 
@@ -643,7 +643,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         refs: %{base_refs: [%{ref: "work:work"}], observation_refs: []}
       })
 
-    assert {:ok, selected} = RequestIR.select_supply(ir)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(ir)
     assert selected.run.session_id == "new-session"
     [_, scope, _] = selected.messages
     [block] = scope.blocks
@@ -665,7 +665,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert block.content["facts"]["work"]["ref"] == "work:work"
     refute Map.has_key?(block.content["facts"], "chapters")
     refute Map.has_key?(block.content["facts"], "characters")
-    assert RequestIR.usable_observations(selected) == []
+    assert RequestIR.Observation.usable_observations(selected) == []
   end
 
   test "structured pending detail supplies the original idea but never formal literary material" do
@@ -1115,7 +1115,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v11")
       ]),
       RequestIR.message(:tool, :tool_result, [
-        RequestIR.observation_block("pending-read", observation)
+        RequestIR.Observation.block("pending-read", observation)
       ])
     ]
 
@@ -1127,7 +1127,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         tools: AgentTools.specs()
       })
 
-    assert {:ok, supplied} = RequestIR.select_supply(request)
+    assert {:ok, supplied} = RequestIR.Transcript.select_supply(request)
 
     assert {:error, {:creative_material_required, _}} =
              CreativeMaterialBasis.bind("work", supplied, [

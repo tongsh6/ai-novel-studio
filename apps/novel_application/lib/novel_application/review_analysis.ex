@@ -79,7 +79,7 @@ defmodule NovelApplication.ReviewAnalysis do
     }
 
     id = ID.unique("review")
-    scope = RequestIR.scope_block(%{work_id: work, review: %{tool: name, arguments: args}})
+    scope = RequestIR.Scope.block(%{work_id: work, review: %{tool: name, arguments: args}})
 
     RequestIR.new(%{
       run: %{run_id: id, work_id: work, workspace_id: work, operation_kind: "review"},
@@ -98,12 +98,12 @@ defmodule NovelApplication.ReviewAnalysis do
     with {:ok, tc, _actual, assistant} <- step(ir, execute),
          true <- tc.name == name and tc.arguments == args,
          {:ok, obs, source, refs} <- read_source(work, ref, tc),
-         block = RequestIR.observation_block(tc.call_id, obs),
+         block = RequestIR.Observation.block(tc.call_id, obs),
          true <- Observation.usable?(block),
          tool = RequestIR.message(:tool, :tool_result, [block]),
          next = %{ir | messages: ir.messages ++ [assistant, tool], tools: [submit(kind)]},
          {:ok, %{name: @submit, arguments: result}, supplied, _} <- step(next, execute),
-         [read] <- RequestIR.usable_observations(supplied),
+         [read] <- RequestIR.Observation.usable_observations(supplied),
          true <- read.call_id == tc.call_id and read.content == block.content,
          {:ok, content} <- interpret(kind, result, read, supplied) do
       {:ok,
@@ -163,7 +163,7 @@ defmodule NovelApplication.ReviewAnalysis do
   end
 
   defp step(ir, execute) do
-    with {:ok, selected} <- RequestIR.select_supply(ir),
+    with {:ok, selected} <- RequestIR.Transcript.select_supply(ir),
          {:ok, %{result: result, actual_request: actual, provider_run: run}} <- execute.(selected),
          [call] <- ToolCalls.blocks(actual, RequestIR.call_ids(ir.messages), result.tool_calls) do
       message =

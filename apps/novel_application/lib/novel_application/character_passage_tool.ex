@@ -48,7 +48,7 @@ defmodule NovelApplication.CharacterPassageTool do
            }
          } = reading <-
            Enum.find(
-             RequestIR.usable_observations(request),
+             RequestIR.Observation.usable_observations(request),
              &(Observation.identity(&1) == origin)
            ),
          %{"kind" => "text"} = segment <- Enum.find(segments, &(&1["ref"] == ref)),

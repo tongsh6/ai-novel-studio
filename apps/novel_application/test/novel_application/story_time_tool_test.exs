@@ -81,7 +81,7 @@ defmodule NovelApplication.StoryTimeToolTest do
               RequestIR.tool_call_block(tool, args, call, schema)
             ]),
             RequestIR.message(:tool, :tool_result, [
-              RequestIR.observation_block(call, observation)
+              RequestIR.Observation.block(call, observation)
             ])
           ]
         end) ++ tail
@@ -99,7 +99,7 @@ defmodule NovelApplication.StoryTimeToolTest do
 
     source = SessionHistory.build_request_ir(@run, messages, AgentTools.specs())
 
-    assert {:ok, actual} = RequestIR.select_supply(source)
+    assert {:ok, actual} = RequestIR.Transcript.select_supply(source)
     {source, actual}
   end
 
@@ -188,7 +188,7 @@ defmodule NovelApplication.StoryTimeToolTest do
 
     assert hd(last["evidence"])["source_kind"] == "pending_prose"
     assert hd(last["evidence"])["base_hash"] == "base-v2"
-    block = RequestIR.observation_block("analysis", observation)
+    block = RequestIR.Observation.block("analysis", observation)
     assert {:story_time, deps} = NovelApplication.MaterialSource.key(block)
     assert {:ok, version} = StoryTimeTool.source_version("work", deps, &resolve/2)
     assert Observation.source_version(block) == version
@@ -252,7 +252,7 @@ defmodule NovelApplication.StoryTimeToolTest do
     deps = observation.content["source_dependencies"]
 
     original_version =
-      Observation.source_version(RequestIR.observation_block("analysis", observation))
+      Observation.source_version(RequestIR.Observation.block("analysis", observation))
 
     for key <- [{:chapter, "one"}, {:prose_candidate, "artifact:two"}] do
       changed = fn work, source ->
@@ -522,7 +522,7 @@ defmodule NovelApplication.StoryTimeToolTest do
         assert encoded =~ "historical_reference"
       end
 
-      assert {:ok, original} = RequestIR.select_supply(source)
+      assert {:ok, original} = RequestIR.Transcript.select_supply(source)
 
       historical =
         Enum.find(Observation.visible_observations(original), &(&1.call_id == "analysis"))
@@ -537,7 +537,7 @@ defmodule NovelApplication.StoryTimeToolTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => "work",
             "coverage" => %{"observation:first" => %{"status" => "stale"}}
           })

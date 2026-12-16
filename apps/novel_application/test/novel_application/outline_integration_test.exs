@@ -187,7 +187,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert [chapter] =
              Enum.filter(
-               RequestIR.usable_observations(request),
+               RequestIR.Observation.usable_observations(request),
                &(&1.content["tool"] == "read_chapter")
              )
 
@@ -280,7 +280,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           tools: AgentTools.specs()
         })
 
-      assert {:ok, selected} = RequestIR.select_supply(source)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
       selected
     end
 
@@ -313,7 +313,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
             RequestIR.tool_call_block(name, args, call, version)
           ]),
           RequestIR.message(:tool, :tool_result, [
-            RequestIR.observation_block(call, out.observation)
+            RequestIR.Observation.block(call, out.observation)
           ])
         ]
 
@@ -382,7 +382,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           ref = "character:" <> id
 
           observation =
-            Enum.find(RequestIR.usable_observations(request), fn obs ->
+            Enum.find(RequestIR.Observation.usable_observations(request), fn obs ->
               Enum.any?(RequestIR.json_value(obs.source_refs), &(&1["ref"] == ref))
             end)
 
@@ -461,7 +461,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
                   RequestIR.tool_call_block(name, args, obs.call_id, version)
                 ]),
                 RequestIR.message(:tool, :tool_result, [
-                  RequestIR.observation_block(obs.call_id, obs)
+                  RequestIR.Observation.block(obs.call_id, obs)
                 ])
               ]
             end
@@ -477,7 +477,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           tools: AgentTools.specs()
         })
 
-      assert {:ok, selected} = RequestIR.select_supply(source)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
 
       result =
         AgentTools.execute(

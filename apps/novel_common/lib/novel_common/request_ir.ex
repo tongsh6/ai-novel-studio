@@ -8,23 +8,13 @@ defmodule NovelCommon.RequestIR do
   - 消息/工具/观察/校验/候选/作者出口/checkpoint 语义与不变量见 VS-00L §3–§5。
 
   `messages` 使用 map 列表（role/provenance/blocks/source_refs/versions），
-  由 `validate/1` 做数据边界校验；投影层不可见字段不进入 body。
+  由 `RequestIR.Transcript.validate/1` 做数据边界校验；投影层不可见字段不进入 body。
   """
 
   @ir_version "authoring-request-ir/v1"
 
-  alias NovelCommon.RequestIR.Compaction
-  alias NovelCommon.RequestIR.MessageCoverage
-  alias NovelCommon.RequestIR.Observation
-  alias NovelCommon.RequestIR.Scope
   alias NovelCommon.RequestIR.SystemEnvelope
-  alias NovelCommon.RequestIR.ToolCalls
-  alias NovelCommon.RequestIR.Tools
 
-  @roles ~w(system application_base scope_update user assistant tool checkpoint)
-  @provenances ~w(product application author model tool_result)
-  @block_types ~w(text scope tool_call observation checkpoint)
-  @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)
   @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
 
@@ -67,7 +57,7 @@ defmodule NovelCommon.RequestIR do
 
   def required_capabilities, do: @required_capabilities
 
-  @doc "构造 IR（只做 envelope；完整校验用 validate/1）。"
+  @doc "构造 IR（只做 envelope；完整校验用 RequestIR.Transcript.validate/1）。"
   @spec new(map()) :: t()
   def new(attrs \\ %{}) do
     struct(
@@ -92,54 +82,6 @@ defmodule NovelCommon.RequestIR do
     if valid_trigger and Enum.all?(keys, &(is_binary(envelope[&1]) and envelope[&1] != "")),
       do: :session,
       else: :operation
-  end
-
-  @doc "Materialize the selected request once, before transport preparation. The source stays canonical."
-  def select_supply(%__MODULE__{supply: %{}} = request), do: {:ok, request}
-
-  def select_supply(%__MODULE__{supply: nil} = source) do
-    with :ok <- validate(source),
-         :ok <- validate_request_ready(source.messages) do
-      selected = source.messages |> Compaction.project() |> Scope.workset(source)
-      active = Scope.current_base_supply(source.messages, source.run[:run_id])
-      active_base_index = Enum.find_index(selected, &(&1 == active))
-      base_refs = Scope.usable_refs(source, selected)
-
-      coverage =
-        source.messages
-        |> Scope.observation_coverage()
-        |> Map.take(MapSet.to_list(Observation.supplied_identities(selected)))
-
-      messages =
-        Enum.map(selected, fn message ->
-          message |> Scope.supply_message() |> Observation.supply_message(coverage)
-        end)
-
-      registered_bases = messages |> Enum.flat_map(&Map.get(&1, :base_refs, [])) |> Enum.uniq()
-
-      request = %{
-        source
-        | messages: messages,
-          supply: %{
-            base_refs: base_refs,
-            observation_coverage: coverage,
-            active_base_index: active_base_index
-          },
-          refs: %{
-            base_refs: registered_bases,
-            observation_refs: Map.get(source.refs, :observation_refs, [])
-          }
-      }
-
-      {:ok, put_in(request.refs.observation_refs, Observation.usable_refs(request))}
-    end
-  end
-
-  @doc "Extend the canonical source and derive its next supply as one pure operation."
-  def extend_supply(%__MODULE__{supply: nil} = source, message) do
-    extended = %{source | messages: source.messages ++ [message]}
-
-    with {:ok, selected} <- select_supply(extended), do: {:ok, extended, selected}
   end
 
   @doc "Read only the already selected messages; a source has no actual supply."
@@ -221,16 +163,6 @@ defmodule NovelCommon.RequestIR do
   defp json_key(key) when is_float(key), do: :erlang.float_to_binary(key, [:compact])
   defp json_key(key), do: key
 
-  @doc "问答控制信息独立保留，不能让后发事件覆盖原创作目标或其材料。"
-  def question_progress(work, context) do
-    message(
-      :scope_update,
-      :application,
-      [scope_block(%{"work_id" => work, "context" => context})],
-      %{versions: %{"change_reason" => MessageCoverage.question_progress()}}
-    )
-  end
-
   @doc "构造一条 transcript 消息。"
   @spec message(atom() | String.t(), atom() | String.t(), [map()], map()) :: map()
   def message(role, provenance, blocks, extra \\ %{}) do
@@ -258,9 +190,6 @@ defmodule NovelCommon.RequestIR do
   @doc "文本块。"
   def text_block(text) when is_binary(text), do: %{type: "text", text: text}
 
-  @doc "当前应用范围的纯结构值；事实来源校验仍由读取它们的应用 owner 负责。"
-  defdelegate scope_block(content), to: Scope, as: :block
-
   @doc "assistant 工具调用块（call_id 关联后续 observation/validation）。"
   def tool_call_block(name, arguments, call_id, schema_version \\ "tools/v1") do
     %{
@@ -271,25 +200,6 @@ defmodule NovelCommon.RequestIR do
       schema_version: schema_version
     }
   end
-
-  @doc "只读观察块（I-ART-4：status 必须如实）。"
-  defdelegate observation_block(call_id, payload), to: Observation, as: :block
-
-  @doc "读取本次实际可见观察叶，保留来源与覆盖边界。"
-  @spec visible_observations(t()) :: [map()]
-  defdelegate visible_observations(request), to: Observation
-
-  @doc "读取本次可用的实际观察材料；关联元数据不能替代读取内容。"
-  @spec usable_observations(t()) :: [map()]
-  defdelegate usable_observations(request), to: Observation
-
-  @doc "规范化观察的实际内容资格；应用读取与原生观察复用同一判据。"
-  @spec usable_observation?(map()) :: boolean()
-  defdelegate usable_observation?(observation), to: Observation, as: :usable?
-
-  @doc "本次仍可见且已登记的显式 Base 材料绑定，不从来源目录回填。"
-  @spec usable_base_refs(t()) :: [map() | String.t()]
-  defdelegate usable_base_refs(request), to: Scope, as: :usable_refs
 
   @doc "显式压缩 checkpoint 块（I-ART-7）。"
   def checkpoint_block(covers, source_refs, versions, omissions, summary) do
@@ -303,211 +213,12 @@ defmodule NovelCommon.RequestIR do
     }
   end
 
-  @doc """
-  数据边界校验（进入投影前一次）。返回 :ok | {:error, reason}。
-
-  覆盖 VS-00L 中可机械检查的部分：envelope、消息顺序/provenance、作者字节、
-  call_id 唯一与关联、禁止工具、真实 Base 绑定和 checkpoint 覆盖字段。
-  """
-  @spec validate(t()) :: :ok | {:error, term()}
-  def validate(%__MODULE__{supply: nil} = ir) do
-    cond do
-      ir.ir_version != @ir_version ->
-        {:error, {:unsupported_ir_version, ir.ir_version}}
-
-      not is_map(ir.run) or ir.run == %{} ->
-        {:error, :missing_run_envelope}
-
-      ir.context_scope not in [:session, :operation] ->
-        {:error, :invalid_context_scope}
-
-      ir.context_scope == :session and session_scope(ir.run) != :session ->
-        {:error, :invalid_session_context_owner}
-
-      not is_map(ir.projection) ->
-        {:error, :missing_projection}
-
-      true ->
-        with :ok <- SystemEnvelope.validate(ir.system),
-             :ok <- validate_messages(ir.messages),
-             :ok <- Scope.validate_bindings(ir),
-             :ok <- validate_tools(ir.tools),
-             :ok <- validate_call_bindings(ir.messages) do
-          Compaction.validate(ir.messages)
-        end
-    end
-  end
-
-  # A selected request has rendered checkpoint/application material, not
-  # canonical coverage facts. Never accept it as a history source.
-  def validate(%__MODULE__{supply: %{}}), do: {:error, :selected_request_not_history}
-  def validate(_other), do: {:error, :invalid_ir}
-
-  defp validate_messages([]), do: {:error, :missing_messages}
-
-  defp validate_messages(messages) when is_list(messages) do
-    Enum.reduce_while(messages, :ok, fn message, :ok ->
-      case validate_message(message) do
-        :ok -> {:cont, :ok}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp validate_message(%{role: role, provenance: provenance, blocks: blocks} = message) do
-    cond do
-      role not in @roles ->
-        {:error, {:invalid_message_role, role}}
-
-      provenance not in @provenances ->
-        {:error, {:invalid_message_provenance, provenance}}
-
-      not is_list(blocks) ->
-        {:error, :invalid_message_blocks}
-
-      role == "checkpoint" and
-          (blocks == [] or not Enum.all?(blocks, &match?(%{type: "checkpoint"}, &1))) ->
-        {:error, :invalid_checkpoint_message}
-
-      true ->
-        with {:ok, _refs} <- MessageCoverage.execution_refs(message),
-             :ok <- validate_blocks(blocks),
-             do: Scope.validate_owner(message)
-    end
-  end
-
-  defp validate_message(_message), do: {:error, :malformed_message}
-
-  defp validate_blocks([]), do: :ok
-
-  defp validate_blocks(blocks) do
-    Enum.reduce_while(blocks, :ok, fn block, :ok ->
-      case validate_block(block) do
-        :ok -> {:cont, :ok}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp validate_block(%{type: type} = block) when type in @block_types do
-    with :ok <- validate_result_context(block) do
-      case type do
-        "text" -> validate_text_block(block)
-        "scope" -> Scope.validate_block(block)
-        "tool_call" -> ToolCalls.validate_block(block)
-        "observation" -> Observation.validate(block)
-        "checkpoint" -> validate_checkpoint_block(block)
-      end
-    end
-  end
-
-  defp validate_block(%{type: type}), do: {:error, {:unknown_block_type, type}}
-  defp validate_block(_block), do: {:error, :malformed_block}
-
-  # 当时的恢复事实由执行 owner 供应；缺失保持未知，不从当前 Scope 补算。
-  defp validate_result_context(%{type: "observation"} = block) do
-    retryable = Map.get(block, :retryable)
-    budget_after = Map.get(block, :budget_after)
-
-    if (is_nil(retryable) or is_boolean(retryable)) and
-         (is_nil(budget_after) or is_map(budget_after)),
-       do: :ok,
-       else: {:error, :invalid_tool_result_context}
-  end
-
-  defp validate_result_context(_block), do: :ok
-
-  defp validate_text_block(%{text: text}) when is_binary(text) and text != "", do: :ok
-  defp validate_text_block(_block), do: {:error, :invalid_text_block}
-
-  defp validate_checkpoint_block(%{covers: covers, summary: summary} = block)
-       when is_binary(summary) and summary != "" do
-    with true <- is_list(Map.get(block, :source_refs, [])),
-         true <- is_map(Map.get(block, :versions, %{})),
-         true <- is_list(Map.get(block, :omissions, [])),
-         :ok <- Compaction.require_selection(covers) do
-      :ok
-    else
-      _ -> {:error, :invalid_checkpoint_block}
-    end
-  end
-
-  defp validate_checkpoint_block(_block), do: {:error, :invalid_checkpoint_block}
-
-  defp validate_tools(tools) when is_list(tools) do
-    names = Enum.map(tools, &Tools.name/1)
-
-    cond do
-      Enum.any?(names, &is_nil/1) -> {:error, :malformed_tool_schema}
-      Enum.any?(names, &(&1 in @forbidden_tool_names)) -> {:error, :forbidden_tool_schema}
-      true -> :ok
-    end
-  end
-
-  defp validate_tools(_tools), do: {:error, :invalid_tools}
-
-  defp validate_call_bindings(messages) do
-    calls = call_ids(messages)
-    results = result_call_ids(messages)
-
-    cond do
-      length(calls) != length(Enum.uniq(calls)) ->
-        {:error, :duplicate_call_id}
-
-      Enum.any?(results, &(&1 not in calls)) ->
-        {:error, :orphan_tool_result}
-
-      length(results) != length(Enum.uniq(results)) ->
-        {:error, :duplicate_tool_result_for_call}
-
-      true ->
-        case pending_calls(messages) do
-          {:ok, _pending} -> :ok
-          error -> error
-        end
-    end
-  end
-
-  defp pending_calls(messages) do
-    Enum.reduce_while(messages, {:ok, []}, fn message, {:ok, pending} ->
-      case advance_exchange(message, pending) do
-        {:ok, next} -> {:cont, {:ok, next}}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp advance_exchange(%{role: "tool"} = message, pending) do
-    results = result_call_ids([message])
-
-    if Enum.all?(results, &(&1 in pending)),
-      do: {:ok, pending -- results},
-      else: {:error, :tool_result_before_call}
-  end
-
-  defp advance_exchange(%{role: "checkpoint"}, pending), do: {:ok, pending}
-  defp advance_exchange(_message, [_ | _]), do: {:error, :interrupted_tool_exchange}
-  defp advance_exchange(message, []), do: {:ok, call_ids([message])}
-
-  defp validate_request_ready(messages) do
-    case pending_calls(messages) do
-      {:ok, []} -> :ok
-      {:ok, pending} -> {:error, {:pending_tool_calls, pending}}
-      error -> error
-    end
-  end
+  def usage_streaming?(ir), do: Map.get(ir.projection, :usage_streaming, false) == true
 
   def call_ids(messages) do
     for message <- messages,
         block <- Map.get(message, :blocks, []),
         Map.get(block, :type) == "tool_call",
-        do: Map.get(block, :call_id)
-  end
-
-  defp result_call_ids(messages) do
-    for %{role: "tool"} = message <- messages,
-        block <- Map.get(message, :blocks, []),
-        Map.get(block, :type) == "observation",
         do: Map.get(block, :call_id)
   end
 end

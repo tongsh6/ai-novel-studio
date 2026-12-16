@@ -36,7 +36,7 @@ defmodule NovelApplication.AuthorContentToolTest do
         tools: AgentTools.specs()
       })
 
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
     {source, selected}
   end
 
@@ -343,7 +343,7 @@ defmodule NovelApplication.AuthorContentToolTest do
             )
           ]),
           RequestIR.message(:tool, :tool_result, [
-            RequestIR.observation_block(
+            RequestIR.Observation.block(
               call,
               Map.put(
                 page,

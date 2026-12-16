@@ -9,13 +9,13 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Content
 
   @spec project(struct(), keyword()) :: map()
   def project(ir, opts \\ []) do
     %{
       messages:
-        [%{role: "system", content: Projection.system_text(ir.system)}] ++
+        [%{role: "system", content: RequestIR.SystemEnvelope.system_text(ir.system)}] ++
           Enum.flat_map(ir.messages, fn message ->
             projected =
               message
@@ -25,12 +25,12 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
                 Keyword.get(opts, :include_provider_state, false)
               )
 
-            case Projection.author_source_text(message, ir) do
+            case Content.author_source_text(message, ir) do
               nil -> projected
               text -> [%{role: "user", content: text} | projected]
             end
           end),
-      stream: Projection.usage_streaming?(ir)
+      stream: RequestIR.usage_streaming?(ir)
     }
     |> put_tools(Enum.map(ir.tools, &tool_schema/1))
     |> put_tool_choice(RequestIR.Tools.tool_choice(ir))
@@ -55,7 +55,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
   defp preserve_provider_state(projected, _message, _include?), do: projected
 
   defp project_message(%{role: "system"} = message) do
-    case Projection.text_of(message.blocks) do
+    case Content.text_of(message.blocks) do
       "" -> []
       text -> [%{role: "system", content: text}]
     end
@@ -63,34 +63,34 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
 
   defp project_message(%{role: role} = message)
        when role in ["application_base", "application_notice"] do
-    text = Projection.text_of(message.blocks)
+    text = Content.text_of(message.blocks)
 
     case text do
       "" -> []
-      text -> [%{role: "user", content: Projection.provenance_header(role) <> text}]
+      text -> [%{role: "user", content: Content.provenance_header(role) <> text}]
     end
   end
 
   defp project_message(%{role: "checkpoint"} = message) do
-    case Projection.checkpoint_text(message.blocks) do
+    case Content.checkpoint_text(message.blocks) do
       "" -> []
-      text -> [%{role: "user", content: Projection.provenance_header("checkpoint") <> text}]
+      text -> [%{role: "user", content: Content.provenance_header("checkpoint") <> text}]
     end
   end
 
   defp project_message(%{role: "scope_update"} = message) do
-    [%{role: "user", content: Projection.scope_update_text(message)}]
+    [%{role: "user", content: Content.scope_update_text(message)}]
   end
 
   defp project_message(%{role: "user"} = message) do
-    case Projection.text_of(message.blocks) do
+    case Content.text_of(message.blocks) do
       "" -> []
       text -> [%{role: "user", content: text}]
     end
   end
 
   defp project_message(%{role: "assistant"} = message) do
-    text = Projection.text_of(message.blocks)
+    text = Content.text_of(message.blocks)
     calls = Enum.filter(message.blocks, &(Map.get(&1, :type) == "tool_call"))
 
     base = %{role: "assistant", content: text}
@@ -111,7 +111,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
       %{
         role: "tool",
         tool_call_id: Map.get(block, :call_id),
-        content: Projection.structured_content(block)
+        content: Content.structured_content(block)
       }
     end)
   end
@@ -126,7 +126,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
         name: Map.get(block, :name),
         arguments:
           Map.get(block, :raw_arguments) ||
-            Jason.encode!(Projection.json_value(Map.get(block, :arguments, %{})))
+            Jason.encode!(RequestIR.json_value(Map.get(block, :arguments, %{})))
       }
     }
   end
@@ -135,9 +135,9 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
     %{
       type: "function",
       function: %{
-        name: Projection.tool_name(tool),
-        description: Projection.tool_description(tool),
-        parameters: Projection.tool_schema(tool)
+        name: RequestIR.Tools.name(tool),
+        description: RequestIR.Tools.description(tool),
+        parameters: RequestIR.Tools.input_schema(tool)
       }
     }
   end

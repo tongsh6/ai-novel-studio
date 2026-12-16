@@ -8,7 +8,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Observation
-  alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Content
   alias NovelCommon.RequestIR.Scope
 
   @readonly_tools ~w(read_archive read_chapter search_prose session_message_read analyze_story_time)
@@ -185,7 +185,7 @@ defmodule NovelCommon.RequestIR.Compaction do
             if RequestIR.session_scope(Map.get(message, :canonical_ref, %{})) == :session,
               do: MessageCoverage.identity(message)
 
-          text = Projection.checkpoint_text([block], locator)
+          text = Content.checkpoint_text([block], locator)
           # This checkpoint's qualification is derived strictly as of its own
           # prefix, not from future scopes or future tool responses.
           qualification = checkpoint_qualification(history ++ [message], effective)

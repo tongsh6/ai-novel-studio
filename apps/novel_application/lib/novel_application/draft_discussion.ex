@@ -54,7 +54,7 @@ defmodule NovelApplication.DraftDiscussion do
   def scope(work, review) do
     [
       RequestIR.message(:scope_update, :application, [
-        RequestIR.scope_block(%{
+        RequestIR.Scope.block(%{
           "work_id" => work,
           "context" => %{"material" => review, "effect" => effect(review)}
         })

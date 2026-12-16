@@ -181,7 +181,7 @@ defmodule NovelApplication.StructureToolTest do
     facet = Keyword.get(opts, :facet, "structure")
 
     observation =
-      RequestIR.observation_block(call, %{
+      RequestIR.Observation.block(call, %{
         status: if(returned == page.total, do: "ok", else: "partial"),
         source_refs: Enum.map(facts, &Map.take(&1, ["ref", "material_version"])),
         versions: Observation.version_binding(call, version),
@@ -225,7 +225,7 @@ defmodule NovelApplication.StructureToolTest do
         tools: tools
       })
 
-    assert {:ok, actual} = RequestIR.select_supply(source)
+    assert {:ok, actual} = RequestIR.Transcript.select_supply(source)
     actual
   end
 
@@ -397,7 +397,7 @@ defmodule NovelApplication.StructureToolTest do
       })
 
     receipt =
-      RequestIR.observation_block("reserve-call", %{
+      RequestIR.Observation.block("reserve-call", %{
         status: "ok",
         source_refs: [%{ref: "artifact:reservation"}],
         content: %{
@@ -430,7 +430,7 @@ defmodule NovelApplication.StructureToolTest do
         messages: NovelCommon.RequestIR.MessageCoverage.annotate(messages, run)
     }
 
-    assert {:ok, supplied} = RequestIR.select_supply(source)
+    assert {:ok, supplied} = RequestIR.Transcript.select_supply(source)
 
     new_slots =
       parent.payload["structure_changes"]
@@ -903,12 +903,12 @@ defmodule NovelApplication.StructureToolTest do
             )
           ]),
           RequestIR.message(:tool, :tool_result, [
-            RequestIR.observation_block("candidate-read", observation)
+            RequestIR.Observation.block("candidate-read", observation)
           ])
         ]
 
     source = %{source | run: run, messages: MessageCoverage.annotate(messages, run)}
-    assert {:ok, supplied} = RequestIR.select_supply(source)
+    assert {:ok, supplied} = RequestIR.Transcript.select_supply(source)
     assert {:ok, revised} = ProseTool.prepare_candidate_revision(input, entry, supplied, [])
     assert revised["body"] == "前文。\r\n次日归来。\r\n结尾。"
     assert revised["revision_of"]["artifact_ref"] == "artifact:pending"

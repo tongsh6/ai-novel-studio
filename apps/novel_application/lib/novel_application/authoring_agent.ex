@@ -542,7 +542,7 @@ defmodule NovelApplication.AuthoringAgent do
         case action["candidate_ref"] do
           "discuss:" <> _ ->
             [
-              RequestIR.question_progress(next.work_id, %{
+              RequestIR.Scope.question_progress(next.work_id, %{
                 "reply_to" => reply.question["question_ref"],
                 "material_refs" => reply.question["material_refs"],
                 "prose_edit" => reply.metadata["submission"]["prose_edit"],
@@ -614,7 +614,7 @@ defmodule NovelApplication.AuthoringAgent do
     if action["response_kind"] == "free_text" and effects != [] and
          is_nil(reply.metadata["answer_scope"]) do
       [
-        RequestIR.question_progress(state.work_id, %{
+        RequestIR.Scope.question_progress(state.work_id, %{
           "reply_to" => reply.question["question_ref"],
           "question" => reply.question["question"],
           "answer_source" => "author_input:" <> reply.turn,
@@ -939,7 +939,7 @@ defmodule NovelApplication.AuthoringAgent do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => args.work_id,
             "turn_id" => args.turn_id,
             "context" => %{
@@ -1322,7 +1322,7 @@ defmodule NovelApplication.AuthoringAgent do
             acc_state
           end
 
-        block = RequestIR.observation_block(tc.call_id, tool_out.observation)
+        block = RequestIR.Observation.block(tc.call_id, tool_out.observation)
         next_arts = arts ++ List.wrap(tool_out.artifact)
         next_qs = qs ++ List.wrap(tool_out.question)
         {acc_state, obs ++ [block], next_arts, next_qs, wait || Map.get(tool_out, :wait)}
@@ -1698,7 +1698,7 @@ defmodule NovelApplication.AuthoringAgent do
       RequestIR.message(
         :scope_update,
         :application,
-        [RequestIR.scope_block(%{"work_id" => state.work_id, "run_transition" => fact})],
+        [RequestIR.Scope.block(%{"work_id" => state.work_id, "run_transition" => fact})],
         %{
           versions: %{"change_reason" => "run_transition_committed"},
           source_refs: [%{ref: "run:#{state.run_id}"}]
@@ -1953,7 +1953,7 @@ defmodule NovelApplication.AuthoringAgent do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => state.work_id,
             "run_id" => state.run_id,
             "author_question_resolutions" => resolutions

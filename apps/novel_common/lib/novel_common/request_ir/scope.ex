@@ -3,13 +3,23 @@ defmodule NovelCommon.RequestIR.Scope do
   canonical Scope 的纯结构、来源绑定与更新边界（VS-00M / B87 R02）。
 
   只验证已供应值、消息归属与运行身份的一致性；不读取作品、不授予权限，
-  不从关联引用补造 Base。RequestIR 组合本模块与其它块/调用契约的验证顺序。
+  不从关联引用补造 Base。RequestIR.Transcript 组合本模块与其它块/调用契约的验证顺序。
   """
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Observation
-  alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Content
+
+  @doc "问答控制信息独立保留，不能让后发事件覆盖原创作目标或其材料。"
+  def question_progress(work, context) do
+    RequestIR.message(
+      :scope_update,
+      :application,
+      [block(%{"work_id" => work, "context" => context})],
+      %{versions: %{"change_reason" => MessageCoverage.question_progress()}}
+    )
+  end
 
   @doc "当前应用范围的纯结构值；事实来源校验仍由读取它们的应用 owner 负责。"
   def block(content) when is_map(content) do
@@ -74,7 +84,7 @@ defmodule NovelCommon.RequestIR.Scope do
   defp invalid_base_binding_content?(role, types, blocks) do
     types == [] or
       (role == "application_base" and
-         (Enum.any?(types, &(&1 != "text")) or String.trim(Projection.text_of(blocks)) == ""))
+         (Enum.any?(types, &(&1 != "text")) or String.trim(Content.text_of(blocks)) == ""))
   end
 
   defp validate_scope_owner(role, provenance, types) do

@@ -199,7 +199,7 @@ defmodule NovelApplication.ProseCreationTool do
     refs =
       if request.run[:work_id] == work_id do
         request
-        |> RequestIR.usable_observations()
+        |> RequestIR.Observation.usable_observations()
         |> Enum.filter(fn obs ->
           content = obs.content
 

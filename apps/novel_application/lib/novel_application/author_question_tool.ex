@@ -328,7 +328,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         not match?(%{ref: ^source}, RequestIR.MessageCoverage.author_source(message, request.run))
       end)
 
-    Enum.find_value(RequestIR.usable_observations(%{request | messages: messages}), fn
+    Enum.find_value(RequestIR.Observation.usable_observations(%{request | messages: messages}), fn
       %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
         Enum.find_value(facts, fn
           %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn, "available_actions" => actions}} ->
@@ -495,7 +495,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       receipt.artifact_ref == ref and receipt.source_session_id == session and
         receipt.source_turn_ref == turn and receipt.source_tool_result_ref == call
     end) or
-      Enum.any?(RequestIR.usable_observations(request), fn
+      Enum.any?(RequestIR.Observation.usable_observations(request), fn
         %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
           Enum.any?(facts, fn
             %{

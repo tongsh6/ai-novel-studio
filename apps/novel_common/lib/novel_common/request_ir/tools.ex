@@ -21,6 +21,10 @@ defmodule NovelCommon.RequestIR.Tools do
   def name(%{"name" => name}) when is_binary(name) and name != "", do: name
   def name(_tool), do: nil
 
+  def description(tool), do: to_string(field(tool, :description) || "")
+
+  def input_schema(tool), do: RequestIR.json_value(field(tool, :input_schema) || %{})
+
   @doc "从本次实际工具定义读取契约版本；未知调用不冒充已声明工具的版本。"
   @spec schema_version(RequestIR.t(), String.t()) :: String.t() | nil
   def schema_version(%RequestIR{tools: tools}, tool_name) do
@@ -68,7 +72,7 @@ defmodule NovelCommon.RequestIR.Tools do
   end
 
   # 工具目录的唯一规范化视图：只保留 Provider 可投影的字段，schema 键统一为
-  # 字符串；非法条目丢弃而不是伪造默认 schema（目录事实由 RequestIR.validate/1
+  # 字符串；非法条目丢弃而不是伪造默认 schema（目录事实由 RequestIR.Transcript.validate/1
   # 校验，本模块不重复报错）。
   defp normalize_tool_specs(specs) when is_list(specs) do
     Enum.flat_map(specs, fn spec ->
@@ -79,7 +83,7 @@ defmodule NovelCommon.RequestIR.Tools do
         [
           %{
             name: name,
-            description: to_string(field(spec, :description) || ""),
+            description: description(spec),
             input_schema: RequestIR.json_value(schema)
           }
         ]

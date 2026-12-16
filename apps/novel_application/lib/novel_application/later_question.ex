@@ -71,7 +71,7 @@ defmodule NovelApplication.LaterQuestion do
   defp discussion_call?(_), do: false
 
   def scope(work, question) do
-    RequestIR.question_progress(work, %{
+    RequestIR.Scope.question_progress(work, %{
       "inquiry_about" => question["question"],
       "effect" => "作者在回答前要求先查证，尚未作决定。请只回应这次查证，不续写、不登记，答复后应用会继续等待原问题。"
     })
@@ -92,7 +92,7 @@ defmodule NovelApplication.LaterQuestion do
       end
 
     [
-      RequestIR.question_progress(state.work_id, %{
+      RequestIR.Scope.question_progress(state.work_id, %{
         "continue_author_request" => state.goal_source_ref,
         "reply_to" => question["question_ref"],
         "later_ref" => ref,
@@ -110,7 +110,7 @@ defmodule NovelApplication.LaterQuestion do
       )
       when kind != @defer and mode != "finish" do
     [
-      RequestIR.question_progress(state.work_id, %{
+      RequestIR.Scope.question_progress(state.work_id, %{
         "continue_author_request" => state.goal_source_ref,
         "reply_to" => ref,
         "follow_up_quote" => state.waiting["follow_up_quote"],
@@ -161,7 +161,7 @@ defmodule NovelApplication.LaterQuestion do
   defp read_current?(work, %RequestIR{run: %{work_id: work}} = request) do
     {:ok, version} = NovelApplication.WorkArchiveService.source_version(work, @facet)
 
-    Enum.any?(RequestIR.usable_observations(request), fn
+    Enum.any?(RequestIR.Observation.usable_observations(request), fn
       %{content: %{"tool" => "read_archive", "facet" => @facet}} = obs ->
         RequestIR.Observation.source_version(obs) == version
 
@@ -173,7 +173,7 @@ defmodule NovelApplication.LaterQuestion do
   defp read_current?(_, _), do: false
 
   defp supplied?(request, entry) do
-    Enum.any?(RequestIR.usable_observations(request), fn
+    Enum.any?(RequestIR.Observation.usable_observations(request), fn
       %{content: %{"tool" => "read_archive", "facet" => @facet, "facts" => facts}} ->
         entry in facts
 

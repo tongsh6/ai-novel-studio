@@ -31,7 +31,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
               RequestIR.tool_call_block(name, args, call, schema)
             ]),
             RequestIR.message(:tool, :tool_result, [
-              RequestIR.observation_block(call, observation)
+              RequestIR.Observation.block(call, observation)
             ])
           ]
         end) ++ tail
@@ -45,7 +45,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         tools: AgentTools.specs()
       })
 
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
     {source, selected}
   end
 
@@ -450,7 +450,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
-      "blocks" => [RequestIR.json_value(RequestIR.observation_block("profile", obs))]
+      "blocks" => [RequestIR.json_value(RequestIR.Observation.block("profile", obs))]
     }
 
     assert [%{available: true, facts: [^fact]}] =
@@ -529,7 +529,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       :recorded_at => ~U[2026-12-11 01:00:00Z],
       "role" => "tool",
       "provenance" => "tool_result",
-      "blocks" => [RequestIR.json_value(RequestIR.observation_block("assets", obs))]
+      "blocks" => [RequestIR.json_value(RequestIR.Observation.block("assets", obs))]
     }
 
     assert [%{available: true, facts: [^a]} = evidence] =
@@ -625,7 +625,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     stale =
       RequestIR.message(:scope_update, :application, [
-        RequestIR.scope_block(%{
+        RequestIR.Scope.block(%{
           "work_id" => "work",
           "coverage" => %{("observation:" <> obs.call_id) => %{"status" => "stale"}}
         })
@@ -660,7 +660,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [
-        RequestIR.json_value(RequestIR.observation_block("search", obs))
+        RequestIR.json_value(RequestIR.Observation.block("search", obs))
       ]
     }
 
@@ -692,7 +692,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "role" => "tool",
       "provenance" => "tool_result",
       "blocks" => [
-        RequestIR.json_value(RequestIR.observation_block("chapter", chapter))
+        RequestIR.json_value(RequestIR.Observation.block("chapter", chapter))
       ]
     }
 
@@ -1431,7 +1431,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         "role" => "tool",
         "provenance" => "tool_result",
         "blocks" => [
-          RequestIR.json_value(RequestIR.observation_block(observation.call_id, observation))
+          RequestIR.json_value(RequestIR.Observation.block(observation.call_id, observation))
         ]
       }
     end

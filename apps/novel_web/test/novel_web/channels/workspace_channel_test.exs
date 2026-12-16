@@ -253,7 +253,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
       if call in ids do
         assert [%{content: %{"creation_target" => target, "facts" => [%{"data" => position}]}}] =
                  for(
-                   obs <- RequestIR.usable_observations(ir),
+                   obs <- RequestIR.Observation.usable_observations(ir),
                    target = obs.content["creation_target"],
                    is_map(target) and target["goal_version"] == version,
                    do: obs
@@ -416,7 +416,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
         2 ->
           assert Enum.any?(
-                   NovelCommon.RequestIR.usable_observations(ir),
+                   NovelCommon.RequestIR.Observation.usable_observations(ir),
                    &(&1.content["facet"] == "structure")
                  )
 

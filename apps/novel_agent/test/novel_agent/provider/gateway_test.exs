@@ -26,7 +26,7 @@ defmodule NovelAgent.Provider.GatewayTest do
           &match?(%{role: "user", provenance: "author"}, &1)
         )
 
-      content = RequestIR.Projection.text_of(author.blocks)
+      content = RequestIR.Content.text_of(author.blocks)
 
       AdapterExecution.materialize_result({:ok, Result.new("adapter execute: #{content}")}, ctx)
     end
@@ -1075,7 +1075,7 @@ defmodule NovelAgent.Provider.GatewayTest do
 
     test "empty author input is rejected at source preparation before execution" do
       source = op_ir("")
-      assert {:error, :invalid_text_block} = RequestIR.select_supply(source)
+      assert {:error, :invalid_text_block} = RequestIR.Transcript.select_supply(source)
 
       assert {:error,
               %{error: %{type: :provider_execution_not_admitted, reason: :unselected_request}}} =

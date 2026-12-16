@@ -5,7 +5,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
   alias NovelCommon.RequestIR.Projection
 
   defp selected(source) do
-    assert {:ok, request} = RequestIR.select_supply(source)
+    assert {:ok, request} = RequestIR.Transcript.select_supply(source)
     request
   end
 
@@ -69,7 +69,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           )
         ]),
         message(:tool, :tool_result, [
-          RequestIR.observation_block("call-1", %{
+          RequestIR.Observation.block("call-1", %{
             status: "ok",
             source_refs: [%{ref: "character:1", version: 2}],
             coverage: %{fields: ["narrative_role"]},
@@ -126,7 +126,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       coverage: %{"chapters" => %{status: "not_read"}}
     }
 
-    message(:scope_update, :application, [RequestIR.scope_block(content)], %{
+    message(:scope_update, :application, [RequestIR.Scope.block(content)], %{
       versions: %{"change_reason" => reason, "scope_revision" => revision, "work" => 3},
       source_refs: base_refs(),
       base_refs: base_refs()
@@ -147,7 +147,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           RequestIR.tool_call_block("read_character", arguments, "call-1")
         ]),
         message(:tool, :tool_result, [
-          RequestIR.observation_block("call-1", %{
+          RequestIR.Observation.block("call-1", %{
             status: "unavailable",
             retryable: false,
             content: %{"error_code" => "missing_argument", "summary" => "缺少读取参数"}
@@ -167,7 +167,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           [
             message(:assistant, :model, [call]),
             message(:tool, :tool_result, [
-              RequestIR.observation_block("invalid-json", %{
+              RequestIR.Observation.block("invalid-json", %{
                 status: "unavailable",
                 retryable: false,
                 content: %{"error_code" => "invalid_arguments", "summary" => "工具参数不是对象"}
@@ -175,10 +175,10 @@ defmodule NovelCommon.RequestIRProjectionTest do
             ])
           ]
 
-      assert :ok = RequestIR.validate(ir(history))
+      assert :ok = RequestIR.Transcript.validate(ir(history))
 
       assert {:error, _} =
-               RequestIR.validate(
+               RequestIR.Transcript.validate(
                  ir(
                    List.replace_at(
                      history,
@@ -289,7 +289,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       at = ~U[2026-11-01 00:00:00Z]
 
       atom_block =
-        RequestIR.observation_block("call-1", %{
+        RequestIR.Observation.block("call-1", %{
           status: "ok",
           versions: %{"character:1" => 2},
           coverage: %{fields: ["summary"], nested: %{role: "domain"}},
@@ -302,7 +302,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
         })
 
       string_block =
-        RequestIR.observation_block("call-1", %{
+        RequestIR.Observation.block("call-1", %{
           status: "ok",
           versions: %{"character:1" => 2},
           coverage: %{"fields" => ["summary"], "nested" => %{"role" => "domain"}},
@@ -317,10 +317,10 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert atom_block.content == string_block.content
       assert atom_block.coverage == string_block.coverage
 
-      assert Projection.structured_content(atom_block) ==
-               Projection.structured_content(string_block)
+      assert RequestIR.Content.structured_content(atom_block) ==
+               RequestIR.Content.structured_content(string_block)
 
-      decoded = Jason.decode!(Projection.structured_content(atom_block))
+      decoded = Jason.decode!(RequestIR.Content.structured_content(atom_block))
       assert decoded["data"]["content"]["query"] == "查询\n  空白"
 
       assert decoded["data"]["content"]["未知"] == %{
@@ -351,7 +351,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
               RequestIR.tool_call_block("read_character", %{"character_ref" => ""}, "call-1")
             ]),
             message(:tool, :tool_result, [
-              RequestIR.observation_block("call-1", %{
+              RequestIR.Observation.block("call-1", %{
                 status: "unavailable",
                 retryable: false,
                 content: %{
@@ -405,7 +405,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           end)
 
         ir = ir(messages, refs: observed_refs())
-        assert :ok = RequestIR.validate(ir)
+        assert :ok = RequestIR.Transcript.validate(ir)
 
         for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
           {:ok, body} = Projection.project(selected(ir), target)
@@ -532,8 +532,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
         end)
 
       request = session_ir([initial | exchange] ++ [old, latest])
-      assert :ok = RequestIR.validate(request)
-      assert {:ok, selected} = RequestIR.select_supply(request)
+      assert :ok = RequestIR.Transcript.validate(request)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(request)
       assert %{versions: %{"scope_revision" => 3}} = RequestIR.Scope.active_supply(selected)
 
       assert [%{versions: %{"scope_revision" => 3}}] =
@@ -565,8 +565,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
       refute Map.has_key?(revoked.content, "facts")
 
-      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
-      assert RequestIR.usable_observations(selected) == []
+      assert Enum.map(RequestIR.Observation.visible_observations(selected), & &1.status) == [
+               "stale"
+             ]
+
+      assert RequestIR.Observation.usable_observations(selected) == []
 
       assert Enum.map(
                Enum.filter(request.messages, &(&1.role == "scope_update")),
@@ -602,7 +605,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
         source = %{request | messages: messages}
         historical = Enum.at(messages, index)
-        assert {:ok, selected} = RequestIR.select_supply(source)
+        assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
         assert historical in selected.messages
         assert List.last(messages) in selected.messages
         refute hd(messages) in selected.messages
@@ -616,7 +619,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
         |> put_in([:blocks, Access.at(0), :content, "goal", "text"], "retired-run-state")
 
       first = session_ir([obsolete | g2_messages()] ++ [runtime_scope(2), runtime_scope(3)])
-      assert {:ok, first_selected} = RequestIR.select_supply(first)
+      assert {:ok, first_selected} = RequestIR.Transcript.select_supply(first)
 
       history =
         first.messages
@@ -639,8 +642,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
           messages: RequestIR.MessageCoverage.annotate(messages, current_run)
       }
 
-      assert :ok = RequestIR.validate(source)
-      assert {:ok, selected} = RequestIR.select_supply(source)
+      assert :ok = RequestIR.Transcript.validate(source)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
 
       for request <- [first_selected, selected] do
         refute Enum.any?(request.messages, &(&1.role == "checkpoint"))
@@ -691,7 +694,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       }
 
       scope =
-        message(:scope_update, :application, [RequestIR.scope_block(content)], %{
+        message(:scope_update, :application, [RequestIR.Scope.block(content)], %{
           versions: %{"scope_revision" => 1, "work" => 3, "change_reason" => "initial_scope"},
           source_refs: base_refs()
         })
@@ -703,7 +706,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(
+            RequestIR.Scope.block(
               put_in(content, [:coverage, "observation:read-1"], %{status: "stale"})
             )
           ],
@@ -719,7 +722,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
       before = ir(g2_messages() ++ [scope])
       after_update = ir(before.messages ++ [qualifier])
-      assert :ok = RequestIR.validate(after_update)
+      assert :ok = RequestIR.Transcript.validate(after_update)
 
       assert RequestIR.Scope.observation_coverage(after_update.messages)["observation:read-1"] ==
                "stale"
@@ -751,14 +754,14 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
     test "原生观察的 canonical 调用身份同时用于 wire 与当前失效资格" do
       old =
-        RequestIR.observation_block("live-read-1", %{
+        RequestIR.Observation.block("live-read-1", %{
           status: "ok",
           source_refs: ["archive:profile"],
           content: %{"tool" => "read_archive", "facet" => "profile", "summary" => "旧记录：三条驿道"}
         })
 
       current =
-        RequestIR.observation_block("live-read-2", %{
+        RequestIR.Observation.block("live-read-2", %{
           status: "ok",
           source_refs: ["archive:profile"],
           content: %{"tool" => "read_archive", "facet" => "profile", "summary" => "现行记录：两条驿道"}
@@ -769,7 +772,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(%{
+            RequestIR.Scope.block(%{
               "work_id" => "work-1",
               "coverage" => %{"observation:live-read-1" => %{"status" => "stale"}}
             })
@@ -796,7 +799,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           tools: [%{name: "read_archive", description: "读取档案", input_schema: %{type: "object"}}]
         )
 
-      assert {:ok, selected} = RequestIR.select_supply(source)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
 
       assert RequestIR.Observation.supplied_identities(selected.messages) ==
                MapSet.new(["observation:live-read-1", "observation:live-read-2"])
@@ -817,7 +820,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
         assert encoded =~ "现行记录：两条驿道"
       end
 
-      assert Jason.decode!(Projection.structured_content(old))["observation_ref"] ==
+      assert Jason.decode!(RequestIR.Content.structured_content(old))["observation_ref"] ==
                "observation:live-read-1"
 
       refute Map.has_key?(old.content, "observation_ref")
@@ -831,7 +834,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           context: %{state: state, opaque: %{"未知键" => [false, nil, "  原字节\n"]}}
         }
 
-        message(:scope_update, :application, [RequestIR.scope_block(content)], %{
+        message(:scope_update, :application, [RequestIR.Scope.block(content)], %{
           versions: %{"scope_revision" => revision, "work" => 3},
           source_refs: base_refs()
         })
@@ -843,9 +846,9 @@ defmodule NovelCommon.RequestIRProjectionTest do
       first = ir(historical ++ [scope.("只读探索开放", 9)])
       second = ir(historical ++ [scope.("只读探索开放", 9), scope.("只读探索关闭", 1)])
 
-      assert Projection.text_of(List.last(second.messages).blocks) == ""
-      assert :ok = RequestIR.validate(first)
-      assert :ok = RequestIR.validate(second)
+      assert RequestIR.Content.text_of(List.last(second.messages).blocks) == ""
+      assert :ok = RequestIR.Transcript.validate(first)
+      assert :ok = RequestIR.Transcript.validate(second)
 
       texts =
         for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
@@ -888,7 +891,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(%{work_id: "work-1", context: %{state: "只读探索开放"}})
+            RequestIR.Scope.block(%{work_id: "work-1", context: %{state: "只读探索开放"}})
           ],
           %{
             versions: %{"scope_revision" => 1}
@@ -900,7 +903,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(%{work_id: "work-1", context: %{state: "只读探索关闭"}})
+            RequestIR.Scope.block(%{work_id: "work-1", context: %{state: "只读探索关闭"}})
           ],
           %{
             versions: %{"scope_revision" => 2}

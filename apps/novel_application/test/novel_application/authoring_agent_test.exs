@@ -379,7 +379,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert [character] =
                    Enum.filter(
-                     NovelCommon.RequestIR.usable_observations(ir),
+                     NovelCommon.RequestIR.Observation.usable_observations(ir),
                      &(&1.content["facet"] == "characters")
                    )
 
@@ -465,7 +465,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:decision_check, ir}
 
     assert Enum.any?(
-             RequestIR.visible_observations(ir),
+             RequestIR.Observation.visible_observations(ir),
              &(&1.content["error_code"] == "question_goal_required")
            )
 
@@ -554,7 +554,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:still_asking, before_reply}
 
     assert Enum.any?(
-             RequestIR.visible_observations(before_reply),
+             RequestIR.Observation.visible_observations(before_reply),
              &(&1.content["error_code"] == "question_goal_required")
            )
 
@@ -584,7 +584,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:guarded, after_call}, 3000
 
     assert Enum.count(
-             RequestIR.visible_observations(after_call),
+             RequestIR.Observation.visible_observations(after_call),
              &(&1.content["error_code"] == "awaiting_author")
            ) == 3
 
@@ -706,7 +706,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:rejected, ir}
 
     assert Enum.count(
-             RequestIR.visible_observations(ir),
+             RequestIR.Observation.visible_observations(ir),
              &(&1.content["error_code"] == "registration_request_required")
            ) == 2
 
@@ -718,7 +718,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:accepted, ir}
 
     assert Enum.any?(
-             RequestIR.visible_observations(ir),
+             RequestIR.Observation.visible_observations(ir),
              &(&1.call_id == "expired" and
                  &1.content["error_code"] == "registration_request_required")
            )
@@ -760,7 +760,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "原稿已交付。", tool_calls: []}}
 
         "duplicate" in ids ->
-          send(parent, {:feedback, RequestIR.visible_observations(ir)})
+          send(parent, {:feedback, RequestIR.Observation.visible_observations(ir)})
 
           {:ok,
            %{
@@ -1286,7 +1286,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "已交付新稿。", tool_calls: []}}
 
         "body" in ids ->
-          [%{content: %{"segments" => segments}}] = RequestIR.usable_observations(ir)
+          [%{content: %{"segments" => segments}}] = RequestIR.Observation.usable_observations(ir)
 
           assert [%{"ref" => "t3", "selected_text" => "给他"}] =
                    Enum.filter(segments, &Map.has_key?(&1, "selected_text"))
@@ -1675,7 +1675,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "", tool_calls: [call]}}
 
         "note-again" in ids ->
-          send(parent, {:receipt, RequestIR.usable_observations(ir)})
+          send(parent, {:receipt, RequestIR.Observation.usable_observations(ir)})
           send(parent, {:continued, ir.messages})
           {:ok, %{content: "船家已应下来，后天才靠岸。", tool_calls: []}}
 
@@ -1700,7 +1700,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           refute Map.has_key?(separate.question, "later_ref")
 
           assert [%{content: %{"facet" => "later", "facts" => [%{"ref" => ^ref}]}}] =
-                   RequestIR.usable_observations(ir)
+                   RequestIR.Observation.usable_observations(ir)
 
           ask = %{
             id: "when",
@@ -2050,7 +2050,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           4 when mode in [:excerpt, :read_only] ->
-            assert Enum.any?(NovelCommon.RequestIR.usable_observations(ir), fn obs ->
+            assert Enum.any?(NovelCommon.RequestIR.Observation.usable_observations(ir), fn obs ->
                      Enum.any?(obs.content["segments"] || [], &(&1["selected_text"] == "渡口"))
                    end)
 
@@ -3680,7 +3680,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       cond do
         "people-save" in ids ->
-          send(parent, {:returned, NovelCommon.RequestIR.usable_observations(request)})
+          send(
+            parent,
+            {:returned, NovelCommon.RequestIR.Observation.usable_observations(request)}
+          )
+
           {:ok, %{content: "已整理。", tool_calls: []}}
 
         "people-read" in ids ->
@@ -3884,7 +3888,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute Map.has_key?(page.content, "segments")
     refute Map.has_key?(page.content, "base_hash")
     assert Observation.usable?(page)
-    version = Observation.source_version(NovelCommon.RequestIR.observation_block("compare", page))
+    version = Observation.source_version(NovelCommon.RequestIR.Observation.block("compare", page))
     source = NovelApplication.MaterialSource.key(page)
     assert {:ok, ^version} = NovelApplication.MaterialSource.version(work.id, source)
 

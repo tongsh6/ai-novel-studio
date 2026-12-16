@@ -13,7 +13,7 @@ defmodule NovelApplication.ArchiveReadBasis do
     with %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}}
          when facet in ["decisions", "characters"] <-
            Enum.find(
-             RequestIR.usable_observations(request),
+             RequestIR.Observation.usable_observations(request),
              &(Observation.identity(&1) == origin)
            ) do
       Enum.find_value(facts, &NovelDomain.WorkDecisionSubject.identity(&1, ref))
@@ -40,7 +40,7 @@ defmodule NovelApplication.ArchiveReadBasis do
           {:ok, version, [Observation.identity(selected)]}
 
         %{"part_count" => count} when is_integer(count) and count > 0 ->
-          observations = [selected | RequestIR.usable_observations(request)]
+          observations = [selected | RequestIR.Observation.usable_observations(request)]
 
           parts =
             for obs <- observations,
@@ -78,7 +78,7 @@ defmodule NovelApplication.ArchiveReadBasis do
     if request.run[:work_id] == work_id do
       ranges =
         request
-        |> RequestIR.usable_observations()
+        |> RequestIR.Observation.usable_observations()
         |> Enum.flat_map(fn obs ->
           content = obs.content
           coverage = obs.coverage

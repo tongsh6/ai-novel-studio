@@ -89,7 +89,7 @@ defmodule NovelApplication.SessionHistory do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             "work_id" => work_id,
             "turn_id" => turn_id,
             "facts" => facts,
@@ -144,7 +144,7 @@ defmodule NovelApplication.SessionHistory do
         {:error, _} -> %{"schema_version" => "formal-context/v1", "status" => "unavailable"}
       end
 
-    with {:ok, selected} <- RequestIR.select_supply(source),
+    with {:ok, selected} <- RequestIR.Transcript.select_supply(source),
          {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
          {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
          {:ok, source, selected} <- supply_formal_context_basis(source, selected, commit, basis) do
@@ -166,7 +166,7 @@ defmodule NovelApplication.SessionHistory do
 
   # 只核有无可供定位的来源。位置选择留给主 Agent，具体范围、页和版本交稿时仍须复核。
   defp prose_target?(request) do
-    Enum.any?(RequestIR.usable_observations(request), fn
+    Enum.any?(RequestIR.Observation.usable_observations(request), fn
       %{content: %{"tool" => "read_archive", "facet" => "structure"}} -> true
       %{content: %{"tool" => tool}} when tool in ["read_chapter", "read_prose_candidate"] -> true
       _ -> false
@@ -225,7 +225,7 @@ defmodule NovelApplication.SessionHistory do
           :scope_update,
           :application,
           [
-            RequestIR.scope_block(%{
+            RequestIR.Scope.block(%{
               "work_id" => selected.run.work_id,
               "formal_context_basis" => basis,
               "context" => %{"formal_context_basis_meaning" => "当前正式事实分域变化依据，不代表已读原文或文学一致性。"}
@@ -263,7 +263,7 @@ defmodule NovelApplication.SessionHistory do
     case newest do
       {ref, target} ->
         with %{content: %{"facts" => [%{"data" => %{"relative_position" => %{} = facts}}]}} <-
-               Enum.find(RequestIR.usable_observations(selected), fn obs ->
+               Enum.find(RequestIR.Observation.usable_observations(selected), fn obs ->
                  RequestIR.Observation.identity(obs) == ref and
                    obs.content["creation_target"] == target
                end) do
@@ -417,7 +417,7 @@ defmodule NovelApplication.SessionHistory do
             :scope_update,
             :application,
             [
-              RequestIR.scope_block(%{
+              RequestIR.Scope.block(%{
                 "work_id" => selected.run.work_id,
                 "author_decisions" => Enum.map(facts, &NovelApplication.MaterialSource.guide/1)
               })
@@ -442,7 +442,7 @@ defmodule NovelApplication.SessionHistory do
   defp qualification_message(%RequestIR{supply: %{}} = selected, resolve) do
     {coverage, paths} =
       NovelApplication.MaterialSource.changes(
-        RequestIR.usable_observations(selected),
+        RequestIR.Observation.usable_observations(selected),
         selected.run.work_id,
         resolve
       )
@@ -454,7 +454,7 @@ defmodule NovelApplication.SessionHistory do
       RequestIR.message(
         :scope_update,
         :application,
-        [RequestIR.scope_block(change)],
+        [RequestIR.Scope.block(change)],
         %{versions: %{"change_reason" => "observation_qualification_changed"}}
       )
     end
@@ -470,7 +470,7 @@ defmodule NovelApplication.SessionHistory do
     ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
     message = Map.put(message, :canonical_ref, ref)
 
-    with {:ok, qualified, actual} <- RequestIR.extend_supply(source, message),
+    with {:ok, qualified, actual} <- RequestIR.Transcript.extend_supply(source, message),
          {:ok, 1} <- commit.(tail.sequence, message) do
       {:ok, qualified, actual}
     end
@@ -497,7 +497,7 @@ defmodule NovelApplication.SessionHistory do
             run_status: "completed"
           })
 
-        with {:ok, selected} <- RequestIR.select_supply(source),
+        with {:ok, selected} <- RequestIR.Transcript.select_supply(source),
              selected = supply_tools(selected),
              {:ok, block} <- readonly_checkpoint(source, selected),
              {:ok, message, candidate} <- replacement(source, block, ref),
@@ -585,7 +585,8 @@ defmodule NovelApplication.SessionHistory do
   defp replacement(source, block, ref) do
     message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
 
-    with {:ok, _candidate_source, candidate} <- RequestIR.extend_supply(source, message),
+    with {:ok, _candidate_source, candidate} <-
+           RequestIR.Transcript.extend_supply(source, message),
          do: {:ok, message, supply_tools(candidate)}
   end
 
@@ -799,7 +800,7 @@ defmodule NovelApplication.SessionHistory do
   @doc "Only complete, actually supplied same-record history may supply original author text."
   def supplied_author_sources(%RequestIR{supply: %{}} = request, ref) do
     request
-    |> RequestIR.usable_observations()
+    |> RequestIR.Observation.usable_observations()
     |> Enum.flat_map(&historical_page/1)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.flat_map(fn {{run_id, sequence, _version, total}, pages} ->

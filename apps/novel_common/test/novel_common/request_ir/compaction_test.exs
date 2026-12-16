@@ -7,7 +7,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   alias NovelCommon.RequestIR.Projection
 
   defp selected(source) do
-    assert {:ok, request} = RequestIR.select_supply(source)
+    assert {:ok, request} = RequestIR.Transcript.select_supply(source)
     request
   end
 
@@ -35,7 +35,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
       results =
         Enum.map(calls, fn call ->
-          RequestIR.observation_block(call.call_id, %{
+          RequestIR.Observation.block(call.call_id, %{
             source_refs: ["chapter:real"],
             content: %{"summary" => "原文"}
           })
@@ -69,7 +69,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       |> then(&(&1 ++ pair.("current", 5, ["read_chapter"], "running")))
 
     source = %{ir(messages) | context_scope: :session}
-    assert {:ok, actual} = RequestIR.select_supply(source)
+    assert {:ok, actual} = RequestIR.Transcript.select_supply(source)
     assert {:ok, block} = Compaction.readonly_checkpoint(source, actual, 1)
     assert block.covers.call_ids == ["old-5-0", "old-5-1", "old-5-2"]
     assert block.covers.turn_range == "turn-old"
@@ -80,7 +80,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       })
 
     next_source = %{source | messages: messages ++ [message]}
-    assert {:ok, after_fold} = RequestIR.select_supply(next_source)
+    assert {:ok, after_fold} = RequestIR.Transcript.select_supply(next_source)
 
     assert RequestIR.call_ids(after_fold.messages) == [
              "proposal-2-0",
@@ -111,7 +111,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
           :tool,
           :tool_result,
           [
-            RequestIR.observation_block(id, %{
+            RequestIR.Observation.block(id, %{
               source_refs: ["chapter:real"],
               content: %{"text" => "原章"}
             })
@@ -140,7 +140,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         run: RequestIR.run_envelope(coordinate("latest", 2, "completed"))
     }
 
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
     assert {:ok, block} = Compaction.readonly_checkpoint(source, selected, 1)
     assert block.covers.call_ids == ["old-read"]
 
@@ -155,7 +155,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     next = %{source | messages: messages ++ [checkpoint]}
 
-    assert {:ok, reduced} = RequestIR.select_supply(next)
+    assert {:ok, reduced} = RequestIR.Transcript.select_supply(next)
     assert RequestIR.call_ids(reduced.messages) == ["latest-read"]
 
     assert Enum.filter(reduced.messages, &(&1.role == "user")) ==
@@ -171,17 +171,17 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       RequestIR.message(:checkpoint, :application, [forbidden], %{canonical_ref: operation})
 
     assert {:error, :checkpoint_current_turn_protected} =
-             RequestIR.select_supply(%{source | messages: messages ++ [invalid]})
+             RequestIR.Transcript.select_supply(%{source | messages: messages ++ [invalid]})
 
     fake = %{checkpoint | canonical_ref: Map.delete(operation, :operation_kind)}
 
     assert {:error, :checkpoint_turn_range_unavailable} =
-             RequestIR.select_supply(%{source | messages: messages ++ [fake]})
+             RequestIR.Transcript.select_supply(%{source | messages: messages ++ [fake]})
   end
 
   test "普通未整理会话跨 Run 保留每条真实作者原话，不以终态或历史位置裁剪" do
     source = ir(history())
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
     originals = Enum.filter(source.messages, &(&1.role == "user" and &1.provenance == "author"))
 
     assert Enum.filter(selected.messages, &(&1.role == "user" and &1.provenance == "author")) ==
@@ -194,7 +194,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       assert {:ok, body} = Projection.project(selected(source), target)
 
       for message <- originals do
-        assert Projection.text_of(message.blocks) in wire_texts(body)
+        assert RequestIR.Content.text_of(message.blocks) in wire_texts(body)
       end
     end
   end
@@ -202,7 +202,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   test "没有 checkpoint 时，全部原文、旧 Scope 与当前范围按原序保留" do
     messages = history()
     assert Compaction.project(messages) == messages
-    assert :ok = RequestIR.validate(ir(messages))
+    assert :ok = RequestIR.Transcript.validate(ir(messages))
 
     for target <- @targets do
       assert {:ok, body} = Projection.project(selected(ir(messages)), target)
@@ -214,7 +214,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   test "旧 Scope 的合法覆盖只替代精确旧源，三 wire 保留作者、讨论原文和当前范围" do
     originals = history()
     messages = originals ++ [checkpoint()]
-    assert :ok = RequestIR.validate(ir(messages))
+    assert :ok = RequestIR.Transcript.validate(ir(messages))
     assert Enum.take(messages, length(originals)) == originals
 
     # 预注册的身份集合是独立 oracle；不从 selector/evidence/project 派生预期。
@@ -334,7 +334,9 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       original = checkpoint()
       [block] = original.blocks
       invalid = %{original | blocks: [%{block | covers: incomplete}]}
-      assert {:error, :invalid_checkpoint_block} = RequestIR.validate(ir(history() ++ [invalid]))
+
+      assert {:error, :invalid_checkpoint_block} =
+               RequestIR.Transcript.validate(ir(history() ++ [invalid]))
     end
   end
 
@@ -402,11 +404,14 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert :ok = Compaction.validate(prefix ++ [checkpoint])
     assert :ok = Compaction.validate(prefix ++ [checkpoint, turn_author(8, "turn-3")])
 
-    assert Enum.map(RequestIR.visible_observations(selected(ir(prefix))), & &1.call_id) ==
+    assert Enum.map(
+             RequestIR.Observation.visible_observations(selected(ir(prefix))),
+             & &1.call_id
+           ) ==
              ["call-1", "call-2"]
 
     assert Enum.map(
-             RequestIR.visible_observations(selected(ir(prefix ++ [checkpoint]))),
+             RequestIR.Observation.visible_observations(selected(ir(prefix ++ [checkpoint]))),
              & &1.call_id
            ) ==
              ["call-2"]
@@ -419,7 +424,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     native = %{ref: "memory:native", version: 3}
 
     original =
-      RequestIR.observation_block("call-old-read", %{
+      RequestIR.Observation.block("call-old-read", %{
         status: "ok",
         source_refs: [native],
         content: %{observation_ref: "observation:native", summary: "原始读到的旧事实"}
@@ -445,7 +450,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             work_id: "work",
             coverage: %{
               "observation:native" => %{status: "stale"},
@@ -488,10 +493,10 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     end
 
     before = selected(make_ir.(Enum.take(prefix, 3)))
-    assert RequestIR.usable_base_refs(before) == []
+    assert RequestIR.Scope.usable_refs(before) == []
     assert RequestIR.Observation.usable_refs(before) == [native]
-    assert :ok = RequestIR.validate(make_ir.(prefix))
-    assert :ok = RequestIR.validate(make_ir.(compacted))
+    assert :ok = RequestIR.Transcript.validate(make_ir.(prefix))
+    assert :ok = RequestIR.Transcript.validate(make_ir.(compacted))
     assert :ok = Compaction.validate(compacted)
     refute revoke in Compaction.project(compacted)
 
@@ -501,14 +506,16 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       # Qualification is a single selection behavior, not a second inference from the source.
       assert Enum.at(request.messages, 2).blocks == [original]
 
-      assert {:ok, selected} = RequestIR.select_supply(request)
+      assert {:ok, selected} = RequestIR.Transcript.select_supply(request)
 
-      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
+      assert Enum.map(RequestIR.Observation.visible_observations(selected), & &1.status) == [
+               "stale"
+             ]
 
-      assert RequestIR.usable_observations(selected) == []
-      assert RequestIR.usable_base_refs(selected) == []
+      assert RequestIR.Observation.usable_observations(selected) == []
+      assert RequestIR.Scope.usable_refs(selected) == []
       assert RequestIR.Observation.usable_refs(selected) == []
-      assert {:error, :selected_request_not_history} = RequestIR.validate(selected)
+      assert {:error, :selected_request_not_history} = RequestIR.Transcript.validate(selected)
       if messages == compacted, do: refute(revoke in selected.messages)
     end
 
@@ -529,7 +536,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             work_id: "work",
             coverage: %{
               "observation:native" => %{status: "complete"}
@@ -539,10 +546,11 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         %{versions: %{"scope_revision" => 4}, canonical_ref: coordinate("current", 8, "running")}
       )
 
-    assert RequestIR.usable_observations(selected(make_ir.(compacted ++ [positive]))) == []
+    assert RequestIR.Observation.usable_observations(selected(make_ir.(compacted ++ [positive]))) ==
+             []
 
     fresh =
-      RequestIR.observation_block("call-fresh", %{
+      RequestIR.Observation.block("call-fresh", %{
         status: "ok",
         source_refs: [native],
         content: %{observation_ref: "observation:fresh", summary: "实际新读"}
@@ -561,10 +569,10 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     ]
 
     fresh_ir = make_ir.(compacted ++ [positive] ++ fresh_messages)
-    assert :ok = RequestIR.validate(fresh_ir)
+    assert :ok = RequestIR.Transcript.validate(fresh_ir)
 
     assert [%{content: %{"observation_ref" => "observation:fresh"}}] =
-             RequestIR.usable_observations(selected(fresh_ir))
+             RequestIR.Observation.usable_observations(selected(fresh_ir))
 
     assert RequestIR.Observation.usable_refs(selected(fresh_ir)) == [native]
 
@@ -594,7 +602,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             work_id: "work",
             run_transition: %{
               run_id: "current",
@@ -620,7 +628,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     ]
 
     source = %{ir(messages) | context_scope: :session}
-    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
     assert RequestIR.Scope.active_supply(selected) == base
     assert waiting in selected.messages
     refute MessageCoverage.eligible?(%{message: base, index: 1}, messages, "current")
@@ -650,7 +658,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         :scope_update,
         :application,
         [
-          RequestIR.scope_block(%{
+          RequestIR.Scope.block(%{
             work_id: "work",
             coverage: %{"observation:other" => %{status: "stale"}}
           })
@@ -681,12 +689,12 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       }
     end
 
-    assert RequestIR.usable_base_refs(selected(make_ir.(prefix))) == [latest_ref]
+    assert RequestIR.Scope.usable_refs(selected(make_ir.(prefix))) == [latest_ref]
     compacted = prefix ++ [turn_checkpoint([], [selector], 6)]
-    assert :ok = RequestIR.validate(make_ir.(compacted))
+    assert :ok = RequestIR.Transcript.validate(make_ir.(compacted))
     assert old in Compaction.project(compacted)
     refute latest in Compaction.project(compacted)
-    assert RequestIR.usable_base_refs(selected(make_ir.(compacted))) == []
+    assert RequestIR.Scope.usable_refs(selected(make_ir.(compacted))) == []
 
     for target <- @targets do
       assert {:ok, body} = Projection.project(selected(make_ir.(compacted)), target)
@@ -770,7 +778,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
     messages = prefix ++ [turn_checkpoint(["call-1", "call-2"], [], 5)]
     assert :ok = Compaction.validate(messages)
-    assert :ok = RequestIR.validate(ir(messages))
+    assert :ok = RequestIR.Transcript.validate(ir(messages))
   end
 
   test "纯 turn_range checkpoint 在 IR 结构入口被拒绝，不能删除较早真实交换" do
@@ -786,7 +794,8 @@ defmodule NovelCommon.RequestIR.CompactionTest do
         canonical_ref: coordinate("current", 5, "running")
       })
 
-    assert {:error, :invalid_checkpoint_block} = RequestIR.validate(ir(prefix ++ [checkpoint]))
+    assert {:error, :invalid_checkpoint_block} =
+             RequestIR.Transcript.validate(ir(prefix ++ [checkpoint]))
   end
 
   defp run do
@@ -839,7 +848,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     RequestIR.message(
       :scope_update,
       :application,
-      [RequestIR.scope_block(%{work_id: "work", facts: %{label: label}})],
+      [RequestIR.Scope.block(%{work_id: "work", facts: %{label: label}})],
       %{
         source_refs: [%{ref: "scope:" <> id, version: version}],
         versions: %{"scope_revision" => version},
@@ -902,7 +911,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
 
   defp tool_messages(id, sequence, ids, status \\ "running") do
     calls = Enum.map(ids, &RequestIR.tool_call_block("read_character", %{}, &1))
-    results = Enum.map(ids, &RequestIR.observation_block(&1, %{status: "ok", content: %{}}))
+    results = Enum.map(ids, &RequestIR.Observation.block(&1, %{status: "ok", content: %{}}))
 
     [
       RequestIR.message(:assistant, :model, calls, %{

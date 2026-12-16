@@ -9,17 +9,17 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Content
 
   @spec project(struct(), keyword()) :: map()
   def project(ir, _opts \\ []) do
     %{
-      instructions: Projection.system_text(ir.system),
+      instructions: RequestIR.SystemEnvelope.system_text(ir.system),
       input:
         Enum.flat_map(ir.messages, fn message ->
           projected = project_message(message)
 
-          case Projection.author_source_text(message, ir) do
+          case Content.author_source_text(message, ir) do
             nil ->
               projected
 
@@ -30,7 +30,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
               ]
           end
         end),
-      stream: Projection.usage_streaming?(ir)
+      stream: RequestIR.usage_streaming?(ir)
     }
     |> put_tools(Enum.map(ir.tools, &tool_schema/1))
     |> put_tool_choice(RequestIR.Tools.tool_choice(ir))
@@ -55,7 +55,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
        do: message_item("user", message.blocks, role)
 
   defp project_message(%{role: "checkpoint"} = message) do
-    case Projection.checkpoint_text(message.blocks) do
+    case Content.checkpoint_text(message.blocks) do
       "" ->
         []
 
@@ -65,7 +65,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
             type: "message",
             role: "user",
             content: [
-              %{type: "input_text", text: Projection.provenance_header("checkpoint") <> text}
+              %{type: "input_text", text: Content.provenance_header("checkpoint") <> text}
             ]
           }
         ]
@@ -77,7 +77,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
       %{
         type: "message",
         role: "user",
-        content: [%{type: "input_text", text: Projection.scope_update_text(message)}]
+        content: [%{type: "input_text", text: Content.scope_update_text(message)}]
       }
     ]
   end
@@ -85,7 +85,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   defp project_message(%{role: "user"} = message), do: message_item("user", message.blocks, nil)
 
   defp project_message(%{role: "assistant"} = message) do
-    text = Projection.text_of(message.blocks)
+    text = Content.text_of(message.blocks)
 
     message_items =
       case text do
@@ -106,7 +106,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
           name: Map.get(block, :name),
           arguments:
             Map.get(block, :raw_arguments) ||
-              Jason.encode!(Projection.json_value(Map.get(block, :arguments, %{})))
+              Jason.encode!(RequestIR.json_value(Map.get(block, :arguments, %{})))
         }
       end)
 
@@ -120,7 +120,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
       %{
         type: "function_call_output",
         call_id: Map.get(block, :call_id),
-        output: Projection.structured_content(block)
+        output: Content.structured_content(block)
       }
     end)
   end
@@ -128,7 +128,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   defp project_message(_message), do: []
 
   defp message_item(role, blocks, provenance) do
-    text = Projection.text_of(blocks)
+    text = Content.text_of(blocks)
 
     case text do
       "" ->
@@ -138,7 +138,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
         content =
           case provenance do
             nil -> text
-            kind -> Projection.provenance_header(kind) <> text
+            kind -> Content.provenance_header(kind) <> text
           end
 
         [%{type: "message", role: role, content: [%{type: "input_text", text: content}]}]
@@ -150,9 +150,9 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
     %{
       type: "function",
       strict: false,
-      name: Projection.tool_name(tool),
-      description: Projection.tool_description(tool),
-      parameters: Projection.tool_schema(tool)
+      name: RequestIR.Tools.name(tool),
+      description: RequestIR.Tools.description(tool),
+      parameters: RequestIR.Tools.input_schema(tool)
     }
   end
 end

@@ -700,7 +700,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     failed = item.statement
 
     Stub.set_handler(fn ir ->
-      case NovelCommon.RequestIR.usable_observations(ir) do
+      case NovelCommon.RequestIR.Observation.usable_observations(ir) do
         [] ->
           {:ok,
            %{
@@ -765,7 +765,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     Stub.set_handler(fn request ->
       send(parent, {:background, request})
 
-      case NovelCommon.RequestIR.usable_observations(request) do
+      case NovelCommon.RequestIR.Observation.usable_observations(request) do
         [] ->
           {:ok,
            %{
@@ -797,7 +797,10 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert_receive {:background, actual}
     refute inspect(actual.messages) =~ ref
     refute inspect(actual.messages) =~ first["decision_ref"]
-    assert [%{content: %{"facts" => facts}}] = NovelCommon.RequestIR.usable_observations(actual)
+
+    assert [%{content: %{"facts" => facts}}] =
+             NovelCommon.RequestIR.Observation.usable_observations(actual)
+
     assert Enum.sort(facts) == Enum.sort([age, job])
 
     assert %{basis: %{"source_refs" => refs}} =
@@ -828,7 +831,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert {:ok, _} =
              WorkReview.run(late, fn ir ->
-               if NovelCommon.RequestIR.usable_observations(ir) != [] do
+               if NovelCommon.RequestIR.Observation.usable_observations(ir) != [] do
                  new = Enum.find(visible(work, s), &(&1["decision_ref"] == first["decision_ref"]))
                  assert {:ok, _} = change.(new, "十九岁离家。", "later")
                end
@@ -1166,7 +1169,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     visible_receipts = Enum.map(receipts, &Map.delete(&1, "selection"))
 
     assert [%{content: %{"facts" => ^visible_receipts}}] =
-             NovelCommon.RequestIR.usable_observations(next)
+             NovelCommon.RequestIR.Observation.usable_observations(next)
 
     session
   end
@@ -1189,7 +1192,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert fresh.id == new_session and new_session != session
 
     [obs] =
-      NovelCommon.RequestIR.usable_observations(next)
+      NovelCommon.RequestIR.Observation.usable_observations(next)
       |> Enum.filter(&(&1.content["facet"] == "decisions"))
 
     assert Enum.sort(Enum.map(obs.content["facts"], & &1["data"]["statement"])) ==
