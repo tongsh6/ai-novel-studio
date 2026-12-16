@@ -44,11 +44,9 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("雪落无声。");
     expect(html).not.toContain("采纳</button>");
   });
-  it("随稿确认的原稿在档案仍可查阅，不出现第二个编辑框或采纳入口", () => {
-    const edit = { ...candidate.available_actions[0], action_type: "edit_then_accept", action_id: "edit_then_accept:art-1" };
+  it("单份正文无论是否发题，档案只展示原稿，不接管输入区的手改", () => {
     const entry = AdoptionInboxEntrySchema.parse({
-      ...candidate, question_ref: "question:single", draft_number: 1,
-      available_actions: [...candidate.available_actions, edit],
+      ...candidate, draft_number: 1, available_actions: [],
     });
     for (const draft of [undefined, "这段还没发。"]) {
       const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
@@ -57,7 +55,7 @@ describe("AdoptionCards", () => {
       }));
       expect(html).toContain("查看原稿");
       expect(html).toContain("雪落无声。");
-      expect(html).not.toMatch(/<textarea|这段还没发|修改后采纳|保存修改并采纳|取消编辑/);
+      expect(html).not.toMatch(/<textarea|这段还没发|修改后采纳|保存修改并采纳|取消编辑|暂无可用的采纳操作/);
     }
   });
   it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {

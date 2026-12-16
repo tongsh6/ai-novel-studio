@@ -239,7 +239,6 @@ export const ProseRevisionItemsSchema = z
   .min(1);
 
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
-  question_ref: z.string().min(1).optional(),
   source_interaction_id: z.string().min(1),
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),

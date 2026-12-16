@@ -210,7 +210,7 @@ export function canStartDiscussion(action: AuthorDecisionAction) {
     kind === CandidateAction.discuss_candidate;
 }
 
-// 收件箱和对话依据同一份动作清单。只读只影响按钮，不改变可执行性的判断。
+// 档案只展示服务端提供的独立动作。可查阅的原稿在对话中决定去留。
 function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const byKind = new Map(entry.available_actions.map((action) => [action.action_type, action]));
   const adoption = byKind.get(CandidateAction.accept);
@@ -221,9 +221,8 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const staleProse = reason === DiscussionReason.prose_base_changed;
   const direct = (action?: AdoptionAction) => action && !action.discussion_reason ? action : undefined;
   const executionUnavailable = entry.adoption_status === CandidateStatus.TENTATIVE &&
-    entry.requires_adoption && !direct(adoption) && !direct(change);
-  // 随稿确认只在对话中编辑和提交，档案保留原件、依据和历史动作。
-  const edit = actionable && !entry.question_ref ? change : undefined;
+    entry.requires_adoption && (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
+  const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
   const comparison = actionable
     ? byKind.get(CandidateAction.join_revision) ?? byKind.get(CandidateAction.separate_revision) : undefined;
