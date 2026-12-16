@@ -508,9 +508,11 @@ whole 允许合法压缩重复和改变自然段结构，取消源/候选重分�
 
 结构形状校验复用现 `JudgmentToolContract.valid?/2` 的实际实现并下沉为 `NovelCommon.Contracts.ToolArgumentSchema.valid?/2`。全库审计未发现 Common/Agent 现役 Schema owner 或 JSON Schema 依赖；现 ChapterMission、AgenticPlan、Judgment 已消费此校验器，新增的 Real raw 接收同批复用低层实现。删除原 Application API并迁移所有真实调用，不保留转发兼容层；只支持已有 type/properties/required/additionalProperties/items/minItems/minLength/enum/anyOf/uniqueItems/minimum/maximum 子集，按新独立反例补齐已声明的唯一项及整数边界。UUID/ref/目标权限继续由领域 owner 核验，不扩建完整 Schema 引擎。
 
-**CP1 所有模型工具的参数校验（2026-12-16 作者确认，待实现）。** 应用对每次模型工具调用，在业务执行前按本次实际提供给模型的该工具输入 Schema 统一校验原始参数。校验和工具声明共用定义，不另写一套字段表。按声明检查必填项、未允许的字段、嵌套字段、类型、枚举和取值约束。模型服务支持严格结构化调用时可提前约束生成，应用仍须核验。上段 R07 所列模块属当时设计，实施以现役调用链和实际工具声明为准。
+**CP1 所有模型工具的参数校验（2026-12-16 作者确认，主会话与后台整理已接入，待桌面复验）。** 应用对每次模型工具调用，在业务执行前按本次实际提供给模型的该工具输入 Schema 统一校验原始参数。校验和工具声明共用定义，不另写一套字段表。按声明检查必填项、未允许的字段、嵌套字段、类型、枚举和取值约束。模型服务支持严格结构化调用时可提前约束生成，应用仍须核验。上段 R07 所列模块属当时设计，实施以现役调用链和实际工具声明为准。
 
 校验失败沿原调用返回结构化错误，指明工具名、错误字段路径及预期要求。缺失字段与未允许的字段可同时反馈。例如 `ask_author` 收到 `prompt` 而缺少 `question` 时明确列出两项，不猜测改名、不静默过滤、不发题。保留原始调用以便追溯，符合 §14.1 范围的失败仍可引用原调用补正。参数合规后仍需核实实际来源、权限、状态、版本和业务语义。
+
+现役入口使用实际请求的 `RequestIR.Tools.tool_specs/1` 和 [ToolArgumentSchema](../../../apps/novel_common/lib/novel_common/contracts/tool_argument_schema.ex)，只解释现行声明用到的约束。主会话在准备取舍前校验，`tool_not_offered` 表示该次未提供工具，`invalid_tool_arguments` 表示已提供但输入不符。后者的 `errors` 逐项列出 `path`（字段名和从零开始的数组下标）、`rule`、`expected` 和 `actual_type`。参数未通过不生成取舍事实。同批取舍输入不全时其他取舍收到 `incomplete_decision_batch`，独立查阅仍可返回。后台整理继续沿原任务失败路径处理，不新增模型轮次。章节读取和检索采用 `read_chapter/v2`、`search_prose/v2`，拒绝额外字段，读章至少提供章身份或序号。
 
 **所有模型工具的引用原样复用（2026-12-16 作者确认，待实现）。** 应用为同一种用途向模型提供的引用，必须能在接受该类引用的后续工具中原样传入。模型无需增删前缀、拼接、截取或转换内部编号。若同一引用在不同回执字段中出现，取值须一致。应用负责在边界解析内部身份，按实际来源、适用范围、版本、状态和权限复核。引用格式统一不扩大使用资格，定位、取材和写入授权各守原有边界。
 
@@ -1057,7 +1059,7 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 #### 现有执行链必须一起核对的三处
 
-1. **先校验再准备业务。** [AuthoringAgent](../../../apps/novel_application/lib/novel_application/authoring_agent.ex) 已在单工具分发前调用 `WorkDecisionBatch.prepare`，[AgentTools](../../../apps/novel_application/lib/novel_application/agent_tools.ex) 分发时还会规范化参数。按 §6.3 在业务准备前用当次实际下发的 Schema 校验原始参数，逐项留回执。保留同批权限、冲突检查与事务依赖，避免过滤错误项后将冲突授权当作合法单项。
+1. **先校验再准备业务。** [AuthoringAgent](../../../apps/novel_application/lib/novel_application/authoring_agent.ex) 已在单工具分发前调用 `WorkDecisionBatch.prepare`，[AgentTools](../../../apps/novel_application/lib/novel_application/agent_tools.ex) 分发时还会规范化参数。现已按 §6.3 在业务准备前用当次实际下发的 Schema 校验原始参数，逐项留回执。保留同批权限、冲突检查与事务依赖，避免过滤错误项后将冲突授权当作合法单项。
 2. **区分模型已见与应用刚生成的事实。** 循环对照实际窗口中的登记回执和当前未答引用，拒绝同一回复中备题并另行等待。立即等待只绑定本题及同组必答前提。多题先回传实际登记情况再独立等待，不能省略范围绕过核对。静默结束也不能依赖同批尚未回传的交稿结果。
 3. **保持请求、执行与恢复一致。** [LaterQuestion](../../../apps/novel_application/lib/novel_application/later_question.ex) 已筛选工具和同批执行权限。补充动作须保留只读、试读与稍后决定的限制。普通问答统一为 `continue` 或 `finish`，不再索取原委托摘录，桌面只呈现已提交的结果。
 
