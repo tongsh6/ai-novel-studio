@@ -5,7 +5,7 @@ defmodule ArchCheck do
   检查每个 umbrella app 是否使用了其层禁止的模块/模式。
   设计文档依据：AGENTS.md §架构约束；docs/design/README.md §写作规则。
 
-  用法：mix run scripts/arch_check.exs
+  用法为 mix run --no-start scripts/arch_check.exs
   """
 
   # ---- 禁止规则 ----
@@ -115,21 +115,8 @@ defmodule ArchCheck do
         acc ++ file_errors
       end)
 
-    # 循环依赖检查
-    {cycle_output, cycle_status} =
-      System.cmd("mix", [
-        "xref",
-        "graph",
-        "--format",
-        "cycles",
-        "--label",
-        "compile-connected",
-        "--fail-above",
-        "0"
-      ])
-
-    cycle_errors =
-      if cycle_status != 0, do: ["CYCLE DETECTED:\n#{cycle_output}"], else: []
+    # 与命令行共用完整的 umbrella 文件依赖图，保留运行时调用边。
+    Mix.Task.run("check.cycles")
 
     # ── 生产 lib 不得引用测试支撑 ──
     prod_test_helper_errors =
@@ -181,7 +168,7 @@ defmodule ArchCheck do
         end
       end)
 
-    errors = errors ++ cycle_errors ++ prod_test_helper_errors ++ cross_app_test_errors
+    errors = errors ++ prod_test_helper_errors ++ cross_app_test_errors
 
     if errors == [] do
       IO.puts("✅ 架构检查通过")

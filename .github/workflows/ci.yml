@@ -35,8 +35,8 @@ jobs:
       - run: mix deps.get
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
-      - run: mix check.cycles
-      - run: mix run --no-start scripts/arch_check.exs
+      - name: Check architecture and full dependency graph
+        run: mix run --no-start scripts/arch_check.exs
 
       - name: Test (requires explicit NOVEL_DB_PATH)
         run: |

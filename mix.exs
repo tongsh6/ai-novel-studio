@@ -59,15 +59,11 @@ defmodule AiNovelStudio.MixProject do
       "ecto.drop": [&reject_storage_mutation/1],
       "ecto.setup": [&reject_storage_mutation/1],
       "ecto.reset": [&reject_storage_mutation/1],
-      "check.cycles": [
-        "xref graph --format cycles --label compile-connected --fail-above 0",
-        "do --app novel_application --app novel_domain cmd mix xref graph --format cycles --fail-above 0"
-      ],
+      "check.cycles": "xref graph --format cycles --fail-above 0",
       check: [
         "compile --warnings-as-errors --force",
-        "check.cycles",
-        "test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test",
-        "run --no-start scripts/arch_check.exs"
+        "run --no-start scripts/arch_check.exs",
+        "test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test"
       ]
     ]
   end
