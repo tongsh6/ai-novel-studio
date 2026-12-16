@@ -81,6 +81,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     "tool" => %{
       "ask_author" => "向作者确认",
       "apply_author_answer" => "执行作者决定",
+      "resolve_author_question" => "核对作者答复",
       "wait_for_author" => "等待作者答复",
       "propose_character" => "角色设定候选",
       "propose_outline" => "大纲规划候选",

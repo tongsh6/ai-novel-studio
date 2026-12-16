@@ -416,7 +416,7 @@ defmodule NovelPersistence.AdoptionRepository do
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     Repo.transaction(
       fn ->
-        case decide_current(work_id, session_id, action) do
+        case decide_current(work_id, session_id, action, :standalone) do
           {:ok, receipt} -> receipt
           {:error, reason} -> Repo.rollback(reason)
         end
@@ -492,7 +492,7 @@ defmodule NovelPersistence.AdoptionRepository do
     expected =
       if effect["action_type"] in ["accept", "edit_then_accept"], do: "adopted", else: "discarded"
 
-    case decide_current(work_id, session_id, effect) do
+    case decide_current(work_id, session_id, effect, :answer) do
       {:ok, %{action_status: ^expected} = receipt} ->
         Map.merge(effect, %{
           "receipt" => InteractionRepo.stringify_keys(receipt),
@@ -727,7 +727,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp decide_current(work_id, session_id, action) do
+  defp decide_current(work_id, session_id, action, origin) do
     with {:ok, session} <- author_session(work_id, session_id),
          true <-
            (field(action, :action_type) not in @attention_actions or session.status == "ACTIVE") ||
@@ -756,7 +756,7 @@ defmodule NovelPersistence.AdoptionRepository do
               close_selected(work_id, session_id, InteractionRepo.stringify_keys(action))
 
             true ->
-              decide_artifact(work_id, session_id, action)
+              decide_artifact(work_id, session_id, action, origin)
           end
 
         receipt ->
@@ -889,7 +889,7 @@ defmodule NovelPersistence.AdoptionRepository do
     }
   end
 
-  defp decide_artifact(work_id, session_id, action) do
+  defp decide_artifact(work_id, session_id, action, origin) do
     artifact_id = field(action, :target_ref)
     source_turn_ref = field(action, :source_turn_ref)
     action_id = field(action, :action_id)
@@ -926,7 +926,9 @@ defmodule NovelPersistence.AdoptionRepository do
         action_type in @attention_actions ->
           decide_attention(work_id, session_id, entry, action, receipt)
 
-        is_nil(offered) ->
+        is_nil(offered) or
+            (origin == :standalone and action_type in @decision_actions and
+               is_binary(entry["question_ref"])) ->
           {:error, :adoption_action_unavailable}
 
         action_type == "discuss_candidate" ->
@@ -1425,6 +1427,15 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
+    # 随稿确认与交付来自同一次工具调用。沿原始记录关联，换题或结束讨论也不恢复独立写入口。
+    confirmations =
+      for row <- rows,
+          %{"question_ref" => q, "source_tool_result_ref" => call, "material_refs" => [ref]} <-
+            [get_in(row.content, ["turn_result", "author_question"])],
+          is_binary(call),
+          into: %{},
+          do: {{row.session_id, row.turn_id, call, ref}, q}
+
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
       Enum.flat_map(rows, fn row ->
@@ -1442,7 +1453,17 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
 
-          {row, projected}
+          ref = CandidateVersion.reference(entry["artifact_id"])
+
+          question =
+            confirmations[{row.session_id, row.turn_id, entry["source_tool_result_ref"], ref}]
+
+          if question && entry["artifact_type"] == "prose_fragment" &&
+               is_binary(get_in(entry, ["payload", "body"])) do
+            {row, Map.put(projected, "question_ref", question)}
+          else
+            {row, projected}
+          end
         end)
       end)
     end)

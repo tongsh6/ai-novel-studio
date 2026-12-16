@@ -58,7 +58,10 @@ defmodule NovelApplication.QuestionWait do
   # 省略范围必须仍表示全部未答题。收窄窗口后缺少任一登记结果就不能替模型补选。
   def supply(spec, request) do
     refs = declared(spec)
+    if refs != [] and refs -- registered_refs(request) == [], do: [spec], else: []
+  end
 
+  def registered_refs(request) do
     registered =
       for %{
             status: "ok",
@@ -75,7 +78,7 @@ defmodule NovelApplication.QuestionWait do
           %{"question_ref" => ref} <- questions,
           do: ref
 
-    if refs != [] and refs -- (registered ++ restored) == [], do: [spec], else: []
+    registered ++ restored
   end
 
   defp declared(spec) do

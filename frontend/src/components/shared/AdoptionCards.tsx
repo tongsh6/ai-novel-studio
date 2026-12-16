@@ -111,7 +111,7 @@ function AdoptionCard({
     replacement, body, items, formatting, isProse, materials, editValue,
     isProfile, hasReservation, replaced, preview,
   } = candidateDecision(entry, !readOnly && Boolean(onAction));
-  const draft = editing?.draftFor(entry.artifact_id) ?? null;
+  const draft = entry.question_ref ? null : editing?.draftFor(entry.artifact_id) ?? null;
   const setDraft = (value: AdoptionEdit | null) => editing?.change(entry.artifact_id, value);
 
   return (

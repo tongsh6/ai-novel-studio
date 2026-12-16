@@ -86,6 +86,139 @@ defmodule NovelApplication.QuestionAnswers do
     Enum.reject(state.open_questions, &MapSet.member?(saved, QuestionWait.origin(&1)))
   end
 
+  @doc "只给本次主消息提供发送之前就登记的普通题。卡片暂存、稍后决定和正式效果各守原入口。"
+  def ordinary_refs(state) do
+    for q <- visible(state),
+        q["status"] == "open" and q["goal_version"] == state.goal_version and
+          q["run_id"] == state.run_id and is_nil(q["later_ref"]) and
+          is_nil(q["material_refs"]) and not Enum.any?(q["options"], & &1["candidate_effect"]),
+        do: q["question_ref"]
+  end
+
+  # 最后一题不能连带提交或清空尚在卡片中暂存的答复。
+  def resolution_specs(%{saved_answers: [_ | _], waiting: %{"question_refs" => [_]}}), do: []
+
+  def resolution_specs(%{supplement: %{turn_id: turn, ordinary: before}} = state) do
+    refs = Enum.filter(ordinary_refs(state), &(&1 in before))
+
+    if refs == [] do
+      []
+    else
+      [
+        %{
+          name: "resolve_author_question",
+          schema_version: "resolve_author_question/v1",
+          description:
+            "关闭已经解决的普通待答题。作者明确回答用 answered。前提消失用 obsolete 并填 reason。原委托允许你自行决定且已选定写法时用 agent_decided 并填 arrangement。追问、无关补充或仍需亲选时不调用。不会代点或写入作品。",
+          input_schema: %{
+            "type" => "object",
+            "additionalProperties" => false,
+            "required" => ["author_input_ref", "resolutions"],
+            "properties" => %{
+              "author_input_ref" => %{"type" => "string", "enum" => ["author_input:" <> turn]},
+              "resolutions" => %{
+                "type" => "array",
+                "minItems" => 1,
+                "items" => %{
+                  "type" => "object",
+                  "additionalProperties" => false,
+                  "required" => ["question_ref", "outcome"],
+                  "properties" => %{
+                    "question_ref" => %{"type" => "string", "enum" => refs},
+                    "outcome" => %{
+                      "type" => "string",
+                      "enum" => ~w(answered obsolete agent_decided)
+                    },
+                    "reason" => %{"type" => "string", "minLength" => 1},
+                    "arrangement" => %{
+                      "type" => "string",
+                      "minLength" => 1,
+                      "description" => "你已决定采用的具体创作安排。"
+                    }
+                  },
+                  "oneOf" => [
+                    %{"properties" => %{"outcome" => %{"enum" => ["answered"]}}},
+                    %{
+                      "properties" => %{"outcome" => %{"enum" => ["obsolete"]}},
+                      "required" => ["reason"]
+                    },
+                    %{
+                      "properties" => %{"outcome" => %{"enum" => ["agent_decided"]}},
+                      "required" => ["arrangement"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    end
+  end
+
+  def resolution_specs(_), do: []
+
+  def resolve(%{"author_input_ref" => input, "resolutions" => items}, call_id, context) do
+    refs = Enum.map(items, & &1["question_ref"])
+    run = context.actual_request.run
+
+    with turn when is_binary(turn) <- context[:supplement],
+         true <- input == "author_input:" <> turn,
+         {:ok, _, row} <- AuthorInput.committed(context, input),
+         true <-
+           row.content["agent_run_id"] == run.run_id and
+             row.content["submission"]["kind"] == "steer" and
+             row.content["submission"]["expected_goal_version"] == run.goal["version"],
+         true <-
+           refs != [] and Enum.uniq(refs) == refs and refs -- context.ordinary_refs == [] and
+             refs -- context.sent_refs == [],
+         true <- context.saved_answers == [] or context.waiting_refs -- refs != [],
+         true <-
+           Enum.all?(items, fn item ->
+             case item["outcome"] do
+               "answered" -> true
+               "obsolete" -> String.trim(item["reason"] || "") != ""
+               "agent_decided" -> String.trim(item["arrangement"] || "") != ""
+             end
+           end) do
+      resolved =
+        Enum.map(items, fn item ->
+          if item["outcome"] == "answered",
+            do:
+              Map.merge(item, %{
+                "status" => "answered",
+                "close_reason" => "answered",
+                "submission_id" => turn
+              }),
+            else:
+              Map.merge(item, %{
+                "status" => "closed",
+                "close_reason" => "covered",
+                "author_input_ref" => input
+              })
+        end)
+
+      %{
+        resolutions: resolved,
+        observation: %{
+          call_id: call_id,
+          status: "ok",
+          source_refs: Enum.map(refs, &%{ref: &1}),
+          content: %{
+            "tool" => "resolve_author_question",
+            "resolved" => refs,
+            "remaining" => context.waiting_refs -- refs,
+            "production_write_performed" => false
+          }
+        },
+        artifact: nil,
+        question: nil
+      }
+    else
+      _ -> {:error, :question_changed, "保留原题。只处理本次主消息对应的未答普通题，前提失效须说明原因，自行决定须给出采用的安排。暂存答复仍由作者提交。"}
+    end
+  end
+
   def advance(
         %{status: "awaiting_author", waiting: %{"question_refs" => [_, _ | _]} = wait} = state,
         answer

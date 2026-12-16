@@ -14,7 +14,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     ref = get_in(run, [:goal, "source_ref"])
 
     Enum.any?(request.tools, &(RequestIR.Tools.name(&1) == @name)) and
-      match?({:ok, _}, AuthorInput.supplied_source(request, ref))
+      match?({:ok, _}, SessionHistory.supplied_author_source(request, ref))
   end
 
   defp current_goal?(_), do: false
@@ -92,8 +92,34 @@ defmodule NovelApplication.AuthorQuestionTool do
     end
   end
 
+  # 只能以作者发送主消息时可见的同一稿件为起点换题。
+  def replacement(%{
+        supplement: %{visible: ref},
+        saved_answers: [],
+        open_questions: [%{"material_refs" => [ref], "question_ref" => q} = question]
+      })
+      when is_binary(ref) do
+    if is_nil(question["later_ref"]) and
+         Enum.any?(question["options"], &(&1["value"] == "discuss:" <> q)),
+       do: {q, ref}
+  end
+
+  def replacement(_), do: nil
+
   # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
-  def confirm_delivery(%{artifact: art} = result, mode) do
+  def confirm_delivery(%{artifact: art} = result, mode, {question, ref}) do
+    if get_in(art, ["payload", "revision_of", "artifact_ref"]) == ref do
+      confirm_delivery(result, mode, nil)
+      |> Map.put(:resolutions, [
+        %{"question_ref" => question, "status" => "closed", "close_reason" => "superseded"}
+      ])
+      |> put_in([:observation, :content, "superseded_question_ref"], question)
+    else
+      {:error, :confirmation_unavailable}
+    end
+  end
+
+  def confirm_delivery(%{artifact: art} = result, mode, nil) do
     ref = QuestionWait.new_ref()
     material = "artifact:" <> art["artifact_id"]
     entry = Map.put(art, "available_actions", AuthorActionInput.delivery_actions(art))

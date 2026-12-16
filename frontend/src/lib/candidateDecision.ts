@@ -222,7 +222,8 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const direct = (action?: AdoptionAction) => action && !action.discussion_reason ? action : undefined;
   const executionUnavailable = entry.adoption_status === CandidateStatus.TENTATIVE &&
     entry.requires_adoption && !direct(adoption) && !direct(change);
-  const edit = actionable ? change : undefined;
+  // 随稿确认只在对话中编辑和提交，档案保留原件、依据和历史动作。
+  const edit = actionable && !entry.question_ref ? change : undefined;
   const discuss = actionable ? discussion : undefined;
   const comparison = actionable
     ? byKind.get(CandidateAction.join_revision) ?? byKind.get(CandidateAction.separate_revision) : undefined;

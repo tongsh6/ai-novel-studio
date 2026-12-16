@@ -19,6 +19,7 @@ defmodule NovelApplication.AgentTools do
     ProseCorrection,
     ProseInput,
     ProseTool,
+    QuestionAnswers,
     QuestionWait,
     ReadingProjectionService,
     SessionHistory,
@@ -45,7 +46,10 @@ defmodule NovelApplication.AgentTools do
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
   def specs(review \\ nil, open_refs \\ [], state \\ %{}) do
     can_wait = is_nil(Map.get(state, :waiting))
-    can_confirm = can_wait and Map.get(state, :open_questions, []) == []
+
+    can_confirm =
+      (can_wait and Map.get(state, :open_questions, []) == []) or
+        not is_nil(AuthorQuestionTool.replacement(state))
 
     setting_metadata = %{
       "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
@@ -229,7 +233,7 @@ defmodule NovelApplication.AgentTools do
       AuthorContentTool.spec(setting_metadata),
       NovelApplication.QuestionInput.spec([], can_wait),
       AuthorQuestionTool.answer_effect_spec()
-    ] ++ QuestionWait.specs(open_refs)
+    ] ++ QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state)
   end
 
   @doc "校验原始调用后，只在执行批次还原补正。题数与实际授权按还原后的请求核对。"
@@ -430,6 +434,12 @@ defmodule NovelApplication.AgentTools do
 
       "ask_author" ->
         exec_ask_author(args, call_id, context)
+
+      "resolve_author_question" ->
+        case QuestionAnswers.resolve(args, call_id, context) do
+          {:error, reason, message} -> error_result(call_id, message, reason)
+          result -> result
+        end
 
       "apply_author_answer" ->
         case AuthorQuestionTool.apply_answer(args, context) do
@@ -956,14 +966,22 @@ defmodule NovelApplication.AgentTools do
         exec_propose_prose(input, call_id, context, nil)
 
       {:ok, input, mode} ->
-        if context[:wait_requested] || context[:preview_only] ||
-             Map.get(context, :new_question_count, 1) != 1 ||
-             Map.get(context, :open_questions, []) != [] do
-          error_result(call_id, "本次未交稿。有其他问题或当前只供讨论，不可追加随稿等待。", :confirmation_unavailable)
+        replacement = context[:replacement]
+        free = context[:wait_requested] != true and Map.get(context, :open_questions, []) == []
+
+        with true <-
+               context[:preview_only] != true and Map.get(context, :new_question_count, 1) == 1 and
+                 (free or not is_nil(replacement)),
+             %{artifact: %{}} = result <- exec_propose_prose(input, call_id, context, nil),
+             %{question: %{}} = delivery <-
+               AuthorQuestionTool.confirm_delivery(result, mode, replacement) do
+          delivery
         else
-          with %{artifact: %{}} = result <- exec_propose_prose(input, call_id, context, nil) do
-            AuthorQuestionTool.confirm_delivery(result, mode)
-          end
+          %{observation: _} = error ->
+            error
+
+          _ ->
+            error_result(call_id, "未交稿。已有等待时仅可用本题原稿的修订版替换本题，不能另加等待。", :confirmation_unavailable)
         end
 
       {:error, code, message} ->

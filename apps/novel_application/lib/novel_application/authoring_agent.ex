@@ -396,7 +396,7 @@ defmodule NovelApplication.AuthoringAgent do
            submission["expected_goal_version"] == state.goal_version ||
              {:error, :goal_version_changed},
          {:ok, review} <- DraftDiscussion.bind(state.work_id, submission),
-         next = steer_target(state, turn_id, text, review),
+         next = steer_target(state, turn_id, text, review, submission["visible_material_ref"]),
          messages =
            DraftDiscussion.scope(state.work_id, review) ++ [author_message(text, turn_id)],
          {:ok, _} <-
@@ -1029,7 +1029,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   # 等题期间的补充是独立原话。原目标、已答内容和题目顺序均继续有效。
-  defp steer_target(%{open_questions: [_ | _]} = state, turn, _, review) do
+  defp steer_target(%{open_questions: [_ | _]} = state, turn, _, review, visible) do
     waiting =
       state.waiting ||
         %{
@@ -1040,13 +1040,18 @@ defmodule NovelApplication.AuthoringAgent do
     %{
       state
       | status: "running",
-        supplement: %{turn_id: turn, material: review},
+        supplement: %{
+          turn_id: turn,
+          material: review,
+          visible: visible,
+          ordinary: QuestionAnswers.ordinary_refs(state)
+        },
         waiting: waiting,
         saved_answers: QuestionAnswers.note_input(state.saved_answers, turn)
     }
   end
 
-  defp steer_target(state, turn, text, review) do
+  defp steer_target(state, turn, text, review, _) do
     %{
       clear_wait(state)
       | goal_text: text,
@@ -1299,9 +1304,10 @@ defmodule NovelApplication.AuthoringAgent do
         actual_request: actual_request
       })
 
-    {state, obs_blocks, artifacts, questions, wait} =
-      Enum.reduce(execution_calls, {state, [], [], [], nil}, fn tc,
-                                                                {acc_state, obs, arts, qs, wait} ->
+    {state, obs_blocks, artifacts, questions, wait, resolutions} =
+      Enum.reduce(execution_calls, {state, [], [], [], nil, []}, fn tc,
+                                                                    {acc_state, obs, arts, qs,
+                                                                     wait, resolutions} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
@@ -1316,6 +1322,10 @@ defmodule NovelApplication.AuthoringAgent do
               decision_batch: batch,
               conflicting_inputs: conflicts,
               supplement: acc_state.supplement && acc_state.supplement.turn_id,
+              sent_refs: if(acc_state.supplement, do: acc_state.supplement.ordinary, else: []),
+              ordinary_refs: QuestionAnswers.ordinary_refs(acc_state),
+              replacement: NovelApplication.AuthorQuestionTool.replacement(acc_state),
+              waiting_refs: pending_wait_refs(acc_state),
               saved_answers: acc_state.saved_answers,
               permitted_calls: permitted,
               material_reference: request.material_reference,
@@ -1348,7 +1358,10 @@ defmodule NovelApplication.AuthoringAgent do
         block = RequestIR.Observation.block(tc.call_id, tool_out.observation)
         next_arts = arts ++ List.wrap(tool_out.artifact)
         next_qs = qs ++ List.wrap(tool_out.question)
-        {acc_state, obs ++ [block], next_arts, next_qs, wait || Map.get(tool_out, :wait)}
+        settled = Map.get(tool_out, :resolutions, [])
+
+        {settle_questions(acc_state, settled), obs ++ [block], next_arts, next_qs,
+         wait || Map.get(tool_out, :wait), resolutions ++ settled}
       end)
 
     {obs_blocks, no_progress} =
@@ -1380,7 +1393,7 @@ defmodule NovelApplication.AuthoringAgent do
         open_questions: state.open_questions ++ new_questions
     }
 
-    messages = [assistant_msg, tool_msg]
+    messages = [assistant_msg, tool_msg] ++ question_resolution_messages(next, resolutions)
 
     # A closed native exchange delivers its own candidates together with
     # actual public narration, never the accumulated run history.
@@ -1403,7 +1416,9 @@ defmodule NovelApplication.AuthoringAgent do
     question_results = question_results(next, new_questions)
 
     deliveries = List.wrap(delivery) ++ question_results
-    effects = WorkDecisionBatch.effects(batch)
+
+    effects =
+      WorkDecisionBatch.effects(batch) ++ question_resolution_interactions(next, resolutions)
 
     cond do
       wait ->
@@ -1428,12 +1443,28 @@ defmodule NovelApplication.AuthoringAgent do
 
         case persist_facts(next, messages, interactions) do
           {:ok, _} ->
+            if resolutions != [],
+              do: broadcast(next.work_id, {:session_facts_changed, next.session_id})
+
             next = Enum.reduce(deliveries, next, &publish_delivery(&2, &1))
             {:continue, broadcast_run_state(%{next | phase: "thinking"})}
 
           {:error, reason} ->
             {:done, persistence_failed(state, reason)}
         end
+    end
+  end
+
+  defp settle_questions(state, []), do: state
+
+  defp settle_questions(state, resolutions) do
+    refs = Enum.map(resolutions, & &1["question_ref"])
+    remaining = Enum.reject(state.open_questions, &(&1["question_ref"] in refs))
+    next = %{state | open_questions: remaining}
+
+    case pending_wait_refs(next) do
+      [] -> clear_wait(next)
+      pending -> %{next | waiting: Map.put(state.waiting, "question_refs", pending)}
     end
   end
 

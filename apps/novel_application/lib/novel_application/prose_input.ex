@@ -25,7 +25,7 @@ defmodule NovelApplication.ProseInput do
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
   @delivery_fields @delivery_required ++ ~w(after_answer)
-  @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否正式采用才填 true 并指定 after_answer，应用随稿等待，无需另行发题。"
+  @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否正式采用才填 true 并指定 after_answer，应用随稿等待，无需另行发题。已有正文确认题时，只有修订作者当前所指的这份稿件才可用新确认题替换原题。"
   @revision_basis "used_materials 只引实际采用的有效文学材料。修订底稿由应用记录，未采纳稿和回执不能当正式材料。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   defp delivery_help(true), do: @delivery_help
 

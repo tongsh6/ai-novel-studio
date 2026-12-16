@@ -102,7 +102,9 @@ defmodule NovelApplication.AuthorContentTool do
 
   defp registration_request(_, _, _, _), do: {:error, :registration_request_required}
 
-  defdelegate supplied_source(request, ref), to: AuthorInput
+  defdelegate supplied_source(request, ref),
+    to: NovelApplication.SessionHistory,
+    as: :supplied_author_source
 
   @doc "Exact submitted bytes, explicit selectors and the current target request form the source proof."
   def materialize(args, %{ref: ref, text: supplied}, committed, work, session) do

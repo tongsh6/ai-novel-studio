@@ -179,6 +179,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: "ask_author"} = spec ->
           [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]
 
+        %{name: "resolve_author_question"} = spec ->
+          supply_resolution(spec, request)
+
         %{name: "wait_for_author"} = spec ->
           NovelApplication.QuestionWait.supply(spec, request)
 
@@ -195,6 +198,17 @@ defmodule NovelApplication.SessionHistory do
       end)
 
     %{request | tools: tools}
+  end
+
+  defp supply_resolution(spec, request) do
+    fields = RequestIR.Tools.input_schema(spec)["properties"]
+    [input] = fields["author_input_ref"]["enum"]
+    refs = fields["resolutions"]["items"]["properties"]["question_ref"]["enum"]
+
+    if match?({:ok, _}, supplied_author_source(request, input)) and
+         refs -- NovelApplication.QuestionWait.registered_refs(request) == [],
+       do: [spec],
+       else: []
   end
 
   defp offer_prose(spec, request) do
@@ -871,8 +885,35 @@ defmodule NovelApplication.SessionHistory do
   defp public_history_record(row),
     do: Map.take(row, ~w(role provenance blocks source_refs base_refs versions))
 
-  @doc "Only complete, actually supplied same-record history may supply original author text."
-  def supplied_author_sources(%RequestIR{supply: %{}} = request, ref) do
+  @doc "Use the actual selected RequestIR, never the full unsupplied session or an assistant quote."
+  def supplied_author_source(
+        %RequestIR{supply: %{}, context_scope: :session} = request,
+        "author_input:" <> turn = ref
+      )
+      when turn != "" do
+    direct =
+      RequestIR.supplied_messages(request)
+      |> Enum.flat_map(fn message ->
+        case MessageCoverage.author_source(message, request.run) do
+          %{ref: ^ref} = source -> [source]
+          _ -> []
+        end
+      end)
+
+    sources =
+      (direct ++ historical_author_sources(request, ref))
+      |> Enum.uniq()
+
+    case sources do
+      [source] -> {:ok, source}
+      _ -> {:error, :author_source_required}
+    end
+  end
+
+  def supplied_author_source(_, _), do: {:error, :author_source_required}
+
+  # Only complete, actually supplied same-record history may supply original author text.
+  defp historical_author_sources(request, ref) do
     request
     |> RequestIR.Observation.usable_observations()
     |> Enum.flat_map(&historical_page/1)

@@ -1,7 +1,6 @@
 defmodule NovelApplication.AuthorInput do
   @moduledoc "在本次实际请求与原会话提交之间核实作者输入。"
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.MessageCoverage
   alias NovelPersistence.InteractionRepo
 
   @goal_only "current_goal"
@@ -45,7 +44,7 @@ defmodule NovelApplication.AuthorInput do
         },
         "author_input:" <> turn = ref
       ) do
-    with {:ok, source} <- supplied_source(request, ref),
+    with {:ok, source} <- NovelApplication.SessionHistory.supplied_author_source(request, ref),
          %{content: %{"text" => committed}} = row <-
            InteractionRepo.author_submission({work, session}, turn),
          true <- source.text == committed || {:error, :author_source_changed},
@@ -113,31 +112,4 @@ defmodule NovelApplication.AuthorInput do
       "minItems" => 2,
       "maxItems" => 2
     }
-
-  @doc "Use the actual selected RequestIR, never the full unsupplied session or an assistant quote."
-  def supplied_source(
-        %RequestIR{supply: %{}, context_scope: :session} = request,
-        "author_input:" <> turn = ref
-      )
-      when turn != "" do
-    direct =
-      RequestIR.supplied_messages(request)
-      |> Enum.flat_map(fn message ->
-        case MessageCoverage.author_source(message, request.run) do
-          %{ref: ^ref} = source -> [source]
-          _ -> []
-        end
-      end)
-
-    sources =
-      (direct ++ NovelApplication.SessionHistory.supplied_author_sources(request, ref))
-      |> Enum.uniq()
-
-    case sources do
-      [source] -> {:ok, source}
-      _ -> {:error, :author_source_required}
-    end
-  end
-
-  def supplied_source(_, _), do: {:error, :author_source_required}
 end

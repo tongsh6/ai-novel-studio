@@ -2728,6 +2728,150 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "主输入要求在手改版上只改第三段，修订稿替换原题，不提前写入", %{work: work} do
+    alias NovelCommon.RequestIR
+    original = "旧开头。\n旧中段。\n雾散了。"
+    edit = "铜铃响了。\n她收起伞。\n雾散了。"
+    hash = NovelDomain.ProseCandidate.body_hash(edit)
+    confirm = %{"request_confirmation" => true, "after_answer" => "finish"}
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      ref =
+        case SessionHistory.proposal_receipts(ir) do
+          [draft] -> draft.artifact_ref
+          [] -> nil
+        end
+
+      call = fn id, name, args ->
+        {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+      end
+
+      cond do
+        "read-edited" in ids ->
+          assert Enum.any?(
+                   RequestIR.Observation.usable_observations(ir),
+                   &(&1.content["base_hash"] == hash)
+                 )
+
+          refute Enum.any?(ir.tools, &(&1.name == "resolve_author_question"))
+
+          call.(
+            "new-draft",
+            "propose_prose",
+            Map.merge(confirm, %{
+              "purpose" => "deliver",
+              "mode" => "revise_candidate_segments",
+              "candidate_ref" => ref,
+              "candidate_base_hash" => hash,
+              "used_materials" => [],
+              "items" => [
+                %{
+                  "operation" => "replace_text",
+                  "target_segment_refs" => ["t3"],
+                  "body" => "雾更浓了。"
+                }
+              ]
+            })
+          )
+
+        "first-draft" in ids ->
+          call.("read-edited", "read_prose_candidate", %{"candidate_ref" => ref})
+
+        "locate" in ids ->
+          call.(
+            "first-draft",
+            "propose_prose",
+            Map.merge(initial_prose_args(work.id, "渡口", original), confirm)
+          )
+
+        true ->
+          call.("locate", "read_archive", %{"facet" => "structure"})
+      end
+    end)
+
+    assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先写三段并等我确认。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [ref] = q["material_refs"]
+    option = hd(q["options"])
+
+    # 档案只能查原稿。即使旧客户端重放独立动作，也不能绕过正在等待的确认题。
+    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert draft["question_ref"] == q["question_ref"]
+
+    for action <- draft["available_actions"],
+        action["action_type"] in ~w(accept edit_then_accept discard) do
+      input =
+        if action["action_type"] == "edit_then_accept",
+          do: Map.put(action, "payload", %{"edited_content" => edit}),
+          else: action
+
+      assert {:error, :adoption_action_unavailable} =
+               NovelApplication.AdoptionService.handle_action(work.id, run.session_id, input)
+    end
+
+    material = %{
+      "candidate_ref" => ref,
+      "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+      "edited_content" => edit
+    }
+
+    opts = %{
+      turn_id: "revise",
+      expected_goal_version: 1,
+      visible_material_ref: ref,
+      material: material
+    }
+
+    assert {:ok, _} = AuthoringAgent.steer(run.run_id, "只改第三段，再让我确认。", opts, scope)
+    assert_receive {:turn_result, %{"author_question" => fresh}}, 4000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert fresh["question_ref"] != q["question_ref"]
+
+    assert {:ok, %{open_author_question_turn_results: [open], transcript: turns}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert open["author_question"]["question_ref"] == fresh["question_ref"]
+
+    assert Enum.any?(
+             turns,
+             &(get_in(&1.turn_result, ["author_question", "close_reason"]) == "superseded")
+           )
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(run.run_id, choose(q, "old", option["label"]), scope)
+
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+    assert [latest, old] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert old["payload"]["body"] == original
+
+    assert {:error, :adoption_action_unavailable} =
+             NovelApplication.AdoptionService.handle_action(
+               work.id,
+               run.session_id,
+               option["candidate_effect"]
+             )
+
+    assert latest["question_ref"] == fresh["question_ref"]
+    assert latest["payload"]["body"] == "铜铃响了。\n她收起伞。\n雾更浓了。"
+    assert latest["revision_source"]["artifact_ref"] == ref
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               run.run_id,
+               choose(fresh, "new", hd(fresh["options"])["label"]),
+               scope
+             )
+
+    await_idle(scope)
+
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
+             latest["payload"]["body"]
+  end
+
   for target <- [:main_edit, :discussed_edit, :original] do
     test "主输入明确采用实际指定的版本，漏传版本时零写入 #{target}", %{work: work} do
       verify_sent_version(work, unquote(target))
@@ -3466,6 +3610,206 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
     assert Agent.get(calls, & &1) == 5
+    Agent.stop(calls)
+  end
+
+  test "普通题由主输入答复，原话只有一条，不代点，答后可继续", %{work: work} do
+    text = "她坐头班车。"
+
+    Stub.set_handler(fn ir ->
+      resolve = Enum.find(ir.tools, &(&1.name == "resolve_author_question"))
+
+      calls =
+        case delivered_question_refs(ir) do
+          [] ->
+            refute resolve
+            ask = immediate(ask_call("train", "她坐哪班车？"), "continue")
+            [put_in(ask, [:arguments, "delivery"], "preview")]
+
+          [ref] when not is_nil(resolve) ->
+            refute Enum.any?(
+                     ir.tools,
+                     &(&1.name in ~w(apply_author_answer propose_prose identify_author_decisions))
+                   )
+
+            [
+              %{
+                id: "answered",
+                name: resolve.name,
+                arguments: %{
+                  "author_input_ref" => "author_input:train-answer",
+                  "resolutions" => [%{"question_ref" => ref, "outcome" => "answered"}]
+                }
+              }
+            ]
+
+          [_] ->
+            assert "answered" in NovelCommon.RequestIR.call_ids(ir.messages)
+
+            refute Enum.any?(
+                     ir.tools,
+                     &(&1.name in ~w(apply_author_answer propose_prose identify_author_decisions))
+                   )
+
+            assert Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema["properties"][
+                     "mode"
+                   ]["enum"]
+                   |> Enum.member?("ask_and_wait")
+
+            []
+        end
+
+      {:ok, %{content: if(calls == [], do: "车站还没亮灯。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问我班次，再写一句。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    opts = %{turn_id: "train-answer", expected_goal_version: 1}
+    assert {:ok, _} = AuthoringAgent.steer(run.run_id, text, opts, scope)
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    await_idle(scope)
+    assert {:ok, _} = AuthoringAgent.steer(run.run_id, text, opts, scope)
+
+    assert {:ok, %{transcript: turns, open_author_question_turn_results: []}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert Enum.count(turns, &(&1.role == "user" and &1.text == text)) == 1
+
+    assert [%{"status" => "answered", "submission_id" => "train-answer"}] =
+             for(row <- turns, %{"author_question" => q} <- [row.turn_result], do: q)
+
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+  end
+
+  test "主消息关联多道普通题，只关闭已答或前提消失的题，余题维持原顺序", %{work: work} do
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, &{&1 + 1, &1 + 1}) do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               ask_call("where", "在哪里等？"),
+               ask_call("who", "等谁？"),
+               ask_call("letter", "信放哪？"),
+               ask_call("scarf", "围巾选哪种颜色？"),
+               ask_call("train", "坐哪班车？")
+             ]
+           }}
+
+        2 ->
+          {:ok, %{content: "", tool_calls: [wait_call("continue")]}}
+
+        3 ->
+          [a, b, c, d, _] = delivered_question_refs(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "resolve",
+                 name: "resolve_author_question",
+                 arguments: %{
+                   "author_input_ref" => "author_input:answer",
+                   "resolutions" => [
+                     %{"question_ref" => a, "outcome" => "answered"},
+                     %{"question_ref" => b, "outcome" => "answered"},
+                     %{"question_ref" => c, "outcome" => "obsolete", "reason" => "这一场取消来信。"},
+                     %{
+                       "question_ref" => d,
+                       "outcome" => "agent_decided",
+                       "arrangement" => "围巾写成暗红色。"
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        4 ->
+          [_, _, _, _, last] = delivered_question_refs(ir)
+          spec = Enum.find(ir.tools, &(&1.name == "resolve_author_question"))
+
+          assert [last] ==
+                   get_in(
+                     spec.input_schema,
+                     ~w(properties resolutions items properties question_ref enum)
+                   )
+
+          assert Jason.encode!(ir.messages) =~ "围巾写成暗红色。"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "missing-plan",
+                 name: spec.name,
+                 arguments: %{
+                   "author_input_ref" => "author_input:answer",
+                   "resolutions" => [
+                     %{
+                       "question_ref" => last,
+                       "outcome" => "agent_decided",
+                       "reason" => "班次仍须作者决定。"
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        5 ->
+          assert Enum.any?(ir.tools, &(&1.name == "resolve_author_question"))
+
+          assert Enum.any?(
+                   NovelCommon.RequestIR.Observation.visible_observations(ir),
+                   &(&1.call_id == "missing-plan" and
+                       &1.content["error_code"] == "invalid_tool_arguments")
+                 )
+
+          {:ok, %{content: "班次仍由你定。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先确定等车场景的细节。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, _} =
+             AuthoringAgent.steer(
+               run.run_id,
+               "在站台等妹妹，不写信了。围巾颜色你定，班次我亲自选。",
+               %{turn_id: "answer", expected_goal_version: 1},
+               scope
+             )
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, %{transcript: turns, open_author_question_turn_results: [last]}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert last["author_question"]["question"] == "坐哪班车？"
+
+    assert [
+             {"answered", "answer"},
+             {"answered", "answer"},
+             {"closed", nil},
+             {"closed", nil},
+             {"open", nil}
+           ] ==
+             for(
+               row <- turns,
+               %{"author_question" => q} <- [row.turn_result],
+               do: {q["status"], q["submission_id"]}
+             )
+
+    assert {:ok, _} = AuthoringAgent.cancel(run.run_id, scope)
+    await_idle(scope)
     Agent.stop(calls)
   end
 
