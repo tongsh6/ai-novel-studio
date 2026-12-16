@@ -319,7 +319,7 @@ defmodule NovelApplication.SessionHistoryTest do
   end
 
   test "chapter observation version includes supplied metadata, not just prose bytes" do
-    alias NovelApplication.AgentTools
+    alias NovelApplication.ReadingProjectionService
 
     chapter = %{
       base_hash: "draft-v1",
@@ -329,9 +329,9 @@ defmodule NovelApplication.SessionHistoryTest do
       scenes: [%{id: "scene1", seq: 1}]
     }
 
-    baseline = AgentTools.chapter_material_version(chapter)
+    baseline = ReadingProjectionService.material_version(chapter)
 
-    assert AgentTools.chapter_material_version(Map.put(chapter, :chapter_summary, "推测他已改期")) ==
+    assert ReadingProjectionService.material_version(Map.put(chapter, :chapter_summary, "推测他已改期")) ==
              baseline
 
     for {key, value} <- [
@@ -341,7 +341,7 @@ defmodule NovelApplication.SessionHistoryTest do
           {:base_hash, "draft-v2"},
           {:scenes, [%{id: "scene1", seq: 2}]}
         ] do
-      refute AgentTools.chapter_material_version(Map.put(chapter, key, value)) == baseline
+      refute ReadingProjectionService.material_version(Map.put(chapter, key, value)) == baseline
     end
   end
 

@@ -2,14 +2,13 @@ defmodule NovelApplication.MaterialSource do
   @moduledoc "一项真实材料的身份、当前版本和重新读取的路径。只有应用做过的只读查询可以生成导航。"
   alias NovelApplication.{
     WorkArchiveService,
-    WorkDecisionBatch,
-    ProseTool,
+    MaterialPage,
     StoryTimeTool,
     ReadingProjectionService
   }
 
-  alias NovelPersistence.ProseSearchRepo
-  alias NovelDomain.WorkDecision
+  alias NovelPersistence.{AdoptionRepository, ProseSearchRepo, WorkDecisionRepo}
+  alias NovelDomain.{ProseCandidate, WorkDecision}
   alias NovelCommon.RequestIR.Observation
   @decision_tool WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
@@ -53,8 +52,14 @@ defmodule NovelApplication.MaterialSource do
   def key(_), do: nil
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
-  def version(work_id, {:work_decisions, refs}),
-    do: WorkDecisionBatch.source_version(work_id, refs)
+  def version(work_id, {:work_decisions, ids}) do
+    refs =
+      for id <- ids,
+          item = WorkDecisionRepo.find(work_id, id),
+          do: %{"ref" => id, "material_version" => item.version}
+
+    {:ok, MaterialPage.version(refs)}
+  end
 
   def version(work_id, {:archive, facet, target_ref})
       when facet in ["outline", "structure", "chapters", @decision_facet],
@@ -71,8 +76,11 @@ defmodule NovelApplication.MaterialSource do
          do: {:ok, ReadingProjectionService.material_version(chapter)}
   end
 
-  def version(work_id, {:prose_candidate, ref}),
-    do: ProseTool.candidate_version(work_id, ref)
+  def version(work_id, {:prose_candidate, ref}) do
+    with {:ok, entry} <- candidate_source(work_id, ref),
+         {:ok, _, version} <- candidate_material(entry),
+         do: {:ok, version}
+  end
 
   def version(work_id, {:story_time, dependencies}),
     do: StoryTimeTool.source_version(work_id, dependencies, &version/2)
@@ -116,15 +124,43 @@ defmodule NovelApplication.MaterialSource do
 
   defp status(_, _), do: "unavailable"
 
-  @doc "概况只指路。已定的回答和暂缓的问题都可能还没写进正文。"
-  def decision_sources(settled, later) do
-    for {facet, count, meaning} <- [
-          {@decision_facet, settled, "本书已有作者决定，可能尚未写入正文。核对作者已定的安排时请查这里。"},
-          {WorkDecision.later_facet(), later, "作者明确推迟的选择。查证当前目标是否必须先解决其中一项。"}
-        ],
-        count > 0 do
-      Map.merge(archive(facet), %{"count" => count, "meaning" => meaning})
+  @doc "Resolve identity and pending status. Each operation checks its own material requirements."
+  def candidate_source(work_id, "artifact:" <> id) when id != "",
+    do: AdoptionRepository.pending_prose_candidate(work_id, id)
+
+  def candidate_source(_, _), do: {:error, :candidate_revision_unavailable}
+
+  @doc "原稿读取与历史复核共用同一材料和版本，不按正式正文变化重算底稿。"
+  def candidate_material(%{"payload" => %{"mode" => "replace_segments"} = payload} = entry) do
+    if ProseCandidate.qualified?(payload) do
+      changes = %{
+        "chapter_id" => payload["chapter_id"],
+        "chapter_base_hash" => payload["base_hash"],
+        "items" =>
+          Enum.map(
+            payload["items"],
+            &Map.take(&1, ~w(item_id scene_seq operation target_segment_refs before body))
+          )
+      }
+
+      facts = [%{"ref" => "artifact:" <> entry["artifact_id"], "data" => changes}]
+      {:ok, {:changes, facts}, MaterialPage.version(facts)}
+    else
+      {:error, :invalid_prose_candidate}
     end
+  end
+
+  def candidate_material(%{"payload" => %{"mode" => "format_only"} = payload}) do
+    if ProseCandidate.qualified?(payload) do
+      {:ok, {:preview, payload["formatting_preview"]}, payload["preview_hash"]}
+    else
+      {:error, :invalid_prose_candidate}
+    end
+  end
+
+  def candidate_material(entry) do
+    with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
+         do: {:ok, {:body, body}, ProseCandidate.body_hash(body)}
   end
 
   @doc "已提交的作者动作只说明变化；当前内容由普通档案读取提供。"
@@ -159,6 +195,6 @@ defmodule NovelApplication.MaterialSource do
   defp dependency("chapter:" <> id), do: reread({:chapter, id}, %{})
   defp dependency("artifact:" <> _ = ref), do: reread({:prose_candidate, ref}, %{})
   defp dependency(_), do: []
-  defp archive(facet), do: path("read_archive", %{"facet" => facet})
+  defp archive(facet), do: WorkArchiveService.archive_path(facet)
   defp path(tool, args), do: %{"tool" => tool, "arguments" => args}
 end

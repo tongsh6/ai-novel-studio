@@ -8,6 +8,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelApplication.{
     MaterialPage,
+    MaterialSource,
     ProseCreationTool,
     DraftDiscussion,
     CreativeMaterialBasis,
@@ -18,7 +19,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.{ProseCandidate, ProseRevision, ProseText}
-  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkDecisionRepo}
+  alias NovelPersistence.{CreativeMaterialRepo, WorkDecisionRepo}
 
   # One operation contract drives both the advertised shapes and native
   # admission. A position label or a revision-only field is never a creation
@@ -241,7 +242,7 @@ defmodule NovelApplication.ProseTool do
       when is_map(range) do
     with :ok <- validate_fields(args, @selection_fields, []),
          true <- is_binary(args["body"]) || {:error, :outside_review_selection},
-         {:ok, entry} <- candidate_source(context.work_id, ref),
+         {:ok, entry} <- MaterialSource.candidate_source(context.work_id, ref),
          body = entry["payload"]["body"],
          true <- ProseCandidate.body_hash(body) == hash || {:error, :stale_candidate_base} do
       span = ProseRevision.selection(body, range)
@@ -271,7 +272,7 @@ defmodule NovelApplication.ProseTool do
 
   def prepare(%{"mode" => mode} = args, context, nil)
       when mode in ["revise_candidate_segments", "replace_candidate"] do
-    with {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+    with {:ok, entry} <- MaterialSource.candidate_source(context.work_id, args["candidate_ref"]),
          do: prepare_bound(args, context, entry)
   end
 
@@ -319,12 +320,6 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  @doc "Resolve identity and pending status. Each operation checks its own material requirements."
-  def candidate_source(work_id, "artifact:" <> id) when id != "",
-    do: AdoptionRepository.pending_prose_candidate(work_id, id)
-
-  def candidate_source(_, _), do: {:error, :candidate_revision_unavailable}
-
   def candidate_read_spec do
     %{
       name: "read_prose_candidate",
@@ -345,54 +340,15 @@ defmodule NovelApplication.ProseTool do
   def read_candidate(args, call_id, context) do
     with true <-
            Map.keys(args) -- ["candidate_ref", "offset"] == [] || {:error, :invalid_prose_input},
-         {:ok, entry} <- candidate_source(context.work_id, args["candidate_ref"]),
+         {:ok, entry} <- MaterialSource.candidate_source(context.work_id, args["candidate_ref"]),
          {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
       {:ok, DraftDiscussion.annotate(observation, context[:material_reference], entry)}
     end
   end
 
-  @doc "Recheck the original proposal, independently of a later revision of the formal chapter."
-  def candidate_version(work_id, ref) do
-    with {:ok, entry} <- candidate_source(work_id, ref),
-         {:ok, _, version} <- candidate_material(entry),
-         do: {:ok, version}
-  end
-
-  defp candidate_material(%{"payload" => %{"mode" => "replace_segments"} = payload} = entry) do
-    if ProseCandidate.qualified?(payload) do
-      changes = %{
-        "chapter_id" => payload["chapter_id"],
-        "chapter_base_hash" => payload["base_hash"],
-        "items" =>
-          Enum.map(
-            payload["items"],
-            &Map.take(&1, ~w(item_id scene_seq operation target_segment_refs before body))
-          )
-      }
-
-      facts = [%{"ref" => "artifact:" <> entry["artifact_id"], "data" => changes}]
-      {:ok, {:changes, facts}, MaterialPage.version(facts)}
-    else
-      {:error, :invalid_prose_candidate}
-    end
-  end
-
-  defp candidate_material(%{"payload" => %{"mode" => "format_only"} = payload}) do
-    if ProseCandidate.qualified?(payload) do
-      {:ok, {:preview, payload["formatting_preview"]}, payload["preview_hash"]}
-    else
-      {:error, :invalid_prose_candidate}
-    end
-  end
-
-  defp candidate_material(entry) do
-    with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         do: {:ok, {:body, body}, ProseCandidate.body_hash(body)}
-  end
-
   @doc "Read the original proposal without inventing a chapter or granting write coordinates."
   def candidate_observation(entry, call_id, offset) do
-    with {:ok, material, version} <- candidate_material(entry),
+    with {:ok, material, version} <- MaterialSource.candidate_material(entry),
          {:ok, page, content} <- candidate_page(material, offset, version, entry["title"]) do
       ref = "artifact:" <> entry["artifact_id"]
 

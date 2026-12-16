@@ -104,19 +104,13 @@ defmodule NovelApplication.WorkDecisionBatch do
     obs =
       if refs == [],
         do: obs,
-        else: Map.put(obs, :versions, Observation.version_binding(id, version(refs)))
+        else:
+          Map.put(
+            obs,
+            :versions,
+            Observation.version_binding(id, NovelApplication.MaterialPage.version(refs))
+          )
 
     %{observation: obs, artifact: nil, question: nil}
-  end
-
-  def version(refs), do: NovelApplication.MaterialPage.version(refs)
-
-  def source_version(work, ids) do
-    refs =
-      for id <- ids,
-          item = WorkDecisionRepo.find(work, id),
-          do: %{"ref" => id, "material_version" => item.version}
-
-    {:ok, version(refs)}
   end
 end

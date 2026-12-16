@@ -3,7 +3,9 @@ defmodule NovelApplication.ReadingProjectionService do
   阅读模式与目录投影用例层（只暴露已采纳作品结构与正文）。
   """
 
-  alias NovelPersistence.ReadingProjectionRepo
+  alias NovelCommon.RequestIR
+  alias NovelDomain.ProseRevision
+  alias NovelPersistence.{CreativeMaterialRepo, ReadingProjectionRepo}
 
   @spec toc(String.t()) :: map()
   def toc(work_id) when is_binary(work_id), do: ReadingProjectionRepo.toc(work_id)
@@ -18,6 +20,124 @@ defmodule NovelApplication.ReadingProjectionService do
   @spec chapter_content(String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   def chapter_content(chapter_id, work_id) when is_binary(chapter_id) and is_binary(work_id) do
     ReadingProjectionRepo.chapter_content(chapter_id, work_id)
+  end
+
+  @doc "主会话与后台核对读取同一章页、证据范围和版本，只读已采纳正文。"
+  def chapter_observation(work_id, args, call_id) do
+    offset = Map.get(args, "offset", 0)
+    chapter_id = resolve_chapter_id(work_id, args)
+
+    with {:ok, ch} <- (chapter_id && chapter_content(chapter_id, work_id)) || {:error, :not_found},
+         :ok <- validate_read_chapter_selector(ch, args),
+         {:ok, page} <- ProseRevision.page(ch, offset) do
+      header =
+        "《#{ch.position_label} #{ch.title}》" <>
+          if(ch.summary, do: "\n【大纲】#{ch.summary}", else: "")
+
+      summary =
+        if page.segments == [],
+          do: header <> "\n（本章暂无已采纳正文）",
+          else: header
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
+         source_refs: [
+           %{
+             ref: "chapter:#{ch.id}",
+             label: ch.title,
+             chapter_seq: ch.seq,
+             chapter_seq_complete: ch.chapter_seq_complete,
+             slot_ref: ch.slot_ref,
+             reachable: ch.reachable,
+             material_version: CreativeMaterialRepo.version("chapter", ch)
+           }
+         ],
+         versions:
+           NovelCommon.RequestIR.Observation.version_binding(
+             call_id,
+             material_version(ch)
+           ),
+         coverage:
+           page_coverage(
+             page.offset,
+             (page.next_offset || page.total_chars) - page.offset,
+             page.total_chars
+           ),
+         next_offset: page.next_offset,
+         content:
+           %{
+             "tool" => "read_chapter",
+             "chapter_id" => ch.id,
+             "chapter_seq" => ch.seq,
+             "chapter_seq_complete" => ch.chapter_seq_complete,
+             "slot_ref" => ch.slot_ref,
+             "reachable" => ch.reachable,
+             "scene_positions" => RequestIR.json_value(ch.scene_positions),
+             "source_hash" => ch.source_hash,
+             "base_hash" => ch.base_hash,
+             "segments" =>
+               Enum.map(page.segments, &Map.new(&1, fn {k, v} -> {Atom.to_string(k), v} end)),
+             "summary" => summary,
+             "offset" => page.offset,
+             "total_chars" => page.total_chars,
+             "next_offset" => page.next_offset
+           }
+           |> then(fn content ->
+             if args["formatting"] == true,
+               do:
+                 Map.put(
+                   content,
+                   "formatting_boundaries",
+                   RequestIR.json_value(ProseRevision.formatting_page(ch, page))
+                 ),
+               else: content
+           end)
+       }}
+    end
+  end
+
+  defp page_coverage(offset, returned, total),
+    do: %{
+      "kind" => "character_range",
+      "offset" => offset,
+      "returned" => returned,
+      "total" => total
+    }
+
+  @doc "An explicit identity and explicit ordinal must describe the same actual read target."
+  def validate_read_chapter_selector(chapter, %{"chapter_seq" => seq})
+      when is_integer(seq) and seq > 0 do
+    if chapter.chapter_seq_complete and seq == chapter.seq,
+      do: :ok,
+      else: {:error, {:chapter_selector_conflict, "#{chapter.position_label} #{chapter.title}"}}
+  end
+
+  def validate_read_chapter_selector(_chapter, %{"chapter_seq" => _}),
+    do: {:error, :invalid_chapter_seq}
+
+  def validate_read_chapter_selector(_chapter, _args), do: :ok
+
+  defp resolve_chapter_id(work_id, args) do
+    cond do
+      is_binary(args["chapter_id"]) and args["chapter_id"] != "" ->
+        args["chapter_id"]
+
+      is_integer(args["chapter_seq"]) and args["chapter_seq"] > 0 ->
+        seq = args["chapter_seq"]
+
+        work_id
+        |> chapter_directory()
+        |> Enum.find(&(&1.seq == seq and &1.chapter_seq_complete and is_binary(&1.id)))
+        |> case do
+          %{id: id} -> id
+          _ -> nil
+        end
+
+      true ->
+        nil
+    end
   end
 
   @doc "Current supplied chapter material version, shared by reads and creation qualification."

@@ -335,30 +335,34 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
   end
 
   test "explicit chapter selectors cannot silently resolve conflicting identities and ordinals" do
-    alias NovelApplication.AgentTools
+    alias NovelApplication.ReadingProjectionService
     current = chapter("c9", "slot:chapter:s9", "v1", 9, true)
-    assert :ok = AgentTools.validate_read_chapter_selector(current, %{"chapter_id" => "c9"})
 
     assert :ok =
-             AgentTools.validate_read_chapter_selector(current, %{
+             ReadingProjectionService.validate_read_chapter_selector(current, %{
+               "chapter_id" => "c9"
+             })
+
+    assert :ok =
+             ReadingProjectionService.validate_read_chapter_selector(current, %{
                "chapter_id" => "c9",
                "chapter_seq" => 9
              })
 
     assert {:error, {:chapter_selector_conflict, "第9章 渡口"}} =
-             AgentTools.validate_read_chapter_selector(current, %{
+             ReadingProjectionService.validate_read_chapter_selector(current, %{
                "chapter_id" => "c9",
                "chapter_seq" => 4
              })
 
     assert {:error, {:chapter_selector_conflict, _}} =
-             AgentTools.validate_read_chapter_selector(
+             ReadingProjectionService.validate_read_chapter_selector(
                %{current | chapter_seq_complete: false},
                %{"chapter_seq" => 9}
              )
 
     assert {:error, :invalid_chapter_seq} =
-             AgentTools.validate_read_chapter_selector(current, %{
+             ReadingProjectionService.validate_read_chapter_selector(current, %{
                "chapter_id" => "c9",
                "chapter_seq" => "9"
              })

@@ -838,7 +838,11 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         call_id: call,
         status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
         source_refs: [%{ref: "chapter:" <> chapter.id, label: chapter.title}],
-        versions: Observation.version_binding(call, AgentTools.chapter_material_version(chapter)),
+        versions:
+          Observation.version_binding(
+            call,
+            NovelApplication.ReadingProjectionService.material_version(chapter)
+          ),
         coverage: %{
           "kind" => "character_range",
           "offset" => offset,
@@ -953,7 +957,11 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         call_id: call,
         status: if(page.next_offset, do: "partial", else: "ok"),
         source_refs: [%{ref: "chapter:" <> chapter.id, label: chapter.title}],
-        versions: Observation.version_binding(call, AgentTools.chapter_material_version(chapter)),
+        versions:
+          Observation.version_binding(
+            call,
+            NovelApplication.ReadingProjectionService.material_version(chapter)
+          ),
         coverage: %{
           "kind" => "character_range",
           "offset" => offset,

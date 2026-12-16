@@ -91,13 +91,26 @@ defmodule NovelApplication.WorkArchiveService do
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id), do: WorkArchiveRepo.stats(work_id)
 
+  @doc "档案导航入口，读取新材料与提示重新核对共用。"
+  def archive_path(facet), do: %{"tool" => "read_archive", "arguments" => %{"facet" => facet}}
+
+  defp decision_sources(settled, later) do
+    for {facet, count, meaning} <- [
+          {@decisions, settled, "本书已有作者决定，可能尚未写入正文。核对作者已定的安排时请查这里。"},
+          {@later, later, "作者明确推迟的选择。查证当前目标是否必须先解决其中一项。"}
+        ],
+        count > 0 do
+      Map.merge(archive_path(facet), %{"count" => count, "meaning" => meaning})
+    end
+  end
+
   @doc "Current work navigation facts, not a literary source or a writing target."
   def creation_overview(work_id) do
     with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
       inbox = AdoptionRepository.inbox(work_id)
 
       sources =
-        NovelApplication.MaterialSource.decision_sources(
+        decision_sources(
           WorkDecisionRepo.count(work_id),
           WorkDecisionRepo.later_count(work_id)
         )

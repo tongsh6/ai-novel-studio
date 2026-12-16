@@ -1,6 +1,6 @@
 defmodule NovelApplication.ReviewAnalysis do
   @moduledoc "复用主创作请求和真实读取工具。每次只核一个对象，不带聊天、不开放写入工具。"
-  alias NovelApplication.{AgentTools, CharacterPassageTool, MaterialSource}
+  alias NovelApplication.{CharacterPassageTool, MaterialSource, ReadingProjectionService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Observation, ToolCalls}
   alias NovelFoundation.ID
@@ -95,9 +95,9 @@ defmodule NovelApplication.ReviewAnalysis do
     {name, args} = input(kind, ref, offset)
     ir = request(work, name, args)
 
-    with {:ok, tc, actual, assistant} <- step(ir, execute),
+    with {:ok, tc, _actual, assistant} <- step(ir, execute),
          true <- tc.name == name and tc.arguments == args,
-         {:ok, obs, source, refs} <- read_source(work, ref, tc, actual),
+         {:ok, obs, source, refs} <- read_source(work, ref, tc),
          block = RequestIR.observation_block(tc.call_id, obs),
          true <- Observation.usable?(block),
          tool = RequestIR.message(:tool, :tool_result, [block]),
@@ -137,7 +137,7 @@ defmodule NovelApplication.ReviewAnalysis do
   end
 
   # 人物已由任务唯一指定。版本和真实引用跟随核对结果保留，不把档案编号混入小传材料。
-  defp read_source(work, ref, %{name: @settings, call_id: id}, _) do
+  defp read_source(work, ref, %{name: @settings, call_id: id}) do
     with {:ok, %{facts: facts} = page} <- settings(work, ref) do
       obs = %{
         content: %{
@@ -155,14 +155,11 @@ defmodule NovelApplication.ReviewAnalysis do
     end
   end
 
-  defp read_source(work, _, tc, actual) do
-    %{observation: obs} =
-      AgentTools.execute(tc.name, tc.arguments, tc.call_id, %{
-        work_id: work,
-        actual_request: actual
-      })
-
-    {:ok, obs, MaterialSource.key(obs), obs.source_refs}
+  defp read_source(work, _, %{name: "read_chapter"} = tc) do
+    with {:ok, obs} <-
+           ReadingProjectionService.chapter_observation(work, tc.arguments, tc.call_id) do
+      {:ok, obs, MaterialSource.key(obs), obs.source_refs}
+    end
   end
 
   defp step(ir, execute) do

@@ -29,7 +29,7 @@ defmodule NovelApplication.AgentTools do
   alias NovelFoundation.ID
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
 
-  alias NovelDomain.{OutlineProposal, ProseRevision, WorkProfile, WorldSetting}
+  alias NovelDomain.{OutlineProposal, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
   alias NovelApplication.MaterialSource
   alias NovelCommon.RequestIR.Observation
@@ -537,81 +537,10 @@ defmodule NovelApplication.AgentTools do
   defp archive_material_metadata(_), do: %{}
 
   defp exec_read_chapter(work_id, args, call_id) do
-    offset = Map.get(args, "offset", 0)
-    chapter_id = resolve_chapter_id(work_id, args)
+    case ReadingProjectionService.chapter_observation(work_id, args, call_id) do
+      {:ok, observation} ->
+        %{observation: observation, artifact: nil, question: nil}
 
-    with {:ok, ch} <- chapter_id && ReadingProjectionService.chapter_content(chapter_id, work_id),
-         :ok <- validate_read_chapter_selector(ch, args),
-         {:ok, page} <- ProseRevision.page(ch, offset) do
-      header =
-        "《#{ch.position_label} #{ch.title}》" <>
-          if(ch.summary, do: "\n【大纲】#{ch.summary}", else: "")
-
-      summary =
-        if page.segments == [],
-          do: header <> "\n（本章暂无已采纳正文）",
-          else: header
-
-      %{
-        observation: %{
-          call_id: call_id,
-          status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
-          source_refs: [
-            %{
-              ref: "chapter:#{ch.id}",
-              label: ch.title,
-              chapter_seq: ch.seq,
-              chapter_seq_complete: ch.chapter_seq_complete,
-              slot_ref: ch.slot_ref,
-              reachable: ch.reachable,
-              material_version: CreativeMaterialRepo.version("chapter", ch)
-            }
-          ],
-          versions:
-            NovelCommon.RequestIR.Observation.version_binding(
-              call_id,
-              chapter_material_version(ch)
-            ),
-          coverage:
-            page_coverage(
-              page.offset,
-              (page.next_offset || page.total_chars) - page.offset,
-              page.total_chars
-            ),
-          next_offset: page.next_offset,
-          content:
-            %{
-              "tool" => "read_chapter",
-              "chapter_id" => ch.id,
-              "chapter_seq" => ch.seq,
-              "chapter_seq_complete" => ch.chapter_seq_complete,
-              "slot_ref" => ch.slot_ref,
-              "reachable" => ch.reachable,
-              "scene_positions" => RequestIR.json_value(ch.scene_positions),
-              "source_hash" => ch.source_hash,
-              "base_hash" => ch.base_hash,
-              "segments" =>
-                Enum.map(page.segments, &Map.new(&1, fn {k, v} -> {Atom.to_string(k), v} end)),
-              "summary" => summary,
-              "offset" => page.offset,
-              "total_chars" => page.total_chars,
-              "next_offset" => page.next_offset
-            }
-            |> then(fn content ->
-              if args["formatting"] == true,
-                do:
-                  Map.put(
-                    content,
-                    "formatting_boundaries",
-                    RequestIR.json_value(ProseRevision.formatting_page(ch, page))
-                  ),
-                else: content
-            end)
-        },
-        artifact: nil,
-        question: nil
-      }
-    else
       {:error, :invalid_chapter_seq} ->
         error_result(
           call_id,
@@ -835,19 +764,6 @@ defmodule NovelApplication.AgentTools do
 
     material.(a) == material.(b)
   end
-
-  @doc "正文观察版本覆盖实际供应的正文、位置、场序、标题及大纲。"
-  defdelegate chapter_material_version(chapter),
-    to: ReadingProjectionService,
-    as: :material_version
-
-  defp page_coverage(offset, returned, total),
-    do: %{
-      "kind" => "character_range",
-      "offset" => offset,
-      "returned" => returned,
-      "total" => total
-    }
 
   defp exec_propose_prose(args, call_id, context) do
     case ProseTool.delivery(args) do
@@ -1402,38 +1318,6 @@ defmodule NovelApplication.AgentTools do
       artifact: nil,
       question: nil
     }
-  end
-
-  @doc "An explicit identity and explicit ordinal must describe the same actual read target."
-  def validate_read_chapter_selector(chapter, %{"chapter_seq" => seq})
-      when is_integer(seq) and seq > 0 do
-    if chapter.chapter_seq_complete and seq == chapter.seq,
-      do: :ok,
-      else: {:error, {:chapter_selector_conflict, "#{chapter.position_label} #{chapter.title}"}}
-  end
-
-  def validate_read_chapter_selector(_chapter, %{"chapter_seq" => _}),
-    do: {:error, :invalid_chapter_seq}
-
-  def validate_read_chapter_selector(_chapter, _args), do: :ok
-
-  defp resolve_chapter_id(work_id, args) do
-    cond do
-      is_binary(args["chapter_id"]) and args["chapter_id"] != "" ->
-        args["chapter_id"]
-
-      seq = parse_pos_int(args["chapter_seq"], nil) ->
-        work_id
-        |> ReadingProjectionService.chapter_directory()
-        |> Enum.find(&(&1.seq == seq and &1.chapter_seq_complete and is_binary(&1.id)))
-        |> case do
-          %{id: id} -> id
-          _ -> nil
-        end
-
-      true ->
-        nil
-    end
   end
 
   defp artifact_title("prose_fragment", args) do
