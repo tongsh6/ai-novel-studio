@@ -845,7 +845,17 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **修前同情景对照与保留。** `attempt1-awaiting.png`（`p1-live-20261217-cp3-verbatim-direct/`）中，同一“照原话登记成规则”措辞下模型选段出错并产生两份候选，其中一份正文误带“规则：”，另一份正确；它没有尝试 `apply_author_answer`，转而用 `ask_author` 问“是否正式采用？”并停在等待。这是模型行为，不是门禁拒绝；没有把该尝试计为通过。作者随后给更明确的“直接定下来，不用再问我是否采用”才走到同句直写。两次均回滚，未写真实作品；后续测试不据此改提示词。
 - **回收。** 两轮后端、Tauri、Vite 已停，隔离 profile 已移入各自证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** 同一句话的讨论、按原话登记及同句明确授权的直接写入已核对；继续核已有结果、部分相同、同名人物及人物转述的写入归属。CP4 保留整卷三轮修改、换会话回查及分支对照。
+<a name="p1-cp3-attribution"></a>
+
+**2026-12-17 CP3 写入归属：已有结果、部分相同、同名人物、人物转述。** 基线 `e2fdbfe5`。合成作品《雾渡旧钟》（`ba4f977b-…`），预置正式规则「每逢大雾，渡船不载生人。」（memory `b0b58dd8-…`）和两位同名「周明」（渡口船工 `8d569bfe-…`、镇上修表匠 `29096cd0-…`）。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用 dev 的 Sandbox 回滚；会话 `06130538-…`。证据 `artifacts/p1-live-20261217-cp3-existing/`；R1–R23 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **已有结果（R1–R2）。** 作者问“我记得这里已经定过一条关于大雾的规矩了，现在档案里是什么来着？”模型 `read_archive(rules)` 后回答原规则，无候选、无写入；pending 0、resolved 3、`memory_items` 1。见 `01-existing-answered.png`、`state-after-existing-question.json`。
+- **部分相同（R3–R6）。** 作者补充“只有送急信的邮差例外。照我的原话，把刚才那条规则改成这一版。”`register_author_content` 携带 `payload.replacement`（实际读到的旧 memory `b0b58dd8-…` 与 version 1），生成 `art_mxrmjv2j_7i`，新版逐字为「每逢大雾，渡船不载生人，只有送急信的邮差例外。」，`origin=author_verbatim`、`world_rule`；R5 同句直接采纳。新记忆 `0b2706b6-…`、version 2、`supersedes_ref` 旧记忆；`memory_items` 仍 1，没有第二条并存规则。见 `state-after-partial.json`。
+- **同名人物（R7–R17）。** 作者说“帮我在周明的小传里加一句：他左撇子。”模型读人物后列出两位同名并要求澄清（正文文字提问，没有 `ask_author` 待答题；pending 0）。作者指明“镇上修表匠那位”后，模型以 `character:29096cd0-…` 的修订生成 `art_mxrmlf45_ym`（只把“左撇子。”加到修表匠 summary；渡口船工未动）；作者再确认“就用这版，正式采纳。”后 `adopted_effect` 只改 `character_id 29096…`，`characters` 仍 2、`memory_items` 仍 1。见 `02-same-name-question.png`、`state-after-same-name-adopted.json`、`03-same-name-adopted.png`。
+- **人物转述（R18–R23）。** 作者先谈“醉酒船工说河底有口会响的钟”，模型答这不算已定设定，无候选。作者要求“当伏笔记下来”后，模型 `propose_world_setting`：title「河底会响的钟（传闻伏笔）」、category `foreshadowing`，正文写明“一名喝醉的船工声称……传闻……不可当作已确立的世界事实”。作者采纳后 `adopted_effect.type=FORESHADOWING`、`memory_id c4aad51a-…`；`memory_items` 由 1→2，世界规则仍只有替换后的那条。见 `state-after-testimony*.json`、`04-testimony-adopted.png`。
+- **边界与未验。** 本轮只验证以上单例，没有把“已有结果”扩成重复登记/精确复用的正面，没有单验人物谎言与推断；同名澄清是以普通文字提出而非 `ask_author`。本轮无代码/契约修改。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录，开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP3 的已有结果、部分相同、同名人物与人物转述（传闻）已核一轮；下一步单验人物谎言与推断、补已有结果/部分相同的剩余分支，随后进入 CP4 跨会话与旧路径退役、CP5 连续创作。CP4 保留整卷三轮修改、换会话回查及分支对照。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
