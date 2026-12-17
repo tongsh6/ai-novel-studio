@@ -3,6 +3,8 @@ import { MATERIALS as copy } from "./copy";
 import { attentionView, candidateBody, candidateDecision } from "./candidateDecision";
 import {
   CandidateStatus,
+  VolumePlanSchema,
+  type VolumePlan,
   type AdoptionInboxEntry as Entry,
   type MaterialReference,
 } from "./schemas";
@@ -13,8 +15,23 @@ export function label(entry: Entry) {
 }
 export const reference = (entry: Entry) => "artifact:" + entry.artifact_id;
 export function manuscript(entry: Entry) {
+  const plan = volumePlan(entry);
+  if (plan) return volumeText(plan);
   const original = entry.payload?.body;
   return typeof original === "string" ? original : candidateBody(entry);
+}
+export function volumeText({ title, chapters }: VolumePlan) {
+  return [title, ...chapters.map((text, i) => copy.planChapter(i + 1) + "　" + text)].join("\n");
+}
+export function volumePlan(entry: Entry) {
+  if (entry.artifact_type !== "outline") return;
+  const main = entry.payload?.main_outline;
+  if (!main || typeof main !== "object" || !("volume_plans" in main)) return;
+  if (!Array.isArray(main.volume_plans) || main.volume_plans.length !== 1) return;
+  return VolumePlanSchema.safeParse(main.volume_plans[0]).data;
+}
+export function validVolume(plan: VolumePlan) {
+  return !!plan.title.trim() && plan.chapters.every((line) => line.trim());
 }
 export function canQuote(entry: Entry) {
   return (
@@ -56,7 +73,8 @@ export function materialReference(
 }
 export function availableMaterial(ref: MaterialReference, sources?: ReadonlyMap<string, Entry>) {
   const entry = sources?.get(ref.candidate_ref);
-  return entry && canQuote(entry) && ref.source_turn_ref === entry.source_turn_ref
+  const plan = ref.volume_plan && entry && entry.adoption_status === CandidateStatus.TENTATIVE && volumePlan(entry);
+  return entry && (plan || canQuote(entry)) && ref.source_turn_ref === entry.source_turn_ref
     ? entry
     : undefined;
 }

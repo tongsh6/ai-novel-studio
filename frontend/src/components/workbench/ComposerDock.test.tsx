@@ -225,6 +225,46 @@ describe("ComposerDock live questions", () => {
     expect(writing(undefined, "渡口")).toContain("确认新章《渡口》和正文？");
     expect(writing("沈砚站在渡口，望着江面。", "  ")).toMatch(/<button[^>]*disabled=""[^>]*>确认修改/);
 
+    const chapters = Array.from({ length: 30 }, (_, index) => "江船经过第" + (index + 1) + "座桥。");
+    const plan = { title: "夜渡", chapters };
+    const outline = (volumePlan?: typeof plan, reading?: string, submitted?: typeof plan) => render(null, false, {
+      ...props,
+      openQuestions: reading ? [] : [{ result: single, waiting: true, reply: "" }],
+      draftSources: new Map([["artifact:draft", {
+        ...sources.get("artifact:draft")!, artifact_type: "outline",
+        payload: { main_outline: { volume_plans: [plan] } },
+        edited_volume_plan: submitted,
+        volume_changes: { 2: [["prior", chapters[2]]], 11: [["same", "江船"], ["current", "经过第12座桥。"]] },
+      }]]),
+      manuscripts: { channel: null, workId: "w", controller: {
+        ready: true, error: undefined, pages: { draft: { volumePlan } }, changePage: vi.fn(),
+        open: vi.fn(), attach: vi.fn(), reading, material: undefined,
+      }},
+    });
+    const submitted = { title: "手改卷名", chapters: chapters.map((line, i) => i === 11 ? "灯灭了。" : line) };
+    const retained = outline(undefined, undefined, submitted);
+    expect(retained).toContain("灯灭了。");
+    expect(retained).toContain("确认修改");
+    expect(retained).not.toContain("经过第12座桥。");
+    expect(retained).not.toContain("随这条消息发送当前手改");
+    const delivered = outline(undefined, "artifact:draft", submitted);
+    expect(delivered).toContain("夜渡");
+    expect(delivered).toContain("查看手改大纲");
+    expect(delivered).not.toContain("手改卷名");
+    const whole = outline();
+    expect(whole).toContain("《夜渡》 · 30 章大纲");
+    expect(whole).toContain("只写入规划，不创建目录或正文");
+    expect(whole).toContain("此前修改");
+    expect(whole).toContain("本轮修改");
+    expect(whole).toContain(chapters[29]);
+    expect(whole.match(/>确认</g)).toHaveLength(1);
+    expect(whole).not.toContain("查看原稿");
+    const hand = outline({ ...plan, chapters: chapters.map((line, i) => i === 2 ? "船停了。" : line) });
+    expect(hand).toContain("船停了。");
+    expect(hand).toContain(chapters[29]);
+    expect(hand).toContain("随这条消息发送当前手改");
+    expect(outline({ ...plan, title: " " })).toMatch(/<button[^>]*disabled=""[^>]*>确认修改/);
+
     // 同一套选择用于同组人物。默认可直接阅读，只有作者主动编辑才展开字段。
     const person = {
       ...single,

@@ -13,6 +13,8 @@ import type {
   QuestionWait,
   ProseEdit,
   ProfileEdit,
+  OutlineEdit,
+  VolumePlan,
   MaterialReference,
 } from "../../lib/schemas";
 import { CharacterProfileFieldsSchema } from "../../lib/schemas";
@@ -22,7 +24,7 @@ import { isImeComposing } from "../../lib/ime";
 import { Banner, Button, IconButton } from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
 import { MaterialReader, type ReaderContext } from "./MaterialReader";
-import { availableMaterial, label, materialReference } from "../../lib/manuscript";
+import { availableMaterial, label, materialReference, validVolume, volumePlan } from "../../lib/manuscript";
 import styles from "./ComposerDock.module.css";
 
 type QuestionAction = NonNullable<WireTurnResult["available_actions"]>[number];
@@ -65,6 +67,7 @@ export interface ComposerDockProps {
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
     profileEdit?: ProfileEdit;
+    outlineEdit?: OutlineEdit;
     text: string;
   }, material?: MaterialReference) => void;
   onCancel: () => void;
@@ -151,8 +154,16 @@ export function ComposerDock({
   const originalTitle = entry?.editable_chapter_title;
   const editedTitle = typeof draft === "string" && originalTitle && page?.chapterTitle !== originalTitle
     ? page?.chapterTitle : undefined;
-  const prose = entry && controller && typeof entry.payload?.body === "string" &&
-    current?.result.author_question?.options.some((option) => option.value.startsWith("discuss:"))
+  const discussion = current?.result.author_question?.options.some((option) => option.value.startsWith("discuss:"));
+  const plan = entry && discussion && volumePlan(entry);
+  const outline = plan && entry && controller ? {
+    original: entry.edited_volume_plan ?? plan,
+    // 主对话已收到手改且仍在等确认时，展示与提交都以该版为准，局部草稿优先。
+    draft: page?.volumePlan ?? entry.edited_volume_plan,
+    changes: entry.volume_changes,
+    change: (volumePlan: VolumePlan) => controller.changePage(entry.artifact_id, { volumePlan }),
+  } : undefined;
+  const prose = entry && controller && typeof entry.payload?.body === "string" && discussion
     ? {
         body: entry.payload.body,
         chapter: originalTitle ? {
@@ -174,17 +185,25 @@ export function ComposerDock({
       }
     : undefined;
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
-  // 显式引用优先。只有本题正在修改的正文可以随主消息发送，题内回复独立。
+  // 显式引用优先。只有本题正在修改的稿件可以随主消息发送，题内回复独立。
   const material = controller?.material;
   const edit = !material && prose?.draft !== undefined && (prose.draft !== prose.body || editedTitle !== undefined)
     ? prose.draft : undefined;
-  const includeEdit = edit !== undefined && excluded !== ref;
+  const handPlan = !material && outline?.draft && (
+    outline.draft.title !== outline.original.title ||
+    outline.draft.chapters.some((text, i) => text !== outline.original.chapters[i])
+  ) ? outline.draft : undefined;
+  const editing = edit !== undefined || !!handPlan;
+  const includeEdit = editing && excluded !== ref;
   const attached = material && availableMaterial(material, draftSources);
-  const sendDisabled = (!!material && !attached) || (includeEdit && (!edit?.trim() || (editedTitle !== undefined && !editedTitle.trim()))) ||
+  const invalidEdit = handPlan ? !validVolume(handPlan) : !edit?.trim() || (editedTitle !== undefined && !editedTitle.trim());
+  const sendDisabled = (!!material && !attached) || (includeEdit && invalidEdit) ||
     !canSend || sending || isCancelling || !inputText.trim();
-  const sendMain = () => onSend(undefined,
-    includeEdit && entry ? materialReference(entry, undefined, edit, editedTitle) : material,
-  );
+  const sendMain = () => {
+    if (!includeEdit || !entry) return onSend(undefined, material);
+    const source = materialReference(entry, undefined, edit, editedTitle);
+    return onSend(undefined, handPlan ? { ...source, volume_plan: handPlan } : source);
+  };
 
   return (
     <div className={styles.dock} data-reading={!!reading}>
@@ -255,7 +274,7 @@ export function ComposerDock({
               tools={
                 <>
                   {!materialsReady && <span role="status">{MATERIALS.questionUnavailable}</span>}
-                  {!prose && !profile && materialsReady && questionRefs.length > 0 && !readingQuestion && (
+                  {!prose && !profile && !outline && materialsReady && questionRefs.length > 0 && !readingQuestion && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -297,12 +316,18 @@ export function ComposerDock({
               }
               prose={prose}
               profile={profile}
-              onAnswer={(action: QuestionAction, text: string, edited?: string | ProfileEdit) =>
+              outline={outline}
+              onAnswer={(action: QuestionAction, text: string, edited?: string | ProfileEdit | VolumePlan) =>
                 onSend({
                   questionRef: ref,
                   actionId: action.action_id,
                   candidateRef: action.candidate_ref,
-                  profileEdit: typeof edited === "object" && Object.keys(edited).length ? edited : undefined,
+                  profileEdit: typeof edited === "object" && !("chapters" in edited) && Object.keys(edited).length ? edited : undefined,
+                  outlineEdit: typeof edited === "object" && "chapters" in edited && entry ? {
+                    artifact_ref: questionRefs[0],
+                    source_turn_ref: entry.source_turn_ref,
+                    volume_plan: edited,
+                  } : undefined,
                   proseEdit: typeof edited === "string" && entry ? {
                     artifact_ref: questionRefs[0],
                     source_turn_ref: entry.source_turn_ref,
@@ -317,7 +342,7 @@ export function ComposerDock({
         )}
 
         <div className={styles.composerCard}>
-          {edit !== undefined && (
+          {editing && (
             <div className={styles.attachment}>
               <label>
                 <input type="checkbox" checked={includeEdit}

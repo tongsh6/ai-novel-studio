@@ -13,6 +13,8 @@ import {
   materialReference,
   canQuote,
   versions,
+  volumePlan,
+  volumeText,
 } from "../../lib/manuscript";
 import type { AdoptionInboxEntry as Entry } from "../../lib/schemas";
 import { Button } from "../ui";
@@ -112,7 +114,7 @@ function Reading({
     const start = prefix.toString().length;
     setSelection(range.toString().trim() ? [start, start + range.toString().length] : undefined);
   };
-  if (!prose)
+  if (!prose && !volumePlan(entry))
     return (
       <>
         <div className={styles.tabs}>{heading}</div>
@@ -156,9 +158,9 @@ function Reading({
             ))}
           </select>
         )}
-        {entry.edited_content && !compare && (
+        {(entry.edited_content || entry.edited_volume_plan) && !compare && (
           <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
-            {edited ? copy.origin : copy.finalEdit}
+            {edited ? copy.origin : entry.edited_volume_plan ? copy.planEdited : copy.finalEdit}
           </Button>
         )}
         {showSource && (
@@ -205,7 +207,7 @@ function Reading({
           {compare ? (
             <DraftChanges current={entry} other={compare} />
           ) : edited ? (
-            body
+            entry.edited_volume_plan ? volumeText(entry.edited_volume_plan) : body
           ) : (
             manuscript(entry)
           )}

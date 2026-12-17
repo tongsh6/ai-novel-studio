@@ -40,7 +40,7 @@ import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type ProfileEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type ProfileEdit, type OutlineEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
@@ -311,6 +311,7 @@ export function WorkbenchScreen() {
     candidateRef?: string | null;
     proseEdit?: ProseEdit;
     profileEdit?: ProfileEdit;
+    outlineEdit?: OutlineEdit;
     text: string;
   }, material?: MaterialReference) => {
     const text = answer?.text ?? inputText;
@@ -358,6 +359,7 @@ export function WorkbenchScreen() {
             submission_id: turnId,
             prose_edit: answer.proseEdit,
             profile_edit: answer.profileEdit,
+            outline_edit: answer.outlineEdit,
             question_ref: q.question_ref,
             expected_goal_version: q.goal_version,
             run_id: q.run_id,
@@ -368,6 +370,10 @@ export function WorkbenchScreen() {
         if (answer.proseEdit && !discussing && receipt.action_status === "answered") {
           const source = draftSources.get(answer.proseEdit.artifact_ref);
           if (source) manuscripts.clearEdit(source.artifact_id, answer.proseEdit.edited_content);
+        }
+        if (answer.outlineEdit && receipt.action_status === "answered") {
+          const source = draftSources.get(answer.outlineEdit.artifact_ref);
+          if (source) manuscripts.clearVolumePlan(source.artifact_id);
         }
         if (q.confirmation_ref && q.material_refs && receipt.action_status === "answered") {
           const source = draftSources.get(q.material_refs[0]);
@@ -388,7 +394,7 @@ export function WorkbenchScreen() {
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
         const page = visible && manuscripts.pages[visible.artifact_id];
         const changedTitle = page?.chapterTitle !== undefined && page.chapterTitle !== visible?.editable_chapter_title;
-        const unchanged = !changedTitle && (page?.edit === undefined || page.edit === visible?.payload?.body);
+        const unchanged = !page?.volumePlan && !changedTitle && (page?.edit === undefined || page.edit === visible?.payload?.body);
         const visibleMaterial = visible && (unchanged || material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
         delivery = await sendSteerMessage(
           channel,
@@ -406,7 +412,11 @@ export function WorkbenchScreen() {
         delivery = await sendMessage(channel, text, workId, sessionId, turnId, material, manuscripts);
       }
 
-      if (delivery.turn_id) sent(delivery.turn_id);
+      if (delivery.turn_id) {
+        sent(delivery.turn_id);
+        const source = material?.volume_plan && draftSources.get(material.candidate_ref);
+        if (source) manuscripts.clearVolumePlan(source.artifact_id);
+      }
     } catch (err) {
       if (navigation.current === request) {
         if(answer)void refreshSessionFacts(queryClient,workId);

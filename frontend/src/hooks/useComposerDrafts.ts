@@ -119,11 +119,11 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
       if (!page || page !== notes.pages[id] || page.edit !== value) return old;
       return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } } };
     });
-  const clearProfileEdit = (id: string) =>
+  const clearFields = (id: string, key: "profileEdit" | "volumePlan") =>
     update((old) => {
       const page = old.pages[id];
-      if (!page?.profileEdit || page !== notes.pages[id]) return old;
-      return { ...old, pages: { ...old.pages, [id]: { ...page, profileEdit: undefined } } };
+      if (!page?.[key] || page !== notes.pages[id]) return old;
+      return { ...old, pages: { ...old.pages, [id]: { ...page, [key]: undefined } } };
     });
   // 即时回执和重开后核实的回执共用原投递身份，阅读位置和题内回复独立保留。
   const submitting = (turnId: string) =>
@@ -146,7 +146,8 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     attach,
     changeEdit,
     clearEdit,
-    clearProfileEdit,
+    clearProfileEdit: (id: string) => clearFields(id, "profileEdit"),
+    clearVolumePlan: (id: string) => clearFields(id, "volumePlan"),
     submittedTurnId: session.submittedTurnId,
     submitting,
     sent,

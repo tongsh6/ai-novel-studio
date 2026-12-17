@@ -2,7 +2,8 @@
 // Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
 import { useCallback, useId, useState, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
-import { type ProfileEdit, AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
+import { validVolume } from "../../lib/manuscript";
+import { type AdoptionInboxEntry, type VolumePlan, type ProfileEdit, AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
 import { ARCHIVE, COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
 import type { WireTurnResult } from "../../lib/turnResultWire";
@@ -16,7 +17,13 @@ type AnswerProps = {
   disabled: boolean;
   reply: string;
   onReplyChange: (text: string) => void;
-  onAnswer: (action: Action, text: string, edited?: string | ProfileEdit) => void;
+  onAnswer: (action: Action, text: string, edited?: string | ProfileEdit | VolumePlan) => void;
+  outline?: {
+    original: VolumePlan;
+    draft?: VolumePlan;
+    changes?: AdoptionInboxEntry["volume_changes"];
+    change: (draft: VolumePlan) => void;
+  };
   profile?: { original: ProfileEdit; draft?: ProfileEdit; change: (draft: ProfileEdit) => void };
   prose?: {
     body: string;
@@ -236,6 +243,44 @@ function CharacterContent({ original, draft, change }: NonNullable<AnswerProps["
   );
 }
 
+function VolumeContent({ original, draft, changes, change }: NonNullable<AnswerProps["outline"]>) {
+  const plan = draft ?? original;
+  const parts = !draft && changes ? Object.values(changes).flat() : [];
+  return (
+    <div className={styles.plan}>
+      <div className={styles.scope}>
+        <span>{MATERIALS.planScope}</span>
+        {parts.some(([kind]) => kind === "prior") && <span className={styles.prior}>{MATERIALS.planEarlier}</span>}
+        {parts.some(([kind]) => kind === "current") && <span className={styles.current}>{MATERIALS.planLatest}</span>}
+      </div>
+      {draft && <label className={styles.field}>
+        <span>{MATERIALS.planTitle}</span>
+        <Input value={draft.title} onChange={(event) => change({ ...draft, title: event.target.value })} />
+      </label>}
+      {plan.chapters.map((body, index) => {
+        const title = MATERIALS.planChapter(index + 1);
+        if (draft) return (
+          <label key={index} className={styles.field}>
+            <span>{title}</span>
+            <Textarea rows={1} value={body} onChange={(event) => {
+              const chapters = [...draft.chapters];
+              chapters[index] = event.target.value;
+              change({ ...draft, chapters });
+            }} />
+          </label>
+        );
+        return (
+          <div key={index} className={styles.chapter}>
+            <span className={styles.number}>{title}</span>
+            <span>{changes?.[index]?.map(([kind, text], i) => kind === "same" ? text :
+              <span key={i} className={styles[kind]}>{text}</span>) ?? body}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AgentRunAnswerPrompt({
   result,
   waiting,
@@ -270,13 +315,14 @@ export function AgentRunAnswerPrompt({
   const discard = choiceFor("discard");
   const discuss = offer.choices.find(({ action }) => action.candidate_ref?.startsWith("discuss:"))?.action;
   const profile = answer.profile;
-  if ((prose || profile) && accept && discuss) {
-    const draft = profile?.draft ?? prose?.draft;
+  const outline = answer.outline;
+  if ((prose || profile || outline) && accept && discuss) {
+    const draft = outline?.draft ?? profile?.draft ?? prose?.draft;
     const editing = draft !== undefined;
-    const invalid = profile
+    const invalid = outline ? !validVolume(outline.draft ?? outline.original) : profile
       ? !(profile.draft?.name ?? profile.original.name)?.trim()
       : editing && (!prose?.draft?.trim() || (prose.chapter !== undefined && !prose.chapter.title.trim()));
-    const heading = prose?.chapter
+    const heading = outline ? MATERIALS.volumePlan(outline.original.title, outline.original.chapters.length) : prose?.chapter
       ? editing ? MATERIALS.editChapter : MATERIALS.confirmChapter(prose.chapter.title)
       : question.question;
     return (
@@ -304,7 +350,7 @@ export function AgentRunAnswerPrompt({
               <Input value={prose.chapter.title} onChange={(event) => prose.chapter?.change(event.target.value)} />
             </label>
           )}
-          {profile ? <CharacterContent {...profile} /> : prose && (editing ? (
+          {outline ? <VolumeContent {...outline} /> : profile ? <CharacterContent {...profile} /> : prose && (editing ? (
             <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
               ref={observeSelection}
               onChange={(event) => {
@@ -313,14 +359,18 @@ export function AgentRunAnswerPrompt({
               }} />
           ) : <div className={styles.prose}>{prose.body}</div>)}
         </div>
-        <div className={styles.choices}>
+        <div className={styles.choices} data-plan={!!outline}>
           <Button className={styles.choice} size="sm" variant="secondary"
             disabled={answer.disabled || accept.enabled === false || invalid}
             onClick={() => answer.onAnswer(accept, accept.label, draft)}>
             {editing ? MATERIALS.confirmChanges : COMMON.confirm}
           </Button>
           {!editing && <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || accept.enabled === false} onClick={() => profile ? profile.change({}) : prose?.change(prose.body)}>
+            disabled={answer.disabled || accept.enabled === false} onClick={() => {
+              if (outline) outline.change(outline.original);
+              else if (profile) profile.change({});
+              else prose?.change(prose.body);
+            }}>
             {MATERIALS.editAndConfirm}
           </Button>}
           {discard && <Button className={styles.choice} size="sm" variant="secondary"

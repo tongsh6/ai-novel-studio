@@ -239,7 +239,17 @@ export const ProseRevisionItemsSchema = z
   )
   .min(1);
 
+export const VolumePlanSchema = z.object({ title: z.string(), chapters: z.array(z.string()).min(1) });
+export type VolumePlan = z.infer<typeof VolumePlanSchema>;
+const OutlineEditSchema = z.object({
+  artifact_ref: z.string().startsWith("artifact:"),
+  source_turn_ref: z.string().min(1),
+  volume_plan: VolumePlanSchema,
+}).strict();
+export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
+  edited_volume_plan: VolumePlanSchema.optional(),
+  volume_changes: z.record(z.string(), z.array(z.tuple([z.enum(["same", "prior", "current"]), z.string()]))).optional(),
   source_interaction_id: z.string().min(1),
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),
@@ -616,6 +626,7 @@ export const AuthorActionResultSchema = z
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
 export const MaterialReferenceSchema=z.object({
+  volume_plan: VolumePlanSchema.optional(),
   edited_content:z.string().min(1).optional(),
   edited_chapter_title: z.string().min(1).optional(),
   source_turn_ref:z.string().min(1), candidate_ref:z.string().startsWith("artifact:"), read_only:z.boolean().optional(),
@@ -632,6 +643,7 @@ export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
 const ReadingPageSchema=z.object({
   chapterTitle: z.string().optional(),
   profileEdit: CharacterProfileFieldsSchema.strict().optional(),
+  volumePlan: VolumePlanSchema.optional(),
   top:z.number().optional(),changeTop:z.number().optional(),
   edit:z.union([z.string(),z.array(EditedProseItemSchema)]).optional(),
 });
@@ -681,6 +693,7 @@ export const UserMessageSubmissionSchema = z
           .object({
             submission_id: z.string().min(1),
             prose_edit: ProseEditSchema.optional(),
+            outline_edit: OutlineEditSchema.optional(),
             profile_edit: CharacterProfileFieldsSchema.strict().optional(),
             question_ref: z.string().min(1),
             expected_goal_version: z.number().int().gte(1),
