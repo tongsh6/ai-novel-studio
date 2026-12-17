@@ -340,15 +340,6 @@ defmodule NovelPersistence.InteractionRepo do
     |> decision_facts()
   end
 
-  def adopted_solutions(_, []), do: %{}
-
-  def adopted_solutions(work_id, refs) do
-    adoption_decisions(work_id)
-    |> where([i], i.source_ref in ^refs)
-    |> decision_facts()
-    |> Map.new(&{&1["artifact_ref"], &1})
-  end
-
   defp adoption_decisions(work_id) do
     from(i in Interaction,
       where: i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
