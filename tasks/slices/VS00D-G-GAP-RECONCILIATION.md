@@ -895,7 +895,16 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **只采纳一条。** 作者随后明确“我选「大潮红灯」这条。只采纳它，另一条「大潮白灯」先留着，不要舍弃。”R5–R9 采纳红灯 `art_mxrogayp_8` → `ACCEPTED`，`memory:4c8390d2-…`、`WORLD_RULE`；正式 `memory_items` 1→2。白灯仍 `pending`、`adoption_status=TENTATIVE`，未连带舍弃；`openQ 0`。见 `03-adopt-one.png`、`state-after-query.json`、`state-after-adopt-one.json`、`verify.json`。
 - **范围与回收。** 本轮核的是跨会话读分支、只读不写、明确选一支后另一支保留；没有单独构造“拿旧 author_input 引用当授权”的反例，也未验证主输入文字“继续讨论”的旧题残留。无代码或契约改动。后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP4 已核新会话回查、整卷三轮修改与改回初稿、跨会话两条独立分支的回查与单独采纳；仍欠旧写权限的独立反例和主输入文字“继续讨论”路径的旧题残留核查。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
+<a name="p1-cp4-main-input-continue"></a>
+
+**2026-12-17 CP4 主输入文字「继续讨论」路径复核。** 基线 `5d340080`。合成作品《雾渡旧钟》`b5011d20-…`，会话 `efe12398-…`；Mac Tauri、Splash `local/Q5-PLE8`、Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp4-main-continue/`；R1–R8 为该目录 `llm/2026-12-17.jsonl`。
+
+- 先请求三章小大纲，得到 `art_mxrokbcw_28` 和开放题 `question:q_mxrokbcw_29`（含「继续讨论」选项）。随后不点选项，而用主输入发送“继续讨论。第3章改成：…”。
+- R4–R8 模型先误调 `read_prose_candidate`、两次 `propose_outline` 因把 `candidate_ref` 放到 `chapters` 一起被 `invalid_tool_arguments` 拒，第三次改为 `volume_plan.candidate_ref` + `changes` 成功；候选 `art_mxrokr7o_41` 带 `revision_source` 与 `volume_changes`。
+- 成功后 `open_author_question_turn_results` 只剩新题 `question:q_mxrokr7o_42`，`question_wait` 也指新题，旧题 `q_mxrokbcw_29` 已不在开放列表。**此前整卷场里主输入文字路径的旧题残留未复现**（本轮为三章短大纲）。之前失败场次仍作样本保留，不等同已定位的产品缺陷。本轮无代码或契约改动。
+- 回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP4 的换会话回查、整卷三轮修改与改回初稿、跨会话分支对照、主输入文字「继续讨论」复核均已做（最后一项未复现旧题残留）；仍欠跨会话旧写权限的独立反例。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
