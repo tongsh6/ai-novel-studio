@@ -214,7 +214,12 @@ defmodule NovelApplication.AuthoringAgentTest do
              "reason"
            ]) == reason
 
-    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert [pending] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert pending["artifact_id"] == candidate["artifact_id"]
 
     Stub.set_handler(fn ir ->
@@ -739,7 +744,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
-    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+
+    assert Enum.filter(
+             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             &(&1["adoption_status"] == "TENTATIVE")
+           ) == []
   end
 
   test "单题立即等答，Agent 按答复追问，finish 手输仍交回模型理解", %{work: work} do
@@ -883,7 +892,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{call_id: "invented", content: %{"error_code" => "registration_request_required"}}
            ] = RequestIR.Observation.visible_observations(ir)
 
-    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+    assert Enum.filter(
+             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             &(&1["adoption_status"] == "TENTATIVE")
+           ) == []
 
     {:ok, _} =
       run_turn(%{work_id: work.id, session_id: first.session_id, text: goal, turn_id: "register"})
@@ -896,7 +908,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                  &1.content["error_code"] == "registration_request_required")
            )
 
-    [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    [entry] =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert entry["payload"]["name"] == "闻竹"
     assert entry["payload"]["author_source"]["ref"] == ref
     assert entry["payload"]["author_source"]["request"]["ref"] == "author_input:register"
@@ -919,7 +936,11 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "已按原话写入。", tool_calls: []}}
 
         "verbatim-register" in ids ->
-          [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+          [entry] =
+            Enum.filter(
+              NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+              &(&1["adoption_status"] == "TENTATIVE")
+            )
 
           {:ok,
            %{
@@ -970,7 +991,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              &(&1.content["action_status"] == "adopted")
            )
 
-    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+    assert Enum.filter(
+             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             &(&1["adoption_status"] == "TENTATIVE")
+           ) == []
 
     assert {:ok, %{facts: [%{"data" => rule}]}} = WorkArchiveService.read(work.id, "rules")
     assert rule["type"] == "WORLD_RULE"
@@ -993,7 +1017,11 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "尚未写入。", tool_calls: []}}
 
         "plain-propose" in ids ->
-          [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+          [entry] =
+            Enum.filter(
+              NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+              &(&1["adoption_status"] == "TENTATIVE")
+            )
 
           {:ok,
            %{
@@ -1043,7 +1071,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                  &1.content["error_code"] == "adoption_action_unavailable")
            )
 
-    assert [_entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert [_entry] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
   end
 
@@ -1108,7 +1141,12 @@ defmodule NovelApplication.AuthoringAgentTest do
              "instruction_in_content"
            ]
 
-    [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    [entry] =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert entry["payload"]["name"] == "闻竹" and entry["payload"]["summary"] == bio
   end
 
@@ -1626,7 +1664,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "给我看一稿开头。"})
     assert res.turn_result["status"] == "completed"
-    assert [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [draft] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert draft["payload"]["body"] == args["body"]
     assert [] == ReadingProjectionService.chapter_directory(work.id)
   end
@@ -1697,7 +1741,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "写一稿，问我是否采用。"})
     assert res.turn_result["status"] == "awaiting_author"
     assert_receive {:turn_result, %{"author_question" => %{"source_tool_result_ref" => "fixed"}}}
-    assert [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [draft] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert draft["payload"]["body"] == body
     assert ReadingProjectionService.chapter_directory(work.id) == []
   end
@@ -1760,7 +1810,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "只给我看。"})
     assert res.turn_result["status"] == "completed"
-    assert [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [draft] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert draft["payload"]["body"] == original["body"]
     assert ReadingProjectionService.chapter_directory(work.id) == []
   end
@@ -1849,7 +1905,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "在《空票》和《回声》间插入《旧船工》，只给我看。"})
     assert res.turn_result["status"] == "completed"
-    assert [draft_entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [draft_entry] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert draft_entry["payload"]["body"] == draft["body"]
     assert draft_entry["payload"]["before_chapter_ref"] == b
     assert length(ReadingProjectionService.chapter_directory(work.id)) == 2
@@ -1884,7 +1946,12 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "给你这版。", tool_calls: []}}
 
         "other" in ids ->
-          assert [] == AdoptionRepository.inbox(work.id).pending_adoptions
+          assert [] ==
+                   Enum.filter(
+                     AdoptionRepository.inbox(work.id).deliveries,
+                     &(&1["adoption_status"] == "TENTATIVE")
+                   )
+
           assert [] == SessionHistory.proposal_receipts(ir)
           assert [] == ReadingProjectionService.chapter_directory(work.id)
 
@@ -1952,7 +2019,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{artifact: nil, observation: %{content: %{"error_code" => "trial_read_required"}}} =
              AgentTools.execute("propose_prose", unread, "unread", context)
 
-    assert [delivered] = AdoptionRepository.inbox(work.id).pending_adoptions
+    assert [delivered] =
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert delivered["payload"]["body"] == first
     refute Jason.encode!(delivered) =~ second
 
@@ -1969,7 +2041,12 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     {:ok, after_turn} = run_turn(%{work_id: work.id, session_id: res.session_id, text: "先放着。"})
     assert after_turn.turn_result["status"] == "completed"
-    assert [^delivered] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [^delivered] =
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
 
     accept = Enum.find(delivered["available_actions"], &(&1["action_type"] == "accept"))
     final = "凌晨三点，大雪封了路。"
@@ -2033,7 +2110,13 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert last.status == "ok", inspect(last.content)
           assert %{"draft_ref" => draft} = last.content
           refute Map.has_key?(last.content, "artifact_id")
-          assert [before] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+          assert [before] =
+                   Enum.filter(
+                     AdoptionRepository.inbox(work.id).deliveries,
+                     &(&1["adoption_status"] == "TENTATIVE")
+                   )
+
           assert before["payload"]["body"] == original
           call.("reread", "read_prose_candidate", %{"draft_ref" => draft})
 
@@ -2051,7 +2134,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "revised" ->
           assert last.status == "ok", inspect(last.content)
-          assert [before] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+          assert [before] =
+                   Enum.filter(
+                     AdoptionRepository.inbox(work.id).deliveries,
+                     &(&1["adoption_status"] == "TENTATIVE")
+                   )
+
           assert before["payload"]["body"] == original
           assert [] == SessionHistory.proposal_receipts(ir)
           assert map_size(SessionHistory.prose_drafts(ir)) == 2
@@ -2076,7 +2165,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "替我顺一下，只给我看最后的稿子。"})
     assert res.turn_result["status"] == "completed"
-    assert [final, first] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [final, first] =
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert final["payload"]["body"] == "雨停了。\r\n他收了伞。\r\n她去关窗。"
     assert final["revision_source"]["artifact_ref"] == ref
     assert first["payload"]["body"] == original
@@ -2161,7 +2256,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, _} = run_turn(%{work_id: work.id, text: "改成她。", material: review})
-    assert [revised, first] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [revised, first] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert first["payload"]["body"] == original
     assert revised["payload"]["body"] == "纸。\r\n还给他。\r\n还给她。\r\n完。"
     assert revised["revision_source"]["artifact_ref"] == ref
@@ -2261,7 +2362,12 @@ defmodule NovelApplication.AuthoringAgentTest do
             }} =
              WorkArchiveService.read(work.id, "later")
 
-    drafts = AdoptionRepository.inbox(work.id).pending_adoptions
+    drafts =
+      Enum.filter(
+        AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert Enum.sort(Enum.map(drafts, & &1["draft_number"])) == [1, 1, 2]
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
@@ -2416,9 +2522,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
 
     if mode in [:attached, :directory, :discard] do
-      assert [resolved] = inbox.resolved_adoptions
+      assert [resolved] = Enum.filter(inbox.deliveries, &(&1["adoption_status"] != "TENTATIVE"))
       assert resolved["artifact_id"] == action["target_ref"]
-      assert inbox.pending_adoptions == []
+      assert Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE")) == []
 
       if mode == :discard do
         assert ReadingProjectionService.chapter_directory(work.id) == []
@@ -2427,7 +2533,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
       end
     else
-      assert inbox.resolved_adoptions == []
+      assert Enum.filter(inbox.deliveries, &(&1["adoption_status"] != "TENTATIVE")) == []
       assert ReadingProjectionService.chapter_directory(work.id) == []
     end
   end
@@ -2819,7 +2925,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       if route == :manual do
         {:ok, delivered} = run_turn(%{work_id: work.id, turn_id: "deliver-only", text: "只起草第一章。"})
         await_idle({work.id, delivered.session_id})
-        [original] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+        [original] =
+          Enum.filter(
+            NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+            &(&1["adoption_status"] == "TENTATIVE")
+          )
+
         assert original["payload"]["body"] == body
 
         assert {:ok, view} =
@@ -2843,7 +2955,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"author_question" => q, "available_actions" => actions}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    [draft] =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert q["source_tool_result_ref"] == "adopt"
     assert draft["source_tool_result_ref"] == "draft"
     edit = Enum.find(draft["available_actions"], &(&1["action_type"] == "edit_then_accept"))
@@ -2934,7 +3052,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert {:ok, run} = AuthoringAgent.start_turn(Map.put(options, :work_id, work.id))
       assert_receive {:turn_result, %{"status" => "running", "author_question" => question}}, 5000
       assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
-      assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+      assert [entry] =
+               Enum.filter(
+                 AdoptionRepository.inbox(work.id).deliveries,
+                 &(&1["adoption_status"] == "TENTATIVE")
+               )
+
       assert question["material_refs"] == ["artifact:" <> entry["artifact_id"]]
       {run, question, entry}
     end
@@ -3016,7 +3140,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{main_outline: ^blank}} = WorkArchiveRepo.outline_snapshot(work.id)
 
     assert [%{"available_actions" => [], "payload" => original}] =
-             AdoptionRepository.inbox(work.id).resolved_adoptions
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] != "TENTATIVE")
+             )
 
     assert NovelDomain.OutlineProposal.volume_plan(original) == first
     final = %{"title" => "第一卷 迟到的钟声", "chapters" => expected}
@@ -3040,7 +3167,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert Map.take(saved, ~w(title chapters)) == final
     assert WorkArchiveRepo.profile(work.id, :full).main_outline_text =~ "第12章　" <> line
-    assert AdoptionRepository.inbox(work.id).pending_adoptions == []
+
+    assert Enum.filter(
+             AdoptionRepository.inbox(work.id).deliveries,
+             &(&1["adoption_status"] == "TENTATIVE")
+           ) == []
   end
 
   test "主输入要求在手改版上只改第三段，修订稿替换原题，不提前写入", %{work: work} do
@@ -3120,7 +3251,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     option = hd(q["options"])
 
     # 档案只能查原稿。即使旧客户端重放独立动作，也不能绕过正在等待的确认题。
-    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    [draft] =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert option["candidate_effect"]["target_ref"] == draft["artifact_id"]
 
     for action <- draft["available_actions"],
@@ -3167,7 +3303,13 @@ defmodule NovelApplication.AuthoringAgentTest do
              AuthoringAgent.answer_question(run.run_id, choose(q, "old", option["label"]), scope)
 
     assert ReadingProjectionService.chapter_directory(work.id) == []
-    assert [latest, old] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [latest, old] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert old["payload"]["body"] == original
 
     assert {:error, :adoption_action_unavailable} =
@@ -3717,8 +3859,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert WorkArchiveService.characters(work.id) == []
 
-    assert %{pending_adoptions: [_, _], resolved_adoptions: []} =
-             AdoptionRepository.inbox(work.id)
+    assert %{deliveries: deliveries} = AdoptionRepository.inbox(work.id)
+    assert [_, _] = Enum.filter(deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+    refute Enum.any?(deliveries, &(&1["adoption_status"] != "TENTATIVE"))
 
     assert {:ok, %{"written" => true, "duplicate" => false}} = submit.()
     assert {:ok, %{"duplicate" => true}} = submit.()
@@ -4105,7 +4248,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert discard["candidate_effect"]["target_ref"] == option["candidate_effect"]["target_ref"]
     assert q["material_refs"] == ["artifact:" <> option["candidate_effect"]["target_ref"]]
     assert q["source_tool_result_ref"] == "draft"
-    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [pending] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert pending["artifact_id"] == option["candidate_effect"]["target_ref"]
     assert option["candidate_effect"] in pending["available_actions"]
     assert discard["candidate_effect"] in pending["available_actions"]
@@ -4274,7 +4423,12 @@ defmodule NovelApplication.AuthoringAgentTest do
         assert ReadingProjectionService.chapter_directory(work.id) == []
         assert {:ok, slots} = NovelPersistence.WorkStructureRepo.slot_snapshot(work.id)
         assert {:ok, %{volumes: []}} = NovelDomain.WorkStructure.slot_directory(slots)
-        assert [] == NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+        assert [] ==
+                 Enum.filter(
+                   NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                   &(&1["adoption_status"] == "TENTATIVE")
+                 )
 
       mode in [:discussion, :unseen, :return] ->
         refute_received {:work_decisions_changed, ^work_id}
@@ -4288,7 +4442,10 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert chapter.title == "湿信"
 
           assert [resolved] =
-                   NovelPersistence.AdoptionRepository.inbox(work.id).resolved_adoptions
+                   Enum.filter(
+                     NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                     &(&1["adoption_status"] != "TENTATIVE")
+                   )
 
           assert resolved["edited_chapter_title"] == "湿信"
           assert resolved["adopted_effect"]["chapter_title"] == "湿信"
@@ -4976,7 +5133,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     Agent.stop(step_counter)
     assert first.turn_result["status"] == "failed"
     assert first.turn_result["adoption_state"]["pending"] == []
-    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [pending] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert pending["source_tool_result_ref"] == "call-history-proposal"
     assert pending["adoption_status"] == "TENTATIVE"
     assert WorkArchiveService.characters(work.id) == []
@@ -5549,7 +5712,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, turn} = run_turn(%{work_id: work.id, text: "给我三卷和两卷两种备选。"})
     await_idle({work.id, turn.session_id})
     assert %{planned_volumes: nil} = WorkArchiveService.profile(work.id)
-    pending = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    pending =
+      Enum.filter(
+        AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert length(pending) == 2
     accepted = Enum.find(pending, &(&1["payload"] == plan))
     other = Enum.find(pending, &(&1["payload"]["planned_volumes"] == 2))
@@ -5579,7 +5748,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(work.id, "profile")
     assert Map.take(data, Map.keys(plan)) == plan
-    [old] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    [old] =
+      Enum.filter(
+        AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+
     assert Enum.any?(old["available_actions"], &(&1["action_type"] == "discuss_candidate"))
 
     assert {:ok, current} = WorkArchiveService.read(work.id, "pending", 0, ref)
@@ -5815,7 +5990,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert row["name"] == "沈砚" and row["quote"] == "沈砚把旧信收进口袋。"
     assert row["event"] == "沈砚收起了旧信。" and row["chapter_id"] == id
     assert WorkArchiveService.characters(work.id) == []
-    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+
+    assert Enum.filter(
+             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             &(&1["adoption_status"] == "TENTATIVE")
+           ) == []
+
     {:ok, new_session} = NovelApplication.WorkSessionService.create(work.id)
     refute new_session.id == turn.session_id
 
@@ -6007,7 +6187,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                  "items" => [item]
                }
              }
-           ] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+           ] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
 
     assert item["before"] == "重复。"
     assert item["body"] == "新句。"
@@ -6204,7 +6388,12 @@ defmodule NovelApplication.AuthoringAgentTest do
              run_turn(%{work_id: work.id, turn_id: "old-authorization", text: old_text})
 
     await_idle({work.id, first.session_id})
-    [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    [pending] =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
 
     {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
     parent = self()
@@ -6248,7 +6437,12 @@ defmodule NovelApplication.AuthoringAgentTest do
              &(&1.call_id == "b-apply" and &1.content["error_code"] == "author_source_required")
            )
 
-    assert [still] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert [still] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert still["artifact_id"] == pending["artifact_id"]
     assert still["adoption_status"] == "TENTATIVE"
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")

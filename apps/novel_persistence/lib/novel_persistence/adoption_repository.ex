@@ -148,10 +148,7 @@ defmodule NovelPersistence.AdoptionRepository do
       |> CandidateLineage.number_drafts(lineage)
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
-    %{
-      pending_adoptions: pending,
-      resolved_adoptions: resolved
-    }
+    %{deliveries: pending ++ resolved}
   end
 
   defp occupied_reference?(entry, targets_or_work) do
@@ -196,7 +193,10 @@ defmodule NovelPersistence.AdoptionRepository do
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
     # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。
-    case Enum.find(inbox(work_id).pending_adoptions, &(&1["artifact_id"] == artifact_id)) do
+    case Enum.find(
+           inbox(work_id).deliveries,
+           &(&1["artifact_id"] == artifact_id and &1["adoption_status"] == "TENTATIVE")
+         ) do
       %{"artifact_type" => type, "payload" => payload} = entry
       when type in @pending_archive_types and is_map(payload) ->
         {:ok,
@@ -828,7 +828,10 @@ defmodule NovelPersistence.AdoptionRepository do
                      "source_delivered_at" => time,
                      "available_actions" => actions
                    } = offered <-
-                     Enum.find(inbox(work).pending_adoptions, &(&1["artifact_id"] == id)),
+                     Enum.find(
+                       inbox(work).deliveries,
+                       &(&1["artifact_id"] == id and &1["adoption_status"] == "TENTATIVE")
+                     ),
                    true <- is_nil(call) or offered["source_tool_result_ref"] == call,
                    {:ok, delivered, _} <- DateTime.from_iso8601(time),
                    true <-
@@ -932,7 +935,12 @@ defmodule NovelPersistence.AdoptionRepository do
               unless current_question?(work_id, question, current),
                 do: Repo.rollback(:question_changed)
 
-              entry = Enum.find(current.pending_adoptions, &(&1["artifact_id"] == artifact_id))
+              entry =
+                Enum.find(
+                  current.deliveries,
+                  &(&1["artifact_id"] == artifact_id and &1["adoption_status"] == "TENTATIVE")
+                )
+
               committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
 
               result =
@@ -995,7 +1003,8 @@ defmodule NovelPersistence.AdoptionRepository do
     if effects == [] do
       true
     else
-      entries = (inbox || inbox(work_id)).pending_adoptions
+      entries =
+        Enum.filter((inbox || inbox(work_id)).deliveries, &(&1["adoption_status"] == "TENTATIVE"))
 
       Enum.all?(effects, fn effect ->
         Enum.any?(entries, fn entry ->

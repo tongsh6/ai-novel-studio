@@ -117,7 +117,10 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
-  defp pending_candidates(work_id), do: AdoptionRepository.inbox(work_id).pending_adoptions
+  defp pending_candidates(work_id) do
+    AdoptionRepository.inbox(work_id).deliveries
+    |> Enum.filter(&(&1["adoption_status"] == "TENTATIVE"))
+  end
 
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}

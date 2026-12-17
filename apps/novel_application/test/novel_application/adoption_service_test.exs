@@ -69,7 +69,13 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     {:ok, turn} = run_turn(%{work_id: work.id, text: "写第一章"})
     assert turn.turn_result["adoption_state"]["pending"] == []
-    assert [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [pending] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert pending["source_turn_ref"] == turn.turn_id
     art_id = pending["artifact_id"]
 
@@ -165,7 +171,13 @@ defmodule NovelApplication.AdoptionServiceTest do
         payload: %{"name" => "送信人"}
       })
 
-    inbox = fn -> AdoptionRepository.inbox(work.id).pending_adoptions end
+    inbox = fn ->
+      Enum.filter(
+        AdoptionRepository.inbox(work.id).deliveries,
+        &(&1["adoption_status"] == "TENTATIVE")
+      )
+    end
+
     [idea] = inbox.()
 
     action = fn entry, type ->
@@ -292,7 +304,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert turn.turn_result["adoption_state"]["pending"] == []
 
     assert [prose_art, char_art] =
-             NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
 
     accept = Enum.find(prose_art["available_actions"], &(&1["action_type"] == "accept"))
 
@@ -454,7 +469,13 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert_receive {:waiting, worker_a, 2}, 5_000
     assert {_owner, ^run_id} = AuthoringAgent.runtime_owner({work.id, session_id})
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
-    assert [offered_a] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [offered_a] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert offered_a["artifact_id"] == a["artifact_id"]
     assert offered_a["source_tool_result_ref"] == "candidate-a"
 
@@ -477,7 +498,13 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert_receive {:waiting, worker_b, 3}, 5_000
     assert b["artifact_id"] != a["artifact_id"]
     assert {_owner, ^run_id} = AuthoringAgent.runtime_owner({work.id, session_id})
-    assert [offered_b] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [offered_b] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert offered_b["artifact_id"] == b["artifact_id"]
     assert offered_b["source_tool_result_ref"] == "candidate-b"
 
@@ -499,8 +526,9 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert Agent.get(steps, & &1) == 4
 
-    assert %{pending_adoptions: [], resolved_adoptions: resolved} =
-             NovelPersistence.AdoptionRepository.inbox(work.id)
+    assert %{deliveries: deliveries} = NovelPersistence.AdoptionRepository.inbox(work.id)
+    refute Enum.any?(deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+    resolved = Enum.filter(deliveries, &(&1["adoption_status"] != "TENTATIVE"))
 
     assert MapSet.new(resolved, &{&1["artifact_id"], &1["adoption_status"]}) ==
              MapSet.new([{a["artifact_id"], "ACCEPTED"}, {b["artifact_id"], "DISCARDED"}])

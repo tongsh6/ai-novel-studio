@@ -796,9 +796,14 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       |> put_in(["payload", "chapter_id"], "chapter-b")
 
     inbox = AdoptionRepository.inbox_projection([root, a, b, wrong_source, independent])
-    assert length(inbox.pending_adoptions) == 5
-    assert inbox.resolved_adoptions == []
-    groups = Map.new(inbox.pending_adoptions, &{&1["artifact_id"], &1["decision_group_ref"]})
+    assert length(Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))) == 5
+    assert Enum.filter(inbox.deliveries, &(&1["adoption_status"] != "TENTATIVE")) == []
+
+    groups =
+      Map.new(
+        Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE")),
+        &{&1["artifact_id"], &1["decision_group_ref"]}
+      )
 
     assert groups == %{
              "root" => "artifact:root",
@@ -808,7 +813,10 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "independent" => "artifact:independent"
            }
 
-    assert Enum.all?(inbox.pending_adoptions, &(&1["adoption_status"] == "TENTATIVE"))
+    assert Enum.all?(
+             Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE")),
+             &(&1["adoption_status"] == "TENTATIVE")
+           )
   end
 
   test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
@@ -870,7 +878,10 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     records = [original, revised | Enum.drop(records, 2)]
     inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
-    [first, second, third | _] = inbox.pending_adoptions
+
+    [first, second, third | _] =
+      Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+
     refute Map.has_key?(first, "revision_source")
     refute Map.has_key?(third, "revision_source")
 
@@ -880,7 +891,10 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "source_delivered_at" => original["source_delivered_at"]
            }
 
-    entries = WorkArchiveService.pending_entries(inbox.pending_adoptions)
+    entries =
+      WorkArchiveService.pending_entries(
+        Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+      )
 
     pages =
       Stream.unfold(0, fn

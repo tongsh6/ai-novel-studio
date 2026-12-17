@@ -540,7 +540,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {:ok, ^committed} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
     assert Enum.any?(
-             AdoptionRepository.inbox(work.id).pending_adoptions,
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             ),
              &(&1["artifact_id"] == second)
            )
   end
@@ -884,7 +887,13 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {:ok, canon} = WorkArchiveRepo.outline_snapshot(work.id)
     assert canon.main_outline["synopsis"] == "作者确认的新方向"
     assert canon.main_outline["source_ref"] == "artifact:" <> first.artifact["artifact_id"]
-    assert [%{"artifact_id" => unresolved}] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [%{"artifact_id" => unresolved}] =
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
+
     assert unresolved == second.artifact["artifact_id"]
   end
 
@@ -944,7 +953,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
 
       assert [%{"artifact_id" => ^aid, "adoption_status" => "TENTATIVE"}] =
-               AdoptionRepository.inbox(work.id).pending_adoptions
+               Enum.filter(
+                 AdoptionRepository.inbox(work.id).deliveries,
+                 &(&1["adoption_status"] == "TENTATIVE")
+               )
 
       refute Enum.any?(
                InteractionRepo.committed_adoption_decisions(work.id, session.id, [], []),
@@ -1018,9 +1030,16 @@ defmodule NovelApplication.OutlineIntegrationTest do
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
 
       assert [%{"artifact_id" => ^aid, "adoption_status" => "TENTATIVE"}] =
-               AdoptionRepository.inbox(work.id).pending_adoptions
+               Enum.filter(
+                 AdoptionRepository.inbox(work.id).deliveries,
+                 &(&1["adoption_status"] == "TENTATIVE")
+               )
 
-      assert AdoptionRepository.inbox(work.id).resolved_adoptions == []
+      assert Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] != "TENTATIVE")
+             ) == []
+
       assert InteractionRepo.committed_adoption_decisions(work.id, session.id, [], []) == []
     after
       Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
@@ -1053,7 +1072,12 @@ defmodule NovelApplication.OutlineIntegrationTest do
     }
 
     action = persist(work, session, artifact)
-    assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+
+    assert [entry] =
+             Enum.filter(
+               AdoptionRepository.inbox(work.id).deliveries,
+               &(&1["adoption_status"] == "TENTATIVE")
+             )
 
     assert Enum.sort(Enum.map(entry["available_actions"], & &1["action_type"])) ==
              ["discard"]

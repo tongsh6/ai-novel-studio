@@ -50,40 +50,51 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
-         deliveries: present_pending(inbox) ++ inbox.resolved_adoptions
+         deliveries: present_deliveries(inbox)
        }}
     end
   end
 
   # 在实际交付的卷稿上对照上一版（含已提交手改）和最初交付。只给界面变化处，不改原件。
-  defp present_pending(inbox) do
-    prior = Map.new(inbox.resolved_adoptions, &{"artifact:" <> &1["artifact_id"], &1})
+  defp present_deliveries(inbox) do
+    prior =
+      inbox.deliveries
+      |> Enum.reject(&(&1["adoption_status"] == "TENTATIVE"))
+      |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
 
-    Enum.map(inbox.pending_adoptions, fn entry ->
-      entry = AuthorActionInput.standalone(entry)
-
-      with %{
-             "artifact_type" => "outline",
-             "draft_origin" => root,
-             "revision_source" => %{"artifact_ref" => ref}
-           } <- entry,
-           %{"chapters" => first} <-
-             NovelDomain.OutlineProposal.volume_plan(get_in(prior, [root, "payload"])),
-           %{"chapters" => previous} <-
-             get_in(prior, [ref, "edited_volume_plan"]) ||
-               NovelDomain.OutlineProposal.volume_plan(get_in(prior, [ref, "payload"])),
-           %{"chapters" => current} <- NovelDomain.OutlineProposal.volume_plan(entry["payload"]) do
-        changes =
-          for {{a, b, c}, i} <- Enum.with_index(Enum.zip([first, previous, current])),
-              a != c or b != c,
-              into: %{},
-              do: {Integer.to_string(i), marked_text(a, b, c)}
-
-        Map.put(entry, "volume_changes", changes)
+    Enum.map(inbox.deliveries, fn entry ->
+      if entry["adoption_status"] != "TENTATIVE" do
+        entry
       else
-        _ -> entry
+        present_pending_entry(entry, prior)
       end
     end)
+  end
+
+  defp present_pending_entry(entry, prior) do
+    entry = AuthorActionInput.standalone(entry)
+
+    with %{
+           "artifact_type" => "outline",
+           "draft_origin" => root,
+           "revision_source" => %{"artifact_ref" => ref}
+         } <- entry,
+         %{"chapters" => first} <-
+           NovelDomain.OutlineProposal.volume_plan(get_in(prior, [root, "payload"])),
+         %{"chapters" => previous} <-
+           get_in(prior, [ref, "edited_volume_plan"]) ||
+             NovelDomain.OutlineProposal.volume_plan(get_in(prior, [ref, "payload"])),
+         %{"chapters" => current} <- NovelDomain.OutlineProposal.volume_plan(entry["payload"]) do
+      changes =
+        for {{a, b, c}, i} <- Enum.with_index(Enum.zip([first, previous, current])),
+            a != c or b != c,
+            into: %{},
+            do: {Integer.to_string(i), marked_text(a, b, c)}
+
+      Map.put(entry, "volume_changes", changes)
+    else
+      _ -> entry
+    end
   end
 
   defp marked_text(first, previous, current) do

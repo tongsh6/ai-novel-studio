@@ -126,7 +126,12 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert_receive {:turn_result, %{"status" => "completed"}}, 5000
 
     actions = fn ->
-      [pending] = AdoptionRepository.inbox(w).pending_adoptions
+      [pending] =
+        Enum.filter(
+          AdoptionRepository.inbox(w).deliveries,
+          &(&1["adoption_status"] == "TENTATIVE")
+        )
+
       pending["available_actions"]
     end
 
