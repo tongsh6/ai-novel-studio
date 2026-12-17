@@ -904,7 +904,14 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - 成功后 `open_author_question_turn_results` 只剩新题 `question:q_mxrokr7o_42`，`question_wait` 也指新题，旧题 `q_mxrokbcw_29` 已不在开放列表。**此前整卷场里主输入文字路径的旧题残留未复现**（本轮为三章短大纲）。之前失败场次仍作样本保留，不等同已定位的产品缺陷。本轮无代码或契约改动。
 - 回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP4 的换会话回查、整卷三轮修改与改回初稿、跨会话分支对照、主输入文字「继续讨论」复核均已做（最后一项未复现旧题残留）；仍欠跨会话旧写权限的独立反例。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
+<a name="p1-cp4-old-author-input"></a>
+
+**2026-12-17 CP4 跨会话旧 author_input 不能授权新会话采纳（直接产品测试）。** 提交 `608f064b` 在 `apps/novel_application/test/novel_application/authoring_agent_test.exs` 补用例。回合 A（`turn_id: old-authorization`）在 `propose_world_setting` 后留下一条 `TENTATIVE` 候选；在同一作品上用 `WorkSessionService.create` 新建会话 B。B 的模型返回调用 `apply_author_answer(accept)`，故意携带 A 的 `author_input_ref: author_input:old-authorization`、A 的完整原话 `decision_quote` 和真实候选 ref。
+
+- 应用回 `author_source_required`，候选仍 `TENTATIVE`，`WorkArchiveService.read(work.id, "rules")` 仍为空。这是 `AuthorInput.committed` 按当前会话的真实供给与 `InteractionRepo.author_submission({work, session}, turn)` 核对的结果：旧会话引用不进入当前会话的授权来源。
+- 该判定是**直接产品测试**，不是真实 Tauri 实窗；没有额外造模型提示或生产特判。`authoring_agent_test.exs` 92 项通过，全量 8 app 646 项通过（`artifacts/cp4-old-author-input-backend.log`）；严格编译、格式、环与架构检查通过。无生产代码改动。
+
+**接续。** CP4 已核换会话回查、整卷三轮修改与改回初稿、跨会话分支对照、主输入文字「继续讨论」复核及旧 author_input 不能授权新会话采纳；后续按 NEXT 转 CP5 连续创作。CP3 未单验的已有结果／部分相同分支保留跟踪；CP4 保留 CP1、CP2 条件场景沿原判据回归。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
