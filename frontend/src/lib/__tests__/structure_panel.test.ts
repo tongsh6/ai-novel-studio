@@ -28,7 +28,6 @@ describe("ArchiveDrawer", () => {
               artifact_type: "prose_fragment",
               title: "第一章候选",
               adoption_status: "TENTATIVE",
-              requires_adoption: true,
               payload: { body: "正文预览" },
               source_interaction_id: "row-1",
               source_session_id: "session-1",

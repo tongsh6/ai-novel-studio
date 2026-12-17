@@ -26,7 +26,6 @@ export const ArtifactAdoptionEntrySchema = z
     artifact_type: z.string(),
     title: z.string().optional(),
     adoption_status: CandidateStatusSchema,
-    requires_adoption: z.boolean(),
     revision_base: z.string().nullable().optional(),
     supersedes_artifact_id: z.string().nullable().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),

@@ -133,7 +133,6 @@ describe("ComposerDock live questions", () => {
         source_delivered_at: "2026-12-15T01:00:00Z",
         decision_group_ref: "artifact:draft",
         available_actions: [effect],
-        requires_adoption: true,
         payload: { body: "沈砚站在渡口，望着江面。" },
       }],
     ]);

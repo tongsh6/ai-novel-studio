@@ -27,7 +27,6 @@ function entry(id: string, status: AdoptionInboxEntry["adoption_status"]): Adopt
     decision_group_ref: "artifact:" + id,
     artifact_type: "world_setting",
     adoption_status: status,
-    requires_adoption: true,
     source_interaction_id: "row:" + id,
     source_session_id: "s1",
     source_turn_ref: "turn:" + id,

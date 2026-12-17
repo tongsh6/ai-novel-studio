@@ -204,7 +204,6 @@ describe("ConversationTimeline source handoff", () => {
       decision_group_ref: "artifact:artifact-a",
       artifact_type: "prose_fragment",
       adoption_status: "TENTATIVE",
-      requires_adoption: true,
       source_interaction_id: delivery.interactionId,
       source_session_id: "session-1",
       source_turn_ref: "turn-1",

@@ -1793,7 +1793,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp available_actions(
          result,
-         %{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry,
+         %{"adoption_status" => "TENTATIVE"} = entry,
          turn_id
        ) do
     actions =

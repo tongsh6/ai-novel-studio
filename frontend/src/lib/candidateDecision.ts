@@ -222,7 +222,7 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const staleProse = reason === DiscussionReason.prose_base_changed;
   const direct = (action?: AdoptionAction) => action && !action.discussion_reason ? action : undefined;
   const executionUnavailable = entry.adoption_status === CandidateStatus.TENTATIVE &&
-    entry.requires_adoption && (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
+    (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
   return {

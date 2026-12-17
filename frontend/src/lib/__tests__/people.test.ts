@@ -17,7 +17,6 @@ function draft(id: string, name: string, target?: string) {
     artifact_type: "character_seed",
     title: name,
     adoption_status: "TENTATIVE",
-    requires_adoption: true,
     decision_group_ref: "artifact:" + id,
     source_interaction_id: "row",
     source_session_id: "session",

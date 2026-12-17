@@ -12,7 +12,6 @@ const candidate: AdoptionInboxEntry = {
   artifact_type: "prose_fragment",
   title: "第一章 寒夜",
   adoption_status: "TENTATIVE",
-  requires_adoption: true,
   source_interaction_id: "row-1",
   source_session_id: "session-1",
   source_turn_ref: "turn-1",

@@ -1045,7 +1045,6 @@ defmodule NovelApplication.AgentTools do
       "artifact_type" => artifact_type,
       "title" => title,
       "adoption_status" => AdoptionStatus.tentative(),
-      "requires_adoption" => true,
       "source_turn_ref" => context.turn_id,
       "source_tool_result_ref" => call_id,
       "payload" => args

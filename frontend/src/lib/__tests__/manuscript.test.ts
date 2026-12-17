@@ -18,7 +18,6 @@ function draft(id: string, group = "first") {
     title: "秤",
     draft_number: Number(id),
     draft_origin: group,
-    requires_adoption: true,
     adoption_status: "TENTATIVE",
     source_session_id: "s",
     source_turn_ref: id,
