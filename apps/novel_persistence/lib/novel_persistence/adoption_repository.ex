@@ -50,8 +50,6 @@ defmodule NovelPersistence.AdoptionRepository do
   @tentative AdoptionStatus.tentative()
   @decision_actions AuthorActionInput.decision_types()
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
-  @attention_actions CandidateAttention.actions()
-  @close_action CandidateAttention.closing_action()
   @closed_reason CandidateAttention.closed_reason()
   @occupied_reason CandidateAttention.occupied_reason()
   @structured_creative_types ["character_seed", "world_setting"]
@@ -1011,10 +1009,7 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp decide_current(work_id, session_id, action, origin) do
-    with {:ok, session} <- author_session(work_id, session_id),
-         true <-
-           (field(action, :action_type) not in @attention_actions or session.status == "ACTIVE") ||
-             {:error, :session_read_only} do
+    with {:ok, session} <- author_session(work_id, session_id) do
       case replay_discussion(work_id, session_id, action) do
         :new ->
           type = field(action, :action_type)
@@ -1034,9 +1029,6 @@ defmodule NovelPersistence.AdoptionRepository do
 
             type == AuthorActionInput.remove_empty_chapter_type() ->
               correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
-
-            type == @close_action ->
-              close_selected(work_id, session_id, InteractionRepo.stringify_keys(action))
 
             true ->
               decide_artifact(work_id, session_id, action, origin)
@@ -1179,7 +1171,7 @@ defmodule NovelPersistence.AdoptionRepository do
     action_type = field(action, :action_type)
 
     with true <-
-           action_type in (@decision_actions ++ @discussion_actions ++ @attention_actions) ||
+           action_type in (@decision_actions ++ @discussion_actions) ||
              {:error, :unsupported_action_type},
          true <-
            (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
@@ -1189,13 +1181,7 @@ defmodule NovelPersistence.AdoptionRepository do
          true <- row.turn_id == source_turn_ref || {:error, :adoption_source_changed} do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
-      entry =
-        if action_type in @attention_actions do
-          Enum.find(inbox(work_id).pending_adoptions, &(&1["artifact_id"] == artifact_id)) ||
-            entry
-        else
-          current_candidate(work_id, entry, action_type)
-        end
+      entry = current_candidate(work_id, entry, action_type)
 
       entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
 
@@ -1210,9 +1196,6 @@ defmodule NovelPersistence.AdoptionRepository do
 
         is_map(entry["character_confirmation"]) ->
           {:error, :adoption_action_unavailable}
-
-        action_type in @attention_actions ->
-          decide_attention(work_id, session_id, entry, action, receipt)
 
         is_nil(offered) ->
           {:error, :adoption_action_unavailable}
@@ -1265,90 +1248,14 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # 每份旧稿都须有指向同一方案的真实动作。一次读快照、一次事务，
-  # 任何一份已变化，外层决定事务回滚本次选择，不影响采纳本身。
-  defp close_selected(work_id, session_id, action) do
-    extra = Map.get(action, "also_close", [])
-
-    if is_list(extra) and is_map(action["solution"]) do
-      originals = Map.new(inbox(work_id).pending_adoptions, &{&1["artifact_id"], &1})
-      selected = [action | extra]
-      targets = MapSet.new(selected, &field(&1, :target_ref))
-
-      if MapSet.size(targets) == length(selected) do
-        Enum.reduce_while(selected, {:ok, nil}, fn choice, {:ok, first} ->
-          id = field(choice, :target_ref)
-          turn = field(choice, :source_turn_ref)
-
-          with %{"source_turn_ref" => ^turn} = entry <- originals[id],
-               close = Map.merge(choice, Map.take(action, ["action_type", "solution"])),
-               receipt = %{source_turn_ref: turn, target_artifact_ref: id},
-               {:ok, result} <-
-                 decide_attention(
-                   work_id,
-                   session_id,
-                   entry,
-                   close,
-                   receipt
-                 ) do
-            combined =
-              if first,
-                do: %{first | duplicate: first.duplicate and result.duplicate},
-                else: result
-
-            {:cont, {:ok, combined}}
-          else
-            {:error, _} = error -> {:halt, error}
-            _ -> {:halt, {:error, :adoption_action_unavailable}}
-          end
-        end)
-      else
-        {:error, :adoption_action_unavailable}
-      end
-    else
-      {:error, :adoption_action_unavailable}
-    end
-  end
-
   defp current_candidate(work_id, entry, action_type) do
-    source = CandidateVersion.source(entry)
-    previous = InteractionRepo.candidate_attentions(work_id, source.ref)[source.ref]
-    choice = CandidateAttention.load(source, previous)
-
-    cond do
-      CandidateAttention.closed?(choice) ->
-        CandidateAttention.present(choice, reference_projection(entry, @closed_reason), [])
-
-      action_type == "discuss_candidate" and occupied_reference?(entry, work_id) ->
-        reference_projection(entry)
-
-      true ->
-        entry
+    if action_type == "discuss_candidate" and occupied_reference?(entry, work_id) do
+      reference_projection(entry)
+    else
+      entry
     end
   end
 
-  defp decide_attention(work_id, session_id, entry, action, receipt) do
-    case CandidateAttention.decide(entry, InteractionRepo.stringify_keys(action)) do
-      {:replayed, prior} ->
-        {:ok, Map.merge(receipt, CandidateAttention.receipt(prior, prior.decision_ref, true))}
-
-      {:ok, choice} ->
-        with {:ok, decision} <-
-               InteractionRepo.record_candidate_attention(work_id, session_id, choice) do
-          {:ok,
-           Map.merge(
-             receipt,
-             CandidateAttention.receipt(choice, "interaction:" <> decision.id, false)
-           )}
-        end
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  # 一次读取当前正式作品，预告每份模型人物和设定的采纳意图如何处理。
-  # 只读投影不授予写入资格，点击时仍由裁决事务复核。
   defp project_creative_reviews(entries, work_id) do
     {projected, _} =
       Enum.map_reduce(entries, nil, fn entry, current ->
