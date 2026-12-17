@@ -32,6 +32,7 @@
 |---|---|
 | work / session / run / author input | 现实际作用域及 canonical 作者消息来源；工具不允许模型重填 scope |
 | main_outline:<work_id> | 真实 Work 派生的唯一全书规划地址，未立纲也可定位真实缺席 |
+| volume_plan:<id> | 全书大纲中的一卷分章规划。可先于目录存在，按规划节点读取，不能拿来定位真实卷章或写正文 |
 | volume:<id> / chapter:<id> | 现稳定卷章主键；volume_blueprint:<id> 表示该卷设计材料，章设计与正文共享章身份但材料类型不同 |
 | plot_point:<id> / revelation:<id> / scene_plan:<id> | 34 §4.3 的实际独立持久规划条目；作品及父容器不可混绑，不以标题/序位作为身份 |
 | call_id / observation:<call_id> | 现实际原生交换身份及真实 observation；以 canonical 的 run_id/run_sequence、call_id 和实际 provider_call_ref 回查，不另建请求 ID；不能以猜中 ref 或相同文字代替实际读取 |
@@ -40,6 +41,8 @@
 | 工具 schema_version / 候选 payload.schema_version | 真实采用的工具契约及持久候选解释形态，不等于材料版本；沿 RequestIR.tool_call_block 的现版本字段，拟 propose_outline/v2；已实施卷章档案读取 read_archive/v2，新增 outline/target_ref 时推进至 read_archive/v3；若原文登记入口改变同批明确其实际版本。由实际工具定义与实际发送请求派生，不由模型填、不使用默认 tools/v1 掩盖新语义。候选独立读取须带 app 生成的 outline-candidate/v2，旧记录保持原版本/未知，不补写历史 |
 
 已有对象 ref 可以由模型从本次实际供应的材料选择，APP 分配所有新身份（主线规划单例除外，按真实 Work 派生）。候选的所有拟创建卷/章与规划条目 UUID 在闭合交换提交前产生，并在既有 artifact payload 原子持久保存；失败未提交不产生可回查候选。候选中的新 ref 只表示明确拟创建的对象，不授予正式设计/目录读取资格；作者采纳以同一 ID 实际物化，不再分配替代 ID。后续修改引用正式采纳的 ref；若候选尚未采纳或已舍弃，不能借其拟创建身份操作 canon。无必要新 ID 不造，实际身份来自现 owner。
+
+**整卷大纲的作用域。** [整卷一次确认](VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)沿用 `propose_outline`。独立的 `volume_plan` 在 `main_outline.volume_plans` 内写一项设计。外层标题仅标识本次交付，卷名和有序章纲由规划自身保存。完整稿提供卷名与章纲，修改正式规划还须指定已读取的目标。修订尚未采用的稿件须引用本会话实际交付的原稿，按该稿从 1 开始的序号提交改动。应用以上版及已发送手改为底稿保留其余内容。序号仅对这一稿有效，不派生目录、正式章号或正文。整卷需要一次确认时在 `volume_plan` 内提供 `after_answer`，由同一事务交付和登记。作者手改随本题答复或主对话显式引用传递，讨论不写作品。
 
 **模型输入（同一有限业务结构）**
 
