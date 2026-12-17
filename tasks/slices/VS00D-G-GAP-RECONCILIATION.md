@@ -887,7 +887,15 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **改回初稿与下一轮。** 第 4、5 轮误引了上一场的第一稿句子，只是又一次修改，不算改回。第 6 轮按这次最初的 ch3 原文「阿遥在自家老屋醒来，外婆已下葬……」改回，逐字等于本轮首稿，`volume_changes` 的 ch3 全为 `current`。第 7 轮仅微调 ch12 后，`volume_changes` 只剩 `[12,18]`，ch3 不再标记（恢复普通）。前后 `revision_source` 连续、旧候选逐轮转 resolved，每轮只留一个 pending；第 7 轮后 pending 1、开放题 1（未再采纳）。见 `state-round6/7.json` 与 `verify.json`。
 - **与失败场次对照。** 上一场 `p1-cp4-volume-rounds` 用主输入文字“继续讨论+改稿”作答后，旧题留在列表、模型转向全量 `chapters` 和 `ask_author`/`read_prose_candidate` 误路而失败；本场点可见的「继续讨论」选项后这些现象没有再出现。不能据此判定主输入文字路径是否有产品缺陷，前一失败样本保留。本轮无代码或契约改动。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP4 已核新会话回查既有规则与人物、整卷三轮修改与改回初稿（点击「继续讨论」路径通过）；仍欠跨会话旧写权限、分支对照，以及主输入文字“继续讨论”路径是否仍有旧题残留的产品核查。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
+<a name="p1-cp4-branches"></a>
+
+**2026-12-17 CP4 跨会话两条独立分支回查与单独采纳。** 基线 `57952c01`。合成作品《雾渡旧钟》`02f3589e-…`；先有预置的 `TENTATIVE` 两条互不相干待选（`art_mxrogays_a`「大潮白灯」= 每逢大潮，渡船挂白灯笼；`art_mxrogayp_8`「大潮红灯」= 每逢大潮，渡船挂红灯笼，均为 `world_rule`）。同作品新会话「分支回查」`f53975a7-…`，Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp4-branches/`；R1–R9 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **只读引用不写。** 新会话只问“之前给我留过两条关于大潮挂灯的设定，都是什么？先只把两条原文并列念给我听，不要采纳或舍弃。”R1–R4 `read_archive` 后并列原文，确认未采纳/舍弃；前后 `pending 2`、`memory_items 1`、开放题 0 均不变，没有借用旧会话里的动作或授权。
+- **只采纳一条。** 作者随后明确“我选「大潮红灯」这条。只采纳它，另一条「大潮白灯」先留着，不要舍弃。”R5–R9 采纳红灯 `art_mxrogayp_8` → `ACCEPTED`，`memory:4c8390d2-…`、`WORLD_RULE`；正式 `memory_items` 1→2。白灯仍 `pending`、`adoption_status=TENTATIVE`，未连带舍弃；`openQ 0`。见 `03-adopt-one.png`、`state-after-query.json`、`state-after-adopt-one.json`、`verify.json`。
+- **范围与回收。** 本轮核的是跨会话读分支、只读不写、明确选一支后另一支保留；没有单独构造“拿旧 author_input 引用当授权”的反例，也未验证主输入文字“继续讨论”的旧题残留。无代码或契约改动。后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP4 已核新会话回查、整卷三轮修改与改回初稿、跨会话两条独立分支的回查与单独采纳；仍欠旧写权限的独立反例和主输入文字“继续讨论”路径的旧题残留核查。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
