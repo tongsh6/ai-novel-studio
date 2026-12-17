@@ -11,7 +11,7 @@ const CandidateStatusSchema = z.enum([
       "ARCHIVED",
     ]);
 const CandidateFocusSchema = z.enum(["prose_creation_target_occupied", "author_resolved_by_successor"]);
-const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate", "close_candidate", "join_revision", "separate_revision"]);
+const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]);
 export const CandidateStatus = CandidateStatusSchema.enum;
 export const CandidateFocus = CandidateFocusSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
@@ -258,14 +258,6 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   draft_number: z.number().int().positive().optional(),
   draft_origin:z.string().min(1).optional(),
   attention_reason: CandidateFocusSchema.optional(),
-  author_attention: z.object({
-    action_id: z.string(),
-    action_type: CandidateActionSchema.extract(["close_candidate", "join_revision", "separate_revision"]),
-    solution: AdoptedSolutionSchema.optional(),
-    revision: z.number().int().positive(),
-    decision_ref: z.string(),
-    session_id: z.string(),
-  }).optional(),
   revision_source: DraftSourceSchema.optional(),
   discussion_source: DraftSourceSchema.optional(),
   comparison_source: DraftSourceSchema.optional(),
@@ -755,16 +747,6 @@ const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
     action_type: z.literal(CandidateAction.discuss_candidate),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: AuthorEditSchema.optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.enum([CandidateAction.join_revision, CandidateAction.separate_revision]),
-    payload: z.undefined().optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.close_candidate),
-    solution: AdoptedSolutionSchema,
-    also_close: AdoptionActionSchema.shape.also_close,
-    payload: z.undefined().optional(),
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal(CandidateAction.discard),

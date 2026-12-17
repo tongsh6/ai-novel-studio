@@ -98,38 +98,6 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("修改后采纳");
   });
 
-  it("shows the explicit adopted solution choice and preserves the closed original", () => {
-    const solution = {
-      artifact_ref: "artifact:new", title: "新方案", decision_ref: "interaction:adopted",
-      source_delivered_at: "2026-12-11T12:00:00Z",
-    };
-    const close = {
-      action_id: "close_candidate:art-1", action_type: "close_candidate" as const,
-      target_ref: candidate.artifact_id, source_turn_ref: candidate.source_turn_ref,
-      enabled: true as const, solution,
-    };
-    expect(markup([{ ...candidate, available_actions: [...candidate.available_actions, close] }]))
-      .toContain("结束原事项");
-    const closed: AdoptionInboxEntry = {
-      ...candidate, attention_reason: "author_resolved_by_successor",
-      author_attention: {
-        action_id: close.action_id, action_type: "close_candidate",
-        revision: 1, decision_ref: "interaction:closure", session_id: "session-1", solution,
-      },
-      available_actions: [{
-        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
-        target_ref: candidate.artifact_id, source_turn_ref: candidate.source_turn_ref, enabled: true,
-      }],
-    };
-    const html = markup([closed]);
-    expect(html).toContain("事项已结束");
-    expect(html).toContain("新方案");
-    expect(html).toContain("雪落无声。");
-    expect(html).toContain("重新讨论");
-    expect(html).not.toContain("创建本章正文。");
-    expect(html.match(/<button\b/g)).toHaveLength(1);
-  });
-
   it("groups actual revision siblings without hiding independent decisions and keeps occupied references discussion-only", () => {
     const sibling: AdoptionInboxEntry = {
       ...candidate,
@@ -204,21 +172,6 @@ describe("AdoptionCards", () => {
     expect(html).toContain("她欠一笔旧债。");
     expect(html).toContain("讨论《阿芦》时提出，单独考虑");
     expect(html).not.toContain("3 个版本");
-  });
-
-  it("追问后只有作者能决定是否一起比较，原件仍可对照", () => {
-    const item = AdoptionInboxEntrySchema.parse({
-      ...candidate,
-      comparison_source: { artifact_ref: "artifact:prior", title: "阿芦" },
-      available_actions: [{
-        ...candidate.available_actions[0], action_type: "join_revision", action_id: "link",
-      }],
-    });
-    const html = markup([item]);
-    expect(html).toContain("一起比较");
-    expect(html).toContain("可对照《阿芦》");
-    expect(html).not.toContain("修订自");
-    expect(markup([item], true)).not.toContain("<button");
   });
 
   it("人物提案之后规则变化，先说明还要讨论，作者仍能修改小传", () => {

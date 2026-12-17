@@ -2,8 +2,6 @@
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { useId, useState, type RefObject } from "react";
-import type { OriginalOffer } from "../../lib/authorDecision";
-import { OriginalDraftsAction, OriginalDraftsNotice } from "../shared/OriginalDrafts";
 
 import { Send, Square } from "lucide-react";
 import type {
@@ -38,8 +36,6 @@ export interface ComposerDockProps {
   creationTarget: CreationTarget | null;
   onInputChange: (value: string) => void;
   statusNotice: string | null;
-  originals?: OriginalOffer[];
-  onCloseOriginals?: (selection: OriginalOffer[]) => void;
   runtimeNotice: string | null;
   onDismissStatusNotice: () => void;
   waitingForAnswer?: boolean;
@@ -82,8 +78,6 @@ export function ComposerDock({
   creationTarget,
   onInputChange,
   statusNotice,
-  originals = [],
-  onCloseOriginals,
   runtimeNotice,
   onDismissStatusNotice,
   openQuestions,
@@ -111,12 +105,7 @@ export function ComposerDock({
     : compactionState?.operation_result
       ? WORKBENCH.compactSessionResults[compactionState.operation_result]
       : null;
-  const review = statusNotice && originals.length > 0 ? onCloseOriginals : undefined;
-  const notice = review ? (
-    <OriginalDraftsNotice offers={originals} />
-  ) : (
-    (statusNotice ?? compactionNotice ?? runtimeNotice)
-  );
+  const notice = statusNotice ?? compactionNotice ?? runtimeNotice;
   const positionHint = creationTarget
     ? WORKBENCH.creationPositionHint(creationTarget.relative_position)
     : null;
@@ -211,7 +200,6 @@ export function ComposerDock({
         {notice && (
           <Banner
             tone={runtimeNotice && !statusNotice ? "danger" : "info"}
-            action={review ? <OriginalDraftsAction offers={originals} onClose={review} /> : null}
             onDismiss={statusNotice ? onDismissStatusNotice : undefined}
             dismissLabel={COMMON.dismissNotice}
           >

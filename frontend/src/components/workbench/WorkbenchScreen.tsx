@@ -36,7 +36,7 @@ import {
 } from "../../lib/works";
 import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
-import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../../lib/authorDecision";
+import { submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
@@ -80,7 +80,7 @@ export function WorkbenchScreen() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [compactionExpanded, setCompactionExpanded] = useState(false);
   const [followLatestRequest, setFollowLatestRequest] = useState(0);
-  const [statusNotice, setStatusNotice] = useState<string | { message: string; adoptedId: string } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Work management dialogs
   const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
@@ -190,9 +190,7 @@ export function WorkbenchScreen() {
     change: manuscripts.changeEdit,
     discussionBlock,
   };
-  const originals = statusNotice && typeof statusNotice !== "string" && factsReady && !readOnlySession
-    ? closuresAfterAdoption(pendingAdoptions, statusNotice.adoptedId, editing.draftFor) : [];
-  const notice = typeof statusNotice === "string" ? statusNotice : statusNotice?.message ?? null;
+  const notice = statusNotice;
 
   // A directory correction must reconcile even if the drawer closes. This is
   // the same authoritative TOC query as the drawer, not another projection.
@@ -528,9 +526,7 @@ export function WorkbenchScreen() {
         manuscripts.clearEdit(action.target_ref,editedContent);
       }
       if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
-        setStatusNotice(feedback.resolved === "adopted"
-          ? { message: feedback.notice, adoptedId: action.target_ref }
-          : feedback.notice);
+        setStatusNotice(feedback.notice);
         if (feedback.resolved && manuscripts.reading==="artifact:"+action.target_ref) manuscripts.open();
         if(feedback.followDiscussion){
           manuscripts.open();
@@ -731,8 +727,6 @@ export function WorkbenchScreen() {
             creationTarget={activeTarget}
             onInputChange={setInputText}
             statusNotice={notice}
-            originals={originals}
-            onCloseOriginals={(selected) => void handleAuthorDecision(closeOriginals(selected))}
             runtimeNotice={runtime.runtimeNotice}
             onDismissStatusNotice={() => setStatusNotice(null)}
             openQuestions={openQuestions}

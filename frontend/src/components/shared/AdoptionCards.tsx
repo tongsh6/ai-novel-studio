@@ -104,8 +104,8 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const {
-    header: { statusLabel, typeLabel, tone, closed }, fulfillment,
-    actions: { edit, discuss, discussEdit, comparison, closureActions, joining },
+    header: { statusLabel, typeLabel, tone }, fulfillment,
+    actions: { edit, discuss, discussEdit },
     staleCharacter, staleSetting, pending, notice, proseNotice,
     executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
     replacement, body, items, formatting, isProse, materials, editValue,
@@ -133,17 +133,6 @@ function AdoptionCard({
       {fulfillment && <div className={styles.effect}>{fulfillment}</div>}
       {onReview && entry.draft_number && <Button size="sm" variant="ghost" onClick={()=>onReview(entry)}>{MATERIALS.original}</Button>}
       <DraftOrigin entry={entry} sources={draftSources} />
-      {comparison && draft === null && (
-        <div className={styles.actions}>
-          <Button variant="secondary" size="sm" disabled={actionInProgress} onClick={() => onAction?.(comparison)}>
-            {joining ? WORKBENCH.joinRevision : WORKBENCH.separateRevision}
-          </Button>
-        </div>
-      )}
-      {closed && entry.author_attention?.solution && (
-        <div className={styles.effect}>{WORKBENCH.adoptionClosedEffect(entry.author_attention.solution.title,
-          entry.author_attention.solution.source_delivered_at)}</div>
-      )}
       {proseNotice && <div className={styles.effect}>{proseNotice}</div>}
       {hasReservation && <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>}
       {notice && <div className={styles.effect}>{notice}</div>}
@@ -260,7 +249,7 @@ function AdoptionCard({
             </div>
           )}
           {discuss && editing?.discussionBlock && <div className={styles.effect}>{editing.discussionBlock}</div>}
-          {(edit || discuss || closureActions.length > 0) && (
+          {(edit || discuss) && (
             <div className={styles.actions}>
               {edit && (
                 <Button
@@ -284,12 +273,6 @@ function AdoptionCard({
                   {WORKBENCH.adoptionDiscussCandidate}
                 </Button>
               )}
-              {closureActions.map((action) => (
-                <Button key={action.action_id} variant="secondary" size="sm"
-                  disabled={actionInProgress} onClick={() => onAction?.(action)}>
-                  {WORKBENCH.adoptionCloseWith(action.solution!.title, action.solution!.source_delivered_at)}
-                </Button>
-              ))}
             </div>
           )}
         </>

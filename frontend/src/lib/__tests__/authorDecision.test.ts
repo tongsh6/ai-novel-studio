@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
-import { closuresAfterAdoption, closeOriginals, submitAuthorDecision } from "../authorDecision";
+import { submitAuthorDecision } from "../authorDecision";
 import { WORKBENCH } from "../copy";
 import { workTocQuery } from "../readingProjectionQuery";
 import type {
@@ -172,77 +172,6 @@ const ack = (status: "adopted" | "discarded" | "corrected") => ({
 });
 
 describe("author decision wait follows real scoped facts", () => {
-  it("recovers the exact closed-original receipt and never reports it as adoption", async () => {
-    const { w, client, start, setServer } = setup();
-    const solution = { artifact_ref: "artifact:new", title: "新方案",
-      decision_ref: "interaction:adopted", source_delivered_at: "2026-12-11T12:00:00Z" };
-    const close = { ...action("a", "close_candidate"), solution };
-    const original = { ...entry("a", "TENTATIVE"), title: "同名", available_actions: [close] };
-    const other = { ...entry("b", "TENTATIVE"), title: "同名" };
-    expect(closuresAfterAdoption([other, original], "new", () => undefined)).toEqual([{ original, action: close }]);
-    expect(closuresAfterAdoption([other, original], "b", () => undefined)).toEqual([]);
-    const result = start(close);
-    expect(w.actionFrames()[0].payload).toMatchObject({ action: {
-      action_id: close.action_id, action_type: close.action_type,
-      target_ref: close.target_ref, source_turn_ref: close.source_turn_ref, solution,
-    } });
-    expect(w.actionFrames()[0].payload).not.toHaveProperty("action.enabled");
-    w.disconnect();
-    await Promise.resolve();
-    const current = snapshot();
-    current.inbox_pending_adoptions[0] = {
-      ...current.inbox_pending_adoptions[0],
-      attention_reason: "author_resolved_by_successor",
-      author_attention: { action_id: close.action_id, action_type: "close_candidate",
-        revision: 1, decision_ref: "interaction:closure", session_id: "s1", solution },
-    };
-    current.inbox_current_decision_count = 1;
-    setServer(current);
-    w.rejoin();
-    await refreshSessionFacts(client, "w1");
-    expect(await result).toEqual({
-      notice: WORKBENCH.adoptionClosedNotice,
-      followDiscussion: false,
-    });
-    expect(w.actionFrames()).toHaveLength(1);
-  });
-
-  it.each([true, false])("只收起作者选中的原稿，重连须核对全部回执（完整 %s）", async (complete) => {
-    const { w, client, start, setServer } = setup();
-    const solution = { artifact_ref: "artifact:final", title: "阿芦",
-      decision_ref: "interaction:adopted", source_delivered_at: "2026-12-11T12:00:00Z" };
-    const originals = ["parent", "root", "editing", "branch"].map((id) => ({
-      ...entry(id, "TENTATIVE"), title: "阿芦",
-      available_actions: id === "branch" ? [] : [{ ...action(id, "close_candidate"), solution }],
-    }));
-    const offers = closuresAfterAdoption(originals, "final", (id) => id === "editing" ? "" : undefined);
-    expect(offers.map(({ original }) => original.artifact_id)).toEqual(["parent", "root"]);
-    const single = closeOriginals([offers[1]]);
-    expect(single.target_ref).toBe("root");
-    expect(single.also_close).toBeUndefined();
-    const result = start(closeOriginals(offers));
-    expect(w.actionFrames()[0].payload).toMatchObject({ action: {
-      target_ref: "parent", solution,
-      also_close: [{ target_ref: "root", source_turn_ref: "turn:root", action_id: "close_candidate:root" }],
-    } });
-    w.disconnect();
-    await Promise.resolve();
-    const current = snapshot();
-    current.inbox_pending_adoptions = offers.map(({ original, action }, index) => complete || index === 0
-      ? { ...original, available_actions: [], attention_reason: "author_resolved_by_successor",
-        author_attention: { action_id: action.action_id, action_type: "close_candidate", solution,
-          revision: 1, decision_ref: "interaction:" + index, session_id: "s1" } }
-      : original);
-    setServer(current);
-    w.rejoin();
-    await refreshSessionFacts(client, "w1");
-    expect(await result).toEqual({
-      notice: complete ? WORKBENCH.adoptionClosedNotice : WORKBENCH.adoptionUnknownNotice,
-      followDiscussion: false,
-    });
-    expect(w.actionFrames()).toHaveLength(1);
-  });
-
   it("receives a dialogue handoff without treating the still-pending candidate as adopted", async () => {
     const { w, start } = setup();
     const result = start({

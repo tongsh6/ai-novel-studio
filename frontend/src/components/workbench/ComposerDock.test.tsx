@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { orderedQuestions } from "../../lib/agentRunStateWire";
 import { AgentRunStateSchema, SessionCompactionStateSchema } from "../../lib/schemas";
 import { ComposerDock, type ComposerDockProps } from "./ComposerDock";
-import type { OriginalOffer } from "../../lib/authorDecision";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 
 type Compaction = NonNullable<ComposerDockProps["compactionState"]>;
@@ -344,56 +343,6 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain("开始新讨论");
     expect(html.match(/aria-label="停止创作"/g)).toHaveLength(1);
   });
-  it("采纳后的提示允许单独结束原事项，也可以只关掉提示继续写", () => {
-    const props = { statusNotice: "新方案已采纳。原稿还在。", inputText: "阿芦继续往前走。" };
-    const offer = (id: string): OriginalOffer => {
-      const action = {
-        action_id: "close_candidate:" + id,
-        action_type: "close_candidate" as const,
-        enabled: true as const,
-        target_ref: id,
-        source_turn_ref: "turn:" + id,
-        solution: {
-          artifact_ref: "artifact:final",
-          decision_ref: "interaction:adopted",
-          title: "阿芦",
-          source_delivered_at: "2026-12-13T01:02:05Z",
-        },
-      };
-      return {
-        action,
-        original: {
-          artifact_id: id,
-          title: "阿芦",
-          artifact_type: "character_seed",
-          adoption_status: "TENTATIVE",
-          source_interaction_id: "row:" + id,
-          source_session_id: "s",
-          source_turn_ref: "turn:" + id,
-          source_delivered_at: "2026-12-13T01:02:03Z",
-          decision_group_ref: "artifact:root",
-          available_actions: [action],
-          requires_adoption: true,
-          payload: { summary: "她替父亲还债。" },
-        },
-      };
-    };
-    expect(render(null, false, props)).not.toContain("收起这份旧稿");
-    const options = { ...props, originals: [offer("parent")], onCloseOriginals: vi.fn() };
-    const html = render(null, false, options);
-    expect(html).toContain("收起这份旧稿");
-    expect(html).toContain("她替父亲还债。");
-    expect(html).toContain("关闭提示");
-    expect(html).toContain("阿芦继续往前走。");
-    const several = render(null, false, {
-      ...options,
-      originals: [offer("parent"), offer("root")],
-    });
-    expect(several).toContain("查看旧稿（2）");
-    expect(several).not.toContain("收起这份旧稿");
-    expect(options.onCloseOriginals).not.toHaveBeenCalled();
-  });
-
   it("重提的必答选择只保留一个输入区，不能再搁置后照原样继续", () => {
     const ref = "q-1";
     const result: WireTurnResult = {

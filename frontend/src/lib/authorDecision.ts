@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import { CandidateAction, CandidateStatus, fulfilledByWork } from "./schemas";
+import { CandidateStatus, fulfilledByWork } from "./schemas";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, AuthorEdit, TocData } from "./schemas";
 import {
   refreshSessionFacts,
@@ -29,36 +29,6 @@ type DecisionFeedback = {
   followDiscussion: boolean;
   resolved?: "adopted" | "discarded" | "already_resolved";
 };
-
-// 采纳回执只定位新稿。结束原事项的权限仍来自当前原稿交付的动作。
-export interface OriginalOffer {
-  original: AdoptionInboxEntry;
-  action: AdoptionAction;
-}
-
-export function closuresAfterAdoption(
-  pending: AdoptionInboxEntry[],
-  adoptedId: string,
-  draftFor: (id: string) => AdoptionEdit | undefined,
-) {
-  const offers: OriginalOffer[] = [];
-  for (const original of pending) {
-    if (original.attention_reason || draftFor(original.artifact_id) !== undefined) continue;
-    const action = original.available_actions.find((item) =>
-      item.action_type === CandidateAction.close_candidate && item.solution?.artifact_ref === "artifact:" + adoptedId);
-    if (action) offers.push({ original, action });
-  }
-  return offers;
-}
-
-export function closeOriginals([{ action }, ...rest]: OriginalOffer[]): AdoptionAction {
-  if (rest.length === 0) return action;
-  return {
-    ...action,
-    also_close: rest.map(({ action: { action_id, source_turn_ref, target_ref } }) =>
-      ({ action_id, source_turn_ref, target_ref })),
-  };
-}
 
 function noticeOnly(notice: string): DecisionFeedback {
   return { notice, followDiscussion: false };
@@ -139,26 +109,6 @@ function recoveredAdoption(
 
   const matches = (entry: AdoptionInboxEntry) =>
     entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  if (action.action_type === CandidateAction.close_candidate) {
-    const pending = new Map(snapshot.inbox_pending_adoptions.map((item) => [item.artifact_id, item]));
-    const complete = [action, ...(action.also_close ?? [])].every((choice) => {
-      const original = pending.get(choice.target_ref);
-      const attention = original?.author_attention;
-      return original?.source_turn_ref === choice.source_turn_ref &&
-        attention?.session_id === snapshot.session.id &&
-        attention.action_id === choice.action_id && attention.action_type === CandidateAction.close_candidate &&
-        attention.solution?.artifact_ref === action.solution?.artifact_ref &&
-        attention.solution?.decision_ref === action.solution?.decision_ref;
-    });
-    return complete ? adoptionFeedback("closed") : null;
-  }
-  if (action.action_type === CandidateAction.join_revision || action.action_type === CandidateAction.separate_revision) {
-    const attention = snapshot.inbox_pending_adoptions.find(matches)?.author_attention;
-    if (attention?.session_id !== snapshot.session.id || attention.action_id !== action.action_id ||
-        attention.action_type !== action.action_type) return null;
-    return adoptionFeedback(action.action_type === CandidateAction.join_revision ? "joined" : "separated");
-  }
-
   const resolved = snapshot.inbox_resolved_adoptions.find(matches);
   if (!resolved) return null;
   if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");

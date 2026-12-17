@@ -225,8 +225,6 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
     entry.requires_adoption && (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
-  const comparison = actionable
-    ? byKind.get(CandidateAction.join_revision) ?? byKind.get(CandidateAction.separate_revision) : undefined;
   return {
     unavailable: executionUnavailable,
     discussion, reason, staleProse,
@@ -234,10 +232,6 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
     staleSetting: reason === DiscussionReason.setting_revision_target_changed,
     actions: {
       edit, discuss, discussEdit: edit?.discussion_reason ? edit : staleProse ? discuss : undefined,
-      comparison,
-      joining: comparison?.action_type === CandidateAction.join_revision,
-      closureActions: actionable ? entry.available_actions.filter((action) =>
-        action.action_type === CandidateAction.close_candidate && action.solution) : [],
     },
   };
 }
