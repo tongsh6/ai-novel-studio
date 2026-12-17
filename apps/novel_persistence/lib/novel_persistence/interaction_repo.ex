@@ -154,7 +154,6 @@ defmodule NovelPersistence.InteractionRepo do
     record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
   end
 
-  @doc "Latest actual work-wide attention choice; never a candidate resolution."
   def candidate_attentions(work_id, artifact_ref \\ nil) do
     query =
       from(i in Interaction,

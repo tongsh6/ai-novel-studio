@@ -1488,11 +1488,8 @@ defmodule NovelPersistence.AdoptionRepository do
           {key, Character.profile_values(character)}
       end)
 
-    choices = InteractionRepo.candidate_attentions(work)
-
     for {row, %{"adoption_status" => @tentative} = entry} <- delivery_records(work),
         Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
-        not Map.has_key?(choices, CandidateVersion.reference(entry["artifact_id"])),
         effect = matched_effect(row, entry, relevant, current),
         :ok == verify_author_source(work, entry),
         :ok ==
