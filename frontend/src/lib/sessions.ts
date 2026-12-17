@@ -73,6 +73,7 @@ export interface WorkspaceSessionSnapshot extends WorkspaceSessionTranscriptPage
   work_overview: WorkCreationOverview;
   open_author_question_turn_results: WireTurnResult[];
   question_wait?:QuestionWait|null;
+  deliveries?: AdoptionInboxEntry[];
   inbox_pending_adoptions: AdoptionInboxEntry[];
   inbox_resolved_adoptions: AdoptionInboxEntry[];
 }
@@ -173,6 +174,9 @@ async function getSessionSnapshot(
     ...snapshot,
     question_wait:QuestionWaitSchema.nullish().parse(snapshot.question_wait),
     open_author_question_turn_results:snapshot.open_author_question_turn_results.map(parseIncomingTurnResult),
+    ...(snapshot.deliveries
+      ? { deliveries: snapshot.deliveries.map((entry) => AdoptionInboxEntrySchema.parse(entry)) }
+      : {}),
     inbox_pending_adoptions: snapshot.inbox_pending_adoptions.map((entry) =>
       AdoptionInboxEntrySchema.parse(entry),
     ),
@@ -316,10 +320,11 @@ export function sessionFactsView(
   const snapshot = head && "inbox_pending_adoptions" in head ? head : null;
   const adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>();
   const draftSources = new Map<string, AdoptionInboxEntry>();
-  for (const entry of [
+  const allEntries = snapshot?.deliveries ?? [
     ...(snapshot?.inbox_pending_adoptions ?? []),
     ...(snapshot?.inbox_resolved_adoptions ?? []),
-  ]) {
+  ];
+  for (const entry of allEntries) {
     const entries = adoptionsByInteraction.get(entry.source_interaction_id) ?? [];
     draftSources.set("artifact:" + entry.artifact_id, entry);
     entries.push(entry);
@@ -331,7 +336,7 @@ export function sessionFactsView(
   return {
     snapshot,
     messages: transcriptToChatMessages([...pages].reverse().flatMap((page) => page.transcript)),
-    pendingAdoptions: snapshot?.inbox_pending_adoptions ?? [],
+    pendingAdoptions: allEntries.filter((entry) => entry.adoption_status === "TENTATIVE"),
     adoptionsByInteraction,
     draftSources,
   };
