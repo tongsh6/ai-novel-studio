@@ -20,6 +20,7 @@ type AnswerProps = {
   profile?: { original: ProfileEdit; draft?: ProfileEdit; change: (draft: ProfileEdit) => void };
   prose?: {
     body: string;
+    chapter?: { title: string; change: (title: string) => void };
     draft?: string;
     change: (text: string) => void;
     quote?: (range: [number, number], body: string) => void;
@@ -274,14 +275,17 @@ export function AgentRunAnswerPrompt({
     const editing = draft !== undefined;
     const invalid = profile
       ? !(profile.draft?.name ?? profile.original.name)?.trim()
-      : editing && !prose?.draft?.trim();
+      : editing && (!prose?.draft?.trim() || (prose.chapter !== undefined && !prose.chapter.title.trim()));
+    const heading = prose?.chapter
+      ? editing ? MATERIALS.editChapter : MATERIALS.confirmChapter(prose.chapter.title)
+      : question.question;
     return (
-      <div className={styles.prompt} role="group" aria-label={question.question}>
+      <div className={styles.prompt} role="group" aria-label={heading}>
         <div className={styles.material}>
           <div className={styles.head}>
-            <span className={styles.brief}>{question.question}</span>
+            <span className={styles.brief}>{heading}</span>
             <div className={styles.tools}>
-              {selection && prose?.quote && prose.draft && (
+              {selection && prose?.quote && prose.draft && !invalid && (
                 <Button size="sm" variant="ghost" disabled={answer.disabled}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
@@ -294,6 +298,12 @@ export function AgentRunAnswerPrompt({
               {tools}
             </div>
           </div>
+          {editing && prose?.chapter && (
+            <label className={styles.field}>
+              <span>{MATERIALS.chapterTitle}</span>
+              <Input value={prose.chapter.title} onChange={(event) => prose.chapter?.change(event.target.value)} />
+            </label>
+          )}
           {profile ? <CharacterContent {...profile} /> : prose && (editing ? (
             <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
               ref={observeSelection}

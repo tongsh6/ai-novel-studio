@@ -63,6 +63,22 @@ describe("对话里的原稿", () => {
     });
     expect(manuscript(original)).toBe("秤。\r\n布。");
   });
+  it("只改新章章名时投递完整原文，标题不占正文选段的字节", () => {
+    const original = draft("1");
+    const entry = { ...original, editable_chapter_title: "秤" };
+    const body = manuscript(entry);
+    const material = materialReference(entry, [4, 6], body, "半斤");
+    const sent = UserMessageSubmissionSchema.parse({
+      turn_id: "t", work_id: "w", session_id: "s", created_at: "now",
+      text: "看看我改的标题。", material,
+    });
+    expect(sent.material).toEqual({
+      candidate_ref: "artifact:1", source_turn_ref: "1", byte_range: [8, 14],
+      edited_content: "秤。\r\n布。", edited_chapter_title: "半斤",
+    });
+    expect(materialReference(entry, undefined, body, "秤")).toEqual(materialReference(entry));
+    expect(materialReference(original, undefined, body, "半斤")).toEqual(materialReference(original));
+  });
   it("手改采纳后原稿与实际正文仍能分开回查，不能再按原件提交", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...draft("4"),

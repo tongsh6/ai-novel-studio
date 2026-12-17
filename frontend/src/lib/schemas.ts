@@ -260,6 +260,8 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   discussion_source: DraftSourceSchema.optional(),
   comparison_source: DraftSourceSchema.optional(),
   available_actions: z.array(AdoptionActionSchema),
+  editable_chapter_title: z.string().optional(),
+  edited_chapter_title: z.string().optional(),
   edited_content: z.string().optional(),
   edited_items: z.array(EditedProseItemSchema).optional(),
 });
@@ -615,6 +617,7 @@ export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
 export const MaterialReferenceSchema=z.object({
   edited_content:z.string().min(1).optional(),
+  edited_chapter_title: z.string().min(1).optional(),
   source_turn_ref:z.string().min(1), candidate_ref:z.string().startsWith("artifact:"), read_only:z.boolean().optional(),
   byte_range:z.tuple([z.number().int().nonnegative(),z.number().int().positive()]).optional(),
 });
@@ -627,6 +630,7 @@ export const QuestionWaitSchema=z.object({
 export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
 // 本机只记作者尚未提交的输入、引用与阅读位置，动作资格来自作品当前查询。
 const ReadingPageSchema=z.object({
+  chapterTitle: z.string().optional(),
   profileEdit: CharacterProfileFieldsSchema.strict().optional(),
   top:z.number().optional(),changeTop:z.number().optional(),
   edit:z.union([z.string(),z.array(EditedProseItemSchema)]).optional(),
@@ -646,6 +650,7 @@ const ProseEditSchema = z.object({
   artifact_ref: z.string().min(1),
   source_turn_ref: z.string().min(1),
   edited_content: z.string().min(1),
+  edited_chapter_title: z.string().min(1).optional(),
 }).strict();
 export type ProseEdit = z.infer<typeof ProseEditSchema>;
 

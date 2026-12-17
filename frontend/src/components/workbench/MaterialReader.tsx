@@ -182,6 +182,7 @@ function Reading({
           </Button>
         )}
       </div>
+      {edited && entry.edited_chapter_title && <strong>{copy.committedChapter(entry.edited_chapter_title)}</strong>}
       {notice && <span role="status">{notice}</span>}
       <div
         ref={scroller}

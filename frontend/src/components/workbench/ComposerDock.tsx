@@ -146,15 +146,23 @@ export function ComposerDock({
       : questionRefs[0];
   const [excluded, setExcluded] = useState<string>();
   const entry = questionRefs.length === 1 ? draftSources?.get(questionRefs[0]) : undefined;
-  const draft = entry && controller?.pages[entry.artifact_id]?.edit;
+  const page = entry && controller?.pages[entry.artifact_id];
+  const draft = page?.edit;
+  const originalTitle = entry?.editable_chapter_title;
+  const editedTitle = typeof draft === "string" && originalTitle && page?.chapterTitle !== originalTitle
+    ? page?.chapterTitle : undefined;
   const prose = entry && controller && typeof entry.payload?.body === "string" &&
     current?.result.author_question?.options.some((option) => option.value.startsWith("discuss:"))
     ? {
         body: entry.payload.body,
+        chapter: originalTitle ? {
+          title: editedTitle ?? originalTitle,
+          change: (chapterTitle: string) => controller.changePage(entry.artifact_id, { chapterTitle }),
+        } : undefined,
         draft: typeof draft === "string" ? draft : undefined,
         change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
         quote: (range: [number, number], body: string) => {
-          controller.attach(materialReference(entry, range, body));
+          controller.attach(materialReference(entry, range, body, editedTitle));
         },
       }
     : undefined;
@@ -168,14 +176,14 @@ export function ComposerDock({
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
   // 显式引用优先。只有本题正在修改的正文可以随主消息发送，题内回复独立。
   const material = controller?.material;
-  const edit = !material && prose?.draft !== undefined && prose.draft !== prose.body
+  const edit = !material && prose?.draft !== undefined && (prose.draft !== prose.body || editedTitle !== undefined)
     ? prose.draft : undefined;
   const includeEdit = edit !== undefined && excluded !== ref;
   const attached = material && availableMaterial(material, draftSources);
-  const sendDisabled = (!!material && !attached) || (includeEdit && !edit?.trim()) ||
+  const sendDisabled = (!!material && !attached) || (includeEdit && (!edit?.trim() || (editedTitle !== undefined && !editedTitle.trim()))) ||
     !canSend || sending || isCancelling || !inputText.trim();
   const sendMain = () => onSend(undefined,
-    includeEdit && entry ? materialReference(entry, undefined, edit) : material,
+    includeEdit && entry ? materialReference(entry, undefined, edit, editedTitle) : material,
   );
 
   return (
@@ -299,6 +307,7 @@ export function ComposerDock({
                     artifact_ref: questionRefs[0],
                     source_turn_ref: entry.source_turn_ref,
                     edited_content: edited,
+                    edited_chapter_title: editedTitle,
                   } : undefined,
                   text,
                 })
@@ -321,7 +330,7 @@ export function ComposerDock({
             <div className={styles.attachment}>
               <span>
                 {attached
-                  ? [label(attached), material.edited_content && MATERIALS.edited,
+                  ? [material.edited_chapter_title ?? label(attached), material.edited_content && MATERIALS.edited,
                       material.byte_range && MATERIALS.excerpt].filter(Boolean).join(" · ")
                   : MATERIALS.unavailable}
               </span>

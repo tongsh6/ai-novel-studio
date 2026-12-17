@@ -386,9 +386,10 @@ export function WorkbenchScreen() {
       if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
-        const edit = visible && manuscripts.pages[visible.artifact_id]?.edit;
-        const visibleMaterial = visible && (edit === undefined || edit === visible.payload?.body ||
-          material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
+        const page = visible && manuscripts.pages[visible.artifact_id];
+        const changedTitle = page?.chapterTitle !== undefined && page.chapterTitle !== visible?.editable_chapter_title;
+        const unchanged = !changedTitle && (page?.edit === undefined || page.edit === visible?.payload?.body);
+        const visibleMaterial = visible && (unchanged || material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
         delivery = await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,

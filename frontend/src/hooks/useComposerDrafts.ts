@@ -117,7 +117,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     update((old) => {
       const page = old.pages[id];
       if (!page || page !== notes.pages[id] || page.edit !== value) return old;
-      return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined } } };
+      return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } } };
     });
   const clearProfileEdit = (id: string) =>
     update((old) => {

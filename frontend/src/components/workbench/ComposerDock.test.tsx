@@ -194,13 +194,15 @@ describe("ComposerDock live questions", () => {
         label: discard.label, candidate_ref: discard.value,
       }],
     };
-    const writing = (edit?: string) => render(null, false, {
+    const writing = (edit?: string, chapterTitle?: string) => render(null, false, {
       ...props,
       inputText: "主对话草稿",
       openQuestions: [{ result: single, waiting: true, reply: "" }],
-      draftSources: sources,
+      draftSources: chapterTitle === undefined ? sources : new Map([["artifact:draft", {
+        ...sources.get("artifact:draft")!, editable_chapter_title: "渡口",
+      }]]),
       manuscripts: { channel: null, workId: "w", controller: {
-        ready: true, error: undefined, pages: { draft: { edit } }, changePage: vi.fn(),
+        ready: true, error: undefined, pages: { draft: { edit, chapterTitle } }, changePage: vi.fn(),
         open: vi.fn(), attach: vi.fn(), reading: undefined, material: undefined,
       }},
     });
@@ -215,6 +217,13 @@ describe("ComposerDock live questions", () => {
     expect(edited).toContain("确认修改");
     expect(edited).not.toContain("沈砚站在渡口，望着江面。");
     expect(edited.match(/<textarea/g)).toHaveLength(2);
+    expect(edited).not.toContain("修改章名和正文");
+    const titled = writing("沈砚站在渡口，望着江面。", "回程");
+    expect(titled).toContain('aria-label="修改章名和正文"');
+    expect(titled).toContain('value="回程"');
+    expect(titled).toContain("随这条消息发送当前手改");
+    expect(writing(undefined, "渡口")).toContain("确认新章《渡口》和正文？");
+    expect(writing("沈砚站在渡口，望着江面。", "  ")).toMatch(/<button[^>]*disabled=""[^>]*>确认修改/);
 
     // 同一套选择用于同组人物。默认可直接阅读，只有作者主动编辑才展开字段。
     const person = {
