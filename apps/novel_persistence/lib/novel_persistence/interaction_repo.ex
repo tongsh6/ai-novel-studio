@@ -316,7 +316,7 @@ defmodule NovelPersistence.InteractionRepo do
       "source_session_id" => source.session_id,
       "source_turn_ref" => source.turn_id,
       "source_tool_result_ref" => entry["source_tool_result_ref"],
-      "adoption_status" => status
+      "delivery_status" => status
     }
     |> Map.merge(
       Map.take(stringify_keys(extra), [
@@ -384,7 +384,7 @@ defmodule NovelPersistence.InteractionRepo do
       {[entry | _], rest_pending} ->
         updated_entry =
           entry
-          |> Map.put("adoption_status", new_status)
+          |> Map.put("delivery_status", new_status)
           |> Map.merge(stringify_keys(extra))
 
         updated_actions =

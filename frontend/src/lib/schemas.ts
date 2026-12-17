@@ -17,7 +17,7 @@ export const ReferenceReason = ReferenceReasonSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
 
 export function fulfilledByWork(entry: AdoptionInboxEntry) {
-  return entry.adoption_status === CandidateStatus.ACCEPTED && typeof entry.adopted_effect?.fulfilled_by === "string";
+  return entry.delivery_status === CandidateStatus.ACCEPTED && typeof entry.adopted_effect?.fulfilled_by === "string";
 }
 
 export const ArtifactAdoptionEntrySchema = z
@@ -25,7 +25,7 @@ export const ArtifactAdoptionEntrySchema = z
     artifact_id: z.string(),
     artifact_type: z.string(),
     title: z.string().optional(),
-    adoption_status: CandidateStatusSchema,
+    delivery_status: CandidateStatusSchema,
     revision_base: z.string().nullable().optional(),
     supersedes_artifact_id: z.string().nullable().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),

@@ -409,7 +409,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
            %{"title" => "送桨", "content" => "下葬前把船桨挂在门外。", "category" => "world_rule"}}
         ] do
       result = AgentTools.execute(tool, Map.put(payload, "used_materials", []), "new", context)
-      assert result.artifact["adoption_status"] == "TENTATIVE"
+      assert result.artifact["delivery_status"] == "TENTATIVE"
       assert result.artifact["payload"]["material_basis"] == []
       refute Map.has_key?(result.artifact["payload"], "used_materials")
 
@@ -1165,7 +1165,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "artifact_id" => "edit",
       "artifact_type" => "prose_fragment",
       "title" => "渡铃",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "work_id" => "work",
       "payload" => payload
     }
@@ -1230,7 +1230,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "pending-a",
       "artifact_type" => "prose_fragment",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "work_id" => @run.work_id,
       "source_session_id" => @run.session_id,
       "source_turn_ref" => "earlier-turn",
@@ -1279,7 +1279,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, :candidate_revision_unavailable} =
              ProseTool.prepare_candidate_revision(
                input,
-               Map.put(entry, "adoption_status", "DISCARDED"),
+               Map.put(entry, "delivery_status", "DISCARDED"),
                supplied,
                []
              )
@@ -1381,7 +1381,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "long",
       "artifact_type" => "prose_fragment",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "work_id" => @run.work_id,
       "source_session_id" => @run.session_id,
       "source_turn_ref" => "prev",
@@ -1482,7 +1482,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "old-candidate",
       "artifact_type" => "prose_fragment",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "work_id" => "work",
       "source_session_id" => "old-session",
       "source_turn_ref" => "old-turn",

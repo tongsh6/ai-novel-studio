@@ -37,7 +37,7 @@ export function canQuote(entry: Entry) {
   return (
     entry.artifact_type === "prose_fragment" &&
     typeof entry.payload?.body === "string" &&
-    entry.adoption_status === CandidateStatus.TENTATIVE &&
+    entry.delivery_status === CandidateStatus.TENTATIVE &&
     !attentionView(entry).historical
   );
 }
@@ -73,7 +73,7 @@ export function materialReference(
 }
 export function availableMaterial(ref: MaterialReference, sources?: ReadonlyMap<string, Entry>) {
   const entry = sources?.get(ref.candidate_ref);
-  const plan = ref.volume_plan && entry && entry.adoption_status === CandidateStatus.TENTATIVE && volumePlan(entry);
+  const plan = ref.volume_plan && entry && entry.delivery_status === CandidateStatus.TENTATIVE && volumePlan(entry);
   return entry && (plan || canQuote(entry)) && ref.source_turn_ref === entry.source_turn_ref
     ? entry
     : undefined;

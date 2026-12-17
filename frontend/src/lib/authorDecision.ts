@@ -109,10 +109,10 @@ function recoveredAdoption(
 
   const matches = (entry: AdoptionInboxEntry) =>
     entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  const resolved = snapshot.deliveries.find((entry) => entry.adoption_status !== "TENTATIVE" && matches(entry));
+  const resolved = snapshot.deliveries.find((entry) => entry.delivery_status !== "TENTATIVE" && matches(entry));
   if (!resolved) return null;
   if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
-  switch (resolved.adoption_status) {
+  switch (resolved.delivery_status) {
     case CandidateStatus.ACCEPTED: return adoptionFeedback("adopted");
     case CandidateStatus.EDITED_ACCEPTED: return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
     case CandidateStatus.DISCARDED: return adoptionFeedback("discarded");

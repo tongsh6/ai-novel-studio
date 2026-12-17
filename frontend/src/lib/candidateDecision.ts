@@ -77,12 +77,12 @@ function historicalOutlineText(chapters: unknown): string {
 }
 
 export function candidateBody(entry: AdoptionInboxEntry): string {
-  if (entry.adoption_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_content !== undefined)
+  if (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_content !== undefined)
     return entry.edited_content;
 
   const payload = entry.payload ?? {};
-  if (entry.adoption_status === CandidateStatus.ACCEPTED ||
-      (entry.adoption_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_volume_plan)) {
+  if (entry.delivery_status === CandidateStatus.ACCEPTED ||
+      (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_volume_plan)) {
     const actual = previewText(entry.adopted_effect);
     if (actual !== null) return actual;
   }
@@ -151,7 +151,7 @@ function proseView(entry: AdoptionInboxEntry) {
       ? parsedItems.data.map((item) => ({
           ...item,
           body:
-            entry.adoption_status === CandidateStatus.EDITED_ACCEPTED
+            entry.delivery_status === CandidateStatus.EDITED_ACCEPTED
               ? (entry.edited_items?.find((edited) => edited.item_id === item.item_id)?.body ??
                 item.body)
               : item.body,
@@ -221,7 +221,7 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const reason = discussion?.discussion_reason;
   const staleProse = reason === DiscussionReason.prose_base_changed;
   const direct = (action?: AdoptionAction) => action && !action.discussion_reason ? action : undefined;
-  const executionUnavailable = entry.adoption_status === CandidateStatus.TENTATIVE &&
+  const executionUnavailable = entry.delivery_status === CandidateStatus.TENTATIVE &&
     (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
@@ -260,23 +260,23 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const statusLabel = fulfilled ? WORKBENCH.fulfilled : occupiedReference
     ? WORKBENCH.adoptionOccupiedReference
     : reason ? WORKBENCH.adoptionPendingDiscussion
-    : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
+    : WORKBENCH.adoptionStatusLabels[entry.delivery_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
   const settingEffect =
     entry.artifact_type === Kind.world_setting && !replacement && !historical &&
-    ((entry.adoption_status === CandidateStatus.TENTATIVE && !executionUnavailable) || entry.adopted_effect)
+    ((entry.delivery_status === CandidateStatus.TENTATIVE && !executionUnavailable) || entry.adopted_effect)
       ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
       : null;
-  const tone = historical ? "muted" : cardTone(entry.adoption_status);
+  const tone = historical ? "muted" : cardTone(entry.delivery_status);
   const isProse = entry.artifact_type === Kind.prose_fragment;
-  const pending = entry.adoption_status === CandidateStatus.TENTATIVE;
+  const pending = entry.delivery_status === CandidateStatus.TENTATIVE;
   const material = MaterialBasisSchema.safeParse(entry.payload?.material_basis);
   const showMaterials = isProse || entry.artifact_type === Kind.character_seed || entry.artifact_type === Kind.world_setting;
   const materials = showMaterials ? {
     artifactId: entry.artifact_id,
     basis: material.success ? material.data.length : null,
-    edited: entry.adoption_status === CandidateStatus.EDITED_ACCEPTED,
+    edited: entry.delivery_status === CandidateStatus.EDITED_ACCEPTED,
     original: entry.payload?.origin === AUTHOR_WORDS && entry.payload?.author_source != null,
     hasTarget: replacement !== null || characterBefore !== null,
   } : null;

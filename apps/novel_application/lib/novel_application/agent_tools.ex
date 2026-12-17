@@ -1044,7 +1044,7 @@ defmodule NovelApplication.AgentTools do
       "artifact_id" => artifact_id,
       "artifact_type" => artifact_type,
       "title" => title,
-      "adoption_status" => AdoptionStatus.tentative(),
+      "delivery_status" => AdoptionStatus.tentative(),
       "source_turn_ref" => context.turn_id,
       "source_tool_result_ref" => call_id,
       "payload" => args
@@ -1128,7 +1128,7 @@ defmodule NovelApplication.AgentTools do
              match?(%{ref: ^goal}, RequestIR.MessageCoverage.author_source(m, run))
          end) and CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged do
       match = fn entry ->
-        entry["adoption_status"] == "TENTATIVE" and
+        entry["delivery_status"] == "TENTATIVE" and
           entry["artifact_type"] == type and
           entry["payload"] == artifact["payload"] and
           entry["formal_context_basis"] == basis
@@ -1161,7 +1161,7 @@ defmodule NovelApplication.AgentTools do
           "status" => "proposal_reused",
           "artifact_id" => id,
           "artifact_type" => entry["artifact_type"],
-          "adoption_status" => "TENTATIVE",
+          "delivery_status" => "TENTATIVE",
           "summary" => "同一作者目标下，该完整方案及实际判断依据已形成待采纳候选；复用原件，不重复生成或采纳。"
         }
       }
@@ -1510,7 +1510,7 @@ defmodule NovelApplication.AgentTools do
 
   defp existing_registration(entry, call_id) do
     id = entry["artifact_id"]
-    status = entry["adoption_status"]
+    status = entry["delivery_status"]
 
     %{
       artifact: nil,
@@ -1523,7 +1523,7 @@ defmodule NovelApplication.AgentTools do
           "material_kind" => "proposal_receipt",
           "status" => "already_registered",
           "artifact_id" => id,
-          "adoption_status" => status,
+          "delivery_status" => status,
           "summary" => "此原文与目标已经登记，保留现有候选及实际裁决，不重复生成。"
         }
       }

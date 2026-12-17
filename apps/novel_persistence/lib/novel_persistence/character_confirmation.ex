@@ -85,7 +85,7 @@ defmodule NovelPersistence.CharacterConfirmation do
   def eligible?(%{
         "artifact_type" => "character_seed",
         "payload" => %{"mode" => "create"} = payload,
-        "adoption_status" => "TENTATIVE",
+        "delivery_status" => "TENTATIVE",
         "available_actions" => choices
       }) do
     is_nil(payload["origin"]) and
@@ -111,7 +111,7 @@ defmodule NovelPersistence.CharacterConfirmation do
 
         unless entry["source_session_id"] == session and
                  fact["confirmation_ref"] == group["confirmation_ref"] and
-                 entry["adoption_status"] == "TENTATIVE",
+                 entry["delivery_status"] == "TENTATIVE",
                do: Repo.rollback(:question_changed)
 
         {entry, fact}
@@ -168,7 +168,7 @@ defmodule NovelPersistence.CharacterConfirmation do
                "source_turn_ref" => ^turn,
                "source_session_id" => session,
                "source_delivered_at" => time,
-               "adoption_status" => "TENTATIVE"
+               "delivery_status" => "TENTATIVE"
              } = entry <- by_id[id],
              true <-
                session == row.session_id and
@@ -204,7 +204,7 @@ defmodule NovelPersistence.CharacterConfirmation do
           progress = entry["character_confirmation"]
 
           unless session == entry["source_session_id"] and progress["confirmation_ref"] == ref and
-                   entry["adoption_status"] == "TENTATIVE",
+                   entry["delivery_status"] == "TENTATIVE",
                  do: Repo.rollback(:question_changed)
 
           decision = %{"artifact_ref" => "artifact:" <> entry["artifact_id"], "status" => kind}

@@ -18,7 +18,7 @@ function draft(id: string, group = "first") {
     title: "秤",
     draft_number: Number(id),
     draft_origin: group,
-    adoption_status: "TENTATIVE",
+    delivery_status: "TENTATIVE",
     source_session_id: "s",
     source_turn_ref: id,
     source_interaction_id: id,
@@ -81,7 +81,7 @@ describe("对话里的原稿", () => {
   it("手改采纳后原稿与实际正文仍能分开回查，不能再按原件提交", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...draft("4"),
-      adoption_status: "EDITED_ACCEPTED",
+      delivery_status: "EDITED_ACCEPTED",
       edited_content: "手改后。",
       available_actions: [],
     });

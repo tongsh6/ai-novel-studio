@@ -85,7 +85,7 @@ defmodule NovelApplication.ProseCreationTool do
 
     with true <- request.run[:work_id] == state.work_id || {:error, :structure_scope_mismatch},
          true <-
-           entry["adoption_status"] == "TENTATIVE" ||
+           entry["delivery_status"] == "TENTATIVE" ||
              {:error, :structure_reservation_not_pending_read_current},
          true <-
            (entry["artifact_type"] == "structure" and

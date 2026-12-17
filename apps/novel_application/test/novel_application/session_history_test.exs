@@ -306,7 +306,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert result.artifact["title"] == "沈砚"
     assert result.artifact["payload"]["summary"] == "原话：ref 与 UUID"
-    assert result.artifact["adoption_status"] == "TENTATIVE"
+    assert result.artifact["delivery_status"] == "TENTATIVE"
     id = result.artifact["artifact_id"]
     assert result.observation.source_refs == [%{ref: "artifact:#{id}", label: "沈砚"}]
     assert result.observation.content["artifact_id"] == id
@@ -390,7 +390,7 @@ defmodule NovelApplication.SessionHistoryTest do
       "artifact_type" => "character_seed",
       "action_id" => "edit_then_accept:#{id}",
       "action_type" => "edit_then_accept",
-      "adoption_status" => "EDITED_ACCEPTED",
+      "delivery_status" => "EDITED_ACCEPTED",
       "edited_content" => "42岁\r\n作者原话",
       "adopted_effect" => %{"kind" => "character", "character_id" => "character-1"},
       "occurred_at" => "2026-12-08T12:00:00Z"
@@ -872,7 +872,7 @@ defmodule NovelApplication.SessionHistoryTest do
     result = AgentTools.execute("propose_character", args, "call-new-character", context)
     assert result.observation.status == "ok"
     assert result.artifact["formal_context_basis"] == bound
-    assert result.artifact["adoption_status"] == "TENTATIVE"
+    assert result.artifact["delivery_status"] == "TENTATIVE"
 
     # A later read cannot overwrite the earlier candidate's evidence.
     next = %{source | messages: messages ++ [basis_message]}
@@ -977,7 +977,7 @@ defmodule NovelApplication.SessionHistoryTest do
       )
 
     assert proposal.artifact["reconsideration_context"] == origin
-    assert proposal.artifact["adoption_status"] == "TENTATIVE"
+    assert proposal.artifact["delivery_status"] == "TENTATIVE"
 
     changed = %{
       actual
@@ -1044,7 +1044,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert repeated.artifact == nil
     assert repeated.observation.content["status"] == "proposal_reused"
     assert repeated.observation.content["artifact_id"] == id
-    assert repeated.observation.content["adoption_status"] == "TENTATIVE"
+    assert repeated.observation.content["delivery_status"] == "TENTATIVE"
 
     different =
       AgentTools.execute(

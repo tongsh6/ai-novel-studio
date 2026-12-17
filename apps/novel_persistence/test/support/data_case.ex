@@ -90,7 +90,7 @@ defmodule NovelPersistence.DataCase do
       |> Map.merge(%{
         "artifact_id" => artifact_id,
         "source_turn_ref" => turn_id,
-        "adoption_status" => "TENTATIVE",
+        "delivery_status" => "TENTATIVE",
         "requires_adoption" => true
       })
 

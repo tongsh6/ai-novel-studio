@@ -8,11 +8,11 @@ defmodule NovelPersistence.Repo.Migrations.CreateReconciliationReports do
       add(:findings, :map, null: false, default: %{})
       add(:finding_count, :integer, null: false, default: 0)
       add(:scanned_at_seq, :integer)
-      add(:adoption_status, :string, null: false)
+      add(:delivery_status, :string, null: false)
 
       timestamps(type: :utc_datetime_usec)
     end
 
-    create(index(:reconciliation_reports, [:work_id, :adoption_status]))
+    create(index(:reconciliation_reports, [:work_id, :delivery_status]))
   end
 end

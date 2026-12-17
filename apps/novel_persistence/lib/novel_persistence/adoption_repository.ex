@@ -65,7 +65,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
       occupied =
         if Enum.any?(entries, fn entry ->
-             entry["adoption_status"] == "TENTATIVE" and
+             entry["delivery_status"] == "TENTATIVE" and
                entry["artifact_type"] == "prose_fragment" and
                get_in(entry, ["payload", "mode"]) == "create"
            end) do
@@ -131,13 +131,13 @@ defmodule NovelPersistence.AdoptionRepository do
         end
       end)
       |> CandidateLineage.number_drafts(lineage)
-      |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
+      |> Enum.split_with(&(&1["delivery_status"] == AdoptionStatus.tentative()))
 
     %{deliveries: pending ++ resolved}
   end
 
   defp occupied_reference?(entry, targets_or_work) do
-    entry["adoption_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment" and
+    entry["delivery_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment" and
       match?({:ok, _}, ProseCandidate.revision_body(entry["payload"])) and
       ProseRepository.creation_target_occupied?(targets_or_work, entry["payload"])
   end
@@ -169,7 +169,7 @@ defmodule NovelPersistence.AdoptionRepository do
   def author_registration(work_id, key) do
     adoption_records(work_id)
     |> Enum.find_value(fn {_row, entry} ->
-      if entry["adoption_status"] in ["TENTATIVE", "ACCEPTED", "EDITED_ACCEPTED"] and
+      if entry["delivery_status"] in ["TENTATIVE", "ACCEPTED", "EDITED_ACCEPTED"] and
            get_in(entry, ["payload", "author_source", "registration_key"]) == key,
          do: entry
     end)
@@ -180,14 +180,14 @@ defmodule NovelPersistence.AdoptionRepository do
     # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。
     case Enum.find(
            inbox(work_id).deliveries,
-           &(&1["artifact_id"] == artifact_id and &1["adoption_status"] == "TENTATIVE")
+           &(&1["artifact_id"] == artifact_id and &1["delivery_status"] == "TENTATIVE")
          ) do
       %{"artifact_type" => type, "payload" => payload} = entry
       when type in @pending_archive_types and is_map(payload) ->
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title adoption_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title delivery_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -204,7 +204,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
     for {_row, entry} <- adoption_records(work_id, turns),
         entry["artifact_type"] in @structured_creative_types,
-        entry["adoption_status"] == "TENTATIVE",
+        entry["delivery_status"] == "TENTATIVE",
         Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
         binding = Map.put(entry, "artifact_ref", "artifact:" <> entry["artifact_id"]),
         MapSet.member?(bindings, fact_binding(binding)),
@@ -250,7 +250,7 @@ defmodule NovelPersistence.AdoptionRepository do
             "source_session_id" => ^session,
             "source_turn_ref" => ^turn,
             "source_tool_result_ref" => ^call,
-            "adoption_status" => @tentative
+            "delivery_status" => @tentative
           } = entry} <- candidate_record(work, id),
          "volume_plan" <- AuthorActionInput.editable_field(entry),
          {:ok, _, _} <-
@@ -269,7 +269,7 @@ defmodule NovelPersistence.AdoptionRepository do
       {_,
        %{
          "artifact_type" => "prose_fragment",
-         "adoption_status" => "TENTATIVE",
+         "delivery_status" => "TENTATIVE",
          "payload" => payload
        } = entry}
       when is_map(payload) ->
@@ -395,13 +395,13 @@ defmodule NovelPersistence.AdoptionRepository do
     bindings = MapSet.new(proposals, &proposal_binding/1)
 
     for {row, entry} <- delivery_records(work_id, turn_refs),
-        entry["adoption_status"] in [
+        entry["delivery_status"] in [
           AdoptionStatus.accepted(),
           AdoptionStatus.edited_accepted(),
           AdoptionStatus.discarded()
         ],
         fact =
-          InteractionRepo.adoption_resolution_fact(row, entry, entry["adoption_status"], entry),
+          InteractionRepo.adoption_resolution_fact(row, entry, entry["delivery_status"], entry),
         MapSet.member?(bindings, fact_binding(fact)),
         do: fact
   end
@@ -815,7 +815,7 @@ defmodule NovelPersistence.AdoptionRepository do
                    } = offered <-
                      Enum.find(
                        inbox(work).deliveries,
-                       &(&1["artifact_id"] == id and &1["adoption_status"] == "TENTATIVE")
+                       &(&1["artifact_id"] == id and &1["delivery_status"] == "TENTATIVE")
                      ),
                    true <- is_nil(call) or offered["source_tool_result_ref"] == call,
                    {:ok, delivered, _} <- DateTime.from_iso8601(time),
@@ -923,7 +923,7 @@ defmodule NovelPersistence.AdoptionRepository do
               entry =
                 Enum.find(
                   current.deliveries,
-                  &(&1["artifact_id"] == artifact_id and &1["adoption_status"] == "TENTATIVE")
+                  &(&1["artifact_id"] == artifact_id and &1["delivery_status"] == "TENTATIVE")
                 )
 
               committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
@@ -989,7 +989,7 @@ defmodule NovelPersistence.AdoptionRepository do
       true
     else
       entries =
-        Enum.filter((inbox || inbox(work_id)).deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+        Enum.filter((inbox || inbox(work_id)).deliveries, &(&1["delivery_status"] == "TENTATIVE"))
 
       Enum.all?(effects, fn effect ->
         Enum.any?(entries, fn entry ->
@@ -1183,7 +1183,7 @@ defmodule NovelPersistence.AdoptionRepository do
         end)
 
       cond do
-        entry["adoption_status"] != "TENTATIVE" ->
+        entry["delivery_status"] != "TENTATIVE" ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
         is_map(entry["character_confirmation"]) ->
@@ -1416,7 +1416,7 @@ defmodule NovelPersistence.AdoptionRepository do
       "action_id" => action_id,
       "action_type" => action_type,
       "title" => entry["title"] || "创作候选",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "reason" => reason
     }
 
@@ -1481,7 +1481,7 @@ defmodule NovelPersistence.AdoptionRepository do
           {key, Character.profile_values(character)}
       end)
 
-    for {row, %{"adoption_status" => @tentative} = entry} <- delivery_records(work),
+    for {row, %{"delivery_status" => @tentative} = entry} <- delivery_records(work),
         Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
         effect = matched_effect(row, entry, relevant, current),
         :ok == verify_author_source(work, entry),
@@ -1801,7 +1801,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp available_actions(
          result,
-         %{"adoption_status" => "TENTATIVE"} = entry,
+         %{"delivery_status" => "TENTATIVE"} = entry,
          turn_id
        ) do
     actions =
@@ -2027,7 +2027,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp require_reservation(work_id, "artifact:" <> id) do
     with {:ok, entry} <- structure_candidate(work_id, id),
          true <-
-           entry["adoption_status"] == "ACCEPTED" || {:error, :structure_reservation_not_accepted} do
+           entry["delivery_status"] == "ACCEPTED" || {:error, :structure_reservation_not_accepted} do
       :ok
     end
   end

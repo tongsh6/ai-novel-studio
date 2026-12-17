@@ -203,7 +203,7 @@ describe("ConversationTimeline source handoff", () => {
       artifact_id: "artifact-a",
       decision_group_ref: "artifact:artifact-a",
       artifact_type: "prose_fragment",
-      adoption_status: "TENTATIVE",
+      delivery_status: "TENTATIVE",
       source_interaction_id: delivery.interactionId,
       source_session_id: "session-1",
       source_turn_ref: "turn-1",
@@ -236,7 +236,7 @@ describe("ConversationTimeline source handoff", () => {
     const resolved = new Map<string, AdoptionInboxEntry[]>([
       [
         delivery.interactionId,
-        [{ ...candidate, adoption_status: "ACCEPTED", available_actions: [] }],
+        [{ ...candidate, delivery_status: "ACCEPTED", available_actions: [] }],
       ],
     ]);
     const finished = render([delivery, final], [], { isRunning: false, adoptionsByInteraction: resolved });

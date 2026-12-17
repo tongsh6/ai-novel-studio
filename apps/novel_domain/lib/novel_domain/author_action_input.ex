@@ -57,7 +57,7 @@ defmodule NovelDomain.AuthorActionInput do
     end)
   end
 
-  defp candidate_types(%{"adoption_status" => "TENTATIVE"} = entry) do
+  defp candidate_types(%{"delivery_status" => "TENTATIVE"} = entry) do
     cond do
       not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
       is_nil(editable_field(entry)) -> ["accept", "discard"]

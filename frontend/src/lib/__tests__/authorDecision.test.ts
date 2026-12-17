@@ -21,12 +21,12 @@ const action = (id: string, type: AdoptionAction["action_type"] = "accept"): Ado
   target_ref: id,
   enabled: true,
 });
-function entry(id: string, status: AdoptionInboxEntry["adoption_status"]): AdoptionInboxEntry {
+function entry(id: string, status: AdoptionInboxEntry["delivery_status"]): AdoptionInboxEntry {
   return {
     artifact_id: id,
     decision_group_ref: "artifact:" + id,
     artifact_type: "world_setting",
-    adoption_status: status,
+    delivery_status: status,
     source_interaction_id: "row:" + id,
     source_session_id: "s1",
     source_turn_ref: "turn:" + id,
@@ -35,8 +35,8 @@ function entry(id: string, status: AdoptionInboxEntry["adoption_status"]): Adopt
   };
 }
 function snapshot(
-  a: AdoptionInboxEntry["adoption_status"] = "TENTATIVE",
-  b: AdoptionInboxEntry["adoption_status"] = "TENTATIVE",
+  a: AdoptionInboxEntry["delivery_status"] = "TENTATIVE",
+  b: AdoptionInboxEntry["delivery_status"] = "TENTATIVE",
 ): WorkspaceSessionSnapshot {
   const entries = [entry("a", a), entry("b", b)];
   return {

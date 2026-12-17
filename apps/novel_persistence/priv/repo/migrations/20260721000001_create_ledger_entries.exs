@@ -14,7 +14,7 @@ defmodule NovelPersistence.Repo.Migrations.CreateLedgerEntries do
       add(:payload, :map, null: false, default: %{})
       add(:source_refs, {:array, :string}, null: false, default: [])
       add(:last_event_chapter, :string)
-      add(:adoption_status, :string, null: false)
+      add(:delivery_status, :string, null: false)
       add(:revision, :integer, null: false, default: 1)
 
       timestamps(type: :utc_datetime_usec)

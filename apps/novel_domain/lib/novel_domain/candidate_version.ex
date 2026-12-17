@@ -64,7 +64,7 @@ defmodule NovelDomain.CandidateVersion do
     %__MODULE__{
       source: source,
       kind: kind,
-      status: entry["adoption_status"],
+      status: entry["delivery_status"],
       call: entry["source_tool_result_ref"],
       title: entry["title"],
       delivered: entry["source_delivered_at"],
@@ -253,7 +253,7 @@ defmodule NovelDomain.CandidateVersion do
           "source_session_id" => session,
           "source_turn_ref" => turn,
           "source_tool_result_ref" => call,
-          "adoption_status" => status,
+          "delivery_status" => status,
           "action_type" => action,
           "adopted_effect" => effect,
           "decision_id" => decision

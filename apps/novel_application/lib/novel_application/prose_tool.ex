@@ -325,7 +325,7 @@ defmodule NovelApplication.ProseTool do
          true <-
            entry["work_id"] == request.run[:work_id] || {:error, :candidate_revision_unavailable},
          true <-
-           (entry["adoption_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment") ||
+           (entry["delivery_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment") ||
              {:error, :candidate_revision_unavailable},
          true <-
            args["candidate_ref"] == "artifact:" <> entry["artifact_id"] ||

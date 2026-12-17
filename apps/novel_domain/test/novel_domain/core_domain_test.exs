@@ -35,7 +35,7 @@ defmodule NovelDomain.CoreDomainTest do
 
   test "候选交付和回读共享资格，回读不补发或恢复未授权动作" do
     entry = %{
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "requires_adoption" => true,
       "artifact_id" => "draft",
       "source_turn_ref" => "origin",
@@ -56,7 +56,7 @@ defmodule NovelDomain.CoreDomainTest do
              ])
 
     assert [] == AuthorActionInput.recorded_actions(entry, "other", [accept])
-    assert [] == AuthorActionInput.delivery_actions(Map.put(entry, "adoption_status", "ACCEPTED"))
+    assert [] == AuthorActionInput.delivery_actions(Map.put(entry, "delivery_status", "ACCEPTED"))
 
     invalid = Map.put(entry, "payload", %{"mode" => "create"})
     assert [^discard] = AuthorActionInput.delivery_actions(invalid)

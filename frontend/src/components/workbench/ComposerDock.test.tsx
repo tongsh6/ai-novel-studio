@@ -126,7 +126,7 @@ describe("ComposerDock live questions", () => {
         artifact_id: "draft",
         artifact_type: "prose_fragment",
         title: "渡口",
-        adoption_status: "TENTATIVE",
+        delivery_status: "TENTATIVE",
         source_interaction_id: "source",
         source_session_id: "session",
         source_turn_ref: "source-turn",

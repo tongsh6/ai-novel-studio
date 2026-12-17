@@ -11,7 +11,7 @@ const candidate: AdoptionInboxEntry = {
   decision_group_ref: "artifact:art-1",
   artifact_type: "prose_fragment",
   title: "第一章 寒夜",
-  adoption_status: "TENTATIVE",
+  delivery_status: "TENTATIVE",
   source_interaction_id: "row-1",
   source_session_id: "session-1",
   source_turn_ref: "turn-1",
@@ -60,7 +60,7 @@ describe("AdoptionCards", () => {
   it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...candidate, artifact_type: "work_profile", title: "全书规划",
-      payload: { planned_volumes: 2 }, adoption_status: "ACCEPTED",
+      payload: { planned_volumes: 2 }, delivery_status: "ACCEPTED",
       adopted_effect: {kind: "work_profile", fulfilled_by: "saved-record"},
       available_actions: [],
     });
@@ -291,7 +291,7 @@ describe("AdoptionCards", () => {
       expect(markup([entry], false, compact)).toContain("采纳后记为伏笔");
       const accepted: AdoptionInboxEntry = {
         ...entry,
-        adoption_status: "ACCEPTED",
+        delivery_status: "ACCEPTED",
         adopted_effect: { type: "PLOT_FACT" },
         available_actions: [],
       };
@@ -449,7 +449,7 @@ describe("AdoptionCards", () => {
       const html = markup([bound], false, compact);
       expect(html).toContain("已绑定 1 项创作材料");
       expect(html).not.toContain("observation:read1");
-      expect(markup([{ ...bound, adoption_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
+      expect(markup([{ ...bound, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
         "不是作者编辑后文字的逐字出处",
       );
     }
@@ -471,7 +471,7 @@ describe("AdoptionCards", () => {
       expect(html).toContain("已绑定 2 项创作材料");
       expect(html).not.toContain("old-session");
       expect(html).not.toContain("observation:old");
-      expect(markup([{ ...revised, adoption_status: "EDITED_ACCEPTED" }], true, compact)).toContain("不是作者编辑后文字的逐字出处");
+      expect(markup([{ ...revised, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain("不是作者编辑后文字的逐字出处");
     }
   });
 
@@ -549,7 +549,7 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...entry,
-        adoption_status: "EDITED_ACCEPTED",
+        delivery_status: "EDITED_ACCEPTED",
         available_actions: [],
         edited_content: "作者最终简介",
         adopted_effect: {
@@ -593,7 +593,7 @@ describe("AdoptionCards", () => {
     const committed = markup([
       {
         ...outline,
-        adoption_status: "ACCEPTED",
+        delivery_status: "ACCEPTED",
         available_actions: [],
         adopted_effect: { preview: "实际采纳时的位置与设计" },
       },
@@ -603,7 +603,7 @@ describe("AdoptionCards", () => {
     const history = markup([
       {
         ...outline,
-        adoption_status: "ACCEPTED",
+        delivery_status: "ACCEPTED",
         available_actions: [],
         payload: { schema_version: "outline-candidate/v2", preview: "原采纳大纲预览" },
       },
@@ -641,7 +641,7 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...entry,
-        adoption_status: "ACCEPTED",
+        delivery_status: "ACCEPTED",
         available_actions: [],
         adopted_effect: { preview: "实际已填第3章" },
       },
@@ -664,7 +664,7 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...composed,
-        adoption_status: "EDITED_ACCEPTED",
+        delivery_status: "EDITED_ACCEPTED",
         edited_content: "作者正文。",
         adopted_effect: { structure_effect: { preview: "实际已填位置" } },
         available_actions: [],
@@ -751,7 +751,7 @@ describe("AdoptionCards", () => {
     const resolved = markup([
       {
         ...local,
-        adoption_status: "EDITED_ACCEPTED",
+        delivery_status: "EDITED_ACCEPTED",
         edited_items: [
           { item_id: "hidden-item-1", body: "作者新句。" },
           { item_id: "hidden-item-2", body: "新句二。" },
@@ -768,7 +768,7 @@ describe("AdoptionCards", () => {
     const html = markup([
       {
         ...candidate,
-        adoption_status: "EDITED_ACCEPTED",
+        delivery_status: "EDITED_ACCEPTED",
         edited_content: "作者亲笔定稿。",
         available_actions: [],
       },

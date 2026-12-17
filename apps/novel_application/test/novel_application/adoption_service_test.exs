@@ -73,7 +73,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [pending] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["adoption_status"] == "TENTATIVE")
+               &(&1["delivery_status"] == "TENTATIVE")
              )
 
     assert pending["source_turn_ref"] == turn.turn_id
@@ -119,7 +119,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, turn.session_id)
 
     assert view.open_author_question_turn_results == []
-    [original] = Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+    [original] = Enum.filter(view.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
     assert original["artifact_id"] == art_id
     assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
     assert original["available_actions"] == []
@@ -174,7 +174,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     inbox = fn ->
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["adoption_status"] == "TENTATIVE")
+        &(&1["delivery_status"] == "TENTATIVE")
       )
     end
 
@@ -306,7 +306,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [prose_art, char_art] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["adoption_status"] == "TENTATIVE")
+               &(&1["delivery_status"] == "TENTATIVE")
              )
 
     accept = Enum.find(prose_art["available_actions"], &(&1["action_type"] == "accept"))
@@ -343,7 +343,7 @@ defmodule NovelApplication.AdoptionServiceTest do
         []
       )
 
-    by_status = Map.new(facts, &{&1["adoption_status"], &1})
+    by_status = Map.new(facts, &{&1["delivery_status"], &1})
     assert map_size(by_status) == 2
     edited_fact = by_status["EDITED_ACCEPTED"]
     assert edited_fact["edited_content"] == "作者亲手改写的定稿正文。"
@@ -415,7 +415,7 @@ defmodule NovelApplication.AdoptionServiceTest do
            }}
 
         3 ->
-          assert Jason.encode!(request.messages) =~ "\"adoption_status\":\"ACCEPTED\""
+          assert Jason.encode!(request.messages) =~ "\"delivery_status\":\"ACCEPTED\""
           assert Jason.encode!(request.messages) =~ "candidate-a"
           send(author, {:waiting, self(), 3})
 
@@ -442,7 +442,7 @@ defmodule NovelApplication.AdoptionServiceTest do
             for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => decisions}}]} <-
                   request.messages,
                 fact <- decisions,
-                do: {fact["source_tool_result_ref"], fact["adoption_status"]}
+                do: {fact["source_tool_result_ref"], fact["delivery_status"]}
 
           assert MapSet.new(facts) ==
                    MapSet.new([{"candidate-a", "ACCEPTED"}, {"candidate-b", "DISCARDED"}])
@@ -473,7 +473,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [offered_a] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["adoption_status"] == "TENTATIVE")
+               &(&1["delivery_status"] == "TENTATIVE")
              )
 
     assert offered_a["artifact_id"] == a["artifact_id"]
@@ -502,7 +502,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [offered_b] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["adoption_status"] == "TENTATIVE")
+               &(&1["delivery_status"] == "TENTATIVE")
              )
 
     assert offered_b["artifact_id"] == b["artifact_id"]
@@ -527,10 +527,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert Agent.get(steps, & &1) == 4
 
     assert %{deliveries: deliveries} = NovelPersistence.AdoptionRepository.inbox(work.id)
-    refute Enum.any?(deliveries, &(&1["adoption_status"] == "TENTATIVE"))
-    resolved = Enum.filter(deliveries, &(&1["adoption_status"] != "TENTATIVE"))
+    refute Enum.any?(deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    resolved = Enum.filter(deliveries, &(&1["delivery_status"] != "TENTATIVE"))
 
-    assert MapSet.new(resolved, &{&1["artifact_id"], &1["adoption_status"]}) ==
+    assert MapSet.new(resolved, &{&1["artifact_id"], &1["delivery_status"]}) ==
              MapSet.new([{a["artifact_id"], "ACCEPTED"}, {b["artifact_id"], "DISCARDED"}])
 
     assert [%{name: "沈砚", summary: "第一版人物"}] =

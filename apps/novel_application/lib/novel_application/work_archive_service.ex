@@ -119,7 +119,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp pending_candidates(work_id) do
     AdoptionRepository.inbox(work_id).deliveries
-    |> Enum.filter(&(&1["adoption_status"] == "TENTATIVE"))
+    |> Enum.filter(&(&1["delivery_status"] == "TENTATIVE"))
   end
 
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
@@ -482,7 +482,7 @@ defmodule NovelApplication.WorkArchiveService do
       data =
         candidate
         |> Map.take(
-          ~w(artifact_type adoption_status title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
+          ~w(artifact_type delivery_status title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "available_actions" => author_options(candidate["available_actions"]),

@@ -410,7 +410,7 @@ defmodule NovelApplication.StructureToolTest do
     entry = %{
       "artifact_id" => "reservation",
       "artifact_type" => "structure",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "source_session_id" => "session",
       "source_turn_ref" => "turn",
       "source_tool_result_ref" => "reserve-call",
@@ -570,7 +570,7 @@ defmodule NovelApplication.StructureToolTest do
              NovelApplication.ProseCreationTool.prepare_reserved_snapshot(
                state,
                first_args,
-               Map.put(entry, "adoption_status", "DISCARDED"),
+               Map.put(entry, "delivery_status", "DISCARDED"),
                supplied
              )
 
@@ -891,7 +891,7 @@ defmodule NovelApplication.StructureToolTest do
     entry = %{
       "artifact_id" => "pending",
       "artifact_type" => "prose_fragment",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "work_id" => x.state.work_id,
       "source_session_id" => "session",
       "source_turn_ref" => "earlier-turn",

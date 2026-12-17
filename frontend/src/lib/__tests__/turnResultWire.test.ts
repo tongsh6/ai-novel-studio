@@ -14,7 +14,7 @@ describe("turnResultWire", () => {
           {
             artifact_id: "art-1",
             artifact_type: "prose_fragment",
-            adoption_status: "TENTATIVE",
+            delivery_status: "TENTATIVE",
             payload: { body: "风雪压城。" },
           },
         ],

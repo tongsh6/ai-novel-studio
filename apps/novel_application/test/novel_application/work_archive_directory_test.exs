@@ -672,7 +672,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     candidate = %{
       "artifact_id" => "old-setting",
       "artifact_type" => "world_setting",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "title" => "未定谜底",
       "source_session_id" => "old-session",
       "source_turn_ref" => "old-turn",
@@ -703,7 +703,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     candidate = %{
       "artifact_id" => "long-setting",
       "artifact_type" => "world_setting",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "title" => "旧稿",
       "source_session_id" => "old-session",
       "source_turn_ref" => "old-turn",
@@ -747,7 +747,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       "artifact_id" => "root",
       "artifact_type" => "prose_fragment",
       "title" => "同名正文",
-      "adoption_status" => "TENTATIVE",
+      "delivery_status" => "TENTATIVE",
       "source_session_id" => "session",
       "source_turn_ref" => "turn-root",
       "source_tool_result_ref" => "call-root",
@@ -796,12 +796,12 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       |> put_in(["payload", "chapter_id"], "chapter-b")
 
     inbox = AdoptionRepository.inbox_projection([root, a, b, wrong_source, independent])
-    assert length(Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))) == 5
-    assert Enum.filter(inbox.deliveries, &(&1["adoption_status"] != "TENTATIVE")) == []
+    assert length(Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))) == 5
+    assert Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE")) == []
 
     groups =
       Map.new(
-        Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE")),
+        Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
         &{&1["artifact_id"], &1["decision_group_ref"]}
       )
 
@@ -814,8 +814,8 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
            }
 
     assert Enum.all?(
-             Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE")),
-             &(&1["adoption_status"] == "TENTATIVE")
+             Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+             &(&1["delivery_status"] == "TENTATIVE")
            )
   end
 
@@ -829,7 +829,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         %{
           "artifact_id" => "candidate-#{i}",
           "artifact_type" => "prose_fragment",
-          "adoption_status" => "TENTATIVE",
+          "delivery_status" => "TENTATIVE",
           "available_actions" => [],
           "title" => "还",
           "source_delivered_at" =>
@@ -880,7 +880,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
 
     [first, second, third | _] =
-      Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+      Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
 
     refute Map.has_key?(first, "revision_source")
     refute Map.has_key?(third, "revision_source")
@@ -893,7 +893,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     entries =
       WorkArchiveService.pending_entries(
-        Enum.filter(inbox.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
+        Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
       )
 
     pages =
@@ -924,7 +924,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       refute Map.has_key?(page, :text)
 
       for fact <- page.facts do
-        assert fact["data"]["adoption_status"] == "TENTATIVE"
+        assert fact["data"]["delivery_status"] == "TENTATIVE"
         assert fact["data"]["chapter_seq_at_proposal"] == 5
         assert is_binary(fact["data"]["source_delivered_at"])
         refute Map.has_key?(fact["data"], "payload")
