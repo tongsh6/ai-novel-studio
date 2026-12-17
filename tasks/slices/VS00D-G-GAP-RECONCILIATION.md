@@ -879,7 +879,15 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **第三轮。** R14 按“第3、18章”提交，相对第 2 稿确实只改这两章，但仍用全量 `chapters` 新建，`revision_source` 为空、无 `volume_changes`，并继承第 2 轮的 10 章漂移。最终 pending 3、open_author_question_turn_results 2：第 1 轮后我曾用主输入“继续讨论+改稿”而非点“继续讨论”选项，旧题仍留在结果列表；第 2 轮后为 1，第三轮又为 2。
 - **未通过。** 没有形成可签收的“三轮只标必要变化”状态：第 1 轮有 `volume_changes`，后两轮无；第 2 轮违反“其余29章原样保留”。还未验证“本轮重点／旧改动弱化”样式和改回初稿时的重置。未改代码或提示词；不改用关键词判断修订关系。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP4 已核新会话回查既有规则与人物（只凭档案答出、无新写入）；整卷三轮修改实窗未通过，保留失败样本。下一步重做整卷多轮差异对照（先纠正修订关联与范围），并继续跨会话旧写权限、分支对照；CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
+<a name="p1-cp4-volume-rounds-pass"></a>
+
+**2026-12-17 CP4 整卷多轮修改实窗：点「继续讨论」路径通过。** 基线 `969b91d0`。合成作品《雾渡旧钟》`a27df38b-…`，会话 `20734db7-…`；Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用 dev 的 Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp4-volume-rounds-2/`；R1–R14 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **首轮与三轮。** 首轮“正好三十章”得到 `art_mxrntp1j_3p`，确为 30 章（重做生成了与上一场不同的正文）。每轮先点界面上的「继续讨论」选项（不是主输入文字），等它结束并确认 `openQ 0`、`question_wait` 空，再发具体要求。第 1/2/3 轮分别只用 `volume_plan.changes` + `candidate_ref` 提交，`revision_source` 连续指上一稿；相对上一稿实际只改 `[3]`、`[12]`、`[3,18]`。三轮 `volume_changes` 分别为：第 1 轮 ch3 仅 `current`；第 2 轮 ch3 `prior`、ch12 `current`；第 3 轮 ch3 `prior+current`、ch12 `prior`、ch18 `current`，其余章正常显示。见 `verify.json` 和各 `state-round*.json`、`03-round3-screen.png`（实窗显示“此前修改／本轮修改”，第 3 章旧改动弱化、新加的半句重点显示）。
+- **改回初稿与下一轮。** 第 4、5 轮误引了上一场的第一稿句子，只是又一次修改，不算改回。第 6 轮按这次最初的 ch3 原文「阿遥在自家老屋醒来，外婆已下葬……」改回，逐字等于本轮首稿，`volume_changes` 的 ch3 全为 `current`。第 7 轮仅微调 ch12 后，`volume_changes` 只剩 `[12,18]`，ch3 不再标记（恢复普通）。前后 `revision_source` 连续、旧候选逐轮转 resolved，每轮只留一个 pending；第 7 轮后 pending 1、开放题 1（未再采纳）。见 `state-round6/7.json` 与 `verify.json`。
+- **与失败场次对照。** 上一场 `p1-cp4-volume-rounds` 用主输入文字“继续讨论+改稿”作答后，旧题留在列表、模型转向全量 `chapters` 和 `ask_author`/`read_prose_candidate` 误路而失败；本场点可见的「继续讨论」选项后这些现象没有再出现。不能据此判定主输入文字路径是否有产品缺陷，前一失败样本保留。本轮无代码或契约改动。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP4 已核新会话回查既有规则与人物、整卷三轮修改与改回初稿（点击「继续讨论」路径通过）；仍欠跨会话旧写权限、分支对照，以及主输入文字“继续讨论”路径是否仍有旧题残留的产品核查。CP3 未单验的已有结果／部分相同分支保留跟踪，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
