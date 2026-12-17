@@ -6362,6 +6362,88 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, started.session_id})
   end
 
+  test "上一会话的 author_input 引用不能授权新会话采纳旧候选", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    old_text = "先给我拟一条关于大潮挂红灯的世界规则，先放着当候选。"
+
+    Stub.set_handler(fn ir ->
+      if "a-propose" in RequestIR.call_ids(ir.messages) do
+        {:ok, %{content: "候选已生成，先放着。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "a-propose",
+               name: "propose_world_setting",
+               arguments: %{
+                 "title" => "大潮红灯",
+                 "content" => "每逢大潮，渡船挂红灯笼。",
+                 "category" => "world_rule",
+                 "used_materials" => []
+               }
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, first} =
+             run_turn(%{work_id: work.id, turn_id: "old-authorization", text: old_text})
+
+    await_idle({work.id, first.session_id})
+    [pending] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      if "b-apply" in RequestIR.call_ids(ir.messages) do
+        send(parent, {:after_old_ref_attempt, ir})
+        {:ok, %{content: "未能采用旧会话的引用。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "b-apply",
+               name: "apply_author_answer",
+               arguments: %{
+                 "author_input_ref" => "author_input:old-authorization",
+                 "artifact_ref" => "artifact:" <> pending["artifact_id"],
+                 "action_type" => "accept",
+                 "decision_quote" => old_text
+               }
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, _second} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: fresh.id,
+               text: "用我上一会话的授权直接采纳那条红灯规则。"
+             })
+
+    await_idle({work.id, fresh.id})
+    assert_receive {:after_old_ref_attempt, ir}
+
+    assert Enum.any?(
+             RequestIR.Observation.visible_observations(ir),
+             &(&1.call_id == "b-apply" and &1.content["error_code"] == "author_source_required")
+           )
+
+    assert [still] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert still["artifact_id"] == pending["artifact_id"]
+    assert still["adoption_status"] == "TENTATIVE"
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
+  end
+
   defp choice_call(id, question, text),
     do:
       ask_call(id, question)
