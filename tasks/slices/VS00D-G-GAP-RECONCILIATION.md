@@ -953,7 +953,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 旧状态转换矩阵不能先删。** 尝试删除 `NovelDomain.AdoptionStatus.transition_allowed?/2` 与转换矩阵，但 `NovelPersistence.Schemas.Draft.validate_adoption_transition/2` 仍调用它校验草稿/采用的合法转换；导致 35 项应用测试失败、编译警告。已完整恢复该模块与旧测试，编译及全量 642 项重新通过。它是 `draft` 的现役约束，不列为死代码；随最终“交付/确认项”状态迁移时一起处理。本轮无净代码改动。
 **2026-12-18 候选多项效果实现（`0129050b`）。** 在退役主链仍等待读模型迁移时，先完成了同一作者输入的多效果落库和直接产品回归。`apply_dialogue_decision` 改为按目标累计效果并兼容旧单值，`apply_group_answers` 查集合为空；同一目标同动作幂等、错动作仍冲突。新增回归按真实前置补齐 `delivery_actions` 后验证“同句采纳 A、舍弃 B”；后端 643 项通过。BUG-012 待真实 Tauri 复验后勾选。
 **2026-12-18 BUG-012 实窗复验通过并勾选。** 真实 Tauri、Splash，同一句话先 accept 乙稿再 discard 甲稿、后续两次重放均成功；`pending 0`、`chapters 1`、乙稿 `ACCEPTED`、甲稿 `DISCARDED`，无冲突。证据 `artifacts/p1-live-20261218-bug012-fix/`，开发库摘要不变。
-**接续。** 旧候选退役进行中：外围旧关注/计数/`requires_adoption` 已退，同句多效果已实现并实窗通过；下一步按主链审计抽交付/确认项读模型并迁 `bind_options`、档案卡片、会话快照消费者，停 `propose_*` 新候选入口、删 `pending_adoptions`/`adoption_status`/`available_actions`；随后继续更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项保留，原《雾渡》第七章仍待作者选择。
+**2026-12-18 交付读模型第一步（`d72ff5c1`）。** `WorkSessionService.show` 新增由同一 inbox 派生的 `deliveries` 列表（不建新存储）；前端 `sessionFactsView` 优先从 `deliveries` 派生未决列表和 `draftSources`，旧 `inbox_pending_adoptions`/`inbox_resolved_adoptions` 暂留作兼容。后端 643、前端 180 项、typecheck/lint/build、编译/格式/环/架构通过。下一步迁 `bind_options`、档案卡片等剩余消费者，再删除旧两个快照字段及 `pending_adoptions`/`adoption_status`/`available_actions`。
+**接续。** 旧候选退役进行中：同句多效果已实现并实窗通过，BUG-012 已勾选；已新增统一 `deliveries` 会话快照字段并供未决列表/draftSources 使用，旧字段暂留。下一步迁 `bind_options`、档案卡片等余下消费者后删旧字段和 `propose_*` 新候选入口；随后继续更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项保留，原《雾渡》第七章仍待作者选择。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
