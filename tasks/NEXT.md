@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | CP3 六类材料，先核章名和正文同次生效及正式回读，再核长大纲、显式多稿及各类写入归属。[CP2 同组两人主流程已跑通](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp2-live)，CP1、CP2 条件场景沿原判据回归。CP4 跨会话及清理，CP5 连续创作。第七章待作者选择。 | [作者裁决](slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)与[实施及退出判据](slices/VS00D-G-GAP-RECONCILIATION.md#p1-反向审查与实施顺序) |
+| P1 · 统一创作决策交互与生命周期重构 | CP3 六类材料，[新章与正文已同次确认并回读](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-chapter)。接着核 30 章大纲完整编辑、讨论后整卷一次确认，再核显式多稿及各类写入归属。[CP2 同组两人主流程已跑通](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp2-live)，CP1、CP2 条件场景沿原判据回归。CP4 跨会话及清理，CP5 连续创作。第七章待作者选择。 | [作者裁决](slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)与[实施及退出判据](slices/VS00D-G-GAP-RECONCILIATION.md#p1-反向审查与实施顺序) |
 
 ## 后续候选
 
