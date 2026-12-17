@@ -148,17 +148,9 @@ defmodule NovelPersistence.AdoptionRepository do
       |> CandidateLineage.number_drafts(lineage)
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
-    {inactive, current} = Enum.split_with(pending, &is_binary(&1["discussion_only_reason"]))
-
     %{
       pending_adoptions: pending,
-      resolved_adoptions: resolved,
-      current_decision_count: current |> Enum.uniq_by(& &1["decision_group_ref"]) |> length(),
-      reference_candidate_count:
-        Enum.count(
-          inactive,
-          &(&1["discussion_only_reason"] == @occupied_reason)
-        )
+      resolved_adoptions: resolved
     }
   end
 

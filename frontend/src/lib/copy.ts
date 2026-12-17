@@ -200,21 +200,17 @@ export const WORKBENCH = {
   continueWelcomeTitle: (workTitle: string) => `继续《${workTitle}》的创作`,
   welcomeDescription:
     "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。需要你决定时可以直接回答，也可以先放一放。正式改稿由你确认。",
-  hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }, pendingCount: number) =>
+  hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }) =>
     overview.profile_configured || overview.volume_positions > 0 || overview.chapter_positions > 0 ||
-    overview.characters > 0 || overview.memory_items > 0 || pendingCount > 0,
+    overview.characters > 0 || overview.memory_items > 0,
   sessionStarterPrompts: (
     overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number } | null,
-    pendingCount: number | null,
   ) => {
-    const hasAssets = overview && pendingCount !== null && WORKBENCH.hasCreativeAssets(overview, pendingCount);
-    if (!overview || pendingCount === null || hasAssets) {
+    const hasAssets = overview && WORKBENCH.hasCreativeAssets(overview);
+    if (!overview || hasAssets) {
       return [
         { label: "梳理创作进度", prompt: "咱们之前写到哪儿了？帮我捋一下。" },
         { label: "聊聊接下来的方向", prompt: "我们接下来可以怎么写？" },
-        ...(pendingCount !== null && pendingCount > 0
-          ? [{ label: "回看之前的稿件", prompt: "我们之前留了哪些写法？先看看，不改作品。" }]
-          : []),
       ];
     }
     return [

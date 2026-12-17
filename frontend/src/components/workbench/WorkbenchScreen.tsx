@@ -127,7 +127,7 @@ export function WorkbenchScreen() {
   const facts = useInfiniteQuery(
     sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
   );
-  const { snapshot, messages, pendingAdoptions, pendingDecisionCount, adoptionsByInteraction, draftSources } = useMemo(
+  const { snapshot, messages, pendingAdoptions, adoptionsByInteraction, draftSources } = useMemo(
     () => sessionFactsView(facts.data?.pages),
     [facts.data],
   );
@@ -681,7 +681,6 @@ export function WorkbenchScreen() {
             followLatestRequest={followLatestRequest}
             workTitle={activeWork?.title ?? null}
             workOverview={snapshot?.work_overview ?? null}
-            pendingCount={snapshot ? pendingDecisionCount : null}
             sessionId={sessionId}
             aroundTurnId={aroundTurnId}
             readOnlySession={readOnlySession}

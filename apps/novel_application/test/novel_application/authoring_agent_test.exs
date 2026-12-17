@@ -5547,7 +5547,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{planned_volumes: nil} = WorkArchiveService.profile(work.id)
     pending = AdoptionRepository.inbox(work.id).pending_adoptions
     assert length(pending) == 2
-    assert {:ok, %{pending_decision_groups: 2}} = WorkArchiveService.creation_overview(work.id)
     accepted = Enum.find(pending, &(&1["payload"] == plan))
     other = Enum.find(pending, &(&1["payload"]["planned_volumes"] == 2))
     ref = "artifact:" <> other["artifact_id"]

@@ -107,20 +107,13 @@ defmodule NovelApplication.WorkArchiveService do
   @doc "Current work navigation facts, not a literary source or a writing target."
   def creation_overview(work_id) do
     with {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
-      inbox = AdoptionRepository.inbox(work_id)
-
       sources =
         decision_sources(
           WorkDecisionRepo.count(work_id),
           WorkDecisionRepo.later_count(work_id)
         )
 
-      {:ok,
-       Map.merge(overview, %{
-         decision_sources: sources,
-         pending_decision_groups: inbox.current_decision_count,
-         reference_candidates: inbox.reference_candidate_count
-       })}
+      {:ok, Map.put(overview, :decision_sources, sources)}
     end
   end
 

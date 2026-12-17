@@ -195,12 +195,11 @@ defmodule NovelApplication.WorkProfileEditTest do
     batch = Queue.claim()
     assert [%{kind: :profile}] = batch.jobs
     assert {:ok, _} = WorkReview.run(batch)
-    assert {:ok, %{inbox_current_decision_count: 1}} = WorkSessionService.show(w, s)
+    assert {:ok, _} = WorkSessionService.show(w, s)
     {:ok, %{receipt_id: receipt}} = save(env, edit(env, %{"synopsis" => "雨落南岸。"}, "title"))
     before = WorkArchiveService.overview(w, s)
     assert {:ok, _} = WorkReview.run(Queue.claim())
     assert {:ok, view} = WorkSessionService.show(w, s)
-    assert view.inbox_current_decision_count == 0
 
     assert [%{"adoption_status" => "ACCEPTED", "adopted_effect" => %{"fulfilled_by" => ^receipt}}] =
              view.inbox_resolved_adoptions

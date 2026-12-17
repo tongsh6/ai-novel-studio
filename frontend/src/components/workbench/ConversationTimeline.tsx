@@ -49,7 +49,6 @@ export interface ConversationTimelineProps {
 
   workTitle: string | null;
   workOverview: WorkCreationOverview | null;
-  pendingCount: number | null;
   sessionId: string | null;
   aroundTurnId: string | null;
   followLatestRequest: number;
@@ -82,7 +81,6 @@ export function ConversationTimeline({
 
   workTitle,
   workOverview,
-  pendingCount,
   sessionId,
   aroundTurnId,
   followLatestRequest,
@@ -226,11 +224,11 @@ export function ConversationTimeline({
         {showEmptyWelcome && workTitle && (
           <EmptyState
             icon={<Feather size={24} />}
-            title={workOverview && pendingCount !== null && WORKBENCH.hasCreativeAssets(workOverview, pendingCount)
+            title={workOverview && WORKBENCH.hasCreativeAssets(workOverview)
               ? WORKBENCH.continueWelcomeTitle(workTitle)
               : WORKBENCH.sessionWelcomeTitle(workTitle)}
             description={WORKBENCH.welcomeDescription}
-            actions={WORKBENCH.sessionStarterPrompts(workOverview, pendingCount).map((item) => (
+            actions={WORKBENCH.sessionStarterPrompts(workOverview).map((item) => (
               <Button
                 key={item.label}
                 variant="secondary"

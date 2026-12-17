@@ -74,7 +74,6 @@ export interface WorkspaceSessionSnapshot extends WorkspaceSessionTranscriptPage
   open_author_question_turn_results: WireTurnResult[];
   question_wait?:QuestionWait|null;
   inbox_pending_adoptions: AdoptionInboxEntry[];
-  inbox_current_decision_count: number;
   inbox_resolved_adoptions: AdoptionInboxEntry[];
 }
 
@@ -333,7 +332,6 @@ export function sessionFactsView(
     snapshot,
     messages: transcriptToChatMessages([...pages].reverse().flatMap((page) => page.transcript)),
     pendingAdoptions: snapshot?.inbox_pending_adoptions ?? [],
-    pendingDecisionCount: snapshot?.inbox_current_decision_count ?? 0,
     adoptionsByInteraction,
     draftSources,
   };

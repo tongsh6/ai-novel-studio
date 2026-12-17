@@ -611,8 +611,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         genre: nil,
         profile_configured: false,
         characters: 2,
-        memory_items: 2,
-        pending_decision_groups: 45
+        memory_items: 2
       })
 
     run = %{
@@ -657,8 +656,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "chapters_with_prose" => 1,
              "profile_configured" => false,
              "characters" => 2,
-             "memory_items" => 2,
-             "pending_decision_groups" => 45
+             "memory_items" => 2
            }
 
     assert block.content["operation_materials"] == %{}
@@ -798,7 +796,6 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       |> put_in(["payload", "chapter_id"], "chapter-b")
 
     inbox = AdoptionRepository.inbox_projection([root, a, b, wrong_source, independent])
-    assert inbox.current_decision_count == 3
     assert length(inbox.pending_adoptions) == 5
     assert inbox.resolved_adoptions == []
     groups = Map.new(inbox.pending_adoptions, &{&1["artifact_id"], &1["decision_group_ref"]})

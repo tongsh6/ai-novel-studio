@@ -438,7 +438,6 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     {:ok, _} = adopt_fixture(work.id, %{artifact_type: "character_seed", payload: bio})
     inbox = AdoptionRepository.inbox(work.id)
-    assert inbox.current_decision_count == 1
     assert [entry] = inbox.pending_adoptions
     assert entry["payload"] == literal
     assert [discuss] = entry["available_actions"]

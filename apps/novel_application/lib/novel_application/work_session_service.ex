@@ -51,7 +51,6 @@ defmodule NovelApplication.WorkSessionService do
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
          inbox_pending_adoptions: present_pending(inbox),
-         inbox_current_decision_count: inbox.current_decision_count,
          inbox_resolved_adoptions: inbox.resolved_adoptions
        }}
     end

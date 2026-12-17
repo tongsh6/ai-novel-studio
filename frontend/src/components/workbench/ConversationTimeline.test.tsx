@@ -62,7 +62,6 @@ function render(
     <ConversationTimeline
       workTitle="合成作品"
       workOverview={emptyOverview}
-      pendingCount={0}
       sessionId="session-1"
       aroundTurnId={null}
       followLatestRequest={0}
@@ -261,22 +260,16 @@ describe("ConversationTimeline source handoff", () => {
   });
   it("uses actual work facts for an empty conversation instead of assuming a new novel", () => {
     const existing = { ...emptyOverview, volumes: 1, volume_positions: 1, chapters: 4, chapter_positions: 4, chapters_with_prose: 4 };
-    const continued = render([], [], { isRunning: false, workOverview: existing, pendingCount: 2 });
+    const continued = render([], [], { isRunning: false, workOverview: existing });
     expect(continued).toContain("继续《合成作品》的创作");
     expect(continued).toContain("梳理创作进度");
-    expect(continued).toContain("回看之前的稿件");
     expect(continued).not.toContain("讨论故事开篇");
-
-    const pendingOnly = render([], [], { isRunning: false, pendingCount: 1 });
-    expect(pendingOnly).toContain("继续《合成作品》的创作");
-    expect(pendingOnly).toContain("回看之前的稿件");
-    expect(pendingOnly).not.toContain("讨论故事开篇");
 
     const fresh = render([], [], { isRunning: false });
     expect(fresh).toContain("讨论故事开篇");
     expect(fresh).not.toContain("回看之前的稿件");
 
-    const unknown = render([], [], { isRunning: false, workOverview: null, pendingCount: null });
+    const unknown = render([], [], { isRunning: false, workOverview: null });
     expect(unknown).not.toContain("讨论故事开篇");
     expect(unknown).toContain("梳理创作进度");
   });

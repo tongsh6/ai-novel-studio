@@ -821,7 +821,6 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert {:ok, after_review} = WorkSessionService.show(work, s)
     assert before.transcript == after_review.transcript
-    assert after_review.inbox_current_decision_count == 0
     refute Queue.claim()
 
     change = fn row, value, key ->
@@ -858,7 +857,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     entries = [person(age, "沈砚"), person(mail, "沈砚"), choice(plot)]
     {session, _} = play(work, text, [identify("before", entries)], "before")
     assert {:ok, view} = WorkSessionService.show(work, session)
-    assert view.inbox_pending_adoptions == [] and view.inbox_current_decision_count == 0
+    assert view.inbox_pending_adoptions == []
 
     assert %{profiles: [], settings: [%{id: id, name: "沈砚", count: 2}]} =
              WorkArchiveService.character_directory(work)
