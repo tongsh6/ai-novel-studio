@@ -110,9 +110,10 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
-    assert {:ok, %{inbox_pending_adoptions: [original], open_author_question_turn_results: []}} =
-             NovelApplication.WorkSessionService.show(work.id, turn.session_id)
+    assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, turn.session_id)
 
+    assert view.open_author_question_turn_results == []
+    [original] = Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
     assert original["artifact_id"] == art_id
     assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
     assert original["available_actions"] == []

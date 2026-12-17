@@ -50,9 +50,7 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
-         deliveries: present_pending(inbox) ++ inbox.resolved_adoptions,
-         inbox_pending_adoptions: present_pending(inbox),
-         inbox_resolved_adoptions: inbox.resolved_adoptions
+         deliveries: present_pending(inbox) ++ inbox.resolved_adoptions
        }}
     end
   end

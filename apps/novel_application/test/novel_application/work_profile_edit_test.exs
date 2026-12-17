@@ -66,7 +66,9 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(w, "profile")
     assert data["style_summary"] == "少用形容词" and data["tags"] == "渡口、旧案"
     assert {:ok, view} = WorkSessionService.show(w, s)
-    assert view.inbox_pending_adoptions == [] and view.transcript == []
+
+    assert Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE")) == [] and
+             view.transcript == []
   end
 
   test "封面、署名、创作状态只在作者侧生效，不能改变已有文学材料版本", %{work: w, session: s} = env do
@@ -202,7 +204,7 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert {:ok, view} = WorkSessionService.show(w, s)
 
     assert [%{"adoption_status" => "ACCEPTED", "adopted_effect" => %{"fulfilled_by" => ^receipt}}] =
-             view.inbox_resolved_adoptions
+             Enum.filter(view.deliveries, &(&1["adoption_status"] != "TENTATIVE"))
 
     assert WorkArchiveService.overview(w, s) == before
     refute Queue.claim()

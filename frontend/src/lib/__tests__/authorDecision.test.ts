@@ -64,8 +64,7 @@ function snapshot(
     },
     work_overview: { title: "测试作品", genre: null, profile_configured: false, volumes: 0, volume_positions: 0, chapters: 0, chapter_positions: 0, unknown_volume_positions: 0, chapters_with_prose: 0, characters: 0, memory_items: 0 },
     open_author_question_turn_results: [],
-    inbox_pending_adoptions: entries.filter((e) => e.adoption_status === "TENTATIVE"),
-    inbox_resolved_adoptions: entries.filter((e) => e.adoption_status !== "TENTATIVE"),
+    deliveries: entries,
   };
 }
 
@@ -365,7 +364,7 @@ describe("author decision wait follows real scoped facts", () => {
     const { w, client, start, setServer } = setup();
     const result = start(action("a"));
     const state = snapshot("ACCEPTED");
-    state.inbox_resolved_adoptions[0].adopted_effect = { fulfilled_by: "other" };
+    state.deliveries[0].adopted_effect = { fulfilled_by: "other" };
     setServer(state);
     await refreshSessionFacts(client, "w1");
     expect(await result).toMatchObject({ resolved: "already_resolved", followDiscussion: false });

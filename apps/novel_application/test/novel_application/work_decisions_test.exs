@@ -857,7 +857,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     entries = [person(age, "沈砚"), person(mail, "沈砚"), choice(plot)]
     {session, _} = play(work, text, [identify("before", entries)], "before")
     assert {:ok, view} = WorkSessionService.show(work, session)
-    assert view.inbox_pending_adoptions == []
+    assert Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE")) == []
 
     assert %{profiles: [], settings: [%{id: id, name: "沈砚", count: 2}]} =
              WorkArchiveService.character_directory(work)
@@ -1183,7 +1183,7 @@ defmodule NovelApplication.WorkDecisionsTest do
   test "原话中的三项逐项进入同书新会话，不建小传或待采纳项", %{work: work} do
     session = decide(work)
     assert {:ok, original} = WorkSessionService.show(work, session)
-    assert original.inbox_pending_adoptions == []
+    assert Enum.filter(original.deliveries, &(&1["adoption_status"] == "TENTATIVE")) == []
     assert WorkArchiveService.characters(work) == []
     {:ok, fresh} = WorkSessionService.create(work)
 

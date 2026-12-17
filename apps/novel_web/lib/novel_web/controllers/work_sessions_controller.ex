@@ -91,7 +91,8 @@ defmodule NovelWeb.WorkSessionsController do
           session_id: session_id,
           read_only: snapshot.read_only,
           transcript_count: length(snapshot.transcript),
-          pending_adoption_count: length(snapshot.inbox_pending_adoptions)
+          pending_adoption_count:
+            Enum.count(snapshot.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
         })
 
         json(conn, serialize_session_snapshot(snapshot))
@@ -245,8 +246,7 @@ defmodule NovelWeb.WorkSessionsController do
       work_overview: snapshot.work_overview,
       question_wait: snapshot.question_wait,
       open_author_question_turn_results: snapshot.open_author_question_turn_results,
-      inbox_pending_adoptions: snapshot.inbox_pending_adoptions,
-      inbox_resolved_adoptions: snapshot.inbox_resolved_adoptions
+      deliveries: snapshot.deliveries
     }
   end
 

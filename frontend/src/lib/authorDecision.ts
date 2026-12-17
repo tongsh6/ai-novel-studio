@@ -109,7 +109,7 @@ function recoveredAdoption(
 
   const matches = (entry: AdoptionInboxEntry) =>
     entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  const resolved = snapshot.inbox_resolved_adoptions.find(matches);
+  const resolved = snapshot.deliveries.find((entry) => entry.adoption_status !== "TENTATIVE" && matches(entry));
   if (!resolved) return null;
   if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
   switch (resolved.adoption_status) {
@@ -179,7 +179,7 @@ export function submitAuthorDecision(
           }
         } else {
           const head = client.getQueryData<SessionPages>(sessionKey)?.pages[0];
-          if (head && "inbox_resolved_adoptions" in head &&
+          if (head && "deliveries" in head &&
               head.work_id === workId && head.session.id === sessionId) {
             const feedback = recoveredAdoption(head, action, editedContent, discussionSubmissionId);
             if (feedback) {

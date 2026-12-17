@@ -2671,7 +2671,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: [%{"ref" => ^ref, "data" => %{"statement" => ^answer}}]}} =
              WorkArchiveService.read(work.id, "decisions")
 
-    assert {:ok, %{inbox_pending_adoptions: []}} = WorkSessionService.show(work.id, third.id)
+    assert {:ok, view} = WorkSessionService.show(work.id, third.id)
+    refute Enum.any?(view.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
   end
 
   test "问答区可以先放一放，原题只入稍后一次，不能伪造为作者答案", %{work: work} do
@@ -2821,9 +2822,11 @@ defmodule NovelApplication.AuthoringAgentTest do
         [original] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
         assert original["payload"]["body"] == body
 
-        assert {:ok, %{open_author_question_turn_results: [], inbox_pending_adoptions: [item]}} =
+        assert {:ok, view} =
                  NovelApplication.WorkSessionService.show(work.id, delivered.session_id)
 
+        assert view.open_author_question_turn_results == []
+        [item] = Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
         assert item["available_actions"] == []
 
         %{
@@ -2996,9 +2999,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     expected = List.replace_at(hand["chapters"], 11, line)
     assert revised["decision_group_ref"] == ref
 
-    assert {:ok,
-            %{inbox_pending_adoptions: [%{"volume_changes" => marks, "available_actions" => []}]}} =
-             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+    assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert [%{"volume_changes" => marks, "available_actions" => []}] =
+             Enum.filter(view.deliveries, &(&1["adoption_status"] == "TENTATIVE"))
 
     assert Map.keys(marks) |> Enum.sort() == ["11", "2"]
     assert Enum.any?(marks["2"], &(hd(&1) == "prior"))
