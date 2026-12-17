@@ -911,7 +911,16 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - 应用回 `author_source_required`，候选仍 `TENTATIVE`，`WorkArchiveService.read(work.id, "rules")` 仍为空。这是 `AuthorInput.committed` 按当前会话的真实供给与 `InteractionRepo.author_submission({work, session}, turn)` 核对的结果：旧会话引用不进入当前会话的授权来源。
 - 该判定是**直接产品测试**，不是真实 Tauri 实窗；没有额外造模型提示或生产特判。`authoring_agent_test.exs` 92 项通过，全量 8 app 646 项通过（`artifacts/cp4-old-author-input-backend.log`）；严格编译、格式、环与架构检查通过。无生产代码改动。
 
-**接续。** CP4 已核换会话回查、整卷三轮修改与改回初稿、跨会话分支对照、主输入文字「继续讨论」复核及旧 author_input 不能授权新会话采纳；后续按 NEXT 转 CP5 连续创作。CP3 未单验的已有结果／部分相同分支保留跟踪；CP4 保留 CP1、CP2 条件场景沿原判据回归。
+<a name="p1-cp5-continuity-01"></a>
+
+**2026-12-17 CP5 连续创作起步：两章真实接续与重开阅读。** 基线 `446efeec`。合成作品《雾渡旧钟》`34d33ea9-…`、会话 `fa4cb8c4-…`；预置 1 条世界规则和两位同名周明。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用 dev 的 Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp5-continuity-01/`；R1–R19 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **第一章。** 作者自然要求写第一章（阿遥回到雾渡，在雾中听见旧钟慢了一刻，先看正文、不要往下写）。模型查档案后 `propose_prose` 交付 `art_mxrosu56_2q`《第一章 慢了一刻的钟》（`mode=create`，正文 1167 字符）；交付时没有发出确认题（`openQ 0`）。作者主输入明确“这一版的感觉对了，就按这一版正式写进第一章”后 `apply_author_answer` 采纳；正式 `volumes 1`、`chapters 1`、`chapters_with_prose 1`，章 id `1dc9f987-…`。同时记录了 3 条人物经历，未见额外决策。
+- **第二章接续。** 作者说“第一章这一版就定了。接着写第二章：阿遥在渡口向船工周明打听那口旧钟…先给我一版”。模型读取已有档案/第一章后交付 `art_mxrovkav_1jg`《第二章 你听出来的？》（chapter_seq 2，正文 1403 字符）；同样没有主动发确认题（`openQ 0`）。作者“第二章这一版也可以，正式写进书里”后正式入档；`chapters 2`、`chapters_with_prose 2`，全书仍 1 卷、2 人物、1 记忆。
+- **阅读与重开。** 点击阅读模式后在真实窗口读到目录两章和第 1 章正文，目录显示全书有效字数 1,996（943+1,053）。关闭并重开 Tauri 窗口（后端保持）后再次进阅读模式，仍是两章、同样字数，`work_overview` 同。见 `05-reading.png`、`06-reading-reopen.png`、`state-after-reopen.json`。章名自带“第一章/第二章”，阅读页另加序号，出现重复章号；与既有观察同。
+- **边界。** 只走到第 2 章，尚未达 10–20 章/连续多章范围；未点导出、未做文学质量判断。未改代码或契约。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP5 已开始：合成作品两章连续创作、分别由作者确认入档，重开后可读。下一步继续第三章及更长连续创作，补导出和文学质量观察；CP3/CP4 未单验的尾项保留跟踪，原《雾渡》第七章仍待作者选择。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
