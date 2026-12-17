@@ -538,7 +538,7 @@ defmodule NovelPersistence.AdoptionRepository do
                row <-
                InteractionRepo.author_submission({work, session}, turn),
              true <- kind in ["start", "steer"] and String.trim(text) == String.trim(quote),
-             nil <- content["committed_candidate_effect"] do
+             true <- map_size(dialogue_committed_effects(content)) == 0 do
           case content["confirmation_receipt"] do
             %{"requested" => ^requested} = receipt ->
               Map.put(receipt, "duplicate", true)
@@ -780,6 +780,18 @@ defmodule NovelPersistence.AdoptionRepository do
       else: Repo.rollback(:submission_conflict)
   end
 
+  # 作者一条原话可以分别办理多条候选效果。旧行只有单值 committed_candidate_effect；
+  # 新记录按 artifact_id 累积，读到旧单值时合并即可继续追加/重放。
+  defp dialogue_committed_effects(content) do
+    legacy =
+      case content["committed_candidate_effect"] do
+        %{"target_ref" => id} = committed -> %{id => committed}
+        _ -> %{}
+      end
+
+    Map.merge(legacy, Map.get(content, "committed_candidate_effects") || %{})
+  end
+
   @doc "普通对话的原输入只执行一次。先核对作者提交之前就存在的交付及此刻仍开放的实际动作。"
   def apply_dialogue_decision(
         work,
@@ -803,7 +815,9 @@ defmodule NovelPersistence.AdoptionRepository do
                InteractionRepo.author_submission({work, session}, submission),
              true <- kind in ["start", "steer"],
              nil <- get_in(content, ["confirmation_receipt", "requested"]) do
-          case content["committed_candidate_effect"] do
+          committed_effects = dialogue_committed_effects(content)
+
+          case Map.get(committed_effects, id) do
             %{"target_ref" => ^id} = committed ->
               if committed["amendment"] != change, do: Repo.rollback(:submission_conflict)
               replay_decision!(committed, if(change, do: "accept", else: type), hash)
@@ -836,8 +850,8 @@ defmodule NovelPersistence.AdoptionRepository do
                 updated =
                   Map.put(
                     row.content,
-                    "committed_candidate_effect",
-                    Map.put(committed, "decision_quote", quote)
+                    "committed_candidate_effects",
+                    Map.put(committed_effects, id, Map.put(committed, "decision_quote", quote))
                   )
 
                 row |> Ecto.Changeset.change(content: updated) |> Repo.update!()
