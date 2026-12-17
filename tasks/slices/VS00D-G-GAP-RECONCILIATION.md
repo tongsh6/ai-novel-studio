@@ -940,7 +940,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-17 退役第一刀（`c917e833`，P1 仍在退役中）。** `AdoptionRepository.inbox_projection` 不再读取逐稿关注、不再生成 `author_attention` / `close_candidate` / `join_revision` / `separate_revision`，也不再在采纳后自动打“关闭旧稿”动作；只保留版本来历和仍被占用地址的讨论提示。4 个只验证旧关注/比较动作的用例删除（523 行）；相关三个测试文件 107 项、全量后端 642 项通过，严格编译、格式、编译环与架构检查通过。
 - 尚未退完：`CandidateAttention` 文件、旧 attention 记录写入和旧动作处理入口仍在（不再从 inbox 投影产生，旧动作无法从这一入口正常提供）；`pending_adoptions`/`adoption_status`/`requires_adoption`、旧候选计数与前端分支仍在；`propose_*` 仍生成候选。下一步继续停新候选入口并迁仍用旧的消费者，之后删除字段、模块与 UI。
 **2026-12-17 退役第二刀（`7f785338`）。** 旧关注动作不再有写入入口：`AdoptionRepository` 删除 `close_selected`、`decide_attention` 及旧 attention 的分支/判断（100 行），保留 `current_candidate` 仅在正文目标已占用时提供讨论提示。全量后端 642 项通过，严格编译、格式、编译环、架构检查通过。`CandidateAttention` 模块与 `record_candidate_attention` 等已无 caller 的旧定义、旧处理记录和前端 branch 仍未删；候选主链 `pending_adoptions`/`adoption_status`/`requires_adoption` 与 `propose_*` 入口也仍存在。
-**接续。** 旧候选退役进行中：逐稿关注/比较/关闭的投影与写入入口已撤；下一步继续删无 caller 的旧关注定义与前端旧分支，并停 `propose_*` 新候选入口、迁消费者、删旧状态字段，再实现同句多项确认项效果并返修 BUG-012；随后继续更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项保留，原《雾渡》第七章仍待作者选择。
+**2026-12-18 退役第三刀（`3a9f5ea2`）。** 删除 `NovelDomain.CandidateAttention` 模块及 `InteractionRepo.record_candidate_attention`、从 `adoption_repository` 移除 alias、旧 comparison 条件和对 attention 记录的读取；`CandidateLineage` 只看版本来历，不再处理“作者选择一起比较/收起”。共删约 230 行；全量后端 642 项通过，严格编译、格式、编译环、架构检查通过。前端 `CandidateAction` 的 close/join/separate 枚举与分支仍在（已不具后端动作来源），旧 attention 记录读取 `reconcile_fulfilled` 仍保留。
+**接续。** 旧候选退役进行中：逐稿关注/比较/关闭的投影、写入入口和模块已删；下一步删前端旧动作分支/已无来源的旧处理，并停 `propose_*` 新候选入口、迁消费者、删 `pending_adoptions`/`adoption_status`/`requires_adoption` 等旧状态字段，再实现同句多项确认项效果并返修 BUG-012；随后继续更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项保留，原《雾渡》第七章仍待作者选择。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
