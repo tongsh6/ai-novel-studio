@@ -16,7 +16,6 @@ defmodule NovelPersistence.AdoptionRepository do
   alias NovelDomain.{
     AuthorActionInput,
     AuthorLiteral,
-    CandidateAttention,
     CandidateLineage,
     CandidateVersion,
     FulfilledProposal,
@@ -50,8 +49,8 @@ defmodule NovelPersistence.AdoptionRepository do
   @tentative AdoptionStatus.tentative()
   @decision_actions AuthorActionInput.decision_types()
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
-  @closed_reason CandidateAttention.closed_reason()
-  @occupied_reason CandidateAttention.occupied_reason()
+  @closed_reason "author_resolved_by_successor"
+  @occupied_reason "prose_creation_target_occupied"
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
 
@@ -79,20 +78,17 @@ defmodule NovelPersistence.AdoptionRepository do
           MapSet.new()
         end
 
-      attentions = InteractionRepo.candidate_attentions(work_id)
-
       accepted =
         for entry <- entries,
             entry["adoption_status"] in ["ACCEPTED", "EDITED_ACCEPTED"],
             is_map(entry["reconsideration_context"]) or
-              is_map(get_in(attentions, ["artifact:" <> entry["artifact_id"], "comparison"])) or
               is_map(get_in(entry, ["payload", "revision_of"])),
             do: "artifact:" <> entry["artifact_id"]
 
       inbox_projection(
         entries,
         occupied,
-        attentions,
+        %{},
         InteractionRepo.reconsideration_submissions(work_id),
         InteractionRepo.adopted_solutions(work_id, accepted)
       )
@@ -135,7 +131,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
     focus =
       Map.new(versions, fn version ->
-        {CandidateVersion.ref(version), CandidateAttention.load(version.source, nil)}
+        {CandidateVersion.ref(version), %{comparison: nil}}
       end)
 
     lineage = CandidateLineage.build(versions, submissions, focus)

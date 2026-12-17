@@ -2,7 +2,6 @@
 
 - [CandidateLineage](lib/novel_domain/candidate_lineage.ex) 按真实交付、修订及作者手改来源编号并区分版本、讨论起点和采纳后可结束的原稿。
 - [CandidateVersion](lib/novel_domain/candidate_version.ex) 核对候选的交付、内容、目标和采纳凭据。
-- [CandidateAttention](lib/novel_domain/candidate_attention.ex) 维护原稿收起和版本比较的真实动作。
 
 - [WorkProfile](lib/novel_domain/work_profile.ex) 统一作品概况和全书规划的提案、采纳字段和版本范围。
 

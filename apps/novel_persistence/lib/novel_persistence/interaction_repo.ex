@@ -154,18 +154,6 @@ defmodule NovelPersistence.InteractionRepo do
     record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
   end
 
-  @doc "仅在裁决事务中落下作者本次关注选择，原稿和作品内容不变。"
-  def record_candidate_attention(work_id, session_id, %NovelDomain.CandidateAttention{} = choice) do
-    record_author_decision(
-      work_id,
-      session_id,
-      choice.action_id,
-      "audit_event",
-      choice.source.ref,
-      NovelDomain.CandidateAttention.record(choice)
-    )
-  end
-
   @doc "Latest actual work-wide attention choice; never a candidate resolution."
   def candidate_attentions(work_id, artifact_ref \\ nil) do
     query =
