@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 统一创作决策交互与生命周期重构 | CP3 六类材料，[同一句话的讨论与按原话登记](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-verbatim)已实窗核对；待作者核定该句明确授权是否免去再次确认，随后核已有结果、部分相同、同名人物及人物转述的写入归属。[多稿与单稿对照](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-versions)已完成。[CP2 同组两人主流程已跑通](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp2-live)，CP1、CP2 条件场景沿原判据回归。CP4 跨会话及清理，CP5 连续创作。第七章待作者选择。 | [作者裁决](slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)与[实施及退出判据](slices/VS00D-G-GAP-RECONCILIATION.md#p1-反向审查与实施顺序) |
+| P1 · 统一创作决策交互与生命周期重构 | CP3 六类材料，[同一句话的讨论与按原话登记](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-verbatim)及[同句明确授权直接写入](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-verbatim-direct)已核对；继续核已有结果、部分相同、同名人物及人物转述的写入归属。[多稿与单稿对照](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-versions)已完成。[CP2 同组两人主流程已跑通](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp2-live)，CP1、CP2 条件场景沿原判据回归。CP4 跨会话及清理，CP5 连续创作。第七章待作者选择。 | [作者裁决](slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)与[实施及退出判据](slices/VS00D-G-GAP-RECONCILIATION.md#p1-反向审查与实施顺序) |
 
 ## 后续候选
 

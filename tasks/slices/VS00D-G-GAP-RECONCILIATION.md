@@ -836,7 +836,16 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **随后一句明确确认才写入。** 作者再答“就按这个采纳，把这条写入全书规则。”，R12 `apply_author_answer` 成功（`adopted`，`memory:92eff558-a64c-46ed-a0df-018878b0b2fe`，`WORLD_RULE`/`WORK`）。R13 `read_archive(rules)` 逐字回读相同，R14 回复；`state-after-adopt.json`：pending 0、resolved 1、`work_overview.memory_items=1`。见 `04-adopted.png`。
 - **运行与回收。** 借用 Sandbox 的 `start_owner!` 默认 120000ms 在尝试 1 到期，13:32:34 所有权丢失后 HTTP 500；该尝试只在 `attempt1-llm/`（候选 `art_mxrlmo0x_107` 随回滚消失），不作结果。重启用 `ownership_timeout: :infinity`，并在 test 环境显式用与 dev 同源的 `OriginPolicy` 校验 Vite 来源后全程正常。后端、Tauri、Vite、隔离 profile 已停/移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`，未建库、未开工作树，未动《雾渡》。
 
-**接续。** 同一句话的讨论与按原话登记已实窗核对；待作者核定同句明确授权是否应免去再次确认。其余 CP3 写入归属（已有结果、部分相同、同名人物、人物转述）继续。CP4 保留整卷三轮修改、换会话回查及分支对照。
+<a name="p1-cp3-verbatim-direct"></a>
+
+**2026-12-17 CP3 同句原话直写：作者同意后的实现检查点。** 作者确认：同一句话里的明确登记授权直接生效，只放行内容逐字来自作者原话的候选，其他提案仍按原门禁。`5259d2a2` 在 `AdoptionRepository.apply_dialogue_decision` 对 `origin=author_verbatim` 候选的 `accept` 不再要求 `source_delivered_at < inserted_at`；其余条件（接受的动作 `accept`、无 `discussion_reason`、`enabled`、来源回合、一次事务及回执重放）保持。`AuthorQuestionTool.apply_author_answer` 的工具说明同步。契约见 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)、[UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)与 [AU-05](../../docs/design/acceptance/author/AU-05-artifact-adoption.md#统一创作决策的桌面验收)。
+
+- **直接测试。** 新增流程正例 `authoring_agent_test.exs:905`：`register_author_content` 后，用同条作者输入完整原话 `apply_author_answer(accept)` 成功一次，`WORLD_RULE` 入档；新增反例 `:980`：同一输入里的普通 `propose_world_setting` 候选仍被 `adoption_action_unavailable` 拒绝、pending 1、无正式规则。该文件 91 项通过；根目录全量 8 app 645 项通过（`artifacts/cp3-verbatim-backend.log`）；严格编译、格式、compile-connected 环和 arch 检查通过。未改前端，未复跑前端门禁。
+- **修后实窗（直接生效）。** `artifacts/p1-live-20261217-cp3-verbatim-direct-2/`，Mac Tauri、Splash `local/Q5-PLE8`、借用 dev 的 Sandbox。作者首轮只讨论，无候选；随后说“好，就照我刚才那句原话，把它登记成全书的规则，直接定下来，不用再问我是否采用：每逢大雾，渡船不载生人。” R3 `register_author_content` 生成 `art_mxrmdl7w_13s`（`origin=author_verbatim`、`world_rule`，内容逐字相同），`source_delivered_at` 13:53:19Z 晚于作者输入 13:53:16Z；R4 用同条 `author_input:message_2a35f569…` 与完整 `decision_quote` 调 `apply_author_answer(accept)`，回执 `action_status=adopted`、`duplicate=false`、`memory:ab327e6b-4b83-45ec-a7f2-d1d923d5cfde`；R5 终答，无再次确认。实窗结果：pending 0、resolved 1、`memory_items=1`、开放题 0。见 `04-direct-adopted.png`、`state-after-direct-adopt.json`、`verify.json`。
+- **修前同情景对照与保留。** `attempt1-awaiting.png`（`p1-live-20261217-cp3-verbatim-direct/`）中，同一“照原话登记成规则”措辞下模型选段出错并产生两份候选，其中一份正文误带“规则：”，另一份正确；它没有尝试 `apply_author_answer`，转而用 `ask_author` 问“是否正式采用？”并停在等待。这是模型行为，不是门禁拒绝；没有把该尝试计为通过。作者随后给更明确的“直接定下来，不用再问我是否采用”才走到同句直写。两次均回滚，未写真实作品；后续测试不据此改提示词。
+- **回收。** 两轮后端、Tauri、Vite 已停，隔离 profile 已移入各自证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** 同一句话的讨论、按原话登记及同句明确授权的直接写入已核对；继续核已有结果、部分相同、同名人物及人物转述的写入归属。CP4 保留整卷三轮修改、换会话回查及分支对照。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
