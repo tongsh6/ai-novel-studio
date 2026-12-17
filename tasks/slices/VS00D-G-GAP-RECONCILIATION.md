@@ -855,7 +855,15 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **人物转述（R18–R23）。** 作者先谈“醉酒船工说河底有口会响的钟”，模型答这不算已定设定，无候选。作者要求“当伏笔记下来”后，模型 `propose_world_setting`：title「河底会响的钟（传闻伏笔）」、category `foreshadowing`，正文写明“一名喝醉的船工声称……传闻……不可当作已确立的世界事实”。作者采纳后 `adopted_effect.type=FORESHADOWING`、`memory_id c4aad51a-…`；`memory_items` 由 1→2，世界规则仍只有替换后的那条。见 `state-after-testimony*.json`、`04-testimony-adopted.png`。
 - **边界与未验。** 本轮只验证以上单例，没有把“已有结果”扩成重复登记/精确复用的正面，没有单验人物谎言与推断；同名澄清是以普通文字提出而非 `ask_author`。本轮无代码/契约修改。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录，开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP3 的已有结果、部分相同、同名人物与人物转述（传闻）已核一轮；下一步单验人物谎言与推断、补已有结果/部分相同的剩余分支，随后进入 CP4 跨会话与旧路径退役、CP5 连续创作。CP4 保留整卷三轮修改、换会话回查及分支对照。
+<a name="p1-cp3-lie-inference"></a>
+
+**2026-12-17 CP3 人物谎言与推断的写入归属。** 基线 `fcd6c689`。合成作品《雾渡旧钟》：work `e3bcf0b2-…`、session `3a8afeb5-…`，预置规则与两位同名周明同前。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用 dev 的 Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp3-lie-inference/`；R1–R13 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **人物谎言。** 作者先说“阿四逢人就说他夜里亲眼看见河底的钟浮上来，其实他当晚在酒馆喝酒，他在撒谎”，模型只讨论“声称是真事件、钟是否浮上来尚未定”，无候选（R1–R4）。作者要求把谎言拟作伏笔后，R5 `propose_world_setting` 生成 `art_mxrn718v_15y`（`foreshadowing`，标题「阿四的谎言：声称看见钟浮起」），正文保留“这是谎言……钟是否真的浮上来，尚未定”。作者“采纳这条伏笔。”后入档 `FORESHADOWING`、`memory:6f7abcc7-…`；`memory_items` 1→2、pending 0。模型另用 `identify_author_decisions` 记下“不单独立规则／钟未定”两句取舍，没有写入世界规则。见 `03-lie-adopted.png`、`state-after-lie-*`。
+- **人物推断。** 作者说修表匠周明见水色发青就猜河底有铜钟但没证据，要求把这个推断拟作伏笔。R10 `propose_world_setting` 生成 `art_mxrn85x9_1t3`（`foreshadowing`，标题「周明的推断：水色发青猜河底有铜钟」），正文写“只是他个人的推断，没有证据……均未定”，明确只登记推断、不认定河底有钟。作者确认后入档 `FORESHADOWING`、`memory:b4fd5338-…`，`memory_items` 2→3、pending 0。模型注明用“修表匠周明”区分同名人物。见 `04-inference-adopted.png`、`state-after-inference-*`。
+- **范围与回收。** 两次讨论轮均无候选；正式入档均为伏笔，未出现“钟浮上来／河底有铜钟”的世界规则或事实记忆。仍未单验已有结果／部分相同的其余分支，也未覆盖人物谎言与推断的其他变体。本轮无代码或契约改动。后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP3 六类材料的正面已核一轮，未单验的已有结果／部分相同分支保留跟踪；下一步进入 CP4 跨会话与旧路径退役，从整卷三轮修改、换会话回查及分支对照接续，再回 CP5 连续创作。CP4 保留 CP1、CP2 条件场景沿原判据回归。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
