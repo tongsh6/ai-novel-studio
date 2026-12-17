@@ -47,6 +47,7 @@
 | [BUG-009](slices/VS00D-G-GAP-RECONCILIATION.md#bug-009) | 外部已补小传，旧确认被拒后无法重新取舍 | 同组事务 |
 | [BUG-010](slices/VS00D-G-GAP-RECONCILIATION.md#bug-010) | 新章手改不能一起保留章名和正文 | 正文交付与版本 |
 | [BUG-011](slices/VS00D-G-GAP-RECONCILIATION.md#bug-011) | 内部试写还没交稿，进度却提示已完成正文候选 | 工作台进度提示 |
+| [BUG-012](slices/VS00D-G-GAP-RECONCILIATION.md#bug-012) | 同一条作者原话同时采纳一稿、舍弃另一稿，第二项被判冲突 | 作者裁决 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 

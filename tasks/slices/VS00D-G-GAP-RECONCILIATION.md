@@ -826,6 +826,12 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 工作台进度提示负责。`AuthoringAgent` 执行前只按工具名取 `Presenter.tool_label`，完成事件复用同一标签，`DisplayNames` 把 `propose_prose` 统一显示成“正文草稿候选”。影响作者判断是否已有稿可读。按 [VS-00M §14.2](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#142-记录引用与回查) 在调整创作进度反馈时处理，不阻塞后续材料核对。
   - 复验对照内部试写、实际交付和交付被拒三种回执。试写和被拒不得提示已完成候选，交付后可打开对应稿件。核对交付数、确认题和正式内容不随进度提示变化。
 
+<a name="bug-012"></a>
+
+- [ ] **BUG-012** 同一条作者原话同时采纳一稿、舍弃另一稿时，第二项被判冲突
+  - 2026-12-17，CP5 第二轮（`p1-cp5-continuity-02`）。作者说“这一版《第二章 船头》可以，正式写进书里。之前那份把第二章接进第一章的加长版不要了，舍弃。” 模型用同一 `author_input_ref` 先 `apply_author_answer(accept)` 成功，再 `apply_author_answer(discard)` 舍弃 `art_mxrpzsbv_1lg` 时被 `submission_conflict` 拒；R19、R21 两次都失败。另发一条“单独帮我舍弃它”后，同候选转 `DISCARDED`。见该目录 `state-after-ch2-accept.json`、`state-after-discard-again.json`、`llm/2026-12-17.jsonl` 的 R18–R25。
+  - 责任在 `NovelPersistence.AdoptionRepository.apply_dialogue_decision`：作者输入里的 `committed_candidate_effect` 只保存一个目标，再对另一候选执行时落 `submission_conflict`。这与 [UA-01](../../docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果) 对“同一原话的多项关联及 `apply_dialogue_decision` 的单一效果回放”的要求不一致。影响：一句里互相不冲突的两件决定只办成第一件，要求作者另说一遍；模型还可能提示一个聊天卡上没显示的舍弃入口。复验同句明确接受一稿又舍弃另一稿及多项相容效果；矛盾或所指不清的不得按工具调用顺序抢写。
+
 <a name="p1-cp3-verbatim"></a>
 
 **2026-12-17 CP3 同一句话：讨论与按原话登记。** 基线 `de1da1a8`。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用既有开发库的 Sandbox 回滚。合成作品《潮声未歇》`ca0dfeb7-cfd2-4a00-a237-9520224461b9`，会话 `e5eefd46-4277-4be9-868f-792f51ef697b`。证据 `artifacts/p1-live-20261217-cp3-materials/`；R1–R14 为 `llm/2026-12-17.jsonl` 的实际请求次序。
@@ -920,7 +926,16 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 - **阅读与重开。** 点击阅读模式后在真实窗口读到目录两章和第 1 章正文，目录显示全书有效字数 1,996（943+1,053）。关闭并重开 Tauri 窗口（后端保持）后再次进阅读模式，仍是两章、同样字数，`work_overview` 同。见 `05-reading.png`、`06-reading-reopen.png`、`state-after-reopen.json`。章名自带“第一章/第二章”，阅读页另加序号，出现重复章号；与既有观察同。
 - **边界。** 只走到第 2 章，尚未达 10–20 章/连续多章范围；未点导出、未做文学质量判断。未改代码或契约。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
 
-**接续。** CP5 已开始：合成作品两章连续创作、分别由作者确认入档，重开后可读。下一步继续第三章及更长连续创作，补导出和文学质量观察；CP3/CP4 未单验的尾项保留跟踪，原《雾渡》第七章仍待作者选择。
+<a name="p1-cp5-continuity-02"></a>
+
+**2026-12-17 CP5 第二检查点：从两章续到第三章，暴露 BUG-012。** 基线 `54eb2ab7`。上一轮 Sandbox 已回滚，本轮在新 work `a19b95cc-…`、会话 `69b46411-…` 用同种子《雾渡旧钟》从空书重新连续创作。Mac Tauri、Splash `local/Q5-PLE8`、Sandbox 回滚。证据 `artifacts/p1-live-20261217-cp5-continuity-02/`；R1–R33 为该目录 `llm/2026-12-17.jsonl` 的请求次序。
+
+- **前两章重来。** 第一章候选 `art_mxrpxw0i_mt`《第一章 归渡》1366 字符，作者接受后 1 章。请求第二章时，模型先交 `art_mxrpzsbv_1lg`（`mode=append`、`chapter_seq=1`、1579 字符，把新内容接在第一章正文后面）；作者明确拒绝“这不是第二章，只是把第一章正文加长了……第一章保持原样”。模型再交 `art_mxrq1t87_2fy`《第二章 船头》`chapter_seq=2`、`create`、1579 字符；作者接受后正式 2 章，第一章未动。
+- **同句两决只生效第一件。** 作者一句“这一版《第二章 船头》可以，正式写进书里。之前那份把第二章接进第一章的加长版不要了，舍弃。” 模型先以同一 `author_input_ref` 采纳第二章成功，再以同一原话舍弃 append 候选，R19/R21 两次都得到 `submission_conflict`。另发一条“单独帮我舍弃它”后，同候选转 `DISCARDED`，pending 清空。已登记 [BUG-012](#bug-012)；未改生产代码。
+- **第三章。** 作者“接着写第三章：阿遥上了岸，往镇口走，去修表铺找那位也叫周明的修表匠……先给我一版”。候选 `art_mxrq8iyr_3oq`《第三章 镇口》2514 字符、`chapter_seq=3`。作者确认后 `chapters 3`、`chapters_with_prose 3`。阅读模式列 1 卷 3 章，全书有效字数 4,245（1,107 / 1,199 / 1,939）；见 `07-reading-three.png`、`verify.json`。本轮没有重开，也没有点导出。
+- **边界。** 本轮到 3 章，仍未达到 10–20 章/更长连续创作；文学质量未作判断。第一轮 `p1-cp5-continuity-01` 的两章是另一次回滚中重生的独立证据，不与本轮算成同一书五章。回收：后端、Tauri、Vite 已停，隔离 profile 移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`；未建库、未开工作树、未动《雾渡》。
+
+**接续。** CP5 已从空书真实连写到三章并读完，新登记 [BUG-012](#bug-012)（同句相容两决第二项冲突）。下一步可先处理同一原话多项效果，再继续更多章、导出和文学质量观察；CP3/CP4 未单验尾项保留，原《雾渡》第七章仍待作者选择。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
