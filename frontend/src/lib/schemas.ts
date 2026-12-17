@@ -10,10 +10,10 @@ const CandidateStatusSchema = z.enum([
       "INVALIDATED",
       "ARCHIVED",
     ]);
-const CandidateFocusSchema = z.enum(["prose_creation_target_occupied"]);
+const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);
 const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]);
 export const CandidateStatus = CandidateStatusSchema.enum;
-export const CandidateFocus = CandidateFocusSchema.enum;
+export const ReferenceReason = ReferenceReasonSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
 
 export function fulfilledByWork(entry: AdoptionInboxEntry) {
@@ -257,7 +257,7 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   decision_group_ref: z.string().min(1),
   draft_number: z.number().int().positive().optional(),
   draft_origin:z.string().min(1).optional(),
-  attention_reason: CandidateFocusSchema.optional(),
+  discussion_only_reason: ReferenceReasonSchema.optional(),
   revision_source: DraftSourceSchema.optional(),
   discussion_source: DraftSourceSchema.optional(),
   comparison_source: DraftSourceSchema.optional(),

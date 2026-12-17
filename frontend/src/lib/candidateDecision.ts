@@ -2,7 +2,7 @@
 // 界面只解读服务端交付的稿件、裁决和操作；选择按钮不能授予新的权限。
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
-  CandidateAction, CandidateStatus, CandidateFocus, DiscussionReason, fulfilledByWork,
+  CandidateAction, CandidateStatus, ReferenceReason, DiscussionReason, fulfilledByWork,
   AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema, CharacterDraftSchema,
   type CharacterDraftData, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
   WorldSettingReplacementSchema, MaterialBasisSchema, WorkDecisionSubjectSchema, WorkDecisionScopeSchema,
@@ -237,7 +237,7 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
 }
 
 export function attentionView(entry: AdoptionInboxEntry) {
-  const occupiedReference = entry.attention_reason === CandidateFocus.prose_creation_target_occupied;
+  const occupiedReference = entry.discussion_only_reason === ReferenceReason.prose_creation_target_occupied;
   return { occupiedReference, historical: occupiedReference };
 }
 

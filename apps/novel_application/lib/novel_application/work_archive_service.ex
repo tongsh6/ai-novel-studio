@@ -478,7 +478,7 @@ defmodule NovelApplication.WorkArchiveService do
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
     entries
-    |> Enum.sort_by(&if(is_binary(&1["attention_reason"]), do: 1, else: 0))
+    |> Enum.sort_by(&if(is_binary(&1["discussion_only_reason"]), do: 1, else: 0))
     |> Enum.map(fn candidate ->
       payload = candidate["payload"] || %{}
       ref = "artifact:" <> candidate["artifact_id"]
@@ -486,7 +486,7 @@ defmodule NovelApplication.WorkArchiveService do
       data =
         candidate
         |> Map.take(
-          ~w(artifact_type adoption_status title draft_number source_session_id source_turn_ref source_delivered_at attention_reason revision_source discussion_source comparison_source)
+          ~w(artifact_type adoption_status title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "available_actions" => author_options(candidate["available_actions"]),

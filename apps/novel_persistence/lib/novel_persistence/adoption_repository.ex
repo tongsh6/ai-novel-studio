@@ -148,7 +148,7 @@ defmodule NovelPersistence.AdoptionRepository do
       |> CandidateLineage.number_drafts(lineage)
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
-    {inactive, current} = Enum.split_with(pending, &is_binary(&1["attention_reason"]))
+    {inactive, current} = Enum.split_with(pending, &is_binary(&1["discussion_only_reason"]))
 
     %{
       pending_adoptions: pending,
@@ -157,7 +157,7 @@ defmodule NovelPersistence.AdoptionRepository do
       reference_candidate_count:
         Enum.count(
           inactive,
-          &(&1["attention_reason"] == @occupied_reason)
+          &(&1["discussion_only_reason"] == @occupied_reason)
         )
     }
   end
@@ -182,7 +182,7 @@ defmodule NovelPersistence.AdoptionRepository do
   # command. If the target changes before the click, it must never write canon.
   defp reference_projection(entry, reason \\ @occupied_reason) do
     entry
-    |> Map.put("attention_reason", reason)
+    |> Map.put("discussion_only_reason", reason)
     |> offer_discussion(discussion_action(entry, entry["source_turn_ref"]))
   end
 
@@ -210,7 +210,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title adoption_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions attention_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title adoption_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -1194,7 +1194,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
         action_type == "discuss_candidate" ->
           reason =
-            offered["discussion_reason"] || entry["attention_reason"] ||
+            offered["discussion_reason"] || entry["discussion_only_reason"] ||
               "candidate_execution_unqualified"
 
           with {:ok, details} <- discussion_details(reason, row, entry, field(action, :payload)) do

@@ -112,7 +112,7 @@ describe("AdoptionCards", () => {
     };
     const historical: AdoptionInboxEntry = {
       ...candidate, artifact_id: "art-old", decision_group_ref: "artifact:art-old",
-      title: "旧稿参考", attention_reason: "prose_creation_target_occupied",
+      title: "旧稿参考", discussion_only_reason: "prose_creation_target_occupied",
       payload: { ...candidate.payload, body: "旧稿仍保留。" },
       available_actions: [{
         action_id: "discuss_candidate:art-old", action_type: "discuss_candidate",
