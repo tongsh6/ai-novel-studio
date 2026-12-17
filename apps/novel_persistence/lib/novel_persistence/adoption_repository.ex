@@ -129,39 +129,25 @@ defmodule NovelPersistence.AdoptionRepository do
   def inbox_projection(
         entries,
         occupied \\ MapSet.new(),
-        attentions \\ %{},
+        _attentions \\ %{},
         submissions \\ %{},
-        decisions \\ %{}
+        _decisions \\ %{}
       ) do
     versions = Enum.map(entries, &CandidateVersion.from_entry/1)
 
     focus =
       Map.new(versions, fn version ->
-        ref = CandidateVersion.ref(version)
-        {ref, CandidateAttention.load(version.source, attentions[ref])}
+        {CandidateVersion.ref(version), CandidateAttention.load(version.source, nil)}
       end)
 
     lineage = CandidateLineage.build(versions, submissions, focus)
-    solutions = CandidateLineage.solutions(lineage, decisions)
 
     {pending, resolved} =
       Enum.zip_with(versions, entries, fn version, entry ->
-        ref = CandidateVersion.ref(version)
-
-        entry =
-          CandidateLineage.describe(lineage, version, entry)
+        entry = CandidateLineage.describe(lineage, version, entry)
 
         if CandidateVersion.pending?(version) do
-          choice = Map.fetch!(focus, ref)
-
-          entry =
-            cond do
-              CandidateAttention.closed?(choice) -> reference_projection(entry, @closed_reason)
-              occupied_reference?(entry, occupied) -> reference_projection(entry)
-              true -> entry
-            end
-
-          CandidateAttention.present(choice, entry, Map.get(solutions, ref, []))
+          if occupied_reference?(entry, occupied), do: reference_projection(entry), else: entry
         else
           entry
         end
@@ -170,23 +156,6 @@ defmodule NovelPersistence.AdoptionRepository do
       |> Enum.split_with(&(&1["adoption_status"] == AdoptionStatus.tentative()))
 
     {inactive, current} = Enum.split_with(pending, &is_binary(&1["attention_reason"]))
-
-    active =
-      for entry <- current,
-          CandidateAttention.actionable?(entry),
-          do: CandidateVersion.reference(entry["artifact_id"])
-
-    comparisons = CandidateLineage.comparison_links(lineage, active)
-
-    pending =
-      Enum.map(pending, fn entry ->
-        ref = CandidateVersion.reference(entry["artifact_id"])
-
-        case comparisons[ref] do
-          nil -> entry
-          link -> CandidateAttention.offer_comparison(entry, focus[ref], link)
-        end
-      end)
 
     %{
       pending_adoptions: pending,
