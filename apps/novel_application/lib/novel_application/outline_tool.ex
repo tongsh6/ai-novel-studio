@@ -4,17 +4,17 @@ defmodule NovelApplication.OutlineTool do
   组合已验证的候选计划。不直接写入作品，也不持有独立裁决状态。
   """
   alias NovelDomain.{Outline, OutlineProposal}
-  alias NovelApplication.{StructureTool, WorkArchiveService}
-  alias NovelPersistence.WorkArchiveRepo
+  alias NovelApplication.{AuthorQuestionTool, QuestionWait, StructureTool, WorkArchiveService}
+  alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
   alias NovelApplication.ArchiveReadBasis
 
-  def spec do
+  def spec(can_confirm \\ true) do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v5",
+      schema_version: "propose_outline/v6",
       description:
-        "提交创作设计候选。main_outline 修改整书大纲；designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。",
-      input_schema: schema()
+        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订未定稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。作者要求整卷确认时在 volume_plan 内带 after_answer，随稿只问一次；只试读或讨论时不发题。main_outline 修改整书大纲；designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。",
+      input_schema: schema(can_confirm)
     }
   end
 
@@ -48,7 +48,7 @@ defmodule NovelApplication.OutlineTool do
          do: {:ok, Map.put(structure, "basis", basis)}
   end
 
-  defp schema do
+  defp schema(can_confirm) do
     volume =
       object(%{"target_ref" => string(), "blueprint" => object(design_fields(:volume))}, [
         "target_ref",
@@ -66,7 +66,8 @@ defmodule NovelApplication.OutlineTool do
       )
 
     object(%{
-      "title" => string(),
+      "volume_plan" => plan_schema(can_confirm),
+      "title" => Map.put(string(), "description", "候选的展示标题，不改变正式设计内容"),
       "main_outline" =>
         object(Map.put(design_fields(:main), "target_ref", string()), ["target_ref"]),
       "designs" => array(%{"anyOf" => [volume, chapter]}),
@@ -74,9 +75,135 @@ defmodule NovelApplication.OutlineTool do
     })
   end
 
+  defp plan_schema(can_confirm) do
+    after_answer =
+      if can_confirm, do: %{"after_answer" => QuestionWait.after_answer_schema()}, else: %{}
+
+    change =
+      object(
+        %{
+          "chapter" => %{
+            "type" => "integer",
+            "minimum" => 1,
+            "description" => "这版大纲中从 1 开始的序号，不是正式章号"
+          },
+          "content" => string()
+        },
+        ~w(chapter content)
+      )
+
+    %{
+      "anyOf" => [
+        object(
+          Map.merge(after_answer, %{
+            "title" => string(),
+            "chapters" => array(string()),
+            "target_ref" => Map.put(string(), "description", "只在重写已采纳的整卷规划时传入实际 volume_plan: 引用")
+          }),
+          ~w(title chapters)
+        ),
+        object(
+          Map.merge(after_answer, %{"candidate_ref" => string(), "changes" => array(change)}),
+          ~w(candidate_ref changes)
+        )
+      ]
+    }
+  end
+
+  # 由应用把尚无目录的分章设计定位到本书。模型不能为未来章分配正式身份。
+  def prepare_volume(%{"title" => title, "chapters" => chapters} = input, label, context) do
+    with true <- Map.keys(input) -- ~w(title chapters target_ref) == [],
+         {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(context.work_id) do
+      operation =
+        if Map.has_key?(input, "target_ref"),
+          do: %{"mode" => "update", "target_ref" => input["target_ref"]},
+          else: %{"mode" => "create"}
+
+      plan = Map.merge(operation, %{"title" => title, "chapters" => chapters})
+
+      args = %{
+        "title" => label || title,
+        "main_outline" => %{"target_ref" => Outline.main_ref(snapshot), "volume_plans" => [plan]}
+      }
+
+      prepare_snapshot(snapshot, args, context.actual_request)
+    else
+      false -> {:error, :invalid_volume_plan}
+      error -> error
+    end
+  end
+
+  def prepare_volume(
+        %{"candidate_ref" => "artifact:" <> id = ref, "changes" => changes} = input,
+        label,
+        context
+      )
+      when map_size(input) == 2 and is_list(changes) and changes != [] do
+    with {:ok, %{"source_session_id" => session, "payload" => payload} = entry}
+         when session == context.session_id <-
+           AdoptionRepository.pending_volume_plan(context.work_id, id),
+         true <- AuthorQuestionTool.supplied_candidate?(context.actual_request, ref, entry),
+         {:ok, base} <- volume_base(entry, context[:material_reference]),
+         {:ok, edit} <- replace_chapters(base, changes),
+         {:ok, updated} <- OutlineProposal.edit_volume(payload, edit),
+         updated = if(is_nil(label), do: updated, else: Map.put(updated, "title", label)),
+         {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(context.work_id),
+         {:ok, plan} <- OutlineProposal.replay(snapshot, updated) do
+      source = %{
+        "artifact_ref" => ref,
+        "source_turn_ref" => entry["source_turn_ref"],
+        "source_session_id" => session,
+        "source_tool_result_ref" => entry["source_tool_result_ref"]
+      }
+
+      revised =
+        updated |> Map.put("preview", plan.payload["preview"]) |> Map.put("revision_of", source)
+
+      {:ok, %{plan | payload: revised}}
+    else
+      {:error, :outline_basis_stale} = error -> error
+      _ -> {:error, :invalid_volume_revision}
+    end
+  end
+
+  def prepare_volume(_, _, _), do: {:error, :invalid_volume_plan}
+
+  defp volume_base(entry, nil),
+    do: {:ok, entry["edited_volume_plan"] || OutlineProposal.volume_plan(entry["payload"])}
+
+  defp volume_base(%{"artifact_id" => id}, %{
+         "candidate_ref" => "artifact:" <> id,
+         "volume_plan" => plan
+       }),
+       do: {:ok, plan}
+
+  defp volume_base(_, _), do: :error
+
+  defp replace_chapters(%{"chapters" => chapters} = base, changes) do
+    count = length(chapters)
+
+    with true <-
+           Enum.all?(changes, fn
+             %{"chapter" => index, "content" => text} = change ->
+               map_size(change) == 2 and is_integer(index) and index in 1..count and
+                 is_binary(text)
+
+             _ ->
+               false
+           end),
+         patch = Map.new(changes, &{&1["chapter"], &1["content"]}),
+         true <- map_size(patch) == length(changes) do
+      {:ok,
+       %{
+         base
+         | "chapters" => Enum.with_index(chapters, fn line, i -> Map.get(patch, i + 1, line) end)
+       }}
+    end
+  end
+
   defp design_fields(type) do
     nodes =
-      Map.new(Outline.node_specs(type), fn {key, {_prefix, fields}} ->
+      Map.new(Map.delete(Outline.node_specs(type), "volume_plans"), fn {key, {_prefix, fields}} ->
         {key,
          array(
            object(

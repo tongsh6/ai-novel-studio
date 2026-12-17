@@ -562,6 +562,7 @@ defmodule NovelApplication.AuthoringAgent do
                 "reply_to" => reply.question["question_ref"],
                 "material_refs" => reply.question["material_refs"],
                 "prose_edit" => reply.metadata["submission"]["prose_edit"],
+                "outline_edit" => reply.metadata["submission"]["outline_edit"],
                 "candidate_base_hash" =>
                   if(edit = reply.metadata["submission"]["prose_edit"],
                     do: NovelDomain.ProseCandidate.edit_hash(edit)
@@ -584,12 +585,18 @@ defmodule NovelApplication.AuthoringAgent do
     deferred = Enum.any?(replies, & &1.deferred)
 
     chosen_effects =
-      for %{effect_option: %{} = option} = reply <- replies,
-          do:
-            if(reply.metadata["submission"]["prose_edit"],
-              do: Map.put(option, "label", "按你的修改写入正文"),
-              else: option
-            )
+      for %{effect_option: %{} = option} = reply <- replies do
+        case reply.metadata["submission"] do
+          %{"prose_edit" => _} ->
+            Map.put(option, "label", "按你的修改写入正文")
+
+          %{"outline_edit" => %{"volume_plan" => %{"title" => title}}} ->
+            Map.put(option, "label", "按你的修改采用「#{title}」整卷大纲")
+
+          _ ->
+            option
+        end
+      end
 
     # 题内裁决与答复同事务提交。结束与继续两条路径都在成功后刷新作品。
     notify =
@@ -1974,6 +1981,11 @@ defmodule NovelApplication.AuthoringAgent do
       is_nil(action) ->
         {:error, :question_changed}
 
+      not is_nil(field(answer, :outline_edit)) and
+          (field(answer, :profile_edit) != nil or field(answer, :prose_edit) != nil or
+             not valid_outline_edit?(state, question, action, field(answer, :outline_edit))) ->
+        {:error, :question_changed}
+
       not is_nil(field(answer, :profile_edit)) and
           (is_nil(question["confirmation_ref"]) or not is_nil(field(answer, :prose_edit)) or
              not NovelPersistence.CharacterConfirmation.valid_edit?(field(answer, :profile_edit)) or
@@ -2002,6 +2014,28 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  defp valid_outline_edit?(
+         state,
+         %{"material_refs" => ["artifact:" <> id], "options" => options},
+         action,
+         %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => turn, "volume_plan" => edit} =
+           submitted
+       )
+       when map_size(submitted) == 3 do
+    with true <- accepts_edit?(action, options, id, turn),
+         {:ok,
+          %{"source_session_id" => session, "source_turn_ref" => ^turn, "payload" => payload}}
+         when session == state.session_id <-
+           NovelPersistence.AdoptionRepository.pending_volume_plan(state.work_id, id),
+         {:ok, _} <- NovelDomain.OutlineProposal.edit_volume(payload, edit) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp valid_outline_edit?(_, _, _, _), do: false
+
   defp valid_prose_edit?(
          work,
          %{"material_refs" => ["artifact:" <> id], "options" => options} = question,
@@ -2019,19 +2053,24 @@ defmodule NovelApplication.AuthoringAgent do
         id,
         Map.drop(edit, ~w(artifact_ref source_turn_ref edited_content))
       ) and
-      Enum.any?(options, fn option ->
-        (option["value"] == action["candidate_ref"] or
-           match?("discuss:" <> _, action["candidate_ref"])) and
-          match?(
-            %{"action_type" => "accept", "target_ref" => ^id, "source_turn_ref" => ^source},
-            option["candidate_effect"]
-          )
-      end)
+      accepts_edit?(action, options, id, source)
   end
 
   defp valid_prose_edit?(_, _, _, _), do: false
 
-  defp valid_chapter_edit?(_, _, extra) when map_size(extra) == 0, do: true
+  defp accepts_edit?(action, options, id, source) do
+    Enum.any?(options, fn option ->
+      (option["value"] == action["candidate_ref"] or
+         match?("discuss:" <> _, action["candidate_ref"])) and
+        match?(
+          %{"action_type" => "accept", "target_ref" => ^id, "source_turn_ref" => ^source},
+          option["candidate_effect"]
+        )
+    end)
+  end
+
+  defp valid_chapter_edit?(work, id, extra) when map_size(extra) == 0,
+    do: match?({:ok, _}, NovelPersistence.AdoptionRepository.pending_prose_candidate(work, id))
 
   defp valid_chapter_edit?(work, id, %{"edited_chapter_title" => title} = extra)
        when map_size(extra) == 1 do
@@ -2260,16 +2299,11 @@ defmodule NovelApplication.AuthoringAgent do
     )
     |> Map.put("kind", "answer")
     |> then(fn submission ->
-      case field(answer, :profile_edit) do
-        nil -> submission
-        edit -> Map.put(submission, "profile_edit", edit)
-      end
-    end)
-    |> then(fn submission ->
-      case field(answer, :prose_edit) do
-        nil -> submission
-        edit -> Map.put(submission, "prose_edit", edit)
-      end
+      for key <- [:profile_edit, :prose_edit, :outline_edit],
+          edit = field(answer, key),
+          not is_nil(edit),
+          into: submission,
+          do: {Atom.to_string(key), edit}
     end)
   end
 

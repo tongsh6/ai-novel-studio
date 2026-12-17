@@ -1,5 +1,5 @@
 defmodule NovelApplication.DraftDiscussion do
-  @moduledoc "将会话输入附带的正文引用、选段与真实交付绑定。阅读位置和未发送内容留在桌面端。"
+  @moduledoc "将会话输入附带的正文、选段和整卷规划手改与真实交付绑定。阅读位置和未发送内容留在桌面端。"
   alias NovelPersistence.AdoptionRepository
   alias NovelCommon.RequestIR
   alias NovelDomain.{AuthorSelection, ProseCandidate}
@@ -8,6 +8,25 @@ defmodule NovelApplication.DraftDiscussion do
   def submission(material, kind \\ "start")
   def submission(nil, kind), do: %{"kind" => kind}
   def submission(value, kind), do: %{"kind" => kind, "material" => value}
+
+  def bind(work, %{
+        "kind" => kind,
+        "material" =>
+          %{
+            "candidate_ref" => "artifact:" <> id,
+            "source_turn_ref" => turn,
+            "volume_plan" => edit
+          } = request
+      })
+      when kind in ["start", "steer"] and map_size(request) == 3 do
+    with {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
+           AdoptionRepository.pending_volume_plan(work, id),
+         {:ok, _} <- NovelDomain.OutlineProposal.edit_volume(payload, edit) do
+      {:ok, request}
+    else
+      _ -> @unavailable
+    end
+  end
 
   def bind(work, %{
         "kind" => kind,
@@ -75,6 +94,9 @@ defmodule NovelApplication.DraftDiscussion do
       ])
     ]
   end
+
+  defp effect(%{"volume_plan" => _}),
+    do: "作者附上这份整卷大纲的手改。引用本身不授权写入。修订时沿此 candidate_ref 用 propose_outline 的 volume_plan，仅提交要改的章。"
 
   defp effect(%{"edited_content" => _} = review) do
     scope = if review["selection"], do: "本次引用手改版的选段。", else: "本次附手改全文。"

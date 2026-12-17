@@ -120,6 +120,10 @@ defmodule NovelPersistence.AuthoringSessionLog do
             attrs |> InteractionRepo.record_user_message() |> written()
 
           {:result, attrs} ->
+            for entry <- get_in(attrs.turn_result, ["adoption_state", "pending"]) || [] do
+              NovelPersistence.AdoptionRepository.replace_volume_plan!(work_id, session_id, entry)
+            end
+
             attrs
             |> InteractionRepo.record_turn_result()
             |> NovelPersistence.WorkReviewQueue.record()

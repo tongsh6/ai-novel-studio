@@ -2759,6 +2759,141 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "整卷大纲手改后继续讨论，只修指定章，整卷一次确认且不建立实际目录", %{work: work} do
+    alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
+    chapters = for n <- 1..30, do: "第#{n}晚，阿遥在修表铺听见钟声。"
+    first = %{"title" => "第一卷 夜钟", "chapters" => chapters}
+    hand = put_in(first["chapters"], List.replace_at(chapters, 2, "阿遥把表拨慢一刻，没告诉父亲。"))
+
+    submit = fn call, input, options ->
+      Stub.set_handler(fn _ ->
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: call,
+               name: "propose_outline",
+               arguments: %{
+                 "title" => "夜钟分章稿",
+                 "volume_plan" => Map.put(input, "after_answer", "finish")
+               }
+             }
+           ]
+         }}
+      end)
+
+      assert {:ok, run} = AuthoringAgent.start_turn(Map.put(options, :work_id, work.id))
+      assert_receive {:turn_result, %{"status" => "running", "author_question" => question}}, 5000
+      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
+      assert [entry] = AdoptionRepository.inbox(work.id).pending_adoptions
+      assert question["material_refs"] == ["artifact:" <> entry["artifact_id"]]
+      {run, question, entry}
+    end
+
+    {run, q, entry} = submit.("plan", first, %{text: "规划第一卷三十章，一起给我确认。"})
+    scope = {work.id, run.session_id}
+    [ref] = q["material_refs"]
+    [accept, discuss, _] = q["options"]
+
+    edit = %{
+      "artifact_ref" => ref,
+      "source_turn_ref" => entry["source_turn_ref"],
+      "volume_plan" => hand
+    }
+
+    assert entry["title"] == "夜钟分章稿"
+    mixed = Map.put(Map.drop(edit, ["volume_plan"]), "edited_content", "误投正文")
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               run.run_id,
+               Map.put(choose(q, "mixed", accept["label"]), :prose_edit, mixed),
+               scope
+             )
+
+    bad = put_in(edit, ["volume_plan", "chapters"], Enum.drop(chapters, 1))
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               run.run_id,
+               Map.put(choose(q, "missing", accept["label"]), :outline_edit, bad),
+               scope
+             )
+
+    reply =
+      Map.merge(reply_to(q, "hand", discuss["label"]), %{
+        action_id: "choice:" <> q["question_ref"] <> ":2",
+        candidate_ref: discuss["value"],
+        outline_edit: edit
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(run.run_id, reply, scope)
+    await_idle(scope)
+
+    assert {:ok, %{main_outline: %{} = blank, chapters: [], volumes: []}} =
+             WorkArchiveRepo.outline_snapshot(work.id)
+
+    assert blank == %{}
+
+    assert {:ok, %{"edited_volume_plan" => ^hand}} =
+             AdoptionRepository.pending_volume_plan(work.id, entry["artifact_id"])
+
+    line = "父亲把停了十二年的钟重新挂好。"
+    changes = [%{"chapter" => 12, "content" => line}]
+
+    {next, current, revised} =
+      submit.("adjust", %{"candidate_ref" => ref, "changes" => changes}, %{
+        text: "保留我的手改，只调整第十二章，再给我整卷确认。",
+        session_id: run.session_id
+      })
+
+    expected = List.replace_at(hand["chapters"], 11, line)
+    assert revised["decision_group_ref"] == ref
+
+    assert {:ok,
+            %{inbox_pending_adoptions: [%{"volume_changes" => marks, "available_actions" => []}]}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert Map.keys(marks) |> Enum.sort() == ["11", "2"]
+    assert Enum.any?(marks["2"], &(hd(&1) == "prior"))
+    refute Enum.any?(marks["2"], &(hd(&1) == "current"))
+    assert Enum.any?(marks["11"], &(hd(&1) == "current"))
+    assert Enum.map_join(marks["11"], &List.last/1) == line
+
+    assert %{"chapters" => ^expected} =
+             NovelDomain.OutlineProposal.volume_plan(revised["payload"])
+
+    assert {:ok, %{main_outline: ^blank}} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    assert [%{"available_actions" => [], "payload" => original}] =
+             AdoptionRepository.inbox(work.id).resolved_adoptions
+
+    assert NovelDomain.OutlineProposal.volume_plan(original) == first
+    final = %{"title" => "第一卷 迟到的钟声", "chapters" => expected}
+
+    answer =
+      choose(current, "accept-plan", hd(current["options"])["label"])
+      |> Map.put(
+        :outline_edit,
+        %{
+          "artifact_ref" => hd(current["material_refs"]),
+          "source_turn_ref" => revised["source_turn_ref"],
+          "volume_plan" => final
+        }
+      )
+
+    assert {:ok, _} = AuthoringAgent.answer_question(next.run_id, answer, scope)
+    await_idle(scope)
+
+    assert {:ok, %{main_outline: %{"volume_plans" => [saved]}, chapters: [], volumes: []}} =
+             WorkArchiveRepo.outline_snapshot(work.id)
+
+    assert Map.take(saved, ~w(title chapters)) == final
+    assert WorkArchiveRepo.profile(work.id, :full).main_outline_text =~ "第12章　" <> line
+    assert AdoptionRepository.inbox(work.id).pending_adoptions == []
+  end
+
   test "主输入要求在手改版上只改第三段，修订稿替换原题，不提前写入", %{work: work} do
     alias NovelCommon.RequestIR
     original = "旧开头。\n旧中段。\n雾散了。"

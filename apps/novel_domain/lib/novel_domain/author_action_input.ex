@@ -16,6 +16,12 @@ defmodule NovelDomain.AuthorActionInput do
     end)
   end
 
+  def standalone(%{"artifact_type" => "outline"} = entry) do
+    if editable_field(entry) == "volume_plan",
+      do: Map.put(entry, "available_actions", []),
+      else: entry
+  end
+
   def standalone(%{"character_confirmation" => _} = entry),
     do: Map.put(entry, "available_actions", [])
 
@@ -92,6 +98,10 @@ defmodule NovelDomain.AuthorActionInput do
 
   def editable_field(%{"artifact_type" => "prose_fragment"}), do: "body"
   def editable_field(%{"artifact_type" => "world_setting"}), do: "content"
+
+  def editable_field(%{"artifact_type" => "outline", "payload" => payload}) do
+    if OutlineProposal.volume_plan(payload), do: "volume_plan"
+  end
 
   def editable_field(%{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}}),
     do: "summary"

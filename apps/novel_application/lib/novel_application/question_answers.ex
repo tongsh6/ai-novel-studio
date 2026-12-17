@@ -10,8 +10,15 @@ defmodule NovelApplication.QuestionAnswers do
 
   def capture(question, action, turn, text, submitted, submission) do
     text =
-      case {question["confirmation_ref"], submission["profile_edit"] || submission["prose_edit"],
+      case {question["confirmation_ref"],
+            submission["profile_edit"] || submission["prose_edit"] || submission["outline_edit"],
             action["candidate_ref"]} do
+        {nil, %{"volume_plan" => %{"title" => title}}, "discuss:" <> _} ->
+          "带着修改继续讨论「#{title}」整卷大纲"
+
+        {nil, %{"volume_plan" => %{"title" => title}}, _} ->
+          "按修改确认「#{title}」整卷大纲"
+
         {nil, %{"edited_chapter_title" => title}, "discuss:" <> _} ->
           "带着《#{title}》的修改继续讨论"
 

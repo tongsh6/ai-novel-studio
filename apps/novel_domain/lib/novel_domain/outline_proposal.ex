@@ -63,6 +63,33 @@ defmodule NovelDomain.OutlineProposal do
     end
   end
 
+  @doc "一卷分章规划在整书设计内占一个节点。每一章是该版的有序文字，不是正式章或位置。"
+  def volume_plan(%{"main_outline" => %{"volume_plans" => [plan]} = main} = payload)
+      when map_size(main) == 2 and not is_map_key(payload, "structure") and
+             not is_map_key(payload, "designs"),
+      do: Map.take(plan, ~w(title chapters))
+
+  def volume_plan(_), do: nil
+
+  def edit_volume(payload, %{"title" => title, "chapters" => chapters} = edit)
+      when map_size(edit) == 2 and is_list(chapters) do
+    with %{"chapters" => original} <- volume_plan(payload),
+         true <-
+           length(chapters) == length(original) and
+             Enum.all?([title | chapters], &(is_binary(&1) and String.trim(&1) != "")) do
+      updated =
+        update_in(payload, ["main_outline", "volume_plans"], fn [plan] ->
+          [Map.merge(plan, edit)]
+        end)
+
+      {:ok, Map.put(updated, "title", title)}
+    else
+      _ -> {:error, :invalid_volume_plan}
+    end
+  end
+
+  def edit_volume(_, _), do: {:error, :invalid_volume_plan}
+
   defp prepare_structure(state, args, allocate) when is_map(args) do
     case Map.fetch(args, "structure") do
       :error ->
@@ -117,7 +144,7 @@ defmodule NovelDomain.OutlineProposal do
 
         preview =
           Enum.reject(
-            [if(structural, do: structural.preview), preview(changes)],
+            [if(structural, do: structural.preview), preview(root, changes)],
             &(&1 in [nil, ""])
           )
           |> Enum.join("\n\n")
@@ -308,7 +335,14 @@ defmodule NovelDomain.OutlineProposal do
     end)
   end
 
-  defp preview(changes) do
+  defp preview(root, changes) do
+    case volume_plan(root) do
+      nil -> preview_changes(changes)
+      plan -> Outline.render_design(%{"volume_plans" => [plan]})
+    end
+  end
+
+  defp preview_changes(changes) do
     Enum.map_join(changes, "\n\n", fn c ->
       {before, after_data} =
         case c.kind do

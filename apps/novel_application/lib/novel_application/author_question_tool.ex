@@ -215,7 +215,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         "question_ref" => ref,
         "confirmation" => "registered",
         "production_write_performed" => false,
-        "summary" => "正文「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
+        "summary" => "「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
       })
     )
   end
@@ -568,11 +568,11 @@ defmodule NovelApplication.AuthorQuestionTool do
 
   defp question_text(_, question), do: String.trim(question)
 
-  # 单份可编辑正文由应用提供固定的交互，执行权限仍来自真实交付。
+  # 单份可编辑的正文或整卷规划共用交互，执行权限仍来自真实交付。
   defp writing_choices(bound, [key], entries, link, ref) when not is_map_key(link, "later_ref") do
-    with %{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry
-         when is_binary(body) <- entries[key],
-         "body" <- AuthorActionInput.editable_field(entry),
+    with %{} = entry <- entries[key],
+         field when field in ["body", "volume_plan"] <- AuthorActionInput.editable_field(entry),
+         true <- field == "volume_plan" or is_binary(entry["payload"]["body"]),
          %{} = accept <-
            Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
          true <-
@@ -600,7 +600,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       {:error, :question_material_unavailable,
        "请引用实际交付或读过的本书候选及当前可用效果。先查 pending，试读和重提不授予新的正式写入权。"}
 
-  defp supplied_candidate?(request, ref, entry) do
+  def supplied_candidate?(request, ref, entry) do
     session = entry["source_session_id"]
     turn = entry["source_turn_ref"]
     call = entry["source_tool_result_ref"]

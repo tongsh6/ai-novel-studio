@@ -42,7 +42,7 @@ defmodule NovelDomain.CandidateLineage do
 
   defp relation(version, versions, requests, by_text) do
     cond do
-      parent = Version.prose_parent(version, versions) ->
+      parent = Version.revision_parent(version, versions) ->
         {:revision_source, parent}
 
       edit = requests[version.request] ->
@@ -181,7 +181,9 @@ defmodule NovelDomain.CandidateLineage do
       entries
       |> Enum.filter(fn entry ->
         ref = Version.reference(entry["artifact_id"])
-        match?(%Version{kind: :prose, text: text} when is_binary(text), versions[ref])
+
+        match?(%Version{kind: :prose, text: text} when is_binary(text), versions[ref]) or
+          match?(%Version{kind: :volume_plan}, versions[ref])
       end)
       |> Enum.group_by(
         &draft_origin(

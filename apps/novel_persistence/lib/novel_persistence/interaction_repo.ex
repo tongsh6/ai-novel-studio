@@ -47,6 +47,30 @@ defmodule NovelPersistence.InteractionRepo do
     end)
   end
 
+  @doc "按原稿和实际投递查本组卷纲已发送的手改，未发送的编辑只留在本机。"
+  def volume_edits(_work, []), do: %{}
+
+  def volume_edits(work, refs) do
+    from(i in Interaction,
+      where: i.workspace_id == ^work and i.role == "user",
+      where:
+        fragment("json_extract(?, '$.submission.outline_edit.artifact_ref')", i.content) in ^refs or
+          fragment("json_extract(?, '$.submission.material.candidate_ref')", i.content) in ^refs,
+      order_by: [asc: i.inserted_at],
+      select: {i.session_id, i.content}
+    )
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {session, %{"submission" => submitted}}, acc ->
+      case submitted["outline_edit"] || submitted["material"] do
+        %{"source_turn_ref" => turn, "volume_plan" => plan} = input ->
+          Map.put(acc, {session, turn, input["artifact_ref"] || input["candidate_ref"]}, plan)
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
   @doc "Look up the committed author input at its actual session-scoped identity."
   def author_submission({work_id, session_id}, turn_id) do
     rows =
@@ -311,6 +335,7 @@ defmodule NovelPersistence.InteractionRepo do
       Map.take(stringify_keys(extra), [
         "edited_content",
         "edited_chapter_title",
+        "edited_volume_plan",
         "edited_items",
         "adopted_effect",
         "confirmation_ref",

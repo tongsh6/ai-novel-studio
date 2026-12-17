@@ -97,6 +97,10 @@ defmodule NovelDomain.CandidateVersion do
     end
   end
 
+  defp content("outline", %{"main_outline" => %{"volume_plans" => [plan]}} = payload) do
+    {:volume_plan, nil, plan["target_ref"], payload["revision_of"]}
+  end
+
   defp content(@profile, _), do: {:profile, nil, nil, nil}
   defp content(_, _), do: {:unreadable, nil, nil, nil}
 
@@ -170,7 +174,34 @@ defmodule NovelDomain.CandidateVersion do
 
   defp edited_text(_), do: nil
 
-  def prose_parent(
+  def revision_parent(
+        %__MODULE__{
+          kind: :volume_plan,
+          target: target,
+          revision: %{
+            "artifact_ref" => ref,
+            "source_session_id" => session,
+            "source_turn_ref" => turn,
+            "source_tool_result_ref" => call
+          }
+        },
+        versions
+      ) do
+    case versions[ref] do
+      %__MODULE__{
+        kind: :volume_plan,
+        target: ^target,
+        call: ^call,
+        source: %Source{session: ^session, turn: ^turn}
+      } ->
+        ref
+
+      _ ->
+        nil
+    end
+  end
+
+  def revision_parent(
         %__MODULE__{revision: {parent, session, turn, call, hash, title}, target: target},
         versions
       ) do
@@ -194,7 +225,7 @@ defmodule NovelDomain.CandidateVersion do
     end
   end
 
-  def prose_parent(_, _), do: nil
+  def revision_parent(_, _), do: nil
 
   def carries?(
         %__MODULE__{kind: kind, text: text, target: target},

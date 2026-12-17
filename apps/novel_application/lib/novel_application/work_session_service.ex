@@ -50,12 +50,60 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
-         inbox_pending_adoptions:
-           Enum.map(inbox.pending_adoptions, &AuthorActionInput.standalone/1),
+         inbox_pending_adoptions: present_pending(inbox),
          inbox_current_decision_count: inbox.current_decision_count,
          inbox_resolved_adoptions: inbox.resolved_adoptions
        }}
     end
+  end
+
+  # 在实际交付的卷稿上对照上一版（含已提交手改）和最初交付。只给界面变化处，不改原件。
+  defp present_pending(inbox) do
+    prior = Map.new(inbox.resolved_adoptions, &{"artifact:" <> &1["artifact_id"], &1})
+
+    Enum.map(inbox.pending_adoptions, fn entry ->
+      entry = AuthorActionInput.standalone(entry)
+
+      with %{
+             "artifact_type" => "outline",
+             "draft_origin" => root,
+             "revision_source" => %{"artifact_ref" => ref}
+           } <- entry,
+           %{"chapters" => first} <-
+             NovelDomain.OutlineProposal.volume_plan(get_in(prior, [root, "payload"])),
+           %{"chapters" => previous} <-
+             get_in(prior, [ref, "edited_volume_plan"]) ||
+               NovelDomain.OutlineProposal.volume_plan(get_in(prior, [ref, "payload"])),
+           %{"chapters" => current} <- NovelDomain.OutlineProposal.volume_plan(entry["payload"]) do
+        changes =
+          for {{a, b, c}, i} <- Enum.with_index(Enum.zip([first, previous, current])),
+              a != c or b != c,
+              into: %{},
+              do: {Integer.to_string(i), marked_text(a, b, c)}
+
+        Map.put(entry, "volume_changes", changes)
+      else
+        _ -> entry
+      end
+    end)
+  end
+
+  defp marked_text(first, previous, current) do
+    Enum.zip(insertions(first, current), insertions(previous, current))
+    |> Enum.map(fn
+      {_, {:ins, c}} -> {"current", c}
+      {{:ins, c}, _} -> {"prior", c}
+      {_, {_, c}} -> {"same", c}
+    end)
+    |> Enum.chunk_by(&elem(&1, 0))
+    |> Enum.map(fn [{kind, _} | _] = group -> [kind, Enum.map_join(group, &elem(&1, 1))] end)
+  end
+
+  defp insertions(source, current) do
+    for {kind, text} <- String.myers_difference(source, current),
+        kind != :del,
+        grapheme <- String.graphemes(text),
+        do: {kind, grapheme}
   end
 
   @spec transcript_page(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}

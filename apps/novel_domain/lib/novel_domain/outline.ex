@@ -13,6 +13,7 @@ defmodule NovelDomain.Outline do
     "synopsis" => "主线走向",
     "core_conflict" => "核心冲突",
     "ending" => "结局意向",
+    "volume_plans" => "分卷规划",
     "plot_points" => "剧情节点",
     "revelation_order" => "信息揭示",
     "scene_plans" => "场景规划",
@@ -59,6 +60,7 @@ defmodule NovelDomain.Outline do
 
   def node_specs(:main),
     do: %{
+      "volume_plans" => {"volume_plan", ~w(title chapters)},
       "plot_points" => {"plot_point", ["content"]},
       "revelation_order" => {"revelation", ["content"]}
     }
@@ -260,6 +262,12 @@ defmodule NovelDomain.Outline do
     end)
   end
 
+  defp render_item(%{"title" => title, "chapters" => chapters}) do
+    title <>
+      "\n" <>
+      Enum.map_join(Enum.with_index(chapters, 1), "\n", fn {text, i} -> "第#{i}章　#{text}" end)
+  end
+
   defp render_item(item) when is_map(item) do
     if Map.has_key?(item, "content"),
       do: item["content"],
@@ -354,13 +362,22 @@ defmodule NovelDomain.Outline do
 
             item =
               Enum.reduce(fields, existing || %{"id" => id}, fn k, item ->
-                if Map.has_key?(raw, k),
-                  do: put_or_clear(item, k, scalar!(raw[k], p <> "." <> k)),
-                  else: item
+                case Map.fetch(raw, k) do
+                  :error ->
+                    item
+
+                  {:ok, values} when k == "chapters" ->
+                    array!(values, p <> ".chapters")
+                    Map.put(item, k, Enum.map(values, &text!(&1, p <> ".chapters")))
+
+                  {:ok, value} ->
+                    put_or_clear(item, k, scalar!(value, p <> "." <> k))
+                end
               end)
 
-            required = if prefix == "scene_plan", do: "title", else: "content"
+            required = if prefix in ~w(scene_plan volume_plan), do: "title", else: "content"
             text!(item[required], p <> "." <> required)
+            if prefix == "volume_plan", do: array!(item["chapters"], p <> ".chapters")
 
             if Map.has_key?(raw, "after_ref") do
               rest = Enum.reject(items, &(&1["id"] == id))

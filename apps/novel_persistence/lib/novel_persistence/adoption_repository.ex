@@ -20,6 +20,7 @@ defmodule NovelPersistence.AdoptionRepository do
     CandidateLineage,
     CandidateVersion,
     FulfilledProposal,
+    OutlineProposal,
     ProseCandidate,
     StructureProposal,
     WorkProfile,
@@ -54,7 +55,7 @@ defmodule NovelPersistence.AdoptionRepository do
   @closed_reason CandidateAttention.closed_reason()
   @occupied_reason CandidateAttention.occupied_reason()
   @structured_creative_types ["character_seed", "world_setting"]
-  @pending_archive_types ["work_profile" | @structured_creative_types]
+  @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
 
   @doc "Work-wide decisions and current attention, in one authoritative read snapshot."
   def inbox(work_id) do
@@ -64,6 +65,7 @@ defmodule NovelPersistence.AdoptionRepository do
         |> adoption_records()
         |> Enum.map(fn {_row, entry} -> entry end)
         |> project_creative_reviews(work_id)
+        |> with_volume_edits(work_id)
 
       occupied =
         if Enum.any?(entries, fn entry ->
@@ -104,6 +106,23 @@ defmodule NovelPersistence.AdoptionRepository do
       {:ok, inbox} = Repo.transaction(read)
       inbox
     end
+  end
+
+  defp with_volume_edits(entries, work) do
+    refs =
+      for entry <- entries,
+          AuthorActionInput.editable_field(entry) == "volume_plan",
+          do: "artifact:" <> entry["artifact_id"]
+
+    edits = InteractionRepo.volume_edits(work, refs)
+
+    Enum.map(entries, fn entry ->
+      key =
+        {entry["source_session_id"], entry["source_turn_ref"],
+         "artifact:" <> entry["artifact_id"]}
+
+      if edit = edits[key], do: Map.put_new(entry, "edited_volume_plan", edit), else: entry
+    end)
   end
 
   @doc "共享实际来源和裁决，版本归组不改变原件或采纳状态。"
@@ -232,7 +251,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title adoption_status payload formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions attention_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title adoption_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions attention_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -268,6 +287,45 @@ defmodule NovelPersistence.AdoptionRepository do
         {:error, :structure_reservation_unavailable}
     end
   end
+
+  def pending_volume_plan(work, id) do
+    with {:ok, %{"artifact_type" => "outline"} = entry} <- pending_creative_candidate(work, id),
+         "volume_plan" <- AuthorActionInput.editable_field(entry),
+         true <- Enum.any?(entry["available_actions"], &(&1["action_type"] == "edit_then_accept")) do
+      {:ok, entry}
+    else
+      _ -> {:error, :candidate_revision_unavailable}
+    end
+  end
+
+  # 只撤下同一规划上版的写入动作。原文、手改及来路保留在原对话。
+  def replace_volume_plan!(work, session, %{
+        "artifact_type" => "outline",
+        "payload" => %{
+          "revision_of" => %{
+            "artifact_ref" => "artifact:" <> id,
+            "source_turn_ref" => turn,
+            "source_tool_result_ref" => call
+          }
+        }
+      }) do
+    with {row,
+          %{
+            "source_session_id" => ^session,
+            "source_turn_ref" => ^turn,
+            "source_tool_result_ref" => ^call,
+            "adoption_status" => @tentative
+          } = entry} <- candidate_record(work, id),
+         "volume_plan" <- AuthorActionInput.editable_field(entry),
+         {:ok, _, _} <-
+           InteractionRepo.update_artifact_status(row, id, AdoptionStatus.invalidated()) do
+      :ok
+    else
+      _ -> Repo.rollback(:question_changed)
+    end
+  end
+
+  def replace_volume_plan!(_, _, _), do: :ok
 
   @doc "Resolve pending identity in the work. Reading changes and revising a body have different requirements."
   def pending_prose_candidate(work_id, artifact_id) do
@@ -506,7 +564,9 @@ defmodule NovelPersistence.AdoptionRepository do
            } <-
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
            true <- current_question?(work_id, question, nil) do
-        action = question_action!(work_id, effect, submitted["prose_edit"])
+        action =
+          question_action!(work_id, effect, submitted["prose_edit"] || submitted["outline_edit"])
+
         commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
       else
         _ -> Repo.rollback(:question_changed)
@@ -636,21 +696,22 @@ defmodule NovelPersistence.AdoptionRepository do
   defp question_action!(
          work,
          %{"action_type" => "accept", "target_ref" => id, "source_turn_ref" => turn},
-         %{
-           "artifact_ref" => "artifact:" <> id,
-           "source_turn_ref" => turn,
-           "edited_content" => _
-         } = submitted
+         %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => turn} = submitted
        ) do
-    with {:ok, entry} <- pending_prose_candidate(work, id),
-         "body" <- AuthorActionInput.editable_field(entry),
+    {candidate, field} =
+      if Map.has_key?(submitted, "volume_plan"),
+        do: {pending_volume_plan(work, id), "volume_plan"},
+        else: {pending_prose_candidate(work, id), "body"}
+
+    with {:ok, entry} <- candidate,
+         ^field <- AuthorActionInput.editable_field(entry),
          %{} = edit <-
            Enum.find(
              entry["available_actions"],
              &(&1["action_type"] == "edit_then_accept" and &1["source_turn_ref"] == turn and
                  &1["enabled"] == true and is_nil(&1["discussion_reason"]))
            ) do
-      Map.put(edit, "payload", Map.take(submitted, ~w(edited_content edited_chapter_title)))
+      Map.put(edit, "payload", Map.drop(submitted, ~w(artifact_ref source_turn_ref)))
     else
       _ -> Repo.rollback(:question_changed)
     end
@@ -678,7 +739,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # 自然语言决定只引用已收到的版本。工具不能提交正文，手改仍走题内修改后确认的动作。
+  # 自然语言决定只引用已收到的版本。工具不能提交替换内容，手改仍走题内修改后确认的动作。
   defp commit_dialogue!(work, session, action, row, hash, entry, change \\ nil)
 
   defp commit_dialogue!(
@@ -712,28 +773,44 @@ defmodule NovelPersistence.AdoptionRepository do
     material = row.content["submission"]["material"]
 
     edit =
-      if type == "accept" and entry["artifact_type"] == "prose_fragment" do
-        version =
-          case prose_version(work, session, entry, hash) do
-            {:ok, value} -> value
-            {:error, reason} -> Repo.rollback(reason)
+      cond do
+        type == "accept" and AuthorActionInput.editable_field(entry) == "volume_plan" ->
+          if session != entry["source_session_id"],
+            do: Repo.rollback(:adoption_action_unavailable)
+
+          if plan = (material && material["volume_plan"]) || entry["edited_volume_plan"] do
+            %{
+              "artifact_ref" => "artifact:" <> id,
+              "source_turn_ref" => entry["source_turn_ref"],
+              "volume_plan" => plan
+            }
           end
 
-        body = version["payload"]["body"]
+        type == "accept" and entry["artifact_type"] == "prose_fragment" ->
+          version =
+            case prose_version(work, session, entry, hash) do
+              {:ok, value} -> value
+              {:error, reason} -> Repo.rollback(reason)
+            end
 
-        if material &&
-             ProseCandidate.edit_hash(
-               Map.put_new(material, "edited_content", entry["payload"]["body"])
-             ) != ProseCandidate.version_hash(version),
-           do: Repo.rollback(:stale_candidate_base)
+          body = version["payload"]["body"]
 
-        if source = version["edit_source"] do
-          Map.merge(Map.take(source, ["edited_chapter_title"]), %{
-            "artifact_ref" => "artifact:" <> id,
-            "source_turn_ref" => entry["source_turn_ref"],
-            "edited_content" => body
-          })
-        end
+          if material &&
+               ProseCandidate.edit_hash(
+                 Map.put_new(material, "edited_content", entry["payload"]["body"])
+               ) != ProseCandidate.version_hash(version),
+             do: Repo.rollback(:stale_candidate_base)
+
+          if source = version["edit_source"] do
+            Map.merge(Map.take(source, ["edited_chapter_title"]), %{
+              "artifact_ref" => "artifact:" <> id,
+              "source_turn_ref" => entry["source_turn_ref"],
+              "edited_content" => body
+            })
+          end
+
+        true ->
+          nil
       end
 
     effect = question_action!(work, action, edit)
@@ -1637,6 +1714,16 @@ defmodule NovelPersistence.AdoptionRepository do
     else
       {:error, _} = error -> error
       _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
+  defp edited_input(
+         %{"artifact_type" => "outline", "payload" => payload} = entry,
+         %{"volume_plan" => plan} = input
+       )
+       when map_size(input) == 1 do
+    with {:ok, revised} <- OutlineProposal.edit_volume(payload, plan) do
+      {:ok, %{entry | "payload" => revised}, %{"edited_volume_plan" => plan}}
     end
   end
 
