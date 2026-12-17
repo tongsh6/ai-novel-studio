@@ -77,19 +77,10 @@ defmodule NovelPersistence.AdoptionRepository do
           MapSet.new()
         end
 
-      accepted =
-        for entry <- entries,
-            entry["adoption_status"] in ["ACCEPTED", "EDITED_ACCEPTED"],
-            is_map(entry["reconsideration_context"]) or
-              is_map(get_in(entry, ["payload", "revision_of"])),
-            do: "artifact:" <> entry["artifact_id"]
-
       inbox_projection(
         entries,
         occupied,
-        %{},
-        InteractionRepo.reconsideration_submissions(work_id),
-        InteractionRepo.adopted_solutions(work_id, accepted)
+        InteractionRepo.reconsideration_submissions(work_id)
       )
     end
 
@@ -119,13 +110,7 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "共享实际来源和裁决，版本归组不改变原件或采纳状态。"
-  def inbox_projection(
-        entries,
-        occupied \\ MapSet.new(),
-        _attentions \\ %{},
-        submissions \\ %{},
-        _decisions \\ %{}
-      ) do
+  def inbox_projection(entries, occupied \\ MapSet.new(), submissions \\ %{}) do
     versions = Enum.map(entries, &CandidateVersion.from_entry/1)
 
     focus =
