@@ -866,7 +866,9 @@ defmodule NovelPersistence.AdoptionRepository do
                      Enum.find(inbox(work).pending_adoptions, &(&1["artifact_id"] == id)),
                    true <- is_nil(call) or offered["source_tool_result_ref"] == call,
                    {:ok, delivered, _} <- DateTime.from_iso8601(time),
-                   :lt <- DateTime.compare(delivered, row.inserted_at),
+                   true <-
+                     DateTime.compare(delivered, row.inserted_at) == :lt or
+                       author_verbatim_accept?(offered, type),
                    %{} = effect <-
                      Enum.find(
                        actions,
@@ -903,6 +905,17 @@ defmodule NovelPersistence.AdoptionRepository do
       mode: :immediate
     )
   end
+
+  # 作者明确要求原样登记的作品原话由应用从作者输入复制（origin=author_verbatim）。
+  # 所指内容就是作者原话，原话里的写入授权可直接采用，不受候选须先于输入交付的限制。
+  # 其余候选仍须先交付、后决定。
+  defp author_verbatim_accept?(
+         %{"payload" => %{"origin" => "author_verbatim"}},
+         "accept"
+       ),
+       do: true
+
+  defp author_verbatim_accept?(_, _), do: false
 
   @doc "Apply only an effect bound to an actually answered question, preserving its author source."
   def apply_question_answer(

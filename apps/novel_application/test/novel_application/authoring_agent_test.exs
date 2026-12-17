@@ -902,6 +902,151 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert entry["payload"]["author_source"]["request"]["ref"] == "author_input:register"
   end
 
+  test "同句明确要求登记原话，author_verbatim 候选直接采纳一次", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    text = "好，就照我刚才那句原话，把它登记成全书的规则：每逢大雾，渡船不载生人。"
+    ref = "author_input:verbatim-write"
+    quote = "每逢大雾，渡船不载生人。"
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "verbatim-accept" in ids ->
+          send(parent, {:after_accept, ir})
+          {:ok, %{content: "已按原话写入。", tool_calls: []}}
+
+        "verbatim-register" in ids ->
+          [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "verbatim-accept",
+                 name: "apply_author_answer",
+                 arguments: %{
+                   "action_type" => "accept",
+                   "artifact_ref" => "artifact:" <> entry["artifact_id"],
+                   "author_input_ref" => ref,
+                   "decision_quote" => text
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "verbatim-register",
+                 name: "register_author_content",
+                 arguments: %{
+                   "artifact_type" => "world_setting",
+                   "author_content_source_ref" => ref,
+                   "registration_request" => %{"source_ref" => ref, "quote" => text},
+                   "source_fields" => %{"content" => %{"quote" => quote}},
+                   "payload" => %{"category" => "world_rule"}
+                 }
+               }
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, turn} = run_turn(%{work_id: work.id, turn_id: "verbatim-write", text: text})
+    await_idle({work.id, turn.session_id})
+    assert turn.turn_result["status"] == "completed"
+
+    assert_receive {:after_accept, ir}
+
+    assert Enum.any?(
+             RequestIR.Observation.visible_observations(ir),
+             &(&1.content["action_status"] == "adopted")
+           )
+
+    assert NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions == []
+
+    assert {:ok, %{facts: [%{"data" => rule}]}} = WorkArchiveService.read(work.id, "rules")
+    assert rule["type"] == "WORLD_RULE"
+    assert rule["content"] == quote
+  end
+
+  test "同一输入的普通模型提案不能凭同一句话直接采纳", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    text = "把这条规则写进书里：渡船每夜子时靠岸。"
+    ref = "author_input:plain-proposal"
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "plain-accept" in ids ->
+          send(parent, {:after_rejection, ir})
+          {:ok, %{content: "尚未写入。", tool_calls: []}}
+
+        "plain-propose" in ids ->
+          [entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "plain-accept",
+                 name: "apply_author_answer",
+                 arguments: %{
+                   "action_type" => "accept",
+                   "artifact_ref" => "artifact:" <> entry["artifact_id"],
+                   "author_input_ref" => ref,
+                   "decision_quote" => text
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "plain-propose",
+                 name: "propose_world_setting",
+                 arguments: %{
+                   "title" => "夜航规则",
+                   "content" => "渡船每夜子时靠岸。",
+                   "category" => "world_rule",
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, turn} = run_turn(%{work_id: work.id, turn_id: "plain-proposal", text: text})
+    await_idle({work.id, turn.session_id})
+
+    assert_receive {:after_rejection, ir}
+
+    assert Enum.any?(
+             RequestIR.Observation.visible_observations(ir),
+             &(&1.call_id == "plain-accept" and
+                 &1.content["error_code"] == "adoption_action_unavailable")
+           )
+
+    assert [_entry] = NovelPersistence.AdoptionRepository.inbox(work.id).pending_adoptions
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
+  end
+
   test "委托与原文来自同一条消息，重复引文能定点订正，不能把整句指令当作作品", %{work: work} do
     alias NovelCommon.RequestIR
     request = "按下面的原句登记小传。"
