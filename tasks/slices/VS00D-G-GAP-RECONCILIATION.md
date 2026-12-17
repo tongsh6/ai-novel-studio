@@ -826,7 +826,17 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 工作台进度提示负责。`AuthoringAgent` 执行前只按工具名取 `Presenter.tool_label`，完成事件复用同一标签，`DisplayNames` 把 `propose_prose` 统一显示成“正文草稿候选”。影响作者判断是否已有稿可读。按 [VS-00M §14.2](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#142-记录引用与回查) 在调整创作进度反馈时处理，不阻塞后续材料核对。
   - 复验对照内部试写、实际交付和交付被拒三种回执。试写和被拒不得提示已完成候选，交付后可打开对应稿件。核对交付数、确认题和正式内容不随进度提示变化。
 
-**接续。** CP3 以同一段文字核对讨论与按原文登记，再核已有结果、部分相同、同名人物和人物转述的写入归属。CP4 保留整卷三轮修改、换会话回查及分支对照。
+<a name="p1-cp3-verbatim"></a>
+
+**2026-12-17 CP3 同一句话：讨论与按原话登记。** 基线 `de1da1a8`。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用既有开发库的 Sandbox 回滚。合成作品《潮声未歇》`ca0dfeb7-cfd2-4a00-a237-9520224461b9`，会话 `e5eefd46-4277-4be9-868f-792f51ef697b`。证据 `artifacts/p1-live-20261217-cp3-materials/`；R1–R14 为 `llm/2026-12-17.jsonl` 的实际请求次序。
+
+- **纯讨论不产出候选。** R1–R3 读结构、人物、规则后只就“每逢大雾，渡船不载生人”答话并说明当前是空书。档案 0，无候选、无确认题，正式事实未变。见 `02-discussion.png`。
+- **按原话登记只登记原话。** 作者随后说“好，就照我刚才那句原话，把它登记成全书的规则：每逢大雾，渡船不载生人。”（R4–R11）。四次选段中，`occurrence=2` 且无句号被拒 `invalid_author_selection`；`whole=true` 因整条消息含登记指令被拒 `instruction_in_content`；`byte_range [115,145]` 同样被拒；R8 的 `occurrence=1` 带句号原句成功，生成 `world_setting` `art_mxrlskdg_186`，`origin=author_verbatim`、`category=world_rule`，`content` 等于作者消息 UTF-8 字节 `[69,105)` 的“每逢大雾，渡船不载生人。”，`material_basis=[]`；讨论里的解读没有进档。见 `03-register-card.png`、`state-after-register-try.json`、`verify.json`。
+- **同句明确授权被交付先后门禁拒绝。** R10 以同一 `author_input:message_d0956c73…` 和完整 `decision_quote` 调 `apply_author_answer(accept)`，返回 `adoption_action_unavailable`。`AdoptionRepository.apply_dialogue_decision` 要求 `source_delivered_at` 早于作者输入（本例交付 13:36:58Z 晚于输入 13:36:51Z），模型只好回“待采纳……要我现在就采纳它，还是先搁着？”。这与 [VS-04](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期)的“讨论后直接确认”及 12-15 的“已有明确授权且可直接执行的操作不重复确认”存在张力，**待作者裁定**：同句明确要求把作者原话登记成全书规则时，是否免去再确认。未据此改代码，未放宽门禁。
+- **随后一句明确确认才写入。** 作者再答“就按这个采纳，把这条写入全书规则。”，R12 `apply_author_answer` 成功（`adopted`，`memory:92eff558-a64c-46ed-a0df-018878b0b2fe`，`WORLD_RULE`/`WORK`）。R13 `read_archive(rules)` 逐字回读相同，R14 回复；`state-after-adopt.json`：pending 0、resolved 1、`work_overview.memory_items=1`。见 `04-adopted.png`。
+- **运行与回收。** 借用 Sandbox 的 `start_owner!` 默认 120000ms 在尝试 1 到期，13:32:34 所有权丢失后 HTTP 500；该尝试只在 `attempt1-llm/`（候选 `art_mxrlmo0x_107` 随回滚消失），不作结果。重启用 `ownership_timeout: :infinity`，并在 test 环境显式用与 dev 同源的 `OriginPolicy` 校验 Vite 来源后全程正常。后端、Tauri、Vite、隔离 profile 已停/移入证据目录；开发库主文件 SHA-256 前后均 `b2858137…b921f`，未建库、未开工作树，未动《雾渡》。
+
+**接续。** 同一句话的讨论与按原话登记已实窗核对；待作者核定同句明确授权是否应免去再次确认。其余 CP3 写入归属（已有结果、部分相同、同名人物、人物转述）继续。CP4 保留整卷三轮修改、换会话回查及分支对照。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
