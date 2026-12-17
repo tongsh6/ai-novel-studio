@@ -35,7 +35,7 @@ defmodule NovelApplication.ProseTool do
          true <- is_binary(args["body"]) || {:error, :outside_review_selection},
          {:ok, entry} <- DraftDiscussion.candidate(context, ref, hash),
          body = entry["payload"]["body"],
-         true <- ProseCandidate.body_hash(body) == hash || {:error, :stale_candidate_base} do
+         true <- ProseCandidate.version_hash(entry) == hash || {:error, :stale_candidate_base} do
       span = ProseRevision.selection(body, range)
 
       item = %{
@@ -249,6 +249,7 @@ defmodule NovelApplication.ProseTool do
            Map.merge(content, %{
              "tool" => "read_prose_candidate",
              "candidate_ref" => ref,
+             "chapter_title" => entry["payload"]["chapter_title"],
              "edit_source" => entry["edit_source"],
              "source_session_id" => entry["source_session_id"],
              "source_turn_ref" => entry["source_turn_ref"],
@@ -331,7 +332,7 @@ defmodule NovelApplication.ProseTool do
              {:error, :candidate_revision_unavailable},
          payload = entry["payload"],
          {:ok, original} <- ProseCandidate.revision_body(payload),
-         hash = ProseCandidate.body_hash(original),
+         hash = ProseCandidate.version_hash(entry),
          true <- hash == args["candidate_base_hash"] || {:error, :stale_candidate_base},
          seen = supplied_candidate_refs(request, entry, hash),
          {:ok, body, refs} <- candidate_replacement(args, original, seen),

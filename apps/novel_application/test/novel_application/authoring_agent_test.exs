@@ -2763,7 +2763,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
     original = "旧开头。\n旧中段。\n雾散了。"
     edit = "铜铃响了。\n她收起伞。\n雾散了。"
-    hash = NovelDomain.ProseCandidate.body_hash(edit)
+
+    hash =
+      NovelDomain.ProseCandidate.edit_hash(%{
+        "edited_content" => edit,
+        "edited_chapter_title" => "归铃"
+      })
+
     confirm = %{"request_confirmation" => true, "after_answer" => "finish"}
 
     Stub.set_handler(fn ir ->
@@ -2847,7 +2853,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     material = %{
       "candidate_ref" => ref,
       "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
-      "edited_content" => edit
+      "edited_content" => edit,
+      "edited_chapter_title" => "归铃"
     }
 
     opts = %{
@@ -2889,6 +2896,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert fresh["material_refs"] == ["artifact:" <> latest["artifact_id"]]
     assert latest["payload"]["body"] == "铜铃响了。\n她收起伞。\n雾更浓了。"
     assert latest["revision_source"]["artifact_ref"] == ref
+    assert latest["editable_chapter_title"] == "归铃"
+    assert old["payload"]["chapter_title"] == "渡口"
 
     assert {:ok, _} =
              AuthoringAgent.answer_question(
@@ -2899,11 +2908,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     await_idle(scope)
 
+    assert [%{title: "归铃"}] = ReadingProjectionService.chapter_directory(work.id)
+
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
              latest["payload"]["body"]
   end
 
-  for target <- [:main_edit, :discussed_edit, :original] do
+  for target <- [:main_edit, :discussed_edit, :original, :title_only, :main_title] do
     test "主输入明确采用实际指定的版本，漏传版本时零写入 #{target}", %{work: work} do
       verify_sent_version(work, unquote(target))
     end
@@ -2913,10 +2924,23 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
     alias NovelDomain.ProseCandidate
     original = "老周把船票从兜里摸出来。\n风停了。"
-    edited = "老周的袖口缝着一粒青瓷纽扣。\n风停了。"
+    from_main = target in [:main_edit, :main_title]
+    renamed = target in [:title_only, :main_title]
+    edited = if renamed, do: original, else: "老周的袖口缝着一粒青瓷纽扣。\n风停了。"
+
+    edit =
+      if renamed,
+        do: %{"edited_chapter_title" => "错船", "edited_content" => edited},
+        else: %{"edited_content" => edited}
+
+    title = if renamed, do: "错船", else: "候船"
     expected = if target == :original, do: original, else: edited
     decision = if target == :original, do: "改用最初交付原稿写入第一章。", else: "只采用手改版，写入第一章。"
-    hash = ProseCandidate.body_hash(expected)
+
+    hash =
+      if renamed, do: ProseCandidate.edit_hash(edit), else: ProseCandidate.body_hash(expected)
+
+    if renamed, do: refute(hash == ProseCandidate.body_hash(original))
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
@@ -2941,12 +2965,13 @@ defmodule NovelApplication.AuthoringAgentTest do
           "read" in ids ->
             assert Enum.any?(RequestIR.Observation.usable_observations(ir), fn obs ->
                      obs.call_id == "read" and obs.content["base_hash"] == hash and
+                       obs.content["chapter_title"] == title and
                        hd(obs.content["segments"])["text"] == hd(String.split(expected, "\n"))
                    end)
 
             call.("commit", "apply_author_answer", Map.put(args, "candidate_base_hash", hash))
 
-          "missing" in ids and target == :main_edit and "mismatch" not in ids ->
+          "missing" in ids and from_main and "mismatch" not in ids ->
             assert ReadingProjectionService.chapter_directory(work.id) == []
 
             call.(
@@ -2956,16 +2981,16 @@ defmodule NovelApplication.AuthoringAgentTest do
             )
 
           "missing" in ids ->
-            if target == :main_edit,
+            if from_main,
               do: assert(Jason.encode!(ir.messages) =~ "stale_candidate_base")
 
             assert ReadingProjectionService.chapter_directory(work.id) == []
             assert Jason.encode!(ir.messages) =~ "candidate_version_required"
-            selection = if target == :main_edit, do: %{}, else: %{"candidate_base_hash" => hash}
+            selection = if from_main, do: %{}, else: %{"candidate_base_hash" => hash}
             call.("read", "read_prose_candidate", Map.put(selection, "candidate_ref", ref))
 
           "delivery" in ids ->
-            assert Jason.encode!(ir.messages) =~ "青瓷纽扣"
+            assert Jason.encode!(ir.messages) =~ if(renamed, do: "错船", else: "青瓷纽扣")
             call.("missing", "apply_author_answer", args)
 
           "check" in ids ->
@@ -2993,12 +3018,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     [ref] = q["material_refs"]
     turn = accept["candidate_effect"]["source_turn_ref"]
 
-    if target == :main_edit do
+    if from_main do
       opts = %{
         turn_id: "decision",
         expected_goal_version: 1,
         visible_material_ref: ref,
-        material: %{"candidate_ref" => ref, "source_turn_ref" => turn, "edited_content" => edited}
+        material: Map.merge(edit, %{"candidate_ref" => ref, "source_turn_ref" => turn})
       }
 
       assert {:ok, _} = AuthoringAgent.steer(started.run_id, decision, opts, scope)
@@ -3012,11 +3037,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         Map.merge(reply_to(q, "handoff", discuss["label"]), %{
           action_id: "choice:" <> q["question_ref"] <> ":2",
           candidate_ref: discuss["value"],
-          prose_edit: %{
-            "artifact_ref" => ref,
-            "source_turn_ref" => turn,
-            "edited_content" => edited
-          }
+          prose_edit: Map.merge(edit, %{"artifact_ref" => ref, "source_turn_ref" => turn})
         })
 
       assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
@@ -3035,7 +3056,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
 
     await_idle(scope)
-    assert [_] = ReadingProjectionService.chapter_directory(work.id)
+    assert [%{title: ^title, id: id}] = ReadingProjectionService.chapter_directory(work.id)
+
+    assert {:ok, %{title: ^title, content: ^expected}} =
+             ReadingProjectionService.chapter_content(id, work.id)
+
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
   end
 
@@ -3840,7 +3865,8 @@ defmodule NovelApplication.AuthoringAgentTest do
               edit = %{
                 "artifact_ref" => hd(q["material_refs"]),
                 "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
-                "edited_content" => "风停了。\n沈砚把信塞进袖口。"
+                "edited_content" => "风停了。\n沈砚把信塞进袖口。",
+                "edited_chapter_title" => "湿信"
               }
 
               Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, edit)
@@ -3879,6 +3905,17 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       assert {:error, :question_changed} =
                AuthoringAgent.answer_question(started.run_id, invalid, scope)
+
+      blank =
+        Map.put(choose(q, "invalid-title", option["label"]), :prose_edit, %{
+          "artifact_ref" => hd(q["material_refs"]),
+          "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+          "edited_content" => "有效正文",
+          "edited_chapter_title" => "  "
+        })
+
+      assert {:error, :question_changed} =
+               AuthoringAgent.answer_question(started.run_id, blank, scope)
 
       assert ReadingProjectionService.chapter_directory(work.id) == []
     end
@@ -3932,6 +3969,17 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       assert {:error, :submission_conflict} =
                AuthoringAgent.answer_question(started.run_id, other, scope)
+
+      renamed =
+        Map.update!(other, :prose_edit, fn edit ->
+          Map.merge(edit, %{
+            "edited_content" => "风停了。\n沈砚把信塞进袖口。",
+            "edited_chapter_title" => "第二个标题"
+          })
+        end)
+
+      assert {:error, :submission_conflict} =
+               AuthoringAgent.answer_question(started.run_id, renamed, scope)
     end
 
     work_id = work.id
@@ -3950,7 +3998,18 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       true ->
         assert_received {:work_decisions_changed, ^work_id}
-        assert [_chapter] = ReadingProjectionService.chapter_directory(work.id)
+        assert [chapter] = ReadingProjectionService.chapter_directory(work.id)
+
+        if mode == :edited do
+          assert chapter.title == "湿信"
+
+          assert [resolved] =
+                   NovelPersistence.AdoptionRepository.inbox(work.id).resolved_adoptions
+
+          assert resolved["edited_chapter_title"] == "湿信"
+          assert resolved["adopted_effect"]["chapter_title"] == "湿信"
+          refute resolved["payload"]["chapter_title"] == "湿信"
+        end
 
         assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) ==
                  if(mode == :edited, do: "风停了。\n沈砚把信塞进袖口。", else: body)

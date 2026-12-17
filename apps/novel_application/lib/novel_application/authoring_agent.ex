@@ -564,7 +564,7 @@ defmodule NovelApplication.AuthoringAgent do
                 "prose_edit" => reply.metadata["submission"]["prose_edit"],
                 "candidate_base_hash" =>
                   if(edit = reply.metadata["submission"]["prose_edit"],
-                    do: NovelDomain.ProseCandidate.body_hash(edit["edited_content"])
+                    do: NovelDomain.ProseCandidate.edit_hash(edit)
                   ),
                 "effect" => "作者选择回到主对话，尚未确认写入。后续讨论沿用所指稿件及手改。"
               })
@@ -1984,7 +1984,7 @@ defmodule NovelApplication.AuthoringAgent do
         {:error, :question_changed}
 
       not is_nil(field(answer, :prose_edit)) and
-          not valid_prose_edit?(question, action, field(answer, :prose_edit)) ->
+          not valid_prose_edit?(state.work_id, question, action, field(answer, :prose_edit)) ->
         {:error, :question_changed}
 
       action["response_kind"] in ["choice", @defer] ->
@@ -2003,6 +2003,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp valid_prose_edit?(
+         work,
          %{"material_refs" => ["artifact:" <> id], "options" => options} = question,
          action,
          %{
@@ -2011,8 +2012,13 @@ defmodule NovelApplication.AuthoringAgent do
            "edited_content" => text
          } = edit
        )
-       when map_size(edit) == 3 and is_binary(text) do
+       when is_binary(text) do
     is_nil(question["confirmation_ref"]) and String.trim(text) != "" and
+      valid_chapter_edit?(
+        work,
+        id,
+        Map.drop(edit, ~w(artifact_ref source_turn_ref edited_content))
+      ) and
       Enum.any?(options, fn option ->
         (option["value"] == action["candidate_ref"] or
            match?("discuss:" <> _, action["candidate_ref"])) and
@@ -2023,7 +2029,21 @@ defmodule NovelApplication.AuthoringAgent do
       end)
   end
 
-  defp valid_prose_edit?(_, _, _), do: false
+  defp valid_prose_edit?(_, _, _, _), do: false
+
+  defp valid_chapter_edit?(_, _, extra) when map_size(extra) == 0, do: true
+
+  defp valid_chapter_edit?(work, id, %{"edited_chapter_title" => title} = extra)
+       when map_size(extra) == 1 do
+    with {:ok, entry} <- NovelPersistence.AdoptionRepository.pending_prose_candidate(work, id),
+         {:ok, _} <- NovelDomain.ProseCreation.retitle(entry["payload"], title) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp valid_chapter_edit?(_, _, _), do: false
 
   defp pending_wait_refs(%{waiting: nil}), do: []
 

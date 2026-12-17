@@ -112,7 +112,9 @@ defmodule NovelDomain.CandidateVersion do
          } = revision
        ) do
     if Enum.all?([session, turn, call], &(is_binary(&1) and &1 != "")),
-      do: {ref, session, turn, call, get_in(revision, ["edit_source", "original_hash"]) || hash}
+      do:
+        {ref, session, turn, call, get_in(revision, ["edit_source", "original_hash"]) || hash,
+         get_in(revision, ["edit_source", "edited_chapter_title"])}
   end
 
   defp revision(_), do: nil
@@ -169,18 +171,23 @@ defmodule NovelDomain.CandidateVersion do
   defp edited_text(_), do: nil
 
   def prose_parent(
-        %__MODULE__{revision: {parent, session, turn, call, hash}, target: target},
+        %__MODULE__{revision: {parent, session, turn, call, hash, title}, target: target},
         versions
       ) do
     with %__MODULE__{
            kind: :prose,
            source: %Source{session: ^session, turn: ^turn},
            call: ^call,
-           target: ^target,
+           target: previous,
            text: text
          }
          when is_binary(text) <- versions[parent],
-         ^hash <- ProseCandidate.body_hash(text) do
+         ^hash <- ProseCandidate.body_hash(text),
+         {:ok, ^target} <-
+           if(is_nil(title),
+             do: {:ok, previous},
+             else: NovelDomain.ProseCreation.retitle(previous, title)
+           ) do
       parent
     else
       _ -> nil

@@ -279,6 +279,53 @@ defmodule NovelDomain.ProseCreation do
     end
   end
 
+  @doc "章名的编辑权只属于本稿中实际创建并挂接的目标章。"
+  def new_chapter_title(%{
+        "mode" => "create",
+        "chapter_id" => id,
+        "chapter_title" => title,
+        "structure" => %{"operations" => operations}
+      })
+      when is_binary(id) and is_list(operations) do
+    ref = StructureProposal.wire({:chapter, id})
+
+    if Enum.any?(
+         operations,
+         &match?(
+           %{"op" => "create_attach", "object_ref" => ^ref, "object" => %{"title" => ^title}},
+           &1
+         )
+       ),
+       do: title
+  end
+
+  def new_chapter_title(_), do: nil
+
+  @doc "不另建改名操作。沿用交付中的真实对象、位置和原前置条件。"
+  def retitle(payload, title) do
+    if ProseText.present?(title) and not String.contains?(title, ["\n", "\r"]) and
+         is_binary(new_chapter_title(payload)) do
+      ref = StructureProposal.wire({:chapter, payload["chapter_id"]})
+
+      operations =
+        Enum.map(payload["structure"]["operations"], fn
+          %{"op" => "create_attach", "object_ref" => ^ref} = op ->
+            put_in(op, ["object", "title"], title)
+
+          op ->
+            op
+        end)
+
+      # preview 是原结构按当时目录生成的说明。实际回执由事务按生效后的目录重新生成。
+      structure =
+        payload["structure"] |> Map.delete("preview") |> Map.put("operations", operations)
+
+      {:ok, Map.merge(payload, %{"chapter_title" => title, "structure" => structure})}
+    else
+      {:error, :invalid_structure_title}
+    end
+  end
+
   defp creation_operations(nil), do: :ok
 
   defp creation_operations(%{payload: %{"operations" => operations}}) do

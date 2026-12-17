@@ -176,7 +176,7 @@ defmodule NovelApplication.MaterialSource do
 
   def candidate_material(entry) do
     with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         do: {:ok, {:body, body}, ProseCandidate.body_hash(body)}
+         do: {:ok, {:body, body}, ProseCandidate.version_hash(entry)}
   end
 
   @doc "已提交的作者动作只说明变化；当前内容由普通档案读取提供。"

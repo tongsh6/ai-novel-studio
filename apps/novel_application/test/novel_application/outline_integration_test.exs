@@ -214,6 +214,13 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     result = propose(work, session, "propose_prose", args, request)
     assert result.observation.status == "ok"
+
+    assert {:error, :invalid_structure_title} =
+             NovelDomain.ProseCandidate.edit(result.artifact["payload"], %{
+               "edited_content" => body,
+               "edited_chapter_title" => "不应改动原有章名"
+             })
+
     action = persist(work, session, result.artifact)
     assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
   end

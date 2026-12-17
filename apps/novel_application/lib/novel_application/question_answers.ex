@@ -10,7 +10,14 @@ defmodule NovelApplication.QuestionAnswers do
 
   def capture(question, action, turn, text, submitted, submission) do
     text =
-      case {question["confirmation_ref"], submission["profile_edit"], action["candidate_ref"]} do
+      case {question["confirmation_ref"], submission["profile_edit"] || submission["prose_edit"],
+            action["candidate_ref"]} do
+        {nil, %{"edited_chapter_title" => title}, "discuss:" <> _} ->
+          "带着《#{title}》的修改继续讨论"
+
+        {nil, %{"edited_chapter_title" => title}, _} ->
+          "按修改确认《#{title}》和正文"
+
         {group, %{} = edit, "discuss:" <> _} when is_binary(group) ->
           if(map_size(edit) > 0, do: "带着修改继续讨论", else: text)
 

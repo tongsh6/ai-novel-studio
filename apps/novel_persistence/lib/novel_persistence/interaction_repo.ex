@@ -38,8 +38,8 @@ defmodule NovelPersistence.InteractionRepo do
     |> Repo.all()
     |> Enum.flat_map(fn {turn, %{"submission" => submitted}} ->
       case submitted["prose_edit"] || submitted["material"] do
-        %{"source_turn_ref" => ^source, "edited_content" => body} when is_binary(body) ->
-          [{turn, body}]
+        %{"source_turn_ref" => ^source, "edited_content" => body} = edit when is_binary(body) ->
+          [{turn, Map.take(edit, ~w(edited_content edited_chapter_title))}]
 
         _ ->
           []
@@ -310,6 +310,7 @@ defmodule NovelPersistence.InteractionRepo do
     |> Map.merge(
       Map.take(stringify_keys(extra), [
         "edited_content",
+        "edited_chapter_title",
         "edited_items",
         "adopted_effect",
         "confirmation_ref",

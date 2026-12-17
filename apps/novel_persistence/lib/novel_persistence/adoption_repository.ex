@@ -300,7 +300,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
     edits =
       InteractionRepo.prose_edits(work, session, ref, turn)
-      |> Map.new(fn {input, text} -> {ProseCandidate.body_hash(text), {input, text}} end)
+      |> Map.new(fn {input, edit} -> {ProseCandidate.edit_hash(edit), {input, edit}} end)
       |> Map.delete(original_hash)
 
     cond do
@@ -308,20 +308,30 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok, entry}
 
       Map.has_key?(edits, hash) ->
-        {input, body} = Map.fetch!(edits, hash)
+        {input, edit} = Map.fetch!(edits, hash)
 
-        {:ok,
-         entry
-         |> put_in(["payload", "body"], body)
-         |> Map.put("edit_source", %{
-           "session_id" => session,
-           "original_hash" => original_hash,
-           "author_input_ref" => "author_input:" <> input
-         })}
+        with {:ok, payload} <- ProseCandidate.edit(entry["payload"], edit) do
+          source =
+            Map.merge(Map.take(edit, ["edited_chapter_title"]), %{
+              "session_id" => session,
+              "original_hash" => original_hash,
+              "author_input_ref" => "author_input:" <> input
+            })
+
+          {:ok,
+           Map.merge(entry, %{
+             "payload" => payload,
+             "edit_source" => source,
+             "title" => edit["edited_chapter_title"] || entry["title"]
+           })}
+        end
 
       is_nil(hash) ->
         choices =
-          Enum.map(edits, fn {version, {input, _}} -> "author_input:#{input} 手改 #{version}" end)
+          Enum.map(edits, fn {version, {input, edit}} ->
+            title = if name = edit["edited_chapter_title"], do: "《#{name}》", else: ""
+            "author_input:#{input} 手改#{title} #{version}"
+          end)
 
         {:error, {:candidate_version_required, ["交付原文 " <> original_hash | choices]}}
 
@@ -629,8 +639,8 @@ defmodule NovelPersistence.AdoptionRepository do
          %{
            "artifact_ref" => "artifact:" <> id,
            "source_turn_ref" => turn,
-           "edited_content" => text
-         }
+           "edited_content" => _
+         } = submitted
        ) do
     with {:ok, entry} <- pending_prose_candidate(work, id),
          "body" <- AuthorActionInput.editable_field(entry),
@@ -640,7 +650,7 @@ defmodule NovelPersistence.AdoptionRepository do
              &(&1["action_type"] == "edit_then_accept" and &1["source_turn_ref"] == turn and
                  &1["enabled"] == true and is_nil(&1["discussion_reason"]))
            ) do
-      Map.put(edit, "payload", %{"edited_content" => text})
+      Map.put(edit, "payload", Map.take(submitted, ~w(edited_content edited_chapter_title)))
     else
       _ -> Repo.rollback(:question_changed)
     end
@@ -711,15 +721,18 @@ defmodule NovelPersistence.AdoptionRepository do
 
         body = version["payload"]["body"]
 
-        if material && (material["edited_content"] || entry["payload"]["body"]) != body,
-          do: Repo.rollback(:stale_candidate_base)
+        if material &&
+             ProseCandidate.edit_hash(
+               Map.put_new(material, "edited_content", entry["payload"]["body"])
+             ) != ProseCandidate.version_hash(version),
+           do: Repo.rollback(:stale_candidate_base)
 
-        if version["edit_source"] do
-          %{
+        if source = version["edit_source"] do
+          Map.merge(Map.take(source, ["edited_chapter_title"]), %{
             "artifact_ref" => "artifact:" <> id,
             "source_turn_ref" => entry["source_turn_ref"],
             "edited_content" => body
-          }
+          })
         end
       end
 
@@ -1614,6 +1627,19 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp edited_input(
+         %{"artifact_type" => "prose_fragment", "payload" => %{"body" => _} = payload} = entry,
+         %{"edited_content" => _} = input
+       ) do
+    with [] <- Map.keys(input) -- ~w(edited_content edited_chapter_title),
+         {:ok, revised} <- ProseCandidate.edit(payload, input) do
+      {:ok, Map.put(entry, "payload", revised), input}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
   defp edited_input(entry, input) when is_map(input) and map_size(input) == 1 do
     text = field(input, :edited_content)
 
@@ -1663,6 +1689,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_turn_ref", row.turn_id)
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
+            |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
             nil -> {row, projected}
@@ -1800,6 +1827,15 @@ defmodule NovelPersistence.AdoptionRepository do
     action = discussion_action(entry, entry["source_turn_ref"])
     offer_discussion(entry, Map.put(action, "discussion_reason", reason))
   end
+
+  defp expose_chapter_title(%{"artifact_type" => "prose_fragment", "payload" => payload} = entry) do
+    case NovelDomain.ProseCreation.new_chapter_title(payload) do
+      nil -> entry
+      title -> Map.put(entry, "editable_chapter_title", title)
+    end
+  end
+
+  defp expose_chapter_title(entry), do: entry
 
   defp available_actions(
          result,

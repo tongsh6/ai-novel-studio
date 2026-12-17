@@ -22,7 +22,7 @@ defmodule NovelApplication.DraftDiscussion do
            AdoptionRepository.pending_prose_candidate(work, id),
          {:ok, original} <- ProseCandidate.revision_body(payload),
          body = Map.get(request, "edited_content", original),
-         true <- is_binary(body) and String.trim(body) != "",
+         :ok <- validate_edit(payload, request),
          {:ok, selection} <- selection(body, request["byte_range"]) do
       {:ok,
        %{
@@ -30,9 +30,9 @@ defmodule NovelApplication.DraftDiscussion do
          "read_only" => read_only,
          "source_turn_ref" => turn,
          "selection" => selection,
-         "version" => ProseCandidate.body_hash(body)
+         "version" => ProseCandidate.edit_hash(Map.put(request, "edited_content", body))
        }
-       |> Map.merge(Map.take(request, ["edited_content"]))}
+       |> Map.merge(Map.take(request, ~w(edited_content edited_chapter_title)))}
     else
       _ -> @unavailable
     end
@@ -44,6 +44,13 @@ defmodule NovelApplication.DraftDiscussion do
     do: {:ok, nil}
 
   def bind(_, _), do: @unavailable
+
+  defp validate_edit(payload, %{"edited_content" => _} = edit) do
+    with {:ok, _} <- ProseCandidate.edit(payload, edit), do: :ok
+  end
+
+  defp validate_edit(_, %{"edited_chapter_title" => _}), do: @unavailable
+  defp validate_edit(_, _), do: :ok
 
   defp selection(_, nil), do: {:ok, nil}
 
