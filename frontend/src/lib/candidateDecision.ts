@@ -237,10 +237,8 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
 }
 
 export function attentionView(entry: AdoptionInboxEntry) {
-  const closed = entry.attention_reason === CandidateFocus.author_resolved_by_successor;
   const occupiedReference = entry.attention_reason === CandidateFocus.prose_creation_target_occupied;
-  const historical = closed || occupiedReference;
-  return { closed, occupiedReference, historical };
+  return { occupiedReference, historical: occupiedReference };
 }
 
 export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean) {
@@ -249,7 +247,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const { items, effect, formatting } = proseView(entry);
   const rights = permissions(entry, actionable);
   const { discussion, reason, unavailable: executionUnavailable } = rights;
-  const { closed, occupiedReference, historical } = attentionView(entry);
+  const { occupiedReference, historical } = attentionView(entry);
   const body = candidateBody(entry);
   const parsedReplacement = WorldSettingReplacementSchema.safeParse(entry.payload?.replacement);
   const replacement =
@@ -259,9 +257,8 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
   const fulfilled = fulfilledByWork(entry);
-  const statusLabel = fulfilled ? WORKBENCH.fulfilled : closed
-    ? WORKBENCH.adoptionClosed
-    : occupiedReference ? WORKBENCH.adoptionOccupiedReference
+  const statusLabel = fulfilled ? WORKBENCH.fulfilled : occupiedReference
+    ? WORKBENCH.adoptionOccupiedReference
     : reason ? WORKBENCH.adoptionPendingDiscussion
     : WORKBENCH.adoptionStatusLabels[entry.adoption_status] ?? WORKBENCH.adoptionDefaultType;
   const structurePreview =
@@ -287,7 +284,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     ? items.map(({ item_id, body }) => ({ item_id, body }))
     : characterFields ? (characterFields.summary ?? "") : body;
   return {
-    header: { statusLabel, typeLabel, tone, closed },
+    header: { statusLabel, typeLabel, tone },
     fulfillment: fulfilled
       ? entry.artifact_type === Kind.work_profile ? WORKBENCH.fulfilledProfile : WORKBENCH.fulfilledCharacter
       : null,
@@ -299,7 +296,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
         : reason ? WORKBENCH.discussionReasons[reason]
           : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable
       : null,
-    proseNotice: isProse && !closed && !rights.staleProse
+    proseNotice: isProse && !rights.staleProse
       ? occupiedReference ? WORKBENCH.adoptionOccupiedEffect : effect ?? WORKBENCH.adoptionInvalidProse
       : null,
     pending,

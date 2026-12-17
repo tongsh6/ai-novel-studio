@@ -49,7 +49,6 @@ defmodule NovelPersistence.AdoptionRepository do
   @tentative AdoptionStatus.tentative()
   @decision_actions AuthorActionInput.decision_types()
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
-  @closed_reason "author_resolved_by_successor"
   @occupied_reason "prose_creation_target_occupied"
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
@@ -158,10 +157,7 @@ defmodule NovelPersistence.AdoptionRepository do
       reference_candidate_count:
         Enum.count(
           inactive,
-          &(&1["attention_reason"] in [
-              @occupied_reason,
-              @closed_reason
-            ])
+          &(&1["attention_reason"] == @occupied_reason)
         )
     }
   end
@@ -1406,9 +1402,6 @@ defmodule NovelPersistence.AdoptionRepository do
        "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
      }}
   end
-
-  defp discussion_details(@closed_reason, _, entry, nil),
-    do: {:ok, %{"previous_closure" => entry["author_attention"]}}
 
   defp discussion_details(_, _, _, nil), do: {:ok, %{}}
 

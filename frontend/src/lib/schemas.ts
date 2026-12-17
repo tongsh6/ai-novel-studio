@@ -10,7 +10,7 @@ const CandidateStatusSchema = z.enum([
       "INVALIDATED",
       "ARCHIVED",
     ]);
-const CandidateFocusSchema = z.enum(["prose_creation_target_occupied", "author_resolved_by_successor"]);
+const CandidateFocusSchema = z.enum(["prose_creation_target_occupied"]);
 const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]);
 export const CandidateStatus = CandidateStatusSchema.enum;
 export const CandidateFocus = CandidateFocusSchema.enum;
