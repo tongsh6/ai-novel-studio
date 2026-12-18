@@ -960,7 +960,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 旧字段改名（`1b1d36cd`）。** 源码与测试中 40 个文件的 `adoption_status` 全部改为 `delivery_status`（值仍暂为 `TENTATIVE/ACCEPTED/...`），接口、schema、`deliveries` 过滤及测试统一改口；历史文档/日志不改。后端 643、前端 180 项与 typecheck/lint/build、编译/格式/环/架构通过。`available_actions`、`propose_*` 新候选入口与 `delivery_status` 的旧状态值仍待下一批迁移。
 **2026-12-18 主链耦合复核（未改代码）。** `delivery_status` 改名后仍被 `AuthorQuestionTool.bind_options`、`WorkSessionService.present_deliveries`、`WorkArchiveService` 档案面、`Draft.validate_adoption_transition` 消费；`available_actions` 也仍由问答绑定（选项效果）和档案卡片权限展示使用。`propose_*` 的 `TENTATIVE` 必须等“交付→作者决定→正式效果”的新读模型落地后才能停，不能先删字段或仅保留空数组；本轮无新改动，测试保持 643/180 通过。
 **2026-12-18 作者确认“交付/确认项”读模型方向。** 不新建确认项表：复用 `author_question`（含 `material_refs`、选项）作为确认项；`deliveries` 只保存真实交付，正式写入或留原样由回执承载。迁移 `AuthorQuestionTool.bind_options`、档案卡片及 `Draft.validate_adoption_transition` 的旧候选状态依赖后，删除 `delivery_status`/`available_actions` 的旧用法。作者已同意该方向，目标恢复 active。
-**接续。** 按已确认方向开始实现：`author_question` = 确认项，`deliveries` = 真实交付，回执 = 效果；先迁 `bind_options`、档案卡片、`Draft` 校验，再停 `propose_*` 新候选入口并删 `delivery_status`/`available_actions` 旧状态，最后继续 CP5 更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
+**2026-12-18 确认项读模型第一步（`0ae85d2c`）。** `AuthorQuestionTool.bind_options` 不再把材料限定为 `delivery_status=="TENTATIVE"`，改为从全部 `deliveries` 校验 `material_refs`/来源；可写入性继续由实际 `available_actions`、题目效果与事务回执约束（未决交付的 accept/discard 仍受限，已决交付仅可用于继续讨论）。后端 643 项通过，编译/格式/环/架构通过；下一步迁档案卡片与 `Draft` 校验，最后删 `delivery_status`/`available_actions` 与 `propose_*` 入口。
+**接续。** 按已确认方向实施中：`author_question` = 确认项，`deliveries` = 真实交付，回执 = 效果；`bind_options` 已去掉 TENTATIVE 材料过滤。下一步迁档案卡片/`Draft` 校验并停 `propose_*` 新候选入口、删 `delivery_status`/`available_actions` 旧状态，再继续 CP5 更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
