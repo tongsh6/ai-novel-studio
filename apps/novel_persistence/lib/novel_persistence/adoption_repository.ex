@@ -1178,9 +1178,13 @@ defmodule NovelPersistence.AdoptionRepository do
       entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
 
       offered =
-        Enum.find(entry["available_actions"], fn available ->
-          available["action_id"] == action_id and available["action_type"] == action_type
-        end)
+        if origin == :answer do
+          action
+        else
+          Enum.find(entry["available_actions"], fn available ->
+            available["action_id"] == action_id and available["action_type"] == action_type
+          end)
+        end
 
       cond do
         entry["delivery_status"] != "TENTATIVE" ->
