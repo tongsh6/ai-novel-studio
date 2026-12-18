@@ -4,7 +4,6 @@ defmodule NovelApplication.WorkSessionService do
   """
 
   alias NovelApplication.WorkService
-  alias NovelDomain.AuthorActionInput
   alias NovelPersistence.WorkSessionRepo
 
   @default_limit 30
