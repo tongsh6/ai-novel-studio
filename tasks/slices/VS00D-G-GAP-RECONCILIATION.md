@@ -962,7 +962,7 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 作者确认“交付/确认项”读模型方向。** 不新建确认项表：复用 `author_question`（含 `material_refs`、选项）作为确认项；`deliveries` 只保存真实交付，正式写入或留原样由回执承载。迁移 `AuthorQuestionTool.bind_options`、档案卡片及 `Draft.validate_adoption_transition` 的旧候选状态依赖后，删除 `delivery_status`/`available_actions` 的旧用法。作者已同意该方向，目标恢复 active。
 **2026-12-18 确认项读模型第一步（`0ae85d2c`）。** `AuthorQuestionTool.bind_options` 不再把材料限定为 `delivery_status=="TENTATIVE"`，改为从全部 `deliveries` 校验 `material_refs`/来源；可写入性继续由实际 `available_actions`、题目效果与事务回执约束（未决交付的 accept/discard 仍受限，已决交付仅可用于继续讨论）。后端 643 项通过，编译/格式/环/架构通过；下一步迁档案卡片与 `Draft` 校验，最后删 `delivery_status`/`available_actions` 与 `propose_*` 入口。
 **2026-12-18 档案入口旧动作退役（`eefc7032`）。** `WorkSessionService.present_deliveries` 对会话快照中的交付统一投影 `available_actions: []`，不再让档案/材料卡片从旧候选动作直接采纳或修改；统一问答的选项效果、仓储层执行资格与回执不变。后端 643、前端 180 项与 typecheck/lint/build、编译/格式/环/架构通过。`AdoptionRepository` 内部 `available_actions` 和 `delivery_status` 仍供问答选项校验与 Draft 转换校验使用，下一步继续清。
-**接续。** 按已确认方向实施中：`author_question` = 确认项，`deliveries` = 真实交付，回执 = 效果；`bind_options` 已按全部 deliveries 校材料，会话快照不再暴露旧候选动作。下一步迁 `Draft` 校验、停 `propose_*` 新候选入口、删 `delivery_status`/仓储 `available_actions` 旧状态，再继续 CP5 更长连续创作、导出和文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
+**接续。** CP5 导出实窗已核（一章合成样本）；旧候选主链的 `bind_options`、会话快照已验证，仓储 `delivery_status`/`available_actions` 与 `Draft` 校验迁移仍未完成。下一步继续该读模型迁移（`author_question` = 确认项、`deliveries` = 真实交付、回执 = 效果），再做 CP5 更长连续创作与文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
@@ -1551,6 +1551,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **职责审查。** 旧收件箱一边查记录一边按裸字段推演来历，旧采纳卡同时判断动作、管编辑和展示材料。现在 `CandidateVersion` 核交付、手改与采纳凭据，`CandidateLineage` 管版本关系、比较和可追溯前稿，`CandidateAttention` 管每稿关注行为和回执。持久化保留真实查询和事务。前端 `schemas.ts` 定义协议和枚举，`candidateDecision.ts` 解释卡片，分组、编辑、材料和原稿整理各有实际组件与样式。仍有存量工作台编排、采纳仓储及类型专属字段处理，未完成全仓对象化。后续按真实变更理由继续收敛，避免仅将字段字面量迁到另一个大文件。
 
 **验证和资源。** 严格编译、格式、编译依赖环、架构、前端类型和 lint、构建通过。开发库定向回滚测试 54 项（含工作区已有并发用例）、前端 141 项、Rust 25 项通过。未在开发库启动全量 `mix test`。选定变异 46 个，25 个被测试识别，21 个未识别，含弹窗交互和回执核对。无覆盖率数据，既有会话查询和网络传输有重复片段。按合成作品编号在事务内回收，原开发库 8 部作品、47 条迁移、38 张表数据指纹复核一致，完整性及外键正常。未建新库或工作树，已关本轮进程并回收专用配置，未动《雾渡》。
+
+**2026-12-18 CP5 导出实窗复核。** 合成作品《雾渡旧钟》`d81a0ae5-3f38-4196-8769-e96736f63367`，Sandbox 内以章 fixtures 植入 1 章 35 有效字正式正文；真实 Tauri 阅读模式→「导出」→ macOS 目录选择对话框，导出到证据目录（路径输入落上一级，生成 `雾渡旧钟.md` 而非 `export-out/`）。文件 313 bytes，SHA-256 `21409c1b8206a9be80b799d25e28034088a287ddf11333f77e8e66d2616058e5`；含目录、卷/章标题与正文，`章节总数: 1`。见 `artifacts/p1-live-20261218-cp5-export-01/` 的 `雾渡旧钟.md`、`export-complete.png`、`verify.json`。本轮为导出路径核验，不含新模型生成、连续多章或文学质量；回收已完成，开发库 SHA-256 仍 `b2858137…b921f`。
 
 **接续。** CP1、CP2 核真实作者多处手改、被打断和再次提交时逐处内容及范围能否保留。CP4 继续关注实际改写未逐字沿用、由同一构思衍生出不同类型方案时，作者是否仍能辨认和选择。缺证继续单列，跨类型不据此授权关闭。CP3 沿 VS-00G、AU11，CP5 保留原有连续创作范围。
 
