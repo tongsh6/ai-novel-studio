@@ -63,11 +63,14 @@ defmodule NovelApplication.WorkSessionService do
       |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
 
     Enum.map(inbox.deliveries, fn entry ->
-      if entry["delivery_status"] != "TENTATIVE" do
-        entry
-      else
-        present_pending_entry(entry, prior)
-      end
+      presented =
+        if entry["delivery_status"] != "TENTATIVE" do
+          entry
+        else
+          present_pending_entry(entry, prior)
+        end
+
+      Map.put(presented, "available_actions", [])
     end)
   end
 
