@@ -1366,7 +1366,7 @@ defmodule NovelPersistence.AdoptionRepository do
     if is_nil(input) do
       {:ok, details}
     else
-      original = available_actions(row.content["turn_result"], entry, row.turn_id)
+      original = base_available_actions(entry, row.turn_id)
 
       with true <-
              Enum.any?(original, &(&1["action_type"] == "edit_then_accept")) ||
@@ -1635,7 +1635,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
-            |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
+            |> Map.put("available_actions", base_available_actions(entry, row.turn_id))
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
@@ -1784,13 +1784,8 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp expose_chapter_title(entry), do: entry
 
-  defp available_actions(
-         result,
-         %{"delivery_status" => "TENTATIVE"} = entry,
-         turn_id
-       ) do
-    actions =
-      AuthorActionInput.recorded_actions(entry, turn_id, result["available_actions"] || [])
+  defp base_available_actions(%{"delivery_status" => "TENTATIVE"} = entry, turn_id) do
+    actions = AuthorActionInput.delivery_actions(entry)
 
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
          is_binary(entry["artifact_id"]) and
@@ -1808,7 +1803,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp available_actions(_, _, _), do: []
+  defp base_available_actions(_, _), do: []
 
   defp adopt_effect(work_id, artifact, status) do
     with {:ok, work_uuid} <- cast_uuid(work_id),

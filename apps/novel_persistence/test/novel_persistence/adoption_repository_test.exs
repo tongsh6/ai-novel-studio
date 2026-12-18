@@ -216,9 +216,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              )
 
     assert entry["payload"] == payload
-    assert [discuss] = entry["available_actions"]
+    assert [discuss | rest] = entry["available_actions"]
     assert discuss["action_type"] == "discuss_candidate"
     assert discuss["discussion_reason"] == "setting_category_required"
+    assert Enum.all?(rest, &(&1["action_type"] == "discard"))
     command = Map.drop(discuss, ["enabled", "discussion_reason"])
 
     assert {:error, {:adoption_discussion_required, source}} =
@@ -264,8 +265,9 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              )
 
     assert entry["payload"]["content"] == "停船三夜。"
-    assert [discuss] = entry["available_actions"]
+    assert [discuss | rest] = entry["available_actions"]
     assert discuss["discussion_reason"] == "setting_revision_target_changed"
+    assert Enum.all?(rest, &(&1["action_type"] == "discard"))
 
     assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, row.session_id, old)
@@ -460,7 +462,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         &(&1["delivery_status"] == "TENTATIVE")
       )
 
-    assert accept in unchanged["available_actions"]
+    assert Enum.any?(
+             unchanged["available_actions"],
+             &(&1["action_id"] == accept["action_id"] and &1["action_type"] == "accept")
+           )
 
     bio = %{
       "mode" => "revise",
@@ -473,9 +478,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     inbox = AdoptionRepository.inbox(work.id)
     assert [entry] = Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
     assert entry["payload"] == literal
-    assert [discuss] = entry["available_actions"]
+    assert [discuss | rest] = entry["available_actions"]
     assert discuss["action_type"] == "discuss_candidate"
     assert discuss["discussion_reason"] == "character_revision_target_changed"
+    assert Enum.all?(rest, &(&1["action_type"] == "discard"))
 
     assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, session.id, accept)
@@ -980,7 +986,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
           &(&1["artifact_id"] == action["target_ref"])
         )
 
-      assert action in entry["available_actions"]
+      assert Enum.any?(
+               entry["available_actions"],
+               &(&1["action_id"] == action["action_id"] and
+                   &1["action_type"] == action["action_type"])
+             )
     end
 
     assert {:ok, %{"kind" => "prose", "chapter_id" => ^chapter_id}} =
