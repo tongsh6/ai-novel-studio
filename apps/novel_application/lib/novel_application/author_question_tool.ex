@@ -466,7 +466,7 @@ defmodule NovelApplication.AuthorQuestionTool do
 
   defp supplied_target(_, _, _), do: nil
 
-  defp from_pending(request, source, ref, type) do
+  defp from_pending(request, source, ref, _type) do
     messages =
       RequestIR.supplied_messages(request)
       |> Enum.drop_while(fn message ->
@@ -476,8 +476,8 @@ defmodule NovelApplication.AuthorQuestionTool do
     Enum.find_value(RequestIR.Observation.usable_observations(%{request | messages: messages}), fn
       %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
         Enum.find_value(facts, fn
-          %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn, "available_actions" => actions}} ->
-            if %{"action_type" => type} in actions, do: {:ok, {turn, nil}}
+          %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn}} ->
+            {:ok, {turn, nil}}
 
           _ ->
             nil
