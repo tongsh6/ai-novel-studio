@@ -33,7 +33,7 @@ defmodule NovelDomain.CoreDomainTest do
     assert {:ok, ^north} = WorkDecisionSubject.inherit(north)
   end
 
-  test "候选交付和回读共享资格，回读不补发或恢复未授权动作" do
+  test "交付资格按真实交付计算，未授权动作不出现" do
     entry = %{
       "delivery_status" => "TENTATIVE",
       "requires_adoption" => true,
@@ -48,21 +48,10 @@ defmodule NovelDomain.CoreDomainTest do
     assert Enum.map([accept, edit, discard], & &1["action_type"]) ==
              ~w(accept edit_then_accept discard)
 
-    assert [accept] ==
-             AuthorActionInput.recorded_actions(entry, "origin", [
-               accept,
-               Map.put(edit, "enabled", false),
-               Map.put(discard, "target_ref", "other")
-             ])
-
-    assert [] == AuthorActionInput.recorded_actions(entry, "other", [accept])
     assert [] == AuthorActionInput.delivery_actions(Map.put(entry, "delivery_status", "ACCEPTED"))
 
     invalid = Map.put(entry, "payload", %{"mode" => "create"})
     assert [^discard] = AuthorActionInput.delivery_actions(invalid)
-
-    assert [^discard] =
-             AuthorActionInput.recorded_actions(invalid, "origin", [accept, edit, discard])
   end
 
   test "adoption status transitions protect tentative -> accepted/discarded boundary" do

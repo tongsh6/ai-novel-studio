@@ -47,16 +47,6 @@ defmodule NovelDomain.AuthorActionInput do
     end
   end
 
-  @doc "历史回读只能收窄当时实际交付的动作，不从当前规则补发权限。"
-  def recorded_actions(entry, turn, offered) do
-    types = candidate_types(entry)
-
-    Enum.filter(offered, fn action ->
-      action["enabled"] == true and action["source_turn_ref"] == turn and
-        action["target_ref"] == entry["artifact_id"] and action["action_type"] in types
-    end)
-  end
-
   defp candidate_types(%{"delivery_status" => "TENTATIVE"} = entry) do
     cond do
       not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
