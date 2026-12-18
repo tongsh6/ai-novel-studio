@@ -1568,6 +1568,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 
 **2026-12-18 档案 pending 观察去 available_actions（提交见 `git log`）。** `WorkArchiveService.pending_entries` 与 pending 详情不再输出 `available_actions`，删除 `author_options/1`；大纲备用场景测试改为断言 pending 观察只有交付事实、版本不随旧动作变化，可办/仅讨论仍在仓储真实 `deliveries` 核对。后端 **642 项**及编译/格式/环/架构通过。
 
+**2026-12-19 只读确认资格派生第一步（`300c0bef`）。** `AdoptionRepository.delivery_records` 不再读取历史 `turn_result["available_actions"]` 来取得基础动作，改用真实交付 `AuthorActionInput.delivery_actions(entry)`；`discussion_details` 也改为同一来源。`require_review`（修订目标变化）/上下文 review 仍在其上收窄并标注讨论原因，正式写入校验不变。四条旧快照形状断言改为按 `action_id/action_type` 核对，讨论限定的交付可附带 `discard`；后端 **642 项**通过，编译/格式/环/架构通过。下一步把两层审查并入只读资格派生并删除 available_actions 字段。
+
 **接续。** CP1、CP2 核真实作者多处手改、被打断和再次提交时逐处内容及范围能否保留。CP4 继续关注实际改写未逐字沿用、由同一构思衍生出不同类型方案时，作者是否仍能辨认和选择。缺证继续单列，跨类型不据此授权关闭。CP3 沿 VS-00G、AU11，CP5 保留原有连续创作范围。
 
 **2026-12-13 规划衔接。** CP3 的“作者已说定”和“请 AI 给一份改稿”按 [VS-00G 实施方案](VS-00G-fact-inventory-run.md#人物档案与作者决定的实施方案)与 [AU11](AU11-creative-partner-conversational-voice.md#自然对话的真实交付) 共用一组真实交互。CP2 核旧稿交付后才出现的相关决定及无关决定，CP4 核保留旧方案不等于恢复旧方向。仍由本任务验证可用动作、未发手改、重议和原件归属。上述接续及 CP5 不因规划调整而关闭。
