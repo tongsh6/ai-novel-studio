@@ -962,7 +962,7 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 作者确认“交付/确认项”读模型方向。** 不新建确认项表：复用 `author_question`（含 `material_refs`、选项）作为确认项；`deliveries` 只保存真实交付，正式写入或留原样由回执承载。迁移 `AuthorQuestionTool.bind_options`、档案卡片及 `Draft.validate_adoption_transition` 的旧候选状态依赖后，删除 `delivery_status`/`available_actions` 的旧用法。作者已同意该方向，目标恢复 active。
 **2026-12-18 确认项读模型第一步（`0ae85d2c`）。** `AuthorQuestionTool.bind_options` 不再把材料限定为 `delivery_status=="TENTATIVE"`，改为从全部 `deliveries` 校验 `material_refs`/来源；可写入性继续由实际 `available_actions`、题目效果与事务回执约束（未决交付的 accept/discard 仍受限，已决交付仅可用于继续讨论）。后端 643 项通过，编译/格式/环/架构通过；下一步迁档案卡片与 `Draft` 校验，最后删 `delivery_status`/`available_actions` 与 `propose_*` 入口。
 **2026-12-18 档案入口旧动作退役（`eefc7032`）。** `WorkSessionService.present_deliveries` 对会话快照中的交付统一投影 `available_actions: []`，不再让档案/材料卡片从旧候选动作直接采纳或修改；统一问答的选项效果、仓储层执行资格与回执不变。后端 643、前端 180 项与 typecheck/lint/build、编译/格式/环/架构通过。`AdoptionRepository` 内部 `available_actions` 和 `delivery_status` 仍供问答选项校验与 Draft 转换校验使用，下一步继续清。
-**接续。** CP5 导出与清理后两章实窗回归已核；旧候选主链的 `bind_options`、会话快照已验证，仓储 `delivery_status`/`available_actions` 与 `Draft` 校验迁移仍未完成。下一步继续该读模型迁移，再做 CP5 更长连续创作与文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
+**接续。** 按作者选择的 A 开始实施：`author_question` 选项效果承载可办效果，`deliveries`/回执承载事实，仓储删 `available_actions` 与 `delivery_status` 旧状态值，历史 `TENTATIVE` 只读；逐步迁 `AuthorQuestionTool`、`AdoptionRepository`、`Draft`/`propose_*`，随后 CP5 更长连续创作与文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
@@ -1555,6 +1555,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 CP5 导出实窗复核。** 合成作品《雾渡旧钟》`d81a0ae5-3f38-4196-8769-e96736f63367`，Sandbox 内以章 fixtures 植入 1 章 35 有效字正式正文；真实 Tauri 阅读模式→「导出」→ macOS 目录选择对话框，导出到证据目录（路径输入落上一级，生成 `雾渡旧钟.md` 而非 `export-out/`）。文件 313 bytes，SHA-256 `21409c1b8206a9be80b799d25e28034088a287ddf11333f77e8e66d2616058e5`；含目录、卷/章标题与正文，`章节总数: 1`。见 `artifacts/p1-live-20261218-cp5-export-01/` 的 `雾渡旧钟.md`、`export-complete.png`、`verify.json`。本轮为导出路径核验，不含新模型生成、连续多章或文学质量；回收已完成，开发库 SHA-256 仍 `b2858137…b921f`。
 
 **2026-12-18 清理后 CP5 两章实窗回归。** 新 Sandbox/工作 `e50f48be-cec6-4e78-97d9-9ad7d4a35bc8`、会话 `5c6e4b6b-eba9-4152-8caf-58792385f31c`，真实 Tauri+Splash。清理后的 `deliveries`/`bind_options` 下：第一章《旧钟慢了一刻》交付 `TENTATIVE`，作者接受后 `ACCEPTED`、`chapters 1`；第二章《门框上的铁皮》由真实模型接写，交付时 `TENTATIVE`（另有一条 `ACCEPTED` 交付），作者接受后两章都 `ACCEPTED`、`chapters 2 / chapters_with_prose 2`。阅读模式显示全书 2,674 有效字（1,324 + 1,350）。证据 `artifacts/p1-live-20261218-cp5-postretire/`（`state-after-ch*.json`、`llm/2026-12-18.jsonl`、`after-ch2-reading.png`、`verify.json`）。两章只证明清理后真实连续创作/阅读回归，不签文学质量或 10–20 章；回收完成，开发库 SHA-256 仍 `b2858137…b921f`。
+
+**2026-12-18 作者选择 A：完整迁移到新读模型。** 作者确认：`author_question` 的选项效果直接承载可办效果，`deliveries` 与正式回执承载写入事实，仓库层删除 `available_actions` 与 `delivery_status` 的旧状态值；历史 `TENTATIVE` 记录只读保留，不自动转成确认题。实施顺序：先让 `AuthorQuestionTool.bind_options/effect_option/bind_effect` 只读确认题选项与真实交付，不再从候选 `available_actions` 取效果；再迁 `apply_question_answer`/`AdoptionRepository` 写入核验为正式效果与回执；最后清 `Draft.validate_adoption_transition` 旧状态依赖、停 `propose_*` 的 `TENTATIVE` 生成并删旧字段。目标已恢复 active。
 
 **接续。** CP1、CP2 核真实作者多处手改、被打断和再次提交时逐处内容及范围能否保留。CP4 继续关注实际改写未逐字沿用、由同一构思衍生出不同类型方案时，作者是否仍能辨认和选择。缺证继续单列，跨类型不据此授权关闭。CP3 沿 VS-00G、AU11，CP5 保留原有连续创作范围。
 
