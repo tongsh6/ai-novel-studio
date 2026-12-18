@@ -191,7 +191,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   def confirm_delivery(%{artifact: art} = result, mode, nil) do
     ref = QuestionWait.new_ref()
     material = "artifact:" <> art["artifact_id"]
-    entry = Map.put(art, "available_actions", AuthorActionInput.delivery_actions(art))
+    entry = art
 
     accept = effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"})
     options = single_choices(accept, entry, ref)
@@ -577,7 +577,7 @@ defmodule NovelApplication.AuthorQuestionTool do
            Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
          true <-
            Enum.any?(
-             entry["available_actions"],
+             AuthorActionInput.delivery_actions(entry),
              &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
                  is_nil(&1["discussion_reason"]))
            ) do
@@ -641,7 +641,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp effect_option(entry, type, option) do
     with %{} = action <-
            Enum.find(
-             entry["available_actions"],
+             AuthorActionInput.delivery_actions(entry),
              &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
                  &1["enabled"] != false)
            ) do
