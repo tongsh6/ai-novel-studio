@@ -5665,8 +5665,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, before} = WorkArchiveService.read(work.id, "pending", 0, ref)
     [%{"data" => initial}] = before.facts
 
-    assert Enum.sort(Enum.map(initial["available_actions"], & &1["action_type"])) ==
-             ~w(accept discard)
+    refute Map.has_key?(initial, "available_actions")
 
     accept = fn entry ->
       Enum.find(entry["available_actions"], &(&1["action_type"] == "accept"))
@@ -5698,24 +5697,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, current} = WorkArchiveService.read(work.id, "pending", 0, ref)
 
-    assert [
-             %{
-               "data" => %{"payload" => %{"planned_volumes" => 2}, "available_actions" => actions}
-             }
-           ] = current.facts
+    assert [%{"data" => %{"payload" => %{"planned_volumes" => 2}} = data}] = current.facts
 
-    assert Enum.sort(Enum.map(actions, & &1["action_type"])) ==
-             ~w(discard discuss_candidate)
+    refute Map.has_key?(data, "available_actions")
+    assert current.source_version == before.source_version
 
-    assert %{
-             "action_type" => "discuss_candidate",
-             "discussion_reason" => "work_profile_review_required"
-           } in actions
-
-    refute current.source_version == before.source_version
-
-    assert {:ok, %{facts: [%{"data" => %{"available_actions" => ^actions}}]}} =
-             WorkArchiveService.read(work.id, "pending")
+    assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(work.id, "pending")
+    refute Map.has_key?(data, "available_actions")
   end
 
   test "actual owner revokes a previously read profile after author adoption and accepts a fresh read",

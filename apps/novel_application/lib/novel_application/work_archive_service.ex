@@ -174,7 +174,7 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, candidate} <- AdoptionRepository.pending_creative_candidate(work_id, id),
          {:ok, page} <-
            pending_detail_page(
-             Map.update!(candidate, "available_actions", &author_options/1),
+             Map.delete(candidate, "available_actions"),
              offset
            ) do
       {:ok, Map.merge(page, %{facet: "pending", work_id: work_id, target_ref: target_ref})}
@@ -464,13 +464,6 @@ defmodule NovelApplication.WorkArchiveService do
     fact_page([fact("artifact:" <> candidate["artifact_id"], candidate)], offset)
   end
 
-  # 模型可知作者有哪些选择，无需界面提交用的动作身份和幂等键。
-  defp author_options(actions) do
-    actions
-    |> Enum.map(&Map.take(&1, ["action_type", "discussion_reason", "changed_scopes"]))
-    |> Enum.uniq()
-  end
-
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
     entries
@@ -485,7 +478,6 @@ defmodule NovelApplication.WorkArchiveService do
           ~w(artifact_type delivery_status title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
-          "available_actions" => author_options(candidate["available_actions"]),
           "decision_group_ref" => candidate["decision_group_ref"] || ref,
           "adopted_solution" => get_in(candidate, ["author_attention", "solution"]),
           "chapter_seq_at_proposal" =>
