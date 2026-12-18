@@ -962,7 +962,7 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 作者确认“交付/确认项”读模型方向。** 不新建确认项表：复用 `author_question`（含 `material_refs`、选项）作为确认项；`deliveries` 只保存真实交付，正式写入或留原样由回执承载。迁移 `AuthorQuestionTool.bind_options`、档案卡片及 `Draft.validate_adoption_transition` 的旧候选状态依赖后，删除 `delivery_status`/`available_actions` 的旧用法。作者已同意该方向，目标恢复 active。
 **2026-12-18 确认项读模型第一步（`0ae85d2c`）。** `AuthorQuestionTool.bind_options` 不再把材料限定为 `delivery_status=="TENTATIVE"`，改为从全部 `deliveries` 校验 `material_refs`/来源；可写入性继续由实际 `available_actions`、题目效果与事务回执约束（未决交付的 accept/discard 仍受限，已决交付仅可用于继续讨论）。后端 643 项通过，编译/格式/环/架构通过；下一步迁档案卡片与 `Draft` 校验，最后删 `delivery_status`/`available_actions` 与 `propose_*` 入口。
 **2026-12-18 档案入口旧动作退役（`eefc7032`）。** `WorkSessionService.present_deliveries` 对会话快照中的交付统一投影 `available_actions: []`，不再让档案/材料卡片从旧候选动作直接采纳或修改；统一问答的选项效果、仓储层执行资格与回执不变。后端 643、前端 180 项与 typecheck/lint/build、编译/格式/环/架构通过。`AdoptionRepository` 内部 `available_actions` 和 `delivery_status` 仍供问答选项校验与 Draft 转换校验使用，下一步继续清。
-**接续。** A 迁移进行中：answer-origin 已直接使用确认题选项效果；下一步迁 `current_question?`/`apply_question_answer` 的资格核验到题目效果+真实交付，继而删 `available_actions`/`delivery_status` 旧状态并处理 `Draft`/`propose_*`，随后继续 CP5 更长连续创作与文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
+**接续。** A 迁移进行中：answer-origin 与 `current_question?` 均已不再依赖 `available_actions`；下一步删除 `AuthorQuestionTool`/仓储剩余读取 `available_actions` 的字段，并迁移 `delivery_status` 旧状态值与 `Draft`/`propose_*`，随后继续 CP5 更长连续创作与文学质量观察；CP3/CP4 未单验尾项与《雾渡》第七章仍保留。
 
 下表保留早期基线。现有 `AuthoringAgent.steer_target` 在有开放题时保留原目标，`AuthorQuestionTool.apply_answer` 已有单份可见稿的主输入路径。`WorkbenchScreen` 在会话连接和桌面草稿都就绪后调用 `reconcileOutbox`，按原会话核对 `pendingUserMessages`。复用这些入口，继续核对未结投递、旧操作与手改保护。
 
@@ -1559,6 +1559,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 **2026-12-18 作者选择 A：完整迁移到新读模型。** 作者确认：`author_question` 的选项效果直接承载可办效果，`deliveries` 与正式回执承载写入事实，仓库层删除 `available_actions` 与 `delivery_status` 的旧状态值；历史 `TENTATIVE` 记录只读保留，不自动转成确认题。实施顺序：先让 `AuthorQuestionTool.bind_options/effect_option/bind_effect` 只读确认题选项与真实交付，不再从候选 `available_actions` 取效果；再迁 `apply_question_answer`/`AdoptionRepository` 写入核验为正式效果与回执；最后清 `Draft.validate_adoption_transition` 旧状态依赖、停 `propose_*` 的 `TENTATIVE` 生成并删旧字段。目标已恢复 active。
 
 **2026-12-18 A 读模型第一刀（`668ae4f3`）。** `AdoptionRepository.decide_artifact` 对 `origin == :answer` 直接使用 `author_question.options[].candidate_effect` 作为本次效果，不再要求在 `entry["available_actions"]` 中重复匹配同名 action；`current_question?`、题内来源/手改、`delivery_status`、正式写入校验与回执继续执行。后端 643 项与编译/格式/环/架构通过。下一步把 `current_question?`/`apply_question_answer` 的资格核验也改为读题目效果与真实交付，逐步删 `available_actions`。
+
+**2026-12-18 作者选择 1：题内答复不再比对 available_actions（`693ac3f3`）。** `AdoptionRepository.current_question?/3` 现在只核对 `WorkDecisionRepo.current_version?`，删除 `question_effects_current?` 的 `available_actions` 逐项比对；正式写入资格/目标仍由 `decide_artifact` 核验。外部占用后再答 accept 仍返回 `adoption_action_unavailable`，但题目保持当前可答（`question_wait changed:false`）；删除只验证旧自动 recheck 的 `rechecked` 路径/测试，`external` 改为题目保持可答然后作者选舍弃。后端 **642 项**通过，编译/格式/环/架构通过。下一步继续删 `available_actions` 读取字段与 `delivery_status` 旧状态值。
 
 **接续。** CP1、CP2 核真实作者多处手改、被打断和再次提交时逐处内容及范围能否保留。CP4 继续关注实际改写未逐字沿用、由同一构思衍生出不同类型方案时，作者是否仍能辨认和选择。缺证继续单列，跨类型不据此授权关闭。CP3 沿 VS-00G、AU11，CP5 保留原有连续创作范围。
 
