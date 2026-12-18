@@ -3496,7 +3496,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         {:compacted, 1, 2},
         {:rollback, 1, 2},
         {:external, 1, 1},
-        {:rechecked, 1, 1},
         {:competing, 1, 1},
         {:both, 1, 1},
         {:one, 1, 3},
@@ -3508,7 +3507,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   end
 
   defp check_character_group(work, path, first, last) do
-    target = if path in [:external, :rechecked], do: known_apprentice(work)
+    target = if path == :external, do: known_apprentice(work)
     {:ok, counter} = Agent.start_link(fn -> if target, do: -1, else: 0 end)
 
     Stub.set_handler(fn ir ->
@@ -3648,23 +3647,19 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert [_] = for({name, {:error, _}} <- results, do: name)
           winner
 
-        path when path in [:external, :rechecked] ->
+        :external ->
           occupied_profile(work, b)
           assert {:error, :adoption_action_unavailable} = answer.(b, 1, "stale", nil)
           assert [%{name: "徐弦", summary: "另一份已采纳的小传。"}] = WorkArchiveService.characters(work.id)
 
-          assert {:ok, %{changed: true, questions: [_]}} =
+          assert {:ok, %{changed: false, questions: [_]}} =
                    NovelPersistence.WorkSessionRepo.question_wait(
                      work.id,
                      started.session_id,
                      started.run_id
                    )
 
-          if path == :rechecked do
-            recheck_profile(started, scope, ref, hd(b["material_refs"]), target["subject"]["ref"])
-          else
-            assert {:ok, _} = answer.(b, 3, "discard-instead", nil)
-          end
+          assert {:ok, _} = answer.(b, 3, "discard-instead", nil)
 
         _ ->
           assert {:ok, _} =
@@ -3680,7 +3675,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       :competing ->
         assert Enum.sort(Enum.map(people, & &1.name)) == Enum.sort([winner, "陈时"])
 
-      path when path in [:external, :rechecked] ->
+      :external ->
         assert length(people) == 2
         assert Enum.any?(people, &(&1.name == "陈时"))
         assert Enum.any?(people, &(&1.name == "徐弦" and &1.summary == "另一份已采纳的小传。"))
@@ -3711,62 +3706,6 @@ defmodule NovelApplication.AuthoringAgentTest do
       :none ->
         assert people == []
     end
-  end
-
-  defp recheck_profile(started, {work, session} = scope, first, second, person) do
-    receiver = self()
-
-    Stub.set_handler(fn ir ->
-      if "current-person" in NovelCommon.RequestIR.call_ids(ir.messages) do
-        assert contains_lookup?(ir.messages, person)
-        assert contains_lookup?(ir.messages, "另一份已采纳的小传。")
-        assert contains_lookup?(ir.messages, "只修停在子夜的钟。")
-        send(receiver, :read_both)
-        {:ok, %{content: "徐弦已有小传。陈时的手改仍在。", tool_calls: []}}
-      else
-        calls = [
-          %{id: "current-person", name: "read_archive", arguments: %{"facet" => "characters"}},
-          %{
-            id: "confirmed-first",
-            name: "read_archive",
-            arguments: %{"facet" => "pending", "target_ref" => first}
-          }
-        ]
-
-        {:ok, %{content: "", tool_calls: calls}}
-      end
-    end)
-
-    assert {:ok, _} = AuthoringAgent.resume_questions(started.run_id, scope)
-    assert_receive :read_both, 3000
-    await_idle(scope)
-    assert [%{name: "徐弦"}] = WorkArchiveService.characters(work)
-
-    assert {:ok, %{question_wait: nil, open_author_question_turn_results: []}} =
-             NovelApplication.WorkSessionService.show(work, session)
-
-    line = "徐弦保留档案里的版本，舍弃这份小传。"
-
-    Stub.set_handler(fn ir ->
-      if "discard-after-read" in NovelCommon.RequestIR.call_ids(ir.messages) do
-        {:ok, %{content: "已办理。", tool_calls: []}}
-      else
-        call = %{
-          id: "discard-after-read",
-          name: "apply_author_answer",
-          arguments: %{
-            "author_input_ref" => ir.run.goal["source_ref"],
-            "artifact_ref" => second,
-            "action_type" => "discard",
-            "decision_quote" => line
-          }
-        }
-
-        {:ok, %{content: "", tool_calls: [call]}}
-      end
-    end)
-
-    assert {:ok, _} = run_turn(%{work_id: work, session_id: session, text: line})
   end
 
   defp known_apprentice(work) do

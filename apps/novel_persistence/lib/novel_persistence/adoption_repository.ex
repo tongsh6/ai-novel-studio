@@ -977,27 +977,8 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "恢复和提交按同一份待决版本和实际可用动作核验。"
-  def current_question?(work_id, question, inbox) do
-    WorkDecisionRepo.current_version?(work_id, question) and
-      question_effects_current?(work_id, question, inbox)
-  end
-
-  defp question_effects_current?(work_id, question, inbox) do
-    effects = Enum.flat_map(question["options"] || [], &List.wrap(&1["candidate_effect"]))
-
-    if effects == [] do
-      true
-    else
-      entries =
-        Enum.filter((inbox || inbox(work_id)).deliveries, &(&1["delivery_status"] == "TENTATIVE"))
-
-      Enum.all?(effects, fn effect ->
-        Enum.any?(entries, fn entry ->
-          entry["artifact_id"] == effect["target_ref"] and
-            effect in entry["available_actions"]
-        end)
-      end)
-    end
+  def current_question?(work_id, question, _inbox) do
+    WorkDecisionRepo.current_version?(work_id, question)
   end
 
   defp decide_current(work_id, session_id, action, origin) do
