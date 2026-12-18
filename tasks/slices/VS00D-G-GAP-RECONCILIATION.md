@@ -1562,6 +1562,8 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 
 **2026-12-18 作者选择 1：题内答复不再比对 available_actions（`693ac3f3`）。** `AdoptionRepository.current_question?/3` 现在只核对 `WorkDecisionRepo.current_version?`，删除 `question_effects_current?` 的 `available_actions` 逐项比对；正式写入资格/目标仍由 `decide_artifact` 核验。外部占用后再答 accept 仍返回 `adoption_action_unavailable`，但题目保持当前可答（`question_wait changed:false`）；删除只验证旧自动 recheck 的 `rechecked` 路径/测试，`external` 改为题目保持可答然后作者选舍弃。后端 **642 项**通过，编译/格式/环/架构通过。下一步继续删 `available_actions` 读取字段与 `delivery_status` 旧状态值。
 
+**2026-12-18 AuthorQuestionTool 去 available_actions 读取（`9d1dd290`）。** 单题确认不再把计算好的 `available_actions` 塞回 `entry`；`bind_options` 的写作效果、`effect_option`、`writing_choices` 都从真实交付调用 `AuthorActionInput.delivery_actions(entry)` 取得可办动作。后端 **642 项**、编译/格式/环/架构通过；AuthorQuestionTool 仅剩 from_pending 实际观察数据里的历史 `available_actions` 字段。下一步迁该读取并删仓储投影中的 available_actions。
+
 **接续。** CP1、CP2 核真实作者多处手改、被打断和再次提交时逐处内容及范围能否保留。CP4 继续关注实际改写未逐字沿用、由同一构思衍生出不同类型方案时，作者是否仍能辨认和选择。缺证继续单列，跨类型不据此授权关闭。CP3 沿 VS-00G、AU11，CP5 保留原有连续创作范围。
 
 **2026-12-13 规划衔接。** CP3 的“作者已说定”和“请 AI 给一份改稿”按 [VS-00G 实施方案](VS-00G-fact-inventory-run.md#人物档案与作者决定的实施方案)与 [AU11](AU11-creative-partner-conversational-voice.md#自然对话的真实交付) 共用一组真实交互。CP2 核旧稿交付后才出现的相关决定及无关决定，CP4 核保留旧方案不等于恢复旧方向。仍由本任务验证可用动作、未发手改、重议和原件归属。上述接续及 CP5 不因规划调整而关闭。
