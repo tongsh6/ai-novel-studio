@@ -75,8 +75,6 @@ defmodule NovelApplication.WorkSessionService do
   end
 
   defp present_pending_entry(entry, prior) do
-    entry = AuthorActionInput.standalone(entry)
-
     with %{
            "artifact_type" => "outline",
            "draft_origin" => root,
