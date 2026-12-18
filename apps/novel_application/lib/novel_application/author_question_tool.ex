@@ -528,7 +528,6 @@ defmodule NovelApplication.AuthorQuestionTool do
           context.work_id
           |> AdoptionRepository.inbox()
           |> Map.fetch!(:deliveries)
-          |> Enum.filter(&(&1["delivery_status"] == "TENTATIVE"))
           |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
 
         if Enum.all?(materials, fn material ->
