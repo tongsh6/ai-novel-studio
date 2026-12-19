@@ -3,7 +3,6 @@
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
   CandidateAction,
-  CandidateStatus,
   ReferenceReason,
   DiscussionReason,
   fulfilledByWork,
@@ -19,6 +18,7 @@ import {
   WorkDecisionSubjectSchema,
   WorkDecisionScopeSchema,
   type AdoptionInboxEntry,
+  type DeliveryOutcome,
   type AdoptionEdit,
   type AuthorDecisionAction,
   type AdoptionAction,
@@ -103,16 +103,13 @@ function historicalOutlineText(chapters: unknown): string {
 }
 
 export function candidateBody(entry: AdoptionInboxEntry): string {
-  if (
-    entry.delivery_status === CandidateStatus.EDITED_ACCEPTED &&
-    entry.edited_content !== undefined
-  )
+  if (entry.outcome === "edited_accepted" && entry.edited_content !== undefined)
     return entry.edited_content;
 
   const payload = entry.payload ?? {};
   if (
-    entry.delivery_status === CandidateStatus.ACCEPTED ||
-    (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_volume_plan)
+    entry.outcome === "accepted" ||
+    (entry.outcome === "edited_accepted" && entry.edited_volume_plan)
   ) {
     const actual = previewText(entry.adopted_effect);
     if (actual !== null) return actual;
@@ -144,10 +141,12 @@ export function characterFieldValue(key: string, value: unknown): string {
   return key === CHARACTER_ROLE ? (ARCHIVE.narrativeRoleLabels[value] ?? value) : value;
 }
 
-function cardTone(status: string): "tentative" | "accepted" | "muted" {
-  if (status === CandidateStatus.TENTATIVE) return "tentative";
-  if (status === CandidateStatus.ACCEPTED || status === CandidateStatus.EDITED_ACCEPTED)
-    return "accepted";
+function cardTone(
+  pending: boolean,
+  outcome: DeliveryOutcome | null,
+): "tentative" | "accepted" | "muted" {
+  if (pending) return "tentative";
+  if (outcome === "accepted" || outcome === "edited_accepted") return "accepted";
   return "muted";
 }
 
@@ -188,7 +187,7 @@ function proseView(entry: AdoptionInboxEntry) {
       ? parsedItems.data.map((item) => ({
           ...item,
           body:
-            entry.delivery_status === CandidateStatus.EDITED_ACCEPTED
+            entry.outcome === "edited_accepted"
               ? (entry.edited_items?.find((edited) => edited.item_id === item.item_id)?.body ??
                 item.body)
               : item.body,
@@ -267,10 +266,7 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const direct = (action?: AdoptionAction) =>
     action && !action.discussion_reason ? action : undefined;
   const executionUnavailable =
-    entry.delivery_status === CandidateStatus.TENTATIVE &&
-    (!entry.draft_number || !!discussion) &&
-    !direct(adoption) &&
-    !direct(change);
+    entry.pending && (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
   return {
@@ -317,20 +313,21 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
       ? WORKBENCH.adoptionOccupiedReference
       : reason
         ? WORKBENCH.adoptionPendingDiscussion
-        : (WORKBENCH.adoptionStatusLabels[entry.delivery_status] ?? WORKBENCH.adoptionDefaultType);
+        : (WORKBENCH.adoptionStatusLabels[
+            entry.pending ? "TENTATIVE" : (entry.outcome?.toUpperCase() ?? "")
+          ] ?? WORKBENCH.adoptionDefaultType);
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
   const settingEffect =
     entry.artifact_type === Kind.world_setting &&
     !replacement &&
     !historical &&
-    ((entry.delivery_status === CandidateStatus.TENTATIVE && !executionUnavailable) ||
-      entry.adopted_effect)
+    ((entry.pending && !executionUnavailable) || entry.adopted_effect)
       ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
       : null;
-  const tone = historical ? "muted" : cardTone(entry.delivery_status);
+  const tone = historical ? "muted" : cardTone(entry.pending, entry.outcome);
   const isProse = entry.artifact_type === Kind.prose_fragment;
-  const pending = entry.delivery_status === CandidateStatus.TENTATIVE;
+  const pending = entry.pending;
   const material = MaterialBasisSchema.safeParse(entry.payload?.material_basis);
   const showMaterials =
     isProse ||
@@ -340,7 +337,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     ? {
         artifactId: entry.artifact_id,
         basis: material.success ? material.data.length : null,
-        edited: entry.delivery_status === CandidateStatus.EDITED_ACCEPTED,
+        edited: entry.outcome === "edited_accepted",
         original: entry.payload?.origin === AUTHOR_WORDS && entry.payload?.author_source != null,
         hasTarget: replacement !== null || characterBefore !== null,
       }

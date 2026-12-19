@@ -385,7 +385,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     )
 
     assert {:ok, snapshot} = WorkSessionService.show(work.id, session_id)
-    assert Enum.filter(snapshot.deliveries, &(&1["delivery_status"] == "TENTATIVE")) == []
+    assert Enum.filter(snapshot.deliveries, & &1["pending"]) == []
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
   end
 
@@ -501,7 +501,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
            ] = snapshot.transcript
 
     assert [%{"artifact_id" => art_id, "available_actions" => []}] =
-             Enum.filter(snapshot.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+             Enum.filter(snapshot.deliveries, & &1["pending"])
 
     assert art["artifact_id"] == art_id
     assert art["payload"]["schema_version"] == "prose-candidate/v3"
@@ -531,9 +531,9 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert original.open_author_question_turn_results == []
 
     assert [%{"artifact_id" => ^art_id, "available_actions" => []}] =
-             Enum.filter(original.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+             Enum.filter(original.deliveries, & &1["pending"])
 
-    assert Enum.filter(original.deliveries, &(&1["delivery_status"] != "TENTATIVE")) == []
+    assert Enum.filter(original.deliveries, &(not &1["pending"])) == []
     toc = push(socket, "get_toc", %{"work_id" => work.id})
     assert_reply(toc, :ok, %{volumes: []})
 
@@ -547,15 +547,16 @@ defmodule NovelWeb.WorkspaceChannelTest do
     )
 
     assert {:ok, finished} = WorkSessionService.show(work.id, session_id)
-    assert Enum.filter(finished.deliveries, &(&1["delivery_status"] == "TENTATIVE")) == []
+    assert Enum.filter(finished.deliveries, & &1["pending"]) == []
 
     assert [
              %{
                "artifact_id" => ^art_id,
-               "delivery_status" => "ACCEPTED",
+               "outcome" => "accepted",
+               "pending" => false,
                "adopted_effect" => %{"chapter_id" => ch_id}
              }
-           ] = Enum.filter(finished.deliveries, &(&1["delivery_status"] != "TENTATIVE"))
+           ] = Enum.filter(finished.deliveries, &(not &1["pending"]))
 
     assert ch_id == proposed_chapter_id
 

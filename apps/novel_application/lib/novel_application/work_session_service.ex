@@ -73,6 +73,7 @@ defmodule NovelApplication.WorkSessionService do
       presented
       |> Map.put("pending", AuthorActionInput.pending_delivery?(presented))
       |> Map.put("outcome", delivery_outcome(presented["delivery_status"]))
+      |> Map.delete("delivery_status")
       |> Map.put("available_actions", [])
       |> Map.delete("eligible_effects")
     end)

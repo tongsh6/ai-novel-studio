@@ -4,7 +4,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import { CandidateStatus, fulfilledByWork } from "./schemas";
+import { fulfilledByWork } from "./schemas";
 import type {
   AdoptionAction,
   AdoptionEdit,
@@ -129,17 +129,15 @@ function recoveredAdoption(
 
   const matches = (entry: AdoptionInboxEntry) =>
     entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  const resolved = snapshot.deliveries.find(
-    (entry) => entry.delivery_status !== "TENTATIVE" && matches(entry),
-  );
+  const resolved = snapshot.deliveries.find((entry) => !entry.pending && matches(entry));
   if (!resolved) return null;
   if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
-  switch (resolved.delivery_status) {
-    case CandidateStatus.ACCEPTED:
+  switch (resolved.outcome) {
+    case "accepted":
       return adoptionFeedback("adopted");
-    case CandidateStatus.EDITED_ACCEPTED:
+    case "edited_accepted":
       return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
-    case CandidateStatus.DISCARDED:
+    case "discarded":
       return adoptionFeedback("discarded");
     default:
       return adoptionFeedback("already_resolved");

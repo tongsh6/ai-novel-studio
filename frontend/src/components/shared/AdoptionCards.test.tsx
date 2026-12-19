@@ -11,7 +11,8 @@ const candidate: AdoptionInboxEntry = {
   decision_group_ref: "artifact:art-1",
   artifact_type: "prose_fragment",
   title: "第一章 寒夜",
-  delivery_status: "TENTATIVE",
+  pending: true,
+  outcome: null,
   source_interaction_id: "row-1",
   source_session_id: "session-1",
   source_turn_ref: "turn-1",
@@ -76,7 +77,8 @@ describe("AdoptionCards", () => {
       artifact_type: "work_profile",
       title: "全书规划",
       payload: { planned_volumes: 2 },
-      delivery_status: "ACCEPTED",
+      pending: false,
+      outcome: "accepted",
       adopted_effect: { kind: "work_profile", fulfilled_by: "saved-record" },
       available_actions: [],
     });
@@ -398,7 +400,8 @@ describe("AdoptionCards", () => {
       expect(markup([entry], false, compact)).toContain("采纳后记为伏笔");
       const accepted: AdoptionInboxEntry = {
         ...entry,
-        delivery_status: "ACCEPTED",
+        pending: false,
+        outcome: "accepted",
         adopted_effect: { type: "PLOT_FACT" },
         available_actions: [],
       };
@@ -576,9 +579,9 @@ describe("AdoptionCards", () => {
       const html = markup([bound], false, compact);
       expect(html).toContain("已绑定 1 项创作材料");
       expect(html).not.toContain("observation:read1");
-      expect(markup([{ ...bound, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
-        "不是作者编辑后文字的逐字出处",
-      );
+      expect(
+        markup([{ ...bound, pending: false, outcome: "edited_accepted" }], true, compact),
+      ).toContain("不是作者编辑后文字的逐字出处");
     }
   });
 
@@ -610,9 +613,9 @@ describe("AdoptionCards", () => {
       expect(html).toContain("已绑定 2 项创作材料");
       expect(html).not.toContain("old-session");
       expect(html).not.toContain("observation:old");
-      expect(markup([{ ...revised, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
-        "不是作者编辑后文字的逐字出处",
-      );
+      expect(
+        markup([{ ...revised, pending: false, outcome: "edited_accepted" }], true, compact),
+      ).toContain("不是作者编辑后文字的逐字出处");
     }
   });
 
@@ -703,7 +706,8 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...entry,
-        delivery_status: "EDITED_ACCEPTED",
+        pending: false,
+        outcome: "edited_accepted",
         available_actions: [],
         edited_content: "作者最终简介",
         adopted_effect: {
@@ -747,7 +751,8 @@ describe("AdoptionCards", () => {
     const committed = markup([
       {
         ...outline,
-        delivery_status: "ACCEPTED",
+        pending: false,
+        outcome: "accepted",
         available_actions: [],
         adopted_effect: { preview: "实际采纳时的位置与设计" },
       },
@@ -757,7 +762,8 @@ describe("AdoptionCards", () => {
     const history = markup([
       {
         ...outline,
-        delivery_status: "ACCEPTED",
+        pending: false,
+        outcome: "accepted",
         available_actions: [],
         payload: { schema_version: "outline-candidate/v2", preview: "原采纳大纲预览" },
       },
@@ -795,7 +801,8 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...entry,
-        delivery_status: "ACCEPTED",
+        pending: false,
+        outcome: "accepted",
         available_actions: [],
         adopted_effect: { preview: "实际已填第3章" },
       },
@@ -818,7 +825,8 @@ describe("AdoptionCards", () => {
     const accepted = markup([
       {
         ...composed,
-        delivery_status: "EDITED_ACCEPTED",
+        pending: false,
+        outcome: "edited_accepted",
         edited_content: "作者正文。",
         adopted_effect: { structure_effect: { preview: "实际已填位置" } },
         available_actions: [],
@@ -905,7 +913,8 @@ describe("AdoptionCards", () => {
     const resolved = markup([
       {
         ...local,
-        delivery_status: "EDITED_ACCEPTED",
+        pending: false,
+        outcome: "edited_accepted",
         edited_items: [
           { item_id: "hidden-item-1", body: "作者新句。" },
           { item_id: "hidden-item-2", body: "新句二。" },
@@ -922,7 +931,8 @@ describe("AdoptionCards", () => {
     const html = markup([
       {
         ...candidate,
-        delivery_status: "EDITED_ACCEPTED",
+        pending: false,
+        outcome: "edited_accepted",
         edited_content: "作者亲笔定稿。",
         available_actions: [],
       },

@@ -10,6 +10,14 @@ const CandidateStatusSchema = z.enum([
   "INVALIDATED",
   "ARCHIVED",
 ]);
+const OutcomeSchema = z.enum([
+  "accepted",
+  "edited_accepted",
+  "discarded",
+  "superseded",
+  "invalidated",
+  "archived",
+]);
 const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);
 const CandidateActionSchema = z.enum([
   "accept",
@@ -18,14 +26,13 @@ const CandidateActionSchema = z.enum([
   "discuss_candidate",
 ]);
 export const CandidateStatus = CandidateStatusSchema.enum;
+export const Outcome = OutcomeSchema.enum;
+export type DeliveryOutcome = z.infer<typeof OutcomeSchema>;
 export const ReferenceReason = ReferenceReasonSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
 
 export function fulfilledByWork(entry: AdoptionInboxEntry) {
-  return (
-    entry.delivery_status === CandidateStatus.ACCEPTED &&
-    typeof entry.adopted_effect?.fulfilled_by === "string"
-  );
+  return entry.outcome === "accepted" && typeof entry.adopted_effect?.fulfilled_by === "string";
 }
 
 export const ArtifactAdoptionEntrySchema = z
@@ -276,7 +283,11 @@ const OutlineEditSchema = z
   })
   .strict();
 export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
-export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
+export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.omit({
+  delivery_status: true,
+}).extend({
+  pending: z.boolean(),
+  outcome: OutcomeSchema.nullable(),
   edited_volume_plan: VolumePlanSchema.optional(),
   volume_changes: z
     .record(z.string(), z.array(z.tuple([z.enum(["same", "prior", "current"]), z.string()])))

@@ -2778,7 +2778,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              WorkArchiveService.read(work.id, "decisions")
 
     assert {:ok, view} = WorkSessionService.show(work.id, third.id)
-    refute Enum.any?(view.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    refute Enum.any?(view.deliveries, & &1["pending"])
   end
 
   test "问答区可以先放一放，原题只入稍后一次，不能伪造为作者答案", %{work: work} do
@@ -2938,7 +2938,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  NovelApplication.WorkSessionService.show(work.id, delivered.session_id)
 
         assert view.open_author_question_turn_results == []
-        [item] = Enum.filter(view.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+        [item] = Enum.filter(view.deliveries, & &1["pending"])
         assert item["available_actions"] == []
 
         %{
@@ -3126,7 +3126,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, run.session_id)
 
     assert [%{"volume_changes" => marks, "available_actions" => []}] =
-             Enum.filter(view.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+             Enum.filter(view.deliveries, & &1["pending"])
 
     assert Map.keys(marks) |> Enum.sort() == ["11", "2"]
     assert Enum.any?(marks["2"], &(hd(&1) == "prior"))

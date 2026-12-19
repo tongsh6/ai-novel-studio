@@ -119,7 +119,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, turn.session_id)
 
     assert view.open_author_question_turn_results == []
-    [original] = Enum.filter(view.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    [original] = Enum.filter(view.deliveries, & &1["pending"])
     assert original["artifact_id"] == art_id
     assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
     assert original["available_actions"] == []

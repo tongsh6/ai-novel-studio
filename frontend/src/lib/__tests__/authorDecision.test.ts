@@ -21,12 +21,16 @@ const action = (id: string, type: AdoptionAction["action_type"] = "accept"): Ado
   target_ref: id,
   enabled: true,
 });
-function entry(id: string, status: AdoptionInboxEntry["delivery_status"]): AdoptionInboxEntry {
+type FixtureStatus = "TENTATIVE" | "ACCEPTED" | "EDITED_ACCEPTED" | "DISCARDED";
+const outcomeOf = (status: FixtureStatus) => (status === "TENTATIVE" ? null : status.toLowerCase());
+
+function entry(id: string, status: FixtureStatus): AdoptionInboxEntry {
   return {
     artifact_id: id,
     decision_group_ref: "artifact:" + id,
     artifact_type: "world_setting",
-    delivery_status: status,
+    pending: status === "TENTATIVE",
+    outcome: outcomeOf(status) as AdoptionInboxEntry["outcome"],
     source_interaction_id: "row:" + id,
     source_session_id: "s1",
     source_turn_ref: "turn:" + id,
@@ -35,8 +39,8 @@ function entry(id: string, status: AdoptionInboxEntry["delivery_status"]): Adopt
   };
 }
 function snapshot(
-  a: AdoptionInboxEntry["delivery_status"] = "TENTATIVE",
-  b: AdoptionInboxEntry["delivery_status"] = "TENTATIVE",
+  a: FixtureStatus = "TENTATIVE",
+  b: FixtureStatus = "TENTATIVE",
 ): WorkspaceSessionSnapshot {
   const entries = [entry("a", a), entry("b", b)];
   return {

@@ -330,7 +330,7 @@ export function sessionFactsView(
   return {
     snapshot,
     messages: transcriptToChatMessages([...pages].reverse().flatMap((page) => page.transcript)),
-    pendingAdoptions: allEntries.filter((entry) => entry.delivery_status === "TENTATIVE"),
+    pendingAdoptions: allEntries.filter((entry) => entry.pending),
     adoptionsByInteraction,
     draftSources,
   };

@@ -67,7 +67,7 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert data["style_summary"] == "少用形容词" and data["tags"] == "渡口、旧案"
     assert {:ok, view} = WorkSessionService.show(w, s)
 
-    assert Enum.filter(view.deliveries, &(&1["delivery_status"] == "TENTATIVE")) == [] and
+    assert Enum.filter(view.deliveries, & &1["pending"]) == [] and
              view.transcript == []
   end
 
@@ -208,8 +208,13 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert {:ok, _} = WorkReview.run(Queue.claim())
     assert {:ok, view} = WorkSessionService.show(w, s)
 
-    assert [%{"delivery_status" => "ACCEPTED", "adopted_effect" => %{"fulfilled_by" => ^receipt}}] =
-             Enum.filter(view.deliveries, &(&1["delivery_status"] != "TENTATIVE"))
+    assert [
+             %{
+               "outcome" => "accepted",
+               "pending" => false,
+               "adopted_effect" => %{"fulfilled_by" => ^receipt}
+             }
+           ] = Enum.filter(view.deliveries, &(not &1["pending"]))
 
     assert WorkArchiveService.overview(w, s) == before
     refute Queue.claim()
