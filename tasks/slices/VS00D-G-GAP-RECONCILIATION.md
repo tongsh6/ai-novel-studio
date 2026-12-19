@@ -2025,3 +2025,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 前端：`pnpm check` 18 测试文件 / 180 项通过；`pnpm build` 通过（仅 chunk/dynamic-import 警告）。
 - 工作树干净；`git worktree list` 仅主工作树；无本轮残留 tauri dev/vite 服务。
 - **未做**真实 Tauri 窗口/真实模型 CP5 新验收；仍需补，单测/build 不代签。
+
+### 2026-12-19 新建默认正式态
+
+- `Schemas.Work` 与 `Schemas.Character` 的 `status` 默认由 `TENTATIVE` 改为 `ACCEPTED`；新建作品、人物不再默认进入旧候选状态。`WorkService.create/1` 文档与 Work schema 文档同步；对应两条默认状态断言更新为 ACCEPTED。
+- 后端 642 项、严格编译/格式/环/架构通过。历史旧 TENTATIVE 记录仍可只读。旧收件箱/审阅队列与 CP5 新实窗回归仍未完成。
