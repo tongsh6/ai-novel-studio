@@ -170,7 +170,7 @@ defmodule NovelPersistence.AdoptionRepository do
     adoption_records(work_id)
     |> Enum.find_value(fn {_row, entry} ->
       if (AuthorActionInput.pending_delivery?(entry) or
-            entry["delivery_status"] in ["ACCEPTED", "EDITED_ACCEPTED"]) and
+            entry["outcome"] in ["accepted", "edited_accepted"]) and
            get_in(entry, ["payload", "author_source", "registration_key"]) == key,
          do: entry
     end)
@@ -393,11 +393,7 @@ defmodule NovelPersistence.AdoptionRepository do
     bindings = MapSet.new(proposals, &proposal_binding/1)
 
     for {row, entry} <- delivery_records(work_id, turn_refs),
-        entry["delivery_status"] in [
-          AdoptionStatus.accepted(),
-          AdoptionStatus.edited_accepted(),
-          AdoptionStatus.discarded()
-        ],
+        entry["outcome"] in ["accepted", "edited_accepted", "discarded"],
         fact =
           InteractionRepo.adoption_resolution_fact(row, entry, entry["delivery_status"], entry),
         MapSet.member?(bindings, fact_binding(fact)),
@@ -2015,7 +2011,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp require_reservation(work_id, "artifact:" <> id) do
     with {:ok, entry} <- structure_candidate(work_id, id),
          true <-
-           entry["delivery_status"] == "ACCEPTED" || {:error, :structure_reservation_not_accepted} do
+           entry["outcome"] == "accepted" || {:error, :structure_reservation_not_accepted} do
       :ok
     end
   end
