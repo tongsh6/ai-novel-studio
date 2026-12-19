@@ -1937,3 +1937,11 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `WorkSessionService.present_deliveries` 新增派生 `pending`（来自 `AuthorActionInput.pending_delivery?/1`）与 `outcome`（从现有最终状态读取，待决为 null）；旧 `delivery_status` 暂时保留以过渡，等前端消费切换后再删除。
 - 后端 642 项、严格编译/格式/环/架构通过。下一步改 `schemas.ts` / `candidateDecision.ts` / `manuscript.ts` / `authorDecision.ts` / `sessions.ts` 的消费并更新夹具。
+
+### 2026-12-19 前端读模型 B 方案主体（`e8ba6e91`）
+
+- `AdoptionInboxEntrySchema` 去掉交付级 `delivery_status`，改为 `pending: boolean` + `outcome: accepted|edited_accepted|discarded|superseded|invalidated|archived|null`。
+- `WorkSessionService.present_deliveries` 输出 `pending/outcome` 后删除旧 `delivery_status`；旧字段只在映射前用于读取历史结果。
+- 前端 5 个生产文件（`schemas.ts` / `candidateDecision.ts` / `manuscript.ts` / `authorDecision.ts` / `sessions.ts`）及夹具/断言同步迁移：待决判断用 `pending`，已采用/手改采纳/舍弃/失效等展示与回执恢复用 `outcome`。
+- `TurnResult` 历史解析仍保留旧 `ArtifactAdoptionEntrySchema` 字段；Outbox 的 `delivery_status: rejected` 是本地投递状态，与本读模型无关，保留。
+- 后端 642 项全过；前端 `pnpm check` 180 项、`pnpm build` 通过；严格编译/格式/环/架构通过。旧 `AdoptionRepository` 内部 `delivery_status` 仍供 inbox 等内部读取，未清完，不签收。
