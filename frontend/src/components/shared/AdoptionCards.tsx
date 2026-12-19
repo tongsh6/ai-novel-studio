@@ -1,9 +1,15 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import type { Channel } from "phoenix";
 import { Pencil } from "lucide-react";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
-import { candidateDecision, changeLabel, characterFieldValue, originalText, CHARACTER_BIOGRAPHY } from "../../lib/candidateDecision";
+import {
+  candidateDecision,
+  changeLabel,
+  characterFieldValue,
+  originalText,
+  CHARACTER_BIOGRAPHY,
+} from "../../lib/candidateDecision";
 import { MATERIALS, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
@@ -18,7 +24,7 @@ export interface CandidateEditing {
 }
 
 export interface AdoptionCardCallbacks {
-  onReview?:(entry:AdoptionInboxEntry)=>void;
+  onReview?: (entry: AdoptionInboxEntry) => void;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   editing?: CandidateEditing;
   channel?: Channel | null;
@@ -42,20 +48,33 @@ export function AdoptionCards({
   if (entries.length === 0) return null;
   return (
     <div className={styles.cardsStack}>
-      {entries.map((entry) => props.onReview && !props.compact ? (
-        <div className={styles.record} key={entry.artifact_id}>
-          <span>{entry.title}{entry.draft_number ? " · " + MATERIALS.version(entry.draft_number) : ""} · {candidateDecision(entry,false).header.statusLabel}</span>
-          <Button size="sm" variant="ghost" disabled={props.disabled} onClick={()=>props.onReview?.(entry)}>{MATERIALS.original}</Button>
-        </div>
-      ) : (
-        <AdoptionCard
-          key={entry.artifact_id}
-          entry={entry}
-          busy={pendingActionKey === entry.artifact_id}
-          actionInProgress={pendingActionKey !== null}
-          {...props}
-        />
-      ))}
+      {entries.map((entry) =>
+        props.onReview && !props.compact ? (
+          <div className={styles.record} key={entry.artifact_id}>
+            <span>
+              {entry.title}
+              {entry.draft_number ? " · " + MATERIALS.version(entry.draft_number) : ""} ·{" "}
+              {candidateDecision(entry, false).header.statusLabel}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={props.disabled}
+              onClick={() => props.onReview?.(entry)}
+            >
+              {MATERIALS.original}
+            </Button>
+          </div>
+        ) : (
+          <AdoptionCard
+            key={entry.artifact_id}
+            entry={entry}
+            busy={pendingActionKey === entry.artifact_id}
+            actionInProgress={pendingActionKey !== null}
+            {...props}
+          />
+        ),
+      )}
     </div>
   );
 }
@@ -64,7 +83,10 @@ function badgeTone(tone: "tentative" | "accepted" | "muted"): BadgeTone {
   return tone === "muted" ? "neutral" : tone;
 }
 
-function DraftOrigin({ entry, sources }: {
+function DraftOrigin({
+  entry,
+  sources,
+}: {
   entry: AdoptionInboxEntry;
   sources?: ReadonlyMap<string, AdoptionInboxEntry>;
 }) {
@@ -80,7 +102,10 @@ function DraftOrigin({ entry, sources }: {
   const text = originalText(previous);
   return (
     <details className={styles.draftOrigin}>
-      <summary>{label}<span className={styles.decisionExcerpt}>{ARCHIVE.decisionExcerpt(text)}</span></summary>
+      <summary>
+        {label}
+        <span className={styles.decisionExcerpt}>{ARCHIVE.decisionExcerpt(text)}</span>
+      </summary>
       <div className={styles.originalText}>{text}</div>
     </details>
   );
@@ -104,14 +129,34 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const {
-    header: { statusLabel, typeLabel, tone }, fulfillment,
+    header: { statusLabel, typeLabel, tone },
+    fulfillment,
     actions: { edit, discuss, discussEdit },
-    staleCharacter, staleSetting, pending, notice, proseNotice,
-    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
-    replacement, body, items, formatting, isProse, materials, editValue,
-    isProfile, hasReservation, replaced, preview,
+    staleCharacter,
+    staleSetting,
+    pending,
+    notice,
+    proseNotice,
+    executionUnavailable,
+    structurePreview,
+    settingEffect,
+    characterFields,
+    characterBefore,
+    characterEffect,
+    replacement,
+    body,
+    items,
+    formatting,
+    isProse,
+    materials,
+    editValue,
+    isProfile,
+    hasReservation,
+    replaced,
+    preview,
   } = candidateDecision(entry, !readOnly && Boolean(onAction));
-  const draft = entry.draft_number && !discussEdit ? null : editing?.draftFor(entry.artifact_id) ?? null;
+  const draft =
+    entry.draft_number && !discussEdit ? null : (editing?.draftFor(entry.artifact_id) ?? null);
   const setDraft = (value: AdoptionEdit | null) => editing?.change(entry.artifact_id, value);
 
   return (
@@ -131,7 +176,11 @@ function AdoptionCard({
         </time>
       </div>
       {fulfillment && <div className={styles.effect}>{fulfillment}</div>}
-      {onReview && entry.draft_number && <Button size="sm" variant="ghost" onClick={()=>onReview(entry)}>{MATERIALS.original}</Button>}
+      {onReview && entry.draft_number && (
+        <Button size="sm" variant="ghost" onClick={() => onReview(entry)}>
+          {MATERIALS.original}
+        </Button>
+      )}
       <DraftOrigin entry={entry} sources={draftSources} />
       {proseNotice && <div className={styles.effect}>{proseNotice}</div>}
       {hasReservation && <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>}
@@ -143,17 +192,19 @@ function AdoptionCard({
         </div>
       )}
       {settingEffect && <div className={styles.effect}>{settingEffect}</div>}
-      {materials && <CandidateMaterialDisclosure material={materials} channel={channel} workId={workId} />}
+      {materials && (
+        <CandidateMaterialDisclosure material={materials} channel={channel} workId={workId} />
+      )}
       {replacement && (
         <div className={styles.body}>
           {!executionUnavailable && (
             <div className={styles.effect}>
-              {replaced
-                ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
+              {replaced ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
             </div>
           )}
           <div className={styles.revisionLabel}>
-            {staleSetting ? WORKBENCH.settingAtProposal(replacement.version)
+            {staleSetting
+              ? WORKBENCH.settingAtProposal(replacement.version)
               : WORKBENCH.settingReplacementBefore(replacement.version)}
           </div>
           <div className={styles.proseText}>{replacement.before}</div>
@@ -165,9 +216,7 @@ function AdoptionCard({
       {characterFields && (
         <div className={styles.body}>
           {!executionUnavailable && !fulfillment && (
-            <div className={styles.effect}>
-              {characterEffect}
-            </div>
+            <div className={styles.effect}>{characterEffect}</div>
           )}
           {WORKBENCH.characterProfileFields.map(([key, label]) => {
             if (!(key in characterFields)) return null;
@@ -177,13 +226,17 @@ function AdoptionCard({
                 {characterBefore && (
                   <>
                     <span className={styles.revisionLabel}>
-                      {staleCharacter ? WORKBENCH.characterAtProposal : WORKBENCH.adoptionRevisionBefore}
+                      {staleCharacter
+                        ? WORKBENCH.characterAtProposal
+                        : WORKBENCH.adoptionRevisionBefore}
                     </span>
                     <div className={styles.proseText}>
                       {characterFieldValue(key, characterBefore[key])}
                     </div>
                     <span className={styles.revisionLabel}>
-                      {staleCharacter ? WORKBENCH.characterOriginalWords : WORKBENCH.adoptionRevisionAfter}
+                      {staleCharacter
+                        ? WORKBENCH.characterOriginalWords
+                        : WORKBENCH.adoptionRevisionAfter}
                     </span>
                   </>
                 )}
@@ -215,19 +268,19 @@ function AdoptionCard({
               {isProfile ? (
                 WORKBENCH.workProfileFields.map(([key, label]) => {
                   const value = profileValue(key, entry.payload?.[key]);
-                  return value && (
-                    <div className={styles.revisionItem} key={key}>
-                      <span className={styles.revisionLabel}>{label}</span>
-                      <div className={styles.proseText}>{value}</div>
-                    </div>
+                  return (
+                    value && (
+                      <div className={styles.revisionItem} key={key}>
+                        <span className={styles.revisionLabel}>{label}</span>
+                        <div className={styles.proseText}>{value}</div>
+                      </div>
+                    )
                   );
                 })
               ) : items ? (
                 items.map((item, index) => (
                   <div key={item.item_id} className={styles.revisionItem}>
-                    <span className={styles.revisionLabel}>
-                      {changeLabel(item, index).caption}
-                    </span>
+                    <span className={styles.revisionLabel}>{changeLabel(item, index).caption}</span>
                     <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
                     <div className={styles.proseText}>{item.before}</div>
                     <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
@@ -237,18 +290,20 @@ function AdoptionCard({
               ) : isProse || replacement ? (
                 <>
                   {formatting && (
-                    <div className={styles.revisionLabel}>{WORKBENCH.adoptionFormattingPreview}</div>
+                    <div className={styles.revisionLabel}>
+                      {WORKBENCH.adoptionFormattingPreview}
+                    </div>
                   )}
                   <div className={styles.proseText}>{body}</div>
                 </>
               ) : (
-                <MarkdownText
-                  text={preview(compact)}
-                />
+                <MarkdownText text={preview(compact)} />
               )}
             </div>
           )}
-          {discuss && editing?.discussionBlock && <div className={styles.effect}>{editing.discussionBlock}</div>}
+          {discuss && editing?.discussionBlock && (
+            <div className={styles.effect}>{editing.discussionBlock}</div>
+          )}
           {(edit || discuss) && (
             <div className={styles.actions}>
               {edit && (
@@ -259,7 +314,9 @@ function AdoptionCard({
                   leadingIcon={<Pencil size={14} aria-hidden="true" />}
                   onClick={() => setDraft(editValue())}
                 >
-                  {discussEdit ? WORKBENCH.adoptionEditBeforeDiscussion : WORKBENCH.adoptionEditThenAccept}
+                  {discussEdit
+                    ? WORKBENCH.adoptionEditBeforeDiscussion
+                    : WORKBENCH.adoptionEditThenAccept}
                 </Button>
               )}
               {discuss && (

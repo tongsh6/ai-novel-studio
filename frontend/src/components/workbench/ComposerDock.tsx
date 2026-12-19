@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §6.3, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { useId, useState, type RefObject } from "react";
 
@@ -22,7 +22,13 @@ import { isImeComposing } from "../../lib/ime";
 import { Banner, Button, IconButton } from "../ui";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
 import { MaterialReader, type ReaderContext } from "./MaterialReader";
-import { availableMaterial, label, materialReference, validVolume, volumePlan } from "../../lib/manuscript";
+import {
+  availableMaterial,
+  label,
+  materialReference,
+  validVolume,
+  volumePlan,
+} from "../../lib/manuscript";
 import styles from "./ComposerDock.module.css";
 
 type QuestionAction = NonNullable<WireTurnResult["available_actions"]>[number];
@@ -57,15 +63,18 @@ export interface ComposerDockProps {
   compactionState: Extract<AgentRuntimeState, { operation_kind: "compaction" }> | null;
   canCompact: boolean;
   onCompact: () => void;
-  onSend: (answer?: {
-    questionRef: string;
-    actionId: string;
-    candidateRef?: string | null;
-    proseEdit?: ProseEdit;
-    profileEdit?: ProfileEdit;
-    outlineEdit?: OutlineEdit;
-    text: string;
-  }, material?: MaterialReference) => void;
+  onSend: (
+    answer?: {
+      questionRef: string;
+      actionId: string;
+      candidateRef?: string | null;
+      proseEdit?: ProseEdit;
+      profileEdit?: ProfileEdit;
+      outlineEdit?: OutlineEdit;
+      text: string;
+    },
+    material?: MaterialReference,
+  ) => void;
   onCancel: () => void;
 }
 
@@ -141,53 +150,81 @@ export function ComposerDock({
   const page = entry && controller?.pages[entry.artifact_id];
   const draft = page?.edit;
   const originalTitle = entry?.editable_chapter_title;
-  const editedTitle = typeof draft === "string" && originalTitle && page?.chapterTitle !== originalTitle
-    ? page?.chapterTitle : undefined;
-  const discussion = current?.result.author_question?.options.some((option) => option.value.startsWith("discuss:"));
+  const editedTitle =
+    typeof draft === "string" && originalTitle && page?.chapterTitle !== originalTitle
+      ? page?.chapterTitle
+      : undefined;
+  const discussion = current?.result.author_question?.options.some((option) =>
+    option.value.startsWith("discuss:"),
+  );
   const plan = entry && discussion && volumePlan(entry);
-  const outline = plan && entry && controller ? {
-    original: entry.edited_volume_plan ?? plan,
-    // 主对话已收到手改且仍在等确认时，展示与提交都以该版为准，局部草稿优先。
-    draft: page?.volumePlan ?? entry.edited_volume_plan,
-    changes: entry.volume_changes,
-    change: (volumePlan: VolumePlan) => controller.changePage(entry.artifact_id, { volumePlan }),
-  } : undefined;
-  const prose = entry && controller && typeof entry.payload?.body === "string" && discussion
-    ? {
-        body: entry.payload.body,
-        chapter: originalTitle ? {
-          title: editedTitle ?? originalTitle,
-          change: (chapterTitle: string) => controller.changePage(entry.artifact_id, { chapterTitle }),
-        } : undefined,
-        draft: typeof draft === "string" ? draft : undefined,
-        change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
-        quote: (range: [number, number], body: string) => {
-          controller.attach(materialReference(entry, range, body, editedTitle));
-        },
-      }
-    : undefined;
-  const profile = entry && controller && current?.result.author_question?.confirmation_ref
-    ? {
-        original: CharacterProfileFieldsSchema.parse(entry.payload),
-        draft: controller.pages[entry.artifact_id]?.profileEdit,
-        change: (profileEdit: ProfileEdit) => controller.changePage(entry.artifact_id, { profileEdit }),
-      }
-    : undefined;
+  const outline =
+    plan && entry && controller
+      ? {
+          original: entry.edited_volume_plan ?? plan,
+          // 主对话已收到手改且仍在等确认时，展示与提交都以该版为准，局部草稿优先。
+          draft: page?.volumePlan ?? entry.edited_volume_plan,
+          changes: entry.volume_changes,
+          change: (volumePlan: VolumePlan) =>
+            controller.changePage(entry.artifact_id, { volumePlan }),
+        }
+      : undefined;
+  const prose =
+    entry && controller && typeof entry.payload?.body === "string" && discussion
+      ? {
+          body: entry.payload.body,
+          chapter: originalTitle
+            ? {
+                title: editedTitle ?? originalTitle,
+                change: (chapterTitle: string) =>
+                  controller.changePage(entry.artifact_id, { chapterTitle }),
+              }
+            : undefined,
+          draft: typeof draft === "string" ? draft : undefined,
+          change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
+          quote: (range: [number, number], body: string) => {
+            controller.attach(materialReference(entry, range, body, editedTitle));
+          },
+        }
+      : undefined;
+  const profile =
+    entry && controller && current?.result.author_question?.confirmation_ref
+      ? {
+          original: CharacterProfileFieldsSchema.parse(entry.payload),
+          draft: controller.pages[entry.artifact_id]?.profileEdit,
+          change: (profileEdit: ProfileEdit) =>
+            controller.changePage(entry.artifact_id, { profileEdit }),
+        }
+      : undefined;
   const materialsReady = questionRefs.every((ref) => draftSources?.has(ref));
   // 显式引用优先。只有本题正在修改的稿件可以随主消息发送，题内回复独立。
   const material = controller?.material;
-  const edit = !material && prose?.draft !== undefined && (prose.draft !== prose.body || editedTitle !== undefined)
-    ? prose.draft : undefined;
-  const handPlan = !material && outline?.draft && (
-    outline.draft.title !== outline.original.title ||
-    outline.draft.chapters.some((text, i) => text !== outline.original.chapters[i])
-  ) ? outline.draft : undefined;
+  const edit =
+    !material &&
+    prose?.draft !== undefined &&
+    (prose.draft !== prose.body || editedTitle !== undefined)
+      ? prose.draft
+      : undefined;
+  const handPlan =
+    !material &&
+    outline?.draft &&
+    (outline.draft.title !== outline.original.title ||
+      outline.draft.chapters.some((text, i) => text !== outline.original.chapters[i]))
+      ? outline.draft
+      : undefined;
   const editing = edit !== undefined || !!handPlan;
   const includeEdit = editing && excluded !== ref;
   const attached = material && availableMaterial(material, draftSources);
-  const invalidEdit = handPlan ? !validVolume(handPlan) : !edit?.trim() || (editedTitle !== undefined && !editedTitle.trim());
-  const sendDisabled = (!!material && !attached) || (includeEdit && invalidEdit) ||
-    !canSend || sending || isCancelling || !inputText.trim();
+  const invalidEdit = handPlan
+    ? !validVolume(handPlan)
+    : !edit?.trim() || (editedTitle !== undefined && !editedTitle.trim());
+  const sendDisabled =
+    (!!material && !attached) ||
+    (includeEdit && invalidEdit) ||
+    !canSend ||
+    sending ||
+    isCancelling ||
+    !inputText.trim();
   const sendMain = () => {
     if (!includeEdit || !entry) return onSend(undefined, material);
     const source = materialReference(entry, undefined, edit, editedTitle);
@@ -262,18 +299,23 @@ export function ComposerDock({
               tools={
                 <>
                   {!materialsReady && <span role="status">{MATERIALS.questionUnavailable}</span>}
-                  {!prose && !profile && !outline && materialsReady && questionRefs.length > 0 && !readingQuestion && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!controller?.ready}
-                      onClick={() => controller?.open(reopen)}
-                    >
-                      {questionRefs.length === 1
-                        ? MATERIALS.original
-                        : MATERIALS.originals(questionRefs.length)}
-                    </Button>
-                  )}
+                  {!prose &&
+                    !profile &&
+                    !outline &&
+                    materialsReady &&
+                    questionRefs.length > 0 &&
+                    !readingQuestion && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!controller?.ready}
+                        onClick={() => controller?.open(reopen)}
+                      >
+                        {questionRefs.length === 1
+                          ? MATERIALS.original
+                          : MATERIALS.originals(questionRefs.length)}
+                      </Button>
+                    )}
                   {onSkip && (
                     <Button
                       size="sm"
@@ -305,23 +347,38 @@ export function ComposerDock({
               prose={prose}
               profile={profile}
               outline={outline}
-              onAnswer={(action: QuestionAction, text: string, edited?: string | ProfileEdit | VolumePlan) =>
+              onAnswer={(
+                action: QuestionAction,
+                text: string,
+                edited?: string | ProfileEdit | VolumePlan,
+              ) =>
                 onSend({
                   questionRef: ref,
                   actionId: action.action_id,
                   candidateRef: action.candidate_ref,
-                  profileEdit: typeof edited === "object" && !("chapters" in edited) && Object.keys(edited).length ? edited : undefined,
-                  outlineEdit: typeof edited === "object" && "chapters" in edited && entry ? {
-                    artifact_ref: questionRefs[0],
-                    source_turn_ref: entry.source_turn_ref,
-                    volume_plan: edited,
-                  } : undefined,
-                  proseEdit: typeof edited === "string" && entry ? {
-                    artifact_ref: questionRefs[0],
-                    source_turn_ref: entry.source_turn_ref,
-                    edited_content: edited,
-                    edited_chapter_title: editedTitle,
-                  } : undefined,
+                  profileEdit:
+                    typeof edited === "object" &&
+                    !("chapters" in edited) &&
+                    Object.keys(edited).length
+                      ? edited
+                      : undefined,
+                  outlineEdit:
+                    typeof edited === "object" && "chapters" in edited && entry
+                      ? {
+                          artifact_ref: questionRefs[0],
+                          source_turn_ref: entry.source_turn_ref,
+                          volume_plan: edited,
+                        }
+                      : undefined,
+                  proseEdit:
+                    typeof edited === "string" && entry
+                      ? {
+                          artifact_ref: questionRefs[0],
+                          source_turn_ref: entry.source_turn_ref,
+                          edited_content: edited,
+                          edited_chapter_title: editedTitle,
+                        }
+                      : undefined,
                   text,
                 })
               }
@@ -333,8 +390,11 @@ export function ComposerDock({
           {editing && (
             <div className={styles.attachment}>
               <label>
-                <input type="checkbox" checked={includeEdit}
-                  onChange={(event) => setExcluded(event.target.checked ? undefined : ref)} />
+                <input
+                  type="checkbox"
+                  checked={includeEdit}
+                  onChange={(event) => setExcluded(event.target.checked ? undefined : ref)}
+                />
                 {MATERIALS.sendEdit}
               </label>
             </div>
@@ -343,8 +403,13 @@ export function ComposerDock({
             <div className={styles.attachment}>
               <span>
                 {attached
-                  ? [material.edited_chapter_title ?? label(attached), material.edited_content && MATERIALS.edited,
-                      material.byte_range && MATERIALS.excerpt].filter(Boolean).join(" · ")
+                  ? [
+                      material.edited_chapter_title ?? label(attached),
+                      material.edited_content && MATERIALS.edited,
+                      material.byte_range && MATERIALS.excerpt,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
                   : MATERIALS.unavailable}
               </span>
               {attached && (
@@ -404,7 +469,11 @@ export function ComposerDock({
                   {WORKBENCH.compactSession}
                 </Button>
               )}
-              {!readOnlySession && !answering && !recovery && !loadingQuestion && (runLive || isCompacting) ? (
+              {!readOnlySession &&
+              !answering &&
+              !recovery &&
+              !loadingQuestion &&
+              (runLive || isCompacting) ? (
                 <Button
                   variant="danger"
                   size="sm"

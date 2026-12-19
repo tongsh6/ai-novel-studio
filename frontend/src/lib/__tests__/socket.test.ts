@@ -48,12 +48,20 @@ function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unkn
 
 describe("socket client", () => {
   it("重连只查原投递，其他消息的回执不能结清它", async () => {
-    const message = { work_id: "w", session_id: "s", turn_id: "t", created_at: "now", text: "讨论结尾" };
+    const message = {
+      work_id: "w",
+      session_id: "s",
+      turn_id: "t",
+      created_at: "now",
+      text: "讨论结尾",
+    };
     const { channel, pushes } = mockChannel("ok", { turn_id: "other", action_status: "received" });
     await expect(checkSubmission(channel, message)).rejects.toThrow();
     expect(pushes).toEqual([{ event: "get_submission_receipt", payload: message }]);
     const saved = mockChannel("ok", { turn_id: "t", action_status: "saved" });
-    await expect(checkSubmission(saved.channel, message)).resolves.toMatchObject({ action_status: "saved" });
+    await expect(checkSubmission(saved.channel, message)).resolves.toMatchObject({
+      action_status: "saved",
+    });
   });
   it("重开只通知本会话已核实的主输入，未确认、拒绝和题内回答不清主输入", async () => {
     const base = { work_id: "w", session_id: "s", created_at: "now", text: "讨论结尾" };
@@ -79,7 +87,10 @@ describe("socket client", () => {
       const { channel } = mockChannel("ok");
       channel.push = (event, payload) => {
         const { turn_id } = payload as { turn_id: string };
-        const reply = { turn_id: turn_id === "unknown" ? "other" : turn_id, action_status: "received" };
+        const reply = {
+          turn_id: turn_id === "unknown" ? "other" : turn_id,
+          action_status: "received",
+        };
         return mockChannel("ok", reply).channel.push(event, payload);
       };
       const done = await reconcileOutbox(channel, "w", "s", (id) => received.push(id));
@@ -94,16 +105,35 @@ describe("socket client", () => {
   });
   it("重开后只有作者再次按原操作，才用原提交重试未送达的手改；改稿后另发", async () => {
     const action = (id: string, body: string) => ({
-      source_turn_ref: "source", action_id: "confirm", target_ref: "question:q",
-      action_type: "author_choice" as const, idempotency_key: "confirm",
-      payload: { question_ref: "question:q", submission_id: id, text: "采用", run_id: "run",
-        expected_goal_version: 1, prose_edit: {
-          artifact_ref: "artifact:one", source_turn_ref: "source", edited_content: body,
-        } },
+      source_turn_ref: "source",
+      action_id: "confirm",
+      target_ref: "question:q",
+      action_type: "author_choice" as const,
+      idempotency_key: "confirm",
+      payload: {
+        question_ref: "question:q",
+        submission_id: id,
+        text: "采用",
+        run_id: "run",
+        expected_goal_version: 1,
+        prose_edit: {
+          artifact_ref: "artifact:one",
+          source_turn_ref: "source",
+          edited_content: body,
+        },
+      },
     });
-    const original = { work_id: "w", session_id: "s", turn_id: "old", text: "采用",
-      command: "author_choice", run_id: "run", expected_goal_version: 1,
-      created_at: "before", author_action: action("old", "纸船朝着来路。") };
+    const original = {
+      work_id: "w",
+      session_id: "s",
+      turn_id: "old",
+      text: "采用",
+      command: "author_choice",
+      run_id: "run",
+      expected_goal_version: 1,
+      created_at: "before",
+      author_action: action("old", "纸船朝着来路。"),
+    };
     const submitted: unknown[] = [];
     const stored: unknown[] = [];
     const invoke = (cmd: string, args: { message: unknown }) => {
@@ -118,17 +148,28 @@ describe("socket client", () => {
       const { channel } = mockChannel("ok");
       channel.push = (event, payload) => {
         submitted.push([event, payload]);
-        const reply = event === "get_submission_receipt" ? mockChannel("error", { reason: "not_found" })
-          : mockChannel("ok", { received: true, turn_id: (payload as { action: ReturnType<typeof action> }).action.payload.submission_id });
+        const reply =
+          event === "get_submission_receipt"
+            ? mockChannel("error", { reason: "not_found" })
+            : mockChannel("ok", {
+                received: true,
+                turn_id: (payload as { action: ReturnType<typeof action> }).action.payload
+                  .submission_id,
+              });
         return reply.channel.push(event, payload);
       };
       await sendQuestionReply(channel, "w", "s", "new", "采用", action("new", "纸船朝着来路。"));
-      expect(submitted).toEqual([["get_submission_receipt", original], ["author_action", { action: original.author_action }]]);
+      expect(submitted).toEqual([
+        ["get_submission_receipt", original],
+        ["author_action", { action: original.author_action }],
+      ]);
       expect(stored).toHaveLength(0);
       const changed = action("changed", "纸船朝着车门。");
       await sendQuestionReply(channel, "w", "s", "changed", "采用", changed);
       expect(submitted.at(-1)).toEqual(["author_action", { action: changed }]);
-      expect(stored).toEqual([expect.objectContaining({ turn_id: "changed", author_action: changed })]);
+      expect(stored).toEqual([
+        expect.objectContaining({ turn_id: "changed", author_action: changed }),
+      ]);
     } finally {
       vi.doUnmock("../env");
       vi.doUnmock("@tauri-apps/api/core");
@@ -137,9 +178,15 @@ describe("socket client", () => {
   });
 
   it("主输入原样重试先查回执，超时不重派，已收仅清原投递，重新输入的同文用新编号", async () => {
-    const pending = { work_id: "w", session_id: "s", turn_id: "first", created_at: "then",
-      text: "车票呢？", run_mode: "bounded" };
-    const invoke = vi.fn((cmd: string) => cmd === "list_user_messages" ? [pending] : undefined);
+    const pending = {
+      work_id: "w",
+      session_id: "s",
+      turn_id: "first",
+      created_at: "then",
+      text: "车票呢？",
+      run_mode: "bounded",
+    };
+    const invoke = vi.fn((cmd: string) => (cmd === "list_user_messages" ? [pending] : undefined));
     vi.resetModules();
     vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
     vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
@@ -148,21 +195,37 @@ describe("socket client", () => {
       const submitting = vi.fn();
       const draft = { submittedTurnId: pending.turn_id, submitting };
       const lost = mockChannel("timeout");
-      await expect(sendMessage(lost.channel, pending.text, "w", "s", "retry", undefined, draft))
-        .rejects.toMatchObject({ reason: "timeout" });
+      await expect(
+        sendMessage(lost.channel, pending.text, "w", "s", "retry", undefined, draft),
+      ).rejects.toMatchObject({ reason: "timeout" });
       expect(lost.pushes).toEqual([{ event: "get_submission_receipt", payload: pending }]);
       expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["list_user_messages"]);
       const late = mockChannel("ok", { turn_id: "first", action_status: "received" });
-      const result = await sendMessage(late.channel, pending.text, "w", "s", "retry", undefined, draft);
+      const result = await sendMessage(
+        late.channel,
+        pending.text,
+        "w",
+        "s",
+        "retry",
+        undefined,
+        draft,
+      );
       expect(late.pushes).toEqual(lost.pushes);
       expect(result.turn_id).toBe("first");
-      expect(invoke).toHaveBeenCalledWith("remove_user_message", { workId: "w", sessionId: "s", turnId: "first" });
+      expect(invoke).toHaveBeenCalledWith("remove_user_message", {
+        workId: "w",
+        sessionId: "s",
+        turnId: "first",
+      });
       expect(submitting).not.toHaveBeenCalled();
 
       const fresh = mockChannel("ok", { received: true, turn_id: "second" });
       await sendMessage(fresh.channel, pending.text, "w", "s", "second", undefined, { submitting });
       expect(submitting).toHaveBeenCalledWith("second");
-      expect(fresh.pushes[0]).toMatchObject({ event: "user_message", payload: { turn_id: "second" } });
+      expect(fresh.pushes[0]).toMatchObject({
+        event: "user_message",
+        payload: { turn_id: "second" },
+      });
     } finally {
       vi.doUnmock("../env");
       vi.doUnmock("@tauri-apps/api/core");
@@ -207,40 +270,66 @@ describe("socket client", () => {
   });
 
   it("preserves structured asset evidence instead of requiring a rendered text duplicate", async () => {
-    const facts = [{
-      ref: "character:actual", material_version: "v1",
-      data: { name: "同名", summary: "原文\r\n**字面量**", aliases: ["甲、乙", ""], role: null },
-    }];
+    const facts = [
+      {
+        ref: "character:actual",
+        material_version: "v1",
+        data: { name: "同名", summary: "原文\r\n**字面量**", aliases: ["甲、乙", ""], role: null },
+      },
+    ];
     const evidence = {
-      available: true, kind: "character", label: null, read_status: "ok",
+      available: true,
+      kind: "character",
+      label: null,
+      read_status: "ok",
       recorded_at: "2026-12-10T12:00:00Z",
       coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
-      facts, chapter_context: null,
+      facts,
+      chapter_context: null,
     };
     const reply = { work_id: "work-1", artifact_id: "art-1", evidence: [evidence] };
     const { channel } = mockChannel("ok", reply);
     expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
-    const duplicate = mockChannel("ok", { ...reply, evidence: [{ ...evidence, text: "重复文本" }] });
+    const duplicate = mockChannel("ok", {
+      ...reply,
+      evidence: [{ ...evidence, text: "重复文本" }],
+    });
     await expect(getCandidateMaterials(duplicate.channel, "work-1", "art-1")).rejects.toThrow();
   });
 
   it("preserves nested outline nodes and their original content in author evidence", async () => {
-    const facts = [{
-      ref: "main_outline:work-1", material_version: "outline-v",
-      data: {
-        owner_ref: "main_outline:work-1", design_state: "present",
-        design: { synopsis: "原始大纲\r\n", plot_points: [
-          { ref: "plot_point:a", content: "同名节点" },
-          { ref: "plot_point:b", content: "同名节点" },
-        ] },
+    const facts = [
+      {
+        ref: "main_outline:work-1",
+        material_version: "outline-v",
+        data: {
+          owner_ref: "main_outline:work-1",
+          design_state: "present",
+          design: {
+            synopsis: "原始大纲\r\n",
+            plot_points: [
+              { ref: "plot_point:a", content: "同名节点" },
+              { ref: "plot_point:b", content: "同名节点" },
+            ],
+          },
+        },
       },
-    }];
+    ];
     const reply = {
-      work_id: "work-1", artifact_id: "art-1",
-      evidence: [{ available: true, kind: "outline", label: null, read_status: "ok",
-        recorded_at: "2026-12-11T12:00:00Z",
-        coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
-        facts, chapter_context: null }],
+      work_id: "work-1",
+      artifact_id: "art-1",
+      evidence: [
+        {
+          available: true,
+          kind: "outline",
+          label: null,
+          read_status: "ok",
+          recorded_at: "2026-12-11T12:00:00Z",
+          coverage: { kind: "archive_fact_range", offset: 0, returned: 1, total: 1 },
+          facts,
+          chapter_context: null,
+        },
+      ],
     };
     const { channel } = mockChannel("ok", reply);
     expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
@@ -285,18 +374,38 @@ describe("socket client", () => {
     );
     expect(res.received).toBe(true);
     expect(pushes[0].event).toBe("agent_command");
-    expect(pushes[0].payload).toMatchObject({ command: "steer", run_id: "run-1", visible_material_ref: "artifact:draft" });
+    expect(pushes[0].payload).toMatchObject({
+      command: "steer",
+      run_id: "run-1",
+      visible_material_ref: "artifact:draft",
+    });
   });
 
   it("等答时按原投递发送选段和只读范围", async () => {
     const { channel, pushes } = mockChannel("ok", { received: true, turn_id: "turn-quote" });
     const material = {
-      candidate_ref: "artifact:draft", source_turn_ref: "turn-draft",
-      byte_range: [9, 15] as [number, number], read_only: true,
+      candidate_ref: "artifact:draft",
+      source_turn_ref: "turn-draft",
+      byte_range: [9, 15] as [number, number],
+      read_only: true,
     };
-    await sendSteerMessage(channel, "run", "这里指什么？", "work", "session", "turn-quote", 1, undefined, material);
+    await sendSteerMessage(
+      channel,
+      "run",
+      "这里指什么？",
+      "work",
+      "session",
+      "turn-quote",
+      1,
+      undefined,
+      material,
+    );
     expect(pushes).toHaveLength(1);
-    expect(pushes[0].payload).toMatchObject({ command: "steer", expected_goal_version: 1, material });
+    expect(pushes[0].payload).toMatchObject({
+      command: "steer",
+      expected_goal_version: 1,
+      material,
+    });
   });
 
   it("sendAgentCommand supports cancel and compact", async () => {
@@ -392,7 +501,9 @@ describe("socket client", () => {
     const missing = mockChannel("ok", { work_id: "w1", volumes: [] });
     await expect(getToc(missing.channel, "w1")).rejects.toThrow();
     const directory = mockChannel("ok", { work_id: "other", profiles: [], settings: [] });
-    await expect(getCharacters(directory.channel, "w1")).rejects.toMatchObject({ reason: "scope_mismatch" });
+    await expect(getCharacters(directory.channel, "w1")).rejects.toMatchObject({
+      reason: "scope_mismatch",
+    });
     const wrongChapter = mockChannel("ok", {
       id: "c2",
       work_id: "w1",
@@ -402,7 +513,7 @@ describe("socket client", () => {
       word_count: 0,
       has_prose: false,
       content: "",
-      source_hash:"source",
+      source_hash: "source",
     });
     await expect(getChapterContent(wrongChapter.channel, "c1")).rejects.toMatchObject({
       reason: "scope_mismatch",

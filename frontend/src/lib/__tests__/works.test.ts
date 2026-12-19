@@ -167,7 +167,7 @@ describe("shared work facts", () => {
                 word_count: 10,
                 has_prose: true,
                 content: "已采纳正文",
-                source_hash:"current",
+                source_hash: "current",
               };
         const chain = {
           receive: (status: string, callback: (value: unknown) => void) => {

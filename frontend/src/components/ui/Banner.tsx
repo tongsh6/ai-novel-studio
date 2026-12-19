@@ -6,12 +6,16 @@ import styles from "./Banner.module.css";
 
 export type BannerTone = "info" | "warning" | "danger";
 
+type BannerDismissProps =
+  | { onDismiss?: (() => void) | undefined; dismissLabel: string }
+  | { onDismiss?: undefined; dismissLabel?: undefined };
+
 export function Banner({
   tone = "info",
   title,
   action,
   onDismiss,
-  dismissLabel = "关闭提示",
+  dismissLabel,
   fullWidth = false,
   className,
   children,
@@ -19,12 +23,10 @@ export function Banner({
   tone?: BannerTone;
   title?: ReactNode;
   action?: ReactNode;
-  onDismiss?: () => void;
-  dismissLabel?: string;
   fullWidth?: boolean;
   className?: string;
   children?: ReactNode;
-}) {
+} & BannerDismissProps) {
   const classes = [styles.banner, styles[tone], fullWidth ? styles.fullWidth : undefined, className]
     .filter(Boolean)
     .join(" ");
@@ -38,7 +40,7 @@ export function Banner({
       {(action || onDismiss) && (
         <div className={styles.actions}>
           {action}
-          {onDismiss ? (
+          {onDismiss && dismissLabel ? (
             <IconButton label={dismissLabel} onClick={onDismiss}>
               <X size={13} aria-hidden="true" />
             </IconButton>

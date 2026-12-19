@@ -63,7 +63,11 @@ export function materialReference(
     candidate_ref: reference(entry),
   };
   const body = edit ?? manuscript(entry);
-  if (chapterTitle !== undefined && entry.editable_chapter_title && chapterTitle !== entry.editable_chapter_title) {
+  if (
+    chapterTitle !== undefined &&
+    entry.editable_chapter_title &&
+    chapterTitle !== entry.editable_chapter_title
+  ) {
     request.edited_chapter_title = chapterTitle;
     request.edited_content = body;
   } else if (edit !== undefined && edit !== manuscript(entry)) request.edited_content = edit;
@@ -73,7 +77,11 @@ export function materialReference(
 }
 export function availableMaterial(ref: MaterialReference, sources?: ReadonlyMap<string, Entry>) {
   const entry = sources?.get(ref.candidate_ref);
-  const plan = ref.volume_plan && entry && entry.delivery_status === CandidateStatus.TENTATIVE && volumePlan(entry);
+  const plan =
+    ref.volume_plan &&
+    entry &&
+    entry.delivery_status === CandidateStatus.TENTATIVE &&
+    volumePlan(entry);
   return entry && (plan || canQuote(entry)) && ref.source_turn_ref === entry.source_turn_ref
     ? entry
     : undefined;

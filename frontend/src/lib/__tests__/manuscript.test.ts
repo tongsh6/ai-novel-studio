@@ -54,11 +54,18 @@ describe("对话里的原稿", () => {
     const edit = "🌙\n青瓷纽扣。";
     const material = materialReference(original, [3, 5], edit);
     const sent = UserMessageSubmissionSchema.parse({
-      turn_id: "t", work_id: "w", session_id: "s", created_at: "now",
-      text: "只改这两个字。", material,
+      turn_id: "t",
+      work_id: "w",
+      session_id: "s",
+      created_at: "now",
+      text: "只改这两个字。",
+      material,
     });
     expect(sent.material).toEqual({
-      candidate_ref: "artifact:1", source_turn_ref: "1", byte_range: [5, 11], edited_content: edit,
+      candidate_ref: "artifact:1",
+      source_turn_ref: "1",
+      byte_range: [5, 11],
+      edited_content: edit,
     });
     expect(manuscript(original)).toBe("秤。\r\n布。");
   });
@@ -68,15 +75,24 @@ describe("对话里的原稿", () => {
     const body = manuscript(entry);
     const material = materialReference(entry, [4, 6], body, "半斤");
     const sent = UserMessageSubmissionSchema.parse({
-      turn_id: "t", work_id: "w", session_id: "s", created_at: "now",
-      text: "看看我改的标题。", material,
+      turn_id: "t",
+      work_id: "w",
+      session_id: "s",
+      created_at: "now",
+      text: "看看我改的标题。",
+      material,
     });
     expect(sent.material).toEqual({
-      candidate_ref: "artifact:1", source_turn_ref: "1", byte_range: [8, 14],
-      edited_content: "秤。\r\n布。", edited_chapter_title: "半斤",
+      candidate_ref: "artifact:1",
+      source_turn_ref: "1",
+      byte_range: [8, 14],
+      edited_content: "秤。\r\n布。",
+      edited_chapter_title: "半斤",
     });
     expect(materialReference(entry, undefined, body, "秤")).toEqual(materialReference(entry));
-    expect(materialReference(original, undefined, body, "半斤")).toEqual(materialReference(original));
+    expect(materialReference(original, undefined, body, "半斤")).toEqual(
+      materialReference(original),
+    );
   });
   it("手改采纳后原稿与实际正文仍能分开回查，不能再按原件提交", () => {
     const entry = AdoptionInboxEntrySchema.parse({

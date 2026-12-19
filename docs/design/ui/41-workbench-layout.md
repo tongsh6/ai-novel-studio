@@ -208,8 +208,5 @@ assistant 工作态 turn（active AgentRun，含折叠工作详情）
 
 | Screen frame | 必须体现 |
 | --- | --- |
-| `41§3-main-workbench`（ZOwOi） | 桌面默认三段式布局、唯一对话入口、默认未选恢复模式/单步限制、右侧收纳默认折叠 |
-| `41§6.3-next-volume-prepared`（HagPb） | 下一卷真实目标范围、可编辑文字、解除目标、选中恢复/单步、主动发送 |
-| `41§6.3-finding-revision-prepared`（d2MFrG） | 审读裁决来源与可编辑修订意图、解除来源、默认执行选择 |
-| `41§6.3-protected-draft`（qis9H） | 非空作者草稿及原发送方式保留、可从修订回执重新准备 |
-| `41§6-narrow-workbench` | 窄屏时结构面板转底部 / 全屏覆盖，主对话仍优先 |
+| `41§3-workbench-default`（`WBd01`） | `1280×800` 桌面默认布局：右侧作品档案默认折叠、`52px` 暖纸顶栏、`740px` 对话阅读轨道（含单行原稿交付回执条）、`840px` 底部统一创作决策问答卡与常驻主输入坞 |
+| `41§3-workbench-with-archive`（`aPNQT`） | 主对话区与右侧 `368px` 五标签作品档案抽屉并排展开的空间骨架 |

@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.1, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { useState } from "react";
 import { BookOpen, ChevronDown, Download, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProviderHealth } from "../../lib/providerHealth";

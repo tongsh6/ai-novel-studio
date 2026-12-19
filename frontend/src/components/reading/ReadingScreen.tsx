@@ -1,5 +1,5 @@
 // Design: docs/design/ui/44-reading-mode.md §3, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 44§3-reading-mode-stale (hEGz0)
+// Prototype: novel-studio.pen → 44§3-reading-mode (hEGz0)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download } from "lucide-react";

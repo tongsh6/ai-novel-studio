@@ -53,7 +53,19 @@ function snapshot(
       before_id: before,
       after_id: entries.at(-1)?.id ?? null,
     },
-    work_overview: { title: "测试作品", genre: null, profile_configured: false, volumes: 0, volume_positions: 0, chapters: 0, chapter_positions: 0, unknown_volume_positions: 0, chapters_with_prose: 0, characters: 0, memory_items: 0 },
+    work_overview: {
+      title: "测试作品",
+      genre: null,
+      profile_configured: false,
+      volumes: 0,
+      volume_positions: 0,
+      chapters: 0,
+      chapter_positions: 0,
+      unknown_volume_positions: 0,
+      chapters_with_prose: 0,
+      characters: 0,
+      memory_items: 0,
+    },
     open_author_question_turn_results: [],
     deliveries: [],
   };
@@ -68,19 +80,34 @@ afterEach(() => vi.unstubAllGlobals());
 describe("session facts: authoritative subscribed reads", () => {
   it("重开讨论保留手改原句和逐处修改的顺序，不外露内部编号", () => {
     const intent = {
-      candidate_ref: "artifact:prose", source_turn_ref: "turn:source",
-      action_id: "discuss_candidate:prose", action_type: "discuss_candidate" as const,
+      candidate_ref: "artifact:prose",
+      source_turn_ref: "turn:source",
+      action_id: "discuss_candidate:prose",
+      action_type: "discuss_candidate" as const,
     };
-    const selected = sessionFactsView([snapshot([
-      { ...row("1", "带着修改讨论"), author_adoption_intent: {
-        ...intent, author_edit: { edited_content: "雨落在她袖口。\n\n她回过头。" },
-      } },
-      { ...row("2", "带着修改讨论"), author_adoption_intent: {
-        ...intent, author_edit: { edited_items: [
-          { item_id: "unseen-1", body: "桥下有灯。" }, { item_id: "unseen-2", body: "" },
-        ] },
-      } },
-    ])]);
+    const selected = sessionFactsView([
+      snapshot([
+        {
+          ...row("1", "带着修改讨论"),
+          author_adoption_intent: {
+            ...intent,
+            author_edit: { edited_content: "雨落在她袖口。\n\n她回过头。" },
+          },
+        },
+        {
+          ...row("2", "带着修改讨论"),
+          author_adoption_intent: {
+            ...intent,
+            author_edit: {
+              edited_items: [
+                { item_id: "unseen-1", body: "桥下有灯。" },
+                { item_id: "unseen-2", body: "" },
+              ],
+            },
+          },
+        },
+      ]),
+    ]);
     const [sentence, changes] = selected.messages;
     expect(sentence.text).toContain("雨落在她袖口。\n\n她回过头。");
     expect(changes.text).toContain("修改内容 1\n桥下有灯。\n\n修改内容 2\n（删除分隔）");

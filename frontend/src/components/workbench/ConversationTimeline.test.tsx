@@ -92,30 +92,47 @@ function render(
 const count = (html: string) => (html.match(/唯一来源回复/g) ?? []).length;
 
 describe("ConversationTimeline source handoff", () => {
-  it("当前问答区已接管的问题不在对话里重复铺开，历史记录仍能回查",()=>{
-    const item=row("provider","船家是否改期？");
-    Object.assign(item.turnResult!,{author_question:{status:"open",run_id:"run-1",question_ref:"q1"}});
-    expect(render([item],[])).not.toContain("船家是否改期？");
-    expect(render([item], [], { isRunning: false, readOnlySession: true })).toContain("船家是否改期？");
-    const wait=row("wait","等待答复");
-    Object.assign(wait.turnResult!.agent_run!,{transition_reason:{code:"author_decision_required"}});
-    expect(render([wait],[])).not.toContain("等待答复");
+  it("当前问答区已接管的问题不在对话里重复铺开，历史记录仍能回查", () => {
+    const item = row("provider", "船家是否改期？");
+    Object.assign(item.turnResult!, {
+      author_question: { status: "open", run_id: "run-1", question_ref: "q1" },
+    });
+    expect(render([item], [])).not.toContain("船家是否改期？");
+    expect(render([item], [], { isRunning: false, readOnlySession: true })).toContain(
+      "船家是否改期？",
+    );
+    const wait = row("wait", "等待答复");
+    Object.assign(wait.turnResult!.agent_run!, {
+      transition_reason: { code: "author_decision_required" },
+    });
+    expect(render([wait], [])).not.toContain("等待答复");
   });
   it("原题收起后能回看本机草稿，当前题和没看过的题不重复展示", () => {
     const original = row("q1", "橘子放在哪儿？");
     original.turnResult!.author_question = {
-      question_ref: "q1", run_id: "run-1", source_turn_ref: "turn-1", goal_version: 1,
-      question: original.text, options: [{ value: "drawer", label: "抽屉", effect: "他看不见了" }],
-      provider_call_ref: "q1", status: "closed", close_reason: "covered",
+      question_ref: "q1",
+      run_id: "run-1",
+      source_turn_ref: "turn-1",
+      goal_version: 1,
+      question: original.text,
+      options: [{ value: "drawer", label: "抽屉", effect: "他看不见了" }],
+      provider_call_ref: "q1",
+      status: "closed",
+      close_reason: "covered",
     };
     const next = row("q2", "下一站呢？");
     next.turnResult!.author_question = {
-      ...original.turnResult!.author_question, question_ref: "q2", question: next.text,
-      status: "open", close_reason: null,
+      ...original.turnResult!.author_question,
+      question_ref: "q2",
+      question: next.text,
+      status: "open",
+      close_reason: null,
     };
     const unseen = row("q3", "何时出发？");
     unseen.turnResult!.author_question = {
-      ...original.turnResult!.author_question, question_ref: "q3", question: unseen.text,
+      ...original.turnResult!.author_question,
+      question_ref: "q3",
+      question: unseen.text,
     };
     const html = render([original, next, unseen], [], {
       replies: { q1: "先放柜台。\n**再想想**", q2: "下一题草稿" },
@@ -136,14 +153,24 @@ describe("ConversationTimeline source handoff", () => {
   it("接回后主输入答题，原草稿只在接回的题下出现一次", () => {
     const old = row("q1", "渡口在哪？");
     old.turnResult!.author_question = {
-      question_ref: "q1", run_id: "old", source_turn_ref: "turn-1", goal_version: 1,
-      question: old.text, options: [], provider_call_ref: "q1",
-      status: "closed", close_reason: "transferred",
+      question_ref: "q1",
+      run_id: "old",
+      source_turn_ref: "turn-1",
+      goal_version: 1,
+      question: old.text,
+      options: [],
+      provider_call_ref: "q1",
+      status: "closed",
+      close_reason: "transferred",
     };
     const resumed = row("q2", old.text);
     resumed.turnResult!.author_question = {
-      ...old.turnResult!.author_question, question_ref: "q2", origin_ref: "q1",
-      run_id: "run-1", status: "answered", close_reason: "answered",
+      ...old.turnResult!.author_question,
+      question_ref: "q2",
+      origin_ref: "q1",
+      run_id: "run-1",
+      status: "answered",
+      close_reason: "answered",
     };
     const html = render([old, resumed], [], { replies: { q1: "河口老街。" } });
     expect(html.match(/河口老街。/g)).toHaveLength(1);
@@ -239,7 +266,10 @@ describe("ConversationTimeline source handoff", () => {
         [{ ...candidate, delivery_status: "ACCEPTED", available_actions: [] }],
       ],
     ]);
-    const finished = render([delivery, final], [], { isRunning: false, adoptionsByInteraction: resolved });
+    const finished = render([delivery, final], [], {
+      isRunning: false,
+      adoptionsByInteraction: resolved,
+    });
     expect(finished.match(/查看原稿/g)).toHaveLength(1);
     expect(finished).toContain("本轮回复结束。");
     expect(finished).toContain("已采纳");
@@ -258,7 +288,14 @@ describe("ConversationTimeline source handoff", () => {
     expect(html.match(/请确定方向/g)).toHaveLength(1);
   });
   it("uses actual work facts for an empty conversation instead of assuming a new novel", () => {
-    const existing = { ...emptyOverview, volumes: 1, volume_positions: 1, chapters: 4, chapter_positions: 4, chapters_with_prose: 4 };
+    const existing = {
+      ...emptyOverview,
+      volumes: 1,
+      volume_positions: 1,
+      chapters: 4,
+      chapter_positions: 4,
+      chapters_with_prose: 4,
+    };
     const continued = render([], [], { isRunning: false, workOverview: existing });
     expect(continued).toContain("继续《合成作品》的创作");
     expect(continued).toContain("梳理创作进度");

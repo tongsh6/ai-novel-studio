@@ -194,7 +194,7 @@ works 立项字段，**权威展示位在「概览 → 立项设定」卡**（�
 
 档案入口、面板宽度及窄窗行为按 [48 设计系统](48-design-system-and-tokens.md) 与 [41 §6.4](41-workbench-layout.md#64-窄屏--低宽度布局)。会话历史仍由顶栏作品上下文入口承载。
 
-原型：`novel-studio.pen → 43§5-9-threads-panel (uyZGw)`。
+原型：旧 `43§5-9-threads-panel (uyZGw)` 已随脉络子系统退役移除；现役展开态档案骨架见 `novel-studio.pen → 41§3-workbench-with-archive (aPNQT)` 与 `43§5-archive-panels (wxnp9)`。
 
 2026-06-17 实现状态：`AU12-work-profile-overview` 已补 Work 概览 CP1，只读展示 works 表中的立项字段（题材、核心卖点、目标读者、基调、状态、修订号），证据 `artifacts/slice-verify/au12-work-profile-overview-tauri/summary.json`。主题/大纲整合、采纳产物类立项要素和从概览发起 correction 修订仍属后续 checkpoint。
 
@@ -269,7 +269,7 @@ work 级 payload 无 ref）。改写为就地三 textarea 编辑，语义与 §5
 - **文案**：全部用户可见文案集中在 `frontend/src/lib/copy.ts` 的
   `STRUCTURE_PANEL.scenePlans.*`（块标题 / 场次序号 / 行标签 / 子槽标签 / 连接符）；
   组件不硬编码文案。场次计划归一/格式化抽为 `frontend/src/lib/scenePlanView.ts` 纯函数并单测。
-- 原型：`novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)`（沿用展开态档案面板）。
+- 原型：`novel-studio.pen → 41§3-workbench-with-archive (aPNQT)`（沿用展开态档案面板骨架）。
 
 ### 5.0.6 卷蓝图的只读可见（2026-10-22，B11A CP4-lite）
 
@@ -300,7 +300,7 @@ work 级 payload 无 ref）。改写为就地三 textarea 编辑，语义与 §5
 - **文案与实现**：全部用户可见文案集中在 `frontend/src/lib/copy.ts` 的
   `STRUCTURE_PANEL.volumeBlueprint.*`（块标题 / 状态徽标 / 行标签 / 子槽标签 / 连接符）；
   归一与分组抽为 `frontend/src/lib/volumeBlueprintView.ts` 纯函数并单测。
-- 原型：`novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)`（沿用展开态档案面板）。
+- 原型：`novel-studio.pen → 41§3-workbench-with-archive (aPNQT)`（沿用展开态档案面板骨架）。
 
 ### 5.0.7 规划下一卷（CP3 开新卷动作入口，2026-10-22）
 
@@ -310,7 +310,7 @@ work 级 payload 无 ref）。改写为就地三 textarea 编辑，语义与 §5
 - **准备而非发送**：点击只在现有主输入区准备可编辑文字和服务端给出的 `volume_scope`。显示下一卷号及开篇章号，已有草稿不被覆盖；作者可以取消卷目标并保留文字。准备不触发 AgentRun 或模型调用。
 - **明确授权**：作者发送时，原话和范围通过同一 `user_message`、Outbox 与接收记录进入主 Agent；服务端按当前作品、会话及 TOC 重验，不从关键词/模型计划推导新的授权。范围变化时诚实提示重新准备，不自动更换目标。
 - **交付与采纳**：仅产下一卷卷蓝图和该卷开篇章计划，候选仍经既有对话区/采纳管道确认；不新增卡型、执行状态机或独立卷管理入口。取消旧直发 Channel 事件及其专属 loading/错误状态。文案仍集中 `STRUCTURE_PANEL.planNextVolume` 与 `WORKBENCH`；输入行为由当前 composer 负责。
-- 原型：`43§5-structure-panel-expanded (ATnmR)` 展示真实大纲与下一卷准备入口，`41§6.3-next-volume-prepared (HagPb)` 展示准备后的统一输入区；`43§5-9-threads-panel (uyZGw)` 展示修订回执的准备入口，`41§6.3-finding-revision-prepared (d2MFrG)` 与 `41§6.3-protected-draft (qis9H)` 展示准备及草稿保护。2026-12-03 Pencil 已编辑保存并导出对应 PNG，参见 UI41 §6.5 与 screen-to-doc-map；实际运行效果仍由原生验收证明。
+- 原型：展开态档案骨架见 `novel-studio.pen → 41§3-workbench-with-archive (aPNQT)`（早期 `ATnmR` / `HagPb` / `uyZGw` / `d2MFrG` / `qis9H` 局部准备态画板已于 2026-12-19 核心骨架收敛时退役）；实际运行效果由真实 Tauri 桌面窗口验证。
 
 ### 5.0.8 记忆治理收口（2026-11-30，移除独立记忆页）
 
@@ -327,7 +327,7 @@ memory）的查阅、引用溯源与生命周期治理收口至 `StructurePanel`
   内部引用前缀标签（`candidate:*` / `candidate_set:*` / `decision:*` 等）自动过滤，时间统一为
   `YYYY-MM-DD HH:mm`；支持锁定/解锁、标记过期、归档（已锁定时禁用终态动作并给出提示），并按需读取
   `GET /api/works/:work_id/memories/:id/references` 展示「版本关系」与「引用记录」。
-- 原型：`novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)`。
+- 原型：`novel-studio.pen → 41§3-workbench-with-archive (aPNQT)`。
 
 ### 5.1 Experience 模块边界
 
@@ -390,7 +390,7 @@ Experience 模块不得把 evidence、artifact、rule 混成同一种“偏好�
 
 窄窗依 [41 §6.4](41-workbench-layout.md#64-窄屏--低宽度布局) 覆盖顶栏以下区域。关闭后返回原输入或阅读位置。键盘可逐项打开、返回并恢复焦点。长名称和未查范围允许换行。待选稿、范围不全和过时依据均有文字说明。
 
-**对应原型**　[边写边查](exports/png/aPNQT.png)是 1280 × 800 工作台。[查人物与原文](exports/png/wxnp9.png)、[人物小传与经历](exports/png/YuHsU.png)、[补查与手改](exports/png/kJJGD.png)并排展示同一侧栏的不同状态，实际一次只看一栏。原文、原小传和待选稿取自《雾渡》，对话、整理范围和手改结果为情境示例。画板不代表已上线或实际写入。
+**对应原型**　`novel-studio.pen → 41§3-workbench-with-archive (aPNQT)`（静态参考图 [边写边查](exports/png/aPNQT.png)）展示 `1280 × 800` 工作台与右侧档案并排骨架；`43§5-archive-panels (wxnp9)` 去重合并了统一人物列表、四层人物详情与原文定位三栏侧栏代表状态（实际运行时一次只看一栏）。原文、原小传取自《雾渡》情境示例，实际交互与写入以真实 Tauri 窗口为准。
 
 ---
 

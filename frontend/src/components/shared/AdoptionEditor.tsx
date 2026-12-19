@@ -1,5 +1,5 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { Check } from "lucide-react";
 import { WORKBENCH } from "../../lib/copy";
 import { validEdit, changeLabel, type RevisionItems } from "../../lib/candidateDecision";
@@ -32,16 +32,16 @@ export function AdoptionEditor({
   return (
     <div className={styles.body}>
       {readOnly && <div className={styles.effect}>{WORKBENCH.adoptionUnsentEdit}</div>}
-      {onDiscuss && <div className={styles.effect}>{discussionBlock ?? WORKBENCH.adoptionDiscussEditHint}</div>}
+      {onDiscuss && (
+        <div className={styles.effect}>{discussionBlock ?? WORKBENCH.adoptionDiscussEditHint}</div>
+      )}
       {Array.isArray(draft) ? (
         draft.map((item, index) => {
           const original = items?.find((value) => value.item_id === item.item_id);
           const { label, caption, textOnly } = changeLabel(original, index);
           return (
             <div key={item.item_id} className={styles.revisionItem}>
-              <span className={styles.revisionLabel}>
-                {textOnly ? caption : label}
-              </span>
+              <span className={styles.revisionLabel}>{textOnly ? caption : label}</span>
               <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
               <div className={styles.proseText}>{original?.before}</div>
               <Textarea
@@ -49,7 +49,11 @@ export function AdoptionEditor({
                 readOnly={readOnly}
                 onChange={(event) => {
                   const body = event.target.value;
-                  onChange(draft.map((value) => value.item_id === item.item_id ? { ...value, body } : value));
+                  onChange(
+                    draft.map((value) =>
+                      value.item_id === item.item_id ? { ...value, body } : value,
+                    ),
+                  );
                 }}
                 rows={5}
                 aria-label={label}
@@ -67,7 +71,12 @@ export function AdoptionEditor({
         />
       )}
       <div className={styles.editActions}>
-        <Button variant="secondary" size="sm" disabled={actionInProgress} onClick={() => onChange(null)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={actionInProgress}
+          onClick={() => onChange(null)}
+        >
           {WORKBENCH.adoptionCancelEdit}
         </Button>
         {submit && (
@@ -75,7 +84,9 @@ export function AdoptionEditor({
             variant="accent"
             size="sm"
             loading={busy}
-            disabled={actionInProgress || Boolean(onDiscuss && discussionBlock) || !validEdit(draft, items)}
+            disabled={
+              actionInProgress || Boolean(onDiscuss && discussionBlock) || !validEdit(draft, items)
+            }
             leadingIcon={<Check size={14} aria-hidden="true" />}
             onClick={submit}
           >

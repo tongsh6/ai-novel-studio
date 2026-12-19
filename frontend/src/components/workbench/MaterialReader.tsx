@@ -17,7 +17,7 @@ import {
   volumeText,
 } from "../../lib/manuscript";
 import type { AdoptionInboxEntry as Entry } from "../../lib/schemas";
-import { Button } from "../ui";
+import { Button, Select } from "../ui";
 import { CandidateMaterialDisclosure } from "../shared/CandidateMaterialDisclosure";
 import { AdoptionCards } from "../shared/AdoptionCards";
 import styles from "./MaterialReader.module.css";
@@ -146,7 +146,9 @@ function Reading({
           </Button>
         )}
         {compare && compareTo.length > 1 && (
-          <select
+          <Select
+            compact
+            className={styles.select}
             aria-label={copy.compare}
             value={comparison}
             onChange={(ev) => setComparison(ev.target.value)}
@@ -156,7 +158,7 @@ function Reading({
                 {label(other)}
               </option>
             ))}
-          </select>
+          </Select>
         )}
         {(entry.edited_content || entry.edited_volume_plan) && !compare && (
           <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
@@ -184,7 +186,9 @@ function Reading({
           </Button>
         )}
       </div>
-      {edited && entry.edited_chapter_title && <strong>{copy.committedChapter(entry.edited_chapter_title)}</strong>}
+      {edited && entry.edited_chapter_title && (
+        <strong>{copy.committedChapter(entry.edited_chapter_title)}</strong>
+      )}
       {notice && <span role="status">{notice}</span>}
       <div
         ref={scroller}
@@ -207,7 +211,11 @@ function Reading({
           {compare ? (
             <DraftChanges current={entry} other={compare} />
           ) : edited ? (
-            entry.edited_volume_plan ? volumeText(entry.edited_volume_plan) : body
+            entry.edited_volume_plan ? (
+              volumeText(entry.edited_volume_plan)
+            ) : (
+              body
+            )
           ) : (
             manuscript(entry)
           )}
@@ -237,7 +245,9 @@ export function MaterialReader({
     <>
       {entry ? (
         choices.length > 1 ? (
-          <select
+          <Select
+            compact
+            className={styles.select}
             aria-label={copy.original}
             value={active}
             onChange={(event) => context?.controller.open(event.target.value)}
@@ -247,7 +257,7 @@ export function MaterialReader({
                 {label(v)}
               </option>
             ))}
-          </select>
+          </Select>
         ) : (
           <strong>{label(entry)}</strong>
         )

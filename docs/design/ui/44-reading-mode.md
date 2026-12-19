@@ -74,7 +74,9 @@ Reading Mode 必须是一个干净的“成品”消费面，给作者提供如�
 
 ---
 
-## 6. 验收标准约束
+## 6. 对应原型与验收标准约束
+
+对应核心骨架原型：`novel-studio.pen → 44§3-reading-mode (hEGz0)`（`1280×800` 暖纸规范：`52px` 顶栏、非 `FRESH` 投影状态横幅、左侧 `272px` 目录侧栏、右侧 `700px` 正式正文阅读画布）。
 
 1. 必须默认只消费 accepted / authoritative source。
 2. 必须明确使用并展现阅读投影规定的 `FRESH` / `STALE` / `REBUILDING` / `FAILED` 四个状态。

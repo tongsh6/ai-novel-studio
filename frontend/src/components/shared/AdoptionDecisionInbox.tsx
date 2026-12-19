@@ -1,5 +1,5 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { useState } from "react";
 import { ARCHIVE, WORKBENCH } from "../../lib/copy";
 import { candidateBody, groupDecisions } from "../../lib/candidateDecision";
@@ -28,9 +28,16 @@ function DecisionVersions({
       <summary hidden={single}>
         {!single && (
           <>
-            {ARCHIVE.decisionVersions(entries[0].title || WORKBENCH.adoptionDefaultType, entries.length)}
-            <span className={styles.decisionExcerpt}>{ARCHIVE.decisionExcerpt(candidateBody(entries[0]))}</span>
-            {alternateCount > 1 && <span className={styles.branchNote}>{WORKBENCH.branchCount(alternateCount)}</span>}
+            {ARCHIVE.decisionVersions(
+              entries[0].title || WORKBENCH.adoptionDefaultType,
+              entries.length,
+            )}
+            <span className={styles.decisionExcerpt}>
+              {ARCHIVE.decisionExcerpt(candidateBody(entries[0]))}
+            </span>
+            {alternateCount > 1 && (
+              <span className={styles.branchNote}>{WORKBENCH.branchCount(alternateCount)}</span>
+            )}
           </>
         )}
       </summary>
@@ -53,7 +60,11 @@ export function AdoptionDecisionInbox({
 
   return (
     <div className={styles.cardsStack}>
-      {current.size ? groups(current) : <p className={styles.decisionEmpty}>{ARCHIVE.currentDecisionsEmpty}</p>}
+      {current.size ? (
+        groups(current)
+      ) : (
+        <p className={styles.decisionEmpty}>{ARCHIVE.currentDecisionsEmpty}</p>
+      )}
       {reference.size > 0 && (
         <details className={styles.decisionGroup}>
           <summary>{ARCHIVE.referenceCandidates([...reference.values()].flat().length)}</summary>

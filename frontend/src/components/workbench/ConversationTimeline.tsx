@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.2, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import type { DecisionView } from "../../hooks/useWorkDecisions";
 import { WorkDecisions } from "../shared/WorkDecisions";
 import { useLayoutEffect, useMemo, useRef } from "react";
@@ -30,7 +30,11 @@ function readingAnchor(area: HTMLDivElement) {
 }
 
 // 已接回的题在新记录下沿用原草稿。退出等待的题只能回看，不能再提交。
-function inConversation(message: ChatMessageFromTranscript, current: string | null, reply?: string) {
+function inConversation(
+  message: ChatMessageFromTranscript,
+  current: string | null,
+  reply?: string,
+) {
   const result = message.turnResult;
   if (result?.agent_run?.transition_reason?.code === "author_decision_required") return false;
   const question = result?.author_question;
@@ -41,7 +45,7 @@ function inConversation(message: ChatMessageFromTranscript, current: string | nu
 }
 
 export interface ConversationTimelineProps {
-  interruptedRunId?:string;
+  interruptedRunId?: string;
   inQuestion?: string;
   decisions?: DecisionView;
   channel?: Channel | null;
@@ -72,7 +76,7 @@ export interface ConversationTimelineProps {
   onReturnLatest: () => void;
   onLoadOlder: () => void;
   onSelectStarterPrompt: (prompt: string) => void;
-  onReview?:(entry:AdoptionInboxEntry)=>void;
+  onReview?: (entry: AdoptionInboxEntry) => void;
 }
 
 export function ConversationTimeline({
@@ -111,8 +115,10 @@ export function ConversationTimeline({
 }: ConversationTimelineProps) {
   const chatAreaRef = useRef<HTMLDivElement | null>(null);
   // The parent keys this viewport by session and explicit history location.
-  const entriesFor = (id: string) => (adoptionsByInteraction.get(id) ?? [])
-    .filter((entry) => !inQuestion || "artifact:" + entry.artifact_id !== inQuestion);
+  const entriesFor = (id: string) =>
+    (adoptionsByInteraction.get(id) ?? []).filter(
+      (entry) => !inQuestion || "artifact:" + entry.artifact_id !== inQuestion,
+    );
   const following = useRef(aroundTurnId === null);
   const anchor = useRef<ReturnType<typeof readingAnchor>>(null);
   const searchPositioned = useRef(false);
@@ -224,9 +230,11 @@ export function ConversationTimeline({
         {showEmptyWelcome && workTitle && (
           <EmptyState
             icon={<Feather size={24} />}
-            title={workOverview && WORKBENCH.hasCreativeAssets(workOverview)
-              ? WORKBENCH.continueWelcomeTitle(workTitle)
-              : WORKBENCH.sessionWelcomeTitle(workTitle)}
+            title={
+              workOverview && WORKBENCH.hasCreativeAssets(workOverview)
+                ? WORKBENCH.continueWelcomeTitle(workTitle)
+                : WORKBENCH.sessionWelcomeTitle(workTitle)
+            }
             description={WORKBENCH.welcomeDescription}
             actions={WORKBENCH.sessionStarterPrompts(workOverview).map((item) => (
               <Button
@@ -251,9 +259,14 @@ export function ConversationTimeline({
             return null;
           const entries = entriesFor(msg.interactionId);
           if (
-            !readOnlySession && inQuestion && !msg.text && !msg.turnResult?.work_decisions &&
-            adoptionsByInteraction.get(msg.interactionId)?.length && !entries.length
-          ) return null;
+            !readOnlySession &&
+            inQuestion &&
+            !msg.text &&
+            !msg.turnResult?.work_decisions &&
+            adoptionsByInteraction.get(msg.interactionId)?.length &&
+            !entries.length
+          )
+            return null;
           return (
             <div
               key={msg.interactionId}
@@ -264,7 +277,8 @@ export function ConversationTimeline({
                 <div className={styles.role}>
                   {msg.role === "user"
                     ? WORKBENCH.authorRoleLabel
-                    : (msg.turnResult?.work_decisions && !msg.text) || msg.turnResult?.status === "failed" ||
+                    : (msg.turnResult?.work_decisions && !msg.text) ||
+                        msg.turnResult?.status === "failed" ||
                         msg.turnResult?.status === "cancelled" ||
                         (msg.turnResult?.agent_run?.transition_reason &&
                           !msg.turnResult.assistant_message.provider_call_ref)
@@ -276,13 +290,18 @@ export function ConversationTimeline({
                     <MarkdownText text={msg.text} />
                   </div>
                 )}
-                {decisions && msg.turnResult?.work_decisions && <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions}/>}
+                {decisions && msg.turnResult?.work_decisions && (
+                  <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions} />
+                )}
                 {question?.status === "answered" && (
                   <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>
                 )}
                 {question?.status === "closed" && (
-                  <div className={styles.role}>{question.close_reason === "deferred"
-                    ? WORKBENCH.authorQuestionDeferred : WORKBENCH.authorQuestionClosed}</div>
+                  <div className={styles.role}>
+                    {question.close_reason === "deferred"
+                      ? WORKBENCH.authorQuestionDeferred
+                      : WORKBENCH.authorQuestionClosed}
+                  </div>
                 )}
                 {question && reply && (
                   <details className={styles.reviewContext}>
@@ -291,7 +310,8 @@ export function ConversationTimeline({
                       <ul>
                         {question.options.map((option) => (
                           <li key={option.value}>
-                            {option.label}{option.effect && ` · ${option.effect}`}
+                            {option.label}
+                            {option.effect && ` · ${option.effect}`}
                           </li>
                         ))}
                       </ul>

@@ -2,22 +2,30 @@
 import { z } from "zod";
 
 const CandidateStatusSchema = z.enum([
-      "TENTATIVE",
-      "ACCEPTED",
-      "EDITED_ACCEPTED",
-      "DISCARDED",
-      "SUPERSEDED",
-      "INVALIDATED",
-      "ARCHIVED",
-    ]);
+  "TENTATIVE",
+  "ACCEPTED",
+  "EDITED_ACCEPTED",
+  "DISCARDED",
+  "SUPERSEDED",
+  "INVALIDATED",
+  "ARCHIVED",
+]);
 const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);
-const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard", "discuss_candidate"]);
+const CandidateActionSchema = z.enum([
+  "accept",
+  "edit_then_accept",
+  "discard",
+  "discuss_candidate",
+]);
 export const CandidateStatus = CandidateStatusSchema.enum;
 export const ReferenceReason = ReferenceReasonSchema.enum;
 export const CandidateAction = CandidateActionSchema.enum;
 
 export function fulfilledByWork(entry: AdoptionInboxEntry) {
-  return entry.delivery_status === CandidateStatus.ACCEPTED && typeof entry.adopted_effect?.fulfilled_by === "string";
+  return (
+    entry.delivery_status === CandidateStatus.ACCEPTED &&
+    typeof entry.adopted_effect?.fulfilled_by === "string"
+  );
 }
 
 export const ArtifactAdoptionEntrySchema = z
@@ -53,18 +61,28 @@ const DraftSourceSchema = z.object({
   title: z.string().optional(),
   source_delivered_at: z.iso.datetime().optional(),
 });
-const ContextReviewSchema = z.enum(["formal_context_basis_changed", "formal_context_basis_unknown"]);
-const ChangedScopeSchema = z.enum(["prose", "profile", "characters", "rules", "foreshadowing", "outline"]);
+const ContextReviewSchema = z.enum([
+  "formal_context_basis_changed",
+  "formal_context_basis_unknown",
+]);
+const ChangedScopeSchema = z.enum([
+  "prose",
+  "profile",
+  "characters",
+  "rules",
+  "foreshadowing",
+  "outline",
+]);
 export type ChangedScope = z.infer<typeof ChangedScopeSchema>;
 const DiscussionReasonSchema = z.enum([
-    ...ContextReviewSchema.options,
-    "character_revision_target_changed",
-    "prose_base_changed",
-    "setting_category_required",
-    "setting_revision_target_changed",
-    "work_profile_review_required",
-    "work_decision_changed",
-  ]);
+  ...ContextReviewSchema.options,
+  "character_revision_target_changed",
+  "prose_base_changed",
+  "setting_category_required",
+  "setting_revision_target_changed",
+  "work_profile_review_required",
+  "work_decision_changed",
+]);
 export const DiscussionReason = DiscussionReasonSchema.enum;
 
 export const AdoptionActionSchema = z.object({
@@ -128,23 +146,26 @@ export const CandidateMaterialsSchema = z.object({
   evidence: z.array(
     z.discriminatedUnion("available", [
       z.object({ available: z.literal(false), kind: z.string() }),
-      z.object({
-        available: z.literal(true),
-        kind: z.string(),
-        recorded_at: z.iso.datetime(),
-        label: z.string().nullable(),
-        read_status: MaterialReadStatusSchema,
-        coverage: z.object({
-          kind: z.string().optional(),
-          offset: z.number().int().nonnegative().optional(),
-          returned: z.number().int().nonnegative().optional(),
-          total: z.number().int().nonnegative().optional(),
+      z
+        .object({
+          available: z.literal(true),
+          kind: z.string(),
+          recorded_at: z.iso.datetime(),
+          label: z.string().nullable(),
+          read_status: MaterialReadStatusSchema,
+          coverage: z.object({
+            kind: z.string().optional(),
+            offset: z.number().int().nonnegative().optional(),
+            returned: z.number().int().nonnegative().optional(),
+            total: z.number().int().nonnegative().optional(),
+          }),
+          text: z.string().optional(),
+          facts: z.array(ArchiveAssetFactSchema).min(1).optional(),
+          chapter_context: z.string().nullable(),
+        })
+        .refine((source) => (source.text !== undefined) !== (source.facts !== undefined), {
+          message: "Material evidence must have exactly one content representation",
         }),
-        text: z.string().optional(),
-        facts: z.array(ArchiveAssetFactSchema).min(1).optional(),
-        chapter_context: z.string().nullable(),
-      }).refine((source) => (source.text !== undefined) !== (source.facts !== undefined),
-        { message: "Material evidence must have exactly one content representation" }),
     ]),
   ),
 });
@@ -211,7 +232,11 @@ const CharacterRevisionSchema = z.object({
   basis: z.object({ kind: z.string(), ref: z.string() }).optional(),
 });
 export const CharacterDraftSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("create"), name: z.string().trim().min(1), profile_for: FirstProfileTargetSchema.optional() }),
+  z.object({
+    mode: z.literal("create"),
+    name: z.string().trim().min(1),
+    profile_for: FirstProfileTargetSchema.optional(),
+  }),
   z.object({ mode: z.literal("revise"), revision: CharacterRevisionSchema }),
 ]);
 export type CharacterDraftData = z.infer<typeof CharacterDraftSchema>;
@@ -238,24 +263,31 @@ export const ProseRevisionItemsSchema = z
   )
   .min(1);
 
-export const VolumePlanSchema = z.object({ title: z.string(), chapters: z.array(z.string()).min(1) });
+export const VolumePlanSchema = z.object({
+  title: z.string(),
+  chapters: z.array(z.string()).min(1),
+});
 export type VolumePlan = z.infer<typeof VolumePlanSchema>;
-const OutlineEditSchema = z.object({
-  artifact_ref: z.string().startsWith("artifact:"),
-  source_turn_ref: z.string().min(1),
-  volume_plan: VolumePlanSchema,
-}).strict();
+const OutlineEditSchema = z
+  .object({
+    artifact_ref: z.string().startsWith("artifact:"),
+    source_turn_ref: z.string().min(1),
+    volume_plan: VolumePlanSchema,
+  })
+  .strict();
 export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   edited_volume_plan: VolumePlanSchema.optional(),
-  volume_changes: z.record(z.string(), z.array(z.tuple([z.enum(["same", "prior", "current"]), z.string()]))).optional(),
+  volume_changes: z
+    .record(z.string(), z.array(z.tuple([z.enum(["same", "prior", "current"]), z.string()])))
+    .optional(),
   source_interaction_id: z.string().min(1),
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),
   source_delivered_at: z.iso.datetime(),
   decision_group_ref: z.string().min(1),
   draft_number: z.number().int().positive().optional(),
-  draft_origin:z.string().min(1).optional(),
+  draft_origin: z.string().min(1).optional(),
   discussion_only_reason: ReferenceReasonSchema.optional(),
   revision_source: DraftSourceSchema.optional(),
   discussion_source: DraftSourceSchema.optional(),
@@ -292,7 +324,11 @@ export const AuthorChoiceActionSchema = z.union([
     .object({
       action_id: z.string().min(1),
       action_type: z.literal(AuthorChoiceType),
-      label_key: z.enum(["author_question.reply", "author_question.defer", "author_question.inquire"]),
+      label_key: z.enum([
+        "author_question.reply",
+        "author_question.defer",
+        "author_question.inquire",
+      ]),
       label: z.string().optional(),
       source_turn_ref: z.string(),
       target_ref: z.string(),
@@ -457,7 +493,7 @@ export const TurnResultV3Schema = z
     schema_version: z.string().optional(),
     turn_id: z.string().min(1),
     interaction_id: z.string().min(1).optional(),
-    work_decisions:z.array(WorkDecisionReceiptSchema).optional(),
+    work_decisions: z.array(WorkDecisionReceiptSchema).optional(),
     phase: z.string(),
     status: z.string(),
     assistant_message: z.object({
@@ -544,7 +580,7 @@ export const TurnResultV3Schema = z
         goal_version: z.number().int().gte(1),
         source_turn_ref: z.string().min(1),
         question: z.string().min(1),
-        origin_ref:z.string().min(1).optional(),
+        origin_ref: z.string().min(1).optional(),
         confirmation_ref: z.string().min(1).optional(),
         confirmation_order: z.array(z.string().min(1)).optional(),
         later_ref: z.string().min(1).optional(),
@@ -552,8 +588,8 @@ export const TurnResultV3Schema = z
         later_statement: z.string().min(1).optional(),
         goal_quote: z.string().min(1).optional(),
         independent: z.boolean().optional(),
-        answer_scope:z.literal("current_goal").optional(),
-        preview_only:z.boolean().optional(),
+        answer_scope: z.literal("current_goal").optional(),
+        preview_only: z.boolean().optional(),
         material_refs: z.array(z.string().min(1)).optional(),
         options: z.array(
           z
@@ -569,7 +605,16 @@ export const TurnResultV3Schema = z
         ),
         status: z.enum(QuestionStatus),
         close_reason: z
-          .enum(["answered", "deferred", "superseded", "transferred", "covered", "cancelled", "terminal", "runtime_lost"])
+          .enum([
+            "answered",
+            "deferred",
+            "superseded",
+            "transferred",
+            "covered",
+            "cancelled",
+            "terminal",
+            "runtime_lost",
+          ])
           .nullable()
           .optional(),
         provider_call_ref: z.string().min(1),
@@ -604,8 +649,15 @@ export const AuthorActionResultSchema = z
   .object({
     received: z.boolean(),
     action_status: z.enum([
-      "adopted", "discarded", "already_resolved", "corrected",
-      "discussion_required", "discussion_started", "closed", "joined", "separated",
+      "adopted",
+      "discarded",
+      "already_resolved",
+      "corrected",
+      "discussion_required",
+      "discussion_started",
+      "closed",
+      "joined",
+      "separated",
     ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
@@ -616,45 +668,58 @@ export const AuthorActionResultSchema = z
   .catchall(z.unknown());
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
 
-export const MaterialReferenceSchema=z.object({
+export const MaterialReferenceSchema = z.object({
   volume_plan: VolumePlanSchema.optional(),
-  edited_content:z.string().min(1).optional(),
+  edited_content: z.string().min(1).optional(),
   edited_chapter_title: z.string().min(1).optional(),
-  source_turn_ref:z.string().min(1), candidate_ref:z.string().startsWith("artifact:"), read_only:z.boolean().optional(),
-  byte_range:z.tuple([z.number().int().nonnegative(),z.number().int().positive()]).optional(),
+  source_turn_ref: z.string().min(1),
+  candidate_ref: z.string().startsWith("artifact:"),
+  read_only: z.boolean().optional(),
+  byte_range: z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).optional(),
 });
-export type MaterialReference=z.infer<typeof MaterialReferenceSchema>;
+export type MaterialReference = z.infer<typeof MaterialReferenceSchema>;
 
-export const QuestionWaitSchema=z.object({
-  run_id:z.string().min(1),origin_ref:z.string().min(1),question:z.string().min(1),
-  remaining:z.number().int().positive(),changed:z.boolean()
+export const QuestionWaitSchema = z.object({
+  run_id: z.string().min(1),
+  origin_ref: z.string().min(1),
+  question: z.string().min(1),
+  remaining: z.number().int().positive(),
+  changed: z.boolean(),
 });
-export type QuestionWait=z.infer<typeof QuestionWaitSchema>;
+export type QuestionWait = z.infer<typeof QuestionWaitSchema>;
 // 本机只记作者尚未提交的输入、引用与阅读位置，动作资格来自作品当前查询。
-const ReadingPageSchema=z.object({
+const ReadingPageSchema = z.object({
   chapterTitle: z.string().optional(),
   profileEdit: CharacterProfileFieldsSchema.strict().optional(),
   volumePlan: VolumePlanSchema.optional(),
-  top:z.number().optional(),changeTop:z.number().optional(),
-  edit:z.union([z.string(),z.array(EditedProseItemSchema)]).optional(),
+  top: z.number().optional(),
+  changeTop: z.number().optional(),
+  edit: z.union([z.string(), z.array(EditedProseItemSchema)]).optional(),
 });
-export const ComposerDraftsSchema=z.object({
-  sessions:z.record(z.string(),z.object({
-    text:z.string().optional(),reading:z.string().optional(),material:MaterialReferenceSchema.optional(),
-    submittedTurnId:z.string().min(1).optional(),
-    replies:z.record(z.string(),z.string()).optional()
-  })),
-  pages:z.record(z.string(),ReadingPageSchema)
+export const ComposerDraftsSchema = z.object({
+  sessions: z.record(
+    z.string(),
+    z.object({
+      text: z.string().optional(),
+      reading: z.string().optional(),
+      material: MaterialReferenceSchema.optional(),
+      submittedTurnId: z.string().min(1).optional(),
+      replies: z.record(z.string(), z.string()).optional(),
+    }),
+  ),
+  pages: z.record(z.string(), ReadingPageSchema),
 });
-export type ComposerDrafts=z.infer<typeof ComposerDraftsSchema>;
-export type ReadingPage=z.infer<typeof ReadingPageSchema>;
+export type ComposerDrafts = z.infer<typeof ComposerDraftsSchema>;
+export type ReadingPage = z.infer<typeof ReadingPageSchema>;
 
-const ProseEditSchema = z.object({
-  artifact_ref: z.string().min(1),
-  source_turn_ref: z.string().min(1),
-  edited_content: z.string().min(1),
-  edited_chapter_title: z.string().min(1).optional(),
-}).strict();
+const ProseEditSchema = z
+  .object({
+    artifact_ref: z.string().min(1),
+    source_turn_ref: z.string().min(1),
+    edited_content: z.string().min(1),
+    edited_chapter_title: z.string().min(1).optional(),
+  })
+  .strict();
 export type ProseEdit = z.infer<typeof ProseEditSchema>;
 
 export const UserMessageSubmissionSchema = z
@@ -919,7 +984,7 @@ export const WorkStatsSchema = z.object({
   chapters_with_prose: FactCountSchema,
   drafts_total: FactCountSchema,
   drafts_accepted: FactCountSchema,
-  settings:FactCountSchema,
+  settings: FactCountSchema,
   characters: FactCountSchema,
   memory_items: FactCountSchema,
 });

@@ -160,8 +160,7 @@ UI 不得把 `next_action`、`action_type` 和按钮中文文案混成同一个�
 - 单选只限定本次动作目标。其他原件保留，各按自己的资格和选择决定去向。未处理不会自动列入「稍后决定」。
 - 若 action target 只指向整个 candidate set，则维持整组操作，不得用前端单选制造
   “只处理一项”的假象。
-- 该交互对应 Pencil 原型
-  `novel-studio.pen → 42§4-adoption-card-exclusive-choice (IIPsi)`。
+- 底部统一问答骨架对应 Pencil 原型 `novel-studio.pen → 41§3-workbench-default (WBd01)`；局部控件细节以 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md) 与真实 Tauri 窗口为准。
 
 人物原句修订沿 [VS-04](../contracts/VS-04-adoption-boundary-contract-pack.md) 的现行动作投影。原目标版本已变化时，当前卡片角标显示「待重新讨论」，暂缓和已结束时沿用各自的状态说明。保留原裁决状态，标明原提案中的档案内容与作者原句，说明档案变化且原句保留，提供「重新讨论」。仅按后端实际动作显示，保留已提供的暂放或恢复、舍弃等选择。只读仍见说明及原文，无写入入口。不得将原对照当作现行档案。
 
@@ -202,7 +201,7 @@ UI 不得把 `next_action`、`action_type` 和按钮中文文案混成同一个�
 7. **复用现有编辑状态**。扩展当前 `editDialog` 的内容形状，以明确模式区分原平串编辑与局部/整章正文共同使用的 item 列表；不新增平行编辑 store、持久草稿缓存或每 item 的 useState。目标、原候选快照、所有编辑值和 submitting/failed 归同一 Dialog 状态，退役独立的重复提交状态。生命周期与迟到结果约束见 `46` §6.1。
 8. **完整可达**。沿用现有 Dialog、textarea、按钮与主题样式；弹窗高度受视口约束，正文列表可滚动，标题、失败提示和统一操作区可达。焦点顺序按正文项顺序，不能因项数增加把保存按钮移到不可达的视口外。
 
-原型入口沿用 `novel-studio.pen` 的 `42§4-adoption-card-states (PZAVY)` 与 `46§9.8-quality-revision-ready (AH4WW)` / `46§9.8-quality-revision-comparison (ksNvT)`；`IIPsi` 表达独立 action 目标的单选，不是这里的多区域正文编辑。当前 Pencil 只有这些编辑入口，尚无独立编辑 Dialog 或多项编辑/失败画面；不得将入口原型声明为本交互已经完成像素或运行验收。
+核心空间位置对应 `novel-studio.pen` 的 `41§3-workbench-default (WBd01)`（底部操控坞统一问答与材料区）；历史 `PZAVY` / `IIPsi` / `AH4WW` / `ksNvT` 局部候选画板已随核心骨架收敛退役，实际交互与视觉交付以当前真实 Tauri 桌面窗口为准。
 
 ---
 

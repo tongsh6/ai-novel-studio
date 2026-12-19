@@ -1,9 +1,16 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 46§9.7-answer-mode (fQqI7)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { useCallback, useId, useState, type ReactNode } from "react";
 import type { AnswerProgress } from "../../lib/agentRunStateWire";
 import { validVolume } from "../../lib/manuscript";
-import { type AdoptionInboxEntry, type VolumePlan, type ProfileEdit, AuthorChoiceType, QuestionResponseKind, QuestionStatus } from "../../lib/schemas";
+import {
+  type AdoptionInboxEntry,
+  type VolumePlan,
+  type ProfileEdit,
+  AuthorChoiceType,
+  QuestionResponseKind,
+  QuestionStatus,
+} from "../../lib/schemas";
 import { ARCHIVE, COMMON, MATERIALS, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
 import type { WireTurnResult } from "../../lib/turnResultWire";
@@ -206,8 +213,13 @@ function CharacterContent({ original, draft, change }: NonNullable<AnswerProps["
   const profile = { ...original, ...draft };
   const roles = ARCHIVE.narrativeRoleLabels;
   if (!draft) {
-    const identity = [profile.role, profile.narrative_role && roles[profile.narrative_role],
-      ...(profile.aliases ?? [])].filter(Boolean).join(" · ");
+    const identity = [
+      profile.role,
+      profile.narrative_role && roles[profile.narrative_role],
+      ...(profile.aliases ?? []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <div className={styles.prose}>
         {identity && <div className={styles.identity}>{identity}</div>}
@@ -224,17 +236,35 @@ function CharacterContent({ original, draft, change }: NonNullable<AnswerProps["
           <label key={key} className={styles.field}>
             <span>{label}</span>
             {key === "narrative_role" ? (
-              <Select value={profile.narrative_role ?? ""} onChange={(event) => set(event.target.value || null)}>
+              <Select
+                value={profile.narrative_role ?? ""}
+                onChange={(event) => set(event.target.value || null)}
+              >
                 <option value="">{WORKBENCH.characterFieldEmpty}</option>
-                {Object.entries(roles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                {Object.entries(roles).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
               </Select>
             ) : key === "aliases" ? (
-              <Textarea rows={1} placeholder={MATERIALS.aliasesHint} value={profile.aliases?.join("\n") ?? ""}
-                onChange={(event) => set(event.target.value.split("\n"))} />
+              <Textarea
+                rows={1}
+                placeholder={MATERIALS.aliasesHint}
+                value={profile.aliases?.join("\n") ?? ""}
+                onChange={(event) => set(event.target.value.split("\n"))}
+              />
             ) : key === "summary" ? (
-              <Textarea rows={4} value={profile.summary ?? ""} onChange={(event) => set(event.target.value)} />
+              <Textarea
+                rows={4}
+                value={profile.summary ?? ""}
+                onChange={(event) => set(event.target.value)}
+              />
             ) : (
-              <Input value={typeof value === "string" ? value : ""} onChange={(event) => set(event.target.value)} />
+              <Input
+                value={typeof value === "string" ? value : ""}
+                onChange={(event) => set(event.target.value)}
+              />
             )}
           </label>
         );
@@ -250,30 +280,53 @@ function VolumeContent({ original, draft, changes, change }: NonNullable<AnswerP
     <div className={styles.plan}>
       <div className={styles.scope}>
         <span>{MATERIALS.planScope}</span>
-        {parts.some(([kind]) => kind === "prior") && <span className={styles.prior}>{MATERIALS.planEarlier}</span>}
-        {parts.some(([kind]) => kind === "current") && <span className={styles.current}>{MATERIALS.planLatest}</span>}
+        {parts.some(([kind]) => kind === "prior") && (
+          <span className={styles.prior}>{MATERIALS.planEarlier}</span>
+        )}
+        {parts.some(([kind]) => kind === "current") && (
+          <span className={styles.current}>{MATERIALS.planLatest}</span>
+        )}
       </div>
-      {draft && <label className={styles.field}>
-        <span>{MATERIALS.planTitle}</span>
-        <Input value={draft.title} onChange={(event) => change({ ...draft, title: event.target.value })} />
-      </label>}
+      {draft && (
+        <label className={styles.field}>
+          <span>{MATERIALS.planTitle}</span>
+          <Input
+            value={draft.title}
+            onChange={(event) => change({ ...draft, title: event.target.value })}
+          />
+        </label>
+      )}
       {plan.chapters.map((body, index) => {
         const title = MATERIALS.planChapter(index + 1);
-        if (draft) return (
-          <label key={index} className={styles.field}>
-            <span>{title}</span>
-            <Textarea rows={1} value={body} onChange={(event) => {
-              const chapters = [...draft.chapters];
-              chapters[index] = event.target.value;
-              change({ ...draft, chapters });
-            }} />
-          </label>
-        );
+        if (draft)
+          return (
+            <label key={index} className={styles.field}>
+              <span>{title}</span>
+              <Textarea
+                rows={1}
+                value={body}
+                onChange={(event) => {
+                  const chapters = [...draft.chapters];
+                  chapters[index] = event.target.value;
+                  change({ ...draft, chapters });
+                }}
+              />
+            </label>
+          );
         return (
           <div key={index} className={styles.chapter}>
             <span className={styles.number}>{title}</span>
-            <span>{changes?.[index]?.map(([kind, text], i) => kind === "same" ? text :
-              <span key={i} className={styles[kind]}>{text}</span>) ?? body}</span>
+            <span>
+              {changes?.[index]?.map(([kind, text], i) =>
+                kind === "same" ? (
+                  text
+                ) : (
+                  <span key={i} className={styles[kind]}>
+                    {text}
+                  </span>
+                ),
+              ) ?? body}
+            </span>
           </div>
         );
       })}
@@ -308,23 +361,35 @@ export function AgentRunAnswerPrompt({
   if (!question || question.status !== QuestionStatus.open) return null;
   const offer = new AnswerOffer(question, result.available_actions ?? [], waiting, progress);
   const prose = answer.prose;
-  const choiceFor = (type: "accept" | "discard") => offer.choices.find(({ action }) => question.options.some(
-    (o) => o.value === action.candidate_ref && o.candidate_effect?.action_type === type,
-  ))?.action;
+  const choiceFor = (type: "accept" | "discard") =>
+    offer.choices.find(({ action }) =>
+      question.options.some(
+        (o) => o.value === action.candidate_ref && o.candidate_effect?.action_type === type,
+      ),
+    )?.action;
   const accept = choiceFor("accept");
   const discard = choiceFor("discard");
-  const discuss = offer.choices.find(({ action }) => action.candidate_ref?.startsWith("discuss:"))?.action;
+  const discuss = offer.choices.find(({ action }) =>
+    action.candidate_ref?.startsWith("discuss:"),
+  )?.action;
   const profile = answer.profile;
   const outline = answer.outline;
   if ((prose || profile || outline) && accept && discuss) {
     const draft = outline?.draft ?? profile?.draft ?? prose?.draft;
     const editing = draft !== undefined;
-    const invalid = outline ? !validVolume(outline.draft ?? outline.original) : profile
-      ? !(profile.draft?.name ?? profile.original.name)?.trim()
-      : editing && (!prose?.draft?.trim() || (prose.chapter !== undefined && !prose.chapter.title.trim()));
-    const heading = outline ? MATERIALS.volumePlan(outline.original.title, outline.original.chapters.length) : prose?.chapter
-      ? editing ? MATERIALS.editChapter : MATERIALS.confirmChapter(prose.chapter.title)
-      : question.question;
+    const invalid = outline
+      ? !validVolume(outline.draft ?? outline.original)
+      : profile
+        ? !(profile.draft?.name ?? profile.original.name)?.trim()
+        : editing &&
+          (!prose?.draft?.trim() || (prose.chapter !== undefined && !prose.chapter.title.trim()));
+    const heading = outline
+      ? MATERIALS.volumePlan(outline.original.title, outline.original.chapters.length)
+      : prose?.chapter
+        ? editing
+          ? MATERIALS.editChapter
+          : MATERIALS.confirmChapter(prose.chapter.title)
+        : question.question;
     return (
       <div className={styles.prompt} role="group" aria-label={heading}>
         <div className={styles.material}>
@@ -332,12 +397,16 @@ export function AgentRunAnswerPrompt({
             <span className={styles.brief}>{heading}</span>
             <div className={styles.tools}>
               {selection && prose?.quote && prose.draft && !invalid && (
-                <Button size="sm" variant="ghost" disabled={answer.disabled}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={answer.disabled}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     if (prose.draft) prose.quote?.(selection, prose.draft);
                     setSelection(undefined);
-                  }}>
+                  }}
+                >
                   {MATERIALS.excerpt}
                 </Button>
               )}
@@ -347,40 +416,77 @@ export function AgentRunAnswerPrompt({
           {editing && prose?.chapter && (
             <label className={styles.field}>
               <span>{MATERIALS.chapterTitle}</span>
-              <Input value={prose.chapter.title} onChange={(event) => prose.chapter?.change(event.target.value)} />
+              <Input
+                value={prose.chapter.title}
+                onChange={(event) => prose.chapter?.change(event.target.value)}
+              />
             </label>
           )}
-          {outline ? <VolumeContent {...outline} /> : profile ? <CharacterContent {...profile} /> : prose && (editing ? (
-            <Textarea rows={8} aria-label={WORKBENCH.adoptionEditAriaLabel} value={prose.draft}
-              ref={observeSelection}
-              onChange={(event) => {
-                setSelection(undefined);
-                prose.change(event.target.value);
-              }} />
-          ) : <div className={styles.prose}>{prose.body}</div>)}
+          {outline ? (
+            <VolumeContent {...outline} />
+          ) : profile ? (
+            <CharacterContent {...profile} />
+          ) : (
+            prose &&
+            (editing ? (
+              <Textarea
+                rows={8}
+                aria-label={WORKBENCH.adoptionEditAriaLabel}
+                value={prose.draft}
+                ref={observeSelection}
+                onChange={(event) => {
+                  setSelection(undefined);
+                  prose.change(event.target.value);
+                }}
+              />
+            ) : (
+              <div className={styles.prose}>{prose.body}</div>
+            ))
+          )}
         </div>
         <div className={styles.choices} data-plan={!!outline}>
-          <Button className={styles.choice} size="sm" variant="secondary"
+          <Button
+            className={styles.choice}
+            size="sm"
+            variant="secondary"
             disabled={answer.disabled || accept.enabled === false || invalid}
-            onClick={() => answer.onAnswer(accept, accept.label, draft)}>
+            onClick={() => answer.onAnswer(accept, accept.label, draft)}
+          >
             {editing ? MATERIALS.confirmChanges : COMMON.confirm}
           </Button>
-          {!editing && <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || accept.enabled === false} onClick={() => {
-              if (outline) outline.change(outline.original);
-              else if (profile) profile.change({});
-              else prose?.change(prose.body);
-            }}>
-            {MATERIALS.editAndConfirm}
-          </Button>}
-          {discard && <Button className={styles.choice} size="sm" variant="secondary"
-            disabled={answer.disabled || discard.enabled === false}
-            onClick={() => answer.onAnswer(discard, discard.label)}>
-            {WORKBENCH.adoptionDiscard}
-          </Button>}
-          <Button className={styles.choice} size="sm" variant="secondary"
+          {!editing && (
+            <Button
+              className={styles.choice}
+              size="sm"
+              variant="secondary"
+              disabled={answer.disabled || accept.enabled === false}
+              onClick={() => {
+                if (outline) outline.change(outline.original);
+                else if (profile) profile.change({});
+                else prose?.change(prose.body);
+              }}
+            >
+              {MATERIALS.editAndConfirm}
+            </Button>
+          )}
+          {discard && (
+            <Button
+              className={styles.choice}
+              size="sm"
+              variant="secondary"
+              disabled={answer.disabled || discard.enabled === false}
+              onClick={() => answer.onAnswer(discard, discard.label)}
+            >
+              {WORKBENCH.adoptionDiscard}
+            </Button>
+          )}
+          <Button
+            className={styles.choice}
+            size="sm"
+            variant="secondary"
             disabled={answer.disabled || discuss.enabled === false || invalid}
-            onClick={() => answer.onAnswer(discuss, discuss.label, draft)}>
+            onClick={() => answer.onAnswer(discuss, discuss.label, draft)}
+          >
             {discuss.label}
           </Button>
         </div>

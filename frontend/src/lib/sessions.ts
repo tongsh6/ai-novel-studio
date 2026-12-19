@@ -1,7 +1,13 @@
 import { apiBaseUrl } from "./env";
 import { parseIncomingTurnResult, type WireTurnResult } from "./turnResultWire";
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
-import { QuestionWaitSchema,type QuestionWait, AdoptionInboxEntrySchema, type AdoptionInboxEntry, type AuthorEdit } from "./schemas";
+import {
+  QuestionWaitSchema,
+  type QuestionWait,
+  AdoptionInboxEntrySchema,
+  type AdoptionInboxEntry,
+  type AuthorEdit,
+} from "./schemas";
 import { WORKBENCH } from "./copy";
 
 export interface WorkSessionDto {
@@ -72,7 +78,7 @@ export interface WorkCreationOverview {
 export interface WorkspaceSessionSnapshot extends WorkspaceSessionTranscriptPage {
   work_overview: WorkCreationOverview;
   open_author_question_turn_results: WireTurnResult[];
-  question_wait?:QuestionWait|null;
+  question_wait?: QuestionWait | null;
   deliveries: AdoptionInboxEntry[];
 }
 
@@ -170,8 +176,9 @@ async function getSessionSnapshot(
   const snapshot = (await res.json()) as WorkspaceSessionSnapshot;
   return {
     ...snapshot,
-    question_wait:QuestionWaitSchema.nullish().parse(snapshot.question_wait),
-    open_author_question_turn_results:snapshot.open_author_question_turn_results.map(parseIncomingTurnResult),
+    question_wait: QuestionWaitSchema.nullish().parse(snapshot.question_wait),
+    open_author_question_turn_results:
+      snapshot.open_author_question_turn_results.map(parseIncomingTurnResult),
     deliveries: snapshot.deliveries.map((entry) => AdoptionInboxEntrySchema.parse(entry)),
   };
 }

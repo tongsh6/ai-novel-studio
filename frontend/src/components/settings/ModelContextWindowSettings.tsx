@@ -1,5 +1,4 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.10, 48-design-system-and-tokens.md §4; desktop §6.1
-// Prototype: novel-studio.pen → B85A1 / B85A2 / B85A3
 // Sole consumer: ProviderSettingsDialog.
 // Local presentation only: runtime facts and desktop saved facts remain separate.
 import { useEffect, useRef, useState } from "react";

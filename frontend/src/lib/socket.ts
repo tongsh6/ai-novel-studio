@@ -11,11 +11,18 @@ import {
   type MaterialReference,
   type AdoptionEdit,
   TocDataSchema,
-  ChapterContentSchema, PeopleSchema,CharacterPassagesSchema,MentionPageSchema,type MentionPage,
+  ChapterContentSchema,
+  PeopleSchema,
+  CharacterPassagesSchema,
+  MentionPageSchema,
+  type MentionPage,
   CandidateMaterialsSchema,
   type CandidateMaterials,
   WorkProfileSchema,
-  ProfileReceiptSchema, CoverReplySchema, type EditProfileAction, type ProfileChanges,
+  ProfileReceiptSchema,
+  CoverReplySchema,
+  type EditProfileAction,
+  type ProfileChanges,
   WorkStatsSchema,
   type TocData,
   type ChapterContent,
@@ -23,7 +30,11 @@ import {
   type WorkStats,
   type AgentRunState,
   type QuestionSkip,
-  WorkDecisionsReplySchema, WorkDecisionMutationSchema, type WorkDecisionAction, DecisionSourceSchema, MainOutlineSchema,
+  WorkDecisionsReplySchema,
+  WorkDecisionMutationSchema,
+  type WorkDecisionAction,
+  DecisionSourceSchema,
+  MainOutlineSchema,
   type AuthorActionResult,
   type UserMessageSubmission,
 } from "./schemas";
@@ -128,10 +139,15 @@ export async function pendingUserMessages(
 
 // 重连只查投递。应用没有确认同一份原话和编辑内容时，不代作者再次执行。
 export async function checkSubmission(channel: Channel, message: UserMessageSubmission) {
-  return readFact(channel, "get_submission_receipt", message, z.object({
-    turn_id: z.literal(message.turn_id),
-    action_status: z.enum(["received", "saved"]),
-  }));
+  return readFact(
+    channel,
+    "get_submission_receipt",
+    message,
+    z.object({
+      turn_id: z.literal(message.turn_id),
+      action_status: z.enum(["received", "saved"]),
+    }),
+  );
 }
 
 export async function reconcileOutbox(
@@ -233,11 +249,13 @@ function sameSubmission(saved: UserMessageSubmission, next: UserMessageSubmissio
 async function submitMessage(channel: Channel, next: UserMessageSubmission, draft?: MainDraft) {
   if (next.author_action || draft?.submittedTurnId) {
     const saved = await pendingUserMessages(next.work_id, next.session_id);
-    const prior = saved.find((entry) =>
-      !entry.delivery_status &&
-      (next.author_action ? entry.author_action?.action_id === next.author_action.action_id
-        : entry.turn_id === draft?.submittedTurnId) &&
-      sameSubmission(entry, next),
+    const prior = saved.find(
+      (entry) =>
+        !entry.delivery_status &&
+        (next.author_action
+          ? entry.author_action?.action_id === next.author_action.action_id
+          : entry.turn_id === draft?.submittedTurnId) &&
+        sameSubmission(entry, next),
     );
     if (prior) {
       // 只在作者再次提交且后端明确查无原输入时重发。不确定或冲突不能另发。
@@ -421,9 +439,12 @@ export function sendAuthorAction(
       : {}),
     ...(editedContent === undefined
       ? {}
-      : { payload: typeof editedContent === "string"
-          ? { edited_content: editedContent }
-          : { edited_items: editedContent } }),
+      : {
+          payload:
+            typeof editedContent === "string"
+              ? { edited_content: editedContent }
+              : { edited_items: editedContent },
+        }),
   });
   if (!command.success) return Promise.reject(command.error);
   if (signal?.aborted || channel.state !== "joined")

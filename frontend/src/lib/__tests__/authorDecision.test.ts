@@ -62,7 +62,19 @@ function snapshot(
       before_id: null,
       after_id: null,
     },
-    work_overview: { title: "测试作品", genre: null, profile_configured: false, volumes: 0, volume_positions: 0, chapters: 0, chapter_positions: 0, unknown_volume_positions: 0, chapters_with_prose: 0, characters: 0, memory_items: 0 },
+    work_overview: {
+      title: "测试作品",
+      genre: null,
+      profile_configured: false,
+      volumes: 0,
+      volume_positions: 0,
+      chapters: 0,
+      chapter_positions: 0,
+      unknown_volume_positions: 0,
+      chapters_with_prose: 0,
+      characters: 0,
+      memory_items: 0,
+    },
     open_author_question_turn_results: [],
     deliveries: entries,
   };
@@ -150,7 +162,15 @@ function setup() {
     controller = new AbortController(),
     editedContent?: AdoptionEdit,
     discussionSubmissionId?: string,
-  ) => submitAuthorDecision(client, scope, a, editedContent, controller.signal, discussionSubmissionId);
+  ) =>
+    submitAuthorDecision(
+      client,
+      scope,
+      a,
+      editedContent,
+      controller.signal,
+      discussionSubmissionId,
+    );
   return {
     w,
     client,
@@ -171,18 +191,31 @@ const ack = (status: "adopted" | "discarded" | "corrected") => ({
 describe("author decision wait follows real scoped facts", () => {
   it("receives a dialogue handoff without treating the still-pending candidate as adopted", async () => {
     const { w, start } = setup();
-    const result = start({
-      ...action("a"), discussion_reason: "formal_context_basis_changed", changed_scopes: ["rules"],
-    }, new AbortController(), undefined, "message-review");
+    const result = start(
+      {
+        ...action("a"),
+        discussion_reason: "formal_context_basis_changed",
+        changed_scopes: ["rules"],
+      },
+      new AbortController(),
+      undefined,
+      "message-review",
+    );
     expect(w.actionFrames()[0].payload).toMatchObject({
       action: {
-        action_type: "accept", target_ref: "a", discussion_submission_id: "message-review",
+        action_type: "accept",
+        target_ref: "a",
+        discussion_submission_id: "message-review",
         discussion_reason: "formal_context_basis_changed",
       },
     });
     w.reply(0, "ok", {
-      received: true, action_status: "discussion_started", duplicate: false,
-      receipt_id: "message-review", turn_id: "message-review", run_id: "run-review",
+      received: true,
+      action_status: "discussion_started",
+      duplicate: false,
+      receipt_id: "message-review",
+      turn_id: "message-review",
+      run_id: "run-review",
     });
     expect(await result).toEqual({
       notice: WORKBENCH.adoptionDiscussionStarted,
@@ -194,17 +227,27 @@ describe("author decision wait follows real scoped facts", () => {
   it("preserves actual edited bytes and handoff identity on an edited adoption", async () => {
     const { w, start } = setup();
     const edited = "作者实际修改。\r\n\r\n保留段落。 ";
-    const result = start(action("a", "edit_then_accept"), new AbortController(), edited, "message-edited");
+    const result = start(
+      action("a", "edit_then_accept"),
+      new AbortController(),
+      edited,
+      "message-edited",
+    );
     expect(w.actionFrames()[0].payload).toMatchObject({
       action: {
-        action_type: "edit_then_accept", target_ref: "a",
+        action_type: "edit_then_accept",
+        target_ref: "a",
         discussion_submission_id: "message-edited",
         payload: { edited_content: edited },
       },
     });
     w.reply(0, "ok", {
-      received: true, action_status: "discussion_started", duplicate: false,
-      receipt_id: "message-edited", turn_id: "message-edited", run_id: "run-edited",
+      received: true,
+      action_status: "discussion_started",
+      duplicate: false,
+      receipt_id: "message-edited",
+      turn_id: "message-edited",
+      run_id: "run-edited",
     });
     expect(await result).toEqual({
       notice: WORKBENCH.adoptionDiscussionStarted,
@@ -214,12 +257,21 @@ describe("author decision wait follows real scoped facts", () => {
   });
 
   it.each([
-    ["整段", true], ["局部", true], ["整段", false], ["局部", false],
+    ["整段", true],
+    ["局部", true],
+    ["整段", false],
+    ["局部", false],
   ] as const)("重连核对%s修改与实际提交是否相同（%s），不重发", async (kind, same) => {
     const { w, start, setServer, client } = setup();
-    const edited = kind === "整段" ? "她倚着桥栏。\r\n\r\n风停了。 " :
-      [{ item_id: "one", body: "她倚着桥栏。" }, { item_id: "two", body: "" }];
-    const payload = typeof edited === "string" ? { edited_content: edited } : { edited_items: edited };
+    const edited =
+      kind === "整段"
+        ? "她倚着桥栏。\r\n\r\n风停了。 "
+        : [
+            { item_id: "one", body: "她倚着桥栏。" },
+            { item_id: "two", body: "" },
+          ];
+    const payload =
+      typeof edited === "string" ? { edited_content: edited } : { edited_items: edited };
     const command = action("a", "discuss_candidate");
     const result = start(command, new AbortController(), edited, "talk-about-edit");
     expect(w.actionFrames()[0].payload).toMatchObject({
@@ -228,17 +280,28 @@ describe("author decision wait follows real scoped facts", () => {
     w.disconnect();
     await Promise.resolve();
     const current = snapshot();
-    current.transcript = [{
-      id: "edited-discussion", turn_id: "talk-about-edit", submission_id: "talk-about-edit",
-      role: "user", text: "带着修改讨论", agent_run_id: "run-edit", turn_result: null,
-      author_adoption_intent: {
-        candidate_ref: "artifact:a", source_turn_ref: command.source_turn_ref,
-        action_id: command.action_id, action_type: "discuss_candidate",
-        author_edit: same ? payload : typeof edited === "string"
-          ? { edited_content: edited.trim() }
-          : { edited_items: [{ ...edited[0], body: "她离开了桥栏。" }, edited[1]] },
+    current.transcript = [
+      {
+        id: "edited-discussion",
+        turn_id: "talk-about-edit",
+        submission_id: "talk-about-edit",
+        role: "user",
+        text: "带着修改讨论",
+        agent_run_id: "run-edit",
+        turn_result: null,
+        author_adoption_intent: {
+          candidate_ref: "artifact:a",
+          source_turn_ref: command.source_turn_ref,
+          action_id: command.action_id,
+          action_type: "discuss_candidate",
+          author_edit: same
+            ? payload
+            : typeof edited === "string"
+              ? { edited_content: edited.trim() }
+              : { edited_items: [{ ...edited[0], body: "她离开了桥栏。" }, edited[1]] },
+        },
       },
-    }];
+    ];
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
@@ -258,7 +321,9 @@ describe("author decision wait follows real scoped facts", () => {
     });
     expect(w.actionFrames()[0].payload).not.toHaveProperty("action.discussion_submission_id");
     w.reply(0, "ok", {
-      received: true, action_status: "discussion_required", duplicate: false,
+      received: true,
+      action_status: "discussion_required",
+      duplicate: false,
       receipt_id: "receipt-deferred",
     });
     expect(await result).toEqual({
@@ -274,15 +339,23 @@ describe("author decision wait follows real scoped facts", () => {
     w.disconnect();
     await Promise.resolve();
     const current = snapshot();
-    current.transcript = [{
-      id: "author-row", turn_id: "message-review", submission_id: "message-review",
-      agent_run_id: "run-review", role: "user", text: "【候选操作】采纳：旧稿",
-      author_adoption_intent: {
-        candidate_ref: "artifact:a", source_turn_ref: "turn:a",
-        action_id: "accept:a", action_type: "accept",
+    current.transcript = [
+      {
+        id: "author-row",
+        turn_id: "message-review",
+        submission_id: "message-review",
+        agent_run_id: "run-review",
+        role: "user",
+        text: "【候选操作】采纳：旧稿",
+        author_adoption_intent: {
+          candidate_ref: "artifact:a",
+          source_turn_ref: "turn:a",
+          action_id: "accept:a",
+          action_type: "accept",
+        },
+        turn_result: null,
       },
-      turn_result: null,
-    }];
+    ];
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
@@ -299,11 +372,17 @@ describe("author decision wait follows real scoped facts", () => {
     w.disconnect();
     await Promise.resolve();
     const current = snapshot();
-    current.transcript = [{
-      id: "unrelated-row", turn_id: "message-review", submission_id: "message-review",
-      agent_run_id: "unrelated-run", role: "user", text: "普通作者消息",
-      turn_result: null,
-    }];
+    current.transcript = [
+      {
+        id: "unrelated-row",
+        turn_id: "message-review",
+        submission_id: "message-review",
+        agent_run_id: "unrelated-run",
+        role: "user",
+        text: "普通作者消息",
+        turn_result: null,
+      },
+    ];
     setServer(current);
     w.rejoin();
     await refreshSessionFacts(client, "w1");
@@ -408,80 +487,83 @@ describe("author decision wait follows real scoped facts", () => {
     ["directory_first", false, WORKBENCH.structureCorrectionUnavailable],
     ["disconnected", false, WORKBENCH.structureCorrectionUnavailable],
     ["disconnected", true, WORKBENCH.structureCorrectionUnknown],
-  ] as const)("移除空章后依据回执 %s 和原动作是否可用 %s 给出反馈", async (reply, offered, notice) => {
-    const { w, client, start } = setup();
-    const correction: StructureCorrectionAction = {
-      action_id: "correct:c1",
-      action_type: "remove_empty_chapter",
-      target_ref: "chapter:c1",
-      work_id: "w1",
-      payload: { slot_ref: "slot:chapter:p1", owner_ref: "volume:v1", binding_revision: 1 },
-    };
-    const initial: TocData = {
-      work_id: "w1",
-      work_title: "作品",
-      total_word_count: 0,
-      known_chapter_positions: 1,
-      unknown_volume_positions: 0,
-      volumes: [
-        {
-          id: "v1",
-          slot_ref: "slot:volume:v1",
-          occupancy: "occupied",
-          children_known: true,
-          title: "卷",
-          position_label: "第1卷",
-          seq: 1,
-          blueprint_text: "",
-          chapters: [
-            {
-              id: "c1",
-              slot_ref: "slot:chapter:p1",
-              volume_ref: "volume:v1",
-              occupancy: "occupied",
-              title: "空章",
-              position_label: "第1章",
-              seq: 1,
-              local_seq: 1,
-              chapter_seq_complete: true,
-              word_count: 0,
-              has_prose: false,
-              summary: null,
-              plan_text: "",
-              available_actions: [correction],
-            },
-          ],
-        },
-      ],
-    };
-    const options = workTocQuery(w.channel, "w1");
-    w.setToc(initial);
-    client.setQueryData(options.queryKey, initial);
-    const observer = new QueryObserver(client, options);
-    cleanup.push(observer.subscribe(() => {}));
-    const result = start(correction);
-    if (!offered) {
-      w.setToc({
-        ...initial,
-        known_chapter_positions: 0,
-        volumes: [{ ...initial.volumes[0], chapters: [] }],
-      });
-    }
-    if (reply === "corrected") {
-      w.reply(0, "ok", ack("corrected"));
-    } else if (reply === "slot_binding_stale") {
-      w.reply(0, "error", { reason: reply });
-    } else if (reply === "directory_first") {
-      // 目录通知可能先于操作回执。已结束的等待不能再被迟到的回执改成成功。
-      await refreshWorkFacts(client, "w1");
-      w.reply(0, "ok", ack("corrected"));
-    } else {
-      w.disconnect();
-      await Promise.resolve();
-      w.rejoin();
-      await refreshWorkFacts(client, "w1");
-    }
-    expect(await result).toEqual({ notice, followDiscussion: false });
-    expect(w.actionFrames()).toHaveLength(1);
-  });
+  ] as const)(
+    "移除空章后依据回执 %s 和原动作是否可用 %s 给出反馈",
+    async (reply, offered, notice) => {
+      const { w, client, start } = setup();
+      const correction: StructureCorrectionAction = {
+        action_id: "correct:c1",
+        action_type: "remove_empty_chapter",
+        target_ref: "chapter:c1",
+        work_id: "w1",
+        payload: { slot_ref: "slot:chapter:p1", owner_ref: "volume:v1", binding_revision: 1 },
+      };
+      const initial: TocData = {
+        work_id: "w1",
+        work_title: "作品",
+        total_word_count: 0,
+        known_chapter_positions: 1,
+        unknown_volume_positions: 0,
+        volumes: [
+          {
+            id: "v1",
+            slot_ref: "slot:volume:v1",
+            occupancy: "occupied",
+            children_known: true,
+            title: "卷",
+            position_label: "第1卷",
+            seq: 1,
+            blueprint_text: "",
+            chapters: [
+              {
+                id: "c1",
+                slot_ref: "slot:chapter:p1",
+                volume_ref: "volume:v1",
+                occupancy: "occupied",
+                title: "空章",
+                position_label: "第1章",
+                seq: 1,
+                local_seq: 1,
+                chapter_seq_complete: true,
+                word_count: 0,
+                has_prose: false,
+                summary: null,
+                plan_text: "",
+                available_actions: [correction],
+              },
+            ],
+          },
+        ],
+      };
+      const options = workTocQuery(w.channel, "w1");
+      w.setToc(initial);
+      client.setQueryData(options.queryKey, initial);
+      const observer = new QueryObserver(client, options);
+      cleanup.push(observer.subscribe(() => {}));
+      const result = start(correction);
+      if (!offered) {
+        w.setToc({
+          ...initial,
+          known_chapter_positions: 0,
+          volumes: [{ ...initial.volumes[0], chapters: [] }],
+        });
+      }
+      if (reply === "corrected") {
+        w.reply(0, "ok", ack("corrected"));
+      } else if (reply === "slot_binding_stale") {
+        w.reply(0, "error", { reason: reply });
+      } else if (reply === "directory_first") {
+        // 目录通知可能先于操作回执。已结束的等待不能再被迟到的回执改成成功。
+        await refreshWorkFacts(client, "w1");
+        w.reply(0, "ok", ack("corrected"));
+      } else {
+        w.disconnect();
+        await Promise.resolve();
+        w.rejoin();
+        await refreshWorkFacts(client, "w1");
+      }
+      expect(await result).toEqual({ notice, followDiscussion: false });
+      expect(w.actionFrames()).toHaveLength(1);
+    },
+  );
 });

@@ -47,7 +47,7 @@ jobs:
           MIX_ENV=test mix test --exclude slow
 
   frontend:
-    name: Frontend (typecheck + lint + test + build)
+    name: Frontend (format + typecheck + lint + test + build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -66,6 +66,7 @@ jobs:
           node-version: "24"
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test -- --run

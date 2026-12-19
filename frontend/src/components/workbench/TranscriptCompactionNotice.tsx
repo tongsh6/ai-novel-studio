@@ -1,5 +1,4 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.9, 47-ui-copy-guidelines.md §7.9, 48-design-system-and-tokens.md §3
-// Prototype: novel-studio.pen → 46§9.9-transcript-compaction-inline (fjkkm), 46§9.9-transcript-compaction-expanded (AYpEe)
 import { Archive, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import styles from "./TranscriptCompactionNotice.module.css";

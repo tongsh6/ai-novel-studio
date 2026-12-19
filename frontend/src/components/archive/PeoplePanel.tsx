@@ -1,5 +1,5 @@
 // Design: docs/design/ui/43-structure-panel.md §5.2、48-design-system-and-tokens.md §4
-// Prototype: novel-studio.pen → 43§5.2 查人物与原文（wxnp9）、人物小传与经历（YuHsU）
+// Prototype: novel-studio.pen → 43§5-archive-panels (wxnp9)
 import { useState, useRef, useLayoutEffect } from "react";
 import { ArrowLeft, ChevronRight, Search, Users, X } from "lucide-react";
 import type { DraftSelection, PeopleScope, PeopleView } from "../../hooks/usePeople";

@@ -15,11 +15,11 @@ frontend/src/
 │   └── base.css             # Reset、焦点环、滚动条、reduced-motion 全局基线
 ├── components/
 │   ├── ui/                  # 基础 UI 原语（Button/Dialog/DropdownMenu/Input/Tabs/Badge/Banner/EmptyState）
-│   ├── workbench/           # 主工作台业务组件（顶栏、会话弹层、消息时间线、候选卡、底部操控坞、作品弹窗）
-│   ├── archive/             # 右侧作品档案面板及分栏子组件（概览、目录、人物、设定与伏笔、待采纳）
+│   ├── workbench/           # 主工作台业务组件（顶栏、会话弹层、消息时间线、底部问答、原稿阅读、操控坞、作品弹窗）
+│   ├── archive/             # 右侧作品档案面板及分栏子组件（概览、目录、人物与正文检索、设定与伏笔、创作决策）
 │   ├── reading/             # 阅读模式业务组件（顶栏、目录侧栏、章节阅读画布）
 │   ├── settings/            # 模型服务设置弹窗与上下文窗口高级配置
-│   └── shared/              # 跨空间共享业务组件（MarkdownText、ExportBookDialog）
+│   └── shared/              # 跨空间共享业务组件（MarkdownText、ExportBookDialog、AdoptionCards/Editor/DecisionInbox、CandidateMaterialDisclosure、WorkDecisions）
 ├── hooks/                   # 业务连接、实时运行流、快捷键、全书导出等自定义 Hook
 └── lib/                     # 纯协议与数据层（socket、schemas、queries、store、copy、env、export）
 ```
@@ -70,14 +70,14 @@ import styles from "./AdoptionCard.module.css";
 
 | 状态类别 | 唯一承载 | 规范约束 |
 | --- | --- | --- |
-| **服务端持久业务事实**（作品列表、会话与消息分页、待采纳候选、作品档案、阅读投影） | **TanStack Query** | Query key 绑定真实业务身份（`workId`、`sessionId`、`chapterId`）；请求函数透传 `AbortSignal`；Channel `session_facts_changed` 只触发对应 scoped Query 失效重读，不手工拼接本地历史账本 |
+| **服务端持久业务事实**（作品列表、会话与消息分页、创作决策与待采纳稿件、作品档案、阅读投影） | **TanStack Query** | Query key 绑定真实业务身份（`workId`、`sessionId`、`chapterId`）；请求函数透传 `AbortSignal`；Channel `session_facts_changed` 只触发对应 scoped Query 失效重读，不手工拼接本地历史账本 |
 | **单主 Agent 实时运行视图**（当前活跃 run 状态、有序活动摘要、流式生成片段） | **Channel 绑定的实时 Hook**（`useAgentRuntime`） | 严格归属当前已 join 的 `Channel` 实例；切换作品/会话或重连时随旧实例自动失效；已提交事实落库后自然接替临时流式片段 |
 | **全局界面导航与本地交互草稿**（当前空间 `mode`、`workId`、`readingChapterId`、活跃 `connection`、输入框未发草稿、抽屉/弹窗开关） | **Zustand (`lib/store.ts`) / 组件局部 `useState`** | Zustand 只存跨顶层空间共享的最小导航与连接引用；未发送输入草稿按 `[workId, sessionId]` 作用域隔离保存，切换会话不串台、不丢失 |
 
 ### 组件职责边界
 
 - **基础原语组件（`components/ui/*`）**：纯受控/无头包装展示，零业务耦合。
-- **业务展示子组件**：接收明确类型化的 props 与事件回调，不直接持有 `Channel` 实例发请求。
+- **业务展示子组件**：接收明确类型化的 props 与事件回调，不直接持有 `Channel` 实例发写命令；自包含的按需只读面板（如 `CandidateMaterialDisclosure`、`WorkOverview`、`ProseMentions`、`WorkDecisions`）可直接绑定带真实业务身份的 scoped `useQuery`，但不得把服务端数据复制进本地可变 state。
 - **容器组件与领域 Hook（`hooks/*`）**：收拢 Channel 订阅、Query 编排、命令发送与错误转译，单个容器文件只承担清晰的布局组装职责（遵循 [03 — 模块边界 §3.2](03-module-boundaries.md)「一个模块一个变更理由」）。
 
 ---
@@ -95,7 +95,7 @@ import styles from "./AdoptionCard.module.css";
 
 ## 7.6 文案集中管理与设计追溯
 
-1. **文案收口 `lib/copy.ts`**：所有面向作者可见的按钮标签、占位符、空态引导、错误提示与状态徽标文本统一收口至 `frontend/src/lib/copy.ts`（按 `COMMON`、`WORKBENCH`、`ARCHIVE`、`READING`、`SETTINGS` 分组），遵循 [`../design/ui/47-ui-copy-guidelines.md`](../design/ui/47-ui-copy-guidelines.md)，不向用户直接暴露内部英文枚举或 reason code，禁止在 TSX 中散落硬编码中文文案。
+1. **文案收口 `lib/copy.ts`**：所有面向作者可见的按钮标签、占位符、空态引导、错误提示与状态徽标文本统一收口至 `frontend/src/lib/copy.ts`（按 `COMMON`、`MATERIALS`、`WORKBENCH`、`PROFILE`、`WORK_DECISIONS`、`ARCHIVE`、`PEOPLE`、`READING`、`SETTINGS` 分组），遵循 [`../design/ui/47-ui-copy-guidelines.md`](../design/ui/47-ui-copy-guidelines.md)，不向用户直接暴露内部英文枚举或 reason code，禁止在 TSX 中散落硬编码中文文案。
 2. **组件头部设计追溯注释**：
    - 基础原语组件（`components/ui/*`）顶部标注：
      ```ts
@@ -103,8 +103,8 @@ import styles from "./AdoptionCard.module.css";
      ```
    - 业务画面组件顶部标注对应的 UI 设计章节（若有对应 Pencil 关键画板则一并标注）：
      ```ts
-     // Design: docs/design/ui/42-card-system.md §3, 48-design-system-and-tokens.md §5
-     // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+     // Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
+     // Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
      ```
 
 ---
@@ -113,7 +113,7 @@ import styles from "./AdoptionCard.module.css";
 
 1. **直接产品行为测试**：遵循项目最高工程约束（禁止测试的测试、禁止无现实依据的过度防御测试）。
    - 纯转换、wire 解析、状态投影与查询键逻辑在 `frontend/src/lib/__tests__/` 中用 Vitest 直接验证；
-   - 具备独立交互状态判据的业务组件用 Vitest + Testing Library 验证真实用户可见语义与回调因果，不为纯样式类名或第三方 Radix 内部行为编写冗余快照测试。
+   - 具备独立交互状态判据的业务组件用 Vitest（配合 `react-dom/server` `renderToStaticMarkup`）验证真实用户可见语义与回调因果，不为纯样式类名或第三方 Radix 内部行为编写冗余快照测试。
 2. **提交前必跑门禁**：
    ```bash
    cd frontend && pnpm check && pnpm build

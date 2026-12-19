@@ -1,9 +1,20 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
-import {ProfileKey, type AuthorEdit, type ChangedScope, type CreationTarget, type WorkProfile, type WorkStats} from "./schemas";
+import {
+  ProfileKey,
+  type AuthorEdit,
+  type ChangedScope,
+  type CreationTarget,
+  type WorkProfile,
+  type WorkStats,
+} from "./schemas";
 
 const scopeNames: Record<ChangedScope, string> = {
-  prose: "正文", profile: "作品概况", characters: "人物档案", rules: "设定",
-  foreshadowing: "伏笔与剧情事实", outline: "大纲",
+  prose: "正文",
+  profile: "作品概况",
+  characters: "人物档案",
+  rules: "设定",
+  foreshadowing: "伏笔与剧情事实",
+  outline: "大纲",
 };
 
 export function profileValue(field: string, value: unknown): string | null {
@@ -19,19 +30,21 @@ export function bookPlanSummary(profile: WorkProfile, stats: WorkStats): string 
   if (profile.planned_volumes != null)
     details.push(`预计 ${profile.planned_volumes} 卷，已有 ${stats.volumes} 卷`);
   if (profile.target_length != null)
-    details.push(`目标 ${profileValue(ProfileKey.target_length, profile.target_length)}，正文 ${profileValue(ProfileKey.target_length, stats.words_total)}`);
+    details.push(
+      `目标 ${profileValue(ProfileKey.target_length, profile.target_length)}，正文 ${profileValue(ProfileKey.target_length, stats.words_total)}`,
+    );
   if (profile.serial_form) details.push(profile.serial_form);
   return details.join(" · ");
 }
 
-function deliveryTime(value: string, seconds=true): string {
+function deliveryTime(value: string, seconds = true): string {
   return new Date(value).toLocaleString("zh-CN", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    second: seconds?"2-digit":undefined,
+    second: seconds ? "2-digit" : undefined,
     hourCycle: "h23",
   });
 }
@@ -63,11 +76,24 @@ export const COMMON = {
 } as const;
 
 export const MATERIALS = {
-  original:"查看原稿", originals:(count:number)=>`查看原稿（${count}）`, shrink:"收起原稿", close:"关闭", read:"全文", change:"看改动",
-  version:(n:number)=>"第"+n+"稿", draft:"正文稿", quote:"引用", excerpt:"引用选段", remove:"取消引用",
-  readOnly:"仅查证", finalEdit:"查看手改正文", origin:"查看交付原文", scroll:"稿件正文", compare:"选择对照稿",
-  unchanged:"这两稿的正文相同。",
-  unavailable:"引用的稿件已变更。请取消引用或重新选择，输入已保留。",
+  original: "查看原稿",
+  originals: (count: number) => `查看原稿（${count}）`,
+  shrink: "收起原稿",
+  close: "关闭",
+  read: "全文",
+  change: "看改动",
+  version: (n: number) => "第" + n + "稿",
+  draft: "正文稿",
+  quote: "引用",
+  excerpt: "引用选段",
+  remove: "取消引用",
+  readOnly: "仅查证",
+  finalEdit: "查看手改正文",
+  origin: "查看交付原文",
+  scroll: "稿件正文",
+  compare: "选择对照稿",
+  unchanged: "这两稿的正文相同。",
+  unavailable: "引用的稿件已变更。请取消引用或重新选择，输入已保留。",
   editAndConfirm: "修改后确认",
   confirmChanges: "确认修改",
   chapterTitle: "章名",
@@ -85,8 +111,8 @@ export const MATERIALS = {
   sendEdit: "随这条消息发送当前手改",
   edited: "手改版",
   composerLabel: "主对话输入",
-  questionUnavailable:"原稿尚未加载完整，暂时无法答复。",
-  saveFailed:"本机保存失败，请先保留手改和未发送的内容。",
+  questionUnavailable: "原稿尚未加载完整，暂时无法答复。",
+  saveFailed: "本机保存失败，请先保留手改和未发送的内容。",
 } as const;
 
 export const WORKBENCH = {
@@ -200,11 +226,26 @@ export const WORKBENCH = {
   continueWelcomeTitle: (workTitle: string) => `继续《${workTitle}》的创作`,
   welcomeDescription:
     "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。需要你决定时可以直接回答，也可以先放一放。正式改稿由你确认。",
-  hasCreativeAssets: (overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number }) =>
-    overview.profile_configured || overview.volume_positions > 0 || overview.chapter_positions > 0 ||
-    overview.characters > 0 || overview.memory_items > 0,
+  hasCreativeAssets: (overview: {
+    profile_configured: boolean;
+    volume_positions: number;
+    chapter_positions: number;
+    characters: number;
+    memory_items: number;
+  }) =>
+    overview.profile_configured ||
+    overview.volume_positions > 0 ||
+    overview.chapter_positions > 0 ||
+    overview.characters > 0 ||
+    overview.memory_items > 0,
   sessionStarterPrompts: (
-    overview: { profile_configured: boolean; volume_positions: number; chapter_positions: number; characters: number; memory_items: number } | null,
+    overview: {
+      profile_configured: boolean;
+      volume_positions: number;
+      chapter_positions: number;
+      characters: number;
+      memory_items: number;
+    } | null,
   ) => {
     const hasAssets = overview && WORKBENCH.hasCreativeAssets(overview);
     if (!overview || hasAssets) {
@@ -225,7 +266,8 @@ export const WORKBENCH = {
   adoptionEditedNotice: "该候选已修改后采纳，实际内容见最新记录。",
   adoptionDiscardedNotice: "已舍弃该候选。",
   adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
-  adoptionDiscussionRequired: "这份稿需要先讨论，尚未采纳。等当前对话空闲、处理好未发草稿后，可以再试。",
+  adoptionDiscussionRequired:
+    "这份稿需要先讨论，尚未采纳。等当前对话空闲、处理好未发草稿后，可以再试。",
   discussionBusy: "这轮创作结束后可以再讨论，不会自动发送。",
   discussionWaiting: "助手在等你回答下方的问题。这轮结束后可以再讨论。",
   discussionHasDraft: "输入框里还有未发的内容。处理好后再讨论。",
@@ -235,10 +277,12 @@ export const WORKBENCH = {
   contextChanged: (scopes: ChangedScope[]) =>
     `从构思这版到现在，${scopes.map((scope) => scopeNames[scope]).join("、")}有了变化。先讨论一下是否还合适。`,
   submittedEdit: (edit: AuthorEdit) => {
-    const body = "edited_content" in edit
-      ? edit.edited_content
-      : edit.edited_items.map((item, index) =>
-          `修改内容 ${index + 1}\n${item.body || "（删除分隔）"}`).join("\n\n");
+    const body =
+      "edited_content" in edit
+        ? edit.edited_content
+        : edit.edited_items
+            .map((item, index) => `修改内容 ${index + 1}\n${item.body || "（删除分隔）"}`)
+            .join("\n\n");
     return "【作者实际编辑内容】\n" + body;
   },
   adoptionDiscussionStarted: "已将该候选及你的处理意愿带入对话，尚未采纳。",
@@ -252,34 +296,17 @@ export const WORKBENCH = {
   adoptionEditAriaLabel: "编辑候选内容",
   adoptionCancelEdit: "取消编辑",
   adoptionSaveAndAccept: "保存修改并采纳",
-  adoptionAccept: "采纳",
   adoptionDiscussCandidate: "重新讨论",
   adoptionOccupiedReference: "历史参考 · 尚未采纳",
   fulfilled: "已随创作采纳",
   fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
   fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
-  adoptionClosed: "事项已结束 · 原稿保留",
   adoptionClosedNotice: "选中的旧稿已收进历史，仍可查看和重新讨论。",
-  closeOriginal: "收起这份旧稿",
-  originalAfterAdoption: (title: string, excerpt: string) =>
-    `新方案已采纳。可把旧稿《${title}》收进历史。${excerpt ? "「" + excerpt + "」" : ""}`,
-  originalsAfterAdoption: (count: number) => `这版已采纳。之前的 ${count} 份旧稿可以留着比较，也可以收进历史。`,
-  reviewOriginals: (count: number) => `查看旧稿（${count}）`,
-  originalSelection: "把哪些旧稿收进历史？",
-  originalSelectionHint: "这里只列出这一版的前稿。收起后仍能查阅原文，没选的和其他写法留在原处。",
-  keepOriginals: "先留着",
-  confirmOriginals: (count: number) => count ? `收起选中的 ${count} 份` : "收起选中的旧稿",
   discussionSource: (title: string) => `讨论《${title}》时提出，单独考虑`,
   comparisonSource: (title: string) => `可对照《${title}》的另一稿`,
-  joinRevision: "一起比较",
-  separateRevision: "单独考虑",
   joinedRevision: "已放到同一组比较。每一稿都还在，可以分别决定。",
   separatedRevision: "这条写法已单独列出，原文和其他稿件都没有改动。",
   branchCount: (count: number) => `从同一稿改出的 ${count} 种写法`,
-  adoptionCloseWith: (title: string, deliveredAt: string) =>
-    `以《${title}》（${deliveryTime(deliveredAt)}）结束原事项`,
-  adoptionClosedEffect: (title: string, deliveredAt: string) =>
-    `你已选择已采纳方案《${title}》（${deliveryTime(deliveredAt)} 交付）结束此事项。原稿尚未采纳，仍可重新讨论。`,
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
@@ -299,12 +326,16 @@ export const WORKBENCH = {
   discussionReasons: {
     formal_context_basis_changed: "作品有了变化。先讨论一下这份稿是否还合适。",
     formal_context_basis_unknown: "还不能确认这份稿是否适用于现在的作品，可以先和助手核对。",
-    prose_base_changed: "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
+    prose_base_changed:
+      "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
     work_decision_changed: "这份稿采用的取舍已变。原稿已保留，可以对照现在的想法重新讨论。",
-    work_profile_review_required: "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
+    work_profile_review_required:
+      "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
     setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
-    setting_revision_target_changed: "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
-    character_revision_target_changed: "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
+    setting_revision_target_changed:
+      "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
+    character_revision_target_changed:
+      "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
   },
   characterAtProposal: "提案时的档案",
   characterOriginalWords: "你的原句",
@@ -458,9 +489,9 @@ export const WORKBENCH = {
   workProfileFields: [
     ["title", "书名"],
     ["genre", "题材"],
-    ["tags","标签"],
-    ["style_summary","写作风格"],
-    ["synopsis","作品简介"],
+    ["tags", "标签"],
+    ["style_summary", "写作风格"],
+    ["synopsis", "作品简介"],
     ["core_selling_point", "核心卖点"],
     ["premise", "前提"],
     ["theme", "主题"],
@@ -534,8 +565,6 @@ export const WORKBENCH = {
   authorQuestionOptional: "可稍后回答",
   authorQuestionAnswerModeOnlyChoices: "请选择上方选项。",
   authorQuestionReplyLabel: "回复此问题",
-  authorQuestionResume: "回答并继续",
-  authorQuestionRequired: "需要先决定",
   discussionOnly: "只用于本次讨论",
   trialAnswer: {
     badge: "只用于本次试读，原问题保留",
@@ -750,8 +779,6 @@ export const PEOPLE = {
   draftsOnly: "只按稿件中的姓名查找，未认定为同一个人。",
   noDrafts: "这里已没有待处理的人物稿。",
   allDrafts: "查看全部决策",
-  noProfile: "还没有已采纳的小传。可以先查正文，也可以看看以前拟过的稿件。",
-  notFound: "没有同名档案，也可以换个称呼查正文。",
   profile: "人物小传",
   confirmed: "作者已定",
   aliases: "已定别名",
@@ -777,7 +804,6 @@ export const PEOPLE = {
   context: "原文上下文",
   textChanged: "这处原文已变化，请返回人物页重新查找。",
   noEntry: "这份人物档案已经变化。",
-  backToSearch: "回到查找",
 } as const;
 
 export const ARCHIVE = {
@@ -830,8 +856,8 @@ export const ARCHIVE = {
 
   overviewUnavailable: "暂未取得完整作品概况。",
   profileMainOutline: "全书大纲",
-  outlineLoading:"正在读取全书大纲…",
-  outlineFailed:"读取失败，点此重试",
+  outlineLoading: "正在读取全书大纲…",
+  outlineFailed: "读取失败，点此重试",
 
   pendingNotReady: "尚未取得最新稿件，请查看当前讨论。",
   pendingEmptyTitle: "暂无可查看的提案",
@@ -877,7 +903,6 @@ export const READING = {
   projectionUnavailable: "暂时无法读取已采纳的章节，请返回创作工作台或刷新后再试。",
   noAcceptedChapters: "暂无已采纳的章节内容",
   noAcceptedChaptersHint: "返回工作台，在对话中生成并采纳草稿后，即可在此阅读。",
-  modeTitle: "阅读模式",
   backToWorkbench: "返回工作台",
   backToWorkbenchTitle: "返回工作台 (Esc / ⌘⇧R)",
   tocHeading: "目录",
@@ -898,22 +923,20 @@ export const READING = {
   exportLabel: "导出全书",
   exportButtonShort: "导出",
   exportInProgress: "导出中…",
-  exportSuccessPrefix: "已导出到",
   exportSuccessSummary: (title: string, chapterCount: number, path: string) =>
     `已导出《${title}》（${chapterCount} 章）至 ${path}`,
   exportFailurePrefix: "导出失败：",
   exportDialogTitle: "导出全书",
   exportSelectDirectoryLabel: "选择导出目录",
-  exportSelectDirectoryPrompt: "请选择保存导出文件的文件夹",
   exportProgressLabel: "导出进度",
   exportSuccessTitle: "导出完成",
   exportErrorTitle: "导出失败",
   exportCloseLabel: "关闭",
-  exportConfirmLabel: "确定",
 } as const;
 
 export const assetFieldLabels: Record<string, string> = {
-  statement: "作者原话", subject: "相关对象",
+  statement: "作者原话",
+  subject: "相关对象",
   ...Object.fromEntries(WORKBENCH.characterProfileFields),
   ...Object.fromEntries(WORKBENCH.workProfileFields),
   type: "类型",

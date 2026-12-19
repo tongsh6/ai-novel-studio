@@ -43,7 +43,7 @@
 
 ## 3. Design Tokens 完整契约（CSS Custom Properties）
 
-所有 Token 集中定义于 `frontend/src/styles/tokens.css`（由 `index.css` 统一引入）。**全面废弃 `--text`、`--text-h`、`--bg`、`--border` 等早期散装别名**，业务 `.module.css` 严禁硬编码 hex / rgb 色值、圆角字面量或自定义阴影。
+所有 Token 集中定义于 `frontend/src/styles/tokens.css`（由 `frontend/src/main.tsx` 统一引入）。**全面废弃 `--text`、`--text-h`、`--bg`、`--border` 等早期散装别名**，业务 `.module.css` 严禁硬编码 hex / rgb 色值、圆角字面量或自定义阴影。
 
 ### 3.1 色彩令牌（Color Tokens）
 

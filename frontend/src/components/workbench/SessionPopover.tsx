@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.1, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { useEffect, useRef } from "react";
 import { Archive, ChevronDown, Plus } from "lucide-react";
 import { displayName } from "../../lib/authorVisible";

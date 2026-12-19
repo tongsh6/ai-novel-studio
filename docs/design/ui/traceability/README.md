@@ -1,26 +1,18 @@
 # UI Traceability
 
-> 状态：已启用
+> 状态：现行（2026-12-19 核心空间骨架收敛后）
 >
-> 角色：记录 UI 文档、Pencil screen、ADR / Foundation / Domain 来源之间的追溯关系。
+> 角色：记录 `novel-studio.pen` 中保留的 4 个核心空间骨架画板与 UI 设计文档、领域/交互契约的对应关系。
 
 ---
 
 ## 1. 文件
 
-- `screen-to-doc-map.md`：每个原型 screen 对应的 UI 文档章节与 contract 来源。
-- `../exports/png/`：已导出的 8 个最小评审 screen PNG。
+- [`screen-to-doc-map.md`](screen-to-doc-map.md)：4 个核心空间骨架画板对应的 UI 文档章节与契约来源。
+- [`../exports/png/`](../exports/png/README.md)：按需保留的静态参考导出图（正式视觉验收以真实 Tauri 桌面窗口截图为准）。
 
 ---
 
-## 2. 追溯粒度
+## 2. 边界说明
 
-每个 screen 至少记录：
-
-1. screen frame name
-2. 对应 UI 文档章节
-3. 关键 ADR 来源
-4. 涉及的 `card_type` / `next_action` / state family
-5. 是否存在 deferred 或 blocked placeholder
-
-当前追溯表已覆盖 `novel-studio.pen` 的最小 8 个 screen。PDF 导出暂缓，静态评审以 PNG 导出物为准。
+局部控件原语、弹窗（模型设置、导出、作品资料编辑）与行内提示细条（如上下文整理记录）均以 [`../48-design-system-and-tokens.md`](../48-design-system-and-tokens.md) 及对应 UI 文档章节为直接设计真源，不再在 `novel-studio.pen` 中重复维护独立局部画板。

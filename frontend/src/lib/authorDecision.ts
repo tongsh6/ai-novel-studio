@@ -5,7 +5,15 @@ import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
 import { CandidateStatus, fulfilledByWork } from "./schemas";
-import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry, AuthorActionResult, AuthorDecisionAction, AuthorEdit, TocData } from "./schemas";
+import type {
+  AdoptionAction,
+  AdoptionEdit,
+  AdoptionInboxEntry,
+  AuthorActionResult,
+  AuthorDecisionAction,
+  AuthorEdit,
+  TocData,
+} from "./schemas";
 import {
   refreshSessionFacts,
   sessionFactsQuery,
@@ -56,7 +64,10 @@ function adoptionFeedback(status: AuthorActionResult["action_status"]): Decision
 }
 
 // 目录里原动作消失，只证明不能再操作。只有本次成功回执能说明是谁改了目录。
-function correctionFeedback(result: TransportResult | null, unavailable: boolean): DecisionFeedback {
+function correctionFeedback(
+  result: TransportResult | null,
+  unavailable: boolean,
+): DecisionFeedback {
   const fallback = unavailable
     ? WORKBENCH.structureCorrectionUnavailable
     : WORKBENCH.structureCorrectionUnknown;
@@ -77,12 +88,16 @@ function receiptFeedback(result: TransportResult, correction: boolean): Decision
 
 function sameAuthorEdit(sent?: AdoptionEdit, received?: AuthorEdit): boolean {
   if (sent === undefined || !received) return sent === undefined && received === undefined;
-  if (typeof sent === "string") return "edited_content" in received && received.edited_content === sent;
-  return "edited_items" in received && sent.length === received.edited_items.length &&
+  if (typeof sent === "string")
+    return "edited_content" in received && received.edited_content === sent;
+  return (
+    "edited_items" in received &&
+    sent.length === received.edited_items.length &&
     sent.every((item, index) => {
       const saved = received.edited_items[index];
       return saved.item_id === item.item_id && saved.body === item.body;
-    });
+    })
+  );
 }
 
 function recoveredAdoption(
@@ -92,31 +107,42 @@ function recoveredAdoption(
   discussionSubmissionId?: string,
 ): DecisionFeedback | null {
   // 转入对话保留原候选。核对实际提交与作者手改内容，不能只看对话里出现的提示。
-  if (discussionSubmissionId && snapshot.transcript.some((entry) => {
-    const intent = entry.author_adoption_intent;
-    return entry.role === "user" &&
-      entry.turn_id === discussionSubmissionId &&
-      entry.submission_id === discussionSubmissionId &&
-      Boolean(entry.agent_run_id) &&
-      intent?.candidate_ref === "artifact:" + action.target_ref &&
-      intent.source_turn_ref === action.source_turn_ref &&
-      intent.action_id === action.action_id &&
-      intent.action_type === action.action_type &&
-      sameAuthorEdit(editedContent, intent.author_edit);
-  })) {
+  if (
+    discussionSubmissionId &&
+    snapshot.transcript.some((entry) => {
+      const intent = entry.author_adoption_intent;
+      return (
+        entry.role === "user" &&
+        entry.turn_id === discussionSubmissionId &&
+        entry.submission_id === discussionSubmissionId &&
+        Boolean(entry.agent_run_id) &&
+        intent?.candidate_ref === "artifact:" + action.target_ref &&
+        intent.source_turn_ref === action.source_turn_ref &&
+        intent.action_id === action.action_id &&
+        intent.action_type === action.action_type &&
+        sameAuthorEdit(editedContent, intent.author_edit)
+      );
+    })
+  ) {
     return adoptionFeedback("discussion_started");
   }
 
   const matches = (entry: AdoptionInboxEntry) =>
     entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  const resolved = snapshot.deliveries.find((entry) => entry.delivery_status !== "TENTATIVE" && matches(entry));
+  const resolved = snapshot.deliveries.find(
+    (entry) => entry.delivery_status !== "TENTATIVE" && matches(entry),
+  );
   if (!resolved) return null;
   if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
   switch (resolved.delivery_status) {
-    case CandidateStatus.ACCEPTED: return adoptionFeedback("adopted");
-    case CandidateStatus.EDITED_ACCEPTED: return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
-    case CandidateStatus.DISCARDED: return adoptionFeedback("discarded");
-    default: return adoptionFeedback("already_resolved");
+    case CandidateStatus.ACCEPTED:
+      return adoptionFeedback("adopted");
+    case CandidateStatus.EDITED_ACCEPTED:
+      return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
+    case CandidateStatus.DISCARDED:
+      return adoptionFeedback("discarded");
+    default:
+      return adoptionFeedback("already_resolved");
   }
 }
 
@@ -179,8 +205,12 @@ export function submitAuthorDecision(
           }
         } else {
           const head = client.getQueryData<SessionPages>(sessionKey)?.pages[0];
-          if (head && "deliveries" in head &&
-              head.work_id === workId && head.session.id === sessionId) {
+          if (
+            head &&
+            "deliveries" in head &&
+            head.work_id === workId &&
+            head.session.id === sessionId
+          ) {
             const feedback = recoveredAdoption(head, action, editedContent, discussionSubmissionId);
             if (feedback) {
               finish(feedback);
@@ -221,7 +251,13 @@ export function submitAuthorDecision(
 
     unsubscribe = client.getQueryCache().subscribe(inspect);
     signal.addEventListener("abort", abandon, { once: true });
-    void sendAuthorAction(channel, action, editedContent, transport.signal, discussionSubmissionId).then(
+    void sendAuthorAction(
+      channel,
+      action,
+      editedContent,
+      transport.signal,
+      discussionSubmissionId,
+    ).then(
       (receipt) => settleTransport({ receipt }),
       (error: unknown) => settleTransport({ reason: agentCommandErrorReason(error) }),
     );

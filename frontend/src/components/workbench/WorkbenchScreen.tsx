@@ -1,5 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01), 41§3-workbench-with-archive (aPNQT)
 import { canStartDiscussion } from "../../lib/candidateDecision";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,14 +40,25 @@ import { submitAuthorDecision } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
-import { AuthorChoiceType, QuestionResponseKind, type QuestionSkip, type AdoptionEdit, type ProseEdit, type ProfileEdit, type OutlineEdit, type MaterialReference, type AuthorDecisionAction, type AdoptionInboxEntry } from "../../lib/schemas";
+import {
+  AuthorChoiceType,
+  QuestionResponseKind,
+  type QuestionSkip,
+  type AdoptionEdit,
+  type ProseEdit,
+  type ProfileEdit,
+  type OutlineEdit,
+  type MaterialReference,
+  type AuthorDecisionAction,
+  type AdoptionInboxEntry,
+} from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { currentCreationTarget, orderedQuestions } from "../../lib/agentRunStateWire";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
 import { useBookExport } from "../../hooks/useBookExport";
 import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
-import { useWorkDecisions,useDecisionReceipts } from "../../hooks/useWorkDecisions";
+import { useWorkDecisions, useDecisionReceipts } from "../../hooks/useWorkDecisions";
 import { useWorkspaceConnection } from "../../hooks/useWorkspaceConnection";
 import { ArchiveDrawer } from "../archive/ArchiveDrawer";
 import type { CandidateEditing } from "../shared/AdoptionCards";
@@ -164,27 +175,33 @@ export function WorkbenchScreen() {
           setStatusNotice(WORKBENCH.receiptUnknown);
         }
       });
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [channel, workId, sessionId, draftsReady, sent]);
-  const openDraft=(entry:AdoptionInboxEntry)=>{
+  const openDraft = (entry: AdoptionInboxEntry) => {
     manuscripts.open(reference(entry));
     setDrawerOpen(false);
   };
-  const decisions = useWorkDecisions(channel,workId,sessionId,factsReady && !readOnlySession);
-  const receiptDecisions=useDecisionReceipts(decisions,messages);
+  const decisions = useWorkDecisions(channel, workId, sessionId, factsReady && !readOnlySession);
+  const receiptDecisions = useDecisionReceipts(decisions, messages);
   const draftKey = JSON.stringify([workId, sessionId]);
-  const {inputText,setInputText} = manuscripts;
+  const { inputText, setInputText } = manuscripts;
   const sending = sendingScopes.includes(draftKey);
   const pendingAction = workId ? pendingActions[workId] : undefined;
   const pendingActionKey = pendingAction?.target_ref ?? null;
 
-  const waitingForAnswer = !!(runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length);
+  const waitingForAnswer = !!(
+    runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
+  );
   // 作者编辑属于作品中的原稿。档案和对话里的同一份稿件共享改句。
   const discussionBlock = waitingForAnswer
     ? WORKBENCH.discussionWaiting
     : runtime.runtimeState?.runtime_live || sending
       ? WORKBENCH.discussionBusy
-      : inputText.trim() ? WORKBENCH.discussionHasDraft : null;
+      : inputText.trim()
+        ? WORKBENCH.discussionHasDraft
+        : null;
   const editing: CandidateEditing = {
     draftFor: (id) => manuscripts.pages[id]?.edit,
     change: manuscripts.changeEdit,
@@ -210,15 +227,26 @@ export function WorkbenchScreen() {
   }, [workId, sessionId, aroundTurnId]);
 
   const openQuestions = useMemo(
-    () => readOnlySession ? [] : orderedQuestions(
-      runtime.agentRunState, snapshot?.open_author_question_turn_results ?? [], manuscripts.replies,
-    ),
+    () =>
+      readOnlySession
+        ? []
+        : orderedQuestions(
+            runtime.agentRunState,
+            snapshot?.open_author_question_turn_results ?? [],
+            manuscripts.replies,
+          ),
     [readOnlySession, runtime.agentRunState, snapshot, manuscripts.replies],
   );
 
   // 刷新题目和翻历史不影响当前会话的普通输入。题内动作仍等最新资格。
-  const canSend = manuscripts.ready && socketConnected && facts.isSuccess && snapshot !== null &&
-    runtime.runtimeKnown && !readOnlySession && !runtime.isCompacting;
+  const canSend =
+    manuscripts.ready &&
+    socketConnected &&
+    facts.isSuccess &&
+    snapshot !== null &&
+    runtime.runtimeKnown &&
+    !readOnlySession &&
+    !runtime.isCompacting;
   const canAnswer = canSend && factsReady;
   const canCompact =
     factsReady &&
@@ -303,15 +331,18 @@ export function WorkbenchScreen() {
     onExportBook: useCallback(() => void exportState.startExport(), [exportState]),
   });
 
-  const handleSend = async (answer?: {
-    questionRef: string;
-    actionId: string;
-    candidateRef?: string | null;
-    proseEdit?: ProseEdit;
-    profileEdit?: ProfileEdit;
-    outlineEdit?: OutlineEdit;
-    text: string;
-  }, material?: MaterialReference) => {
+  const handleSend = async (
+    answer?: {
+      questionRef: string;
+      actionId: string;
+      candidateRef?: string | null;
+      proseEdit?: ProseEdit;
+      profileEdit?: ProfileEdit;
+      outlineEdit?: OutlineEdit;
+      text: string;
+    },
+    material?: MaterialReference,
+  ) => {
     const text = answer?.text ?? inputText;
     if (!answer && material && !availableMaterial(material, draftSources)) return;
     const questionTurn = answer
@@ -391,9 +422,14 @@ export function WorkbenchScreen() {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
         const page = visible && manuscripts.pages[visible.artifact_id];
-        const changedTitle = page?.chapterTitle !== undefined && page.chapterTitle !== visible?.editable_chapter_title;
-        const unchanged = !page?.volumePlan && !changedTitle && (page?.edit === undefined || page.edit === visible?.payload?.body);
-        const visibleMaterial = visible && (unchanged || material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
+        const changedTitle =
+          page?.chapterTitle !== undefined && page.chapterTitle !== visible?.editable_chapter_title;
+        const unchanged =
+          !page?.volumePlan &&
+          !changedTitle &&
+          (page?.edit === undefined || page.edit === visible?.payload?.body);
+        const visibleMaterial =
+          visible && (unchanged || material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
         delivery = await sendSteerMessage(
           channel,
           runtime.agentRunState.run_id,
@@ -407,7 +443,15 @@ export function WorkbenchScreen() {
           manuscripts,
         );
       } else {
-        delivery = await sendMessage(channel, text, workId, sessionId, turnId, material, manuscripts);
+        delivery = await sendMessage(
+          channel,
+          text,
+          workId,
+          sessionId,
+          turnId,
+          material,
+          manuscripts,
+        );
       }
 
       if (delivery.turn_id) {
@@ -417,7 +461,7 @@ export function WorkbenchScreen() {
       }
     } catch (err) {
       if (navigation.current === request) {
-        if(answer)void refreshSessionFacts(queryClient,workId);
+        if (answer) void refreshSessionFacts(queryClient, workId);
         setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "send"));
       }
     } finally {
@@ -428,19 +472,23 @@ export function WorkbenchScreen() {
   const handleQuestionControl = async (prior: string, skip?: QuestionSkip) => {
     if (!canAnswer || sending || !channel || !workId || !sessionId) return;
     const request = navigation.current;
-    setSendingScopes(prev => [...prev, draftKey]);
+    setSendingScopes((prev) => [...prev, draftKey]);
     setStatusNotice(null);
     try {
       await sendAgentCommand(channel, prior, skip?.action_type ?? "resume_questions", {
-        work_id: workId, session_id: sessionId, ...skip,
+        work_id: workId,
+        session_id: sessionId,
+        ...skip,
       });
-      if (!skip && request === navigation.current) setFollowLatestRequest(n => n + 1);
+      if (!skip && request === navigation.current) setFollowLatestRequest((n) => n + 1);
     } catch (err) {
       if (request === navigation.current)
-        setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), skip ? "skip" : "restore"));
+        setStatusNotice(
+          WORKBENCH.creationControlNotice(agentCommandErrorReason(err), skip ? "skip" : "restore"),
+        );
     } finally {
       void refreshSessionFacts(queryClient, workId);
-      setSendingScopes(prev => prev.filter(key => key !== draftKey));
+      setSendingScopes((prev) => prev.filter((key) => key !== draftKey));
     }
   };
 
@@ -466,7 +514,9 @@ export function WorkbenchScreen() {
   };
 
   const handleCancel = async () => {
-    const runId = runtime.runtimeState?.runtime_live ? runtime.runtimeState.run_id : recovery?.run_id;
+    const runId = runtime.runtimeState?.runtime_live
+      ? runtime.runtimeState.run_id
+      : recovery?.run_id;
     if (!channel || !runId || !workId || !sessionId || runtime.isCancelling) return;
     const request = navigation.current;
     try {
@@ -510,8 +560,7 @@ export function WorkbenchScreen() {
     setStatusNotice(null);
     try {
       const discussionSubmissionId =
-        canStartDiscussion(action) &&
-        !readOnlySession && !discussionBlock
+        canStartDiscussion(action) && !readOnlySession && !discussionBlock
           ? newUserMessageId()
           : undefined;
       const feedback = await submitAuthorDecision(
@@ -522,13 +571,18 @@ export function WorkbenchScreen() {
         owner.controller.signal,
         discussionSubmissionId,
       );
-      if (feedback && editedContent !== undefined && (feedback.followDiscussion || feedback.resolved)) {
-        manuscripts.clearEdit(action.target_ref,editedContent);
+      if (
+        feedback &&
+        editedContent !== undefined &&
+        (feedback.followDiscussion || feedback.resolved)
+      ) {
+        manuscripts.clearEdit(action.target_ref, editedContent);
       }
       if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
         setStatusNotice(feedback.notice);
-        if (feedback.resolved && manuscripts.reading==="artifact:"+action.target_ref) manuscripts.open();
-        if(feedback.followDiscussion){
+        if (feedback.resolved && manuscripts.reading === "artifact:" + action.target_ref)
+          manuscripts.open();
+        if (feedback.followDiscussion) {
           manuscripts.open();
           setDrawerOpen(false);
           setFollowLatestRequest((value) => value + 1);
@@ -546,12 +600,23 @@ export function WorkbenchScreen() {
     }
   };
 
-  const live=!!runtime.runtimeState?.runtime_live;
-  const wait=snapshot?.question_wait;
-  const recoverable=wait&&!readOnlySession&&runtime.runtimeKnown&&(!live||
-    (wait.changed&&runtime.agentRunState?.run_id===wait.run_id&&runtime.agentRunState.status==="awaiting_author"));
-  const recovery=recoverable?
-    {...wait,reply:manuscripts.replies?.[wait.origin_ref]??"",resume:()=>void handleQuestionControl(wait.run_id)}:undefined;
+  const live = !!runtime.runtimeState?.runtime_live;
+  const wait = snapshot?.question_wait;
+  const recoverable =
+    wait &&
+    !readOnlySession &&
+    runtime.runtimeKnown &&
+    (!live ||
+      (wait.changed &&
+        runtime.agentRunState?.run_id === wait.run_id &&
+        runtime.agentRunState.status === "awaiting_author"));
+  const recovery = recoverable
+    ? {
+        ...wait,
+        reply: manuscripts.replies?.[wait.origin_ref] ?? "",
+        resume: () => void handleQuestionControl(wait.run_id),
+      }
+    : undefined;
   const current = openQuestions[0];
   const skip = current?.skip;
   const skipCurrent = skip ? () => void handleQuestionControl(current.runId, skip) : undefined;
@@ -672,7 +737,7 @@ export function WorkbenchScreen() {
       <div className={styles.mainArea} data-archive-open={drawerOpen ? "true" : undefined}>
         <section className={styles.leftColumn}>
           <ConversationTimeline
-            interruptedRunId={recoverable?wait.run_id:undefined}
+            interruptedRunId={recoverable ? wait.run_id : undefined}
             onReview={openDraft}
             decisions={receiptDecisions}
             channel={channel}
@@ -691,8 +756,13 @@ export function WorkbenchScreen() {
             fetchingOlder={facts.isFetchingNextPage}
             messages={messages}
             replies={manuscripts.replies}
-            inQuestion={openQuestions[0]?.result.author_question?.options.some((o) => o.value.startsWith("discuss:"))
-              ? openQuestions[0].result.author_question?.material_refs?.[0] : undefined}
+            inQuestion={
+              openQuestions[0]?.result.author_question?.options.some((o) =>
+                o.value.startsWith("discuss:"),
+              )
+                ? openQuestions[0].result.author_question?.material_refs?.[0]
+                : undefined
+            }
             adoptionsByInteraction={adoptionsByInteraction}
             draftSources={draftSources}
             isRunning={runtime.isRunning}
@@ -719,7 +789,7 @@ export function WorkbenchScreen() {
           />
 
           <ComposerDock
-            manuscripts={{controller:manuscripts,channel,workId}}
+            manuscripts={{ controller: manuscripts, channel, workId }}
             draftSources={draftSources}
             composerRef={composerRef}
             inputText={inputText}
@@ -750,14 +820,15 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
-            onReview={manuscripts.ready?openDraft:undefined}
+            onReview={manuscripts.ready ? openDraft : undefined}
             key={workId}
             readOnlySession={readOnlySession}
             sessionId={sessionId}
             hasDraft={!!inputText.trim()}
             prepareDiscussion={
               readOnlySession ||
-              !factsReady || !canSend ||
+              !factsReady ||
+              !canSend ||
               runtime.runtimeState?.runtime_live ||
               openQuestions.length > 0
                 ? undefined
@@ -768,7 +839,9 @@ export function WorkbenchScreen() {
                   }
             }
             decisions={decisions}
-            currentQuestions={openQuestions.flatMap(({ result }) => result.author_question?.later_ref ?? [])}
+            currentQuestions={openQuestions.flatMap(
+              ({ result }) => result.author_question?.later_ref ?? [],
+            )}
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}

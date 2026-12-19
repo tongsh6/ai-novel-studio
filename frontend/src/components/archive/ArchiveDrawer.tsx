@@ -1,5 +1,5 @@
 // Design: docs/design/ui/43-structure-panel.md §3、§5.0.0, 48-design-system-and-tokens.md §5
-// Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
+// Prototype: novel-studio.pen → 41§3-workbench-with-archive (aPNQT)
 import { useState, useLayoutEffect, useRef } from "react";
 import { usePeople } from "../../hooks/usePeople";
 import { PeoplePanel, FocusedDrafts } from "./PeoplePanel";
@@ -17,14 +17,7 @@ import type {
   AdoptionInboxEntry,
   StructureCorrectionAction,
 } from "../../lib/schemas";
-import {
-  ARCHIVE,
-  COMMON,
-  PROFILE,
-  PEOPLE,
-  bookPlanSummary,
-  settingTypeName,
-} from "../../lib/copy";
+import { ARCHIVE, COMMON, PROFILE, PEOPLE, bookPlanSummary, settingTypeName } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery, workProfileQuery } from "../../lib/works";
@@ -71,7 +64,7 @@ function settingCard(item: MemoryItemData, decisions?: WorkDecisionsController) 
 }
 
 export interface ArchiveDrawerProps {
-  onReview?:(entry:AdoptionInboxEntry)=>void;
+  onReview?: (entry: AdoptionInboxEntry) => void;
   decisions?: WorkDecisionsController;
   channel: Channel | null;
   workId: string | null;

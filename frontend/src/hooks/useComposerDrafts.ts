@@ -1,9 +1,11 @@
 // Design: docs/design/ui/46-state-and-feedback.md 决策的等待与恢复，41-workbench-layout.md §6.3
-import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import { isTauri } from "../lib/env";
 import {
-  ComposerDraftsSchema,
+  EMPTY_COMPOSER_DRAFTS,
+  readComposerDrafts,
+  saveComposerDrafts,
+} from "../lib/composerDrafts";
+import {
   type ComposerDrafts,
   type ReadingPage,
   type MaterialReference,
@@ -11,11 +13,8 @@ import {
 } from "../lib/schemas";
 type Notebook = { notes: ComposerDrafts; error?: boolean; dirty?: boolean; unreadable?: boolean };
 type Session = ComposerDrafts["sessions"][string];
-const empty: ComposerDrafts = { sessions: {}, pages: {} };
 const start: Session = {};
 
-// 同一窗口的异步写按提交顺序落盘，重开先读最后一次完成的手记，不覆盖读失败的文件。
-let saved = Promise.resolve();
 function useNotebook(workId: string | null) {
   const [books, setBooks] = useState<Record<string, Notebook>>({});
   const book = workId ? books[workId] : undefined;
@@ -23,28 +22,27 @@ function useNotebook(workId: string | null) {
   useEffect(() => {
     if (!workId || ready) return;
     let active = true;
-    const restore = async () => {
-      await saved;
-      const value = isTauri ? await invoke<unknown>("read_composer_drafts", { workId }) : null;
-      const notes = ComposerDraftsSchema.parse(value ?? empty);
-      if (active) setBooks((all) => ({ ...all, [workId]: { notes } }));
-    };
-    void restore().catch(() => {
-      if (active)
-        setBooks((all) => ({ ...all, [workId]: { notes: empty, error: true, unreadable: true } }));
-    });
+    void readComposerDrafts(workId)
+      .then((notes) => {
+        if (active) setBooks((all) => ({ ...all, [workId]: { notes } }));
+      })
+      .catch(() => {
+        if (active)
+          setBooks((all) => ({
+            ...all,
+            [workId]: { notes: EMPTY_COMPOSER_DRAFTS, error: true, unreadable: true },
+          }));
+      });
     return () => {
       active = false;
     };
   }, [workId, ready]);
   useEffect(() => {
-    if (!workId || !isTauri || !book?.dirty || book.unreadable) return;
+    if (!workId || !book?.dirty || book.unreadable) return;
     const notes = book.notes;
-    saved = saved
-      .then(() => invoke<void>("save_composer_drafts", { workId, notes }))
-      .catch(() => {
-        setBooks((all) => ({ ...all, [workId]: { ...all[workId], error: true, dirty: false } }));
-      });
+    void saveComposerDrafts(workId, notes).catch(() => {
+      setBooks((all) => ({ ...all, [workId]: { ...all[workId], error: true, dirty: false } }));
+    });
   }, [book, workId]);
   const update = useCallback(
     (apply: (notes: ComposerDrafts) => ComposerDrafts) => {
@@ -60,7 +58,7 @@ function useNotebook(workId: string | null) {
     },
     [workId],
   );
-  return { notes: book?.notes ?? empty, ready, update, error: book?.error };
+  return { notes: book?.notes ?? EMPTY_COMPOSER_DRAFTS, ready, update, error: book?.error };
 }
 
 export function useComposerDrafts(workId: string | null, sessionId: string | null) {
@@ -117,7 +115,10 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     update((old) => {
       const page = old.pages[id];
       if (!page || page !== notes.pages[id] || page.edit !== value) return old;
-      return { ...old, pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } } };
+      return {
+        ...old,
+        pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } },
+      };
     });
   const clearFields = (id: string, key: "profileEdit" | "volumePlan") =>
     update((old) => {
@@ -127,12 +128,14 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     });
   // 即时回执和重开后核实的回执共用原投递身份，阅读位置和题内回复独立保留。
   const submitting = (turnId: string) =>
-    setSession((old) => old === session ? { ...old, submittedTurnId: turnId } : old);
+    setSession((old) => (old === session ? { ...old, submittedTurnId: turnId } : old));
   const sent = useCallback(
     (turnId: string) =>
-      setSession((old) => old.submittedTurnId === turnId
-        ? { ...old, text: "", material: undefined, submittedTurnId: undefined }
-        : old),
+      setSession((old) =>
+        old.submittedTurnId === turnId
+          ? { ...old, text: "", material: undefined, submittedTurnId: undefined }
+          : old,
+      ),
     [setSession],
   );
   return {

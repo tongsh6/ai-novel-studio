@@ -1,5 +1,5 @@
 // Design: docs/design/ui/43-structure-panel.md §5.2、44-reading-mode.md §3，48-design-system-and-tokens.md §4
-// Prototype: novel-studio.pen → 43§5.2 查人物与原文（wxnp9）
+// Prototype: novel-studio.pen → 43§5-archive-panels (wxnp9)
 import { useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BookOpen, ChevronUp, ChevronDown, ChevronRight } from "lucide-react";

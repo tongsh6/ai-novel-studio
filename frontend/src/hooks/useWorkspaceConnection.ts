@@ -82,7 +82,11 @@ export function useWorkspaceConnection({
           queryKey: [...workFactsKey(workId), "character_passages"],
         });
       if (change.kind === "author_input") void refreshWorkProfile(queryClient, workId);
-      if (change.kind === "adoption" || change.kind === "work_decisions" || change.kind === "work_review") {
+      if (
+        change.kind === "adoption" ||
+        change.kind === "work_decisions" ||
+        change.kind === "work_review"
+      ) {
         void refreshWorkFacts(queryClient, workId);
       }
     });

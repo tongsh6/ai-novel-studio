@@ -2,20 +2,41 @@
 // 界面只解读服务端交付的稿件、裁决和操作；选择按钮不能授予新的权限。
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
-  CandidateAction, CandidateStatus, ReferenceReason, DiscussionReason, fulfilledByWork,
-  AdoptionPreviewSchema, CharacterChangesSchema, CharacterProfileFieldsSchema, CharacterDraftSchema,
-  type CharacterDraftData, HistoricalOutlineChapterSchema, ProseRevisionItemsSchema,
-  WorldSettingReplacementSchema, MaterialBasisSchema, WorkDecisionSubjectSchema, WorkDecisionScopeSchema,
-  type AdoptionInboxEntry, type AdoptionEdit, type AuthorDecisionAction, type AdoptionAction,
+  CandidateAction,
+  CandidateStatus,
+  ReferenceReason,
+  DiscussionReason,
+  fulfilledByWork,
+  AdoptionPreviewSchema,
+  CharacterChangesSchema,
+  CharacterProfileFieldsSchema,
+  CharacterDraftSchema,
+  type CharacterDraftData,
+  HistoricalOutlineChapterSchema,
+  ProseRevisionItemsSchema,
+  WorldSettingReplacementSchema,
+  MaterialBasisSchema,
+  WorkDecisionSubjectSchema,
+  WorkDecisionScopeSchema,
+  type AdoptionInboxEntry,
+  type AdoptionEdit,
+  type AuthorDecisionAction,
+  type AdoptionAction,
 } from "./schemas";
 
 const Kind = {
-  prose_fragment: "prose_fragment", character_seed: "character_seed", world_setting: "world_setting",
-  work_profile: "work_profile", outline: "outline", chapter_plan: "chapter_plan",
+  prose_fragment: "prose_fragment",
+  character_seed: "character_seed",
+  world_setting: "world_setting",
+  work_profile: "work_profile",
+  outline: "outline",
+  chapter_plan: "chapter_plan",
 } as const;
 const Mode = {
-  replace_segments: "replace_segments", format_only: "format_only",
-  replace_text: "replace_text", replace_range: "replace_range",
+  replace_segments: "replace_segments",
+  format_only: "format_only",
+  replace_text: "replace_text",
+  replace_range: "replace_range",
 } as const;
 const AUTHOR_WORDS = "author_verbatim";
 const CHARACTER_ROLE = "narrative_role";
@@ -24,7 +45,12 @@ const WORK_SCOPE = "WORK";
 const ASSET_SCOPE = "scope";
 const ASSET_TYPE = "type";
 const DECISION_SUBJECT = "subject";
-export const MaterialKind = { decisions:"decisions", chapter: "chapter", rules: "rules", foreshadowing: "foreshadowing" } as const;
+export const MaterialKind = {
+  decisions: "decisions",
+  chapter: "chapter",
+  rules: "rules",
+  foreshadowing: "foreshadowing",
+} as const;
 
 function decisionEvidence(field: string | undefined, value: unknown) {
   if (field === ASSET_SCOPE) {
@@ -77,12 +103,17 @@ function historicalOutlineText(chapters: unknown): string {
 }
 
 export function candidateBody(entry: AdoptionInboxEntry): string {
-  if (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_content !== undefined)
+  if (
+    entry.delivery_status === CandidateStatus.EDITED_ACCEPTED &&
+    entry.edited_content !== undefined
+  )
     return entry.edited_content;
 
   const payload = entry.payload ?? {};
-  if (entry.delivery_status === CandidateStatus.ACCEPTED ||
-      (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_volume_plan)) {
+  if (
+    entry.delivery_status === CandidateStatus.ACCEPTED ||
+    (entry.delivery_status === CandidateStatus.EDITED_ACCEPTED && entry.edited_volume_plan)
+  ) {
     const actual = previewText(entry.adopted_effect);
     if (actual !== null) return actual;
   }
@@ -115,7 +146,8 @@ export function characterFieldValue(key: string, value: unknown): string {
 
 function cardTone(status: string): "tentative" | "accepted" | "muted" {
   if (status === CandidateStatus.TENTATIVE) return "tentative";
-  if (status === CandidateStatus.ACCEPTED || status === CandidateStatus.EDITED_ACCEPTED) return "accepted";
+  if (status === CandidateStatus.ACCEPTED || status === CandidateStatus.EDITED_ACCEPTED)
+    return "accepted";
   return "muted";
 }
 
@@ -127,15 +159,20 @@ export function validEdit(draft: AdoptionEdit, items: RevisionItems | null) {
     const original = items?.find((value) => value.item_id === item.item_id);
     if (original?.operation === Mode.replace_text)
       return item.body.trim() !== "" && !/[\r\n]/.test(item.body);
-    return item.body.trim() !== "" ||
-      (original?.operation === Mode.replace_range && /^[\r\n]+$/.test(original.before));
+    return (
+      item.body.trim() !== "" ||
+      (original?.operation === Mode.replace_range && /^[\r\n]+$/.test(original.before))
+    );
   });
 }
 
 export function changeLabel(item: RevisionItems[number] | undefined, index: number) {
   const textOnly = item?.operation === Mode.replace_text;
-  const kind = textOnly ? WORKBENCH.adoptionRevisionText :
-    item?.operation === Mode.replace_range ? WORKBENCH.adoptionRevisionRange : null;
+  const kind = textOnly
+    ? WORKBENCH.adoptionRevisionText
+    : item?.operation === Mode.replace_range
+      ? WORKBENCH.adoptionRevisionRange
+      : null;
   const label = WORKBENCH.adoptionRevisionItem(index + 1);
   return { label, caption: kind ? label + " · " + kind : label, textOnly };
 }
@@ -196,9 +233,12 @@ export class CharacterDraft {
   view() {
     const adopted = this.entry.adopted_effect;
     const revise = this.data.mode === "revise";
-    const actual = revise ? CharacterChangesSchema.safeParse(adopted?.changes).data?.after : adopted?.profile;
+    const actual = revise
+      ? CharacterChangesSchema.safeParse(adopted?.changes).data?.after
+      : adopted?.profile;
     return {
-      characterFields: CharacterProfileFieldsSchema.safeParse(actual ?? this.entry.payload).data ?? null,
+      characterFields:
+        CharacterProfileFieldsSchema.safeParse(actual ?? this.entry.payload).data ?? null,
       characterBefore: this.data.mode === "revise" ? this.data.revision.before : null,
       characterEffect: this.effect,
     };
@@ -207,8 +247,11 @@ export class CharacterDraft {
 
 export function canStartDiscussion(action: AuthorDecisionAction) {
   const kind = action.action_type;
-  return kind === CandidateAction.accept || kind === CandidateAction.edit_then_accept ||
-    kind === CandidateAction.discuss_candidate;
+  return (
+    kind === CandidateAction.accept ||
+    kind === CandidateAction.edit_then_accept ||
+    kind === CandidateAction.discuss_candidate
+  );
 }
 
 // 档案只展示服务端提供的独立动作。可查阅的原稿在对话中决定去留。
@@ -216,34 +259,45 @@ function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
   const byKind = new Map(entry.available_actions.map((action) => [action.action_type, action]));
   const adoption = byKind.get(CandidateAction.accept);
   const change = byKind.get(CandidateAction.edit_then_accept);
-  const discussion = byKind.get(CandidateAction.discuss_candidate) ??
+  const discussion =
+    byKind.get(CandidateAction.discuss_candidate) ??
     (adoption?.discussion_reason ? adoption : undefined);
   const reason = discussion?.discussion_reason;
   const staleProse = reason === DiscussionReason.prose_base_changed;
-  const direct = (action?: AdoptionAction) => action && !action.discussion_reason ? action : undefined;
-  const executionUnavailable = entry.delivery_status === CandidateStatus.TENTATIVE &&
-    (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
+  const direct = (action?: AdoptionAction) =>
+    action && !action.discussion_reason ? action : undefined;
+  const executionUnavailable =
+    entry.delivery_status === CandidateStatus.TENTATIVE &&
+    (!entry.draft_number || !!discussion) &&
+    !direct(adoption) &&
+    !direct(change);
   const edit = actionable ? change : undefined;
   const discuss = actionable ? discussion : undefined;
   return {
     unavailable: executionUnavailable,
-    discussion, reason, staleProse,
+    discussion,
+    reason,
+    staleProse,
     staleCharacter: reason === DiscussionReason.character_revision_target_changed,
     staleSetting: reason === DiscussionReason.setting_revision_target_changed,
     actions: {
-      edit, discuss, discussEdit: edit?.discussion_reason ? edit : staleProse ? discuss : undefined,
+      edit,
+      discuss,
+      discussEdit: edit?.discussion_reason ? edit : staleProse ? discuss : undefined,
     },
   };
 }
 
 export function attentionView(entry: AdoptionInboxEntry) {
-  const occupiedReference = entry.discussion_only_reason === ReferenceReason.prose_creation_target_occupied;
+  const occupiedReference =
+    entry.discussion_only_reason === ReferenceReason.prose_creation_target_occupied;
   return { occupiedReference, historical: occupiedReference };
 }
 
 export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean) {
-  const { characterFields, characterBefore, characterEffect } = CharacterDraft.from(entry)?.view()
-    ?? { characterFields: null, characterBefore: null, characterEffect: null };
+  const { characterFields, characterBefore, characterEffect } = CharacterDraft.from(
+    entry,
+  )?.view() ?? { characterFields: null, characterBefore: null, characterEffect: null };
   const { items, effect, formatting } = proseView(entry);
   const rights = permissions(entry, actionable);
   const { discussion, reason, unavailable: executionUnavailable } = rights;
@@ -257,55 +311,92 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
   const typeLabel =
     WORKBENCH.adoptionTypeLabels[entry.artifact_type] ?? WORKBENCH.adoptionDefaultType;
   const fulfilled = fulfilledByWork(entry);
-  const statusLabel = fulfilled ? WORKBENCH.fulfilled : occupiedReference
-    ? WORKBENCH.adoptionOccupiedReference
-    : reason ? WORKBENCH.adoptionPendingDiscussion
-    : WORKBENCH.adoptionStatusLabels[entry.delivery_status] ?? WORKBENCH.adoptionDefaultType;
+  const statusLabel = fulfilled
+    ? WORKBENCH.fulfilled
+    : occupiedReference
+      ? WORKBENCH.adoptionOccupiedReference
+      : reason
+        ? WORKBENCH.adoptionPendingDiscussion
+        : (WORKBENCH.adoptionStatusLabels[entry.delivery_status] ?? WORKBENCH.adoptionDefaultType);
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
   const settingEffect =
-    entry.artifact_type === Kind.world_setting && !replacement && !historical &&
-    ((entry.delivery_status === CandidateStatus.TENTATIVE && !executionUnavailable) || entry.adopted_effect)
+    entry.artifact_type === Kind.world_setting &&
+    !replacement &&
+    !historical &&
+    ((entry.delivery_status === CandidateStatus.TENTATIVE && !executionUnavailable) ||
+      entry.adopted_effect)
       ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
       : null;
   const tone = historical ? "muted" : cardTone(entry.delivery_status);
   const isProse = entry.artifact_type === Kind.prose_fragment;
   const pending = entry.delivery_status === CandidateStatus.TENTATIVE;
   const material = MaterialBasisSchema.safeParse(entry.payload?.material_basis);
-  const showMaterials = isProse || entry.artifact_type === Kind.character_seed || entry.artifact_type === Kind.world_setting;
-  const materials = showMaterials ? {
-    artifactId: entry.artifact_id,
-    basis: material.success ? material.data.length : null,
-    edited: entry.delivery_status === CandidateStatus.EDITED_ACCEPTED,
-    original: entry.payload?.origin === AUTHOR_WORDS && entry.payload?.author_source != null,
-    hasTarget: replacement !== null || characterBefore !== null,
-  } : null;
-  const editValue = (): AdoptionEdit => items
-    ? items.map(({ item_id, body }) => ({ item_id, body }))
-    : characterFields ? (characterFields.summary ?? "") : body;
+  const showMaterials =
+    isProse ||
+    entry.artifact_type === Kind.character_seed ||
+    entry.artifact_type === Kind.world_setting;
+  const materials = showMaterials
+    ? {
+        artifactId: entry.artifact_id,
+        basis: material.success ? material.data.length : null,
+        edited: entry.delivery_status === CandidateStatus.EDITED_ACCEPTED,
+        original: entry.payload?.origin === AUTHOR_WORDS && entry.payload?.author_source != null,
+        hasTarget: replacement !== null || characterBefore !== null,
+      }
+    : null;
+  const editValue = (): AdoptionEdit =>
+    items
+      ? items.map(({ item_id, body }) => ({ item_id, body }))
+      : characterFields
+        ? (characterFields.summary ?? "")
+        : body;
   return {
     header: { statusLabel, typeLabel, tone },
     fulfillment: fulfilled
-      ? entry.artifact_type === Kind.work_profile ? WORKBENCH.fulfilledProfile : WORKBENCH.fulfilledCharacter
+      ? entry.artifact_type === Kind.work_profile
+        ? WORKBENCH.fulfilledProfile
+        : WORKBENCH.fulfilledCharacter
       : null,
     actions: rights.actions,
-    staleCharacter: rights.staleCharacter, staleSetting: rights.staleSetting,
-    notice: !historical && executionUnavailable
-      ? discussion?.changed_scopes?.length
-        ? WORKBENCH.contextChanged(discussion.changed_scopes)
-        : reason ? WORKBENCH.discussionReasons[reason]
-          : discussion ? WORKBENCH.adoptionNeedsDiscussion : WORKBENCH.adoptionNotExecutable
-      : null,
-    proseNotice: isProse && !rights.staleProse
-      ? occupiedReference ? WORKBENCH.adoptionOccupiedEffect : effect ?? WORKBENCH.adoptionInvalidProse
-      : null,
+    staleCharacter: rights.staleCharacter,
+    staleSetting: rights.staleSetting,
+    notice:
+      !historical && executionUnavailable
+        ? discussion?.changed_scopes?.length
+          ? WORKBENCH.contextChanged(discussion.changed_scopes)
+          : reason
+            ? WORKBENCH.discussionReasons[reason]
+            : discussion
+              ? WORKBENCH.adoptionNeedsDiscussion
+              : WORKBENCH.adoptionNotExecutable
+        : null,
+    proseNotice:
+      isProse && !rights.staleProse
+        ? occupiedReference
+          ? WORKBENCH.adoptionOccupiedEffect
+          : (effect ?? WORKBENCH.adoptionInvalidProse)
+        : null,
     pending,
-    executionUnavailable, structurePreview, settingEffect, characterFields, characterBefore, characterEffect,
-    replacement, body, items, formatting, isProse, materials, editValue,
+    executionUnavailable,
+    structurePreview,
+    settingEffect,
+    characterFields,
+    characterBefore,
+    characterEffect,
+    replacement,
+    body,
+    items,
+    formatting,
+    isProse,
+    materials,
+    editValue,
     isProfile: entry.artifact_type === Kind.work_profile,
-    hasReservation: !historical && isProse && pending && typeof entry.payload?.reservation_ref === "string",
+    hasReservation:
+      !historical && isProse && pending && typeof entry.payload?.reservation_ref === "string",
     replaced: Boolean(entry.adopted_effect?.supersedes_ref),
-    preview: (compact: boolean) => compact && body.length > COMPACT_LIMIT ? body.slice(0, COMPACT_LIMIT) + "…" : body,
+    preview: (compact: boolean) =>
+      compact && body.length > COMPACT_LIMIT ? body.slice(0, COMPACT_LIMIT) + "…" : body,
   };
 }
 

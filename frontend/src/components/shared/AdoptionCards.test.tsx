@@ -36,32 +36,48 @@ function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false
 
 describe("AdoptionCards", () => {
   it("正文交付在对话只留原件入口，未发审阅与活跃操作留给底部问答", () => {
-    const html = renderToStaticMarkup(createElement(AdoptionCards, {
-      entries: [{...candidate, draft_number: 1}], onReview:vi.fn(), onAction:vi.fn(),
-    }));
+    const html = renderToStaticMarkup(
+      createElement(AdoptionCards, {
+        entries: [{ ...candidate, draft_number: 1 }],
+        onReview: vi.fn(),
+        onAction: vi.fn(),
+      }),
+    );
     expect(html).toContain("查看原稿");
     expect(html).not.toContain("雪落无声。");
     expect(html).not.toContain("采纳</button>");
   });
   it("单份正文无论是否发题，档案只展示原稿，不接管输入区的手改", () => {
     const entry = AdoptionInboxEntrySchema.parse({
-      ...candidate, draft_number: 1, available_actions: [],
+      ...candidate,
+      draft_number: 1,
+      available_actions: [],
     });
     for (const draft of [undefined, "这段还没发。"]) {
-      const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
-        entries: [entry], compact: true, onAction: vi.fn(), onReview: vi.fn(),
-        editing: { draftFor: () => draft, change: vi.fn(), discussionBlock: null },
-      }));
+      const html = renderToStaticMarkup(
+        createElement(AdoptionDecisionInbox, {
+          entries: [entry],
+          compact: true,
+          onAction: vi.fn(),
+          onReview: vi.fn(),
+          editing: { draftFor: () => draft, change: vi.fn(), discussionBlock: null },
+        }),
+      );
       expect(html).toContain("查看原稿");
       expect(html).toContain("雪落无声。");
-      expect(html).not.toMatch(/<textarea|这段还没发|修改后采纳|保存修改并采纳|取消编辑|暂无可用的采纳操作/);
+      expect(html).not.toMatch(
+        /<textarea|这段还没发|修改后采纳|保存修改并采纳|取消编辑|暂无可用的采纳操作/,
+      );
     }
   });
   it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {
     const entry = AdoptionInboxEntrySchema.parse({
-      ...candidate, artifact_type: "work_profile", title: "全书规划",
-      payload: { planned_volumes: 2 }, delivery_status: "ACCEPTED",
-      adopted_effect: {kind: "work_profile", fulfilled_by: "saved-record"},
+      ...candidate,
+      artifact_type: "work_profile",
+      title: "全书规划",
+      payload: { planned_volumes: 2 },
+      delivery_status: "ACCEPTED",
+      adopted_effect: { kind: "work_profile", fulfilled_by: "saved-record" },
       available_actions: [],
     });
     const html = markup([entry]);
@@ -71,25 +87,32 @@ describe("AdoptionCards", () => {
     expect(html).not.toMatch(/<button[^>]*>采纳/);
   });
   it("档案中的长概况完整披露规划值和单位，未给出的值不补造", () => {
-    const entry = { ...candidate, artifact_type: "work_profile", title: "全书规划",
-      payload: { premise: "伞柄上的字。".repeat(45), planned_volumes: 3, serial_form: "分卷连载" } };
+    const entry = {
+      ...candidate,
+      artifact_type: "work_profile",
+      title: "全书规划",
+      payload: { premise: "伞柄上的字。".repeat(45), planned_volumes: 3, serial_form: "分卷连载" },
+    };
     const html = markup([entry], false, true);
     expect(html).toContain("3 卷");
     expect(html).toContain("分卷连载");
     expect(html).not.toContain("目标篇幅");
-    expect(markup([{...entry, payload: {target_length: 180000}}])).toContain("180,000 字");
+    expect(markup([{ ...entry, payload: { target_length: 180000 } }])).toContain("180,000 字");
   });
   it("shows an application-generated formatting preview without granting text editing", () => {
-    const html = markup([{
-      ...candidate,
-      payload: {
-        schema_version: "prose-candidate/v3", mode: "format_only",
-        line_break_changes: [{ boundary_id: "f1", lines: 2 }],
-        formatting_preview: "雪落无声。\r\n\r\n灯亮了。",
-        preview_hash: "source-bound-preview",
+    const html = markup([
+      {
+        ...candidate,
+        payload: {
+          schema_version: "prose-candidate/v3",
+          mode: "format_only",
+          line_break_changes: [{ boundary_id: "f1", lines: 2 }],
+          formatting_preview: "雪落无声。\r\n\r\n灯亮了。",
+          preview_hash: "source-bound-preview",
+        },
+        available_actions: candidate.available_actions,
       },
-      available_actions: candidate.available_actions,
-    }]);
+    ]);
     expect(html).toContain("排版预览（应用生成）");
     expect(html).toContain("雪落无声。");
     expect(html).toContain("灯亮了。");
@@ -103,31 +126,54 @@ describe("AdoptionCards", () => {
       artifact_id: "art-sibling",
       title: "第一章 寒夜（修订稿）",
       payload: { ...candidate.payload, body: "独立修订稿。" },
-      available_actions: [{ ...candidate.available_actions[0], action_id: "accept:art-sibling", target_ref: "art-sibling" }],
+      available_actions: [
+        {
+          ...candidate.available_actions[0],
+          action_id: "accept:art-sibling",
+          target_ref: "art-sibling",
+        },
+      ],
     };
     const independent: AdoptionInboxEntry = {
-      ...candidate, artifact_id: "art-independent", decision_group_ref: "artifact:art-independent",
+      ...candidate,
+      artifact_id: "art-independent",
+      decision_group_ref: "artifact:art-independent",
       payload: { ...candidate.payload, body: "同名独立创意。" },
     };
     const historical: AdoptionInboxEntry = {
-      ...candidate, artifact_id: "art-old", decision_group_ref: "artifact:art-old",
-      title: "旧稿参考", discussion_only_reason: "prose_creation_target_occupied",
+      ...candidate,
+      artifact_id: "art-old",
+      decision_group_ref: "artifact:art-old",
+      title: "旧稿参考",
+      discussion_only_reason: "prose_creation_target_occupied",
       payload: { ...candidate.payload, body: "旧稿仍保留。" },
-      available_actions: [{
-        action_id: "discuss_candidate:art-old", action_type: "discuss_candidate",
-        source_turn_ref: "turn-1", target_ref: "art-old", enabled: true,
-      }],
+      available_actions: [
+        {
+          action_id: "discuss_candidate:art-old",
+          action_type: "discuss_candidate",
+          source_turn_ref: "turn-1",
+          target_ref: "art-old",
+          enabled: true,
+        },
+      ],
     };
-    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
-      entries: [candidate, sibling, independent, historical], onAction: vi.fn(), compact: true,
-    }));
+    const html = renderToStaticMarkup(
+      createElement(AdoptionDecisionInbox, {
+        entries: [candidate, sibling, independent, historical],
+        onAction: vi.fn(),
+        compact: true,
+      }),
+    );
     expect(html).toContain("第一章 寒夜（2 个版本）");
     expect(html).toContain("独立修订稿。");
     expect(html).toContain("同名独立创意。");
     expect(html).toContain("历史参考（1 份）");
     expect(html).toContain("旧稿仍保留。");
     const collapsed = [...html.matchAll(/<details(?![^>]*\bopen\b)[^>]*><summary>([^<]+)/g)];
-    expect(collapsed.map((match) => match[1])).toEqual(["第一章 寒夜（2 个版本）", "历史参考（1 份）"]);
+    expect(collapsed.map((match) => match[1])).toEqual([
+      "第一章 寒夜（2 个版本）",
+      "历史参考（1 份）",
+    ]);
     expect(html).not.toContain("（1 个版本）");
     expect(html).toMatch(/<details open=""><summary hidden=""><\/summary>[^]*?同名独立创意。/);
     const reference = markup([historical]);
@@ -154,18 +200,36 @@ describe("AdoptionCards", () => {
   });
 
   it("可以展开上一个版本，讨论中顺带出现的想法单列", () => {
-    const parent = { ...candidate, title: "阿芦", artifact_type: "character_seed",
-      payload: { summary: "她欠一笔旧债。", mode: "create" } };
-    const source = { artifact_ref: "artifact:" + parent.artifact_id, title: parent.title,
-      source_delivered_at: parent.source_delivered_at };
+    const parent = {
+      ...candidate,
+      title: "阿芦",
+      artifact_type: "character_seed",
+      payload: { summary: "她欠一笔旧债。", mode: "create" },
+    };
+    const source = {
+      artifact_ref: "artifact:" + parent.artifact_id,
+      title: parent.title,
+      source_delivered_at: parent.source_delivered_at,
+    };
     const versions = ["替父还债。", "她欠的是一条命。"].map((summary, i) => ({
-      ...parent, artifact_id: "draft-" + i, payload: { summary, mode: "create" }, revision_source: source,
+      ...parent,
+      artifact_id: "draft-" + i,
+      payload: { summary, mode: "create" },
+      revision_source: source,
     }));
-    const related = { ...parent, artifact_id: "other", decision_group_ref: "artifact:other",
-      payload: { summary: "她会吹骨笛。", mode: "create" }, discussion_source: source };
-    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, {
-      entries: [...versions, related], draftSources: new Map([[source.artifact_ref, parent]]),
-    }));
+    const related = {
+      ...parent,
+      artifact_id: "other",
+      decision_group_ref: "artifact:other",
+      payload: { summary: "她会吹骨笛。", mode: "create" },
+      discussion_source: source,
+    };
+    const html = renderToStaticMarkup(
+      createElement(AdoptionDecisionInbox, {
+        entries: [...versions, related],
+        draftSources: new Map([[source.artifact_ref, parent]]),
+      }),
+    );
     expect(html).toContain("从同一稿改出的 2 种写法");
     expect(html).toContain("修订自《阿芦》");
     expect(html).toContain("她欠一笔旧债。");
@@ -175,11 +239,16 @@ describe("AdoptionCards", () => {
 
   it("人物提案之后规则变化，先说明还要讨论，作者仍能修改小传", () => {
     const old = AdoptionInboxEntrySchema.parse({
-      ...candidate, artifact_type: "character_seed", title: "阿芦",
+      ...candidate,
+      artifact_type: "character_seed",
+      title: "阿芦",
       payload: { name: "阿芦", mode: "create", summary: "她还欠着一条命。" },
       available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
-        ...candidate.available_actions[0], action_type, action_id: action_type + ":art-1",
-        discussion_reason: "formal_context_basis_changed", changed_scopes: ["rules", "prose"],
+        ...candidate.available_actions[0],
+        action_type,
+        action_id: action_type + ":art-1",
+        discussion_reason: "formal_context_basis_changed",
+        changed_scopes: ["rules", "prose"],
       })),
     });
     const html = markup([old]);
@@ -191,10 +260,17 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("将新建人物");
     expect(html).not.toContain(">采纳</button>");
     expect(markup([old], true)).not.toContain("<button");
-    const pending = renderToStaticMarkup(createElement(AdoptionCards, {
-      entries: [old], onAction: vi.fn(),
-      editing: { draftFor: () => undefined, change: vi.fn(), discussionBlock: "这轮正在等你回答" },
-    }));
+    const pending = renderToStaticMarkup(
+      createElement(AdoptionCards, {
+        entries: [old],
+        onAction: vi.fn(),
+        editing: {
+          draftFor: () => undefined,
+          change: vi.fn(),
+          discussionBlock: "这轮正在等你回答",
+        },
+      }),
+    );
     expect(pending).toMatch(/<button[^>]*disabled[^>]*>重新讨论<\/button>/);
     expect(pending).not.toMatch(/<button[^>]*disabled[^>]*>[^]*?先修改再讨论/);
   });
@@ -203,12 +279,14 @@ describe("AdoptionCards", () => {
     const older = AdoptionInboxEntrySchema.parse({
       ...candidate,
       payload: { ...candidate.payload, mode: "append" },
-      available_actions: [{
-        ...candidate.available_actions[0],
-        action_type: "discuss_candidate",
-        action_id: "discuss_candidate:art-1",
-        discussion_reason: "prose_base_changed",
-      }],
+      available_actions: [
+        {
+          ...candidate.available_actions[0],
+          action_type: "discuss_candidate",
+          action_id: "discuss_candidate:art-1",
+          discussion_reason: "prose_base_changed",
+        },
+      ],
     });
     const html = markup([older]);
     expect(html).toContain("雪落无声。");
@@ -220,10 +298,14 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("修改后采纳");
     expect(markup([older], true)).not.toContain("<button");
 
-    const editing = (discussionBlock: string | null) => renderToStaticMarkup(createElement(AdoptionCards, {
-      entries: [older], onAction: vi.fn(),
-      editing: { draftFor: () => "她收起了船票。", change: vi.fn(), discussionBlock },
-    }));
+    const editing = (discussionBlock: string | null) =>
+      renderToStaticMarkup(
+        createElement(AdoptionCards, {
+          entries: [older],
+          onAction: vi.fn(),
+          editing: { draftFor: () => "她收起了船票。", change: vi.fn(), discussionBlock },
+        }),
+      );
     const ready = editing(null);
     expect(ready).toContain("她收起了船票。");
     expect(ready).toContain("带着修改讨论");
@@ -244,7 +326,9 @@ describe("AdoptionCards", () => {
       actionInProgress: false,
       busy: false,
     };
-    const editing = renderToStaticMarkup(createElement(AdoptionEditor, { ...props, onSave: vi.fn() }));
+    const editing = renderToStaticMarkup(
+      createElement(AdoptionEditor, { ...props, onSave: vi.fn() }),
+    );
     expect(editing).toContain(props.draft);
     expect(editing).toContain("保存修改并采纳");
     expect(editing).not.toContain("disabled");
@@ -261,14 +345,37 @@ describe("AdoptionCards", () => {
 
   it("局部编辑按原修改范围判断能否保存，允许删掉纯分隔，不能把改字变成换段", () => {
     const items = [
-      { item_id: "word", scene_seq: 1, target_segment_refs: ["t1"], operation: "replace_text" as const, before: "她低头。", body: "她停住。" },
-      { item_id: "gap", scene_seq: 1, target_segment_refs: ["b1"], operation: "replace_range" as const, before: "\n\n", body: "" },
+      {
+        item_id: "word",
+        scene_seq: 1,
+        target_segment_refs: ["t1"],
+        operation: "replace_text" as const,
+        before: "她低头。",
+        body: "她停住。",
+      },
+      {
+        item_id: "gap",
+        scene_seq: 1,
+        target_segment_refs: ["b1"],
+        operation: "replace_range" as const,
+        before: "\n\n",
+        body: "",
+      },
     ];
-    const editor = (text: string, before = "\n\n", body = "") => renderToStaticMarkup(createElement(AdoptionEditor, {
-      items: [items[0], { ...items[1], before }],
-      draft: [{ item_id: "word", body: text }, { item_id: "gap", body }],
-      onChange: vi.fn(), onSave: vi.fn(), actionInProgress: false, busy: false,
-    }));
+    const editor = (text: string, before = "\n\n", body = "") =>
+      renderToStaticMarkup(
+        createElement(AdoptionEditor, {
+          items: [items[0], { ...items[1], before }],
+          draft: [
+            { item_id: "word", body: text },
+            { item_id: "gap", body },
+          ],
+          onChange: vi.fn(),
+          onSave: vi.fn(),
+          actionInProgress: false,
+          busy: false,
+        }),
+      );
     const valid = editor("她驻足。");
     expect(valid).toContain("她低头。");
     expect(valid).toContain("她驻足。");
@@ -307,14 +414,16 @@ describe("AdoptionCards", () => {
       artifact_type: "world_setting",
       title: "未定谜底",
       payload: { content: "原始创意保留。" },
-      available_actions: [{
-        action_id: "discuss_candidate:art-1",
-        action_type: "discuss_candidate",
-        discussion_reason: "setting_category_required",
-        enabled: true,
-        source_turn_ref: "turn-1",
-        target_ref: "art-1",
-      }],
+      available_actions: [
+        {
+          action_id: "discuss_candidate:art-1",
+          action_type: "discuss_candidate",
+          discussion_reason: "setting_category_required",
+          enabled: true,
+          source_turn_ref: "turn-1",
+          target_ref: "art-1",
+        },
+      ],
     };
     for (const compact of [false, true]) {
       const html = markup([idea], false, compact);
@@ -328,9 +437,13 @@ describe("AdoptionCards", () => {
 
   it("首次小传展示对应的作者设定，同名或改名也能看出这份稿给谁", () => {
     const entry = AdoptionInboxEntrySchema.parse({
-      ...candidate, artifact_type: "character_seed", title: "柳娘子",
+      ...candidate,
+      artifact_type: "character_seed",
+      title: "柳娘子",
       payload: {
-        mode: "create", name: "柳娘子", summary: "她守着船。",
+        mode: "create",
+        name: "柳娘子",
+        summary: "她守着船。",
         profile_for: { ref: "character:north", name: "柳三娘", preview: "北岸的柳三娘是船娘" },
       },
     });
@@ -345,13 +458,20 @@ describe("AdoptionCards", () => {
 
   it("取舍改口后说明旧稿的依据已变，保留重新讨论", () => {
     const prior = AdoptionInboxEntrySchema.parse({
-      ...candidate, artifact_type: "character_seed", title: "沈怀舟",
-      payload: {mode: "create", name: "沈怀舟", summary: "渡口的旧事，他从不辩白。"},
-      available_actions: [{
-        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
-        source_turn_ref: "turn-1", target_ref: "art-1", enabled: true,
-        discussion_reason: "work_decision_changed",
-      }],
+      ...candidate,
+      artifact_type: "character_seed",
+      title: "沈怀舟",
+      payload: { mode: "create", name: "沈怀舟", summary: "渡口的旧事，他从不辩白。" },
+      available_actions: [
+        {
+          action_id: "discuss_candidate:art-1",
+          action_type: "discuss_candidate",
+          source_turn_ref: "turn-1",
+          target_ref: "art-1",
+          enabled: true,
+          discussion_reason: "work_decision_changed",
+        },
+      ],
     });
     for (const compact of [false, true]) {
       const html = markup([prior], false, compact);
@@ -368,14 +488,21 @@ describe("AdoptionCards", () => {
       artifact_type: "character_seed",
       title: "周苇的身份",
       payload: {
-        mode: "revise", origin: "author_verbatim", role: "渡口最后一名邮差",
+        mode: "revise",
+        origin: "author_verbatim",
+        role: "渡口最后一名邮差",
         revision: { target_name: "周苇", before: { role: "送信人" } },
       },
-      available_actions: [{
-        action_id: "discuss_candidate:art-1", action_type: "discuss_candidate",
-        source_turn_ref: "turn-1", target_ref: "art-1", enabled: true,
-        discussion_reason: "character_revision_target_changed",
-      }],
+      available_actions: [
+        {
+          action_id: "discuss_candidate:art-1",
+          action_type: "discuss_candidate",
+          source_turn_ref: "turn-1",
+          target_ref: "art-1",
+          enabled: true,
+          discussion_reason: "character_revision_target_changed",
+        },
+      ],
     });
     for (const compact of [false, true]) {
       const html = markup([original], false, compact);
@@ -461,8 +588,20 @@ describe("AdoptionCards", () => {
       payload: {
         ...candidate.payload,
         material_basis: [
-          { kind: "chapter", ref: "chapter:old", version: "v1", observation_refs: ["observation:old"], source_session_id: "old-session" },
-          { kind: "chapter", ref: "chapter:new", version: "v2", observation_refs: ["observation:new"], source_session_id: "new-session" },
+          {
+            kind: "chapter",
+            ref: "chapter:old",
+            version: "v1",
+            observation_refs: ["observation:old"],
+            source_session_id: "old-session",
+          },
+          {
+            kind: "chapter",
+            ref: "chapter:new",
+            version: "v2",
+            observation_refs: ["observation:new"],
+            source_session_id: "new-session",
+          },
         ],
       },
     };
@@ -471,7 +610,9 @@ describe("AdoptionCards", () => {
       expect(html).toContain("已绑定 2 项创作材料");
       expect(html).not.toContain("old-session");
       expect(html).not.toContain("observation:old");
-      expect(markup([{ ...revised, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain("不是作者编辑后文字的逐字出处");
+      expect(markup([{ ...revised, delivery_status: "EDITED_ACCEPTED" }], true, compact)).toContain(
+        "不是作者编辑后文字的逐字出处",
+      );
     }
   });
 
@@ -496,7 +637,12 @@ describe("AdoptionCards", () => {
     const entry: AdoptionInboxEntry = {
       ...candidate,
       artifact_type: "world_setting",
-      payload: { content: after, category: "world_rule", material_basis: [], replacement: { before, version: 1 } },
+      payload: {
+        content: after,
+        category: "world_rule",
+        material_basis: [],
+        replacement: { before, version: 1 },
+      },
     };
     for (const compact of [false, true]) {
       const html = markup([entry], false, compact);
@@ -506,15 +652,23 @@ describe("AdoptionCards", () => {
       expect(html).toContain("旧版保留为历史");
       expect(html).not.toContain("未绑定已有作品材料");
 
-      const stale = markup([{
-        ...entry,
-        available_actions: [{
-          ...candidate.available_actions[0],
-          action_id: "discuss_candidate:art-1",
-          action_type: "discuss_candidate",
-          discussion_reason: "setting_revision_target_changed",
-        }],
-      }], false, compact);
+      const stale = markup(
+        [
+          {
+            ...entry,
+            available_actions: [
+              {
+                ...candidate.available_actions[0],
+                action_id: "discuss_candidate:art-1",
+                action_type: "discuss_candidate",
+                discussion_reason: "setting_revision_target_changed",
+              },
+            ],
+          },
+        ],
+        false,
+        compact,
+      );
       expect(stale).toContain("原规则已变化");
       expect(stale).toContain("重新讨论");
       expect(stale).toContain(before);

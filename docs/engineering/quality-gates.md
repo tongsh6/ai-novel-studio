@@ -58,8 +58,10 @@ mix run --no-start scripts/arch_check.exs
 所有涉及 frontend 的实现计划，必须列出并执行：
 
 ```bash
-cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+cd frontend && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
+
+（可使用等效组合命令 `cd frontend && pnpm check && pnpm build`。）
 
 要求：
 

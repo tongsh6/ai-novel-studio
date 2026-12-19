@@ -2,7 +2,7 @@
 // 持久 transcript 恢复中的 TurnResult payload 经此处 safeParse 做契约漂移检测。
 //
 // 策略是「校验告警、容错渲染」：校验失败只 console.warn（漂移在开发/测试期可见，
-// 配合契约漂移注入测试变红），payload 原样透传——codegen 生成的嵌套对象是
+// 配合契约漂移注入测试变红），payload 原样透传——Zod 默认嵌套对象是
 // strip 模式，若采用 parsed.data 会静默丢弃后端新增字段，与容错目标冲突。
 
 import { TurnResultSchema, type TurnResult as WireTurnResult } from "./schemas";
@@ -41,7 +41,7 @@ export function parseIncomingTurnResult(payload: unknown): WireTurnResult {
     if (!warnedTurnIds.has(turnId)) {
       warnedTurnIds.add(turnId);
       console.warn(
-        "[turn_result contract drift] 与 docs/design/schemas/foundation/turn_result_v3.json 不一致（仍容错渲染）",
+        "[turn_result contract drift] 与 frontend/src/lib/schemas.ts (TurnResultSchema) 不一致（仍容错渲染）",
         { turn_id: turnId, issues },
       );
     }

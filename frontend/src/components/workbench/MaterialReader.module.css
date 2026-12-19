@@ -27,12 +27,10 @@
   overflow-y: auto;
 }
 
-.tabs select {
+.tabs .select {
+  width: auto;
   max-width: 100%;
-  color: inherit;
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  height: var(--control-sm);
 }
 .change + .change {
   margin-top: var(--space-4);

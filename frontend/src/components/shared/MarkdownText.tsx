@@ -1,5 +1,4 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.5 / ADR-0036, 48-design-system-and-tokens.md §3
-// Prototype: novel-studio.pen → 46§9-agentic-loop-reasoning-flow (DM8gx)
 import { cjk } from "@streamdown/cjk";
 import { Streamdown, defaultRehypePlugins, type Components, type UrlTransform } from "streamdown";
 import styles from "./MarkdownText.module.css";

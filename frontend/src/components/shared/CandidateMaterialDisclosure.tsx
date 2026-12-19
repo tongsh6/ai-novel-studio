@@ -1,10 +1,14 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
-// Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+// Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import { useState } from "react";
 import type { Channel } from "phoenix";
 import { useQuery } from "@tanstack/react-query";
 import { getCandidateMaterials } from "../../lib/socket";
-import { MaterialReadStatus, type ArchiveAssetFact, type CandidateMaterials } from "../../lib/schemas";
+import {
+  MaterialReadStatus,
+  type ArchiveAssetFact,
+  type CandidateMaterials,
+} from "../../lib/schemas";
 import { evidenceValue, MaterialKind, type MaterialView } from "../../lib/candidateDecision";
 import { WORKBENCH, assetFieldLabels } from "../../lib/copy";
 import { Button } from "../ui";
@@ -56,7 +60,8 @@ function MaterialRecord({ source }: { source: CandidateMaterials["evidence"][num
   const { offset, returned, total } = source.coverage;
   const heading = (
     <>
-      {kind}{source.label ? ` · ${source.label}` : ""}
+      {kind}
+      {source.label ? ` · ${source.label}` : ""}
       <time className={styles.recordTime} dateTime={source.recorded_at}>
         {WORKBENCH.adoptionMaterialRecordedAt(source.recorded_at)}
       </time>
@@ -99,46 +104,62 @@ function MaterialRecord({ source }: { source: CandidateMaterials["evidence"][num
   );
 }
 
-
-
 function ArchiveEvidenceFacts({ kind, facts }: { kind: string; facts: ArchiveAssetFact[] }) {
   const showValue = (raw: unknown, field?: string): React.ReactNode => {
     const value = evidenceValue(kind, field, raw);
     if (Array.isArray(value)) {
-      return value.length ? value.map((item, index) => <div key={index}>{showValue(item)}</div>) : WORKBENCH.emptyList;
+      return value.length
+        ? value.map((item, index) => <div key={index}>{showValue(item)}</div>)
+        : WORKBENCH.emptyList;
     }
     if (value !== null && typeof value === "object") {
       const fields = Object.entries(value);
-      return fields.length ? fields.map(([field, item]) => (
-        <div key={field}>
-          <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
-          <div className={styles.proseText}>{showValue(item)}</div>
-        </div>
-      )) : WORKBENCH.emptyObject;
+      return fields.length
+        ? fields.map(([field, item]) => (
+            <div key={field}>
+              <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
+              <div className={styles.proseText}>{showValue(item)}</div>
+            </div>
+          ))
+        : WORKBENCH.emptyObject;
     }
     if (value === null || value === undefined) return WORKBENCH.characterFieldEmpty;
     if (value === "") return WORKBENCH.emptyString;
-    return typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : WORKBENCH.characterFieldEmpty;
+    return typeof value === "string"
+      ? value
+      : typeof value === "number" || typeof value === "boolean"
+        ? String(value)
+        : WORKBENCH.characterFieldEmpty;
   };
   return (
     <div className={styles.body}>
       {facts.map((fact, index) => (
         <div key={index} className={styles.revisionItem}>
-          {"data" in fact ? Object.entries(fact.data).map(([field, value]) => (
-            <div key={field}>
-              <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
-              <div className={styles.proseText}>{showValue(value, field)}</div>
-            </div>
-          )) : (
+          {"data" in fact ? (
+            Object.entries(fact.data).map(([field, value]) => (
+              <div key={field}>
+                <div className={styles.revisionLabel}>{assetFieldLabels[field] ?? field}</div>
+                <div className={styles.proseText}>{showValue(value, field)}</div>
+              </div>
+            ))
+          ) : (
             <>
               <div className={styles.revisionLabel}>
                 {assetFieldLabels[String(fact.path[0])] ?? fact.path[0]}
-                {fact.path.slice(1).map((part) => typeof part === "number" ? WORKBENCH.itemPosition(part + 1) : ` · ${part}`)}
+                {fact.path
+                  .slice(1)
+                  .map((part) =>
+                    typeof part === "number" ? WORKBENCH.itemPosition(part + 1) : ` · ${part}`,
+                  )}
                 {WORKBENCH.adoptionAssetPart(fact.part_index + 1, fact.part_count)}
               </div>
               <div className={styles.proseText}>
-                {showValue(fact.value, fact.path.length === 1 && fact.text_offset === undefined
-                  ? String(fact.path[0]) : undefined)}
+                {showValue(
+                  fact.value,
+                  fact.path.length === 1 && fact.text_offset === undefined
+                    ? String(fact.path[0])
+                    : undefined,
+                )}
               </div>
             </>
           )}
@@ -180,11 +201,7 @@ export function CandidateMaterialDisclosure({
             {open ? WORKBENCH.adoptionMaterialHide : WORKBENCH.adoptionMaterialShow}
           </Button>
           {open && (
-            <CandidateMaterialDetails
-              channel={channel}
-              workId={workId}
-              artifactId={artifactId}
-            />
+            <CandidateMaterialDetails channel={channel} workId={workId} artifactId={artifactId} />
           )}
         </>
       )}

@@ -170,17 +170,7 @@ Clarification 等待态还必须解释“为什么需要这一步”，并在作
 
 ## 8. 对应原型 screen
 
-| Screen frame | 必须体现 |
-| --- | --- |
-| `46§6-checkpoint-feedback` | checkpoint 原因、pending artifacts、恢复/取消/调整动作 |
-| `46§7-inline-interaction-states` | 按钮触发后的即时反馈、主对话不重复追加内部状态 |
-| `46§9-agentic-loop-reasoning-flow`（当前冻结 screen，见 ADR-0022 / ADR-0023 与 `notes/2026-07-01-agentic-loop-reasoning-stream-ui.md`） | 同一 assistant 工作态回复内展示 agentic loop 推理流五态（探索中 / 执行中 / 受阻等待作者 / 重规划 v1→v2 / 完成态）：叙事措辞归模型（浅色左橙边条=模型逐字输出）、结构骨架归 app（状态 chip / 版本 / 进度 / 可选 action）；provider 遥测降级为开发者视图；不展示 raw prompt、provider 术语或私有 chain-of-thought。替代已于 2026-07-01 删除的 `46§8-agent-run-dialogue-flow-v4` |
-| `46§9.7-agent-run-control-dock` | active AgentRun 的控制固定在输入区上方；对话内只保留运行记录；暂停/继续共用一个主操作槽位；终止任务独立并二次确认 |
-| `46§9.8-quality-revision-ready` | 质量卡只承载问题选择与修订决策；原稿保留独立保存、放弃、编辑后保存动作 |
-| `46§9.8-quality-scene-scope` | B11D（2026-10-24）：finding 有服务端场归因时显示「场 · 名（第 N 场）」与「关联设计字段」，并明示「场级信息只约束修订范围；修订候选仍是整章草稿」（不谎称只替换单场） |
-| `46§9.8-quality-revision-running` | 作者动作回执与来源绑定；同一 revision run 只出现一个 assistant 工作回合 |
-| `46§9.8-quality-revision-paused` | 暂停态沿用同一动作回执、assistant 工作回合与固定控制坞，不复制第二套进度 |
-| `46§9.8-quality-revision-comparison` | run 终态后固定控制坞收起；原稿与修订稿作为两个独立 tentative 候选分别决策 |
+2026-12-19 核心空间骨架收敛后，早期多子系统阶段的局部状态画板（`46§6-checkpoint-feedback`、`46§7-inline-interaction-states`、`46§9-agentic-loop-reasoning-flow`、`46§9.7-agent-run-control-dock`、`46§9.8-quality-revision-*`、`46§9.9-transcript-compaction-*`、`B85A1–A3`）已退出 `novel-studio.pen`；底部统一创作决策问答与常驻主输入坞的核心空间骨架见 `novel-studio.pen → 41§3-workbench-default (WBd01)`，各局部控件、横幅、行内整理细条与设置弹窗状态直接以本文与 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md) 为真源，并由真实 Tauri 窗口截图交付审查。
 
 ---
 
@@ -404,7 +394,7 @@ active AgentRun 的暂停、继续、终止和自然语言调整入口不得跟�
    “已完成 · 创作执行”结构摘要；失败/取消、durable run、作者动作、计划和产物终态
    仍必须保留。
 
-该布局由 `46§9.7-agent-run-control-dock`（`dxUhh`）冻结。真实验收沿用
+底部操控坞骨架见 `novel-studio.pen → 41§3-workbench-default (WBd01)`（早期 `dxUhh` 独立控制坞帧已退役）。真实验收沿用
 `agent-interrupt-safe-point`、`agent-cancel-target-binding` 与
 `agent-provider-cancel-honest-boundary`：从固定控制坞操作真实页面，继续证明 command
 绑定当前 `run_id`，暂停不请求 ProviderExecution cancel，终止仍走单一取消路径。产品代码
@@ -558,7 +548,7 @@ B87 R08：同一主 Agent 可在本轮质量发现后自主续行，已交付的
 失配的历史质量卡只保留发现，不提供执行按钮。自主修订不产生作者点击回执，不得伪装为另一个
 作者请求；作者明确发起修订仍沿既有动作回执和运行交接链。现质量卡和候选布局不增加新的状态面板。
 
-本节由四个 `46§9.8-quality-revision-*` Pencil frame 冻结。场景验收必须从真实质量卡
+历史四个 `46§9.8-quality-revision-*` Pencil frame 已于 2026-12-19 核心骨架收敛时退役。场景验收必须从真实质量卡
 点击开始，证明仅产生一次 `author_action`、零第二条 `user_message`，回执/run/source
 绑定一致，刷新后仍恢复到同一 assistant 工作回合，终态后原稿与修订稿可分别决策。
 
@@ -568,10 +558,7 @@ U3-C1 实现判据：复用 UA-01 事件事务提供的 `payload.interaction_id`
 
 ### 9.9 长任务上下文整理记录（2026-11-03 方案 A；2026-11-15 B87 R03 审核修订）
 
-> 状态：作者已拍板方案 A（无感自动整理 + 行内可展开细条）。Pencil 帧
-> `46§9.9-transcript-compaction-inline`（`fjkkm`）与
-> `46§9.9-transcript-compaction-expanded`（`AYpEe`）已落地为 Draft；
-> `46§9-agentic-loop-reasoning-flow`（`DM8gx`）同步体现细条位置。
+> 状态：作者已拍板方案 A（无感自动整理 + 行内可展开细条）。局部草稿帧已于 2026-12-19 核心骨架收敛时归并至 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md) 与真实桌面窗口验证。
 > B87 R03 依据长会话作者目标修订计数与原文导航：服务端成功提交的整理事实必须可见，
 > 范围或讨论覆盖不能因工具交换为零而消失。底层契约见 VS-00L §16.2/§16.4。
 
@@ -614,9 +601,7 @@ U3-C1 实现判据：复用 UA-01 事件事务提供的 `payload.interaction_id`
    仅范围/仅讨论且无工具交换时仍显示真实分类计数；「查看完整记录」能分页定位较早原文；
    多次整理合并；刷新/重连后恢复且不重复；窄屏布局；下一真实请求已精简（外部请求体证据）
    而 canonical 原消息仍完整（DB 证据）；失败时页面无打扰。
-10. **原型**：本节由 `46§9.9-transcript-compaction-inline` 与
-    `46§9.9-transcript-compaction-expanded` 两个 Pencil frame 冻结；`DM8gx` 同步体现
-    细条在消息流中的位置。PNG 导出待有 Pencil 导出环境时补（见 `exports/png/README.md`）。
+10. **原型与视觉真源**：主对话流空间位置对应 `novel-studio.pen → 41§3-workbench-default (WBd01)`；行内收起/展开细条样式直接遵循 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md)（早期 `fjkkm` / `AYpEe` / `DM8gx` 局部草稿帧已退役），以真实 Tauri 窗口渲染为准。
 
 ### 9.10 模型上下文窗口设置（B85）
 
@@ -626,6 +611,6 @@ U3-C1 实现判据：复用 UA-01 事件事务提供的 `payload.interaction_id`
 
 保存只表示偏好落盘，不表示当前运行服务已更新；release 内嵌 sidecar 明确下次应用启动生效，不自动中断创作；debug 外接 backend 则说明仅保存供桌面 sidecar 下次启动，当前服务不会随此更新。清除覆盖也遵循同一边界，运行事实读取失败显示不可读取，不补假默认。保存未确认时保留编辑内容，并重新读取已保存事实，不自动重发保存；重读失败显示未知，不以旧值断言未写入。取消编辑不写入。浏览器无桌面存储能力时不提供假保存。只有重新读取新服务的真实事实才能更新当前值，不能靠重启按钮或页面刷新清除差异。
 
-视觉契约由 Pencil `B85A1`（默认）、`B85A2`（已保存覆盖与当前运行值独立）、`B85A3`（当前不可读取及保存未确认）三个 frame 定义，复用既有模型设置弹窗的字段、主题与页脚。上下文窗口区域以间距和顶部分隔线独立呈现，保存窗口与保存/切换供应商是两个动作；错误及未确认反馈使用错误样式，文案为“保存未确认，编辑内容已保留”，不得宣称原值未变。完整供应商配置继续遵循弹窗滚动与高度约束，字段和页脚均须可达。独立反例与真实桌面/profile/重启验收见 B85；原型像素证据见 `artifacts/model-contracts/b85/20261118/prototype/`，不替代真实 release 验收。
+视觉契约遵循 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md) §4 `Dialog` / `Field` / `Button` 规范（早期独立 `B85A1`–`B85A3` 局部弹窗帧已随核心骨架收敛退役），复用既有模型设置弹窗的字段、主题与页脚。上下文窗口区域以间距和顶部分隔线独立呈现，保存窗口与保存/切换供应商是两个动作；错误及未确认反馈使用错误样式，文案为“保存未确认，编辑内容已保留”，不得宣称原值未变。完整供应商配置继续遵循弹窗滚动与高度约束，字段和页脚均须可达。独立反例与真实桌面/profile/重启验收见 B85，以真实桌面窗口与 release 验收为准。
 
 **本地模型单一服务商入口（2026-12-08，作者反馈）**：模型服务设置的服务商下拉把本机推理后端（Splash、LM Studio、Strata 等）合并为唯一「本地模型」入口，不得并列多个同名「本地模型」；选中「本地模型」后由「本地推理服务」二级字段选择具体后端，并以真实服务名展示。二级切换只更新当前编辑草稿（端点、模型、API Key、模型列表随该后端重置），保存前不改变当前运行服务；跨本机与云端服务商切换遵循同一草稿边界。新增本机后端只扩展本机服务集合，不新增同名服务商条目。

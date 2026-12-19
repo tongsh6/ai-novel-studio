@@ -301,13 +301,11 @@ describe("model provider API client", () => {
   });
 
   it("never persists rejected runtime configuration and reports partial save failure honestly", async () => {
-    const rejected = vi
-      .fn()
-      .mockResolvedValue({
-        ok: false,
-        status: 422,
-        json: () => Promise.resolve({ ok: false, message: "非法端点" }),
-      });
+    const rejected = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({ ok: false, message: "非法端点" }),
+    });
     vi.stubGlobal("fetch", rejected);
     await expect(
       saveModelProviderSettings({ provider: "deepseek", endpoint: "invalid" }),

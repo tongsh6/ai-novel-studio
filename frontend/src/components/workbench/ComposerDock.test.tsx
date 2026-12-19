@@ -92,7 +92,9 @@ describe("ComposerDock live questions", () => {
         source_turn_ref: "turn",
         question: "是否采用这段正文？",
         material_refs: ["artifact:draft"],
-        options: [{ label: "正式采用「渡口」", value: "choice:q-material:1", candidate_effect: effect }],
+        options: [
+          { label: "正式采用「渡口」", value: "choice:q-material:1", candidate_effect: effect },
+        ],
         status: "open",
         provider_call_ref: "provider",
       },
@@ -122,19 +124,22 @@ describe("ComposerDock live questions", () => {
       ],
     };
     const sources: NonNullable<ComposerDockProps["draftSources"]> = new Map([
-      ["artifact:draft", {
-        artifact_id: "draft",
-        artifact_type: "prose_fragment",
-        title: "渡口",
-        delivery_status: "TENTATIVE",
-        source_interaction_id: "source",
-        source_session_id: "session",
-        source_turn_ref: "source-turn",
-        source_delivered_at: "2026-12-15T01:00:00Z",
-        decision_group_ref: "artifact:draft",
-        available_actions: [effect],
-        payload: { body: "沈砚站在渡口，望着江面。" },
-      }],
+      [
+        "artifact:draft",
+        {
+          artifact_id: "draft",
+          artifact_type: "prose_fragment",
+          title: "渡口",
+          delivery_status: "TENTATIVE",
+          source_interaction_id: "source",
+          source_session_id: "session",
+          source_turn_ref: "source-turn",
+          source_delivered_at: "2026-12-15T01:00:00Z",
+          decision_group_ref: "artifact:draft",
+          available_actions: [effect],
+          payload: { body: "沈砚站在渡口，望着江面。" },
+        },
+      ],
     ]);
     const props = {
       runLive: true,
@@ -153,7 +158,8 @@ describe("ComposerDock live questions", () => {
       canAnswer: false,
       draftSources: sources,
       manuscripts: {
-        channel: null, workId: "w",
+        channel: null,
+        workId: "w",
         controller: {
           ready: true,
           error: undefined,
@@ -162,7 +168,11 @@ describe("ComposerDock live questions", () => {
           open: vi.fn(),
           attach: vi.fn(),
           reading: "artifact:draft",
-          material: { candidate_ref: "artifact:draft", source_turn_ref: "source-turn", byte_range: [0, 6] },
+          material: {
+            candidate_ref: "artifact:draft",
+            source_turn_ref: "source-turn",
+            byte_range: [0, 6],
+          },
         },
       },
     });
@@ -178,32 +188,64 @@ describe("ComposerDock live questions", () => {
     expect(html).not.toContain(">采纳<");
     const discussion = { label: "继续讨论", value: "discuss:q-material" };
     const discard = {
-      label: "不采用「渡口」", value: "choice:q-material:3",
+      label: "不采用「渡口」",
+      value: "choice:q-material:3",
       candidate_effect: { ...effect, action_id: "discard:draft", action_type: "discard" as const },
     };
     const single = {
       ...result,
-      author_question: { ...result.author_question!, options: [...result.author_question!.options, discussion, discard] },
-      available_actions: [...result.available_actions!, {
-        ...result.available_actions![0], action_id: "choice:q-material:2",
-        label: discussion.label, candidate_ref: discussion.value,
-      }, {
-        ...result.available_actions![0], action_id: discard.value,
-        label: discard.label, candidate_ref: discard.value,
-      }],
+      author_question: {
+        ...result.author_question!,
+        options: [...result.author_question!.options, discussion, discard],
+      },
+      available_actions: [
+        ...result.available_actions!,
+        {
+          ...result.available_actions![0],
+          action_id: "choice:q-material:2",
+          label: discussion.label,
+          candidate_ref: discussion.value,
+        },
+        {
+          ...result.available_actions![0],
+          action_id: discard.value,
+          label: discard.label,
+          candidate_ref: discard.value,
+        },
+      ],
     };
-    const writing = (edit?: string, chapterTitle?: string) => render(null, false, {
-      ...props,
-      inputText: "主对话草稿",
-      openQuestions: [{ result: single, waiting: true, reply: "" }],
-      draftSources: chapterTitle === undefined ? sources : new Map([["artifact:draft", {
-        ...sources.get("artifact:draft")!, editable_chapter_title: "渡口",
-      }]]),
-      manuscripts: { channel: null, workId: "w", controller: {
-        ready: true, error: undefined, pages: { draft: { edit, chapterTitle } }, changePage: vi.fn(),
-        open: vi.fn(), attach: vi.fn(), reading: undefined, material: undefined,
-      }},
-    });
+    const writing = (edit?: string, chapterTitle?: string) =>
+      render(null, false, {
+        ...props,
+        inputText: "主对话草稿",
+        openQuestions: [{ result: single, waiting: true, reply: "" }],
+        draftSources:
+          chapterTitle === undefined
+            ? sources
+            : new Map([
+                [
+                  "artifact:draft",
+                  {
+                    ...sources.get("artifact:draft")!,
+                    editable_chapter_title: "渡口",
+                  },
+                ],
+              ]),
+        manuscripts: {
+          channel: null,
+          workId: "w",
+          controller: {
+            ready: true,
+            error: undefined,
+            pages: { draft: { edit, chapterTitle } },
+            changePage: vi.fn(),
+            open: vi.fn(),
+            attach: vi.fn(),
+            reading: undefined,
+            material: undefined,
+          },
+        },
+      });
     const original = writing();
     expect(original).toContain("沈砚站在渡口，望着江面。");
     expect(original).toContain("主对话草稿");
@@ -221,25 +263,56 @@ describe("ComposerDock live questions", () => {
     expect(titled).toContain('value="回程"');
     expect(titled).toContain("随这条消息发送当前手改");
     expect(writing(undefined, "渡口")).toContain("确认新章《渡口》和正文？");
-    expect(writing("沈砚站在渡口，望着江面。", "  ")).toMatch(/<button[^>]*disabled=""[^>]*>确认修改/);
+    expect(writing("沈砚站在渡口，望着江面。", "  ")).toMatch(
+      /<button[^>]*disabled=""[^>]*>确认修改/,
+    );
 
-    const chapters = Array.from({ length: 30 }, (_, index) => "江船经过第" + (index + 1) + "座桥。");
+    const chapters = Array.from(
+      { length: 30 },
+      (_, index) => "江船经过第" + (index + 1) + "座桥。",
+    );
     const plan = { title: "夜渡", chapters };
-    const outline = (volumePlan?: typeof plan, reading?: string, submitted?: typeof plan) => render(null, false, {
-      ...props,
-      openQuestions: reading ? [] : [{ result: single, waiting: true, reply: "" }],
-      draftSources: new Map([["artifact:draft", {
-        ...sources.get("artifact:draft")!, artifact_type: "outline",
-        payload: { main_outline: { volume_plans: [plan] } },
-        edited_volume_plan: submitted,
-        volume_changes: { 2: [["prior", chapters[2]]], 11: [["same", "江船"], ["current", "经过第12座桥。"]] },
-      }]]),
-      manuscripts: { channel: null, workId: "w", controller: {
-        ready: true, error: undefined, pages: { draft: { volumePlan } }, changePage: vi.fn(),
-        open: vi.fn(), attach: vi.fn(), reading, material: undefined,
-      }},
-    });
-    const submitted = { title: "手改卷名", chapters: chapters.map((line, i) => i === 11 ? "灯灭了。" : line) };
+    const outline = (volumePlan?: typeof plan, reading?: string, submitted?: typeof plan) =>
+      render(null, false, {
+        ...props,
+        openQuestions: reading ? [] : [{ result: single, waiting: true, reply: "" }],
+        draftSources: new Map([
+          [
+            "artifact:draft",
+            {
+              ...sources.get("artifact:draft")!,
+              artifact_type: "outline",
+              payload: { main_outline: { volume_plans: [plan] } },
+              edited_volume_plan: submitted,
+              volume_changes: {
+                2: [["prior", chapters[2]]],
+                11: [
+                  ["same", "江船"],
+                  ["current", "经过第12座桥。"],
+                ],
+              },
+            },
+          ],
+        ]),
+        manuscripts: {
+          channel: null,
+          workId: "w",
+          controller: {
+            ready: true,
+            error: undefined,
+            pages: { draft: { volumePlan } },
+            changePage: vi.fn(),
+            open: vi.fn(),
+            attach: vi.fn(),
+            reading,
+            material: undefined,
+          },
+        },
+      });
+    const submitted = {
+      title: "手改卷名",
+      chapters: chapters.map((line, i) => (i === 11 ? "灯灭了。" : line)),
+    };
     const retained = outline(undefined, undefined, submitted);
     expect(retained).toContain("灯灭了。");
     expect(retained).toContain("确认修改");
@@ -257,7 +330,10 @@ describe("ComposerDock live questions", () => {
     expect(whole).toContain(chapters[29]);
     expect(whole.match(/>确认</g)).toHaveLength(1);
     expect(whole).not.toContain("查看原稿");
-    const hand = outline({ ...plan, chapters: chapters.map((line, i) => i === 2 ? "船停了。" : line) });
+    const hand = outline({
+      ...plan,
+      chapters: chapters.map((line, i) => (i === 2 ? "船停了。" : line)),
+    });
     expect(hand).toContain("船停了。");
     expect(hand).toContain(chapters[29]);
     expect(hand).toContain("随这条消息发送当前手改");
@@ -272,19 +348,42 @@ describe("ComposerDock live questions", () => {
         question: "人物 1/2 · 陈钟（全部处理后统一入档）",
       },
     };
-    const profile = (profileEdit?: { name: string }) => render(null, false, {
-      ...props,
-      inputText: "主对话草稿",
-      openQuestions: [{ result: person, waiting: true, reply: "" }],
-      draftSources: new Map([["artifact:draft", {
-        ...sources.get("artifact:draft")!, artifact_type: "character_seed", title: "陈钟",
-        payload: { mode: "create", name: "陈钟", role: "钟匠", summary: "只修午夜停摆的钟。" },
-      }]]),
-      manuscripts: { channel: null, workId: "w", controller: {
-        ready: true, error: undefined, pages: { draft: { profileEdit }, other: { profileEdit: { name: "别人的手改" } } },
-        changePage: vi.fn(), open: vi.fn(), attach: vi.fn(), reading: undefined, material: undefined,
-      }},
-    });
+    const profile = (profileEdit?: { name: string }) =>
+      render(null, false, {
+        ...props,
+        inputText: "主对话草稿",
+        openQuestions: [{ result: person, waiting: true, reply: "" }],
+        draftSources: new Map([
+          [
+            "artifact:draft",
+            {
+              ...sources.get("artifact:draft")!,
+              artifact_type: "character_seed",
+              title: "陈钟",
+              payload: {
+                mode: "create",
+                name: "陈钟",
+                role: "钟匠",
+                summary: "只修午夜停摆的钟。",
+              },
+            },
+          ],
+        ]),
+        manuscripts: {
+          channel: null,
+          workId: "w",
+          controller: {
+            ready: true,
+            error: undefined,
+            pages: { draft: { profileEdit }, other: { profileEdit: { name: "别人的手改" } } },
+            changePage: vi.fn(),
+            open: vi.fn(),
+            attach: vi.fn(),
+            reading: undefined,
+            material: undefined,
+          },
+        },
+      });
     const reading = profile();
     expect(reading).toContain("只修午夜停摆的钟。");
     expect(reading).toMatch(/>确认<.*>修改后确认<.*>舍弃<.*>继续讨论</s);
@@ -298,7 +397,9 @@ describe("ComposerDock live questions", () => {
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
     expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");
-    expect(missing).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*aria-label="正式采用「渡口」")[^>]*>/);
+    expect(missing).toMatch(
+      /<button(?=[^>]*disabled="")(?=[^>]*aria-label="正式采用「渡口」")[^>]*>/,
+    );
   });
 
   it("中断时显示原问题和未发意见，旧按钮不可执行，恢复也不算回答", () => {
