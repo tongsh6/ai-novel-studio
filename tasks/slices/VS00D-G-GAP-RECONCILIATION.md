@@ -1962,3 +1962,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `WorkArchiveService.pending_candidates/1`、`read_archive(pending)` 条目事实改用派生 `pending`/`outcome`（不再输出 delivery_status）；`ProseTool.prepare_candidate_revision/4` 与 `ProseCreationTool.prepare_reserved_snapshot/4` 的待决门槛改用 `entry["pending"] == true`。
 - 相关测试夹具/断言改用 pending/outcome；后端 642 项、严格编译/格式/环/架构通过。
 - 剩余：`agent_tools` 裸新 artifact 复用判断、`existing_registration` 回执、`discussion_required` 错误上下文、`adoption_resolution_fact` 历史材料字段；以及 `delivery_records` 仍兼容输出旧字段供部分测试/历史读。
+
+### 2026-12-19 agent_tools 回执/复用迁 pending（`d40e48b6`）
+
+- `existing_creative_proposal` 的复用判断优先读派生 `pending`，旧夹具缺该字段时回退历史状态。
+- `reused_creative_proposal` 与 `existing_registration` 的模型回执内容改用 `pending`/`outcome`，不再输出 `delivery_status`；对应断言更新。
+- 后端 642 项、严格编译/格式/环/架构通过。剩余旧字段：`existing_creative_proposal` 兜底回退、`discussion_required` 上下文、`adoption_resolution_fact` 历史事实、`delivery_records` 兼容输出及 inbox 测试夹具。
