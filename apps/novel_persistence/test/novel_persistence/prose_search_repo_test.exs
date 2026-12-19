@@ -368,12 +368,42 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     %{id: work.id, volume_id: volume.id}
   end
 
+  test "新 Draft 必须直接是正式稿，旧候选态不能再创建" do
+    attrs = %{
+      work_id: Ecto.UUID.generate(),
+      scene_id: Ecto.UUID.generate(),
+      document: NovelDomain.ProseDocument.from_text("正式正文。"),
+      revision: 1
+    }
+
+    refute Draft.changeset(%Draft{}, Map.put(attrs, :status, AdoptionStatus.tentative())).valid?
+
+    for status <- [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()] do
+      assert Draft.changeset(%Draft{}, Map.put(attrs, :status, status)).valid?
+    end
+
+    accepted =
+      struct(
+        Draft,
+        Map.merge(attrs, %{id: Ecto.UUID.generate(), status: AdoptionStatus.accepted()})
+      )
+
+    assert Draft.changeset(accepted, %{status: AdoptionStatus.superseded()}).valid?
+    refute Draft.changeset(accepted, %{status: AdoptionStatus.discarded()}).valid?
+  end
+
   defp seed_chapter(work_id, volume_id, chapter_title, content, status \\ nil) do
     status = status || AdoptionStatus.accepted()
 
     {chapter, chapter_slot} = attach(work_id, :chapter, {:volume, volume_id}, chapter_title)
     {scene, _slot} = attach(work_id, :scene, {:chapter, chapter.id}, "场1")
-    draft = insert_draft(work_id, scene.id, content, status, 1)
+
+    draft =
+      if status == AdoptionStatus.tentative() do
+        insert_legacy_draft(work_id, scene.id, content, status, 1)
+      else
+        insert_draft(work_id, scene.id, content, status, 1)
+      end
 
     %{chapter: chapter, chapter_slot: chapter_slot, scene: scene, draft: draft}
   end
@@ -395,6 +425,19 @@ defmodule NovelPersistence.ProseSearchRepoTest do
   defp apply_structure(work_id, operations) do
     assert {:ok, {:ok, _}} =
              Repo.transaction(fn -> WorkStructureRepo.apply_slots(work_id, operations, []) end)
+  end
+
+  # 仅测试历史只读行：新 changeset 已不允许写 TENTATIVE。
+  defp insert_legacy_draft(work_id, scene_id, content, status, revision) do
+    %Draft{}
+    |> Ecto.Changeset.change(%{
+      work_id: work_id,
+      scene_id: scene_id,
+      document: NovelDomain.ProseDocument.from_text(content),
+      status: status,
+      revision: revision
+    })
+    |> Repo.insert!()
   end
 
   defp insert_draft(work_id, scene_id, content, status, revision) do

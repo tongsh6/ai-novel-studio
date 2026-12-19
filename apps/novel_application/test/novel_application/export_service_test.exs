@@ -31,7 +31,7 @@ defmodule NovelApplication.ExportServiceTest do
     tentative_scene = attach(work.id, :scene, {:chapter, written}, "未采纳段落")
 
     draft(work.id, scene, "夜色压在账单上。", AdoptionStatus.accepted())
-    draft(work.id, tentative_scene, "未采纳的内容不能导出", AdoptionStatus.tentative())
+    legacy_draft(work.id, tentative_scene, "未采纳的内容不能导出", AdoptionStatus.tentative())
 
     assert {:ok, result} = ExportService.export(work.id)
     assert result.format == "markdown"
@@ -101,6 +101,19 @@ defmodule NovelApplication.ExportServiceTest do
   defp apply_structure(work_id, operations) do
     assert {:ok, {:ok, _}} =
              Repo.transaction(fn -> WorkStructureRepo.apply_slots(work_id, operations, []) end)
+  end
+
+  # 仅测试历史只读行：新 changeset 已不允许写 TENTATIVE。
+  defp legacy_draft(work_id, scene_id, content, status) do
+    %Draft{}
+    |> Ecto.Changeset.change(%{
+      work_id: work_id,
+      scene_id: scene_id,
+      document: NovelDomain.ProseDocument.from_text(content),
+      status: status,
+      revision: 1
+    })
+    |> Repo.insert!()
   end
 
   defp draft(work_id, scene_id, content, status) do
