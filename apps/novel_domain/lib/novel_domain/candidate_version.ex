@@ -3,7 +3,7 @@ defmodule NovelDomain.CandidateVersion do
   一次真实交付的稿件。版本只负责核对身份、写入目标、修改内容和采纳凭据。
   持久记录在这里转成值，比较过程不根据书名、时间接近或内容相似度猜测。
   """
-  alias NovelDomain.{AdoptionStatus, ProseCandidate}
+  alias NovelDomain.ProseCandidate
 
   defmodule Source do
     @moduledoc "原件的交付身份，同时用于核对作者选择和持久回执。"
@@ -45,8 +45,8 @@ defmodule NovelDomain.CandidateVersion do
 
   def reference(id), do: @artifact_prefix <> id
   def ref(%__MODULE__{source: source}), do: source.ref
-  def pending?(%__MODULE__{status: status}), do: status == AdoptionStatus.initial()
-  def accepted?(%__MODULE__{status: status}), do: status in AdoptionStatus.canon_statuses()
+  def pending?(%__MODULE__{status: status}), do: status == "TENTATIVE"
+  def accepted?(%__MODULE__{status: status}), do: status in ["ACCEPTED", "EDITED_ACCEPTED"]
 
   def source(entry) do
     %Source{
