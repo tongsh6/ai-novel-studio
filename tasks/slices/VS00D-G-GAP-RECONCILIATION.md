@@ -1968,3 +1968,7 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `existing_creative_proposal` 的复用判断优先读派生 `pending`，旧夹具缺该字段时回退历史状态。
 - `reused_creative_proposal` 与 `existing_registration` 的模型回执内容改用 `pending`/`outcome`，不再输出 `delivery_status`；对应断言更新。
 - 后端 642 项、严格编译/格式/环/架构通过。剩余旧字段：`existing_creative_proposal` 兜底回退、`discussion_required` 上下文、`adoption_resolution_fact` 历史事实、`delivery_records` 兼容输出及 inbox 测试夹具。
+
+### 2026-12-19 清理诊断残留
+
+- 发现上一轮 `WorkArchiveService.pending_entries/1` 的 `CP5_DIAG`/`IO.inspect` 诊断块在格式化后未被删净，已移除；全仓 grep 无 `CP5_DIAG`/`label: "DIAG"` 残留。后端 642 项、严格编译/格式/环/架构通过。
