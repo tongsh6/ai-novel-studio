@@ -2046,3 +2046,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 真实阅读模式 AX：全书有效字数 2,457（998 + 1,459）。会话快照 6 条交付：5 accepted + 1 pending，全部无 `delivery_status`，有 `pending/outcome`。
 - 证据目录 `artifacts/p1-live-20261219-cp5-new-readmodel/`（AX、截图、driver、server/dev 日志、state JSON、verify.json、NOTES.md）。
 - 回收：Tauri app/vite 与 Sandbox Phoenix 已关闭，5768/4657 释放；dev DB SHA-256 与基线一致 `b2858137…df7b921f`；删除临时 profile `cp5r1`。未做导出与更长连续创作/文学质量观察。
+
+### 2026-12-19 CP5 新读模型真实 Tauri 导出复核
+
+- 新 Sandbox 合成作品《雾渡新钟导出》（work `a946fa7f-1017-433a-a073-945693a6c61f`，1 章 35 字正式种子），真实 Tauri 阅读模式→「导出」→原生文件夹 sheet→AXPress `Open`；AX 显示「导出完成」。
+- 文件 `artifacts/p1-live-20261219-cp5-export-newread/雾渡新钟导出.md`：319 bytes，SHA-256 `ac3af282c8296d2930d415a7f999d528af0ece9797a01c55d38766d7522b20a9`；含目录、卷/章标题、正文、`章节总数: 1`、`全书有效字数: 35`。截图 `export-complete.png`；verify/NOTES 同目录。
+- 回收：Tauri/vite 与 Sandbox Phoenix 关闭，4657/5768 释放；dev DB hash 基线未变 `b2858137…df7b921f`；临时 profile `cp5e1` 已删。导出对话框因键盘未送达落到上一证据目录，文件为证移入本节目录，未改产品。
