@@ -6,9 +6,7 @@ defmodule NovelPersistence.Schemas.WorkReviewJob do
     field(:work_id, :binary_id)
     field(:source_id, :binary_id)
 
-    field(:kind, Ecto.Enum,
-      values: [:proposal, :profile, :decision, :unread_chapter, :chapter, :character]
-    )
+    field(:kind, Ecto.Enum, values: [:profile, :decision, :unread_chapter, :chapter, :character])
 
     field(:target, :string)
     field(:claim, :string)

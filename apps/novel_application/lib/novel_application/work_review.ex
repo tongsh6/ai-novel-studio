@@ -42,7 +42,7 @@ defmodule NovelApplication.WorkReview do
     if CancellationToken.cancelled?(token), do: {:error, :yield}, else: result
   end
 
-  defp scope(%{kind: kind, target: ref}) when kind in [:decision, :proposal], do: {:person, ref}
+  defp scope(%{kind: kind, target: ref}) when kind == :decision, do: {:person, ref}
   defp scope(%{kind: :chapter, target: ref}), do: {:chapter, ref}
   defp scope(_), do: :direct
 
