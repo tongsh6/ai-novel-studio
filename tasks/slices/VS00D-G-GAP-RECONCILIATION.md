@@ -1930,3 +1930,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `AdoptionRepository.replace_volume_plan!/3` 与 `pending_prose_candidate/2` 的“仅待决可修订/读取”门槛改用 `AuthorActionInput.pending_delivery?/1`。
 - `recorded_resolutions` 与结构占位仍读取最终状态 `ACCEPTED/EDITED_ACCEPTED/DISCARDED`（它们表示正式结果而非待决），保留。
 - 前端当前仍消费 `delivery_status`，因此 `delivery_records` 的读取时临时派生与 `discussion_required` 的错误上下文暂不能移除。下一步需要前端同步迁到派生字段后再停输出。
+
+### 2026-12-19 前端读模型 B 方案·后端第一步（`667b0449`）
+
+作者选 B：不保留 `delivery_status` 作前端读模型，拆分 `pending`（是否待决）与 `outcome`（已记录结果：accepted/edited_accepted/discarded/superseded/invalidated/archived）。
+
+- `WorkSessionService.present_deliveries` 新增派生 `pending`（来自 `AuthorActionInput.pending_delivery?/1`）与 `outcome`（从现有最终状态读取，待决为 null）；旧 `delivery_status` 暂时保留以过渡，等前端消费切换后再删除。
+- 后端 642 项、严格编译/格式/环/架构通过。下一步改 `schemas.ts` / `candidateDecision.ts` / `manuscript.ts` / `authorDecision.ts` / `sessions.ts` 的消费并更新夹具。
