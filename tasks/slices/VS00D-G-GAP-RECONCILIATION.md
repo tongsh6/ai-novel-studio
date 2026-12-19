@@ -1895,3 +1895,12 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - **Acceptance Driver**：沿用外部系统级 AX 驱动真实 Tauri 窗口，按用户可见操作完成“交付→作者决定→正式写入→回读”的场景化回归；不得新增产品验收钩子。**未闭环**：现有驱动/记录仍是旧状态快照与上轮证据，需先按新读模型重跑并保存新证据，不能引用旧 PASS 代签。
 - **Exploration**：不适用（本切面不新增模型作品知识/探索物化；模型语义与材料供给不因此扩大）。
 - **验证边界**：当前不改代码；先由作者确认该切面范围与未决派生判据，再开工。不得把命名迁移、单测通过或旧实窗证据当成完整 P1 验收。
+
+### 2026-12-19 未决派生迁移第 1 步（`e3d00366`）
+
+作者用业务语境确认：发题时有哪些可选动作，由真实交付、当前作品状态与本次作者要求核定；提交时再按这道题、作者答复和正式结果复核；不再依赖候选/待采纳状态。
+
+- `AuthorActionInput.content_actions/1` 只按真实交付内容核定可办动作（只读）；原 `delivery_actions/1` 暂保留给既有入口。
+- `AdoptionRepository.delivery_records` 只对旧 `adoption_state.pending` 条目调用内容核定；`resolved` 条目不再给动作；不再用 `delivery_status` 计算 `eligible_effects`。输出仍临时派生旧状态给尚未迁完的显示消费者。
+- `AuthorQuestionTool.effect_option/3`、`writing_choices/5` 改用条目已核定的 `eligible_effects`，不再重读旧状态。
+- 后端 642 项全过；严格编译 / 格式 / 依赖环 / 架构通过。这是只读派生第一步，旧状态字段与 `adoption_state` 仍存在，未签收。
