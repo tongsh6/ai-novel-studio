@@ -1988,3 +1988,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `InteractionRepo.adoption_resolution_fact/4` 的产出由 `"delivery_status" => status` 改为 `"outcome" => AuthorActionInput.outcome_for(status)`；`committed_action` 与 `recorded_resolution` 两种材料事实随之换字段。
 - 相关持久化/应用测试断言同步为小写 outcome；后端 642 项、严格编译/格式/环/架构通过。
 - 剩余旧字段：`delivery_records` 读取时旧 `delivery_status` 注入/输出、`CandidateVersion.status` 与旧 helper 回退、`pending_delivery?`/`candidate_types` 旧回退、`existing_creative_proposal` 旧回退；旧 `inbox` 测试夹具仍多于新契约。
+
+### 2026-12-19 BUG-012 测试层回归
+
+- 运行 `apps/novel_persistence/test/novel_persistence/adoption_repository_test.exs:1114`「同一作者输入可以采纳一条并舍弃另一条候选」：1 test, 0 failures，日志 `artifacts/cp5-bug012-regression-20261219.log`。
+- 仅证明该持久化层回归仍通过；不是真实 Tauri 窗口/真实模型验收，不替代旧实窗证据或 CP5 新证据。
