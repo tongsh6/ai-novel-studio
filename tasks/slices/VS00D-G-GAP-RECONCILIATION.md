@@ -2097,3 +2097,12 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `candidateDecision` 不再由 `available_actions` 计算 stale/notice；`executionUnavailable=false`，只读效果/人物/世界设定预览恢复显示（旧动作 derived stale 提示不再出现）。
 - 测试：删除 `AdoptionEditor` 2 条专属测试；12 条旧动作专项改为只读预期（保留正文、原稿、规则前后版本、章号未知等断言）；`pnpm check` 18 文件/178 项与 build 通过。
 - 注意：`AdoptionInboxEntrySchema.available_actions` 仍为可选的旧输入字段（夹具还带，但生产快照不输出、candidateDecision 不读），后续可再删。
+
+### 2026-12-19 旧动作 UI 退役后的真实 Tauri 两章回归
+
+- 新 Sandbox 合成作品《雾渡新钟只读回归》（work `d18bdc1c-3d7a-4853-97c3-552de99cdf11`，session `d934e42c-3d1a-48e6-be78-3031e2527041`），真实 Tauri + Splash `local/Q5-PLE8`。
+- 第一章原话→交付「第一章 慢了一刻 · 第1稿 · 尚未采用」；AX 中交付卡仅有「查看原稿」，无旧采纳/编辑按钮。作者原话采用→「已采纳」「已正式写入第一章」。
+- 第二章原话→交付「第二章 菱角 · 第1稿 · 尚未采用」，同样仅「查看原稿」；作者原话采用→「已采纳」。
+- 阅读模式 AX：全书有效字数 2,648（第1章 1,232、第2章 1,416）；截图 `artifacts/p1-live-20261219-cp5-readonly-ui/after-ch2-reading.png`。
+- 快照 5 条交付全部 accepted、无 pending；无 `delivery_status`、无 `available_actions` 字段。verify.json/NOTES.md 在同目录。
+- 回收：Tauri/vite 与 Sandbox Phoenix 关闭、4657/5768 释放；dev DB hash 仍为基线；profile cp5t2 已删；工作树干净。
