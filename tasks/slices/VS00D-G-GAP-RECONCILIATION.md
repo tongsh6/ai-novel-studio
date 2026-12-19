@@ -2036,3 +2036,13 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 核查纠正：`WorkReviewQueue`/`WorkReview`/`ReviewDispatch` 当前仍承担“后台只核对已有创作决策/补查人物章节”，不能整包退役。
 - 仅删除 `WorkReviewQueue.changes/1` 中 `turn_result.adoption_state.pending` 的 `character_seed → {:proposal, ref}` 自动入队子句：新交付/待采纳提案不再自动进入后台审阅；已定决定/章节/档案的合法核对保留。
 - `:proposal` 枚举与 `WorkReview.scope` 暂留，供历史队列项只读排空；无新入队。后端 642 项、严格编译/格式/环/架构通过。
+
+### 2026-12-19 CP5 真实 Tauri 两章回归（新 pending/outcome 读模型）
+
+经作者“继续”后，实际启动真实 Tauri 窗口 + Splash 真模型（`local/Q5-PLE8`）并借用现有 dev 库的 Sandbox owner（不建库），在合成作品《雾渡新钟》上跑自然语言两章：
+
+- 第一章：真实模型交付「第一章 慢了一刻 · 第1稿 · 尚未采用」；作者原话采用后 AX「已采纳」，助手确认正式落到第一卷第一章第一场。
+- 第二章：真实模型交付正确稿「第二章 撑船的左手 · 第1稿 · 尚未采用」，另误交一份错挂第一章的「第一章 慢了一刻 · 第1稿 · 尚未采用」；模型说明请作者忽略误稿。作者原话采用第二章后 AX「已采纳」，误挂稿仍「尚未采用」且未写入；助手确认第一卷两章。
+- 真实阅读模式 AX：全书有效字数 2,457（998 + 1,459）。会话快照 6 条交付：5 accepted + 1 pending，全部无 `delivery_status`，有 `pending/outcome`。
+- 证据目录 `artifacts/p1-live-20261219-cp5-new-readmodel/`（AX、截图、driver、server/dev 日志、state JSON、verify.json、NOTES.md）。
+- 回收：Tauri app/vite 与 Sandbox Phoenix 已关闭，5768/4657 释放；dev DB SHA-256 与基线一致 `b2858137…df7b921f`；删除临时 profile `cp5r1`。未做导出与更长连续创作/文学质量观察。
