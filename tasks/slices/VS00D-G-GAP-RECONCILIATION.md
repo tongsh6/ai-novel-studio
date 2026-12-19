@@ -1904,3 +1904,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `AdoptionRepository.delivery_records` 只对旧 `adoption_state.pending` 条目调用内容核定；`resolved` 条目不再给动作；不再用 `delivery_status` 计算 `eligible_effects`。输出仍临时派生旧状态给尚未迁完的显示消费者。
 - `AuthorQuestionTool.effect_option/3`、`writing_choices/5` 改用条目已核定的 `eligible_effects`，不再重读旧状态。
 - 后端 642 项全过；严格编译 / 格式 / 依赖环 / 架构通过。这是只读派生第一步，旧状态字段与 `adoption_state` 仍存在，未签收。
+
+### 2026-12-19 未决派生迁移第 2 步（`9162f6ac`）
+
+- `CandidateVersion` 增加读取时派生的 `pending`：条目有已核定 `eligible_effects` 即待处理，已处理条目为空；`pending?/1` 不再读 `delivery_status`。
+- `AdoptionRepository.inbox` 的目标占用计算与 `inbox_projection` 的待处理/已处理分组改用同一派生；同时保留旧 `delivery_status` 的读取时临时输出给尚未迁完的显示消费者。
+- 后端 642 项、严格编译/格式/环/架构通过。旧 `TENTATIVE` 仍可从读取临时字段看到，下一步继续迁显示与提交资格。
