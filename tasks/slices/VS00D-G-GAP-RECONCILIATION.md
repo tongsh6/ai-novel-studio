@@ -2018,3 +2018,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `InteractionRepo.update_artifact_status/4` 写入 resolved 条目时改用 `"outcome" => outcome_for(status)`，不再写 `delivery_status`；旧 `adoption_state.resolved` 历史记录仍可由 `delivery_records` 的 `entry["outcome"] || outcome_for(entry["delivery_status"])` 只读兼容。
 - `lib` 中 `delivery_status` 现仅剩 `AdoptionRepository.delivery_records` 的这一处历史读取回退与紧邻删除旧键；没有其它消费者或写入者。
 - 后端 642 项、严格编译/格式/环/架构通过。下一步：跑前端基线/真实 Tauri 回归、清旧审阅队列/`Work`/`Character` 默认旧状态，继续 CP5。
+
+### 2026-12-19 本轮收尾验证基线
+
+- 后端：642 项通过；`mix compile --warnings-as-errors`、`mix format --check-formatted`、`mix xref graph --format cycles --label compile-connected --fail-above 0`、`mix run --no-start scripts/arch_check.exs` 通过。
+- 前端：`pnpm check` 18 测试文件 / 180 项通过；`pnpm build` 通过（仅 chunk/dynamic-import 警告）。
+- 工作树干净；`git worktree list` 仅主工作树；无本轮残留 tauri dev/vite 服务。
+- **未做**真实 Tauri 窗口/真实模型 CP5 新验收；仍需补，单测/build 不代签。
