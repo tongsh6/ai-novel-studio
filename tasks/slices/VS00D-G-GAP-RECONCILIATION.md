@@ -2059,3 +2059,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 真实阅读模式 AX：全书有效字数 4,329。会话快照 6 条交付全部 accepted、无 pending、无 delivery_status。证据 `artifacts/p1-live-20261219-cp5-threech/`（AX、截图 after-ch3-reading.png、state-after-ch3-accept.json、verify.json、NOTES、日志）。
 - 助手在第三轮给出三章连贯性反馈（1 慢一刻、2 根须到父辈、3 年三十具体一幕，收在阿遥决定天亮过江）——这是模型自述，不是文学盲评结论。
 - 回收：Tauri/vite 与 Sandbox Phoenix 关闭，4657/5768 释放；dev DB hash 仍为基线；profile cp5t1 已删。未做导出（另见 74792d4f 一章导出证据），未做作者文学质量判断。
+
+### 2026-12-19 三章非盲评阅读观察（助手，不是作者验收）
+
+- 从 `state-after-ch3-accept.json` 导出 `chapter-01.txt`（1,398 字）、`chapter-02.txt`（1,978）、`chapter-03.txt`（1,906），见 `artifacts/p1-live-20261219-cp5-threech/literary-notes.md`。
+- 正向：意象链（雾/缆绳/旧漆/水痕/旧钟/铜铃）稳定，分章钩子递进，周明说话短且克制，两章里“两个周明”歧义被处理后船工自报身份，三章主题一致。
+- 可复核问题：① 第三章开头“他不看她，也不看她”字面重复；② 种子规则是“大雾天不载生人”，第二章写作“雾不撤，船不动”，语义略泛；③ 有些比喻偏高密度/解释感。均未修改正文。
+- 这是助手非盲评，不代替作者文学验收；作者若判不足，按模型输出迭代，不视为产品契约破坏。
