@@ -29,7 +29,7 @@ defmodule NovelApplication.WorkService do
   end
 
   @doc """
-  Create a new work seed. Defaults `status` to "tentative" via schema default.
+  Create a new work as a formal work; the schema default is accepted.
   Returns DTO on success.
   """
   @spec create(map()) :: {:ok, work_dto()} | {:error, Ecto.Changeset.t()}

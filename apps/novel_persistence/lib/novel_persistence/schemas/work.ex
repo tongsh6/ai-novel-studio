@@ -2,11 +2,7 @@ defmodule NovelPersistence.Schemas.Work do
   @moduledoc """
   Ecto schema for `works` table — the first Domain Object persistence.
 
-  Phase 0 Week 4: 承载 CREATE_WORK_SEED 的 tentative → accepted 生命周期。
-
-  ## ADR refs
-  - ADR-0002 §5 — adoption 7 态映射到 Foundation status family
-  - 30-contract-glossary §3.2 — adoption lifecycle 权威来源
+  新建作品默认为正式 `ACCEPTED`；既有历史状态仍按 Foundation 状态值只读。
   """
 
   use Ecto.Schema
@@ -21,7 +17,7 @@ defmodule NovelPersistence.Schemas.Work do
   schema "works" do
     field(:title, :string)
     field(:genre, :string)
-    field(:status, :string, default: AdoptionStatus.tentative())
+    field(:status, :string, default: AdoptionStatus.accepted())
     field(:core_selling_point, :string)
     field(:target_reader, :string)
     field(:tone_preference, :string)

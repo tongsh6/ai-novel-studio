@@ -65,7 +65,7 @@ defmodule NovelApplication.WorkServiceTest do
       assert work.title == "Cyber"
       assert work.genre == "scifi"
       # default came from schema, not from caller-provided "ACCEPTED"
-      assert work.status == "TENTATIVE"
+      assert work.status == "ACCEPTED"
       refute Map.has_key?(work, :unrelated)
     end
 

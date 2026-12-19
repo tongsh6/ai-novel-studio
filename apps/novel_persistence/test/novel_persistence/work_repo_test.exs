@@ -41,10 +41,10 @@ defmodule NovelPersistence.WorkRepoTest do
   end
 
   describe "create/1" do
-    test "creates a work with default tentative status" do
+    test "creates a work with default accepted status" do
       assert {:ok, work} = WorkRepo.create(%{title: "Hello"})
       assert work.title == "Hello"
-      assert work.status == "TENTATIVE"
+      assert work.status == "ACCEPTED"
       assert work.revision == 1
       assert is_binary(work.id)
     end

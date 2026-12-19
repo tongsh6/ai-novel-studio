@@ -25,7 +25,7 @@ defmodule NovelPersistence.Schemas.Character do
     # 允许 nil（尚未标注主角，召回/查询时诚实报缺口，不默认第一个角色为主角）。
     field(:narrative_role, :string)
     field(:summary, :string)
-    field(:status, :string, default: AdoptionStatus.tentative())
+    field(:status, :string, default: AdoptionStatus.accepted())
 
     # VS-00G §2.3 工作假定（零新实体）：既有 tentative 态 + 来源/暂用两标注位。
     # provisional_source=AI_ASSUMPTION（AI 假定，非作者候选）；provisional_active=true
