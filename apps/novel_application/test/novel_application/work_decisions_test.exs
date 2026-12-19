@@ -663,7 +663,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     end
 
     action = fn entry, type ->
-      command = Enum.find(entry["available_actions"], &(&1["action_type"] == type))
+      command = Enum.find(entry["eligible_effects"], &(&1["action_type"] == type))
       assert {:ok, _} = AdoptionService.handle_action(work, session, command)
     end
 
@@ -1048,7 +1048,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert Enum.all?([one, two], &(get_in(&1, ["payload", "profile_for", "ref"]) == north))
 
     accept = fn entry ->
-      Enum.find(entry["available_actions"], &(&1["action_type"] == "accept"))
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
     end
 
     second_action = accept.(two)
@@ -1067,7 +1067,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert [pending] = drafts.()
     refute accept.(pending)
-    assert Enum.any?(pending["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+    assert Enum.any?(pending["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
     assert [%{id: ^id}] = WorkArchiveService.characters(work)
   end
 
@@ -1624,10 +1624,10 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert original["payload"] == first["payload"]
     assert original["artifact_id"] == first["artifact_id"]
-    refute Enum.any?(original["available_actions"], &(&1["action_type"] == "accept"))
+    refute Enum.any?(original["eligible_effects"], &(&1["action_type"] == "accept"))
 
     assert Enum.any?(
-             original["available_actions"],
+             original["eligible_effects"],
              &(&1["discussion_reason"] == "work_decision_changed")
            )
 
@@ -1647,7 +1647,7 @@ defmodule NovelApplication.WorkDecisionsTest do
                "observation_refs" => ["observation:after"]
              }
 
-    assert Enum.any?(revised["available_actions"], &(&1["action_type"] == "accept"))
+    assert Enum.any?(revised["eligible_effects"], &(&1["action_type"] == "accept"))
   end
 
   test "作者撤销旧取舍后仍可从旧稿交付新写法，不能恢复已撤销的约束或丢掉独立依据", %{work: work} do
@@ -1702,7 +1702,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert revised["revision_source"]["artifact_ref"] == ref
     assert revised["payload"]["material_basis"] == [independent]
     assert original["payload"] == first["payload"]
-    refute Enum.any?(original["available_actions"], &(&1["action_type"] == "accept"))
+    refute Enum.any?(original["eligible_effects"], &(&1["action_type"] == "accept"))
     assert WorkDecisionRepo.find(work, changed) == nil
   end
 
@@ -1743,7 +1743,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     end
 
     can_accept = fn entry ->
-      Enum.find(entry["available_actions"], &(&1["action_type"] == "accept"))
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
     end
 
     old = pending.("沈怀舟")
@@ -1763,7 +1763,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:error, :adoption_action_unavailable} =
              AdoptionService.handle_action(work, session, accept)
 
-    discuss = Enum.find(current["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+    discuss = Enum.find(current["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
     assert discuss["discussion_reason"] == "work_decision_changed"
 
     assert {:ok, %{action_status: "discussion_required"}} =

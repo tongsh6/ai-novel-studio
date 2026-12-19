@@ -132,7 +132,7 @@ defmodule NovelApplication.WorkProfileEditTest do
           &(&1["delivery_status"] == "TENTATIVE")
         )
 
-      pending["available_actions"]
+      pending["eligible_effects"]
     end
 
     accept = Enum.find(actions.(), &(&1["action_type"] == "accept"))

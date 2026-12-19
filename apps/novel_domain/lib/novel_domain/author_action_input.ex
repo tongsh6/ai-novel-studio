@@ -11,19 +11,19 @@ defmodule NovelDomain.AuthorActionInput do
   @doc "档案不单独裁决连续正文。是否发过确认题不改变这条边界，讨论和原稿对照仍可用。"
   def standalone(%{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry)
       when is_binary(body) do
-    Map.update!(entry, "available_actions", fn actions ->
+    Map.update!(entry, "eligible_effects", fn actions ->
       Enum.reject(actions, &(&1["action_type"] in @decisions))
     end)
   end
 
   def standalone(%{"artifact_type" => "outline"} = entry) do
     if editable_field(entry) == "volume_plan",
-      do: Map.put(entry, "available_actions", []),
+      do: Map.put(entry, "eligible_effects", []),
       else: entry
   end
 
   def standalone(%{"character_confirmation" => _} = entry),
-    do: Map.put(entry, "available_actions", [])
+    do: Map.put(entry, "eligible_effects", [])
 
   def standalone(entry), do: entry
 

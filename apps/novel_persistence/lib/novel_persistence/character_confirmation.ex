@@ -86,7 +86,7 @@ defmodule NovelPersistence.CharacterConfirmation do
         "artifact_type" => "character_seed",
         "payload" => %{"mode" => "create"} = payload,
         "delivery_status" => "TENTATIVE",
-        "available_actions" => choices
+        "eligible_effects" => choices
       }) do
     is_nil(payload["origin"]) and
       Enum.all?(~w(accept edit_then_accept discard), fn type ->
@@ -153,7 +153,7 @@ defmodule NovelPersistence.CharacterConfirmation do
   end
 
   defp action!(entry, kind) do
-    Enum.find(entry["available_actions"], &(&1["action_type"] == kind and &1["enabled"] == true)) ||
+    Enum.find(entry["eligible_effects"], &(&1["action_type"] == kind and &1["enabled"] == true)) ||
       Repo.rollback(:adoption_action_unavailable)
   end
 

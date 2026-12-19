@@ -254,7 +254,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           "status" => "completed",
           "assistant_message" => %{"text" => "候选已生成"},
           "adoption_state" => %{"pending" => [artifact], "resolved" => []},
-          "available_actions" => actions
+          "eligible_effects" => actions
         }
       })
 
@@ -1079,7 +1079,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
                &(&1["delivery_status"] == "TENTATIVE")
              )
 
-    assert Enum.sort(Enum.map(entry["available_actions"], & &1["action_type"])) ==
+    assert Enum.sort(Enum.map(entry["eligible_effects"], & &1["action_type"])) ==
              ["discard"]
 
     assert {:error, :adoption_action_unavailable} =

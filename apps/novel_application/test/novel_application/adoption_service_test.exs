@@ -103,7 +103,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                "source_turn_ref" => turn.turn_id
              })
 
-    for action <- pending["available_actions"],
+    for action <- pending["eligible_effects"],
         action["action_type"] in ~w(accept edit_then_accept discard) do
       input =
         if action["action_type"] == "edit_then_accept",
@@ -123,8 +123,9 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert original["artifact_id"] == art_id
     assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
     assert original["available_actions"] == []
+    refute Map.has_key?(original, "eligible_effects")
 
-    action = Enum.find(pending["available_actions"], &(&1["action_type"] == "accept"))
+    action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
     approve = NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action)
 
     assert {:ok, %{"action_status" => "adopted", "duplicate" => false, "effect" => effect}} =
@@ -181,7 +182,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     [idea] = inbox.()
 
     action = fn entry, type ->
-      Enum.find(entry["available_actions"], &(&1["action_type"] == type))
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == type))
     end
 
     {_, profile} =
@@ -309,7 +310,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                &(&1["delivery_status"] == "TENTATIVE")
              )
 
-    accept = Enum.find(prose_art["available_actions"], &(&1["action_type"] == "accept"))
+    accept = Enum.find(prose_art["eligible_effects"], &(&1["action_type"] == "accept"))
 
     approve =
       NovelPersistence.DataCase.prose_approval_fixture(
@@ -479,7 +480,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert offered_a["artifact_id"] == a["artifact_id"]
     assert offered_a["source_tool_result_ref"] == "candidate-a"
 
-    accept = Enum.find(offered_a["available_actions"], &(&1["action_type"] == "accept"))
+    accept = Enum.find(offered_a["eligible_effects"], &(&1["action_type"] == "accept"))
 
     assert {:ok, %{action_status: "adopted"}} =
              AdoptionService.handle_action(work.id, session_id, accept)
@@ -508,7 +509,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert offered_b["artifact_id"] == b["artifact_id"]
     assert offered_b["source_tool_result_ref"] == "candidate-b"
 
-    discard = Enum.find(offered_b["available_actions"], &(&1["action_type"] == "discard"))
+    discard = Enum.find(offered_b["eligible_effects"], &(&1["action_type"] == "discard"))
 
     assert {:ok, %{action_status: "discarded"}} =
              AdoptionService.handle_action(work.id, session_id, discard)

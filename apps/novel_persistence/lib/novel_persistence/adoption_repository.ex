@@ -161,8 +161,8 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp offer_discussion(entry, action) do
-    actions = Enum.filter(entry["available_actions"] || [], &(&1["action_type"] == "discard"))
-    Map.put(entry, "available_actions", [action | actions])
+    actions = Enum.filter(entry["eligible_effects"] || [], &(&1["action_type"] == "discard"))
+    Map.put(entry, "eligible_effects", [action | actions])
   end
 
   @doc "Reuse an actual current literal registration for the same source selection and target."
@@ -187,7 +187,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title delivery_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at available_actions discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title delivery_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -205,7 +205,7 @@ defmodule NovelPersistence.AdoptionRepository do
     for {_row, entry} <- adoption_records(work_id, turns),
         entry["artifact_type"] in @structured_creative_types,
         entry["delivery_status"] == "TENTATIVE",
-        Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
+        Enum.any?(entry["eligible_effects"], &(&1["action_type"] == "accept")),
         binding = Map.put(entry, "artifact_ref", "artifact:" <> entry["artifact_id"]),
         MapSet.member?(bindings, fact_binding(binding)),
         do: entry
@@ -227,7 +227,7 @@ defmodule NovelPersistence.AdoptionRepository do
   def pending_volume_plan(work, id) do
     with {:ok, %{"artifact_type" => "outline"} = entry} <- pending_creative_candidate(work, id),
          "volume_plan" <- AuthorActionInput.editable_field(entry),
-         true <- Enum.any?(entry["available_actions"], &(&1["action_type"] == "edit_then_accept")) do
+         true <- Enum.any?(entry["eligible_effects"], &(&1["action_type"] == "edit_then_accept")) do
       {:ok, entry}
     else
       _ -> {:error, :candidate_revision_unavailable}
@@ -643,7 +643,7 @@ defmodule NovelPersistence.AdoptionRepository do
          ^field <- AuthorActionInput.editable_field(entry),
          %{} = edit <-
            Enum.find(
-             entry["available_actions"],
+             entry["eligible_effects"],
              &(&1["action_type"] == "edit_then_accept" and &1["source_turn_ref"] == turn and
                  &1["enabled"] == true and is_nil(&1["discussion_reason"]))
            ) do
@@ -811,7 +811,7 @@ defmodule NovelPersistence.AdoptionRepository do
               with %{
                      "source_turn_ref" => ^turn,
                      "source_delivered_at" => time,
-                     "available_actions" => actions
+                     "eligible_effects" => actions
                    } = offered <-
                      Enum.find(
                        inbox(work).deliveries,
@@ -1162,7 +1162,7 @@ defmodule NovelPersistence.AdoptionRepository do
         if origin == :answer do
           action
         else
-          Enum.find(entry["available_actions"], fn available ->
+          Enum.find(entry["eligible_effects"], fn available ->
             available["action_id"] == action_id and available["action_type"] == action_type
           end)
         end
@@ -1251,7 +1251,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp review_actions(entry, review) do
     actions =
-      Enum.map(entry["available_actions"], fn
+      Enum.map(entry["eligible_effects"], fn
         %{"action_type" => kind} = action when kind in ["accept", "edit_then_accept"] ->
           Map.merge(action, review)
 
@@ -1259,7 +1259,7 @@ defmodule NovelPersistence.AdoptionRepository do
           action
       end)
 
-    Map.put(entry, "available_actions", actions)
+    Map.put(entry, "eligible_effects", actions)
   end
 
   defp needs_context_check?(entry) do
@@ -1267,7 +1267,7 @@ defmodule NovelPersistence.AdoptionRepository do
       entry["artifact_type"] in @structured_creative_types and
       get_in(entry, ["payload", "origin"]) != "author_verbatim" and
       Enum.any?(
-        entry["available_actions"],
+        entry["eligible_effects"],
         &(&1["action_type"] in ["accept", "edit_then_accept"])
       )
   end
@@ -1366,7 +1366,7 @@ defmodule NovelPersistence.AdoptionRepository do
     if is_nil(input) do
       {:ok, details}
     else
-      original = base_available_actions(entry, row.turn_id)
+      original = base_eligible_effects(entry, row.turn_id)
 
       with true <-
              Enum.any?(original, &(&1["action_type"] == "edit_then_accept")) ||
@@ -1467,7 +1467,7 @@ defmodule NovelPersistence.AdoptionRepository do
       end)
 
     for {row, %{"delivery_status" => @tentative} = entry} <- delivery_records(work),
-        Enum.any?(entry["available_actions"], &(&1["action_type"] == "accept")),
+        Enum.any?(entry["eligible_effects"], &(&1["action_type"] == "accept")),
         effect = matched_effect(row, entry, relevant, current),
         :ok == verify_author_source(work, entry),
         :ok ==
@@ -1635,7 +1635,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
-            |> Map.put("available_actions", base_available_actions(entry, row.turn_id))
+            |> Map.put("eligible_effects", base_eligible_effects(entry, row.turn_id))
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
@@ -1654,7 +1654,7 @@ defmodule NovelPersistence.AdoptionRepository do
     offered =
       for {_, entry} <- records,
           Enum.any?(
-            entry["available_actions"],
+            entry["eligible_effects"],
             &(&1["action_type"] in ["accept", "edit_then_accept"])
           ),
           do: entry
@@ -1784,7 +1784,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp expose_chapter_title(entry), do: entry
 
-  defp base_available_actions(%{"delivery_status" => "TENTATIVE"} = entry, turn_id) do
+  defp base_eligible_effects(%{"delivery_status" => "TENTATIVE"} = entry, turn_id) do
     actions = AuthorActionInput.delivery_actions(entry)
 
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
@@ -1803,7 +1803,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp base_available_actions(_, _), do: []
+  defp base_eligible_effects(_, _), do: []
 
   defp adopt_effect(work_id, artifact, status) do
     with {:ok, work_uuid} <- cast_uuid(work_id),

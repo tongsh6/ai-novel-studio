@@ -69,7 +69,9 @@ defmodule NovelApplication.WorkSessionService do
           present_pending_entry(entry, prior)
         end
 
-      Map.put(presented, "available_actions", [])
+      presented
+      |> Map.put("available_actions", [])
+      |> Map.delete("eligible_effects")
     end)
   end
 

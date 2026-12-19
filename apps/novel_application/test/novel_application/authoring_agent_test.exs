@@ -2048,7 +2048,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                &(&1["delivery_status"] == "TENTATIVE")
              )
 
-    accept = Enum.find(delivered["available_actions"], &(&1["action_type"] == "accept"))
+    accept = Enum.find(delivered["eligible_effects"], &(&1["action_type"] == "accept"))
     final = "凌晨三点，大雪封了路。"
 
     approve =
@@ -2964,7 +2964,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert q["source_tool_result_ref"] == "adopt"
     assert draft["source_tool_result_ref"] == "draft"
-    edit = Enum.find(draft["available_actions"], &(&1["action_type"] == "edit_then_accept"))
+    edit = Enum.find(draft["eligible_effects"], &(&1["action_type"] == "edit_then_accept"))
     action = Map.put(edit, "payload", %{"edited_content" => edited})
 
     assert {:error, :adoption_action_unavailable} =
@@ -3139,7 +3139,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, %{main_outline: ^blank}} = WorkArchiveRepo.outline_snapshot(work.id)
 
-    assert [%{"available_actions" => [], "payload" => original}] =
+    assert [%{"eligible_effects" => [], "payload" => original}] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
                &(&1["delivery_status"] != "TENTATIVE")
@@ -3259,7 +3259,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert option["candidate_effect"]["target_ref"] == draft["artifact_id"]
 
-    for action <- draft["available_actions"],
+    for action <- draft["eligible_effects"],
         action["action_type"] in ~w(accept edit_then_accept discard) do
       input =
         if action["action_type"] == "edit_then_accept",
@@ -4195,8 +4195,8 @@ defmodule NovelApplication.AuthoringAgentTest do
              )
 
     assert pending["artifact_id"] == option["candidate_effect"]["target_ref"]
-    assert option["candidate_effect"] in pending["available_actions"]
-    assert discard["candidate_effect"] in pending["available_actions"]
+    assert option["candidate_effect"] in pending["eligible_effects"]
+    assert discard["candidate_effect"] in pending["eligible_effects"]
     assert option["candidate_effect"]["action_type"] == "accept"
     assert q["question"] == option["label"] <> "？"
     assert ReadingProjectionService.chapter_directory(work.id) == []
@@ -5668,7 +5668,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute Map.has_key?(initial, "available_actions")
 
     accept = fn entry ->
-      Enum.find(entry["available_actions"], &(&1["action_type"] == "accept"))
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
     end
 
     decide = &AdoptionRepository.decide(work.id, turn.session_id, &1)
@@ -5693,7 +5693,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         &(&1["delivery_status"] == "TENTATIVE")
       )
 
-    assert Enum.any?(old["available_actions"], &(&1["action_type"] == "discuss_candidate"))
+    assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
 
     assert {:ok, current} = WorkArchiveService.read(work.id, "pending", 0, ref)
 
@@ -6105,7 +6105,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [
              %{
                "artifact_id" => artifact_id,
-               "available_actions" => actions,
+               "eligible_effects" => actions,
                "payload" => %{
                  "schema_version" => "prose-candidate/v3",
                  "mode" => "replace_segments",

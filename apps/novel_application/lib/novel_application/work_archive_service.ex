@@ -174,7 +174,7 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, candidate} <- AdoptionRepository.pending_creative_candidate(work_id, id),
          {:ok, page} <-
            pending_detail_page(
-             Map.delete(candidate, "available_actions"),
+             Map.delete(candidate, "eligible_effects"),
              offset
            ) do
       {:ok, Map.merge(page, %{facet: "pending", work_id: work_id, target_ref: target_ref})}
