@@ -1910,3 +1910,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `CandidateVersion` 增加读取时派生的 `pending`：条目有已核定 `eligible_effects` 即待处理，已处理条目为空；`pending?/1` 不再读 `delivery_status`。
 - `AdoptionRepository.inbox` 的目标占用计算与 `inbox_projection` 的待处理/已处理分组改用同一派生；同时保留旧 `delivery_status` 的读取时临时输出给尚未迁完的显示消费者。
 - 后端 642 项、严格编译/格式/环/架构通过。旧 `TENTATIVE` 仍可从读取临时字段看到，下一步继续迁显示与提交资格。
+
+### 2026-12-19 未决派生迁移第 3 步（`0bf034ca`）
+
+- 收敛 `AuthorActionInput.pending_delivery?/1`：优先看已核定 `eligible_effects` 是否非空，旧条目缺该字段时回退历史状态；供未能读取 `inbox` 投影的调用方复用。
+- `CandidateVersion`、`AdoptionRepository` 的待决查找（author_registration/pending_creative_candidate/pending_creative_proposals/inbox 查找/占用判定/accept 路径）、`WorkSessionService.present_deliveries` 的分组全部改用派生信号。
+- `decide_artifact` 的 `already_resolved` 判定暂保留旧状态：其上游 `AuthorActionInput.standalone` 会先清空 `character_confirmation` 的 `eligible_effects`，此时按效果派生会把仍待决误判为已处理（13 条回归已由回退消除）。需在下一步一并调整 standalone 与派生时机。
+- 后端 642 项、严格编译/格式/环/架构通过。`delivery_status` 的写入/临时输出仍在，`CharacterConfirmation` 旧模式待迁。
