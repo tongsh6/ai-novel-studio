@@ -24,15 +24,9 @@ defmodule NovelDomain.AuthorActionInput do
 
   def standalone(entry), do: entry
 
-  @doc "交付时只提供这份交付真实可执行的取舍。"
-  def delivery_actions(entry) do
-    entry = Map.put_new(entry, "delivery_status", "TENTATIVE")
-    actions(entry, candidate_types(entry))
-  end
-
   @doc "只按真实交付内容核定可办效果；是否仍待决定由调用方的当前事实决定。"
   def content_actions(entry) do
-    actions(entry, candidate_types(Map.put(entry, "delivery_status", "TENTATIVE")))
+    actions(entry, content_types(entry))
   end
 
   defp actions(entry, types) do
@@ -54,15 +48,13 @@ defmodule NovelDomain.AuthorActionInput do
     end
   end
 
-  defp candidate_types(%{"delivery_status" => "TENTATIVE"} = entry) do
+  defp content_types(entry) do
     cond do
       not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
       is_nil(editable_field(entry)) -> ["accept", "discard"]
       true -> @decisions
     end
   end
-
-  defp candidate_types(_), do: []
 
   defp qualified?(type, %{"origin" => "author_verbatim"} = payload) do
     get_in(payload, ["author_source", "version"]) == 1 and qualified_payload?(type, payload)
@@ -95,9 +87,8 @@ defmodule NovelDomain.AuthorActionInput do
   def outcome_for("ARCHIVED"), do: "archived"
   def outcome_for(_), do: nil
 
-  @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果为准；旧条目缺派生字段时才回退历史状态。"
+  @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果是否非空为准。"
   def pending_delivery?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
-  def pending_delivery?(%{"delivery_status" => "TENTATIVE"}), do: true
   def pending_delivery?(_), do: false
 
   @doc "作者修改后采纳时允许编辑的字段。"

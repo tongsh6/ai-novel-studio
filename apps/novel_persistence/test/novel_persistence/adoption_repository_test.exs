@@ -1128,7 +1128,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
             AdoptionRepository.inbox(work.id).deliveries,
             & &1["pending"]
           ) do
-      all_actions = NovelDomain.AuthorActionInput.delivery_actions(entry)
+      all_actions = NovelDomain.AuthorActionInput.content_actions(entry)
       row = Repo.get!(NovelPersistence.Schemas.Interaction, entry["source_interaction_id"])
 
       row

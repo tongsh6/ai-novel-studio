@@ -33,9 +33,8 @@ defmodule NovelDomain.CoreDomainTest do
     assert {:ok, ^north} = WorkDecisionSubject.inherit(north)
   end
 
-  test "交付资格按真实交付计算，未授权动作不出现" do
+  test "交付资格只按真实内容计算，待决由调用方事实决定" do
     entry = %{
-      "delivery_status" => "TENTATIVE",
       "requires_adoption" => true,
       "artifact_id" => "draft",
       "source_turn_ref" => "origin",
@@ -43,15 +42,16 @@ defmodule NovelDomain.CoreDomainTest do
       "payload" => %{"mode" => "create", "material_basis" => []}
     }
 
-    assert [accept, edit, discard] = AuthorActionInput.delivery_actions(entry)
+    assert [accept, edit, discard] = AuthorActionInput.content_actions(entry)
 
     assert Enum.map([accept, edit, discard], & &1["action_type"]) ==
              ~w(accept edit_then_accept discard)
 
-    assert [] == AuthorActionInput.delivery_actions(Map.put(entry, "delivery_status", "ACCEPTED"))
+    assert AuthorActionInput.pending_delivery?(Map.put(entry, "eligible_effects", [accept]))
+    refute AuthorActionInput.pending_delivery?(Map.put(entry, "eligible_effects", []))
 
     invalid = Map.put(entry, "payload", %{"mode" => "create"})
-    assert [^discard] = AuthorActionInput.delivery_actions(invalid)
+    assert [^discard] = AuthorActionInput.content_actions(invalid)
   end
 
   test "prose word count counts CJK characters and words accurately" do

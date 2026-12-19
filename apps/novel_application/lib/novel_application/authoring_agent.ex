@@ -1928,7 +1928,7 @@ defmodule NovelApplication.AuthoringAgent do
         end,
       "available_actions" =>
         Map.get(opts, :available_actions, []) ++
-          Enum.flat_map(artifacts, &NovelDomain.AuthorActionInput.delivery_actions/1),
+          Enum.flat_map(artifacts, &NovelDomain.AuthorActionInput.content_actions/1),
       "adoption_state" => %{
         "pending" => artifacts,
         "resolved" => []

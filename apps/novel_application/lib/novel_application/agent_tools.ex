@@ -1126,8 +1126,7 @@ defmodule NovelApplication.AgentTools do
              match?(%{ref: ^goal}, RequestIR.MessageCoverage.author_source(m, run))
          end) and CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged do
       match = fn entry ->
-        (entry["pending"] == true or
-           (is_nil(entry["pending"]) and entry["delivery_status"] in [nil, "TENTATIVE"])) and
+        entry["pending"] != false and
           entry["artifact_type"] == type and
           entry["payload"] == artifact["payload"] and
           entry["formal_context_basis"] == basis
