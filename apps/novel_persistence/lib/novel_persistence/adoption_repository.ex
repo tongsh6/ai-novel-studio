@@ -250,9 +250,9 @@ defmodule NovelPersistence.AdoptionRepository do
           %{
             "source_session_id" => ^session,
             "source_turn_ref" => ^turn,
-            "source_tool_result_ref" => ^call,
-            "delivery_status" => @tentative
+            "source_tool_result_ref" => ^call
           } = entry} <- candidate_record(work, id),
+         true <- AuthorActionInput.pending_delivery?(entry),
          "volume_plan" <- AuthorActionInput.editable_field(entry),
          {:ok, _, _} <-
            InteractionRepo.update_artifact_status(row, id, AdoptionStatus.invalidated()) do
@@ -267,14 +267,11 @@ defmodule NovelPersistence.AdoptionRepository do
   @doc "Resolve pending identity in the work. Reading changes and revising a body have different requirements."
   def pending_prose_candidate(work_id, artifact_id) do
     case candidate_record(work_id, artifact_id) do
-      {_,
-       %{
-         "artifact_type" => "prose_fragment",
-         "delivery_status" => "TENTATIVE",
-         "payload" => payload
-       } = entry}
+      {_, %{"artifact_type" => "prose_fragment", "payload" => payload} = entry}
       when is_map(payload) ->
-        {:ok, Map.put(entry, "work_id", work_id)}
+        if AuthorActionInput.pending_delivery?(entry),
+          do: {:ok, Map.put(entry, "work_id", work_id)},
+          else: {:error, :candidate_revision_unavailable}
 
       _ ->
         {:error, :candidate_revision_unavailable}
