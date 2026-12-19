@@ -2089,3 +2089,11 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `AuthoringAgent.build_turn_result` 的 `available_actions` 不再拼接 `artifacts` 的 `content_actions`，只保留调用方显式给的问答/行为动作（`build_question_actions`、`QuestionWait.actions`）。
 - 测试“交付后可用动作长度 3”改为 `actions == []`：新交付不自动带 accept/edit/discard，确认题选项由 author_question 的选项效果承载。
 - 后端 642 项、严格编译/格式/环/架构通过。剩余 `available_actions` 在 lib 里属于问答选项、work profile edit、work decision actions；旧 `AdoptionCards`/`candidateDecision.permissions` 前端代码仍待删。
+
+### 2026-12-19 交付卡旧动作/编辑界面退役
+
+- 删除 `candidateDecision.permissions` 与 `AdoptionCards` 的旧动作/编辑/讨论按钮分支；删除 `AdoptionEditor.tsx/.module.css`；`AdoptionCardCallbacks` 去掉 `onAction/editing/pendingActionKey/readOnly` 与 `CandidateEditing`。
+- `ArchiveDrawer`、`ConversationTimeline`、`MaterialReader` 调用方收敛到只读 `onReview/draftSources`；`canCorrect` 不再依赖旧 `pendingActionKey`。
+- `candidateDecision` 不再由 `available_actions` 计算 stale/notice；`executionUnavailable=false`，只读效果/人物/世界设定预览恢复显示（旧动作 derived stale 提示不再出现）。
+- 测试：删除 `AdoptionEditor` 2 条专属测试；12 条旧动作专项改为只读预期（保留正文、原稿、规则前后版本、章号未知等断言）；`pnpm check` 18 文件/178 项与 build 通过。
+- 注意：`AdoptionInboxEntrySchema.available_actions` 仍为可选的旧输入字段（夹具还带，但生产快照不输出、candidateDecision 不读），后续可再删。
