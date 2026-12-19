@@ -39,15 +39,6 @@ defmodule NovelPersistence.WorkReviewQueue do
 
   def record({:error, _} = error), do: error
 
-  defp changes(%{"turn_result" => %{"adoption_state" => %{"pending" => items}}}) do
-    # 首次为已有对话人物拟稿时可以补查他的设定。提案原文并非已经生效的设定。
-    for %{
-          "artifact_type" => "character_seed",
-          "payload" => %{"profile_for" => %{"ref" => "character:" <> _ = ref}}
-        } <- items,
-        do: {:proposal, ref}
-  end
-
   defp changes(%{"author_decision" => fact}), do: effect(fact)
   defp changes(_), do: []
 
