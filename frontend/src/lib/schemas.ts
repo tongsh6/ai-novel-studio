@@ -303,7 +303,7 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.omit({
   revision_source: DraftSourceSchema.optional(),
   discussion_source: DraftSourceSchema.optional(),
   comparison_source: DraftSourceSchema.optional(),
-  available_actions: z.array(AdoptionActionSchema),
+  available_actions: z.array(AdoptionActionSchema).optional(),
   editable_chapter_title: z.string().optional(),
   edited_chapter_title: z.string().optional(),
   edited_content: z.string().optional(),

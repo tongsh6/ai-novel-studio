@@ -130,7 +130,7 @@ describe("AdoptionCards", () => {
       payload: { ...candidate.payload, body: "独立修订稿。" },
       available_actions: [
         {
-          ...candidate.available_actions[0],
+          ...candidate.available_actions![0],
           action_id: "accept:art-sibling",
           target_ref: "art-sibling",
         },
@@ -246,7 +246,7 @@ describe("AdoptionCards", () => {
       title: "阿芦",
       payload: { name: "阿芦", mode: "create", summary: "她还欠着一条命。" },
       available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
-        ...candidate.available_actions[0],
+        ...candidate.available_actions![0],
         action_type,
         action_id: action_type + ":art-1",
         discussion_reason: "formal_context_basis_changed",
@@ -283,7 +283,7 @@ describe("AdoptionCards", () => {
       payload: { ...candidate.payload, mode: "append" },
       available_actions: [
         {
-          ...candidate.available_actions[0],
+          ...candidate.available_actions![0],
           action_type: "discuss_candidate",
           action_id: "discuss_candidate:art-1",
           discussion_reason: "prose_base_changed",
@@ -661,7 +661,7 @@ describe("AdoptionCards", () => {
             ...entry,
             available_actions: [
               {
-                ...candidate.available_actions[0],
+                ...candidate.available_actions![0],
                 action_id: "discuss_candidate:art-1",
                 action_type: "discuss_candidate",
                 discussion_reason: "setting_revision_target_changed",

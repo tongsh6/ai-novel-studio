@@ -2939,7 +2939,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         assert view.open_author_question_turn_results == []
         [item] = Enum.filter(view.deliveries, & &1["pending"])
-        assert item["available_actions"] == []
+        refute Map.has_key?(item, "available_actions")
 
         %{
           work_id: work.id,
@@ -3125,7 +3125,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, run.session_id)
 
-    assert [%{"volume_changes" => marks, "available_actions" => []}] =
+    assert [%{"volume_changes" => marks}] =
              Enum.filter(view.deliveries, & &1["pending"])
 
     assert Map.keys(marks) |> Enum.sort() == ["11", "2"]

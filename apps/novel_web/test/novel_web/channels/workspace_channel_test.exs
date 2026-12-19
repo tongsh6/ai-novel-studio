@@ -500,7 +500,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
              }
            ] = snapshot.transcript
 
-    assert [%{"artifact_id" => art_id, "available_actions" => []}] =
+    assert [%{"artifact_id" => art_id}] =
              Enum.filter(snapshot.deliveries, & &1["pending"])
 
     assert art["artifact_id"] == art_id
@@ -530,8 +530,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert {:ok, original} = WorkSessionService.show(work.id, session_id)
     assert original.open_author_question_turn_results == []
 
-    assert [%{"artifact_id" => ^art_id, "available_actions" => []}] =
-             Enum.filter(original.deliveries, & &1["pending"])
+    assert [%{"artifact_id" => ^art_id}] = Enum.filter(original.deliveries, & &1["pending"])
 
     assert Enum.filter(original.deliveries, &(not &1["pending"])) == []
     toc = push(socket, "get_toc", %{"work_id" => work.id})

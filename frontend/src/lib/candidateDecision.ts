@@ -255,7 +255,7 @@ export function canStartDiscussion(action: AuthorDecisionAction) {
 
 // 档案只展示服务端提供的独立动作。可查阅的原稿在对话中决定去留。
 function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
-  const byKind = new Map(entry.available_actions.map((action) => [action.action_type, action]));
+  const byKind = new Map((entry.available_actions ?? []).map((action) => [action.action_type, action]));
   const adoption = byKind.get(CandidateAction.accept);
   const change = byKind.get(CandidateAction.edit_then_accept);
   const discussion =

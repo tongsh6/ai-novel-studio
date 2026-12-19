@@ -122,7 +122,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     [original] = Enum.filter(view.deliveries, & &1["pending"])
     assert original["artifact_id"] == art_id
     assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
-    assert original["available_actions"] == []
+    refute Map.has_key?(original, "available_actions")
     refute Map.has_key?(original, "eligible_effects")
 
     action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
