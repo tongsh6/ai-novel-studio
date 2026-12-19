@@ -325,7 +325,6 @@ export function ConversationTimeline({
                 entries={entries}
                 channel={channel}
                 workId={workId}
-                readOnly
                 disabled={!factsReady}
                 onReview={onReview}
               />

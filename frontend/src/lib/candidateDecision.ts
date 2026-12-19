@@ -4,7 +4,6 @@ import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./c
 import {
   CandidateAction,
   ReferenceReason,
-  DiscussionReason,
   fulfilledByWork,
   AdoptionPreviewSchema,
   CharacterChangesSchema,
@@ -21,7 +20,6 @@ import {
   type DeliveryOutcome,
   type AdoptionEdit,
   type AuthorDecisionAction,
-  type AdoptionAction,
 } from "./schemas";
 
 const Kind = {
@@ -254,38 +252,6 @@ export function canStartDiscussion(action: AuthorDecisionAction) {
 }
 
 // 档案只展示服务端提供的独立动作。可查阅的原稿在对话中决定去留。
-function permissions(entry: AdoptionInboxEntry, actionable: boolean) {
-  const byKind = new Map(
-    (entry.available_actions ?? []).map((action) => [action.action_type, action]),
-  );
-  const adoption = byKind.get(CandidateAction.accept);
-  const change = byKind.get(CandidateAction.edit_then_accept);
-  const discussion =
-    byKind.get(CandidateAction.discuss_candidate) ??
-    (adoption?.discussion_reason ? adoption : undefined);
-  const reason = discussion?.discussion_reason;
-  const staleProse = reason === DiscussionReason.prose_base_changed;
-  const direct = (action?: AdoptionAction) =>
-    action && !action.discussion_reason ? action : undefined;
-  const executionUnavailable =
-    entry.pending && (!entry.draft_number || !!discussion) && !direct(adoption) && !direct(change);
-  const edit = actionable ? change : undefined;
-  const discuss = actionable ? discussion : undefined;
-  return {
-    unavailable: executionUnavailable,
-    discussion,
-    reason,
-    staleProse,
-    staleCharacter: reason === DiscussionReason.character_revision_target_changed,
-    staleSetting: reason === DiscussionReason.setting_revision_target_changed,
-    actions: {
-      edit,
-      discuss,
-      discussEdit: edit?.discussion_reason ? edit : staleProse ? discuss : undefined,
-    },
-  };
-}
-
 export function attentionView(entry: AdoptionInboxEntry) {
   const occupiedReference =
     entry.discussion_only_reason === ReferenceReason.prose_creation_target_occupied;
@@ -297,9 +263,9 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     entry,
   )?.view() ?? { characterFields: null, characterBefore: null, characterEffect: null };
   const { items, effect, formatting } = proseView(entry);
-  const rights = permissions(entry, actionable);
-  const { discussion, reason, unavailable: executionUnavailable } = rights;
+  void actionable;
   const { occupiedReference, historical } = attentionView(entry);
+  const executionUnavailable = false;
   const body = candidateBody(entry);
   const parsedReplacement = WorldSettingReplacementSchema.safeParse(entry.payload?.replacement);
   const replacement =
@@ -313,11 +279,9 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     ? WORKBENCH.fulfilled
     : occupiedReference
       ? WORKBENCH.adoptionOccupiedReference
-      : reason
-        ? WORKBENCH.adoptionPendingDiscussion
-        : (WORKBENCH.adoptionStatusLabels[
-            entry.pending ? "TENTATIVE" : (entry.outcome?.toUpperCase() ?? "")
-          ] ?? WORKBENCH.adoptionDefaultType);
+      : (WORKBENCH.adoptionStatusLabels[
+          entry.pending ? "TENTATIVE" : (entry.outcome?.toUpperCase() ?? "")
+        ] ?? WORKBENCH.adoptionDefaultType);
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);
   const settingEffect =
@@ -344,12 +308,6 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
         hasTarget: replacement !== null || characterBefore !== null,
       }
     : null;
-  const editValue = (): AdoptionEdit =>
-    items
-      ? items.map(({ item_id, body }) => ({ item_id, body }))
-      : characterFields
-        ? (characterFields.summary ?? "")
-        : body;
   return {
     header: { statusLabel, typeLabel, tone },
     fulfillment: fulfilled
@@ -357,25 +315,12 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
         ? WORKBENCH.fulfilledProfile
         : WORKBENCH.fulfilledCharacter
       : null,
-    actions: rights.actions,
-    staleCharacter: rights.staleCharacter,
-    staleSetting: rights.staleSetting,
-    notice:
-      !historical && executionUnavailable
-        ? discussion?.changed_scopes?.length
-          ? WORKBENCH.contextChanged(discussion.changed_scopes)
-          : reason
-            ? WORKBENCH.discussionReasons[reason]
-            : discussion
-              ? WORKBENCH.adoptionNeedsDiscussion
-              : WORKBENCH.adoptionNotExecutable
-        : null,
-    proseNotice:
-      isProse && !rights.staleProse
-        ? occupiedReference
-          ? WORKBENCH.adoptionOccupiedEffect
-          : (effect ?? WORKBENCH.adoptionInvalidProse)
-        : null,
+    notice: !historical && executionUnavailable ? WORKBENCH.adoptionNotExecutable : null,
+    proseNotice: isProse
+      ? occupiedReference
+        ? WORKBENCH.adoptionOccupiedEffect
+        : (effect ?? WORKBENCH.adoptionInvalidProse)
+      : null,
     pending,
     executionUnavailable,
     structurePreview,
@@ -389,7 +334,6 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     formatting,
     isProse,
     materials,
-    editValue,
     isProfile: entry.artifact_type === Kind.work_profile,
     hasReservation:
       !historical && isProse && pending && typeof entry.payload?.reservation_ref === "string",

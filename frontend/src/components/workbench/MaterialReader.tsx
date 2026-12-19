@@ -124,7 +124,6 @@ function Reading({
             draftSources={sources}
             channel={context?.channel}
             workId={context?.workId}
-            readOnly
           />
         </div>
       </>

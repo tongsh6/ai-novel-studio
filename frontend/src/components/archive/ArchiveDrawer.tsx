@@ -11,18 +11,12 @@ import { useQuery } from "@tanstack/react-query";
 import { BookOpen } from "lucide-react";
 import type { Channel } from "phoenix";
 import { getForeshadowing, getRules, getWorkStats, type MemoryItemData } from "../../lib/socket";
-import type {
-  AdoptionAction,
-  AdoptionEdit,
-  AdoptionInboxEntry,
-  StructureCorrectionAction,
-} from "../../lib/schemas";
+import type { AdoptionInboxEntry, StructureCorrectionAction } from "../../lib/schemas";
 import { ARCHIVE, COMMON, PROFILE, PEOPLE, bookPlanSummary, settingTypeName } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { workFactQuery, workProfileQuery } from "../../lib/works";
 import { AdoptionDecisionInbox } from "../shared/AdoptionDecisionInbox";
-import type { CandidateEditing } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import {
   Button,
@@ -77,10 +71,7 @@ export interface ArchiveDrawerProps {
   adoptionReady: boolean;
   structureActionsReady: boolean;
   onCorrectChapter?: (action: StructureCorrectionAction) => void;
-  pendingActionKey?: string | null;
-  editing?: CandidateEditing;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
-  onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 export function ArchiveDrawer({
@@ -97,10 +88,7 @@ export function ArchiveDrawer({
   adoptionReady,
   structureActionsReady,
   onCorrectChapter,
-  pendingActionKey,
-  editing,
   draftSources,
-  onAdoption,
 }: ArchiveDrawerProps) {
   const [tab, setTab] = useState("toc");
   const contents = useRef<HTMLDivElement>(null);
@@ -135,8 +123,7 @@ export function ArchiveDrawer({
     !!onCorrectChapter &&
     tocQuery.isSuccess &&
     !tocQuery.isStale &&
-    !tocQuery.isFetching &&
-    pendingActionKey === null;
+    !tocQuery.isFetching;
   const dialogOpen = selectedCorrection !== null && selectedCorrection.channel === channel;
   const confirmation =
     dialogOpen && selectedCorrection
@@ -371,14 +358,10 @@ export function ArchiveDrawer({
                 <AdoptionDecisionInbox
                   onReview={onReview}
                   draftSources={draftSources}
-                  editing={editing}
                   entries={people.filtered}
                   channel={channel}
                   workId={workId}
                   compact
-                  readOnly={!adoptionReady || readOnlySession}
-                  pendingActionKey={pendingActionKey}
-                  onAction={onAdoption}
                 />
               ) : adoptionReady ? (
                 <EmptyState

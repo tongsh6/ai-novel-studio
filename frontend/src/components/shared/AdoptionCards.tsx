@@ -1,50 +1,33 @@
 // Design: docs/design/ui/42-card-system.md §4、§4.4 及实际材料依据, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
 import type { Channel } from "phoenix";
-import { Pencil } from "lucide-react";
-import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
+import type { AdoptionInboxEntry } from "../../lib/schemas";
 import {
   candidateDecision,
   changeLabel,
   characterFieldValue,
   originalText,
-  CHARACTER_BIOGRAPHY,
 } from "../../lib/candidateDecision";
 import { MATERIALS, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
-import { AdoptionEditor } from "./AdoptionEditor";
 import { CandidateMaterialDisclosure } from "./CandidateMaterialDisclosure";
 import styles from "./AdoptionCards.module.css";
-
-export interface CandidateEditing {
-  draftFor: (id: string) => AdoptionEdit | undefined;
-  change: (id: string, draft: AdoptionEdit | null) => void;
-  discussionBlock: string | null;
-}
 
 export interface AdoptionCardCallbacks {
   onReview?: (entry: AdoptionInboxEntry) => void;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
-  editing?: CandidateEditing;
   channel?: Channel | null;
   workId?: string | null;
-
-  pendingActionKey?: string | null;
-  readOnly?: boolean;
   compact?: boolean;
   disabled?: boolean;
-  onAction?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 // Both discussion timeline and archive drawer consume the same authoritative candidate projection.
 export function AdoptionCards({
   entries,
-  pendingActionKey = null,
   ...props
-}: {
-  entries: AdoptionInboxEntry[];
-} & AdoptionCardCallbacks) {
+}: { entries: AdoptionInboxEntry[] } & AdoptionCardCallbacks) {
   if (entries.length === 0) return null;
   return (
     <div className={styles.cardsStack}>
@@ -66,13 +49,7 @@ export function AdoptionCards({
             </Button>
           </div>
         ) : (
-          <AdoptionCard
-            key={entry.artifact_id}
-            entry={entry}
-            busy={pendingActionKey === entry.artifact_id}
-            actionInProgress={pendingActionKey !== null}
-            {...props}
-          />
+          <AdoptionCard key={entry.artifact_id} entry={entry} {...props} />
         ),
       )}
     </div>
@@ -114,27 +91,14 @@ function DraftOrigin({
 function AdoptionCard({
   entry,
   onReview,
-  editing,
   draftSources,
-  busy,
-  actionInProgress,
-  readOnly = false,
   compact = false,
-  onAction,
   channel,
   workId,
-}: {
-  entry: AdoptionInboxEntry;
-  busy: boolean;
-  actionInProgress: boolean;
-} & AdoptionCardCallbacks) {
+}: { entry: AdoptionInboxEntry } & AdoptionCardCallbacks) {
   const {
     header: { statusLabel, typeLabel, tone },
     fulfillment,
-    actions: { edit, discuss, discussEdit },
-    staleCharacter,
-    staleSetting,
-    pending,
     notice,
     proseNotice,
     executionUnavailable,
@@ -149,15 +113,11 @@ function AdoptionCard({
     formatting,
     isProse,
     materials,
-    editValue,
     isProfile,
     hasReservation,
     replaced,
     preview,
-  } = candidateDecision(entry, !readOnly && Boolean(onAction));
-  const draft =
-    entry.draft_number && !discussEdit ? null : (editing?.draftFor(entry.artifact_id) ?? null);
-  const setDraft = (value: AdoptionEdit | null) => editing?.change(entry.artifact_id, value);
+  } = candidateDecision(entry, false);
 
   return (
     <div className={styles.card} data-tone={tone}>
@@ -203,14 +163,10 @@ function AdoptionCard({
             </div>
           )}
           <div className={styles.revisionLabel}>
-            {staleSetting
-              ? WORKBENCH.settingAtProposal(replacement.version)
-              : WORKBENCH.settingReplacementBefore(replacement.version)}
+            {WORKBENCH.settingReplacementBefore(replacement.version)}
           </div>
           <div className={styles.proseText}>{replacement.before}</div>
-          <div className={styles.revisionLabel}>
-            {staleSetting ? WORKBENCH.settingProposedText : WORKBENCH.adoptionRevisionAfter}
-          </div>
+          <div className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</div>
         </div>
       )}
       {characterFields && (
@@ -225,114 +181,56 @@ function AdoptionCard({
                 <div className={styles.revisionLabel}>{label}</div>
                 {characterBefore && (
                   <>
-                    <span className={styles.revisionLabel}>
-                      {staleCharacter
-                        ? WORKBENCH.characterAtProposal
-                        : WORKBENCH.adoptionRevisionBefore}
-                    </span>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
                     <div className={styles.proseText}>
                       {characterFieldValue(key, characterBefore[key])}
                     </div>
-                    <span className={styles.revisionLabel}>
-                      {staleCharacter
-                        ? WORKBENCH.characterOriginalWords
-                        : WORKBENCH.adoptionRevisionAfter}
-                    </span>
+                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
                   </>
                 )}
-                {!(draft !== null && edit && key === CHARACTER_BIOGRAPHY) && (
-                  <div className={styles.proseText}>
-                    {characterFieldValue(key, characterFields[key])}
-                  </div>
-                )}
+                <div className={styles.proseText}>
+                  {characterFieldValue(key, characterFields[key])}
+                </div>
               </div>
             );
           })}
         </div>
       )}
-      {draft !== null && pending ? (
-        <AdoptionEditor
-          draft={draft}
-          items={items}
-          onChange={setDraft}
-          onSave={edit && !discussEdit ? () => onAction?.(edit, draft) : undefined}
-          onDiscuss={discussEdit ? () => onAction?.(discussEdit, draft) : undefined}
-          discussionBlock={editing?.discussionBlock}
-          actionInProgress={actionInProgress}
-          busy={busy}
-        />
-      ) : (
-        <>
-          {!characterFields && (
-            <div className={styles.body}>
-              {isProfile ? (
-                WORKBENCH.workProfileFields.map(([key, label]) => {
-                  const value = profileValue(key, entry.payload?.[key]);
-                  return (
-                    value && (
-                      <div className={styles.revisionItem} key={key}>
-                        <span className={styles.revisionLabel}>{label}</span>
-                        <div className={styles.proseText}>{value}</div>
-                      </div>
-                    )
-                  );
-                })
-              ) : items ? (
-                items.map((item, index) => (
-                  <div key={item.item_id} className={styles.revisionItem}>
-                    <span className={styles.revisionLabel}>{changeLabel(item, index).caption}</span>
-                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
-                    <div className={styles.proseText}>{item.before}</div>
-                    <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
-                    <div className={styles.proseText}>{item.body}</div>
+      {!characterFields && (
+        <div className={styles.body}>
+          {isProfile ? (
+            WORKBENCH.workProfileFields.map(([key, label]) => {
+              const value = profileValue(key, entry.payload?.[key]);
+              return (
+                value && (
+                  <div className={styles.revisionItem} key={key}>
+                    <span className={styles.revisionLabel}>{label}</span>
+                    <div className={styles.proseText}>{value}</div>
                   </div>
-                ))
-              ) : isProse || replacement ? (
-                <>
-                  {formatting && (
-                    <div className={styles.revisionLabel}>
-                      {WORKBENCH.adoptionFormattingPreview}
-                    </div>
-                  )}
-                  <div className={styles.proseText}>{body}</div>
-                </>
-              ) : (
-                <MarkdownText text={preview(compact)} />
+                )
+              );
+            })
+          ) : items ? (
+            items.map((item, index) => (
+              <div key={item.item_id} className={styles.revisionItem}>
+                <span className={styles.revisionLabel}>{changeLabel(item, index).caption}</span>
+                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+                <div className={styles.proseText}>{item.before}</div>
+                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
+                <div className={styles.proseText}>{item.body}</div>
+              </div>
+            ))
+          ) : isProse || replacement ? (
+            <>
+              {formatting && (
+                <div className={styles.revisionLabel}>{WORKBENCH.adoptionFormattingPreview}</div>
               )}
-            </div>
+              <div className={styles.proseText}>{body}</div>
+            </>
+          ) : (
+            <MarkdownText text={preview(compact)} />
           )}
-          {discuss && editing?.discussionBlock && (
-            <div className={styles.effect}>{editing.discussionBlock}</div>
-          )}
-          {(edit || discuss) && (
-            <div className={styles.actions}>
-              {edit && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={actionInProgress}
-                  leadingIcon={<Pencil size={14} aria-hidden="true" />}
-                  onClick={() => setDraft(editValue())}
-                >
-                  {discussEdit
-                    ? WORKBENCH.adoptionEditBeforeDiscussion
-                    : WORKBENCH.adoptionEditThenAccept}
-                </Button>
-              )}
-              {discuss && (
-                <Button
-                  variant="accent"
-                  size="sm"
-                  loading={busy}
-                  disabled={actionInProgress || Boolean(editing?.discussionBlock)}
-                  onClick={() => onAction?.(discuss)}
-                >
-                  {WORKBENCH.adoptionDiscussCandidate}
-                </Button>
-              )}
-            </div>
-          )}
-        </>
+        </div>
       )}
     </div>
   );

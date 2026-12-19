@@ -39,8 +39,6 @@ describe("ArchiveDrawer", () => {
           ],
           adoptionReady: true,
           structureActionsReady: false,
-          pendingActionKey: null,
-          onAdoption: vi.fn(),
         }),
       ),
     );
@@ -64,7 +62,6 @@ describe("ArchiveDrawer", () => {
           pendingAdoptions: [],
           adoptionReady: true,
           structureActionsReady: false,
-          pendingActionKey: null,
         }),
       ),
     );
@@ -173,7 +170,6 @@ describe("ArchiveDrawer", () => {
             pendingAdoptions: [],
             adoptionReady: true,
             structureActionsReady: ready,
-            pendingActionKey: null,
             onCorrectChapter: vi.fn(),
           }),
         ),

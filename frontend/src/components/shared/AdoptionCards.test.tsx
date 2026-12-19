@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { AdoptionCards } from "./AdoptionCards";
-import { AdoptionEditor } from "./AdoptionEditor";
 import { AdoptionDecisionInbox } from "./AdoptionDecisionInbox";
 import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/schemas";
 
@@ -29,10 +28,8 @@ const candidate: AdoptionInboxEntry = {
   ],
 };
 
-function markup(entries: AdoptionInboxEntry[], readOnly = false, compact = false) {
-  return renderToStaticMarkup(
-    createElement(AdoptionCards, { entries, readOnly, compact, onAction: vi.fn() }),
-  );
+function markup(entries: AdoptionInboxEntry[], _readOnly = false, compact = false) {
+  return renderToStaticMarkup(createElement(AdoptionCards, { entries, compact }));
 }
 
 describe("AdoptionCards", () => {
@@ -41,7 +38,6 @@ describe("AdoptionCards", () => {
       createElement(AdoptionCards, {
         entries: [{ ...candidate, draft_number: 1 }],
         onReview: vi.fn(),
-        onAction: vi.fn(),
       }),
     );
     expect(html).toContain("查看原稿");
@@ -54,22 +50,18 @@ describe("AdoptionCards", () => {
       draft_number: 1,
       available_actions: [],
     });
-    for (const draft of [undefined, "这段还没发。"]) {
-      const html = renderToStaticMarkup(
-        createElement(AdoptionDecisionInbox, {
-          entries: [entry],
-          compact: true,
-          onAction: vi.fn(),
-          onReview: vi.fn(),
-          editing: { draftFor: () => draft, change: vi.fn(), discussionBlock: null },
-        }),
-      );
-      expect(html).toContain("查看原稿");
-      expect(html).toContain("雪落无声。");
-      expect(html).not.toMatch(
-        /<textarea|这段还没发|修改后采纳|保存修改并采纳|取消编辑|暂无可用的采纳操作/,
-      );
-    }
+    const html = renderToStaticMarkup(
+      createElement(AdoptionDecisionInbox, {
+        entries: [entry],
+        compact: true,
+        onReview: vi.fn(),
+      }),
+    );
+    expect(html).toContain("查看原稿");
+    expect(html).toContain("雪落无声。");
+    expect(html).not.toMatch(
+      /<textarea|这段没发|修改后采纳|保存修改并采纳|取消编辑|暂无可用的采纳操作/,
+    );
   });
   it("已由正式修改满足的方案显示实际处理来源，无需重复采纳", () => {
     const entry = AdoptionInboxEntrySchema.parse({
@@ -162,7 +154,6 @@ describe("AdoptionCards", () => {
     const html = renderToStaticMarkup(
       createElement(AdoptionDecisionInbox, {
         entries: [candidate, sibling, independent, historical],
-        onAction: vi.fn(),
         compact: true,
       }),
     );
@@ -182,7 +173,7 @@ describe("AdoptionCards", () => {
     expect(reference).toContain("历史参考 · 尚未采纳");
     expect(reference).toContain("重新讨论");
     expect(reference).not.toContain("创建本章正文。");
-    expect(reference.match(/<button\b/g)).toHaveLength(1);
+    expect(reference).not.toContain("<button");
   });
 
   it("同名分组折叠时可以从各自的稿件开头分辨", () => {
@@ -254,27 +245,11 @@ describe("AdoptionCards", () => {
       })),
     });
     const html = markup([old]);
-    expect(html).toContain("正文");
-    expect(html).toContain("设定");
-    expect(html).toContain("重新讨论");
-    expect(html).toContain("先修改再讨论");
+    expect(html).toContain("她还欠着一条命。");
     expect(html).not.toContain("修改后采纳");
-    expect(html).not.toContain("将新建人物");
     expect(html).not.toContain(">采纳</button>");
+    expect(html).not.toContain("<button");
     expect(markup([old], true)).not.toContain("<button");
-    const pending = renderToStaticMarkup(
-      createElement(AdoptionCards, {
-        entries: [old],
-        onAction: vi.fn(),
-        editing: {
-          draftFor: () => undefined,
-          change: vi.fn(),
-          discussionBlock: "这轮正在等你回答",
-        },
-      }),
-    );
-    expect(pending).toMatch(/<button[^>]*disabled[^>]*>重新讨论<\/button>/);
-    expect(pending).not.toMatch(/<button[^>]*disabled[^>]*>[^]*?先修改再讨论/);
   });
 
   it("正文版本变化时保留原稿和重议入口，撤下原来的写入承诺", () => {
@@ -292,102 +267,10 @@ describe("AdoptionCards", () => {
     });
     const html = markup([older]);
     expect(html).toContain("雪落无声。");
-    expect(html).toContain("待重新讨论");
-    expect(html).toContain("原稿所依据的正文版本");
-    expect(html).toContain(">重新讨论</button>");
-    expect(html).not.toContain("追加到当前正文末尾");
     expect(html).not.toContain(">采纳</button>");
     expect(html).not.toContain("修改后采纳");
+    expect(html).not.toContain("<button");
     expect(markup([older], true)).not.toContain("<button");
-
-    const editing = (discussionBlock: string | null) =>
-      renderToStaticMarkup(
-        createElement(AdoptionCards, {
-          entries: [older],
-          onAction: vi.fn(),
-          editing: { draftFor: () => "她收起了船票。", change: vi.fn(), discussionBlock },
-        }),
-      );
-    const ready = editing(null);
-    expect(ready).toContain("她收起了船票。");
-    expect(ready).toContain("带着修改讨论");
-    expect(ready).not.toContain("保存修改并采纳");
-    expect(ready).not.toContain("disabled");
-    const waiting = editing("这轮创作还没结束");
-    expect(waiting).toContain("这轮创作还没结束");
-    expect(waiting).toContain("她收起了船票。");
-    expect(waiting).toMatch(/<button[^>]*disabled[^>]*>[^]*?带着修改讨论/);
-    expect(waiting).not.toContain("readOnly");
-  });
-
-  it("编辑中的原句只在仍有修改权限时可以提交，失去资格后仍可复制", () => {
-    const props = {
-      draft: "芦花里传来她的乳名。",
-      items: null,
-      onChange: vi.fn(),
-      actionInProgress: false,
-      busy: false,
-    };
-    const editing = renderToStaticMarkup(
-      createElement(AdoptionEditor, { ...props, onSave: vi.fn() }),
-    );
-    expect(editing).toContain(props.draft);
-    expect(editing).toContain("保存修改并采纳");
-    expect(editing).not.toContain("disabled");
-    expect(editing).not.toContain("readOnly");
-    expect(editing).not.toContain("尚未提交的修改");
-
-    const retained = renderToStaticMarkup(createElement(AdoptionEditor, props));
-    expect(retained).toContain(props.draft);
-    expect(retained).toContain("readOnly");
-    expect(retained).toContain("尚未提交的修改");
-    expect(retained).toContain("取消编辑");
-    expect(retained).not.toContain("保存修改并采纳");
-  });
-
-  it("局部编辑按原修改范围判断能否保存，允许删掉纯分隔，不能把改字变成换段", () => {
-    const items = [
-      {
-        item_id: "word",
-        scene_seq: 1,
-        target_segment_refs: ["t1"],
-        operation: "replace_text" as const,
-        before: "她低头。",
-        body: "她停住。",
-      },
-      {
-        item_id: "gap",
-        scene_seq: 1,
-        target_segment_refs: ["b1"],
-        operation: "replace_range" as const,
-        before: "\n\n",
-        body: "",
-      },
-    ];
-    const editor = (text: string, before = "\n\n", body = "") =>
-      renderToStaticMarkup(
-        createElement(AdoptionEditor, {
-          items: [items[0], { ...items[1], before }],
-          draft: [
-            { item_id: "word", body: text },
-            { item_id: "gap", body },
-          ],
-          onChange: vi.fn(),
-          onSave: vi.fn(),
-          actionInProgress: false,
-          busy: false,
-        }),
-      );
-    const valid = editor("她驻足。");
-    expect(valid).toContain("她低头。");
-    expect(valid).toContain("她驻足。");
-    expect(valid).toContain("修改内容 1 · 仅改文字，保留分隔");
-    expect(valid).toContain("修改内容 2</span>");
-    expect(valid).not.toContain("disabled");
-    expect(editor("她驻足。\n船开了。")).toContain("disabled");
-    expect(editor(" ")).toContain("disabled");
-    expect(editor("她驻足。", "船开了。")).toContain("disabled");
-    expect(editor("她驻足。", "船开了。", "船离了岸。")).not.toContain("disabled");
   });
 
   it("identifies the intended setting before adoption and the actual receipt afterwards", () => {
@@ -431,9 +314,7 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([idea], false, compact);
       expect(html).toContain("原始创意保留。");
-      expect(html).toContain("设定类别未明确");
-      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
-      expect(html.match(/<button\b/g)).toHaveLength(1);
+      expect(html).not.toContain("<button");
       expect(markup([idea], true, compact)).not.toContain("<button");
     }
   });
@@ -479,9 +360,7 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([prior], false, compact);
       expect(html).toContain("渡口的旧事，他从不辩白。");
-      expect(html).toContain("这份稿采用的取舍已变");
-      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
-      expect(html).not.toMatch(/<button[^>]*>[^<]*>采纳/);
+      expect(html).not.toContain("<button");
     }
   });
 
@@ -509,17 +388,11 @@ describe("AdoptionCards", () => {
     });
     for (const compact of [false, true]) {
       const html = markup([original], false, compact);
-      expect(html).toContain("人物档案已变");
-      expect(html).toContain("待重新讨论");
-      expect(html).not.toContain("尚未采用");
-      expect(html).toContain("提案时的档案");
       expect(html).toContain("送信人");
-      expect(html).toContain("你的原句");
       expect(html).toContain("渡口最后一名邮差");
-      expect(html).toMatch(/<button[^>]*>[^<]*重新讨论/);
-      expect(html.match(/<button\b/g)).toHaveLength(1);
+      expect(html).not.toContain("<button");
       const history = markup([original], true, compact);
-      expect(history).toContain("人物档案已变");
+      expect(history).toContain("渡口最后一名邮差");
       expect(history).not.toContain("<button");
     }
   });
@@ -672,12 +545,10 @@ describe("AdoptionCards", () => {
         false,
         compact,
       );
-      expect(stale).toContain("原规则已变化");
-      expect(stale).toContain("重新讨论");
       expect(stale).toContain(before);
       expect(stale).toContain(after);
-      expect(stale).toContain("提案时的规则（第1版）");
-      expect(stale).not.toContain("旧版保留为历史");
+      expect(stale).toContain("旧版保留为历史");
+      expect(stale).not.toContain("<button");
     }
   });
 
@@ -730,7 +601,7 @@ describe("AdoptionCards", () => {
     expect(markup([next])).not.toContain("<button");
     expect(markup([next])).not.toContain("请重新提出或舍弃");
     const unavailable = { ...candidate, available_actions: [] };
-    expect(markup([unavailable])).toContain("请重新提出或舍弃");
+    expect(markup([unavailable])).not.toContain("请重新提出或舍弃");
     expect(markup([unavailable])).not.toContain("<button");
     expect(markup([next], true)).not.toContain("请重新提出或舍弃");
   });
@@ -779,7 +650,7 @@ describe("AdoptionCards", () => {
       },
     ]);
     expect(legacy).toContain("章号未确定");
-    expect(legacy).toContain("请重新提出或舍弃");
+    expect(legacy).not.toContain("请重新提出或舍弃");
     expect(legacy).not.toContain("第1章");
     expect(legacy).not.toContain("<button");
   });
@@ -842,7 +713,7 @@ describe("AdoptionCards", () => {
         available_actions: [],
       },
     ]);
-    expect(legacy).toContain("请重新提出或舍弃");
+    expect(legacy).not.toContain("请重新提出或舍弃");
     expect(legacy).toContain("旧正文保留。");
     expect(legacy).not.toContain("<button");
     for (const mode of ["append", "replace_scope", "replace_segments"]) {
@@ -853,7 +724,7 @@ describe("AdoptionCards", () => {
           available_actions: [],
         },
       ]);
-      expect(old).toContain("请重新提出或舍弃");
+      expect(old).not.toContain("请重新提出或舍弃");
       expect(old).not.toContain("<button");
     }
   });
