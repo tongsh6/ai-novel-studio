@@ -344,13 +344,13 @@ defmodule NovelApplication.AdoptionServiceTest do
         []
       )
 
-    by_status = Map.new(facts, &{&1["delivery_status"], &1})
-    assert map_size(by_status) == 2
-    edited_fact = by_status["EDITED_ACCEPTED"]
+    by_outcome = Map.new(facts, &{&1["outcome"], &1})
+    assert map_size(by_outcome) == 2
+    edited_fact = by_outcome["edited_accepted"]
     assert edited_fact["edited_content"] == "作者亲手改写的定稿正文。"
     assert edited_fact["adopted_effect"]["chapter_id"] == chapter_id
     refute Map.has_key?(edited_fact["adopted_effect"], "prose_text")
-    assert by_status["DISCARDED"]["adopted_effect"] == nil
+    assert by_outcome["discarded"]["adopted_effect"] == nil
     assert Agent.get(step_counter, & &1) == 3
 
     # Actual later provider preparation consumes the committed decisions,
@@ -416,7 +416,7 @@ defmodule NovelApplication.AdoptionServiceTest do
            }}
 
         3 ->
-          assert Jason.encode!(request.messages) =~ "\"delivery_status\":\"ACCEPTED\""
+          assert Jason.encode!(request.messages) =~ "\"outcome\":\"accepted\""
           assert Jason.encode!(request.messages) =~ "candidate-a"
           send(author, {:waiting, self(), 3})
 
@@ -443,10 +443,10 @@ defmodule NovelApplication.AdoptionServiceTest do
             for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => decisions}}]} <-
                   request.messages,
                 fact <- decisions,
-                do: {fact["source_tool_result_ref"], fact["delivery_status"]}
+                do: {fact["source_tool_result_ref"], fact["outcome"]}
 
           assert MapSet.new(facts) ==
-                   MapSet.new([{"candidate-a", "ACCEPTED"}, {"candidate-b", "DISCARDED"}])
+                   MapSet.new([{"candidate-a", "accepted"}, {"candidate-b", "discarded"}])
 
           {:ok, %{content: "已按作者选择保留第一版。", tool_calls: []}}
       end

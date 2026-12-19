@@ -316,7 +316,7 @@ defmodule NovelPersistence.InteractionRepo do
       "source_session_id" => source.session_id,
       "source_turn_ref" => source.turn_id,
       "source_tool_result_ref" => entry["source_tool_result_ref"],
-      "delivery_status" => status
+      "outcome" => NovelDomain.AuthorActionInput.outcome_for(status)
     }
     |> Map.merge(
       Map.take(stringify_keys(extra), [

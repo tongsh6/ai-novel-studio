@@ -4004,7 +4004,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                          provenance: "application",
                          blocks: [%{content: %{"author_decisions" => facts}}]
                        } <- ir.messages,
-                       %{"delivery_status" => "ACCEPTED", "artifact_ref" => ref} <- facts,
+                       %{"outcome" => "accepted", "artifact_ref" => ref} <- facts,
                        do: ref
                      )
 

@@ -390,7 +390,7 @@ defmodule NovelApplication.SessionHistoryTest do
       "artifact_type" => "character_seed",
       "action_id" => "edit_then_accept:#{id}",
       "action_type" => "edit_then_accept",
-      "delivery_status" => "EDITED_ACCEPTED",
+      "outcome" => "edited_accepted",
       "edited_content" => "42岁\r\n作者原话",
       "adopted_effect" => %{"kind" => "character", "character_id" => "character-1"},
       "occurred_at" => "2026-12-08T12:00:00Z"
@@ -448,7 +448,7 @@ defmodule NovelApplication.SessionHistoryTest do
       assert {:ok, body} = RequestIR.Projection.project(actual, target)
       wire = Jason.encode!(body)
       assert wire =~ "已提交的真实作者裁决"
-      assert wire =~ "EDITED_ACCEPTED"
+      assert wire =~ "edited_accepted"
       assert wire =~ "42岁"
       assert wire =~ "35岁"
       assert wire =~ "session-b"
@@ -511,7 +511,7 @@ defmodule NovelApplication.SessionHistoryTest do
       assert {:ok, body} = RequestIR.Projection.project(historical, target)
       wire = Jason.encode!(body)
       assert wire =~ "recorded_resolution"
-      assert wire =~ "DISCARDED"
+      assert wire =~ "discarded"
       refute wire =~ "occurred_at"
       refute wire =~ "decision-1"
     end

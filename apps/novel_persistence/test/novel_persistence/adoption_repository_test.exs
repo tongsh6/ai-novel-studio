@@ -572,7 +572,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert fact["source_turn_ref"] == source.turn_id
     assert fact["source_interaction_id"] == source.id
     assert fact["artifact_ref"] == ref
-    assert fact["delivery_status"] == "ACCEPTED"
+    assert fact["outcome"] == "accepted"
     assert decision_ref == "interaction:#{fact["decision_id"]}"
 
     assert InteractionRepo.committed_adoption_decisions(work.id, source.session_id, [ref], []) ==
@@ -663,7 +663,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, [fact]} =
              AdoptionRepository.decision_materials(work.id, row.session_id, [binding], [])
 
-    assert fact["delivery_status"] == "DISCARDED"
+    assert fact["outcome"] == "discarded"
     assert fact["material_kind"] == "recorded_resolution"
     assert fact["source_interaction_id"] == row.id
     assert fact["artifact_ref"] == ref
@@ -1324,7 +1324,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
                )
 
       assert decision["artifact_ref"] == "artifact:#{artifact_id}"
-      assert decision["delivery_status"] == "ACCEPTED"
+      assert decision["outcome"] == "accepted"
 
       assert NovelPersistence.InteractionRepo.committed_adoption_decisions(
                work_id,
