@@ -2071,3 +2071,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `WorkReviewJob.kind` 枚举去掉 `:proposal`；`WorkReview.scope/1` 去掉 `:proposal` 分支。结合前次停止 `changes/1` 入队：旧“待采纳人物提案自动审阅”在类型/入队/派发三处均不再存在；合法的 `profile/decision/character/chapter` 后台核对保留。
 - 后端 642 项、严格编译/格式/环/架构通过；无其它 `:proposal` 引用。
+
+### 2026-12-19 交付快照停止输出 available_actions
+
+- `WorkSessionService.present_deliveries` 不再写 `available_actions: []`；前端 `AdoptionInboxEntrySchema.available_actions` 改为可选，`candidateDecision.permissions` 用 `?? []` 兜底。
+- 后端断言改为“快照不含 available_actions”；前端夹具暂仍带可用动作字段（旧按钮单测尚未删）。后端 642、前端 180、类型/编译/格式/环/架构通过。
+- 注意：这只是旧投影第一刀；`candidateDecision` 的 permissions/旧按钮 UI、Archive 旧 pending 路径、`turn_result.available_actions` 仍是后续待清。
