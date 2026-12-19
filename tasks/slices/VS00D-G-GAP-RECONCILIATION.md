@@ -1951,3 +1951,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `AuthorActionInput.outcome_for/1` 统一旧记录状态→`outcome` 的只读映射。
 - `AdoptionRepository.delivery_records` 直接在读取时输出 `pending` 与 `outcome`；`WorkSessionService.present_deliveries` 不再读取旧 `delivery_status`，只删除它并输出新字段。
 - 后端 642 项、严格编译/格式/环/架构通过。下一步继续清 `AdoptionRepository` 其余旧字段内部读取与测试夹具。
+
+### 2026-12-19 内部读模型复用 outcome
+
+- `AdoptionRepository` 的 `author_registration`、`recorded_resolutions`、`require_reservation` 改用派生 `outcome`/`pending` 判断；`adoption_resolution_fact` 仍把旧 `delivery_status` 写入历史材料事实（旧档案读依赖，暂留）。
+- 后端 642 项、严格编译/格式/环/架构通过。`delivery_records` 仍兼容输出旧 `delivery_status` 供历史材料与测试，下一步再统一清。
