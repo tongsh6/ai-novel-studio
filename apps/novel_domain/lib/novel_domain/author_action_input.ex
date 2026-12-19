@@ -89,6 +89,11 @@ defmodule NovelDomain.AuthorActionInput do
 
   defp qualified_payload?(_, _), do: false
 
+  @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果为准；旧条目缺派生字段时才回退历史状态。"
+  def pending_delivery?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
+  def pending_delivery?(%{"delivery_status" => "TENTATIVE"}), do: true
+  def pending_delivery?(_), do: false
+
   @doc "作者修改后采纳时允许编辑的字段。"
   def editable_field(%{
         "artifact_type" => "prose_fragment",

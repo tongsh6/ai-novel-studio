@@ -3,7 +3,7 @@ defmodule NovelDomain.CandidateVersion do
   一次真实交付的稿件。版本只负责核对身份、写入目标、修改内容和采纳凭据。
   持久记录在这里转成值，比较过程不根据书名、时间接近或内容相似度猜测。
   """
-  alias NovelDomain.ProseCandidate
+  alias NovelDomain.{AuthorActionInput, ProseCandidate}
 
   defmodule Source do
     @moduledoc "原件的交付身份，同时用于核对作者选择和持久回执。"
@@ -66,7 +66,7 @@ defmodule NovelDomain.CandidateVersion do
       source: source,
       kind: kind,
       status: entry["delivery_status"],
-      pending: pending_entry?(entry),
+      pending: AuthorActionInput.pending_delivery?(entry),
       call: entry["source_tool_result_ref"],
       title: entry["title"],
       delivered: entry["source_delivered_at"],
@@ -280,8 +280,4 @@ defmodule NovelDomain.CandidateVersion do
     }
     |> Map.reject(fn {_, v} -> is_nil(v) end)
   end
-
-  defp pending_entry?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
-  defp pending_entry?(%{"delivery_status" => "TENTATIVE"}), do: true
-  defp pending_entry?(_), do: false
 end
