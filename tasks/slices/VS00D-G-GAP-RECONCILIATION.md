@@ -2111,3 +2111,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `AdoptionInboxEntrySchema` 删除 `available_actions` 可选字段；后端快照本来已不输出，前端消费已不读。`AdoptionAction` 等仍在 authorDecision/问题动作等合法路径使用，未动。
 - 部分 AdoptionCards 测试夹具仍保留不再被解析/读取的 available_actions 字面量，属测试数据噪音；`pnpm check` 18 文件/178 项通过，无类型错误。
+
+### 2026-12-19 文档旧条文收口（available_actions）
+
+- `docs/design/07-workbench-ui-contract.md` 顶部加“旧条目标注”：2026-05～12-07 草案中交付/候选 `available_actions` 已退役；交付存身份/版本/来源 + pending/outcome，写入资格来自确认题选项效果/明确原话正式写入资格与回执；`available_actions` 仅剩现役问答/跳过、目录纠错、作品决策。
+- `AGENTS.md` 前端“卡片与动作”约束同步更新为只读卡 + 确认题/原话资格，禁止恢复交付级 `available_actions`。
