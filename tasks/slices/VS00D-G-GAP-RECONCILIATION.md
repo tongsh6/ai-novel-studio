@@ -1977,3 +1977,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - 全仓复查发现 `WorkSessionsController.show` 日志的 `pending_adoption_count` 仍按旧 `delivery_status` 计数，快照迁移后恒为 0；改为 `snapshot.deliveries` 的 `pending`。
 - 后端 642 项、严格编译/格式/环/架构通过。全仓 `lib` 残余仅剩旧兼容层：`delivery_records` 读取时旧字段派生/输出、`pending_delivery?`/`candidate_types` 旧回退、`existing_creative_proposal` 旧回退、`discussion_required`、历史材料事实与旧 `CandidateVersion.status`。
+
+### 2026-12-19 discussion_required 上下文迁 pending
+
+- `AdoptionRepository.discussion_required/7` 返回的 source 上下文不再写 `delivery_status: TENTATIVE`，改为 `pending: true`；下游 `AdoptionService`/`AuthoringAgent` 无旧字段读取依赖，642 项通过。
+- 后端严格编译/格式/环/架构通过。`adoption_resolution_fact` 的 `recorded_resolution` 历史材料字段尚未改（牵涉 `record_adoption_decision` 调用与断言）。
