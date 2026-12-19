@@ -1993,3 +1993,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - 运行 `apps/novel_persistence/test/novel_persistence/adoption_repository_test.exs:1114`「同一作者输入可以采纳一条并舍弃另一条候选」：1 test, 0 failures，日志 `artifacts/cp5-bug012-regression-20261219.log`。
 - 仅证明该持久化层回归仍通过；不是真实 Tauri 窗口/真实模型验收，不替代旧实窗证据或 CP5 新证据。
+
+### 2026-12-19 delivery_records 旧字段移除（`3529c1d4`）
+
+- `AdoptionRepository.delivery_records/2` 不再向条目注入/输出 `delivery_status`：待决由 `pending` 表达，历史结果由 `outcome` 表达；`outcome` 在删除旧字段前由历史存储状态映射一次。
+- `recorded_resolutions` 由 `outcome` 还原历史状态传给 `adoption_resolution_fact`；`pending_creative_candidate` 的 Map.take 改输出 `pending`/`outcome`；`WorkSessionService` 删去多余旧字段删除。
+- 所有后端测试中的 `inbox.deliveries` 旧状态断言/夹具改为 `pending`/`outcome`；`AdoptionStatus` 旧别名变量清理。
+- 后端 642 项、严格编译/格式/环/架构通过；工作树干净。`delivery_records` 输出已无 delivery_status；残余只在领域旧回退函数（`AuthorActionInput.delivery_actions`/`pending_delivery?` 兼容参数、`existing_creative_proposal` 旧回退）、`CandidateVersion.status`（现已多为 nil）与 `InteractionRepo.update_artifact_status` 的旧存储写入，下一步再清。
