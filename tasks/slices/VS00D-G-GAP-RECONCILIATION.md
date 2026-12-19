@@ -2007,3 +2007,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `pending_delivery?/1` 只认 `eligible_effects` 非空，不再回退 `delivery_status: TENTATIVE`。
 - `existing_creative_proposal` 的复用匹配改为 `entry["pending"] != false`，不再读旧状态。
 - 领域测试改为验证“内容资格与待决事实分开”。后端 642 项、严格编译/格式/环/架构通过。残余仅 `CandidateVersion.status/solution`、delivery_records 一次历史映射、InteractionRepo 旧存储写入。
+
+### 2026-12-19 清除 CandidateVersion 旧状态（`1a4...` 以实际 git log 为准）
+
+- `CandidateVersion` 删除 `status` 字段、`accepted?/1`、`solution/2`（无真实消费者）；`CandidateLineage.solutions/2`、`possible_originals/2`、`ancestors/2` 一并删除。
+- 领域 105 项、后端 642 项全过；严格编译/格式/环/架构通过。`delivery_status` 在 `lib` 仅剩旧存储映射（delivery_records 一次读取历史状态）与 `InteractionRepo.update_artifact_status` 旧存储写入。
