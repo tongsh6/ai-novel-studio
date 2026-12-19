@@ -1866,3 +1866,5 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 **2026-12-19 后端确认资格读模型迁为 eligible_effects（`b8d5b859`）。** 交付条目的资格派生（基础 `AuthorActionInput.delivery_actions` + `require_review` + 上下文 review 收窄）统一改名 `eligible_effects`，覆盖 `AdoptionRepository`、`CharacterConfirmation`、`AuthorActionInput.standalone`、`WorkArchiveService` 与相应后端测试。对外 `WorkSessionService.present_deliveries` 仍只输出旧的空 `available_actions: []` 供现前端过渡，并删除内部 `eligible_effects` 不外泄。全量 642 项、编译/格式/环/架构通过。
 
 **2026-12-19 删除旧 AdoptionStatus 值 helper（`9b2a52bb`）。** `CandidateVersion.pending?/accepted?` 改为直接判断状态字面量后，`NovelDomain.AdoptionStatus` 已无调用者，删除整个旧模块。后端 642 项、编译/格式/环/架构通过。
+
+**2026-12-19 Pencil 同步（提交见）.** 四个画板经截图核对：底部统一创作决策问答卡已有四项操作；`创作决策 (49)` 经作者确认是已定取舍数量，保留。移除交付回执中的旧候选状态文案 `尚未采用`，并把两个内部 frame `小传与候选` 改名为 `小传与创作决策`；全文已无 `候选`/`尚未采用` 残留。Pencil 保存重写文件序列化导致大 diff，节点/布局截图确认正常。
