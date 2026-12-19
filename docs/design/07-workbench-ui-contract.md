@@ -2,6 +2,8 @@
 
 > 状态：草案（2026-05-02）
 >
+> **旧条目标注（2026-12-19，P1 回写）**：本文 2026-05～12-07 的草案段落多处把交付/候选动作表述为 `available_actions`（如 §3.1、§4、§5、§6.2、§8、§18–19）。自 2026-12-15 统一创作决策起，**交付级 `available_actions`、候选收件箱/待采纳库存/独立采纳操作已退役**：交付保存真实身份/版本/来源与 `pending`/`outcome`；作者写入资格来自确认题选项效果或明确原话的正式写入资格与回执。`available_actions` 仅适用于仍现役的问答/跳过、目录纠错、作品决策等行为动作。现行契约见 §2.5「统一创作决策问答」、[VS-04](contracts/VS-04-adoption-boundary-contract-pack.md#统一创作决策交互与生命周期) 与 [UA-01](contracts/UA-01-unified-agent-run-loop-contract-pack.md#统一问答的答复与业务效果)。
+>
 > 角色：定义当前 Workbench UI 如何消费 TurnResult、BehaviorState、available actions、ui_cards、trace summary、projection hints，以及 UI 事件如何回到 AuthorInput / ActionInput。本文是 ADR 前的 UI contract 草案，不是视觉稿、组件实现或前端技术方案。
 >
 > 相关文档：
