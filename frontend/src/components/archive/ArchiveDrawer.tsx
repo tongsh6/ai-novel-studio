@@ -77,7 +77,7 @@ export interface ArchiveDrawerProps {
   adoptionReady: boolean;
   structureActionsReady: boolean;
   onCorrectChapter?: (action: StructureCorrectionAction) => void;
-  pendingActionKey: string | null;
+  pendingActionKey?: string | null;
   editing?: CandidateEditing;
   draftSources?: ReadonlyMap<string, AdoptionInboxEntry>;
   onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;

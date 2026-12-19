@@ -61,7 +61,6 @@ import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
 import { useWorkDecisions, useDecisionReceipts } from "../../hooks/useWorkDecisions";
 import { useWorkspaceConnection } from "../../hooks/useWorkspaceConnection";
 import { ArchiveDrawer } from "../archive/ArchiveDrawer";
-import type { CandidateEditing } from "../shared/AdoptionCards";
 import { ProviderSettingsDialog } from "../settings/ProviderSettingsDialog";
 import { ExportBookDialog } from "../shared/ExportBookDialog";
 import { ComposerDock } from "./ComposerDock";
@@ -189,12 +188,10 @@ export function WorkbenchScreen() {
   const { inputText, setInputText } = manuscripts;
   const sending = sendingScopes.includes(draftKey);
   const pendingAction = workId ? pendingActions[workId] : undefined;
-  const pendingActionKey = pendingAction?.target_ref ?? null;
 
   const waitingForAnswer = !!(
     runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
   );
-  // 作者编辑属于作品中的原稿。档案和对话里的同一份稿件共享改句。
   const discussionBlock = waitingForAnswer
     ? WORKBENCH.discussionWaiting
     : runtime.runtimeState?.runtime_live || sending
@@ -202,11 +199,6 @@ export function WorkbenchScreen() {
       : inputText.trim()
         ? WORKBENCH.discussionHasDraft
         : null;
-  const editing: CandidateEditing = {
-    draftFor: (id) => manuscripts.pages[id]?.edit,
-    change: manuscripts.changeEdit,
-    discussionBlock,
-  };
   const notice = statusNotice;
 
   // A directory correction must reconcile even if the drawer closes. This is
@@ -847,14 +839,7 @@ export function WorkbenchScreen() {
             pendingAdoptions={pendingAdoptions}
             draftSources={draftSources}
             adoptionReady={factsReady}
-            editing={readOnlySession ? undefined : editing}
             structureActionsReady={factsReady && !readOnlySession}
-            pendingActionKey={pendingActionKey}
-            onAdoption={
-              readOnlySession
-                ? undefined
-                : (action, body) => void handleAuthorDecision(action, body)
-            }
             onCorrectChapter={(action) => void handleAuthorDecision(action)}
           />
         )}
