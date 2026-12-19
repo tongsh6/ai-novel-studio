@@ -829,7 +829,8 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
         %{
           "artifact_id" => "candidate-#{i}",
           "artifact_type" => "prose_fragment",
-          "delivery_status" => "TENTATIVE",
+          "pending" => true,
+          "outcome" => nil,
           "available_actions" => [],
           "title" => "还",
           "source_delivered_at" =>
@@ -879,8 +880,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     records = [original, revised | Enum.drop(records, 2)]
     inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
 
-    [first, second, third | _] =
-      Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    [first, second, third | _] = Enum.filter(inbox.deliveries, & &1["pending"])
 
     refute Map.has_key?(first, "revision_source")
     refute Map.has_key?(third, "revision_source")
@@ -891,10 +891,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "source_delivered_at" => original["source_delivered_at"]
            }
 
-    entries =
-      WorkArchiveService.pending_entries(
-        Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
-      )
+    entries = WorkArchiveService.pending_entries(Enum.filter(inbox.deliveries, & &1["pending"]))
 
     pages =
       Stream.unfold(0, fn
@@ -924,7 +921,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       refute Map.has_key?(page, :text)
 
       for fact <- page.facts do
-        assert fact["data"]["delivery_status"] == "TENTATIVE"
+        assert fact["data"]["pending"] == true
         assert fact["data"]["chapter_seq_at_proposal"] == 5
         assert is_binary(fact["data"]["source_delivered_at"])
         refute Map.has_key?(fact["data"], "payload")

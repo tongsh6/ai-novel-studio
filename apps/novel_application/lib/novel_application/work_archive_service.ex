@@ -119,7 +119,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp pending_candidates(work_id) do
     AdoptionRepository.inbox(work_id).deliveries
-    |> Enum.filter(&(&1["delivery_status"] == "TENTATIVE"))
+    |> Enum.filter(& &1["pending"])
   end
 
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
@@ -466,6 +466,12 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
+    if System.get_env("CP5_DIAG") == "1" and entries != [],
+      do:
+        IO.inspect({:PE_IN, Map.take(hd(entries), ["pending", "outcome", "delivery_status"])},
+          label: "DIAG"
+        )
+
     entries
     |> Enum.sort_by(&if(is_binary(&1["discussion_only_reason"]), do: 1, else: 0))
     |> Enum.map(fn candidate ->
@@ -475,7 +481,7 @@ defmodule NovelApplication.WorkArchiveService do
       data =
         candidate
         |> Map.take(
-          ~w(artifact_type delivery_status title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
+          ~w(artifact_type pending outcome title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "decision_group_ref" => candidate["decision_group_ref"] || ref,

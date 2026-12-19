@@ -1165,7 +1165,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "artifact_id" => "edit",
       "artifact_type" => "prose_fragment",
       "title" => "渡铃",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
+      "outcome" => nil,
       "work_id" => "work",
       "payload" => payload
     }
@@ -1230,7 +1231,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "pending-a",
       "artifact_type" => "prose_fragment",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
+      "outcome" => nil,
       "work_id" => @run.work_id,
       "source_session_id" => @run.session_id,
       "source_turn_ref" => "earlier-turn",
@@ -1279,7 +1281,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, :candidate_revision_unavailable} =
              ProseTool.prepare_candidate_revision(
                input,
-               Map.put(entry, "delivery_status", "DISCARDED"),
+               Map.put(entry, "pending", false),
                supplied,
                []
              )
@@ -1381,7 +1383,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "long",
       "artifact_type" => "prose_fragment",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
+      "outcome" => nil,
       "work_id" => @run.work_id,
       "source_session_id" => @run.session_id,
       "source_turn_ref" => "prev",
@@ -1482,7 +1485,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     entry = %{
       "artifact_id" => "old-candidate",
       "artifact_type" => "prose_fragment",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
+      "outcome" => nil,
       "work_id" => "work",
       "source_session_id" => "old-session",
       "source_turn_ref" => "old-turn",
