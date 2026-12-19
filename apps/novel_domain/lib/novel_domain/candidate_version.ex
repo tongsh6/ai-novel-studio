@@ -33,6 +33,7 @@ defmodule NovelDomain.CandidateVersion do
     :source,
     :kind,
     :status,
+    :pending,
     :call,
     :title,
     :delivered,
@@ -45,7 +46,7 @@ defmodule NovelDomain.CandidateVersion do
 
   def reference(id), do: @artifact_prefix <> id
   def ref(%__MODULE__{source: source}), do: source.ref
-  def pending?(%__MODULE__{status: status}), do: status == "TENTATIVE"
+  def pending?(%__MODULE__{pending: pending}), do: pending
   def accepted?(%__MODULE__{status: status}), do: status in ["ACCEPTED", "EDITED_ACCEPTED"]
 
   def source(entry) do
@@ -65,6 +66,7 @@ defmodule NovelDomain.CandidateVersion do
       source: source,
       kind: kind,
       status: entry["delivery_status"],
+      pending: pending_entry?(entry),
       call: entry["source_tool_result_ref"],
       title: entry["title"],
       delivered: entry["source_delivered_at"],
@@ -278,4 +280,8 @@ defmodule NovelDomain.CandidateVersion do
     }
     |> Map.reject(fn {_, v} -> is_nil(v) end)
   end
+
+  defp pending_entry?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
+  defp pending_entry?(%{"delivery_status" => "TENTATIVE"}), do: true
+  defp pending_entry?(_), do: false
 end

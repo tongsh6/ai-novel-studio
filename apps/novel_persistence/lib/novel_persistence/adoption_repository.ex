@@ -65,7 +65,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
       occupied =
         if Enum.any?(entries, fn entry ->
-             entry["delivery_status"] == "TENTATIVE" and
+             pending_entry?(entry) and
                entry["artifact_type"] == "prose_fragment" and
                get_in(entry, ["payload", "mode"]) == "create"
            end) do
@@ -131,13 +131,17 @@ defmodule NovelPersistence.AdoptionRepository do
         end
       end)
       |> CandidateLineage.number_drafts(lineage)
-      |> Enum.split_with(&(&1["delivery_status"] == AdoptionStatus.tentative()))
+      |> Enum.split_with(&pending_entry?/1)
 
     %{deliveries: pending ++ resolved}
   end
 
+  defp pending_entry?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
+  defp pending_entry?(%{"delivery_status" => "TENTATIVE"}), do: true
+  defp pending_entry?(_), do: false
+
   defp occupied_reference?(entry, targets_or_work) do
-    entry["delivery_status"] == "TENTATIVE" and entry["artifact_type"] == "prose_fragment" and
+    pending_entry?(entry) and entry["artifact_type"] == "prose_fragment" and
       match?({:ok, _}, ProseCandidate.revision_body(entry["payload"])) and
       ProseRepository.creation_target_occupied?(targets_or_work, entry["payload"])
   end
