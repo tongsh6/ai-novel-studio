@@ -1956,3 +1956,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `AdoptionRepository` 的 `author_registration`、`recorded_resolutions`、`require_reservation` 改用派生 `outcome`/`pending` 判断；`adoption_resolution_fact` 仍把旧 `delivery_status` 写入历史材料事实（旧档案读依赖，暂留）。
 - 后端 642 项、严格编译/格式/环/架构通过。`delivery_records` 仍兼容输出旧 `delivery_status` 供历史材料与测试，下一步再统一清。
+
+### 2026-12-19 模型读取面迁 pending（`afd44ab1`）
+
+- `WorkArchiveService.pending_candidates/1`、`read_archive(pending)` 条目事实改用派生 `pending`/`outcome`（不再输出 delivery_status）；`ProseTool.prepare_candidate_revision/4` 与 `ProseCreationTool.prepare_reserved_snapshot/4` 的待决门槛改用 `entry["pending"] == true`。
+- 相关测试夹具/断言改用 pending/outcome；后端 642 项、严格编译/格式/环/架构通过。
+- 剩余：`agent_tools` 裸新 artifact 复用判断、`existing_registration` 回执、`discussion_required` 错误上下文、`adoption_resolution_fact` 历史材料字段；以及 `delivery_records` 仍兼容输出旧字段供部分测试/历史读。
