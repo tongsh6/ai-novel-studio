@@ -1917,3 +1917,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `CandidateVersion`、`AdoptionRepository` 的待决查找（author_registration/pending_creative_candidate/pending_creative_proposals/inbox 查找/占用判定/accept 路径）、`WorkSessionService.present_deliveries` 的分组全部改用派生信号。
 - `decide_artifact` 的 `already_resolved` 判定暂保留旧状态：其上游 `AuthorActionInput.standalone` 会先清空 `character_confirmation` 的 `eligible_effects`，此时按效果派生会把仍待决误判为已处理（13 条回归已由回退消除）。需在下一步一并调整 standalone 与派生时机。
 - 后端 642 项、严格编译/格式/环/架构通过。`delivery_status` 的写入/临时输出仍在，`CharacterConfirmation` 旧模式待迁。
+
+### 2026-12-19 未决派生迁移第 4 步（`65c6be0a`）
+
+- `CharacterConfirmation` 的 `eligible?/1`、`plan!/4`、`shared!/3`、`record!/5` 全部改用 `AuthorActionInput.pending_delivery?/1`，不再匹配 `delivery_status: TENTATIVE`。
+- `decide_artifact` 在 `AuthorActionInput.standalone/1` 可能改动 `eligible_effects` 之前先取派生 `pending`，再用它判断 `already_resolved`；仍保留 `character_confirmation` 禁止单稿直接写入的边界。
+- 删除了 `standalone` 对 `character_confirmation` 清空 `eligible_effects` 的无用子句：`decide_artifact` 在该分支前已由 `is_map(character_confirmation)` 拒绝，清空反而让组条目被误判为已处理。
+- 后端 642 项、严格编译/格式/环/架构通过。旧状态写入与临时输出仍在，下一步继续 `WorkReviewQueue`/提交写入与读取投影的最后清理。
