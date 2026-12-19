@@ -2077,3 +2077,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `WorkSessionService.present_deliveries` 不再写 `available_actions: []`；前端 `AdoptionInboxEntrySchema.available_actions` 改为可选，`candidateDecision.permissions` 用 `?? []` 兜底。
 - 后端断言改为“快照不含 available_actions”；前端夹具暂仍带可用动作字段（旧按钮单测尚未删）。后端 642、前端 180、类型/编译/格式/环/架构通过。
 - 注意：这只是旧投影第一刀；`candidateDecision` 的 permissions/旧按钮 UI、Archive 旧 pending 路径、`turn_result.available_actions` 仍是后续待清。
+
+### 2026-12-19 档案旧动作回调接线退役
+
+- `WorkbenchScreen` 不再给 `ArchiveDrawer` 传 `editing/onAction/pendingActionKey`；`ArchiveDrawer.pendingActionKey` 改可选。生产 UI 的交付卡不再获得可执行动作（快照已无 available_actions），只保留查看原稿/历史/后续问答；`onCorrectChapter` 纠错回调保留。
+- 未动 `candidateDecision.permissions` 与 `AdoptionCards` 旧按钮/编辑 JSX、相关 12 条旧专项测试（当前测试通过是因为仍直接传 onAction）；下一刀删代码与测试。
+- 前端 `pnpm check`（18 文件/180 项）与 build 通过，工作树待提交。
