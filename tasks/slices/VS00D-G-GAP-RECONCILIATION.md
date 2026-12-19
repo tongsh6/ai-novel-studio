@@ -1884,3 +1884,14 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - **测试夹具/历史兼容**：约 11 个测试文件及 `novel_persistence/test/support/data_case.ex` 显式造 `delivery_status: TENTATIVE/ACCEPTED`；部分验证历史数据只读/导出/检索过滤，应保留并区分旧持久状态的新写测试。
 
 迁移顺序：先迁读取判定到“真实交付 + 开放确认题 + 正式回执”的只读派生；随后让裁决结果只作为回执/正式事实，停 `AuthoringAgent` 的旧待决容器与新状态写入；同步退役旧审阅队列及其调用/测试；最后清枚举/字段与夹具。**当前未完，不签收。**
+
+### 下一迁移切面开工检查（草案，待确认）
+
+- **Contract**：`VS-04` 2026-12-19 P1 设计对账边界（确认项为业务单位、`author_question` 承载、`deliveries` 真实交付、未决从真实交付+开放确认题+正式回执派生）；`UA-01:230–337`；`07:190–304`。字段/索引仍未冻结。
+- **Invariant**：1) 未决/可写不得由 `delivery_status` 或旧候选状态读取；2) `propose_*` 保留起草/试写/真实交付，不产生待采纳状态；3) 作者决定只记录在其所指对象/版本/范围上，正式写入仍由单一事务与回执确认；4) 历史 TENTATIVE 只读；5) 未被真实交付、确认题、正式回执证明的“未决/可写”不得存在。旧状态在只读投影中的临时派生必须标记为迁移过渡并在消费者迁完后删除。
+- **Boundary**：`novel_application`（`AuthoringAgent`/`AgentTools`/`AuthorQuestionTool`）、`novel_persistence`（`AdoptionRepository`/`InteractionRepo`/`WorkSessionService`/`WorkArchiveService`）；`novel_domain`（`AuthorActionInput` 资格规则）；禁止修改 `novel_web` 业务规则和前端生成授权，禁止新增确认项/进度/审批表或数据库迁移。工作树已有并发前端/文档 WIP 不触碰。
+- **Consumer**：首个真实消费者为 `AdoptionRepository.delivery_records/inbox` 的读取与 `AuthorQuestionTool.bind_options` / 正式写入资格校验；同时覆盖 `WorkSessionService.show` 快照与档案 pending 读取。
+- **Proof**：现有后端 642 项测试作为局部基线；新增/调整直接产品测试验证新交付无持久 TENTATIVE、旧写路径拒绝/只读、开放确认题与正式回执才派生未决、正式事务仍核版本/来源/授权；`mix compile --warnings-as-errors`、`mix format --check-formatted`、`mix xref graph --format cycles --label compile-connected --fail-above 0`、`mix run --no-start scripts/arch_check.exs`、`mix test`。涉及前端时 `pnpm check && pnpm build`（当前有他人 WIP，先不碰）。
+- **Acceptance Driver**：沿用外部系统级 AX 驱动真实 Tauri 窗口，按用户可见操作完成“交付→作者决定→正式写入→回读”的场景化回归；不得新增产品验收钩子。**未闭环**：现有驱动/记录仍是旧状态快照与上轮证据，需先按新读模型重跑并保存新证据，不能引用旧 PASS 代签。
+- **Exploration**：不适用（本切面不新增模型作品知识/探索物化；模型语义与材料供给不因此扩大）。
+- **验证边界**：当前不改代码；先由作者确认该切面范围与未决派生判据，再开工。不得把命名迁移、单测通过或旧实窗证据当成完整 P1 验收。
