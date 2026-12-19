@@ -2106,3 +2106,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 阅读模式 AX：全书有效字数 2,648（第1章 1,232、第2章 1,416）；截图 `artifacts/p1-live-20261219-cp5-readonly-ui/after-ch2-reading.png`。
 - 快照 5 条交付全部 accepted、无 pending；无 `delivery_status`、无 `available_actions` 字段。verify.json/NOTES.md 在同目录。
 - 回收：Tauri/vite 与 Sandbox Phoenix 关闭、4657/5768 释放；dev DB hash 仍为基线；profile cp5t2 已删；工作树干净。
+
+### 2026-12-19 移除前端 AdoptionInboxEntrySchema 的可选旧 available_actions
+
+- `AdoptionInboxEntrySchema` 删除 `available_actions` 可选字段；后端快照本来已不输出，前端消费已不读。`AdoptionAction` 等仍在 authorDecision/问题动作等合法路径使用，未动。
+- 部分 AdoptionCards 测试夹具仍保留不再被解析/读取的 available_actions 字面量，属测试数据噪音；`pnpm check` 18 文件/178 项通过，无类型错误。
