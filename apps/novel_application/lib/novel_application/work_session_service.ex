@@ -71,7 +71,6 @@ defmodule NovelApplication.WorkSessionService do
         end
 
       presented
-      |> Map.delete("delivery_status")
       |> Map.put("available_actions", [])
       |> Map.delete("eligible_effects")
     end)

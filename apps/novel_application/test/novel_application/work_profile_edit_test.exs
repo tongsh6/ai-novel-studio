@@ -129,7 +129,7 @@ defmodule NovelApplication.WorkProfileEditTest do
       [pending] =
         Enum.filter(
           AdoptionRepository.inbox(w).deliveries,
-          &(&1["delivery_status"] == "TENTATIVE")
+          & &1["pending"]
         )
 
       pending["eligible_effects"]

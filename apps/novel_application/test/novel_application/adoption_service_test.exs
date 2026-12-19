@@ -73,7 +73,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [pending] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert pending["source_turn_ref"] == turn.turn_id
@@ -175,7 +175,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     inbox = fn ->
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
     end
 
@@ -307,7 +307,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [prose_art, char_art] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     accept = Enum.find(prose_art["eligible_effects"], &(&1["action_type"] == "accept"))
@@ -474,7 +474,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [offered_a] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert offered_a["artifact_id"] == a["artifact_id"]
@@ -503,7 +503,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [offered_b] =
              Enum.filter(
                NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert offered_b["artifact_id"] == b["artifact_id"]
@@ -528,11 +528,11 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert Agent.get(steps, & &1) == 4
 
     assert %{deliveries: deliveries} = NovelPersistence.AdoptionRepository.inbox(work.id)
-    refute Enum.any?(deliveries, &(&1["delivery_status"] == "TENTATIVE"))
-    resolved = Enum.filter(deliveries, &(&1["delivery_status"] != "TENTATIVE"))
+    refute Enum.any?(deliveries, & &1["pending"])
+    resolved = Enum.filter(deliveries, &(not &1["pending"]))
 
-    assert MapSet.new(resolved, &{&1["artifact_id"], &1["delivery_status"]}) ==
-             MapSet.new([{a["artifact_id"], "ACCEPTED"}, {b["artifact_id"], "DISCARDED"}])
+    assert MapSet.new(resolved, &{&1["artifact_id"], &1["outcome"]}) ==
+             MapSet.new([{a["artifact_id"], "accepted"}, {b["artifact_id"], "discarded"}])
 
     assert [%{name: "沈砚", summary: "第一版人物"}] =
              NovelApplication.WorkArchiveService.characters(work.id)

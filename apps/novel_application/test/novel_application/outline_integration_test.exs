@@ -542,7 +542,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert Enum.any?(
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              ),
              &(&1["artifact_id"] == second)
            )
@@ -891,7 +891,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert [%{"artifact_id" => unresolved}] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert unresolved == second.artifact["artifact_id"]
@@ -952,10 +952,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
 
-      assert [%{"artifact_id" => ^aid, "delivery_status" => "TENTATIVE"}] =
+      assert [%{"artifact_id" => ^aid, "pending" => true, "outcome" => nil}] =
                Enum.filter(
                  AdoptionRepository.inbox(work.id).deliveries,
-                 &(&1["delivery_status"] == "TENTATIVE")
+                 & &1["pending"]
                )
 
       refute Enum.any?(
@@ -1029,15 +1029,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
 
-      assert [%{"artifact_id" => ^aid, "delivery_status" => "TENTATIVE"}] =
+      assert [%{"artifact_id" => ^aid, "pending" => true, "outcome" => nil}] =
                Enum.filter(
                  AdoptionRepository.inbox(work.id).deliveries,
-                 &(&1["delivery_status"] == "TENTATIVE")
+                 & &1["pending"]
                )
 
       assert Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] != "TENTATIVE")
+               &(not &1["pending"])
              ) == []
 
       assert InteractionRepo.committed_adoption_decisions(work.id, session.id, [], []) == []
@@ -1066,7 +1066,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "artifact_type" => "outline",
       "source_turn_ref" => ID.unique("turn"),
       "title" => "旧大纲",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
+      "outcome" => nil,
       "requires_adoption" => true,
       "payload" => %{"chapters" => "非法旧格式"}
     }
@@ -1076,7 +1077,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert [entry] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert Enum.sort(Enum.map(entry["eligible_effects"], & &1["action_type"])) ==

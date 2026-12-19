@@ -46,7 +46,6 @@ defmodule NovelPersistence.AdoptionRepository do
     Work
   }
 
-  @tentative AdoptionStatus.tentative()
   @decision_actions AuthorActionInput.decision_types()
   @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
   @occupied_reason "prose_creation_target_occupied"
@@ -188,7 +187,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title delivery_status payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -395,7 +394,12 @@ defmodule NovelPersistence.AdoptionRepository do
     for {row, entry} <- delivery_records(work_id, turn_refs),
         entry["outcome"] in ["accepted", "edited_accepted", "discarded"],
         fact =
-          InteractionRepo.adoption_resolution_fact(row, entry, entry["delivery_status"], entry),
+          InteractionRepo.adoption_resolution_fact(
+            row,
+            entry,
+            entry["outcome"] |> to_string() |> String.upcase(),
+            entry
+          ),
         MapSet.member?(bindings, fact_binding(fact)),
         do: fact
   end
@@ -1625,13 +1629,8 @@ defmodule NovelPersistence.AdoptionRepository do
         |> get_in(["adoption_state", kind])
         |> List.wrap()
         |> Enum.map(fn entry ->
-          status_entry =
-            if kind == "pending",
-              do: Map.put_new(entry, "delivery_status", @tentative),
-              else: entry
-
           projected =
-            status_entry
+            entry
             |> Map.put("source_interaction_id", row.id)
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
@@ -1641,7 +1640,8 @@ defmodule NovelPersistence.AdoptionRepository do
               if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
             )
             |> Map.put("pending", kind == "pending")
-            |> Map.put("outcome", AuthorActionInput.outcome_for(status_entry["delivery_status"]))
+            |> Map.put("outcome", AuthorActionInput.outcome_for(entry["delivery_status"]))
+            |> Map.delete("delivery_status")
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do

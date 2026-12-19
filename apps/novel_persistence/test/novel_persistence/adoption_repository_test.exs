@@ -21,7 +21,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert {:ok, renamed} = WorkRepo.rename(work, "桥畔")
     assert %{deliveries: deliveries} = AdoptionRepository.inbox(work.id)
-    drafts = Enum.filter(deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    drafts = Enum.filter(deliveries, & &1["pending"])
     assert length(drafts) == 2
 
     for draft <- drafts do
@@ -190,15 +190,15 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              {:error, :adoption_action_unavailable}
 
     inbox = AdoptionRepository.inbox(work.id)
-    assert length(Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE"))) == 6
+    assert length(Enum.filter(inbox.deliveries, &(not &1["pending"]))) == 6
 
     assert Enum.all?(
-             Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE")),
-             &(&1["delivery_status"] == AdoptionStatus.accepted())
+             Enum.filter(inbox.deliveries, &(not &1["pending"])),
+             &(&1["outcome"] == "accepted")
            )
 
-    assert [%{"artifact_type" => "prose_fragment", "delivery_status" => "TENTATIVE"}] =
-             Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    assert [%{"artifact_type" => "prose_fragment", "pending" => true, "outcome" => nil}] =
+             Enum.filter(inbox.deliveries, & &1["pending"])
   end
 
   test "an unclassified setting stays readable and an old accept cannot make it a rule" do
@@ -212,7 +212,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert [entry] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert entry["payload"] == payload
@@ -261,7 +261,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert [entry] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert entry["payload"]["content"] == "停船三夜。"
@@ -322,7 +322,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     [unchanged | _] =
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     refute Enum.any?(unchanged["eligible_effects"], &Map.has_key?(&1, "discussion_reason"))
@@ -333,7 +333,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     [changed] =
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
       |> Enum.filter(&(&1["artifact_id"] == action["target_ref"]))
 
@@ -356,7 +356,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     [remaining] =
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     review = Enum.find(remaining["eligible_effects"], &(&1["action_type"] == "accept"))
@@ -385,7 +385,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert Enum.any?(
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              ),
              &(&1["artifact_id"] == action["target_ref"])
            )
@@ -459,7 +459,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     [unchanged] =
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     assert Enum.any?(
@@ -476,7 +476,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     {:ok, _} = adopt_fixture(work.id, %{artifact_type: "character_seed", payload: bio})
     inbox = AdoptionRepository.inbox(work.id)
-    assert [entry] = Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+    assert [entry] = Enum.filter(inbox.deliveries, & &1["pending"])
     assert entry["payload"] == literal
     assert [discuss | rest] = entry["eligible_effects"]
     assert discuss["action_type"] == "discuss_candidate"
@@ -520,7 +520,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert [entry] = AdoptionRepository.pending_creative_proposals(work.id, [binding])
     assert entry["artifact_id"] == action["target_ref"]
-    assert entry["delivery_status"] == "TENTATIVE"
+    assert entry["pending"] == true
 
     assert AdoptionRepository.pending_creative_proposals(work.id, [
              %{binding | source_tool_result_ref: "wrong-call"}
@@ -758,7 +758,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert [old_preview] =
              Enum.filter(
                AdoptionRepository.inbox(work.id).deliveries,
-               &(&1["delivery_status"] == "TENTATIVE")
+               & &1["pending"]
              )
 
     assert Enum.any?(
@@ -888,7 +888,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       for entry <-
             Enum.filter(
               AdoptionRepository.inbox(work.id).deliveries,
-              &(&1["delivery_status"] == "TENTATIVE")
+              & &1["pending"]
             ),
           %{"enabled" => true, "action_id" => id} <- entry["eligible_effects"],
           do: id
@@ -931,7 +931,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     old =
       Enum.find(
-        Enum.filter(current.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+        Enum.filter(current.deliveries, & &1["pending"]),
         &(&1["artifact_id"] == prior_edit["target_ref"])
       )
 
@@ -982,7 +982,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     for {_, action, _} <- alternatives do
       entry =
         Enum.find(
-          Enum.filter(before.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+          Enum.filter(before.deliveries, & &1["pending"]),
           &(&1["artifact_id"] == action["target_ref"])
         )
 
@@ -1001,7 +1001,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     for {row, old_click, payload} <- alternatives do
       entry =
         Enum.find(
-          Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+          Enum.filter(inbox.deliveries, & &1["pending"]),
           &(&1["artifact_id"] == old_click["target_ref"])
         )
 
@@ -1126,7 +1126,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     for entry <-
           Enum.filter(
             AdoptionRepository.inbox(work.id).deliveries,
-            &(&1["delivery_status"] == "TENTATIVE")
+            & &1["pending"]
           ) do
       all_actions = NovelDomain.AuthorActionInput.delivery_actions(entry)
       row = Repo.get!(NovelPersistence.Schemas.Interaction, entry["source_interaction_id"])
@@ -1181,18 +1181,18 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     inbox = AdoptionRepository.inbox(work.id)
 
     refute Enum.any?(
-             Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+             Enum.filter(inbox.deliveries, & &1["pending"]),
              &(&1["artifact_id"] in [a["target_ref"], b["target_ref"]])
            )
 
     assert Enum.any?(
-             Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE")),
-             &(&1["artifact_id"] == a["target_ref"] and &1["delivery_status"] == "ACCEPTED")
+             Enum.filter(inbox.deliveries, &(not &1["pending"])),
+             &(&1["artifact_id"] == a["target_ref"] and &1["outcome"] == "accepted")
            )
 
     assert Enum.any?(
-             Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE")),
-             &(&1["artifact_id"] == b["target_ref"] and &1["delivery_status"] == "DISCARDED")
+             Enum.filter(inbox.deliveries, &(not &1["pending"])),
+             &(&1["artifact_id"] == b["target_ref"] and &1["outcome"] == "discarded")
            )
   end
 end
@@ -1265,14 +1265,14 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       assert [%{"artifact_id" => artifact_id}] =
                Enum.filter(
                  AdoptionRepository.inbox(work_id).deliveries,
-                 &(&1["delivery_status"] == "TENTATIVE")
+                 & &1["pending"]
                )
 
       assert artifact_id == action["target_ref"]
 
       assert Enum.filter(
                AdoptionRepository.inbox(work_id).deliveries,
-               &(&1["delivery_status"] != "TENTATIVE")
+               &(not &1["pending"])
              ) == []
 
       assert NovelPersistence.InteractionRepo.committed_adoption_decisions(
@@ -1310,10 +1310,10 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       assert NovelDomain.ProseDocument.to_text(document) == body
 
       inbox = AdoptionRepository.inbox(work_id)
-      assert Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")) == []
+      assert Enum.filter(inbox.deliveries, & &1["pending"]) == []
 
-      assert [%{"artifact_id" => ^artifact_id, "delivery_status" => "ACCEPTED"}] =
-               Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE"))
+      assert [%{"artifact_id" => ^artifact_id, "outcome" => "accepted", "pending" => false}] =
+               Enum.filter(inbox.deliveries, &(not &1["pending"]))
 
       assert [decision] =
                NovelPersistence.InteractionRepo.committed_adoption_decisions(

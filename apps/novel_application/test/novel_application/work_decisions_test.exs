@@ -653,7 +653,7 @@ defmodule NovelApplication.WorkDecisionsTest do
         Enum.find(
           Enum.filter(
             AdoptionRepository.inbox(work).deliveries,
-            &(&1["delivery_status"] == "TENTATIVE")
+            & &1["pending"]
           ),
           &(&1["source_turn_ref"] == id)
         )
@@ -677,7 +677,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert Enum.sort(
              Enum.map(
-               Enum.filter(inbox.deliveries, &(&1["delivery_status"] == "TENTATIVE")),
+               Enum.filter(inbox.deliveries, & &1["pending"]),
                & &1["artifact_id"]
              )
            ) ==
@@ -685,7 +685,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert %{"adopted_effect" => %{"fulfilled_by" => source}} =
              Enum.find(
-               Enum.filter(inbox.deliveries, &(&1["delivery_status"] != "TENTATIVE")),
+               Enum.filter(inbox.deliveries, &(not &1["pending"])),
                &(&1["artifact_id"] == exact["artifact_id"])
              )
 
@@ -1040,7 +1040,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     drafts = fn ->
       Enum.filter(
         NovelPersistence.AdoptionRepository.inbox(work).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
     end
 
@@ -1531,7 +1531,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     [first] =
       Enum.filter(
         AdoptionRepository.inbox(work).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     {first, changed, start, passage, tail}
@@ -1619,7 +1619,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     [revised, original] =
       Enum.filter(
         AdoptionRepository.inbox(work).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     assert original["payload"] == first["payload"]
@@ -1696,7 +1696,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     [revised, original] =
       Enum.filter(
         AdoptionRepository.inbox(work).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
 
     assert revised["revision_source"]["artifact_ref"] == ref
@@ -1737,7 +1737,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     pending = fn name ->
       Enum.filter(
         NovelPersistence.AdoptionRepository.inbox(work).deliveries,
-        &(&1["delivery_status"] == "TENTATIVE")
+        & &1["pending"]
       )
       |> Enum.find(&(get_in(&1, ["payload", "name"]) == name))
     end
