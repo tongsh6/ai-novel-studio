@@ -1644,6 +1644,8 @@ defmodule NovelPersistence.AdoptionRepository do
               "eligible_effects",
               if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
             )
+            |> Map.put("pending", kind == "pending")
+            |> Map.put("outcome", AuthorActionInput.outcome_for(status_entry["delivery_status"]))
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do

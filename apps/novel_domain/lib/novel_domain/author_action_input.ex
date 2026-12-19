@@ -86,6 +86,15 @@ defmodule NovelDomain.AuthorActionInput do
 
   defp qualified_payload?(_, _), do: false
 
+  @doc "将旧记录结果映射为交付读模型的 outcome；待决/未知为空。"
+  def outcome_for("ACCEPTED"), do: "accepted"
+  def outcome_for("EDITED_ACCEPTED"), do: "edited_accepted"
+  def outcome_for("DISCARDED"), do: "discarded"
+  def outcome_for("SUPERSEDED"), do: "superseded"
+  def outcome_for("INVALIDATED"), do: "invalidated"
+  def outcome_for("ARCHIVED"), do: "archived"
+  def outcome_for(_), do: nil
+
   @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果为准；旧条目缺派生字段时才回退历史状态。"
   def pending_delivery?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
   def pending_delivery?(%{"delivery_status" => "TENTATIVE"}), do: true

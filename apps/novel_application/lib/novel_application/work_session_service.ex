@@ -71,21 +71,11 @@ defmodule NovelApplication.WorkSessionService do
         end
 
       presented
-      |> Map.put("pending", AuthorActionInput.pending_delivery?(presented))
-      |> Map.put("outcome", delivery_outcome(presented["delivery_status"]))
       |> Map.delete("delivery_status")
       |> Map.put("available_actions", [])
       |> Map.delete("eligible_effects")
     end)
   end
-
-  defp delivery_outcome("ACCEPTED"), do: "accepted"
-  defp delivery_outcome("EDITED_ACCEPTED"), do: "edited_accepted"
-  defp delivery_outcome("DISCARDED"), do: "discarded"
-  defp delivery_outcome("SUPERSEDED"), do: "superseded"
-  defp delivery_outcome("INVALIDATED"), do: "invalidated"
-  defp delivery_outcome("ARCHIVED"), do: "archived"
-  defp delivery_outcome(_), do: nil
 
   defp present_pending_entry(entry, prior) do
     with %{
