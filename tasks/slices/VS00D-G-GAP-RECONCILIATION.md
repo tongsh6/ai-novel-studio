@@ -2012,3 +2012,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `CandidateVersion` 删除 `status` 字段、`accepted?/1`、`solution/2`（无真实消费者）；`CandidateLineage.solutions/2`、`possible_originals/2`、`ancestors/2` 一并删除。
 - 领域 105 项、后端 642 项全过；严格编译/格式/环/架构通过。`delivery_status` 在 `lib` 仅剩旧存储映射（delivery_records 一次读取历史状态）与 `InteractionRepo.update_artifact_status` 旧存储写入。
+
+### 2026-12-19 已裁决交付存储结果改 outcome（`8b8838d5`）
+
+- `InteractionRepo.update_artifact_status/4` 写入 resolved 条目时改用 `"outcome" => outcome_for(status)`，不再写 `delivery_status`；旧 `adoption_state.resolved` 历史记录仍可由 `delivery_records` 的 `entry["outcome"] || outcome_for(entry["delivery_status"])` 只读兼容。
+- `lib` 中 `delivery_status` 现仅剩 `AdoptionRepository.delivery_records` 的这一处历史读取回退与紧邻删除旧键；没有其它消费者或写入者。
+- 后端 642 项、严格编译/格式/环/架构通过。下一步：跑前端基线/真实 Tauri 回归、清旧审阅队列/`Work`/`Character` 默认旧状态，继续 CP5。
