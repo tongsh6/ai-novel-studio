@@ -2083,3 +2083,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `WorkbenchScreen` 不再给 `ArchiveDrawer` 传 `editing/onAction/pendingActionKey`；`ArchiveDrawer.pendingActionKey` 改可选。生产 UI 的交付卡不再获得可执行动作（快照已无 available_actions），只保留查看原稿/历史/后续问答；`onCorrectChapter` 纠错回调保留。
 - 未动 `candidateDecision.permissions` 与 `AdoptionCards` 旧按钮/编辑 JSX、相关 12 条旧专项测试（当前测试通过是因为仍直接传 onAction）；下一刀删代码与测试。
 - 前端 `pnpm check`（18 文件/180 项）与 build 通过，工作树待提交。
+
+### 2026-12-19 新交付不再向 turn_result 自动附加旧动作
+
+- `AuthoringAgent.build_turn_result` 的 `available_actions` 不再拼接 `artifacts` 的 `content_actions`，只保留调用方显式给的问答/行为动作（`build_question_actions`、`QuestionWait.actions`）。
+- 测试“交付后可用动作长度 3”改为 `actions == []`：新交付不自动带 accept/edit/discard，确认题选项由 author_question 的选项效果承载。
+- 后端 642 项、严格编译/格式/环/架构通过。剩余 `available_actions` 在 lib 里属于问答选项、work profile edit、work decision actions；旧 `AdoptionCards`/`candidateDecision.permissions` 前端代码仍待删。
