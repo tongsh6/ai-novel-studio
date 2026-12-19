@@ -29,6 +29,7 @@ defmodule NovelDomain.AuthorActionInput do
 
   @doc "交付时只提供这份候选真实可执行的取舍。"
   def delivery_actions(entry) do
+    entry = Map.put_new(entry, "delivery_status", "TENTATIVE")
     turn = entry["source_turn_ref"]
     id = entry["artifact_id"]
 

@@ -1629,13 +1629,18 @@ defmodule NovelPersistence.AdoptionRepository do
         |> get_in(["adoption_state", kind])
         |> List.wrap()
         |> Enum.map(fn entry ->
+          status_entry =
+            if kind == "pending",
+              do: Map.put_new(entry, "delivery_status", @tentative),
+              else: entry
+
           projected =
-            entry
+            status_entry
             |> Map.put("source_interaction_id", row.id)
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
-            |> Map.put("eligible_effects", base_eligible_effects(entry, row.turn_id))
+            |> Map.put("eligible_effects", base_eligible_effects(status_entry, row.turn_id))
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do

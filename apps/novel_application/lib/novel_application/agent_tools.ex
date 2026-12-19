@@ -28,7 +28,6 @@ defmodule NovelApplication.AgentTools do
     WorkArchiveService
   }
 
-  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.ID
   alias NovelPersistence.{CreativeMaterialRepo, ProseSearchRepo}
 
@@ -1044,7 +1043,6 @@ defmodule NovelApplication.AgentTools do
       "artifact_id" => artifact_id,
       "artifact_type" => artifact_type,
       "title" => title,
-      "delivery_status" => AdoptionStatus.tentative(),
       "source_turn_ref" => context.turn_id,
       "source_tool_result_ref" => call_id,
       "payload" => args
@@ -1128,7 +1126,7 @@ defmodule NovelApplication.AgentTools do
              match?(%{ref: ^goal}, RequestIR.MessageCoverage.author_source(m, run))
          end) and CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged do
       match = fn entry ->
-        entry["delivery_status"] == "TENTATIVE" and
+        entry["delivery_status"] in [nil, "TENTATIVE"] and
           entry["artifact_type"] == type and
           entry["payload"] == artifact["payload"] and
           entry["formal_context_basis"] == basis

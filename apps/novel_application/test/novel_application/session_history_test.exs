@@ -306,7 +306,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert result.artifact["title"] == "沈砚"
     assert result.artifact["payload"]["summary"] == "原话：ref 与 UUID"
-    assert result.artifact["delivery_status"] == "TENTATIVE"
+    refute Map.has_key?(result.artifact, "delivery_status")
     id = result.artifact["artifact_id"]
     assert result.observation.source_refs == [%{ref: "artifact:#{id}", label: "沈砚"}]
     assert result.observation.content["artifact_id"] == id
@@ -872,7 +872,7 @@ defmodule NovelApplication.SessionHistoryTest do
     result = AgentTools.execute("propose_character", args, "call-new-character", context)
     assert result.observation.status == "ok"
     assert result.artifact["formal_context_basis"] == bound
-    assert result.artifact["delivery_status"] == "TENTATIVE"
+    refute Map.has_key?(result.artifact, "delivery_status")
 
     # A later read cannot overwrite the earlier candidate's evidence.
     next = %{source | messages: messages ++ [basis_message]}
@@ -977,7 +977,7 @@ defmodule NovelApplication.SessionHistoryTest do
       )
 
     assert proposal.artifact["reconsideration_context"] == origin
-    assert proposal.artifact["delivery_status"] == "TENTATIVE"
+    refute Map.has_key?(proposal.artifact, "delivery_status")
 
     changed = %{
       actual

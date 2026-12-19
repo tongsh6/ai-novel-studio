@@ -409,7 +409,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
            %{"title" => "送桨", "content" => "下葬前把船桨挂在门外。", "category" => "world_rule"}}
         ] do
       result = AgentTools.execute(tool, Map.put(payload, "used_materials", []), "new", context)
-      assert result.artifact["delivery_status"] == "TENTATIVE"
+      refute Map.has_key?(result.artifact, "delivery_status")
       assert result.artifact["payload"]["material_basis"] == []
       refute Map.has_key?(result.artifact["payload"], "used_materials")
 

@@ -526,7 +526,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                     }}
 
     assert pending["artifact_type"] == "prose_fragment"
-    assert pending["delivery_status"] == "TENTATIVE"
+    refute Map.has_key?(pending, "delivery_status")
     assert length(actions) == 3
     assert pending["payload"]["schema_version"] == "prose-candidate/v3"
 
