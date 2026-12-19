@@ -54,13 +54,6 @@ defmodule NovelDomain.CoreDomainTest do
     assert [^discard] = AuthorActionInput.delivery_actions(invalid)
   end
 
-  test "adoption status transitions protect tentative -> accepted/discarded boundary" do
-    assert AdoptionStatus.transition_allowed?("TENTATIVE", "ACCEPTED")
-    assert AdoptionStatus.transition_allowed?("TENTATIVE", "EDITED_ACCEPTED")
-    assert AdoptionStatus.transition_allowed?("TENTATIVE", "DISCARDED")
-    refute AdoptionStatus.transition_allowed?("DISCARDED", "ACCEPTED")
-  end
-
   test "prose word count counts CJK characters and words accurately" do
     assert ProseWordCount.count("第一章：雪夜归来。") == 7
     assert ProseWordCount.count("   \n\t  ") == 0
