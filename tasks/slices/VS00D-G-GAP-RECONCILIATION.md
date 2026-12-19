@@ -1972,3 +1972,8 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 ### 2026-12-19 清理诊断残留
 
 - 发现上一轮 `WorkArchiveService.pending_entries/1` 的 `CP5_DIAG`/`IO.inspect` 诊断块在格式化后未被删净，已移除；全仓 grep 无 `CP5_DIAG`/`label: "DIAG"` 残留。后端 642 项、严格编译/格式/环/架构通过。
+
+### 2026-12-19 controller 待决计数的后续修复（`d03c1b4e`）
+
+- 全仓复查发现 `WorkSessionsController.show` 日志的 `pending_adoption_count` 仍按旧 `delivery_status` 计数，快照迁移后恒为 0；改为 `snapshot.deliveries` 的 `pending`。
+- 后端 642 项、严格编译/格式/环/架构通过。全仓 `lib` 残余仅剩旧兼容层：`delivery_records` 读取时旧字段派生/输出、`pending_delivery?`/`candidate_types` 旧回退、`existing_creative_proposal` 旧回退、`discussion_required`、历史材料事实与旧 `CandidateVersion.status`。
