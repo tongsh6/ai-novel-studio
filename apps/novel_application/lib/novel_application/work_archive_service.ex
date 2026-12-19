@@ -466,12 +466,6 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
   def pending_entries(entries) do
-    if System.get_env("CP5_DIAG") == "1" and entries != [],
-      do:
-        IO.inspect({:PE_IN, Map.take(hd(entries), ["pending", "outcome", "delivery_status"])},
-          label: "DIAG"
-        )
-
     entries
     |> Enum.sort_by(&if(is_binary(&1["discussion_only_reason"]), do: 1, else: 0))
     |> Enum.map(fn candidate ->
