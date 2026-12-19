@@ -1982,3 +1982,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `AdoptionRepository.discussion_required/7` 返回的 source 上下文不再写 `delivery_status: TENTATIVE`，改为 `pending: true`；下游 `AdoptionService`/`AuthoringAgent` 无旧字段读取依赖，642 项通过。
 - 后端严格编译/格式/环/架构通过。`adoption_resolution_fact` 的 `recorded_resolution` 历史材料字段尚未改（牵涉 `record_adoption_decision` 调用与断言）。
+
+### 2026-12-19 记录决定材料事实迁 outcome（`fe54cf52`）
+
+- `InteractionRepo.adoption_resolution_fact/4` 的产出由 `"delivery_status" => status` 改为 `"outcome" => AuthorActionInput.outcome_for(status)`；`committed_action` 与 `recorded_resolution` 两种材料事实随之换字段。
+- 相关持久化/应用测试断言同步为小写 outcome；后端 642 项、严格编译/格式/环/架构通过。
+- 剩余旧字段：`delivery_records` 读取时旧 `delivery_status` 注入/输出、`CandidateVersion.status` 与旧 helper 回退、`pending_delivery?`/`candidate_types` 旧回退、`existing_creative_proposal` 旧回退；旧 `inbox` 测试夹具仍多于新契约。
