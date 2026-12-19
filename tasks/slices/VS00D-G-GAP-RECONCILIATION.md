@@ -2000,3 +2000,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `recorded_resolutions` 由 `outcome` 还原历史状态传给 `adoption_resolution_fact`；`pending_creative_candidate` 的 Map.take 改输出 `pending`/`outcome`；`WorkSessionService` 删去多余旧字段删除。
 - 所有后端测试中的 `inbox.deliveries` 旧状态断言/夹具改为 `pending`/`outcome`；`AdoptionStatus` 旧别名变量清理。
 - 后端 642 项、严格编译/格式/环/架构通过；工作树干净。`delivery_records` 输出已无 delivery_status；残余只在领域旧回退函数（`AuthorActionInput.delivery_actions`/`pending_delivery?` 兼容参数、`existing_creative_proposal` 旧回退）、`CandidateVersion.status`（现已多为 nil）与 `InteractionRepo.update_artifact_status` 的旧存储写入，下一步再清。
+
+### 2026-12-19 清除 AuthorActionInput 旧状态兼容
+
+- 删除 `AuthorActionInput.delivery_actions/1` 与 `candidate_types/1` 的旧状态分支；所有调用方（AuthoringAgent.build_turn_result、AuthorQuestionTool 回退、测试）改用 `content_actions/1`。
+- `pending_delivery?/1` 只认 `eligible_effects` 非空，不再回退 `delivery_status: TENTATIVE`。
+- `existing_creative_proposal` 的复用匹配改为 `entry["pending"] != false`，不再读旧状态。
+- 领域测试改为验证“内容资格与待决事实分开”。后端 642 项、严格编译/格式/环/架构通过。残余仅 `CandidateVersion.status/solution`、delivery_records 一次历史映射、InteractionRepo 旧存储写入。
