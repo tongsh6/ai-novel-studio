@@ -1156,6 +1156,7 @@ defmodule NovelPersistence.AdoptionRepository do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
       entry = current_candidate(work_id, entry, action_type)
+      pending = AuthorActionInput.pending_delivery?(entry)
 
       entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
 
@@ -1169,7 +1170,7 @@ defmodule NovelPersistence.AdoptionRepository do
         end
 
       cond do
-        entry["delivery_status"] != "TENTATIVE" ->
+        not pending ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
         is_map(entry["character_confirmation"]) ->

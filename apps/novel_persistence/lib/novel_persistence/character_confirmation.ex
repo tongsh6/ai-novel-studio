@@ -6,6 +6,7 @@ defmodule NovelPersistence.CharacterConfirmation do
   import Ecto.Query
   alias NovelPersistence.{Repo, InteractionRepo}
   alias NovelPersistence.Schemas.{Character, Interaction}
+  alias NovelDomain.AuthorActionInput
 
   # 首题的顺序是完整范围。等待、停止和重开只改变题目，不改变本次交付。
   def members(rows) do
@@ -85,7 +86,6 @@ defmodule NovelPersistence.CharacterConfirmation do
   def eligible?(%{
         "artifact_type" => "character_seed",
         "payload" => %{"mode" => "create"} = payload,
-        "delivery_status" => "TENTATIVE",
         "eligible_effects" => choices
       }) do
     is_nil(payload["origin"]) and
@@ -111,7 +111,7 @@ defmodule NovelPersistence.CharacterConfirmation do
 
         unless entry["source_session_id"] == session and
                  fact["confirmation_ref"] == group["confirmation_ref"] and
-                 entry["delivery_status"] == "TENTATIVE",
+                 AuthorActionInput.pending_delivery?(entry),
                do: Repo.rollback(:question_changed)
 
         {entry, fact}
@@ -167,9 +167,9 @@ defmodule NovelPersistence.CharacterConfirmation do
                "character_confirmation" => %{"confirmation_ref" => ref} = progress,
                "source_turn_ref" => ^turn,
                "source_session_id" => session,
-               "source_delivered_at" => time,
-               "delivery_status" => "TENTATIVE"
+               "source_delivered_at" => time
              } = entry <- by_id[id],
+             true <- AuthorActionInput.pending_delivery?(entry),
              true <-
                session == row.session_id and
                  (is_nil(call) or entry["source_tool_result_ref"] == call),
@@ -204,7 +204,7 @@ defmodule NovelPersistence.CharacterConfirmation do
           progress = entry["character_confirmation"]
 
           unless session == entry["source_session_id"] and progress["confirmation_ref"] == ref and
-                   entry["delivery_status"] == "TENTATIVE",
+                   AuthorActionInput.pending_delivery?(entry),
                  do: Repo.rollback(:question_changed)
 
           decision = %{"artifact_ref" => "artifact:" <> entry["artifact_id"], "status" => kind}
