@@ -1862,3 +1862,5 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 **2026-12-19 Draft 去候选生命周期（`0830d9a1`）。** 按作者确认更新 `Draft.changeset`：移除 `TENTATIVE` 默认与 `AdoptionStatus.transition_allowed?` 旧矩阵调用；新 Draft 只能直接是 `ACCEPTED`/`EDITED_ACCEPTED`，已有正式稿仅允许转 `SUPERSEDED`（正式替换），删除无调用的 `adopt_changeset`/`discard_changeset`。三条历史过滤测试改用 `Ecto.Changeset.change` 直接插只读 `TENTATIVE` legacy 行，仍验证其不进入搜索/导出；新增 Draft 新正式态/旧候选态拒绝测试。后端 **643 项**通过，编译/格式/环/架构通过。
 
 **2026-12-19 删除旧 adoption 转换矩阵（提交见）**。Draft 迁移后 `NovelDomain.AdoptionStatus.transition_allowed?/2` 仅剩旧核心测试引用；删除 7 态矩阵、`transitions/0` 及专属测试，模块只暂留 `initial`/`canon_statuses` 给旧读模型。后端 642 项通过，编译/格式/环/架构通过。
+
+**2026-12-19 后端确认资格读模型迁为 eligible_effects（`b8d5b859`）。** 交付条目的资格派生（基础 `AuthorActionInput.delivery_actions` + `require_review` + 上下文 review 收窄）统一改名 `eligible_effects`，覆盖 `AdoptionRepository`、`CharacterConfirmation`、`AuthorActionInput.standalone`、`WorkArchiveService` 与相应后端测试。对外 `WorkSessionService.present_deliveries` 仍只输出旧的空 `available_actions: []` 供现前端过渡，并删除内部 `eligible_effects` 不外泄。全量 642 项、编译/格式/环/架构通过。
