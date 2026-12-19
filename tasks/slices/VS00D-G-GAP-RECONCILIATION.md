@@ -2030,3 +2030,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 
 - `Schemas.Work` 与 `Schemas.Character` 的 `status` 默认由 `TENTATIVE` 改为 `ACCEPTED`；新建作品、人物不再默认进入旧候选状态。`WorkService.create/1` 文档与 Work schema 文档同步；对应两条默认状态断言更新为 ACCEPTED。
 - 后端 642 项、严格编译/格式/环/架构通过。历史旧 TENTATIVE 记录仍可只读。旧收件箱/审阅队列与 CP5 新实窗回归仍未完成。
+
+### 2026-12-19 停旧候选自动入审阅队列
+
+- 核查纠正：`WorkReviewQueue`/`WorkReview`/`ReviewDispatch` 当前仍承担“后台只核对已有创作决策/补查人物章节”，不能整包退役。
+- 仅删除 `WorkReviewQueue.changes/1` 中 `turn_result.adoption_state.pending` 的 `character_seed → {:proposal, ref}` 自动入队子句：新交付/待采纳提案不再自动进入后台审阅；已定决定/章节/档案的合法核对保留。
+- `:proposal` 枚举与 `WorkReview.scope` 暂留，供历史队列项只读排空；无新入队。后端 642 项、严格编译/格式/环/架构通过。
