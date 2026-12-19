@@ -384,7 +384,7 @@ defmodule NovelPersistence.InteractionRepo do
       {[entry | _], rest_pending} ->
         updated_entry =
           entry
-          |> Map.put("delivery_status", new_status)
+          |> Map.put("outcome", NovelDomain.AuthorActionInput.outcome_for(new_status))
           |> Map.merge(stringify_keys(extra))
 
         updated_actions =

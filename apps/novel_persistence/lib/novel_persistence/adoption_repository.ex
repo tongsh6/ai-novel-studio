@@ -1640,7 +1640,10 @@ defmodule NovelPersistence.AdoptionRepository do
               if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
             )
             |> Map.put("pending", kind == "pending")
-            |> Map.put("outcome", AuthorActionInput.outcome_for(entry["delivery_status"]))
+            |> Map.put(
+              "outcome",
+              entry["outcome"] || AuthorActionInput.outcome_for(entry["delivery_status"])
+            )
             |> Map.delete("delivery_status")
             |> expose_chapter_title()
 
