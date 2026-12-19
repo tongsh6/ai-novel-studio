@@ -1870,3 +1870,5 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 **2026-12-19 Pencil 同步（提交见）.** 四个画板经截图核对：底部统一创作决策问答卡已有四项操作；`创作决策 (49)` 经作者确认是已定取舍数量，保留。移除交付回执中的旧候选状态文案 `尚未采用`，并把两个内部 frame `小传与候选` 改名为 `小传与创作决策`；全文已无 `候选`/`尚未采用` 残留。Pencil 保存重写文件序列化导致大 diff，节点/布局截图确认正常。
 
 **2026-12-19 未决派生原则续确认。** 作者认可按已描述目标流继续：`是否仍待决定` 不是交付属性，不从 `delivery_status`/候选状态读取；由真实交付、当前开放 `author_question` 选项/材料范围、作者实际决定与正式回执/业务事实派生。`propose_*` 保留起草/试写/交付，不再产生 TENTATIVE 待采纳候选。写入 VS-04 对账边界后作为实现依据。
+
+**2026-12-19 新交付不再持久 TENTATIVE（`dc5a5f7a`）。** `AgentTools.exec_propose` 的新 artifact 不再写 `delivery_status`；`AdoptionRepository.delivery_records` 只在读取旧 `adoption_state.pending` 时临时派生 `${TENTATIVE}` 供资格/读模型过渡；`AuthorActionInput.delivery_actions` 对缺少状态的新交付按当前未决资格计算。`existing_creative_proposal` 用 `nil/"TENTATIVE"` 识别复用。原“裸 artifact 必须 TENTATIVE”的 5 处断言更新为不持久该字段；读模型派生的状态另有断言保留。后端 642 项、严格编译/格式/环/架构通过。下一步继续把读取派生与真正的未决判据迁移到真实交付+开放确认题+回执，再移除持久状态写入路径。
