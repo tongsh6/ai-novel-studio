@@ -336,6 +336,8 @@ tool_choice: auto
 
 **提交边界建议。** 复用 `AuthoringAgent`、`QuestionAnswers`、`QuestionWait`、`AuthorInput`、`InteractionRepo` 的现有 run/goal/question/submission 绑定与 `AdoptionRepository` 的业务核定及权威写事务。对已绑定确定性动作，答复效果与裁决记录应有一致的提交边界；对需主模型理解的自由答复，先保真记录作者输入，后续按真实回执认定效果，不假装已写入。任何业务变更只经真实合法效果的现有 owner；若现有能力无法承载语义解析结果，应在查重后设计最小的受限调用形状，绑定原输入、真实候选/当前版本及允许的效果，不能赋予模型通用采纳权限。复用现有持久事实及 `decision_materials` 供给主 Agent。无独立真实义务不增加模型调用；不为每种创作对象设计流程、另加持久队列或新执行状态机。旧动作过期、业务失败、重复提交、未提交编辑保留等反例先验。技术落点及尚待核定的事务/权限见 [P1](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)。以下历史问答协议的旧 schema、路由、默认作用域和逐题处理以本节前向裁决及当前 P1 定稿为准，不作为兼容承诺。
 
+> **2026-12-19 对账：** 本节 A–D 是 12-15 统一创作决策之前的旧问答协议/实现基线，保留为历史实现依据，不作为现役兼容承诺；当前产品/事务边界见上文 226–337 及 [VS-04 对账边界](VS-04-adoption-boundary-contract-pack.md#p1-设计对账边界2026-12-19作者逐项确认方向)。
+
 **A. ask_author：模型停等唯一出口（J3；F1 空选项回传与恢复补齐）**
 
 模型输入 schema 保持 question（非空原话）、options（数组，可空）、reason_codes（可选）；每个 option 的 label/value 非空，value 不含首尾空白且在本问题内唯一，kind 为 choice/free_text（缺省 choice），recommended 只提示不自动提交。原始 options 不由应用补成虚构选择。

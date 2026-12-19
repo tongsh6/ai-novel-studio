@@ -73,6 +73,8 @@ UI 场景中谈论的“确认卡”“候选卡”“恢复卡”等，必须�
 
 卡片上的所有按钮或交互项必须来自同一 TurnResultViewModel 的 `available_actions`。UI 可以把 action 渲染在卡片附近，但不能从 `card_type`、按钮中文文案或 payload 字段推导可提交动作。
 
+> **2026-12-19 对账：** 此旧候选卡动作条款不再作为新界面约束；当前统一创作决策见 [07 §2.5](../07-workbench-ui-contract.md#统一创作决策问答) 与 [VS-04 对账边界](../contracts/VS-04-adoption-boundary-contract-pack.md#p1-设计对账边界2026-12-19作者逐项确认方向)。服务端实际允许的动作与选项效果仍必须权威核定。
+
 当前 UI 可提交 action_type 集合来自 `../07-workbench-ui-contract.md` §5：
 
 - `continue_dialogue`：继续自然对话。

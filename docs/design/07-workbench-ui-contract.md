@@ -436,6 +436,8 @@ S8、S9 的既有编号见 [ADR-0024 注册表](adr/ADR-0024-decision-surface-re
 
 ## 5. AvailableAction 契约
 
+> **2026-12-19 对账：** 本节是 2026-12-15 统一创作决策之前的旧候选动作契约，保留作历史参考；当前服务端实际允许的动作/选项效果与统一问答边界见 §2.5 的 [统一创作决策问答](#统一创作决策问答) 和 [VS-04 对账边界](contracts/VS-04-adoption-boundary-contract-pack.md#p1-设计对账边界2026-12-19作者逐项确认方向)。
+
 `AvailableAction` 是 UI 可触发动作的 contract。
 
 候选字段：
