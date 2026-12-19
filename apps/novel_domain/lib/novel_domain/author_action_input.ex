@@ -27,13 +27,22 @@ defmodule NovelDomain.AuthorActionInput do
 
   def standalone(entry), do: entry
 
-  @doc "交付时只提供这份候选真实可执行的取舍。"
+  @doc "交付时只提供这份交付真实可执行的取舍。"
   def delivery_actions(entry) do
     entry = Map.put_new(entry, "delivery_status", "TENTATIVE")
+    actions(entry, candidate_types(entry))
+  end
+
+  @doc "只按真实交付内容核定可办效果；是否仍待决定由调用方的当前事实决定。"
+  def content_actions(entry) do
+    actions(entry, candidate_types(Map.put(entry, "delivery_status", "TENTATIVE")))
+  end
+
+  defp actions(entry, types) do
     turn = entry["source_turn_ref"]
     id = entry["artifact_id"]
 
-    for type <- candidate_types(entry) do
+    for type <- types do
       key = if type == "edit_then_accept", do: "edit_accept", else: type
 
       %{

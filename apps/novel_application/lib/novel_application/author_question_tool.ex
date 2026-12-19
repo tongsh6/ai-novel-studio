@@ -577,7 +577,7 @@ defmodule NovelApplication.AuthorQuestionTool do
            Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
          true <-
            Enum.any?(
-             AuthorActionInput.delivery_actions(entry),
+             entry["eligible_effects"] || AuthorActionInput.delivery_actions(entry),
              &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
                  is_nil(&1["discussion_reason"]))
            ) do
@@ -641,7 +641,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp effect_option(entry, type, option) do
     with %{} = action <-
            Enum.find(
-             AuthorActionInput.delivery_actions(entry),
+             entry["eligible_effects"] || AuthorActionInput.delivery_actions(entry),
              &(&1["action_type"] == type and is_nil(&1["discussion_reason"]) and
                  &1["enabled"] != false)
            ) do

@@ -1640,7 +1640,10 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_session_id", row.session_id)
             |> Map.put("source_turn_ref", row.turn_id)
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
-            |> Map.put("eligible_effects", base_eligible_effects(status_entry, row.turn_id))
+            |> Map.put(
+              "eligible_effects",
+              if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
+            )
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
@@ -1789,8 +1792,8 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp expose_chapter_title(entry), do: entry
 
-  defp base_eligible_effects(%{"delivery_status" => "TENTATIVE"} = entry, turn_id) do
-    actions = AuthorActionInput.delivery_actions(entry)
+  defp base_eligible_effects(entry, turn_id) do
+    actions = AuthorActionInput.content_actions(entry)
 
     if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
          is_binary(entry["artifact_id"]) and
@@ -1807,8 +1810,6 @@ defmodule NovelPersistence.AdoptionRepository do
       actions
     end
   end
-
-  defp base_eligible_effects(_, _), do: []
 
   defp adopt_effect(work_id, artifact, status) do
     with {:ok, work_uuid} <- cast_uuid(work_id),
