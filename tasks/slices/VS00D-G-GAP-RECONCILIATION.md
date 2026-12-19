@@ -1945,3 +1945,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 前端 5 个生产文件（`schemas.ts` / `candidateDecision.ts` / `manuscript.ts` / `authorDecision.ts` / `sessions.ts`）及夹具/断言同步迁移：待决判断用 `pending`，已采用/手改采纳/舍弃/失效等展示与回执恢复用 `outcome`。
 - `TurnResult` 历史解析仍保留旧 `ArtifactAdoptionEntrySchema` 字段；Outbox 的 `delivery_status: rejected` 是本地投递状态，与本读模型无关，保留。
 - 后端 642 项全过；前端 `pnpm check` 180 项、`pnpm build` 通过；严格编译/格式/环/架构通过。旧 `AdoptionRepository` 内部 `delivery_status` 仍供 inbox 等内部读取，未清完，不签收。
+
+### 2026-12-19 内部读模型派生收敛
+
+- `AuthorActionInput.outcome_for/1` 统一旧记录状态→`outcome` 的只读映射。
+- `AdoptionRepository.delivery_records` 直接在读取时输出 `pending` 与 `outcome`；`WorkSessionService.present_deliveries` 不再读取旧 `delivery_status`，只删除它并输出新字段。
+- 后端 642 项、严格编译/格式/环/架构通过。下一步继续清 `AdoptionRepository` 其余旧字段内部读取与测试夹具。
