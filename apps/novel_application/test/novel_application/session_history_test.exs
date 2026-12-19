@@ -1044,7 +1044,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert repeated.artifact == nil
     assert repeated.observation.content["status"] == "proposal_reused"
     assert repeated.observation.content["artifact_id"] == id
-    assert repeated.observation.content["delivery_status"] == "TENTATIVE"
+    assert repeated.observation.content["pending"] == true
 
     different =
       AgentTools.execute(
