@@ -2052,3 +2052,10 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - 新 Sandbox 合成作品《雾渡新钟导出》（work `a946fa7f-1017-433a-a073-945693a6c61f`，1 章 35 字正式种子），真实 Tauri 阅读模式→「导出」→原生文件夹 sheet→AXPress `Open`；AX 显示「导出完成」。
 - 文件 `artifacts/p1-live-20261219-cp5-export-newread/雾渡新钟导出.md`：319 bytes，SHA-256 `ac3af282c8296d2930d415a7f999d528af0ece9797a01c55d38766d7522b20a9`；含目录、卷/章标题、正文、`章节总数: 1`、`全书有效字数: 35`。截图 `export-complete.png`；verify/NOTES 同目录。
 - 回收：Tauri/vite 与 Sandbox Phoenix 关闭，4657/5768 释放；dev DB hash 基线未变 `b2858137…df7b921f`；临时 profile `cp5e1` 已删。导出对话框因键盘未送达落到上一证据目录，文件为证移入本节目录，未改产品。
+
+### 2026-12-19 CP5 真实 Tauri 三章连续创作（新读模型）
+
+- 新 Sandbox 合成作品《雾渡新钟三章》（work `0adae0a9-1092-4641-b270-9048c6ef1fad`，会话 `5976c777-094c-44c9-8d1f-44408577984e`），真实 Tauri + Splash 真模型 `local/Q5-PLE8` 连续三章自然语言交付与作者原话采用：第一章《归渡》1,160 字、第二章《旧缆》1,604 字、第三章《年三十》1,565 字；三章均先「尚未采用」→ 作者原话采用 →「已采纳」，无额外 pending 或误写。
+- 真实阅读模式 AX：全书有效字数 4,329。会话快照 6 条交付全部 accepted、无 pending、无 delivery_status。证据 `artifacts/p1-live-20261219-cp5-threech/`（AX、截图 after-ch3-reading.png、state-after-ch3-accept.json、verify.json、NOTES、日志）。
+- 助手在第三轮给出三章连贯性反馈（1 慢一刻、2 根须到父辈、3 年三十具体一幕，收在阿遥决定天亮过江）——这是模型自述，不是文学盲评结论。
+- 回收：Tauri/vite 与 Sandbox Phoenix 关闭，4657/5768 释放；dev DB hash 仍为基线；profile cp5t1 已删。未做导出（另见 74792d4f 一章导出证据），未做作者文学质量判断。
