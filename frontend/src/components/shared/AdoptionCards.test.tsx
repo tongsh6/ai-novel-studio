@@ -17,15 +17,6 @@ const candidate: AdoptionInboxEntry = {
   source_turn_ref: "turn-1",
   source_delivered_at: "2026-12-11T04:32:49.109729Z",
   payload: { schema_version: "prose-candidate/v3", mode: "create", body: "雪落无声。" },
-  available_actions: [
-    {
-      action_id: "real-accept",
-      action_type: "accept",
-      enabled: true,
-      source_turn_ref: "turn-1",
-      target_ref: "art-1",
-    },
-  ],
 };
 
 function markup(entries: AdoptionInboxEntry[], _readOnly = false, compact = false) {
@@ -104,7 +95,6 @@ describe("AdoptionCards", () => {
           formatting_preview: "雪落无声。\r\n\r\n灯亮了。",
           preview_hash: "source-bound-preview",
         },
-        available_actions: candidate.available_actions,
       },
     ]);
     expect(html).toContain("排版预览（应用生成）");
@@ -122,7 +112,6 @@ describe("AdoptionCards", () => {
       payload: { ...candidate.payload, body: "独立修订稿。" },
       available_actions: [
         {
-          ...candidate.available_actions![0],
           action_id: "accept:art-sibling",
           target_ref: "art-sibling",
         },
@@ -237,7 +226,6 @@ describe("AdoptionCards", () => {
       title: "阿芦",
       payload: { name: "阿芦", mode: "create", summary: "她还欠着一条命。" },
       available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
-        ...candidate.available_actions![0],
         action_type,
         action_id: action_type + ":art-1",
         discussion_reason: "formal_context_basis_changed",
@@ -258,7 +246,6 @@ describe("AdoptionCards", () => {
       payload: { ...candidate.payload, mode: "append" },
       available_actions: [
         {
-          ...candidate.available_actions![0],
           action_type: "discuss_candidate",
           action_id: "discuss_candidate:art-1",
           discussion_reason: "prose_base_changed",
@@ -534,7 +521,6 @@ describe("AdoptionCards", () => {
             ...entry,
             available_actions: [
               {
-                ...candidate.available_actions![0],
                 action_id: "discuss_candidate:art-1",
                 action_type: "discuss_candidate",
                 discussion_reason: "setting_revision_target_changed",
