@@ -1396,7 +1396,7 @@ defmodule NovelPersistence.AdoptionRepository do
       "action_id" => action_id,
       "action_type" => action_type,
       "title" => entry["title"] || "创作候选",
-      "delivery_status" => "TENTATIVE",
+      "pending" => true,
       "reason" => reason
     }
 
