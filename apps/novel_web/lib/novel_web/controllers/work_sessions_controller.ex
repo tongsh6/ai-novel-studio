@@ -91,8 +91,7 @@ defmodule NovelWeb.WorkSessionsController do
           session_id: session_id,
           read_only: snapshot.read_only,
           transcript_count: length(snapshot.transcript),
-          pending_adoption_count:
-            Enum.count(snapshot.deliveries, &(&1["delivery_status"] == "TENTATIVE"))
+          pending_adoption_count: Enum.count(snapshot.deliveries, & &1["pending"])
         })
 
         json(conn, serialize_session_snapshot(snapshot))
