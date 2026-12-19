@@ -133,16 +133,6 @@ defmodule NovelDomain.CandidateLineage do
     end
   end
 
-  defp ancestors(%__MODULE__{} = family, ref) do
-    case family.links[ref] do
-      %Link{kind: :revision_source, together: true, parent: parent} ->
-        [parent | ancestors(family, parent)]
-
-      _ ->
-        []
-    end
-  end
-
   def describe(%__MODULE__{} = family, version, entry) do
     ref = Version.ref(version)
     projected = Map.put(entry, "decision_group_ref", group(family, ref))
@@ -153,25 +143,6 @@ defmodule NovelDomain.CandidateLineage do
 
       %Link{kind: kind, parent: parent} ->
         Map.put(projected, Atom.to_string(kind), Version.description(family.versions[parent]))
-    end
-  end
-
-  def solutions(%__MODULE__{} = family, decisions) do
-    for {id, receipt} <- decisions,
-        version = family.versions[id],
-        solution = Version.solution(version, receipt),
-        parent <- possible_originals(family, id),
-        Version.can_close?(version, family.versions[parent]),
-        reduce: %{} do
-      result -> Map.update(result, parent, [solution], &[solution | &1])
-    end
-  end
-
-  defp possible_originals(family, id) do
-    case family.links[id] do
-      %Link{kind: :revision_source} -> ancestors(family, id)
-      %Link{kind: :discussion_source, parent: parent} -> [parent]
-      _ -> []
     end
   end
 

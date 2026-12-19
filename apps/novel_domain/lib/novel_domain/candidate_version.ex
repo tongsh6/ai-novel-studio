@@ -23,7 +23,6 @@ defmodule NovelDomain.CandidateVersion do
   @profile "work_profile"
   @create "create"
   @edit_action "edit_then_accept"
-  @accept_action "accept"
   @handoff "adoption_reconsideration"
   @source_keys ~w(candidate_ref source_interaction_ref source_session_id source_turn_ref action_id action_type)
   @artifact_prefix "artifact:"
@@ -32,7 +31,6 @@ defmodule NovelDomain.CandidateVersion do
   @enforce_keys [
     :source,
     :kind,
-    :status,
     :pending,
     :call,
     :title,
@@ -47,7 +45,6 @@ defmodule NovelDomain.CandidateVersion do
   def reference(id), do: @artifact_prefix <> id
   def ref(%__MODULE__{source: source}), do: source.ref
   def pending?(%__MODULE__{pending: pending}), do: pending
-  def accepted?(%__MODULE__{status: status}), do: status in ["ACCEPTED", "EDITED_ACCEPTED"]
 
   def source(entry) do
     %Source{
@@ -65,7 +62,6 @@ defmodule NovelDomain.CandidateVersion do
     %__MODULE__{
       source: source,
       kind: kind,
-      status: entry["delivery_status"],
       pending: AuthorActionInput.pending_delivery?(entry),
       call: entry["source_tool_result_ref"],
       title: entry["title"],
@@ -243,34 +239,6 @@ defmodule NovelDomain.CandidateVersion do
       do: pending?(original)
 
   def can_close?(_, _), do: false
-
-  def solution(
-        %__MODULE__{
-          source: %Source{interaction: id, session: session, turn: turn},
-          call: call,
-          status: status
-        } = version,
-        %{
-          "source_interaction_id" => id,
-          "source_session_id" => session,
-          "source_turn_ref" => turn,
-          "source_tool_result_ref" => call,
-          "delivery_status" => status,
-          "action_type" => action,
-          "adopted_effect" => effect,
-          "decision_id" => decision
-        }
-      )
-      when action in [@accept_action, @edit_action] and is_map(effect) do
-    if accepted?(version) do
-      version
-      |> description()
-      |> Map.put("title", version.title || "已采纳方案")
-      |> Map.put("decision_ref", @interaction_prefix <> decision)
-    end
-  end
-
-  def solution(_, _), do: nil
 
   def description(version) do
     %{
