@@ -1872,3 +1872,15 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 **2026-12-19 未决派生原则续确认。** 作者认可按已描述目标流继续：`是否仍待决定` 不是交付属性，不从 `delivery_status`/候选状态读取；由真实交付、当前开放 `author_question` 选项/材料范围、作者实际决定与正式回执/业务事实派生。`propose_*` 保留起草/试写/交付，不再产生 TENTATIVE 待采纳候选。写入 VS-04 对账边界后作为实现依据。
 
 **2026-12-19 新交付不再持久 TENTATIVE（`dc5a5f7a`）。** `AgentTools.exec_propose` 的新 artifact 不再写 `delivery_status`；`AdoptionRepository.delivery_records` 只在读取旧 `adoption_state.pending` 时临时派生 `${TENTATIVE}` 供资格/读模型过渡；`AuthorActionInput.delivery_actions` 对缺少状态的新交付按当前未决资格计算。`existing_creative_proposal` 用 `nil/"TENTATIVE"` 识别复用。原“裸 artifact 必须 TENTATIVE”的 5 处断言更新为不持久该字段；读模型派生的状态另有断言保留。后端 642 项、严格编译/格式/环/架构通过。下一步继续把读取派生与真正的未决判据迁移到真实交付+开放确认题+回执，再移除持久状态写入路径。
+
+### 2026-12-19 旧候选生命周期依赖清单（审计，未改代码）
+
+- **已停止的持久写入**：`AgentTools.exec_propose` 新 artifact 不再写 `delivery_status`（`dc5a5f7a`）。`delivery_records` 对旧 `adoption_state.pending` 仅在读取时派生 TENTATIVE；`AuthorActionInput.delivery_actions` 对缺状态新交付按未决资格计算（过渡，不是终态）。
+- **仍持久的状态写入**：`InteractionRepo.update_artifact_status` 在真实裁决时给 pending 条目写 `ACCEPTED/...` 并移入 resolved；`AuthoringAgent.build_turn_result` 仍写 `adoption_state %{pending, resolved}` 这组旧容器。`Work`/`Character` schema 仍默认 `status: AdoptionStatus.tentative()`，需核实创建路径/消费者后再迁。
+- **仍读旧状态的资格/读取路径（待新模型接管）**：`AdoptionRepository` 的 `delivery_records`、`inbox_projection`、`candidate_record`、`pending_creative_proposals`、`pending_prose_candidate`、`replace_volume_plan!`、`needs_context_check`/`review_actions`、`decide_artifact`、`discussion_required` 返回结构；`AuthorActionInput.candidate_types` 的 TENTATIVE 判定；`CharacterConfirmation` 的 `eligible?`/共享组核对；`AgentTools.existing_creative_proposal`（已兼容缺状态）；`WorkSessionService.present_deliveries`/`WorkArchiveService` 过滤。
+- **旧候选审阅队列仍活跃**：`WorkReviewQueue.record/claim/finish/release`、`ReviewDispatch`、`WorkReview` 仍被 AuthoringAgent/AdoptionService/AgentTools 调用（旧“候选自动入审稿队列”路径，待按新设计退役/替代）。
+- **旧协议/观察文本仍带 TENTATIVE**：`AgentTools.reused_creative_proposal` 的 observation content 有 `"delivery_status"=>"TENTATIVE"`；`AuthoringAgent.build_turn_result` 的 `adoption_state` 仍由 `AuthoringSessionLog`、`WorkDecisionTranscript`、`SessionHistory.review_source?` 读取。
+- **候选版本模型仍在**：`CandidateVersion`、`CandidateLineage` 及 `AdoptionRepository` 大量 `candidate` 引用，是旧生命周期的版本/资格基础，不能只删字段。
+- **测试夹具/历史兼容**：约 11 个测试文件及 `novel_persistence/test/support/data_case.ex` 显式造 `delivery_status: TENTATIVE/ACCEPTED`；部分验证历史数据只读/导出/检索过滤，应保留并区分旧持久状态的新写测试。
+
+迁移顺序：先迁读取判定到“真实交付 + 开放确认题 + 正式回执”的只读派生；随后让裁决结果只作为回执/正式事实，停 `AuthoringAgent` 的旧待决容器与新状态写入；同步退役旧审阅队列及其调用/测试；最后清枚举/字段与夹具。**当前未完，不签收。**
