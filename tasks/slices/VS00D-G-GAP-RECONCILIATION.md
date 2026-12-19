@@ -1924,3 +1924,9 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 - `decide_artifact` 在 `AuthorActionInput.standalone/1` 可能改动 `eligible_effects` 之前先取派生 `pending`，再用它判断 `already_resolved`；仍保留 `character_confirmation` 禁止单稿直接写入的边界。
 - 删除了 `standalone` 对 `character_confirmation` 清空 `eligible_effects` 的无用子句：`decide_artifact` 在该分支前已由 `is_map(character_confirmation)` 拒绝，清空反而让组条目被误判为已处理。
 - 后端 642 项、严格编译/格式/环/架构通过。旧状态写入与临时输出仍在，下一步继续 `WorkReviewQueue`/提交写入与读取投影的最后清理。
+
+### 2026-12-19 未决派生迁移第 5 步
+
+- `AdoptionRepository.replace_volume_plan!/3` 与 `pending_prose_candidate/2` 的“仅待决可修订/读取”门槛改用 `AuthorActionInput.pending_delivery?/1`。
+- `recorded_resolutions` 与结构占位仍读取最终状态 `ACCEPTED/EDITED_ACCEPTED/DISCARDED`（它们表示正式结果而非待决），保留。
+- 前端当前仍消费 `delivery_status`，因此 `delivery_records` 的读取时临时派生与 `discussion_required` 的错误上下文暂不能移除。下一步需要前端同步迁到派生字段后再停输出。
