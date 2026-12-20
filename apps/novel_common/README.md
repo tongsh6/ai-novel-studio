@@ -67,25 +67,14 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
 
 - [author_visible/display.ex](lib/novel_common/author_visible/display.ex)：作者可见展示名唯一
   查询入口（读者：Web/Application 的作者面投影）。
-- [author_visible/display_names_gen.ex](lib/novel_common/author_visible/display_names_gen.ex)：
-  由 `docs/design/schemas/author_visible/display_names.json` codegen 的展示名数据，只允许经
-  `Display` 查询。
+- [display_names.ex](lib/novel_common/author_visible/display_names.ex) 保存展示名，调用方通过 `Display` 查询。
 - [author_visible/text.ex](lib/novel_common/author_visible/text.ex)：作者可见文本唯一数据形状
   （禁止原样返回内部 code）。
-- [mix/tasks/codegen.author_visible.ex](lib/mix/tasks/codegen.author_visible.ex)：上述展示名的
-  codegen 任务（`mix codegen.author_visible`；CI 校验 `--check`）。
 
-### 专业调用语义与能力目录
+### 请求与执行契约
 
-- [authoring_semantics.ex](lib/novel_common/authoring_semantics.ex)：B27 专业调用共享规则唯一
-  真源（shared/operation/output 规则、静态与动态渲染、内容哈希）。
-- [capability_registry.ex](lib/novel_common/capability_registry.ex)：application 规划/编排与
-  agent 运行时共享的能力目录入口。
-- [contracts/](lib/novel_common/contracts)：跨 app 纯 DTO 契约族——`agent_event`、
-  `provider_run` / `provider_event` / `provider_output`、`creative_request` /
-  `creative_provider_result`、`quality_evaluation_request` / `quality_evaluation_result`、
-  `tool_request` / `tool_result` / `tool_output_contract`、`authoring_task`、
-  `capability_registry_entry`。
+- [capability_profile.ex](lib/novel_common/capability_profile.ex) 从实际路由获取能力声明，核对缺失能力与允许的有限模式。
+- [contracts/](lib/novel_common/contracts) 定义 Agent 事件、Provider 运行与输出、工具参数校验。
 
 ### 可观测性协议
 
@@ -99,13 +88,8 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
 
 - [request_ir_test.exs](test/novel_common/request_ir_test.exs)：IR v1 数据边界（消息顺序/
   provenance、call_id 绑定时序、禁止工具、实际 Base 绑定、system 身份引用）。
-- [request_ir_tools_test.exs](test/novel_common/request_ir_tools_test.exs)：工具目录规范化与本次
-  选择查询。
-- [system_identity_test.exs](test/novel_common/system_identity_test.exs)：身份文本/版本/哈希。
-- [system_identity_guard_test.exs](test/novel_common/system_identity_guard_test.exs)：I-SYS-2
-  守卫——所有生产 lib 调用点不得自述产品身份。
-- [contracts/](test/novel_common/contracts)、[author_visible/](test/novel_common/author_visible)、
-  `log_*_test.exs`：契约与可观测性回归。
+- [request_ir_projection_test.exs](test/novel_common/request_ir_projection_test.exs) 覆盖工具选择与三种协议的原生投影。
+- [compaction_test.exs](test/novel_common/request_ir/compaction_test.exs) 覆盖历史压缩与实际可见范围。
 
 ## 相关设计/契约
 
