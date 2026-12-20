@@ -159,6 +159,66 @@ defmodule NovelApplication.AdoptionServiceTest do
     Agent.stop(step_counter)
   end
 
+  test "原件需重议时，主创收到拒绝写入的真实原因和范围，保留待定原件", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.DataCase
+    alias NovelApplication.WorkArchiveService
+
+    {row, action} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "world_setting",
+        title: "雾灯",
+        payload: %{
+          "title" => "雾灯",
+          "content" => "雾起时点灯。",
+          "category" => "world_rule",
+          "material_basis" => []
+        }
+      })
+
+    ref = "artifact:" <> action["target_ref"]
+    {:ok, _} = WorkService.rename(work.id, %{title: "灯塔", revision: work.revision})
+    author = self()
+    text = "采用雾灯这条规则。"
+
+    Stub.set_handler(fn request ->
+      ids = RequestIR.call_ids(request.messages)
+
+      cond do
+        "accept" in ids ->
+          send(author, {:reply, RequestIR.Observation.visible_observations(request)})
+          {:ok, %{content: "原件仍待讨论。", tool_calls: []}}
+
+        "pending" in ids ->
+          args = %{
+            "author_input_ref" => "author_input:adopt",
+            "artifact_ref" => ref,
+            "action_type" => "accept",
+            "decision_quote" => text
+          }
+
+          call = %{id: "accept", name: "apply_author_answer", arguments: args}
+          {:ok, %{content: "", tool_calls: [call]}}
+
+        true ->
+          call = %{id: "pending", name: "read_archive", arguments: %{"facet" => "pending"}}
+          {:ok, %{content: "", tool_calls: [call]}}
+      end
+    end)
+
+    run_turn(%{work_id: work.id, session_id: row.session_id, turn_id: "adopt", text: text})
+    assert_receive {:reply, observations}
+    reply = Enum.find(observations, &(&1.call_id == "accept"))
+    assert reply.status == "unavailable"
+    assert reply.content["error_code"] == "adoption_action_unavailable"
+    assert reply.content["artifact_ref"] == ref
+    assert reply.content["discussion_reason"] == "formal_context_basis_changed"
+    assert reply.content["changed_scopes"] == ["profile"]
+    refute Map.has_key?(reply.content, "action_id")
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
+    assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "pending", 0, ref)
+  end
+
   test "a late reconsideration keeps its original basis and a busy retry consumes no edit", %{
     work: work
   } do
@@ -247,6 +307,17 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert WorkArchiveService.characters(work.id) == []
     send(second, :proceed)
     assert_receive {:turn_result, %{"turn_id" => "review-1", "status" => "completed"}}, 5_000
+
+    ref = "artifact:" <> late["artifact_id"]
+
+    for target <- [nil, ref] do
+      assert {:ok, page} = WorkArchiveService.read(work.id, "pending", 0, target)
+      %{"data" => data} = Enum.find(page.facts, &(&1["ref"] == ref))
+      assert data["discussion_reason"] == "formal_context_basis_changed"
+      assert data["changed_scopes"] == ["profile"]
+      refute Map.has_key?(data, "eligible_effects")
+      refute Map.has_key?(data, "available_actions")
+    end
 
     assert {:ok, %{action_status: "discussion_started", run_id: next}} = handle.(retry)
     assert_receive {:turn_result, %{"turn_id" => "review-2", "status" => "completed"}}, 5_000

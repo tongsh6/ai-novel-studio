@@ -809,9 +809,13 @@ defmodule NovelPersistence.AdoptionRepository do
                    %{} = effect <-
                      Enum.find(
                        actions,
-                       &(&1["action_type"] == offered_type and is_nil(&1["discussion_reason"]) and
-                           &1["enabled"] == true)
+                       &(&1["action_type"] == offered_type and &1["enabled"] == true)
                      ) do
+                unless is_nil(effect["discussion_reason"]) do
+                  review = Map.take(effect, ~w(discussion_reason changed_scopes))
+                  Repo.rollback({:adoption_action_unavailable, review})
+                end
+
                 committed = commit_dialogue!(work, session, effect, row, hash, offered, change)
 
                 row =

@@ -188,11 +188,7 @@ defmodule NovelApplication.WorkArchiveService do
 
   def read(work_id, "pending", offset, "artifact:" <> id = target_ref) when id != "" do
     with {:ok, candidate} <- AdoptionRepository.pending_creative_candidate(work_id, id),
-         {:ok, page} <-
-           pending_detail_page(
-             Map.delete(candidate, "eligible_effects"),
-             offset
-           ) do
+         {:ok, page} <- pending_detail_page(candidate, offset) do
       {:ok, Map.merge(page, %{facet: "pending", work_id: work_id, target_ref: target_ref})}
     end
   end
@@ -477,7 +473,20 @@ defmodule NovelApplication.WorkArchiveService do
 
   @doc "Page the original pending structured idea, explicitly not a canon material."
   def pending_detail_page(candidate, offset) do
-    fact_page([fact("artifact:" <> candidate["artifact_id"], candidate)], offset)
+    fact_page([fact("artifact:" <> candidate["artifact_id"], pending_data(candidate))], offset)
+  end
+
+  # 与采纳事务共用收件箱核定的重议事实，动作及操作身份留在服务端。
+  defp pending_data(candidate) do
+    {effects, data} = Map.pop(candidate, "eligible_effects", [])
+
+    case Enum.find(effects, fn effect ->
+           effect["action_type"] in ["accept", "edit_then_accept"] and
+             is_binary(effect["discussion_reason"])
+         end) do
+      nil -> data
+      review -> Map.merge(data, Map.take(review, ~w(discussion_reason changed_scopes)))
+    end
   end
 
   @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
@@ -490,8 +499,9 @@ defmodule NovelApplication.WorkArchiveService do
 
       data =
         candidate
+        |> pending_data()
         |> Map.take(
-          ~w(artifact_type pending outcome title draft_number source_session_id source_turn_ref source_delivered_at discussion_only_reason revision_source discussion_source comparison_source)
+          ~w(artifact_type pending outcome title draft_number source_session_id source_turn_ref source_delivered_at discussion_reason changed_scopes discussion_only_reason revision_source discussion_source comparison_source)
         )
         |> Map.merge(%{
           "decision_group_ref" => candidate["decision_group_ref"] || ref,

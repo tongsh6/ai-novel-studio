@@ -63,7 +63,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，draft_number 是作者看见的稿号，稍后决定在 later 按原题查，material_refs 指向该题的原稿。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论；明确授权且核实真实原件才可按作者决定执行；discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际整卷大纲、人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，draft_number 是作者看见的稿号，稍后决定在 later 按原题查，material_refs 指向该题的原稿。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 列出变化的档案范围，依据不明时为空。查原稿与现行档案，判断变化有无影响，向作者说明并讨论，不能直接认定冲突或反复提交。discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际整卷大纲、人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -463,6 +463,25 @@ defmodule NovelApplication.AgentTools do
 
           {:error, :stale_candidate_base} ->
             error_result(call_id, "未写入。所选正文与提交时的版本不一致，请核对作者所指底稿。", :stale_candidate_base)
+
+          {:error, {:adoption_action_unavailable, review}} ->
+            ref = args["artifact_ref"]
+
+            error_result(
+              call_id,
+              "这份原稿须重议，未写入。用 read_archive 的 facet=pending、target_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
+              :adoption_action_unavailable
+            )
+            |> update_in([:observation, :content], fn content ->
+              content |> Map.merge(review) |> Map.put("artifact_ref", ref)
+            end)
+
+          {:error, :adoption_action_unavailable} ->
+            error_result(
+              call_id,
+              "该稿当前不能执行这项操作，本次未写入。核对当前 pending 的原件与重议原因，必要时查现行档案。不要原样重试，也不要让作者点击只读交付卡。",
+              :adoption_action_unavailable
+            )
 
           {:error, reason} ->
             error_result(
@@ -1099,7 +1118,7 @@ defmodule NovelApplication.AgentTools do
                     "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
-                    "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"
+                    "已生成候选「#{title}」，提交时为待采纳。此回执只证明交稿。后续请用 read_archive 的 pending 核对原件和重议原因。"
                 end
             }
           },

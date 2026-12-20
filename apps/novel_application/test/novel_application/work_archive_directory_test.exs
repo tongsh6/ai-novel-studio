@@ -696,6 +696,26 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     assert NovelApplication.MaterialSource.key(observation) ==
              {:archive, "pending", "artifact:old-setting"}
+
+    effect = %{
+      "action_type" => "accept",
+      "action_id" => "private",
+      "discussion_reason" => "formal_context_basis_unknown",
+      "changed_scopes" => []
+    }
+
+    unknown = Map.put(candidate, "eligible_effects", [effect])
+    assert {:ok, reviewed} = WorkArchiveService.pending_detail_page(unknown, 0)
+    assert reviewed.source_version != page.source_version
+    [%{"data" => detail}] = reviewed.facts
+    assert detail == Map.merge(candidate, Map.take(effect, ~w(discussion_reason changed_scopes)))
+
+    ordinary =
+      Map.put(candidate, "eligible_effects", [Map.take(effect, ~w(action_type action_id))])
+
+    assert {:ok, unchanged} = WorkArchiveService.pending_detail_page(ordinary, 0)
+    assert unchanged.facts == page.facts
+    assert unchanged.source_version == page.source_version
   end
 
   test "a long pending original fragments its actual fields without granting canon or a complete object ref" do
