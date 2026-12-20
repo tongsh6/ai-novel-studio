@@ -3329,8 +3329,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                    &(&1.content["base_hash"] == hash)
                  )
 
-          refute Enum.any?(ir.tools, &(&1.name == "resolve_author_question"))
-
           call.(
             "new-draft",
             "propose_prose",
@@ -3468,6 +3466,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "主输入讨论眼前手改稿后原题失效，无关补充保留原题，另行授权才采用手改", %{work: work} do
+    verify_sent_version(work, :follow_up)
+  end
+
   defp verify_sent_version(work, target) do
     alias NovelCommon.RequestIR
     alias NovelDomain.ProseCandidate
@@ -3537,6 +3539,45 @@ defmodule NovelApplication.AuthoringAgentTest do
             selection = if from_main, do: %{}, else: %{"candidate_base_hash" => hash}
             call.("read", "read_prose_candidate", Map.put(selection, "candidate_ref", ref))
 
+          target == :follow_up and "delivery" in ids and
+              ir.run.goal["source_ref"] != "author_input:decision" ->
+            case Enum.find(ir.tools, &(&1.name == "resolve_author_question")) do
+              nil ->
+                assert "discuss" in ids
+
+                refute Enum.any?(
+                         ir.tools,
+                         &(&1.name in ~w(apply_author_answer ask_author propose_prose))
+                       )
+
+                []
+
+              spec ->
+                fields = spec.input_schema["properties"]
+                [input] = fields["author_input_ref"]["enum"]
+                item = fields["resolutions"]["items"]["properties"]
+                [question] = item["question_ref"]["enum"]
+                assert item["outcome"]["enum"] == ["discuss"]
+
+                resolution = %{
+                  "author_input_ref" => input,
+                  "resolutions" => [%{"question_ref" => question, "outcome" => "discuss"}]
+                }
+
+                cond do
+                  input == "author_input:follow-up" ->
+                    call.("discuss", spec.name, resolution)
+
+                  "mixed" in ids ->
+                    assert input == "author_input:other"
+                    []
+
+                  true ->
+                    # 无关补充被误解为讨论并同时重提时，不能关掉原确认或加题。
+                    [ask_call("repeat", "要不要再确认一次？") | call.("mixed", spec.name, resolution)]
+                end
+            end
+
           "delivery" in ids ->
             assert Jason.encode!(ir.messages) =~ if(renamed, do: "错船", else: "青瓷纽扣")
             call.("missing", "apply_author_answer", args)
@@ -3555,7 +3596,15 @@ defmodule NovelApplication.AuthoringAgentTest do
             call.("check", "read_archive", %{"facet" => "structure"})
         end
 
-      {:ok, %{content: if(calls == [], do: "已采用。", else: ""), tool_calls: calls}}
+      text =
+        cond do
+          calls != [] -> ""
+          "commit" in ids -> "已采用。"
+          "discuss" in ids -> "青瓷纽扣让动作更具体。"
+          true -> "可以另谈下一章。"
+        end
+
+      {:ok, %{content: text, tool_calls: calls}}
     end)
 
     {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写一稿，等我决定。"})
@@ -3581,14 +3630,45 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert {:error, :submission_conflict} =
                AuthoringAgent.steer(started.run_id, decision, changed, scope)
     else
-      reply =
-        Map.merge(reply_to(q, "handoff", discuss["label"]), %{
-          action_id: "choice:" <> q["question_ref"] <> ":2",
-          candidate_ref: discuss["value"],
-          prose_edit: Map.merge(edit, %{"artifact_ref" => ref, "source_turn_ref" => turn})
-        })
+      if target == :follow_up do
+        opts = %{turn_id: "other", expected_goal_version: 1, visible_material_ref: ref}
+        assert {:ok, _} = AuthoringAgent.steer(started.run_id, "下一章的标题先放一放。", opts, scope)
+        assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
 
-      assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+        material = Map.merge(edit, %{"candidate_ref" => ref, "source_turn_ref" => turn})
+        follow = Map.merge(opts, %{turn_id: "follow-up", material: material})
+        assert {:ok, _} = AuthoringAgent.steer(started.run_id, "这版开头会不会太直接？", follow, scope)
+        assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+        await_idle(scope)
+
+        assert {:ok, %{open_author_question_turn_results: [], transcript: turns}} =
+                 NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+        assert Enum.any?(turns, fn row ->
+                 question = row.turn_result && row.turn_result["author_question"]
+
+                 question && question["question_ref"] == q["question_ref"] &&
+                   question["close_reason"] == "covered" &&
+                   !question["committed_candidate_effect"]
+               end)
+
+        assert {:error, :not_found} =
+                 AuthoringAgent.answer_question(
+                   started.run_id,
+                   choose(q, "late", accept["label"]),
+                   scope
+                 )
+      else
+        reply =
+          Map.merge(reply_to(q, "handoff", discuss["label"]), %{
+            action_id: "choice:" <> q["question_ref"] <> ":2",
+            candidate_ref: discuss["value"],
+            prose_edit: Map.merge(edit, %{"artifact_ref" => ref, "source_turn_ref" => turn})
+          })
+
+        assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+      end
+
       await_idle(scope)
       assert ReadingProjectionService.chapter_directory(work.id) == []
 

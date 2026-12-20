@@ -63,11 +63,9 @@ defmodule NovelApplication.QuestionWait do
 
   def registered_refs(request) do
     registered =
-      for %{
-            status: "ok",
-            content: %{"tool" => "ask_author", "status" => "open", "question_ref" => ref}
-          } <-
+      for %{status: "ok", content: %{"question_ref" => ref} = content} <-
             RequestIR.Observation.visible_observations(request),
+          registered?(content),
           do: ref
 
     restored =
@@ -80,6 +78,13 @@ defmodule NovelApplication.QuestionWait do
 
     registered ++ restored
   end
+
+  defp registered?(%{"tool" => "ask_author", "status" => "open"}), do: true
+
+  defp registered?(%{"material_kind" => "proposal_receipt", "confirmation" => "registered"}),
+    do: true
+
+  defp registered?(_), do: false
 
   defp declared(spec) do
     get_in(RequestIR.Tools.input_schema(spec), ["properties", "question_refs", "items", "enum"]) ||
@@ -236,6 +241,8 @@ defmodule NovelApplication.QuestionWait do
         {:error, :question_changed}
     end
   end
+
+  def checkpoint(%{waiting: nil}, _reason), do: nil
 
   def checkpoint(state, reason) do
     if state.status == "awaiting_author" or

@@ -44,8 +44,22 @@ defmodule NovelApplication.LaterQuestion do
 
   def permitted_calls(state, calls) do
     case allowed(state) do
-      :all -> if Enum.any?(calls, &discussion_call?/1), do: @dialogue_tools, else: :all
-      names -> names
+      @read_tools ->
+        @read_tools
+
+      names ->
+        cond do
+          Enum.any?(calls, &discuss_draft?/1) ->
+            if Enum.all?(calls, &(&1.name in @read_tools or discuss_draft?(&1))),
+              do: ["resolve_author_question" | @read_tools],
+              else: @read_tools
+
+          Enum.any?(calls, &discussion_call?/1) ->
+            @dialogue_tools
+
+          true ->
+            names
+        end
     end
   end
 
@@ -55,6 +69,13 @@ defmodule NovelApplication.LaterQuestion do
         NovelApplication.QuestionInput.preview?(args)
 
   defp discussion_call?(_), do: false
+
+  # 一条回复不能同时转入单稿讨论并另行登记、交付或再次提问。
+  defp discuss_draft?(%{name: "resolve_author_question", arguments: %{"resolutions" => items}})
+       when is_list(items),
+       do: Enum.any?(items, &match?(%{"outcome" => "discuss"}, &1))
+
+  defp discuss_draft?(_), do: false
 
   def scope(work, question) do
     RequestIR.Scope.question_progress(work, %{

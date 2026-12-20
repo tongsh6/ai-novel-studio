@@ -400,7 +400,8 @@ defmodule NovelApplication.AuthoringAgent do
          {:ok, review} <- DraftDiscussion.bind(state.work_id, submission),
          next = steer_target(state, turn_id, text, review, submission["visible_material_ref"]),
          messages =
-           DraftDiscussion.scope(state.work_id, review) ++ [author_message(text, turn_id)],
+           QuestionAnswers.supplement_scope(next) ++
+             DraftDiscussion.scope(state.work_id, review) ++ [author_message(text, turn_id)],
          {:ok, _} <-
            persist_author(next, messages, turn_id, text, [], %{"submission" => submission}) do
       next = next |> stop_wait_timer() |> steer_execution()
@@ -1283,7 +1284,7 @@ defmodule NovelApplication.AuthoringAgent do
           assistant_msg
         )
 
-      (state.inquiry || state.supplement) && String.trim(content) != "" &&
+      state.waiting && (state.inquiry || state.supplement) && String.trim(content) != "" &&
           field(result.termination, :completion) != "incomplete" ->
         response =
           build_turn_result(state, %{
@@ -1369,7 +1370,7 @@ defmodule NovelApplication.AuthoringAgent do
               supplement: acc_state.supplement && acc_state.supplement.turn_id,
               sent_refs: if(acc_state.supplement, do: acc_state.supplement.ordinary, else: []),
               ordinary_refs: QuestionAnswers.ordinary_refs(acc_state),
-              replacement: NovelApplication.AuthorQuestionTool.replacement(acc_state),
+              replacement: NovelApplication.AuthorQuestionTool.visible_confirmation(acc_state),
               waiting_refs: pending_wait_refs(acc_state),
               saved_answers: acc_state.saved_answers,
               permitted_calls: permitted,
@@ -1507,8 +1508,17 @@ defmodule NovelApplication.AuthoringAgent do
     next = %{state | open_questions: remaining}
 
     case pending_wait_refs(next) do
-      [] -> clear_wait(next)
-      pending -> %{next | waiting: Map.put(state.waiting, "question_refs", pending)}
+      [] ->
+        case resolutions do
+          [%{"outcome" => "discuss", "question_ref" => q}] ->
+            %{clear_wait(request_scope(next)) | inquiry: q}
+
+          _ ->
+            clear_wait(next)
+        end
+
+      pending ->
+        %{next | waiting: Map.put(state.waiting, "question_refs", pending)}
     end
   end
 

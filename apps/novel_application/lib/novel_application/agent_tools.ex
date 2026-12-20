@@ -45,10 +45,11 @@ defmodule NovelApplication.AgentTools do
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
   def specs(review \\ nil, open_refs \\ [], state \\ %{}) do
     can_wait = is_nil(Map.get(state, :waiting))
+    confirmation = AuthorQuestionTool.visible_confirmation(state)
 
     can_confirm =
       (can_wait and Map.get(state, :open_questions, []) == []) or
-        not is_nil(AuthorQuestionTool.replacement(state))
+        not is_nil(confirmation)
 
     setting_metadata = %{
       "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
@@ -232,7 +233,7 @@ defmodule NovelApplication.AgentTools do
       AuthorContentTool.spec(setting_metadata),
       NovelApplication.QuestionInput.spec([], can_wait),
       AuthorQuestionTool.answer_effect_spec()
-    ] ++ QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state)
+    ] ++ QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
   end
 
   @doc "校验原始调用后，只在执行批次还原补正。题数与实际授权按还原后的请求核对。"

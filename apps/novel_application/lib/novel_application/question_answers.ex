@@ -123,68 +123,105 @@ defmodule NovelApplication.QuestionAnswers do
         do: q["question_ref"]
   end
 
-  # 最后一题不能连带提交或清空尚在卡片中暂存的答复。
-  def resolution_specs(%{saved_answers: [_ | _], waiting: %{"question_refs" => [_]}}), do: []
+  def supplement_scope(state) do
+    case NovelApplication.AuthorQuestionTool.visible_confirmation(state) do
+      {q, ref} ->
+        [question] = state.open_questions
 
-  def resolution_specs(%{supplement: %{turn_id: turn, ordinary: before}} = state) do
+        [
+          NovelCommon.RequestIR.Scope.question_progress(state.work_id, %{
+            "question_ref" => q,
+            "question" => question["question"],
+            "artifact_ref" => ref,
+            "effect" =>
+              "此确认已显示，应用默认保留，无需再问。下一条是作者的独立补充。先分清它与本稿的关系：仅涉及别的事项时直接回应，不处置本题；针对本稿追问或讨论时先单独调用 resolve_author_question 的 discuss，再回答。改稿或明确取舍各走对应操作。"
+          })
+        ]
+
+      nil ->
+        []
+    end
+  end
+
+  def resolution_specs(%{supplement: %{turn_id: turn}}, {question, ref}) do
+    description =
+      "作者从主输入追问或讨论眼前稿件 #{ref}（包括所附手改）时，先用 discuss 结束这一道确认，再回答作者。保留稿件和手改，不写入、不重提。无关补充、明确要求保留确认、要求修订或已作取舍时不要用。"
+
+    resolution_spec(turn, description, %{
+      "type" => "object",
+      "additionalProperties" => false,
+      "required" => ["question_ref", "outcome"],
+      "properties" => %{
+        "question_ref" => %{"type" => "string", "enum" => [question]},
+        "outcome" => %{"type" => "string", "enum" => ["discuss"]}
+      }
+    })
+  end
+
+  # 最后一题不能连带提交或清空尚在卡片中暂存的答复。
+  def resolution_specs(%{saved_answers: [_ | _], waiting: %{"question_refs" => [_]}}, _), do: []
+
+  def resolution_specs(%{supplement: %{turn_id: turn, ordinary: before}} = state, nil) do
     refs = Enum.filter(ordinary_refs(state), &(&1 in before))
 
     if refs == [] do
       []
     else
-      [
-        %{
-          name: "resolve_author_question",
-          schema_version: "resolve_author_question/v1",
-          description:
-            "关闭已经解决的普通待答题。作者明确回答用 answered。前提消失用 obsolete 并填 reason。原委托允许你自行决定且已选定写法时用 agent_decided 并填 arrangement。追问、无关补充或仍需亲选时不调用。不会代点或写入作品。",
-          input_schema: %{
-            "type" => "object",
-            "additionalProperties" => false,
-            "required" => ["author_input_ref", "resolutions"],
-            "properties" => %{
-              "author_input_ref" => %{"type" => "string", "enum" => ["author_input:" <> turn]},
-              "resolutions" => %{
-                "type" => "array",
-                "minItems" => 1,
-                "items" => %{
-                  "type" => "object",
-                  "additionalProperties" => false,
-                  "required" => ["question_ref", "outcome"],
-                  "properties" => %{
-                    "question_ref" => %{"type" => "string", "enum" => refs},
-                    "outcome" => %{
-                      "type" => "string",
-                      "enum" => ~w(answered obsolete agent_decided)
-                    },
-                    "reason" => %{"type" => "string", "minLength" => 1},
-                    "arrangement" => %{
-                      "type" => "string",
-                      "minLength" => 1,
-                      "description" => "你已决定采用的具体创作安排。"
-                    }
-                  },
-                  "oneOf" => [
-                    %{"properties" => %{"outcome" => %{"enum" => ["answered"]}}},
-                    %{
-                      "properties" => %{"outcome" => %{"enum" => ["obsolete"]}},
-                      "required" => ["reason"]
-                    },
-                    %{
-                      "properties" => %{"outcome" => %{"enum" => ["agent_decided"]}},
-                      "required" => ["arrangement"]
-                    }
-                  ]
-                }
-              }
-            }
+      description =
+        "关闭已经解决的普通待答题。作者明确回答用 answered。前提消失用 obsolete 并填 reason。原委托允许你自行决定且已选定写法时用 agent_decided 并填 arrangement。追问、无关补充或仍需亲选时不调用。不会代点或写入作品。"
+
+      resolution_spec(turn, description, %{
+        "type" => "object",
+        "additionalProperties" => false,
+        "required" => ["question_ref", "outcome"],
+        "properties" => %{
+          "question_ref" => %{"type" => "string", "enum" => refs},
+          "outcome" => %{
+            "type" => "string",
+            "enum" => ~w(answered obsolete agent_decided)
+          },
+          "reason" => %{"type" => "string", "minLength" => 1},
+          "arrangement" => %{
+            "type" => "string",
+            "minLength" => 1,
+            "description" => "你已决定采用的具体创作安排。"
           }
-        }
-      ]
+        },
+        "oneOf" => [
+          %{"properties" => %{"outcome" => %{"enum" => ["answered"]}}},
+          %{
+            "properties" => %{"outcome" => %{"enum" => ["obsolete"]}},
+            "required" => ["reason"]
+          },
+          %{
+            "properties" => %{"outcome" => %{"enum" => ["agent_decided"]}},
+            "required" => ["arrangement"]
+          }
+        ]
+      })
     end
   end
 
-  def resolution_specs(_), do: []
+  def resolution_specs(_, _), do: []
+
+  defp resolution_spec(turn, description, item) do
+    [
+      %{
+        name: "resolve_author_question",
+        schema_version: "resolve_author_question/v2",
+        description: description,
+        input_schema: %{
+          "type" => "object",
+          "additionalProperties" => false,
+          "required" => ["author_input_ref", "resolutions"],
+          "properties" => %{
+            "author_input_ref" => %{"type" => "string", "enum" => ["author_input:" <> turn]},
+            "resolutions" => %{"type" => "array", "minItems" => 1, "items" => item}
+          }
+        }
+      }
+    ]
+  end
 
   def resolve(%{"author_input_ref" => input, "resolutions" => items}, call_id, context) do
     refs = Enum.map(items, & &1["question_ref"])
@@ -197,18 +234,7 @@ defmodule NovelApplication.QuestionAnswers do
            row.content["agent_run_id"] == run.run_id and
              row.content["submission"]["kind"] == "steer" and
              row.content["submission"]["expected_goal_version"] == run.goal["version"],
-         true <-
-           refs != [] and Enum.uniq(refs) == refs and refs -- context.ordinary_refs == [] and
-             refs -- context.sent_refs == [],
-         true <- context.saved_answers == [] or context.waiting_refs -- refs != [],
-         true <-
-           Enum.all?(items, fn item ->
-             case item["outcome"] do
-               "answered" -> true
-               "obsolete" -> String.trim(item["reason"] || "") != ""
-               "agent_decided" -> String.trim(item["arrangement"] || "") != ""
-             end
-           end) do
+         true <- eligible?(items, refs, row.content["submission"], context) do
       resolved =
         Enum.map(items, fn item ->
           if item["outcome"] == "answered",
@@ -243,8 +269,31 @@ defmodule NovelApplication.QuestionAnswers do
         question: nil
       }
     else
-      _ -> {:error, :question_changed, "保留原题。只处理本次主消息对应的未答普通题，前提失效须说明原因，自行决定须给出采用的安排。暂存答复仍由作者提交。"}
+      _ -> {:error, :question_changed, "保留原题。只处理本次主消息对应且仍待答的问题。讨论当前稿只能结束其确认，不能替作者取舍。"}
     end
+  end
+
+  defp eligible?(
+         [%{"outcome" => "discuss", "question_ref" => q}],
+         [q],
+         %{"visible_material_ref" => ref} = submission,
+         %{replacement: {q, ref}, waiting_refs: [q]}
+       ) do
+    is_nil(submission["material"]) or submission["material"]["candidate_ref"] == ref
+  end
+
+  defp eligible?(items, refs, _, context) do
+    refs != [] and Enum.uniq(refs) == refs and refs -- context.ordinary_refs == [] and
+      refs -- context.sent_refs == [] and
+      (context.saved_answers == [] or context.waiting_refs -- refs != []) and
+      Enum.all?(items, fn item ->
+        case item["outcome"] do
+          "answered" -> true
+          "obsolete" -> String.trim(item["reason"] || "") != ""
+          "agent_decided" -> String.trim(item["arrangement"] || "") != ""
+          _ -> false
+        end
+      end)
   end
 
   def advance(

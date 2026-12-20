@@ -161,19 +161,19 @@ defmodule NovelApplication.AuthorQuestionTool do
     end
   end
 
-  # 只能以作者发送主消息时可见的同一稿件为起点换题。
-  def replacement(%{
-        supplement: %{visible: ref},
+  # 只能以作者发送主消息时可见的同一稿件为起点换题或转入讨论。
+  def visible_confirmation(%{
+        supplement: %{visible: ref, material: material},
         saved_answers: [],
         open_questions: [%{"material_refs" => [ref], "question_ref" => q} = question]
       })
       when is_binary(ref) do
-    if is_nil(question["later_ref"]) and
+    if (is_nil(material) or material["candidate_ref"] == ref) and is_nil(question["later_ref"]) and
          Enum.any?(question["options"], &(&1["value"] == "discuss:" <> q)),
        do: {q, ref}
   end
 
-  def replacement(_), do: nil
+  def visible_confirmation(_), do: nil
 
   # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
   def confirm_delivery(%{artifact: art} = result, mode, {question, ref}) do
@@ -226,7 +226,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       name: "apply_author_answer",
       schema_version: "apply_author_answer/v4",
       description:
-        "同组人物逐人确认或舍弃，最后一项完成时只写入已确认的版本。只处理尚未办理的决定。作者明确回改已确认且未入档的人物时，先用 read_archive 的 pending 按 artifact_ref 读详情，按 character_confirmation.profile 为底稿，用 amend_confirmation 并传 confirmed_by、changes，只改指定字段，不重提、不提前写入。其他情况仅按作者本次明确要求正式采用或舍弃一份已经交付的候选；作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。等答中的主输入是原目标的补充，未明确决定时回应后保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+        "同组人物逐人确认或舍弃，最后一项完成时只写入已确认的版本。只处理尚未办理的决定。作者明确回改已确认且未入档的人物时，先用 read_archive 的 pending 按 artifact_ref 读详情，按 character_confirmation.profile 为底稿，用 amend_confirmation 并传 confirmed_by、changes，只改指定字段，不重提、不提前写入。其他情况仅按作者本次明确要求正式采用或舍弃一份已经交付的候选；作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。讨论当前稿不属于取舍，按 resolve_author_question 的适用范围处理。无关补充保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
