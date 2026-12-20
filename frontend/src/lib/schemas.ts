@@ -1,15 +1,6 @@
 // 手写精简的前端 wire Zod Schema 与类型（原 JSON Schema / codegen 管线已退役）。
 import { z } from "zod";
 
-const CandidateStatusSchema = z.enum([
-  "TENTATIVE",
-  "ACCEPTED",
-  "EDITED_ACCEPTED",
-  "DISCARDED",
-  "SUPERSEDED",
-  "INVALIDATED",
-  "ARCHIVED",
-]);
 const OutcomeSchema = z.enum([
   "accepted",
   "edited_accepted",
@@ -25,7 +16,6 @@ const CandidateActionSchema = z.enum([
   "discard",
   "discuss_candidate",
 ]);
-export const CandidateStatus = CandidateStatusSchema.enum;
 export const Outcome = OutcomeSchema.enum;
 export type DeliveryOutcome = z.infer<typeof OutcomeSchema>;
 export const ReferenceReason = ReferenceReasonSchema.enum;
@@ -40,7 +30,6 @@ export const ArtifactAdoptionEntrySchema = z
     artifact_id: z.string(),
     artifact_type: z.string(),
     title: z.string().optional(),
-    delivery_status: CandidateStatusSchema,
     revision_base: z.string().nullable().optional(),
     supersedes_artifact_id: z.string().nullable().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),
@@ -52,17 +41,6 @@ export const ArtifactAdoptionEntrySchema = z
 export type ArtifactAdoptionEntry = z.infer<typeof ArtifactAdoptionEntrySchema>;
 
 // Work-wide projection of actual author decisions, not historical card state.
-const AdoptedSolutionSchema = z.object({
-  artifact_ref: z.string().min(1),
-  title: z.string(),
-  source_delivered_at: z.iso.datetime(),
-  decision_ref: z.string().min(1),
-});
-const OriginalIdentitySchema = z.object({
-  target_ref: z.string().min(1),
-  source_turn_ref: z.string().min(1),
-  action_id: z.string().min(1),
-});
 const DraftSourceSchema = z.object({
   artifact_ref: z.string().min(1),
   title: z.string().optional(),
@@ -99,8 +77,6 @@ export const AdoptionActionSchema = z.object({
   target_ref: z.string().min(1),
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
-  solution: AdoptedSolutionSchema.optional(),
-  also_close: z.array(OriginalIdentitySchema).min(1).optional(),
   changed_scopes: z.array(ChangedScopeSchema).optional(),
   discussion_reason: DiscussionReasonSchema.optional(),
 });
@@ -283,9 +259,7 @@ const OutlineEditSchema = z
   })
   .strict();
 export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
-export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.omit({
-  delivery_status: true,
-}).extend({
+export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   pending: z.boolean(),
   outcome: OutcomeSchema.nullable(),
   edited_volume_plan: VolumePlanSchema.optional(),
@@ -498,7 +472,11 @@ export type WorkDecisionAction = z.infer<typeof WorkDecisionActionSchema>;
 export type WorkDecision = z.infer<typeof WorkDecisionSchema>;
 export type WorkDecisionReceipt = z.infer<typeof WorkDecisionReceiptSchema>;
 
-export const TurnResultV3Schema = z
+const TurnAdoptionEntrySchema = ArtifactAdoptionEntrySchema.extend({
+  payload: z.record(z.string(), z.unknown()),
+});
+
+export const TurnResultSchema = z
   .object({
     schema_version: z.string().optional(),
     turn_id: z.string().min(1),
@@ -530,8 +508,8 @@ export const TurnResultV3Schema = z
       .optional(),
     adoption_state: z
       .object({
-        pending: z.array(z.any()),
-        resolved: z.array(z.any()),
+        pending: z.array(TurnAdoptionEntrySchema),
+        resolved: z.array(TurnAdoptionEntrySchema.extend({ outcome: OutcomeSchema })),
       })
       .optional(),
     agent_run: z
@@ -555,7 +533,7 @@ export const TurnResultV3Schema = z
               )
               .optional(),
             question_refs: z.array(z.string()).optional(),
-            after_answer: z.enum(["ask_next", "resume", "finish"]).optional(),
+            after_answer: z.enum(["continue", "finish"]).optional(),
             provider_completion: z.string().nullable().optional(),
             provider_reason: z.string().nullable().optional(),
             timeout_kind: z.string().optional(),
@@ -639,20 +617,6 @@ export const TurnResultV3Schema = z
       .optional(),
   })
   .catchall(z.any());
-export type TurnResultV3 = z.infer<typeof TurnResultV3Schema>;
-
-const TurnAdoptionEntrySchema = ArtifactAdoptionEntrySchema.extend({
-  payload: z.record(z.string(), z.unknown()),
-});
-
-export const TurnResultSchema = TurnResultV3Schema.extend({
-  adoption_state: z
-    .object({
-      pending: z.array(TurnAdoptionEntrySchema),
-      resolved: z.array(TurnAdoptionEntrySchema),
-    })
-    .optional(),
-});
 export type TurnResult = z.infer<typeof TurnResultSchema>;
 
 export const AuthorActionResultSchema = z
@@ -665,9 +629,6 @@ export const AuthorActionResultSchema = z
       "corrected",
       "discussion_required",
       "discussion_started",
-      "closed",
-      "joined",
-      "separated",
     ]),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
@@ -804,7 +765,6 @@ export type StructureCorrectionAction = z.infer<typeof StructureCorrectionAction
 // One outbound author-decision contract, with distinct actual source identities.
 const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
-  also_close: true,
   action_type: true,
   discussion_reason: true,
   changed_scopes: true,

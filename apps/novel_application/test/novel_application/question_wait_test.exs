@@ -40,7 +40,7 @@ defmodule NovelApplication.QuestionWaitTest do
       answer_refs: ["first_answer"],
       status: "awaiting_author",
       inquiry: nil,
-      waiting: %{"question_refs" => ["boat", "cloth"], "after_answer" => "resume"}
+      waiting: %{"question_refs" => ["boat", "cloth"], "after_answer" => "continue"}
     }
 
     saved = NovelApplication.QuestionWait.checkpoint(state, nil)
@@ -56,6 +56,7 @@ defmodule NovelApplication.QuestionWaitTest do
     assert replacement["origin_ref"] == "cloth"
     assert replacement["run_id"] == "new"
     assert new_wait["question_refs"] == [replacement["question_ref"]]
+    assert new_wait["after_answer"] == "continue"
 
     {_, [again]} =
       NovelApplication.QuestionWait.reissue(
