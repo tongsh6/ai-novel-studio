@@ -57,8 +57,8 @@ defmodule NovelAgent.Provider.RequestCapacity do
   def check(_ctx), do: :ok
 
   @doc false
-  def probe_options(state, request_opts) do
-    timeout = TimeoutPolicy.probe_timeout(Map.get(state, :timeout))
+  def probe_options(request_opts) do
+    timeout = TimeoutPolicy.probe_timeout()
 
     [
       headers: Keyword.get(request_opts, :headers, []),

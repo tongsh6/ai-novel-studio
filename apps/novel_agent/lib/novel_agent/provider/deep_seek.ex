@@ -2,7 +2,7 @@ defmodule NovelAgent.Provider.DeepSeek do
   @moduledoc """
   DeepSeek API provider adapter.
 
-  DeepSeek exposes an OpenAI-compatible non-streaming chat completion API. This
+  DeepSeek exposes an OpenAI-compatible streaming chat completion API. This
   adapter keeps the project contract stable: callers still go through
   `Provider.Gateway` and receive `Provider.Result`.
   """
@@ -27,9 +27,7 @@ defmodule NovelAgent.Provider.DeepSeek do
     :api_key,
     :endpoint,
     :model,
-    :timeout,
     :max_tokens,
-    :http_fn,
     :eventsource_fn,
     :get_fn,
     :log_fn,
@@ -38,7 +36,6 @@ defmodule NovelAgent.Provider.DeepSeek do
     :reasoning_effort
   ]
 
-  @type http_fn :: (String.t(), map(), keyword() -> HTTP.http_result())
   @type eventsource_fn ::
           (String.t(), map(), keyword(), (binary() -> term()) -> HTTP.event_stream_result())
   @type get_fn :: (String.t(), keyword() -> HTTP.http_result())
@@ -49,9 +46,7 @@ defmodule NovelAgent.Provider.DeepSeek do
           api_key: String.t() | nil,
           endpoint: String.t(),
           model: String.t(),
-          timeout: pos_integer(),
           max_tokens: pos_integer() | nil,
-          http_fn: http_fn() | nil,
           eventsource_fn: eventsource_fn() | nil,
           get_fn: get_fn() | nil,
           log_fn: log_fn() | nil,
@@ -66,23 +61,17 @@ defmodule NovelAgent.Provider.DeepSeek do
   @impl true
   # B71 R2：工具调用不再隐式选择非流式——tool_calls 同样走 SSE 流式传输，
   # 由 adapter-owned decoder 无损累积参数后在结束时归一。
-  def execute(%__MODULE__{api_key: key} = state, _model, prompt, params, ctx)
-      when (is_binary(prompt) or is_list(prompt) or is_map(prompt)) and is_binary(key) and
-             key != "" do
+  def execute(%__MODULE__{api_key: key} = state, _model, %RequestIR{} = prompt, params, ctx)
+      when is_binary(key) and key != "" do
     body =
       state
-      |> request_body(prompt, params, true)
+      |> request_body(prompt, params)
       |> maybe_thinking(state.thinking, state.reasoning_effort)
 
     url = endpoint_url(state.endpoint)
     headers = [{"authorization", "Bearer #{key}"}]
 
-    # B22：流式只设"最长静默窗口"；总时长兜底默认关闭（见 TimeoutPolicy）。
-    request_opts = [
-      headers: headers,
-      receive_timeout: TimeoutPolicy.response_timeout(ctx, state.timeout),
-      connect_timeout: TimeoutPolicy.connect_timeout(ctx, 15_000)
-    ]
+    request_opts = [headers: headers]
 
     OpenAICompatibleStream.execute(
       stream_meta(),
@@ -95,7 +84,7 @@ defmodule NovelAgent.Provider.DeepSeek do
     )
   end
 
-  def execute(%__MODULE__{}, _model, _prompt, _params, ctx) do
+  def execute(%__MODULE__{}, _model, %RequestIR{}, _params, ctx) do
     err = UpstreamError.new(:auth, "DeepSeek API key 未配置", name())
 
     err
@@ -109,13 +98,13 @@ defmodule NovelAgent.Provider.DeepSeek do
     |> Kernel.<>("/chat/completions")
   end
 
-  defp request_body(state, %RequestIR{} = ir, params, stream?) do
+  defp request_body(state, %RequestIR{} = ir, params) do
     {:ok, projected} =
       Projection.project(ir, "chat_completions", include_provider_state: true)
 
     projected
     |> Map.put(:model, state.model)
-    |> Map.put(:stream, stream?)
+    |> Map.put(:stream, true)
     |> Map.put(:max_tokens, state.max_tokens)
     |> Map.put(:messages, replay_projected(projected.messages, state.model))
     |> HTTP.apply_params(params)
@@ -196,7 +185,7 @@ defmodule NovelAgent.Provider.DeepSeek do
 
   @impl true
   def request_capacity(
-        %__MODULE__{endpoint: endpoint, model: model, get_fn: get} = state,
+        %__MODULE__{endpoint: endpoint, model: model, get_fn: get},
         "chat_completions",
         %{model: model},
         opts
@@ -206,7 +195,7 @@ defmodule NovelAgent.Provider.DeepSeek do
 
     if base in ["https://api.deepseek.com", "https://api.deepseek.com/v1"] do
       entry =
-        get.(models_url(base), RequestCapacity.probe_options(state, opts))
+        get.(models_url(base), RequestCapacity.probe_options(opts))
         |> RequestCapacity.model_entry(model)
 
       %{
@@ -238,7 +227,7 @@ defmodule NovelAgent.Provider.DeepSeek do
 
     case get.(url,
            headers: headers,
-           receive_timeout: TimeoutPolicy.probe_timeout(state.timeout)
+           receive_timeout: TimeoutPolicy.probe_timeout()
          ) do
       {:ok, _status, body} ->
         {:ok, models_from_openai_list(body)}
@@ -268,17 +257,15 @@ defmodule NovelAgent.Provider.DeepSeek do
   defp http_error_type(_status), do: :provider_internal
 
   @doc "从应用配置构建 state struct。支持环境变量 DEEPSEEK_API_KEY。"
-  @spec from_config() :: t()
-  def from_config(config \\ Application.get_env(:novel_agent, __MODULE__, [])) do
+  @spec from_config(keyword()) :: t()
+  def from_config(config) do
     %__MODULE__{
       api_key: Keyword.get(config, :api_key) || System.get_env("DEEPSEEK_API_KEY"),
       endpoint: Keyword.get(config, :endpoint, @default_endpoint),
       model: Keyword.get(config, :model, @default_model),
-      timeout: Keyword.get(config, :timeout, 300_000),
       # 缺陷九跟进：托管 API，风险低于本地可换模型，但止血阀是系统不变量，
       # 不因单个 provider 风险低就例外——见 InferenceParams moduledoc。
       max_tokens: Keyword.get(config, :max_tokens, 16_000),
-      http_fn: Keyword.get(config, :http_fn, &HTTP.post/3),
       eventsource_fn: Keyword.get(config, :eventsource_fn, &HTTP.post_event_stream/4),
       get_fn: Keyword.get(config, :get_fn, &HTTP.get/2),
       log_fn: Keyword.get(config, :log_fn, &NovelTelemetry.LLMLog.record/5),

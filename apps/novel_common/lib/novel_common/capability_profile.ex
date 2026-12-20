@@ -73,7 +73,7 @@ defmodule NovelCommon.CapabilityProfile do
   显式 `finite_mode` 是否真的覆盖了缺失的必备能力（VS-00L §6.4）。
 
   有限模式必须声明它限制了哪些能力：按 `name` 映射到已知受限集合（no_tools /
-  single_turn / no_streaming / no_structured_output / no_usage / legacy 全量），
+  single_turn / no_streaming / no_structured_output / no_usage），
   或显式给出 `not_supported` 列表。未覆盖缺失项时不是有限模式，必须拒绝路由，
   不允许「加个 finite_mode」成为万能绕过。
   """

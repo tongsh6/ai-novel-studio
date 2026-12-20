@@ -25,6 +25,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
   defp provider_ctx(provider) do
     %{
       provider_name: provider,
+      timeout_policy: NovelAgent.Provider.TimeoutPolicy.resolve(provider, [], env: %{}),
       model_name: "fixture-model",
       provider_call_ref: "pcall_stream_tool_test",
       provider_run_id: "prun_stream_tool_test",
@@ -110,7 +111,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
       api_key: "sk-test",
       endpoint: "https://example.invalid/v1",
       model: "fixture-model",
-      timeout: 100,
       eventsource_fn: eventsource,
       log_fn: fn vendor, url, body, log_result, started ->
         send(parent, {:llm_log, vendor, url, body, log_result, started})
@@ -245,7 +245,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     state = %Anthropic{
       api_key: "sk-ant-test",
       model: "claude-fixture",
-      timeout: 100,
       eventsource_fn: eventsource,
       log_fn: fn vendor, url, body, log_result, started ->
         send(parent, {:llm_log, vendor, url, body, log_result, started})
@@ -470,7 +469,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
           api_key: "fixture",
           endpoint: "http://127.0.0.1:#{port}/v1",
           model: "fixture-model",
-          timeout: 2_000,
           log_fn: nil
         }
 
@@ -703,7 +701,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
             api_key: "fixture",
             endpoint: "https://example.invalid/v1",
             model: "fixture-model",
-            timeout: 100,
             log_fn: nil,
             eventsource_fn: eventsource
           }
@@ -712,7 +709,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
           %Anthropic{
             api_key: "fixture",
             model: "fixture-model",
-            timeout: 100,
             log_fn: nil,
             eventsource_fn: eventsource
           }
@@ -753,7 +749,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
       api_key: "sk-test",
       endpoint: "https://example.invalid/v1",
       model: "fixture-model",
-      timeout: 100,
       eventsource_fn: eventsource,
       log_fn: nil
     }
@@ -787,7 +782,6 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
       api_key: "sk-test",
       endpoint: "https://example.invalid/v1",
       model: "fixture-model",
-      timeout: 100,
       eventsource_fn: eventsource,
       log_fn: nil
     }

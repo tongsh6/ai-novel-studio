@@ -80,7 +80,6 @@ defmodule NovelAgent.Provider.OpenAICompatible do
         :api_key,
         :endpoint,
         :model,
-        :timeout,
         :max_tokens,
         :http_fn,
         :eventsource_fn,
@@ -96,7 +95,6 @@ defmodule NovelAgent.Provider.OpenAICompatible do
               api_key: String.t() | nil,
               endpoint: String.t(),
               model: String.t() | nil,
-              timeout: pos_integer(),
               max_tokens: pos_integer() | nil,
               http_fn: (String.t(), map(), keyword() -> HTTP.http_result()) | nil,
               eventsource_fn:
@@ -134,7 +132,7 @@ defmodule NovelAgent.Provider.OpenAICompatible do
       本 adapter 在当前 state（含 wire_api/model）下真实可证的传输能力。
 
       来源是共享传输实现本身：Chat Completions wire 支持流式、原生工具与 usage；
-      Responses wire 当前只提供非流式真实传输，因此 streaming 如实为 false。
+      Responses 同样通过 SSE 传输文本、工具调用和用量。
       """
       @impl true
       def capabilities(state), do: OpenAICompatible.capabilities(oac_meta(), state)
@@ -145,12 +143,11 @@ defmodule NovelAgent.Provider.OpenAICompatible do
 
       @doc "从应用配置构建 state struct，可经 `:env_key` 从环境变量回退读取 API Key。"
       @spec from_config(keyword()) :: t()
-      def from_config(config \\ Application.get_env(:novel_agent, __MODULE__, [])) do
+      def from_config(config) do
         %__MODULE__{
           api_key: Keyword.get(config, :api_key) || OpenAICompatible.env(@oac_env_key),
           endpoint: Keyword.get(config, :endpoint, @oac_default_endpoint),
           model: Keyword.get(config, :model, @oac_default_model),
-          timeout: Keyword.get(config, :timeout, 300_000),
           # 缺陷九跟进（2026-07-20）：托管 API 矩阵，风险低于本地可换模型，但止血阀
           # 是系统不变量——见 InferenceParams moduledoc、NovelAgent.Provider.DeepSeek
           # 同名字段。
@@ -212,10 +209,16 @@ defmodule NovelAgent.Provider.OpenAICompatible do
   def normalize_wire_api(_value), do: :chat_completions
 
   @doc false
-  @spec execute(meta(), struct(), String.t() | nil, term(), term(), AdapterExecution.context()) ::
+  @spec execute(
+          meta(),
+          struct(),
+          String.t() | nil,
+          RequestIR.t(),
+          term(),
+          AdapterExecution.context()
+        ) ::
           AdapterExecution.execution_result()
-  def execute(meta, %{api_key: key} = state, _model, prompt, params, ctx)
-      when is_binary(prompt) or is_list(prompt) or is_map(prompt) do
+  def execute(meta, %{api_key: key} = state, _model, %RequestIR{} = prompt, params, ctx) do
     case auth_headers(meta, key) do
       {:ok, headers} ->
         case normalize_wire_api(Map.get(state, :wire_api)) do
@@ -232,28 +235,18 @@ defmodule NovelAgent.Provider.OpenAICompatible do
     end
   end
 
-  def execute(meta, _state, _model, _prompt, _params, ctx) do
-    missing_key_error(meta)
-    |> AdapterExecution.materialize_not_dispatched(ctx)
-  end
-
   # B71 R2：工具调用不再隐式选择非流式——Chat Completions 的 tool_calls 同样走
   # SSE 流式传输，由 adapter-owned decoder 无损累积参数后在结束时归一。
   defp execute_chat(meta, state, headers, prompt, params, ctx) do
     body =
       state
-      |> request_body(prompt, params, true)
+      |> request_body(prompt, params)
       |> maybe_thinking(meta, state)
       |> put_stream_usage_options()
 
     url = endpoint_url(state.endpoint)
 
-    # B22：流式请求只设"最长静默窗口"（有数据就续命），总时长兜底默认关闭。
-    request_opts = [
-      headers: headers,
-      receive_timeout: TimeoutPolicy.response_timeout(ctx, state.timeout),
-      connect_timeout: TimeoutPolicy.connect_timeout(ctx, 15_000)
-    ]
+    request_opts = [headers: headers]
 
     OpenAICompatibleStream.execute(meta, state, url, body, request_opts, ctx)
   end
@@ -267,21 +260,17 @@ defmodule NovelAgent.Provider.OpenAICompatible do
   # https://api-docs.deepseek.com/api/create-chat-completion），LM Studio 按 OpenAI
   # 兼容协议接受该字段。项目没有任何 provider 级「不支持 stream_options」的可证事实
   # （capabilities/2 只声明必备能力，descriptor 只描述配置），因此对所有 Chat wire
-  # 流式请求统一声明；非流式 complete 路径不发送。
+  # 流式请求统一声明。
   defp put_stream_usage_options(body),
     do: Map.put(body, :stream_options, %{include_usage: true})
 
   # B71 R2：Responses wire 走真实 SSE 流式传输（stream: true）。取消/静默/总时长
   # 与 Chat/Anthropic 共用 SSEStream 生命周期；输出事实由 ResponsesStream/ResponsesWire 归一。
   defp execute_responses(meta, state, headers, prompt, params, ctx) do
-    body = responses_request_body(state, prompt, params, true)
+    body = responses_request_body(state, prompt, params)
     url = responses_url(state.endpoint)
 
-    request_opts = [
-      headers: headers,
-      receive_timeout: TimeoutPolicy.response_timeout(ctx, state.timeout),
-      connect_timeout: TimeoutPolicy.connect_timeout(ctx, 15_000)
-    ]
+    request_opts = [headers: headers]
 
     ResponsesStream.execute(meta, state, url, body, request_opts, ctx)
   end
@@ -322,7 +311,7 @@ defmodule NovelAgent.Provider.OpenAICompatible do
     url = models_url(state.endpoint)
     get = state.get_fn || (&HTTP.get/2)
 
-    get.(url, headers: headers, receive_timeout: TimeoutPolicy.probe_timeout(state.timeout))
+    get.(url, headers: headers, receive_timeout: TimeoutPolicy.probe_timeout())
     |> models_result(meta)
   end
 
@@ -367,12 +356,12 @@ defmodule NovelAgent.Provider.OpenAICompatible do
   end
 
   # canonical IR → Responses API body：system 进 instructions、消息/工具调用按原生
-  # input items 投影（VS-00L §6.3/§19.1）。Responses SSE 由 R2 承接，当前显式非流式。
-  defp responses_request_body(state, %RequestIR{} = ir, params, stream?) do
+  # input items 投影（VS-00L §6.3/§19.1）。
+  defp responses_request_body(state, %RequestIR{} = ir, params) do
     {:ok, projected} = Projection.project(ir, "responses_api")
 
     projected
-    |> Map.put(:stream, stream?)
+    |> Map.put(:stream, true)
     |> maybe_put_model(state.model)
     |> responses_max_output_tokens(state.max_tokens, Map.get(params, :max_tokens))
     |> maybe_put_response_param(Map.get(params, :temperature), :temperature)
@@ -390,11 +379,11 @@ defmodule NovelAgent.Provider.OpenAICompatible do
 
   defp responses_max_output_tokens(body, _default, _max), do: body
 
-  defp request_body(state, %RequestIR{} = ir, params, stream?) do
+  defp request_body(state, %RequestIR{} = ir, params) do
     {:ok, projected} = Projection.project(ir, "chat_completions")
 
     projected
-    |> Map.put(:stream, stream?)
+    |> Map.put(:stream, true)
     |> Map.put(:max_tokens, state.max_tokens)
     |> maybe_put_model(state.model)
     |> HTTP.apply_params(params)

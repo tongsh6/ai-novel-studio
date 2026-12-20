@@ -20,16 +20,6 @@ config :dialyxir,
   plt_local_path: "priv/plts",
   plt_core_path: "priv/plts"
 
-# Provider Gateway — 开发环境
-# 默认使用 LM Studio 本地推理。LLM 不可用时直接报错，不做降级
-llm_timeout_ms = System.get_env("NOVEL_LLM_TIMEOUT_MS", "300000") |> String.to_integer()
-
-anthropic_timeout_ms =
-  System.get_env("NOVEL_ANTHROPIC_TIMEOUT_MS", "#{llm_timeout_ms}") |> String.to_integer()
-
-deepseek_timeout_ms =
-  System.get_env("NOVEL_DEEPSEEK_TIMEOUT_MS", "#{llm_timeout_ms}") |> String.to_integer()
-
 # 本地默认 provider：Strata App 管理的统一推理后台（唯一一套，127.0.0.1:47831/v1）。
 # 可经 NOVEL_PROVIDER_DEFAULT 覆盖（如 lmstudio / deepseek）；模型由 Strata App
 # 管理，端点/思考仍由各 provider 配置的 NOVEL_* env 覆盖。LM Studio 配置保留为
@@ -79,16 +69,13 @@ config :novel_agent, NovelAgent.Provider.Splash,
 
 # 可选：Anthropic Claude API（需设置 ANTHROPIC_API_KEY 环境变量）
 # 切换到云端 provider 时，只需修改 :provider → default: :anthropic
-config :novel_agent, NovelAgent.Provider.Anthropic,
-  model: "claude-sonnet-4-6",
-  timeout: anthropic_timeout_ms
+config :novel_agent, NovelAgent.Provider.Anthropic, model: "claude-sonnet-4-6"
 
 # 可选：DeepSeek API（需设置 DEEPSEEK_API_KEY 或 NOVEL_DEEPSEEK_API_KEY）
 # 切换到 DeepSeek 时，只需修改 :provider → default: :deepseek
 config :novel_agent, NovelAgent.Provider.DeepSeek,
   endpoint: System.get_env("NOVEL_DEEPSEEK_ENDPOINT", "https://api.deepseek.com"),
   model: System.get_env("NOVEL_DEEPSEEK_MODEL", "deepseek-v4-flash"),
-  timeout: deepseek_timeout_ms,
   thinking: System.get_env("NOVEL_DEEPSEEK_THINKING", "disabled"),
   reasoning_effort: System.get_env("NOVEL_DEEPSEEK_REASONING_EFFORT")
 

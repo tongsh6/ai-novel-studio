@@ -31,7 +31,7 @@ defmodule NovelAgent.Provider.OpenAI do
 
   @impl true
   def request_capacity(
-        %__MODULE__{endpoint: endpoint, model: model, http_fn: post} = state,
+        %__MODULE__{endpoint: endpoint, model: model, http_fn: post},
         "responses_api",
         %{model: model} = body,
         opts
@@ -45,7 +45,7 @@ defmodule NovelAgent.Provider.OpenAI do
           post.(
             base <> "/responses/input_tokens",
             input,
-            RequestCapacity.probe_options(state, opts)
+            RequestCapacity.probe_options(opts)
           )
           |> RequestCapacity.reported_count(:estimate)
 

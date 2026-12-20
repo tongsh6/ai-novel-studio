@@ -50,7 +50,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "k",
         model: "c",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -131,7 +130,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "test-key",
         model: "claude-sonnet-4-6",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -223,7 +221,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "sk-ant-secret",
         model: "claude-sonnet-4-6",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -278,7 +275,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: nil,
         model: "claude-sonnet-4-6",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -312,7 +308,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "sk-ant-secret",
         model: "claude-sonnet-4-6",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -377,7 +372,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "sk-ant-secret",
         model: "claude-sonnet-4-6",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -389,22 +383,13 @@ defmodule NovelAgent.Provider.AnthropicTest do
           projection: %{tool_choice: "judgment_decision"}
         )
 
-      policy = %TimeoutPolicy{
-        provider: :anthropic,
-        profile: :hosted,
-        connect_ms: 15_000,
-        response_ms: 300_000,
-        non_stream_ms: 1_234_000,
-        deadline_ms: nil
-      }
-
       assert {:ok, %{result: result}} =
                Anthropic.execute(
                  state,
                  nil,
                  TestRequestIR.selected(ir(prompt)),
                  %InferenceParams{},
-                 provider_ctx(timeout_policy: policy)
+                 provider_ctx()
                )
 
       assert [%{"name" => "judgment_decision"}] = result.tool_calls
@@ -414,18 +399,16 @@ defmodule NovelAgent.Provider.AnthropicTest do
     end
   end
 
-  defp provider_ctx(overrides \\ []) do
-    Map.merge(
-      %{
-        provider_name: :anthropic,
-        model_name: "claude-sonnet-4-6",
-        provider_call_ref: "pcall_anthropic_test",
-        provider_run_id: "prun_anthropic_test",
-        purpose: :conversation,
-        owner_refs: %{}
-      },
-      Map.new(overrides)
-    )
+  defp provider_ctx do
+    %{
+      provider_name: :anthropic,
+      timeout_policy: TimeoutPolicy.resolve(:anthropic, [], env: %{}),
+      model_name: "claude-sonnet-4-6",
+      provider_call_ref: "pcall_anthropic_test",
+      provider_run_id: "prun_anthropic_test",
+      purpose: :conversation,
+      owner_refs: %{}
+    }
   end
 
   defp anthropic_sse(event, payload) do
@@ -439,7 +422,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "test",
         model: "fixture",
-        timeout: 100,
         log_fn: nil,
         http_fn: fn _, _, _ ->
           send(parent, :invalid_history_sent)
@@ -494,7 +476,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
       state = %Anthropic{
         api_key: "k",
         model: "c",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }

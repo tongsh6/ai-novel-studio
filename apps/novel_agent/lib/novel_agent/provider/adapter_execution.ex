@@ -32,7 +32,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
           optional(:event_sink) => (execution_result() -> term()) | nil,
           optional(:system_identity_ref) => map() | nil,
           optional(:finite_mode) => map() | nil,
-          optional(:timeout_policy) => TimeoutPolicy.t() | nil
+          required(:timeout_policy) => TimeoutPolicy.t()
         }
 
   @type execution_success :: %{

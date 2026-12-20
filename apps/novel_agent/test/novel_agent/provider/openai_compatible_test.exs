@@ -65,7 +65,6 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         api_key: "test-key",
         endpoint: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -120,7 +119,6 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         api_key: "sk-secret",
         endpoint: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -166,7 +164,6 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         api_key: nil,
         endpoint: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -201,7 +198,6 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         api_key: "sk-secret",
         endpoint: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -253,7 +249,6 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
         api_key: "sk-secret",
         endpoint: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
-        timeout: 100,
         get_fn: get
       }
 
@@ -268,6 +263,7 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
   defp provider_ctx(provider) do
     %{
       provider_name: provider,
+      timeout_policy: NovelAgent.Provider.TimeoutPolicy.resolve(provider, [], env: %{}),
       model_name: "gpt-4o-mini",
       provider_call_ref: "pcall_openai_compatible_test",
       provider_run_id: "prun_openai_compatible_test",

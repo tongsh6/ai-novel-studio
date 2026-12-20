@@ -21,25 +21,12 @@ config :novel_telemetry,
 config :logger, level: :info
 
 # Provider Gateway — 生产/预发布环境
-#
-# B22（2026-10-22 作者拍板）：本地 provider 不再配置总时长 timeout；存活判定由
-# NovelAgent.Provider.TimeoutPolicy 统一解析（流式 = 最长 wire 静默窗口，总时长
-# 兜底默认关闭）。云端 legacy timeout 仅作静默窗口/非流式等待兜底。
-llm_timeout_ms = System.get_env("NOVEL_LLM_TIMEOUT_MS", "300000") |> String.to_integer()
-
-anthropic_timeout_ms =
-  System.get_env("NOVEL_ANTHROPIC_TIMEOUT_MS", "#{llm_timeout_ms}") |> String.to_integer()
-
-deepseek_timeout_ms =
-  System.get_env("NOVEL_DEEPSEEK_TIMEOUT_MS", "#{llm_timeout_ms}") |> String.to_integer()
-
 config :novel_agent, :provider,
   default: System.get_env("NOVEL_PROVIDER_DEFAULT", "lmstudio") |> String.to_atom()
 
 config :novel_agent, NovelAgent.Provider.Anthropic,
   api_key: System.get_env("NOVEL_ANTHROPIC_API_KEY"),
-  model: System.get_env("NOVEL_ANTHROPIC_MODEL", "claude-sonnet-4-6"),
-  timeout: anthropic_timeout_ms
+  model: System.get_env("NOVEL_ANTHROPIC_MODEL", "claude-sonnet-4-6")
 
 config :novel_agent, NovelAgent.Provider.LMStudio,
   endpoint: System.get_env("NOVEL_LMSTUDIO_ENDPOINT", "http://localhost:1234/v1"),
@@ -76,7 +63,6 @@ config :novel_agent, NovelAgent.Provider.DeepSeek,
   api_key: System.get_env("NOVEL_DEEPSEEK_API_KEY"),
   endpoint: System.get_env("NOVEL_DEEPSEEK_ENDPOINT", "https://api.deepseek.com"),
   model: System.get_env("NOVEL_DEEPSEEK_MODEL", "deepseek-v4-flash"),
-  timeout: deepseek_timeout_ms,
   thinking: System.get_env("NOVEL_DEEPSEEK_THINKING", "disabled"),
   reasoning_effort: System.get_env("NOVEL_DEEPSEEK_REASONING_EFFORT")
 

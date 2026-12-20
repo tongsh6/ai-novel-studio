@@ -5,7 +5,7 @@ defmodule NovelAgent.Provider.ResponsesStream do
   Responses SSE 同时承载正文增量、工具参数增量、output item 生命周期与
   `response.completed` 终止事实。取消/静默窗口/总时长/终止物化统一由
   `NovelAgent.Provider.SSEStream` 负责；本模块只绑定 Responses decoder，
-  最终事实由 `NovelAgent.Provider.ResponsesWire` 与非流式响应共用同一解析。
+  最终输出由 `NovelAgent.Provider.ResponsesWire` 解析。
   """
 
   alias NovelAgent.Provider.AdapterExecution

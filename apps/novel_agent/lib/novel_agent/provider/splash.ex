@@ -49,14 +49,14 @@ defmodule NovelAgent.Provider.Splash do
 
   @impl true
   def request_capacity(
-        %__MODULE__{model: model, endpoint: endpoint, get_fn: get, http_fn: post} = state,
+        %__MODULE__{model: model, endpoint: endpoint, get_fn: get, http_fn: post},
         "chat_completions",
         %{model: model} = body,
         request_opts
       )
       when is_binary(model) and model != "" and is_function(get, 2) and is_function(post, 3) do
     base = String.trim_trailing(endpoint, "/")
-    opts = RequestCapacity.probe_options(state, request_opts)
+    opts = RequestCapacity.probe_options(request_opts)
 
     entry = get.(base <> "/models", opts) |> RequestCapacity.model_entry(model)
 

@@ -24,6 +24,8 @@ defmodule NovelAgent.Provider.HTTPTest do
 
     ctx = %{
       provider_name: :openai,
+      timeout_policy:
+        NovelAgent.Provider.TimeoutPolicy.resolve(:openai, [response_timeout: 30_000], env: %{}),
       model_name: "fixture",
       provider_call_ref: "pcall_cancel_audit",
       provider_run_id: "prun_cancel_audit",
@@ -48,7 +50,7 @@ defmodule NovelAgent.Provider.HTTPTest do
                 ctx: ctx,
                 body: body,
                 url: server.url,
-                request_opts: [receive_timeout: 30_000],
+                request_opts: [],
                 provider: "openai",
                 label: "fixture",
                 log_vendor: "openai"
@@ -282,6 +284,8 @@ defmodule NovelAgent.Provider.HTTPTest do
       model_name: "fixture",
       provider_call_ref: "pcall_usage",
       provider_run_id: "prun_usage",
+      timeout_policy:
+        NovelAgent.Provider.TimeoutPolicy.resolve(:openai, [response_timeout: timeout], env: %{}),
       purpose: :conversation,
       owner_refs: %{},
       cancellation_token: token,
@@ -290,11 +294,11 @@ defmodule NovelAgent.Provider.HTTPTest do
 
     SSEStream.execute(
       %{
-        state: %{model: "fixture", log_fn: log, eventsource_fn: source, timeout: timeout},
+        state: %{model: "fixture", log_fn: log, eventsource_fn: source},
         ctx: ctx,
         body: %{"messages" => [%{"role" => "user", "content" => "原请求"}], "stream" => true},
         url: url,
-        request_opts: [receive_timeout: timeout],
+        request_opts: [],
         provider: "openai",
         label: "fixture",
         log_vendor: "openai"

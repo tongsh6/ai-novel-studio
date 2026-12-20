@@ -21,7 +21,6 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
       api_key: "sk-test",
       endpoint: "https://api.openai.com/v1",
       model: "gpt-5-fixture",
-      timeout: 100,
       log_fn: nil,
       http_fn: fn
         "https://api.openai.com/v1/responses/input_tokens", _body, _opts ->
@@ -40,6 +39,7 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
   defp provider_ctx do
     %{
       provider_name: :openai,
+      timeout_policy: NovelAgent.Provider.TimeoutPolicy.resolve(:openai, [], env: %{}),
       model_name: "gpt-5-fixture",
       provider_call_ref: "pcall_responses_stream_test",
       provider_run_id: "prun_responses_stream_test",

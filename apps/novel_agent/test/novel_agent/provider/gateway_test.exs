@@ -1089,8 +1089,8 @@ defmodule NovelAgent.Provider.GatewayTest do
       old_deepseek = Application.get_env(:novel_agent, NovelAgent.Provider.DeepSeek)
       test_pid = self()
 
-      mock = fn _url, body, _opts, on_data ->
-        send(test_pid, {:deepseek_body, body})
+      mock = fn _url, body, opts, on_data ->
+        send(test_pid, {:deepseek_body, body, opts[:receive_timeout]})
 
         on_data.(sse_delta("deepseek ", "deepseek-v4-flash"))
         on_data.(sse_delta("ok", "deepseek-v4-flash", %{}))
@@ -1106,7 +1106,7 @@ defmodule NovelAgent.Provider.GatewayTest do
         api_key: "key",
         endpoint: "https://api.deepseek.com",
         model: "deepseek-v4-flash",
-        timeout: 100,
+        response_timeout: 100,
         eventsource_fn: mock,
         log_fn: nil
       )
@@ -1115,7 +1115,7 @@ defmodule NovelAgent.Provider.GatewayTest do
         assert {:ok, %{result: %{content: "deepseek ok"}}} =
                  Gateway.execute(TestRequestIR.selected(op_ir("hello")))
 
-        assert_receive {:deepseek_body, body}
+        assert_receive {:deepseek_body, body, 100}
         assert body.model == "deepseek-v4-flash"
         assert body.stream == true
 

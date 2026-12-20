@@ -19,9 +19,7 @@ defmodule NovelAgent.Provider.LMStudio do
   defstruct [
     :endpoint,
     :model,
-    :timeout,
     :max_tokens,
-    :http_fn,
     :eventsource_fn,
     :get_fn,
     :log_fn,
@@ -29,7 +27,6 @@ defmodule NovelAgent.Provider.LMStudio do
     :reasoning_effort
   ]
 
-  @type http_fn :: (String.t(), map(), keyword() -> {:ok, integer(), map()} | {:error, atom()})
   @type eventsource_fn ::
           (String.t(), map(), keyword(), (binary() -> term()) -> HTTP.event_stream_result())
   @type get_fn :: (String.t(), keyword() -> HTTP.http_result())
@@ -38,9 +35,7 @@ defmodule NovelAgent.Provider.LMStudio do
   @type t :: %__MODULE__{
           endpoint: String.t(),
           model: String.t(),
-          timeout: pos_integer(),
           max_tokens: pos_integer() | nil,
-          http_fn: http_fn(),
           eventsource_fn: eventsource_fn(),
           get_fn: get_fn(),
           log_fn: log_fn(),
@@ -50,21 +45,15 @@ defmodule NovelAgent.Provider.LMStudio do
 
   @impl true
   # B71 R2：工具调用不再隐式选择非流式——tool_calls 同样走 SSE 流式传输。
-  def execute(%__MODULE__{endpoint: endpoint} = state, _model, prompt, params, ctx)
-      when (is_binary(prompt) or is_list(prompt) or is_map(prompt)) and not is_nil(endpoint) do
-    body = request_body(state, prompt, params, true)
+  def execute(%__MODULE__{endpoint: endpoint} = state, _model, %RequestIR{} = prompt, params, ctx)
+      when not is_nil(endpoint) do
+    body = request_body(state, prompt, params)
     url = Path.join(endpoint, "chat/completions")
 
-    # B22：流式只设"最长静默窗口"；总时长兜底默认关闭（见 TimeoutPolicy）。
-    request_opts = [
-      receive_timeout: TimeoutPolicy.response_timeout(ctx, state.timeout),
-      connect_timeout: TimeoutPolicy.connect_timeout(ctx, 15_000)
-    ]
-
-    OpenAICompatibleStream.execute(stream_meta(), state, url, body, request_opts, ctx)
+    OpenAICompatibleStream.execute(stream_meta(), state, url, body, [], ctx)
   end
 
-  def execute(%__MODULE__{}, _model, _prompt, _params, ctx) do
+  def execute(%__MODULE__{}, _model, %RequestIR{}, _params, ctx) do
     err = UpstreamError.new(:provider_internal, "LM Studio endpoint not configured", name())
 
     err
@@ -74,12 +63,12 @@ defmodule NovelAgent.Provider.LMStudio do
 
   # ── response handlers ────────────────────────
 
-  defp request_body(state, %RequestIR{} = ir, params, stream?) do
+  defp request_body(state, %RequestIR{} = ir, params) do
     {:ok, projected} = Projection.project(ir, "chat_completions")
 
     projected
     |> Map.put(:model, state.model)
-    |> Map.put(:stream, stream?)
+    |> Map.put(:stream, true)
     |> Map.put(:max_tokens, state.max_tokens)
     |> HTTP.apply_params(params)
     |> maybe_reasoning_effort(state.reasoning_effort)
@@ -131,12 +120,12 @@ defmodule NovelAgent.Provider.LMStudio do
   def projection_target(_state), do: "chat_completions"
 
   @impl true
-  def health_check(%__MODULE__{endpoint: endpoint, timeout: timeout, get_fn: get})
+  def health_check(%__MODULE__{endpoint: endpoint, get_fn: get})
       when is_binary(endpoint) and endpoint != "" do
     url = Path.join(endpoint, "models")
     get = get || (&HTTP.get/2)
 
-    case get.(url, receive_timeout: TimeoutPolicy.probe_timeout(timeout)) do
+    case get.(url, receive_timeout: TimeoutPolicy.probe_timeout()) do
       {:ok, status, _body} when status in 200..299 -> :ok
       {:error, reason, _status, msg} -> {:error, health_error(reason, msg)}
     end
@@ -146,12 +135,12 @@ defmodule NovelAgent.Provider.LMStudio do
     do: {:error, %{message: "LM Studio endpoint 未配置", type: :config_error}}
 
   @impl true
-  def list_models(%__MODULE__{endpoint: endpoint, timeout: timeout, get_fn: get})
+  def list_models(%__MODULE__{endpoint: endpoint, get_fn: get})
       when is_binary(endpoint) and endpoint != "" do
     url = Path.join(endpoint, "models")
     get = get || (&HTTP.get/2)
 
-    case get.(url, receive_timeout: TimeoutPolicy.probe_timeout(timeout)) do
+    case get.(url, receive_timeout: TimeoutPolicy.probe_timeout()) do
       {:ok, _status, body} ->
         {:ok, models_from_openai_list(body)}
 
@@ -167,17 +156,15 @@ defmodule NovelAgent.Provider.LMStudio do
     do: {:error, %{message: "LM Studio endpoint 未配置", type: :config_error}}
 
   @doc "从应用配置构建 state struct。"
-  @spec from_config() :: t()
-  def from_config(config \\ Application.get_env(:novel_agent, __MODULE__, [])) do
+  @spec from_config(keyword()) :: t()
+  def from_config(config) do
     %__MODULE__{
       endpoint: Keyword.get(config, :endpoint, "http://localhost:1234/v1"),
       model: Keyword.get(config, :model, "qwen/qwen3.8-27b"),
-      timeout: Keyword.get(config, :timeout, 300_000),
       # 缺陷九跟进（2026-07-20）：本地可换模型，安全上限归这里配置，不归
       # InferenceParams 通用默认值——见该模块 moduledoc。32000 是保守生成值，
       # 换模型/换量化后应按 scripts/probe_run.sh 实测复核。
       max_tokens: Keyword.get(config, :max_tokens, 32_000),
-      http_fn: Keyword.get(config, :http_fn, &HTTP.post/3),
       eventsource_fn: Keyword.get(config, :eventsource_fn, &HTTP.post_event_stream/4),
       get_fn: Keyword.get(config, :get_fn, &HTTP.get/2),
       log_fn: Keyword.get(config, :log_fn, &NovelTelemetry.LLMLog.record/5),

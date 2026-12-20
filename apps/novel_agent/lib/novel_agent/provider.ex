@@ -13,12 +13,6 @@ defmodule NovelAgent.Provider do
   alias NovelAgent.Provider.Result
   alias NovelCommon.RequestIR
 
-  @type message :: %{required(:role) => String.t(), required(:content) => String.t()}
-  @type tool_call :: %{
-          required(:name) => String.t(),
-          required(:arguments) => map(),
-          optional(:id) => String.t()
-        }
   @type request_ir :: RequestIR.t()
   @type model :: String.t()
   @type model_option :: %{

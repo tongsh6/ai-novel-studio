@@ -9,7 +9,7 @@ defmodule NovelAgent.Provider.Anthropic do
       config :novel_agent, NovelAgent.Provider.Anthropic,
         api_key: "sk-ant-...",
         model: "claude-sonnet-4-6",
-        timeout: 300_000
+        response_timeout: 300_000
 
   或通过环境变量 ANTHROPIC_API_KEY 设置。
   """
@@ -28,7 +28,7 @@ defmodule NovelAgent.Provider.Anthropic do
   alias NovelCommon.RequestIR.Projection
   alias NovelFoundation.UpstreamError
 
-  defstruct [:api_key, :model, :timeout, :http_fn, :eventsource_fn, :get_fn, :log_fn]
+  defstruct [:api_key, :model, :http_fn, :eventsource_fn, :get_fn, :log_fn]
 
   @type http_fn :: (String.t(), map(), keyword() -> HTTP.http_result())
   @type eventsource_fn ::
@@ -39,7 +39,6 @@ defmodule NovelAgent.Provider.Anthropic do
   @type t :: %__MODULE__{
           api_key: String.t(),
           model: String.t(),
-          timeout: pos_integer(),
           http_fn: http_fn(),
           eventsource_fn: eventsource_fn(),
           get_fn: get_fn(),
@@ -55,7 +54,7 @@ defmodule NovelAgent.Provider.Anthropic do
     execute_validated(state, key, ir, params, ctx)
   end
 
-  def execute(%__MODULE__{}, _model, _prompt, _params, ctx) do
+  def execute(%__MODULE__{}, _model, %RequestIR{}, _params, ctx) do
     {:error, error} =
       :auth
       |> UpstreamError.new("Anthropic API key 未配置", name())
@@ -67,14 +66,12 @@ defmodule NovelAgent.Provider.Anthropic do
   # B71 R2：工具调用不再隐式选择非流式——tool_use 同样走 Messages SSE 流式传输，
   # 由 adapter-owned decoder 在 content_block_start/delta 中无损累积参数。
   defp execute_validated(state, key, prompt, params, ctx) do
-    case request_body(state, prompt, params, true) do
+    case request_body(state, prompt, params) do
       {:ok, body} ->
         url = Path.join(@api_base, "messages")
 
         request_opts = [
-          headers: [{"x-api-key", key}, {"anthropic-version", @api_version}],
-          receive_timeout: TimeoutPolicy.response_timeout(ctx, state.timeout),
-          connect_timeout: TimeoutPolicy.connect_timeout(ctx, 15_000)
+          headers: [{"x-api-key", key}, {"anthropic-version", @api_version}]
         ]
 
         AnthropicStream.execute(state, url, body, request_opts, ctx)
@@ -90,7 +87,7 @@ defmodule NovelAgent.Provider.Anthropic do
     |> UpstreamError.to_error_tuple()
   end
 
-  defp request_body(state, %RequestIR{} = ir, params, stream?) do
+  defp request_body(state, %RequestIR{} = ir, params) do
     with {:ok, projected} <- Projection.project(ir, "anthropic_messages") do
       # AnthropicMessages 恒返回非空顶层 system（身份前缀 + canonical system），
       # 不再做「可能缺失」的兜底判断。
@@ -104,15 +101,12 @@ defmodule NovelAgent.Provider.Anthropic do
       body =
         body
         |> Map.merge(Map.take(projected, [:tools, :tool_choice]))
-        |> maybe_stream(stream?)
+        |> Map.put(:stream, true)
         |> HTTP.apply_params(params)
 
       {:ok, body}
     end
   end
-
-  defp maybe_stream(body, true), do: Map.put(body, :stream, true)
-  defp maybe_stream(body, false), do: Map.delete(body, :stream)
 
   # CP3：Anthropic 需要显式 cache_control 才启用 prompt cache；最小可缓存长度
   # 以 token 计（通常 ≥1024），这里保守用 4096 字符近似，避免给过短 system
@@ -164,13 +158,13 @@ defmodule NovelAgent.Provider.Anthropic do
 
   @impl true
   def request_capacity(
-        %__MODULE__{model: model, get_fn: get, http_fn: post} = state,
+        %__MODULE__{model: model, get_fn: get, http_fn: post},
         "anthropic_messages",
         %{model: model} = body,
         opts
       )
       when is_binary(model) and model != "" and is_function(get, 2) and is_function(post, 3) do
-    probe_opts = RequestCapacity.probe_options(state, opts)
+    probe_opts = RequestCapacity.probe_options(opts)
     url = @api_base <> "/models/" <> URI.encode(model, &URI.char_unreserved?/1)
 
     limits = model_limits(get.(url, probe_opts), model)
@@ -214,7 +208,7 @@ defmodule NovelAgent.Provider.Anthropic do
 
     case get.(url,
            headers: headers,
-           receive_timeout: TimeoutPolicy.probe_timeout(state.timeout)
+           receive_timeout: TimeoutPolicy.probe_timeout()
          ) do
       {:ok, _status, body} ->
         {:ok, models_from_anthropic_list(body)}
@@ -237,12 +231,11 @@ defmodule NovelAgent.Provider.Anthropic do
     do: {:error, %{message: "Anthropic API key 未配置", type: :unauthorized}}
 
   @doc "从应用配置构建 state struct。支持环境变量 ANTHROPIC_API_KEY。"
-  @spec from_config() :: t()
-  def from_config(config \\ Application.get_env(:novel_agent, __MODULE__, [])) do
+  @spec from_config(keyword()) :: t()
+  def from_config(config) do
     %__MODULE__{
       api_key: Keyword.get(config, :api_key) || System.get_env("ANTHROPIC_API_KEY"),
       model: Keyword.get(config, :model, "claude-sonnet-4-6"),
-      timeout: Keyword.get(config, :timeout, 300_000),
       http_fn: Keyword.get(config, :http_fn, &HTTP.post/3),
       eventsource_fn: Keyword.get(config, :eventsource_fn, &HTTP.post_event_stream/4),
       get_fn: Keyword.get(config, :get_fn, &HTTP.get/2),

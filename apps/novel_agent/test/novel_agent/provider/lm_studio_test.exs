@@ -58,7 +58,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
         %LMStudio{
           endpoint: "http://localhost:9999/v1",
           model: "t",
-          timeout: 100,
           log_fn: nil
         }
         |> capture_stream_body(prompt)
@@ -118,7 +117,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -140,21 +138,19 @@ defmodule NovelAgent.Provider.LMStudioTest do
       assert body.stream == true
       assert [%{role: "system"} | rest] = body.messages
       assert rest == [%{role: "user", content: "prompt"}]
-      assert Keyword.fetch!(opts, :receive_timeout) == 100
+      assert Keyword.fetch!(opts, :receive_timeout) == 900_000
 
       chunk_events = Enum.filter(events, &(&1.event_type == :chunk))
       assert length(chunk_events) == 2
       refute Enum.any?(chunk_events, &Map.has_key?(&1.payload, :content))
     end
 
-    test "B22: keeps a slow-but-progressing stream alive past the legacy timeout" do
+    test "B22: keeps a progressing stream alive without a total deadline" do
       test_pid = self()
 
       eventsource = fn _url, _body, opts, on_data ->
         send(test_pid, {:stream_opts, opts})
 
-        # 三段输出之间有真实停顿，总耗时 > state.timeout（10ms），但旧实现会把它
-        # 当"总时长超时"误杀；B22 只按"无数据静默窗口"判定，数据在流动就不杀。
         for content <- ["一", "二", "三"] do
           Process.sleep(15)
           on_data.(sse_delta(content, "local-model"))
@@ -167,12 +163,11 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 10,
         eventsource_fn: eventsource,
         log_fn: nil
       }
 
-      policy = liveness_policy(response_ms: 600_000, non_stream_ms: 1_800_000, deadline_ms: nil)
+      policy = liveness_policy(response_ms: 600_000, deadline_ms: nil)
 
       assert {:ok, %{result: result}} =
                LMStudio.execute(
@@ -198,7 +193,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -230,7 +224,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -262,7 +255,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -304,7 +296,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
       state = %LMStudio{
         endpoint: "http://localhost/v1",
         model: "local-model",
-        timeout: 100,
         eventsource_fn: eventsource,
         log_fn: nil
       }
@@ -316,7 +307,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
           projection: %{tool_choice: "judgment_decision"}
         )
 
-      policy = liveness_policy(response_ms: 600_000, non_stream_ms: 1_234_000)
+      policy = liveness_policy(response_ms: 600_000)
 
       assert {:ok, %{result: result}} =
                LMStudio.execute(
@@ -334,11 +325,38 @@ defmodule NovelAgent.Provider.LMStudioTest do
     end
   end
 
+  test "local and hosted providers have independent silence windows and deadlines" do
+    env = %{
+      "NOVEL_LOCAL_RESPONSE_TIMEOUT_MS" => "800000",
+      "NOVEL_HOSTED_DEADLINE_TIMEOUT_MS" => "5000",
+      "NOVEL_DEEPSEEK_RESPONSE_TIMEOUT_MS" => "420000"
+    }
+
+    legacy = %{"NOVEL_LMSTUDIO_TIMEOUT_MS" => "10"}
+    assert TimeoutPolicy.resolve(:lmstudio, [timeout: 10], env: legacy).response_ms == 900_000
+
+    local = TimeoutPolicy.resolve(:lmstudio, [], env: env)
+    assert local.response_ms == 800_000
+    assert local.deadline_ms == nil
+
+    hosted = TimeoutPolicy.resolve(:deepseek, [], env: env)
+    assert hosted.response_ms == 420_000
+    assert hosted.deadline_ms == 5_000
+
+    env = %{"NOVEL_LOCAL_DEADLINE_TIMEOUT_MS" => "8000"}
+    assert TimeoutPolicy.resolve(:openai, [], env: env).deadline_ms == nil
+    assert TimeoutPolicy.resolve(:strata, [], env: env).deadline_ms == 8_000
+    assert TimeoutPolicy.resolve(:splash, [deadline_timeout: 0], env: env).deadline_ms == nil
+  end
+
   describe "health_check/1" do
     test "maps connection refused to an author-readable LM Studio message" do
-      get = fn _url, _opts -> {:error, :connection_refused, 0, "tcp connect refused"} end
+      get = fn _url, opts ->
+        assert opts[:receive_timeout] == 15_000
+        {:error, :connection_refused, 0, "tcp connect refused"}
+      end
 
-      state = %LMStudio{endpoint: "http://127.0.0.1:1/v1", timeout: 100, get_fn: get}
+      state = %LMStudio{endpoint: "http://127.0.0.1:1/v1", get_fn: get}
 
       assert {:error, error} = LMStudio.health_check(state)
       assert error.message == "LM Studio 未启动"
@@ -348,7 +366,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
     test "maps timeout to an author-readable LM Studio message" do
       get = fn _url, _opts -> {:error, :timeout, 0, "timeout"} end
 
-      state = %LMStudio{endpoint: "http://127.0.0.1:1/v1", timeout: 100, get_fn: get}
+      state = %LMStudio{endpoint: "http://127.0.0.1:1/v1", get_fn: get}
 
       assert {:error, error} = LMStudio.health_check(state)
       assert error.message == "LM Studio 请求超时"
@@ -360,6 +378,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
     Map.merge(
       %{
         provider_name: :lmstudio,
+        timeout_policy: TimeoutPolicy.resolve(:lmstudio, [], env: %{}),
         model_name: "local-model",
         provider_call_ref: "pcall_lmstudio_stream_test",
         provider_run_id: "prun_lmstudio_stream_test",
@@ -371,17 +390,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
   end
 
   defp liveness_policy(overrides) do
-    struct(
-      %TimeoutPolicy{
-        provider: :lmstudio,
-        profile: :local,
-        connect_ms: 15_000,
-        response_ms: 900_000,
-        non_stream_ms: 1_800_000,
-        deadline_ms: nil
-      },
-      overrides
-    )
+    struct(TimeoutPolicy.resolve(:lmstudio, [], env: %{}), overrides)
   end
 
   defp sse_delta_tool_call(tool_call) do

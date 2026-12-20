@@ -13,11 +13,9 @@ defmodule NovelAgent.Provider.SSEStream do
   - 终止物化：成功 / 解析失败 / provider 显式错误 / 空内容 / 退化内容 / 超时 /
     连接错误，统一错误分类与诊断字段。
 
-  每个 wire 只提供 `decoder` 模块：解析自己的事件帧（文本增量、工具参数增量、
-  usage、provider 错误），并在 `finalize/1` 给出与该 provider 非流式响应一致的
-  content/tool_calls。本模块不解释 provider 私有字段，也不把工具参数增量作为
-  作者可见事件——工具参数在流结束前只作内部增量事实，结束后归一成
-  canonical `Result.tool_calls`（保留 call_id 与 raw_arguments）。
+  各协议的 decoder 解析文本、工具参数、用量和错误帧，流结束后生成
+  `content` 与 `Result.tool_calls`，保留 call_id 和 raw_arguments。
+  作者可见的正文增量由 AuthorProseStream 提取。
   """
 
   alias NovelAgent.Provider.AdapterExecution
@@ -44,7 +42,7 @@ defmodule NovelAgent.Provider.SSEStream do
               {term(), %{text: binary(), activity?: boolean()}}
 
   @doc """
-  归一最终结果，与非流式解析保持同一事实边界：
+  流结束后归一以下事实。
 
   - `content`：作者可见正文（来自 provider done 事实或同一文本增量）；
   - `tool_calls`：canonical 工具调用（call_id 为 canonical id，raw_arguments 保原字节）；
@@ -106,15 +104,19 @@ defmodule NovelAgent.Provider.SSEStream do
   defp execute_uncancelled(opts, decoder, state) do
     %{ctx: ctx, body: body, url: url, request_opts: request_opts} = opts
 
+    %TimeoutPolicy{connect_ms: connect_ms, response_ms: response_ms, deadline_ms: deadline_ms} =
+      ctx.timeout_policy
+
     request_opts =
-      Keyword.put(request_opts, :cancellation_token, Map.get(ctx, :cancellation_token))
+      Keyword.merge(request_opts,
+        connect_timeout: connect_ms,
+        receive_timeout: response_ms,
+        cancellation_token: Map.get(ctx, :cancellation_token)
+      )
 
     started = System.monotonic_time(:millisecond)
     initial_events = AdapterExecution.prepared_events(ctx)
     AdapterExecution.emit_events(ctx, initial_events, :running)
-
-    deadline_ms = TimeoutPolicy.deadline_timeout(ctx)
-    response_ms = TimeoutPolicy.response_timeout(ctx, Map.get(state, :timeout) || 300_000)
 
     {:ok, acc} =
       Agent.start_link(fn ->
@@ -487,7 +489,7 @@ defmodule NovelAgent.Provider.SSEStream do
   # 写作类 Provider 的正文在 JSON 流的 body 字段里：把 decoder 的正文增量喂给
   # AuthorProseStream，只把提取后的正文文本作为作者可见 content delta。与
   # AdapterExecution.text_chunk_events/3（final-only 路径）同一提取事实，
-  # 避免流式/非流式两条预览语义分叉。非 author 用途不提取、不携带该字段。
+  # 仅作者可见的生成提取正文预览。
   defp maybe_author_content_delta(%{content_visibility: :author}, content_stream, content) do
     AuthorProseStream.feed(content_stream, content)
   end

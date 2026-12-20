@@ -452,7 +452,7 @@ defmodule NovelAgent.Provider.Gateway do
     case Map.fetch(provider_modules(), provider_name) do
       {:ok, module} ->
         config = merged_config(provider_name, module, [], [])
-        selected = model || Keyword.get(opts, :model) || purpose_route_model(config, opts)
+        selected = model || purpose_route_model(config, opts)
         config = execution_model_config(config, selected)
         state = state_from_config(module, config)
 
@@ -477,12 +477,7 @@ defmodule NovelAgent.Provider.Gateway do
     end
   end
 
-  defp execution_model_config(config, nil) do
-    # 显式 nil 是本地后台自行选择模型，不能把日志占位值写入 HTTP。
-    inherited_model = Application.get_env(:novel_agent, :provider, [])[:model]
-    if inherited_model, do: Keyword.put_new(config, :model, inherited_model), else: config
-  end
-
+  defp execution_model_config(config, nil), do: config
   defp execution_model_config(config, model), do: Keyword.put(config, :model, model)
 
   defp route_model_name({:ok, route}), do: route.model_name
@@ -733,12 +728,8 @@ defmodule NovelAgent.Provider.Gateway do
   end
 
   defp state_from_config(module, config) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :from_config, 0) do
-      if function_exported?(module, :from_config, 1) do
-        module.from_config(config)
-      else
-        module.from_config()
-      end
+    if Code.ensure_loaded?(module) and function_exported?(module, :from_config, 1) do
+      module.from_config(config)
     else
       module.__struct__()
     end

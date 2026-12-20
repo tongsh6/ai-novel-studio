@@ -756,52 +756,31 @@ provider 之后，建议继续：
 
 因此冻结原则：**只要模型还在稳定出字就不杀**。总时长不承担默认控制；「该停不停」由 token 预算兜住（§25.4），「是否还活着」由「多久没有 wire data」承担（§25.2）。
 
-### 25.2 三层时钟 + 可选总时长兜底
+### 25.2 流式生成和探测的时限
 
-| 时钟 | 语义 | 默认 | 由谁执行 |
+Chat Completions、Anthropic Messages 和 Responses 的正文与工具调用均经 SSE 生成。Gateway 用本次选定的供应商配置解析时限，`SSEStream` 用同一份策略设置 HTTP 参数并记录诊断。适配器只传协议所需的请求头。
+
+| 字段 | 控制范围 | 默认值 |
+|---|---|---|
+| `connect_ms` | 建立连接 | 15 秒 |
+| `response_ms` | 等首包、相邻两次收到数据的间隔 | 本地 900 秒，云端 300 秒 |
+| `deadline_ms` | 可选的生成总时限 | 关闭 |
+
+正文、思考增量或保活数据到达后，静默窗口重新计时。健康检查、模型列表和容量探测使用独立的 15 秒响应窗口。
+
+### 25.3 配置优先级
+
+`TimeoutPolicy.resolve/3` 将 LM Studio、Strata 和 Splash 归入 `LOCAL`，其余归入 `HOSTED`。每次只读取所属分组。表中环境变量的 `<PROVIDER>` 使用供应商名称大写形式，如 `LMSTUDIO`。单位均为毫秒。
+
+| 优先级 | 连接 | 静默 | 总时限 |
 |---|---|---|---|
-| `connect_ms` | TCP/TLS 连接建立 | 15_000 | Req `connect_options` |
-| `response_ms` | 流式请求两次 wire data 之间的最长静默（等首包 / 等下一块） | local 900_000；hosted = legacy `timeout`（默认 300_000） | Req `receive_timeout`（流式） |
-| `non_stream_ms` | 非流式请求（工具调用等无中间进展可观测）等待完整响应 | local 1_800_000；hosted = legacy `timeout`（默认 300_000） | Req `receive_timeout`（非流式） |
-| `deadline_ms` | 可选总挂钟兜底；`nil` = 不启用（默认） | `nil` | 流式 adapter 应用层判定 |
+| 1 供应商配置 | `connect_timeout` | `response_timeout` | `deadline_timeout` |
+| 2 供应商环境变量 | `NOVEL_<PROVIDER>_CONNECT_TIMEOUT_MS` | `NOVEL_<PROVIDER>_RESPONSE_TIMEOUT_MS` | `NOVEL_<PROVIDER>_DEADLINE_TIMEOUT_MS` |
+| 3 所属分组环境变量 | 使用默认值 | `NOVEL_<GROUP>_RESPONSE_TIMEOUT_MS` | `NOVEL_<GROUP>_DEADLINE_TIMEOUT_MS` |
 
-- `response_ms` 是「多久没数据算挂死」的异常检测窗口，不是业务时限：只要还有任何 wire data（正文 delta、思考 delta、keepalive 等）到达，窗口就重新计时，调用继续。流式首字节之前的排队 / 预填充 / 思考都在这同一个窗口内等待。
-- `non_stream_ms` 单独存在，因为非流式请求没有可观测的中间进展，无法像流式那样把「无数据」与「无进展」分开。
-- `deadline_ms` 默认关闭，只用于部署侧强制限流或测试；未显式配置时不存在（不杀）。
-- 健康检查 / 模型列表等轻量探测使用固定短窗（15s 上限；legacy 值更短时尊重 legacy），避免 UI 被长 timeout 拖住。
-- 非流式工具调用路径（OpenAI 兼容 / LM Studio / DeepSeek / Anthropic）统一使用 `non_stream_ms`；Anthropic 的 tool-call 经 `do_complete/4` 接收 policy 注入的等待窗口。response 与 non_stream 两个窗口都不能兼任「单次调用总时长」。
+总时限可用 `0`、`off` 或 `disabled` 显式关闭，优先于分组设置。未配置时使用 §25.2 的默认值。
 
-### 25.3 Profile、解析顺序与配置旋钮
-
-Profile：`local` = `:lmstudio` / `:strata` / `:splash`（同一套本机推理后端）；`hosted` = 其余所有 provider。
-
-解析优先级（`NovelAgent.Provider.TimeoutPolicy.resolve/2` 是唯一真源）：
-
-`response_ms` / `non_stream_ms`：
-
-1. provider 配置显式 `response_timeout:` / `non_stream_timeout:`
-2. env `NOVEL_<PROVIDER>_RESPONSE_TIMEOUT_MS` / `NOVEL_<PROVIDER>_NON_STREAM_TIMEOUT_MS`
-3. profile 组 env：local 用 `NOVEL_LOCAL_RESPONSE_TIMEOUT_MS` / `NOVEL_LOCAL_NON_STREAM_TIMEOUT_MS`；hosted 用 `NOVEL_HOSTED_RESPONSE_TIMEOUT_MS` / `NOVEL_HOSTED_NON_STREAM_TIMEOUT_MS`
-4. legacy env `NOVEL_<PROVIDER>_TIMEOUT_MS`（B22 前是单次调用总时长；现在同时作为 response / non_stream 兜底）
-5. provider 配置 legacy `timeout:`
-6. profile 默认（local 900_000 / 1_800_000；hosted 300_000 / 300_000）
-
-`deadline_ms`（只有显式配置才启用）：
-
-1. provider 配置 `deadline_timeout:`
-2. env `NOVEL_<PROVIDER>_DEADLINE_TIMEOUT_MS`
-3. profile 组 env `NOVEL_LOCAL_DEADLINE_TIMEOUT_MS` / `NOVEL_HOSTED_DEADLINE_TIMEOUT_MS`
-4. 全都没有 → `nil`（关闭）；`0` / `"off"` / `"disabled"` 也视为关闭
-
-`connect_ms`：provider 配置 `connect_timeout:` > env `NOVEL_<PROVIDER>_CONNECT_TIMEOUT_MS` > 15_000。`<PROVIDER>` 为 provider atom 的大写形式（`LMSTUDIO`、`STRATA`、`SPLASH`、`ANTHROPIC`、`DEEPSEEK`、`OPENAI` 等）。
-
-配置落点与行为变化：
-
-- `config/config.exs` / `config/dev.exs` / `config/prod.exs`：本地 provider（LM Studio / Strata / Splash）不再配置总时长 `timeout`；hosted provider 保留 legacy `timeout`（默认 300_000），只作为 response / non_stream 窗口兜底，不再承担总时长杀灭。
-- 行为变化点：hosted provider 的 legacy `timeout` 过去兼作流式总挂钟（约 300s 必杀），现在只决定「多久没数据算挂死」；单次调用总时长默认不再有上界。
-- 唯一注入点：`NovelAgent.Provider.Gateway.execute/4` 的 `resolve_timeout_policy/2` 解析后写入 execution context（`ctx.timeout_policy`）；adapter 侧只经 `NovelAgent.Provider.AdapterExecution` 的 `timeout_policy/1`、`response_timeout/2`、`non_stream_timeout/2`、`deadline_timeout/1`、`connect_timeout/2`、`probe_timeout/1` 消费，不自行读 env。
-- 兼容：直接调用 adapter 的测试 / 旧路径没有 policy 时回退 legacy `state.timeout`，行为与 B22 前一致；生产主链走 `Gateway.execute/4`，不依赖该回退。
-- §5.1 抽象的 `timeout_ms` 单值字段与 §13.1 的 `default_timeout_ms` 不再有「总时长」语义：前者由本节 response / non_stream 两层承载，后者只是描述字段，不参与解析。
+2026-12-20 起移除旧 `timeout`、`NOVEL_LLM_TIMEOUT_MS`、`NOVEL_<PROVIDER>_TIMEOUT_MS` 和非流式生成时限。原有云端通用静默配置可迁至 `NOVEL_HOSTED_RESPONSE_TIMEOUT_MS`，单个模型服务使用供应商环境变量。
 
 ### 25.4 token 预算与 run 级预算边界
 

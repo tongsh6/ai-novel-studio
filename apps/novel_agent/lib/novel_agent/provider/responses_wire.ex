@@ -2,7 +2,7 @@ defmodule NovelAgent.Provider.ResponsesWire do
   @moduledoc """
   Responses API 输出事实的单一解析边界（VS-00L §6.3/§19.1）。
 
-  非流式 `POST /responses` 的 `output` 与流式 SSE 的 done items 使用同一套解析：
+  SSE 中的完整 output 和逐项结束事件共用解析逻辑。
 
   - 正文只来自 `message.content[]` 的 `output_text`；
   - 工具调用身份只认 `call_id`：item `id`（如 `fc_...`）是 provider 私有输出标识，
