@@ -46,7 +46,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   @doc "定点对象读取；脱挂章仍可按真实对象身份读，不冒充当前章号。"
   def chapter_content(chapter_id, work_id) when is_binary(chapter_id) and is_binary(work_id) do
     with {:ok, id} <- Ecto.UUID.cast(chapter_id),
-         {:ok, chapters} <- selected_chapters(work_id, [id], & &1),
+         {:ok, chapters} <- selected_chapters(work_id, [id], &with_scene_owner/2),
          {:ok, chapter} <- Map.fetch(chapters, id) do
       {:ok, chapter}
     else
@@ -55,11 +55,17 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     end
   end
 
+  # 仅定点读取无场景的挂接章需要证明首场位置，与章内容共用一次结构快照。
+  defp with_scene_owner(%{reachable: true, scene_positions: []} = chapter, state),
+    do: Map.put(chapter, :owner_path, StructureProposal.owner_path(state, {:chapter, chapter.id}))
+
+  defp with_scene_owner(chapter, _), do: chapter
+
   @doc "一次读取待裁决稿涉及的章，同章各稿共用与实际写入一致的正文版本。"
   def chapter_base_hashes(_work_id, []), do: %{}
 
   def chapter_base_hashes(work_id, ids) do
-    case selected_chapters(work_id, ids, & &1.base_hash) do
+    case selected_chapters(work_id, ids, fn chapter, _ -> chapter.base_hash end) do
       {:ok, versions} -> versions
       {:error, _} -> %{}
     end
@@ -69,7 +75,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     read_transaction(fn ->
       with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
            {:ok, directory} <- WorkStructure.slot_directory(state) do
-        {:ok, chapter_subset(state, directory, ids, select_value)}
+        {:ok, chapter_subset(state, directory, ids, &select_value.(&1, state))}
       end
     end)
   end

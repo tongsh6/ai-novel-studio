@@ -169,7 +169,7 @@ defmodule NovelApplication.ProseInput do
     "after_chapter" => "同卷紧接前章",
     "between_chapters" => "相邻两章之间",
     "after_volume" => "紧接前卷另开新卷",
-    "empty_chapter" => "已读空章的首场",
+    "empty_chapter" => "已有空章首场，target 填 chapter_ref、base_hash、scene_title，沿用原章，不另建章",
     "empty_volume" => "空卷首章",
     "existing_scene" => "已读章中未写的场",
     "chapter_slot" => "已有空章位",
@@ -183,8 +183,8 @@ defmodule NovelApplication.ProseInput do
     "create 以 target.kind 选择#{choices}，随稿准备所需目录。"
   end
 
-  defp help("append", _), do: "append 只追加到本章末尾，不能用于另写一章。"
-  defp help("replace_scope", _), do: "replace_scope 采纳后替换目标章的全部正文，仅用于整章重写。"
+  defp help("append", _), do: "append 仅用于已有正文的章末，不用于空章或新章。"
+  defp help("replace_scope", _), do: "replace_scope 仅用于重写已有正文，采纳后替换目标章的全部正文。"
   defp help("replace_segments", _), do: "replace_segments 局部改正式章，只提交 items。"
   defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"

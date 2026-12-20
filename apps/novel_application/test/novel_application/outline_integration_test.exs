@@ -177,6 +177,84 @@ defmodule NovelApplication.OutlineIntegrationTest do
     }
   end
 
+  test "同次读过前章和空章，沿原章创建首场，不把前章的修订权限带给空章", %{work: work, session: session} do
+    seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
+    [first, empty] = toc_chapters(work)
+    write_existing_chapter(work, session, first.id, "渡船靠岸。")
+
+    request =
+      read_request(work, session, [
+        {"read_chapter", %{"chapter_id" => first.id}},
+        {"read_chapter", %{"chapter_id" => empty.id}}
+      ])
+
+    [spec] = NovelApplication.ProseInput.supply(request, [])
+    request = %{request | tools: [spec]}
+    [_, read] = RequestIR.Observation.usable_observations(request)
+    ref = "chapter:" <> empty.id
+    hash = read.content["base_hash"]
+    body = "账页上只剩一道刮痕。"
+
+    common = %{
+      "purpose" => "deliver",
+      "request_confirmation" => false,
+      "body" => body,
+      "used_materials" => []
+    }
+
+    for mode <- ["append", "replace_scope"] do
+      edit = Map.merge(common, %{"mode" => mode, "chapter_id" => empty.id, "base_hash" => hash})
+      rejected = propose(work, session, "propose_prose", edit, request)
+      assert is_nil(rejected.artifact)
+      assert rejected.observation.content["error_code"] == "prose_creation_required"
+      assert rejected.observation.content["summary"] =~ "empty_chapter"
+    end
+
+    args =
+      Map.merge(common, %{
+        "mode" => "create",
+        "target" => %{
+          "kind" => "empty_chapter",
+          "chapter_ref" => ref,
+          "base_hash" => hash,
+          "scene_title" => "刮痕"
+        }
+      })
+
+    unread = read_request(work, session, [{"read_chapter", %{"chapter_id" => first.id}}])
+    assert is_nil(propose(work, session, "propose_prose", args, unread).artifact)
+
+    stale = put_in(args, ["target", "base_hash"], "stale")
+    assert is_nil(propose(work, session, "propose_prose", stale, request).artifact)
+
+    result = propose(work, session, "propose_prose", args, request)
+    assert result.observation.status == "ok"
+    assert result.artifact["payload"]["chapter_id"] == empty.id
+    source = RequestIR.Observation.identity(read)
+    assert [^source] = result.artifact["payload"]["observation_refs"]
+
+    assert Enum.all?(result.artifact["payload"]["structure"]["basis"], fn item ->
+             item["target_ref"] == ref and item["observation_refs"] == [source]
+           end)
+
+    assert {:ok, %{scenes: [], summary: summary}} =
+             ReadingProjectionRepo.chapter_content(empty.id, work.id)
+
+    action = persist(work, session, result.artifact)
+    assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
+
+    assert {:ok, %{scenes: [_], content: ^body, summary: ^summary}} =
+             ReadingProjectionRepo.chapter_content(empty.id, work.id)
+
+    assert Enum.map(toc_chapters(work), &{&1.id, &1.title}) == [
+             {first.id, "渡口"},
+             {empty.id, "账簿"}
+           ]
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(work.id, first.id) == "渡船靠岸。"
+    assert is_nil(propose(work, session, "propose_prose", args, request).artifact)
+  end
+
   defp write_existing_chapter(work, session, chapter_id, body) do
     request =
       read_request(work, session, [

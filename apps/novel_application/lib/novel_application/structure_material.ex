@@ -42,8 +42,8 @@ defmodule NovelApplication.StructureMaterial do
 
     existing =
       Enum.flat_map(chapters, fn
-        %{"reachable" => true, "chapter_id" => id, "scene_positions" => []} ->
-          if ("chapter:" <> id) in objects, do: ["empty_chapter"], else: []
+        %{"reachable" => true, "scene_positions" => [], "owner_path" => [_ | _]} ->
+          ["empty_chapter"]
 
         %{"reachable" => true, "empty_scene_refs" => [_ | _]} ->
           ["existing_scene"]

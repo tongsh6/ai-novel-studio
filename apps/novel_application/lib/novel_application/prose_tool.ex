@@ -566,7 +566,7 @@ defmodule NovelApplication.ProseTool do
          true <- args["chapter_id"] == chapter.id || {:error, :chapter_not_found},
          seen = supplied_prose_refs(request, chapter),
          refs = ProseRevision.references(chapter),
-         true <- refs != [] || {:error, :prose_read_required},
+         true <- refs != [] || missing_revision(chapter, request),
          {:ok, material} <- revision_material(mode, args, chapter, seen, refs, request) do
       {:ok,
        prose_identity(chapter)
@@ -576,6 +576,15 @@ defmodule NovelApplication.ProseTool do
   end
 
   def prepare_revision(_args, _chapter, _request), do: {:error, :invalid_prose_mode}
+
+  defp missing_revision(%{reachable: true, scene_positions: []} = chapter, request) do
+    case ProseCreationTool.qualify_prior(chapter.work_id, chapter, request) do
+      {:ok, _} -> {:error, {:prose_creation_required, "chapter:" <> chapter.id}}
+      error -> error
+    end
+  end
+
+  defp missing_revision(_, _), do: {:error, :prose_read_required}
 
   defp prose_identity(chapter) do
     %{
@@ -726,6 +735,10 @@ defmodule NovelApplication.ProseTool do
 
   def error_message(:stale_prose_base),
     do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
+
+  def error_message({:prose_creation_required, ref}),
+    do:
+      "已读空章，没有可修订的正文。用 mode=create，target.kind=empty_chapter，target.chapter_ref=#{ref}，在 target 中填已读 base_hash 和 scene_title，保留原章。"
 
   def error_message(:prose_read_required), do: "尚未读取完整目标区间，请通过 read_chapter 取得实际原文及引用。"
 

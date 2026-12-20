@@ -35,10 +35,11 @@ defmodule NovelApplication.ProseCreationTool do
 
   def prepare_snapshot(state, args, request) do
     with {:ok, input} <- coordinates(state, args),
-         {:ok, structure} <- structure(state, input, request),
-         {:ok, {:chapter, id}} <- ProseCreation.resolve(input["chapter_ref"], locals(structure)),
+         {:ok, plan} <- structure(state, input, args["target"], request),
+         {:ok, {:chapter, id}} <- ProseCreation.resolve(input["chapter_ref"], locals(plan)),
          {:ok, prior} <- prior(state, id),
          {:ok, refs} <- qualify_prior(state.work_id, prior, request),
+         {:ok, structure} <- bind_scene(plan, prior, refs, args["target"]),
          {:ok, payload} <- ProseCreation.prepare(state, input, structure, prior) do
       boundary = Map.take(args["target"] || %{}, ["before_chapter_ref"])
       {:ok, Map.merge(Map.put(payload, "observation_refs", refs), boundary)}
@@ -171,7 +172,12 @@ defmodule NovelApplication.ProseCreationTool do
       end)
   end
 
-  defp structure(state, args, request) do
+  # 只有该章首场的结构由已读章页证明。其他建章、挪位仍要求实际目录依据。
+  defp structure(state, input, %{"kind" => "empty_chapter"}, _) do
+    StructureProposal.prepare(state, input["structure"])
+  end
+
+  defp structure(state, args, _, request) do
     case Map.fetch(args, "structure") do
       :error ->
         {:ok, nil}
@@ -184,6 +190,25 @@ defmodule NovelApplication.ProseCreationTool do
     end
   end
 
+  defp bind_scene(plan, chapter, refs, %{"kind" => "empty_chapter", "chapter_ref" => ref}) do
+    basis = plan.payload["basis"]
+    path = Map.get(chapter, :owner_path)
+
+    if is_list(path) and
+         Enum.all?(basis, fn
+           %{"target_ref" => ^ref, "kind" => "owner", "value" => ^path} -> true
+           %{"target_ref" => ^ref, "kind" => "order", "value" => []} -> true
+           _ -> false
+         end) do
+      {:ok,
+       put_in(plan, [:payload, "basis"], Enum.map(basis, &Map.put(&1, "observation_refs", refs)))}
+    else
+      {:error, :stale_prose_base}
+    end
+  end
+
+  defp bind_scene(plan, _, _, _), do: {:ok, plan}
+
   defp locals(nil), do: %{}
   defp locals(plan), do: plan.local_refs
 
@@ -193,9 +218,10 @@ defmodule NovelApplication.ProseCreationTool do
       else: {:ok, nil}
   end
 
-  defp qualify_prior(_, nil, _), do: {:ok, []}
+  @doc "确认实际供应的已读章与当前章位置、底稿版本相同。"
+  def qualify_prior(_, nil, _), do: {:ok, []}
 
-  defp qualify_prior(work_id, chapter, %RequestIR{supply: %{}} = request) do
+  def qualify_prior(work_id, chapter, %RequestIR{supply: %{}} = request) do
     refs =
       if request.run[:work_id] == work_id do
         request
@@ -205,6 +231,8 @@ defmodule NovelApplication.ProseCreationTool do
 
           content["tool"] == "read_chapter" and content["chapter_id"] == chapter.id and
             content["base_hash"] == chapter.base_hash and
+            content["owner_path"] == Map.get(chapter, :owner_path) and
+            (not Map.has_key?(chapter, :owner_path) or content["scene_positions"] == []) and
             Observation.source_version(obs) == ReadingProjectionService.material_version(chapter)
         end)
         |> Enum.map(&Observation.identity/1)
@@ -217,5 +245,5 @@ defmodule NovelApplication.ProseCreationTool do
     if refs == [], do: {:error, :prose_read_required}, else: {:ok, refs}
   end
 
-  defp qualify_prior(_, _, _), do: {:error, :prose_read_required}
+  def qualify_prior(_, _, _), do: {:error, :prose_read_required}
 end

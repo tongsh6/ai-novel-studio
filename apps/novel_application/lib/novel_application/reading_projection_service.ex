@@ -35,9 +35,17 @@ defmodule NovelApplication.ReadingProjectionService do
           if(ch.summary, do: "\n【大纲】#{ch.summary}", else: "")
 
       summary =
-        if page.segments == [],
-          do: header <> "\n（本章暂无已采纳正文）",
-          else: header
+        cond do
+          Map.has_key?(ch, :owner_path) ->
+            header <>
+              "\n本章尚无场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash 和 target.scene_title。保留原章，不追加或替换。"
+
+          page.segments == [] ->
+            header <> "\n（本章暂无已采纳正文）"
+
+          true ->
+            header
+        end
 
       {:ok,
        %{
@@ -85,6 +93,7 @@ defmodule NovelApplication.ReadingProjectionService do
              "total_chars" => page.total_chars,
              "next_offset" => page.next_offset
            }
+           |> Map.merge(RequestIR.json_value(Map.take(ch, [:owner_path])))
            |> then(fn content ->
              if args["formatting"] == true,
                do:
