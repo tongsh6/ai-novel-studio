@@ -847,9 +847,14 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 
 <a name="bug-014"></a>
 
-- [ ] **BUG-014** 已读空章没有可修订的正文，错误提示仍让 Agent 重读同一章
+- [x] **BUG-014** 已读空章没有可修订的正文，错误提示仍让 Agent 重读同一章
   - 2026-12-20，[BUG-002](#bug-002) 第二轮，见 `artifacts/p1-live-20261220-discuss-ezIYT-2/state-position.json` 和 `server.log`。模型将第五章章位与正文拆开，确认目录后已有五章、四章有正文。读取第五章显示 `chapter_seq_complete=true`、`total_chars=0`、`segments=[]`。模型用追加或替换被拒，反复重读仍收到 `prose_read_required`，人工停止。没有放行错误写入。
   - `ProseTool.prepare_revision` 在目标本就没有原文引用时也给出未完整读取的提示。需区分已读空章与非空章缺少读取依据，核对 [VS-00M](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md) 已有空章首场操作与实际供应。复验应沿已读空章创建第一场，原章身份不变，不新增重复目录，不放宽已有正文的修订依据。
+  - 2026-12-20，`526b42a4`。同次读过有正文的前章与无场景的本章时，前章的可修订状态不代表本章也能追加。定点读取已挂接空章同时取得归属路径和空场序列，供 `create / empty_chapter` 在原章内拟建首场。误用追加、整章替换时返回 `prose_creation_required`。集成测试覆盖误用两种修订、未读、错误版本、采纳前后、保留原章及旧请求重用。
+  - Mac Tauri + Splash `local/Q5-PLE8`。在回滚事务中复建《雾渡旧钟》前四章和已有空章《账簿》，未还原旧会话全部历史。证据 `artifacts/p1-live-20261220-empty-9Ogwar/`，会话 `ad7c1a0c-75ac-404b-950e-2b055a068ad7`。模型先读第四章，三次参数错误和一次全零版本值均被拒，直接读取第五章后成功交稿；本次实窗未触发已读后误用修订的错误分支，该分支由集成测试验证。
+  - `before.json`、`state-candidate.json`、`state-approved.json`、`readback.txt`、`verification.txt`。稿 `art_mxvhokt2_3d` 确认前五章仅四章有正文，明确采纳后沿原章和原章位仅新增一场。阅读模式逐段比对，前四章 105 段不变，第五章 7 段与候选一致。见 `BUG014-candidate.png`、`BUG014-reading.png`。
+  - 同会话追问“接着写第六章，先给我看稿。”模型误用目标、用第五章章位核对第六章、将章位当章节引用均被拒，随后重读目录，按第五章真实引用交付《空行》。采纳前仍是五章，采纳后六章均有正文，第六章 8 段与候选一致，前五章 112 段未变。见 `state-six-candidate.json`、`state-six-approved.json`、`readback-six.txt`、`verification-six.txt`、`CP5-sixth.png`。仍可见标题自带章号时与界面章号重复。本轮只验证复建后两章，CP5 的 10–20 章连续观察仍未完成。
+  - 桌面和后端已退出，4657/5768 释放，独立 profile 移入证据目录。Sandbox 回滚，开发库主文件 SHA-256 保持 `b2858137…b921f`。
 
 <a name="p1-cp3-verbatim"></a>
 

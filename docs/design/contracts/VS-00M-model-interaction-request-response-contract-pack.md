@@ -931,7 +931,7 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 **同卷顺序续写新章（2026-12-16 作者确认，待实现）。** 主 Agent 在 `propose_prose` 中用前章真实引用明确新章位置，另列实际取材依据和交付方式。应用按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 校验相邻位置并生成新章及场的计划。前章引用仅定位，不能作为新章的写入引用。示例参数名尚未定稿。
 
-**已有空章的首场正文（2026-12-16 作者确认，待实现）。** 主 Agent 通过 `read_chapter` 读取实际目标章，在 `propose_prose` 中指定已有章节引用、读取时的 `base_hash`、场名、正文与交付方式。应用校验本次请求中的真实读取记录和当前章状态，按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 生成该章内的建场与正文绑定计划。模型无需提供新场引用或结构操作。
+**已有空章的首场正文（2026-12-16 作者确认，2026-12-20 已实现）。** 主 Agent 通过 `read_chapter` 读取实际目标章，在 `propose_prose` 中用 `mode=create`、`target.kind=empty_chapter`，在 `target` 内指定 `chapter_ref`、读取时的 `base_hash` 和 `scene_title`，同时提供正文与交付方式。该章的读取记录提供归属路径和空场序列，无需另读整份目录。若误用追加或替换，已读空章返回 `prose_creation_required`，不自动改成创建。应用校验本次请求中的真实读取记录和当前章状态，按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 生成该章内的建场与正文绑定计划。模型无需提供新场引用或结构操作。
 
 **开新卷并交付首章正文（2026-12-16 作者确认，待实现）。** 主 Agent 在一次 `propose_prose` 中表达紧接所读前卷开新卷的意图，携带前卷真实引用、卷名、章名、场名、正文、取材依据与交付方式。应用按 [VS-00J §4](VS-00J-volume-structure-and-blueprint-contract-pack.md#4-真实交互候选与材料绑定字段评审候选) 准备同一稿的结构。请求确认时只生成一道题，不要求模型先取得新卷正式引用或另提建卷。示例字段名尚未定稿。
 
