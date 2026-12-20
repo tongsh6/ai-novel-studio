@@ -120,7 +120,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
   def creation_overview(work_id) do
     read = fn ->
       with {:ok, uuid} <- Ecto.UUID.cast(work_id),
-           %{id: ^uuid} = profile <- profile(uuid),
+           %{id: ^uuid} = profile <- profile(uuid, :overview),
            {:ok, positions} <- ReadingProjectionRepo.position_snapshot(uuid) do
         {:ok,
          positions
@@ -129,6 +129,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
          |> Map.merge(%{
            title: profile.title,
            genre: profile.genre,
+           has_main_outline: profile.has_main_outline,
            profile_configured: WorkProfile.configured?(profile)
          })}
       else

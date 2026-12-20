@@ -94,6 +94,8 @@ defmodule NovelApplication.WorkArchiveService do
   @doc "档案导航入口，读取新材料与提示重新核对共用。"
   def archive_path(facet), do: %{"tool" => "read_archive", "arguments" => %{"facet" => facet}}
 
+  def archive_path(facet, ref), do: put_in(archive_path(facet), ["arguments", "target_ref"], ref)
+
   defp decision_sources(settled, later) do
     for {facet, count, meaning} <- [
           {@decisions, settled, "本书已有作者决定，可能尚未写入正文。核对作者已定的安排时请查这里。"},
@@ -113,7 +115,21 @@ defmodule NovelApplication.WorkArchiveService do
           WorkDecisionRepo.later_count(work_id)
         )
 
-      {:ok, Map.put(overview, :decision_sources, sources)}
+      {:ok, overview |> Map.put(:decision_sources, sources) |> outline_navigation(work_id)}
+    end
+  end
+
+  defp outline_navigation(overview, work_id) do
+    case Map.pop!(overview, :has_main_outline) do
+      {false, rest} ->
+        rest
+
+      {true, rest} ->
+        source =
+          archive_path("outline", Outline.main_ref(%{work_id: work_id}))
+          |> Map.put("meaning", "已有正式全书大纲。起稿或续写时查阅主线和揭示顺序，区分计划与正文已经发生的事。")
+
+        Map.put(rest, :outline_source, source)
     end
   end
 

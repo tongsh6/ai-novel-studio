@@ -800,6 +800,50 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert Enum.map(toc_chapters(work), & &1.id) == Enum.map(rows, & &1.id)
   end
 
+  test "新会话只给正式整书大纲的查阅入口，作品资料、提案和导航都不授予取材资格",
+       %{work: work, session: session} do
+    {:ok, other} = WorkRepo.create(%{title: work.title, genre: "悬疑"})
+
+    assert {:ok, %{profile_configured: true} = profile} =
+             WorkArchiveService.creation_overview(other.id)
+
+    refute Map.has_key?(profile, :outline_source)
+
+    ref = Outline.main_ref(%{work_id: work.id})
+    text = "阿遥在灯塔认出了父亲。"
+    input = %{"main_outline" => %{"target_ref" => ref, "ending" => text}}
+    result = propose(work, session, "propose_outline", input, read_request(work, session, []))
+
+    assert {:ok, %{profile_configured: false} = pending} =
+             WorkArchiveService.creation_overview(work.id)
+
+    refute Map.has_key?(pending, :outline_source)
+
+    accept(work, session, result)
+    [_, scope] = NovelApplication.SessionHistory.minimal_base_messages(work.id, "next-turn")
+    [block] = scope.blocks
+    overview = get_in(block.content, ["facts", "work", "overview"])
+    assert overview["profile_configured"]
+
+    assert %{
+             "tool" => "read_archive",
+             "arguments" => %{"facet" => "outline", "target_ref" => ^ref} = args
+           } =
+             overview["outline_source"]
+
+    assert block.content["operation_materials"] == %{}
+    refute Jason.encode!(scope) =~ text
+    refute Map.has_key?(overview["outline_source"], "material_version")
+
+    assert {:ok, %{facts: [fact]}} =
+             WorkArchiveService.read(work.id, args["facet"], 0, args["target_ref"])
+
+    assert %{"ref" => ^ref, "data" => %{"design" => %{"ending" => ^text}}} = fact
+    assert is_binary(fact["material_version"])
+
+    assert {:ok, ^profile} = WorkArchiveService.creation_overview(other.id)
+  end
+
   test "actual candidate, decision, persisted outline and later chapter design share identities",
        %{work: work, session: session} do
     ref = "main_outline:" <> work.id

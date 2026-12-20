@@ -185,7 +185,7 @@ defmodule NovelApplication.MaterialSource do
       Map.put(
         fact,
         "reread",
-        path("read_archive", %{"facet" => @decision_facet, "target_ref" => ref})
+        WorkArchiveService.archive_path(@decision_facet, ref)
       )
 
   def guide(%{"material_kind" => @kind} = fact),
@@ -197,7 +197,7 @@ defmodule NovelApplication.MaterialSource do
   defp reread({:archive, facet, nil}, _), do: [archive(facet)]
 
   defp reread({:archive, facet, target}, _),
-    do: [path("read_archive", %{"facet" => facet, "target_ref" => target})]
+    do: [WorkArchiveService.archive_path(facet, target)]
 
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
   defp reread({:chapter, id}, _), do: [path("read_chapter", %{"chapter_id" => id})]

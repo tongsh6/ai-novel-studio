@@ -26,6 +26,8 @@ defmodule NovelDomain.WorkProfile do
   def quantity?(key), do: key in @counts
 
   @spec configured?(map()) :: boolean()
+  def configured?(%{has_main_outline: true}), do: true
+
   def configured?(profile) do
     Enum.any?([:main_outline_text | @fields -- [:title]], fn key ->
       case profile[key] do
