@@ -347,7 +347,7 @@ describe("ComposerDock live questions", () => {
       author_question: {
         ...single.author_question,
         confirmation_ref: ref,
-        question: "人物 1/2 · 陈钟（全部处理后统一入档）",
+        question: "人物 1/2 · 陈钟（确认即入档）",
       },
     };
     const profile = (profileEdit?: { name: string }) =>

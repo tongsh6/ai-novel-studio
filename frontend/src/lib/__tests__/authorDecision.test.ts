@@ -197,9 +197,8 @@ describe("author decision wait follows real scoped facts", () => {
     const { w, start } = setup();
     const result = start(
       {
-        ...action("a"),
-        discussion_reason: "formal_context_basis_changed",
-        changed_scopes: ["rules"],
+        ...action("a", "discuss_candidate"),
+        discussion_reason: "setting_revision_target_changed",
       },
       new AbortController(),
       undefined,
@@ -207,10 +206,9 @@ describe("author decision wait follows real scoped facts", () => {
     );
     expect(w.actionFrames()[0].payload).toMatchObject({
       action: {
-        action_type: "accept",
+        action_type: "discuss_candidate",
         target_ref: "a",
         discussion_submission_id: "message-review",
-        discussion_reason: "formal_context_basis_changed",
       },
     });
     w.reply(0, "ok", {

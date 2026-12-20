@@ -187,7 +187,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -452,16 +452,19 @@ defmodule NovelPersistence.AdoptionRepository do
          %{} = option <- Enum.find(question["options"], &(&1["value"] == choice)),
          ["artifact:" <> id] <- question["material_refs"],
          {_, %{"character_confirmation" => %{"confirmation_ref" => ^group}} = entry} <-
-           candidate_record(work, id) do
-      kind =
-        case option["candidate_effect"] do
-          %{"target_ref" => ^id, "action_type" => "accept"} -> "confirmed"
-          %{"target_ref" => ^id, "action_type" => "discard"} -> "discarded"
-          nil -> "discussing"
-        end
+           candidate_record(work, id),
+         true <-
+           entry["source_session_id"] == session and AuthorActionInput.pending_delivery?(entry) do
+      case option["candidate_effect"] do
+        %{"target_ref" => ^id, "action_type" => type} ->
+          commit_member!(work, session, turn, entry, type, content["submission"]["profile_edit"])
 
-      commit_member!(work, session, turn, entry, kind, nil)
-      nil
+        nil ->
+          nil
+
+        _ ->
+          Repo.rollback(:question_changed)
+      end
     else
       _ -> Repo.rollback(:question_changed)
     end
@@ -504,119 +507,13 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  @doc "同一条原话指向本组多个人物，整句核对后只执行一次。"
-  def apply_group_answers(work, session, turn, targets, quote) do
-    requested = Map.new(targets, fn {id, _, _, type} -> {id, type} end)
+  # 顺序只用于呈现。单项核准后与其他稿件共用正式写入和回执。
+  defp commit_member!(work, session, turn, entry, type, edit) do
+    unless entry["source_session_id"] == session and AuthorActionInput.pending_delivery?(entry),
+      do: Repo.rollback(:question_changed)
 
-    Repo.transaction(
-      fn ->
-        with {:ok, %{status: "ACTIVE"}} <- author_session(work, session),
-             %Interaction{content: %{"submission" => %{"kind" => kind}, "text" => text} = content} =
-               row <-
-               InteractionRepo.author_submission({work, session}, turn),
-             true <- kind in ["start", "steer"] and String.trim(text) == String.trim(quote),
-             true <- map_size(dialogue_committed_effects(content)) == 0 do
-          case content["confirmation_receipt"] do
-            %{"requested" => ^requested} = receipt ->
-              Map.put(receipt, "duplicate", true)
-
-            nil ->
-              records = adoption_records(work, Enum.uniq(Enum.map(targets, &elem(&1, 1))))
-              choices = CharacterConfirmation.shared!(targets, records, row)
-              commit_members!(work, session, turn, choices, %{"requested" => requested})
-
-            _ ->
-              Repo.rollback(:submission_conflict)
-          end
-        else
-          _ -> Repo.rollback(:author_source_required)
-        end
-      end,
-      mode: :immediate
-    )
-  end
-
-  defp commit_member!(work, session, turn, entry, kind, change),
-    do: commit_members!(work, session, turn, [{entry, kind, change}], %{})
-
-  defp commit_members!(work, session, turn, [{entry, _, _} | _] = choices, details) do
-    group = entry["character_confirmation"]
-    row = CharacterConfirmation.record!(work, session, turn, group["confirmation_ref"], choices)
-    records = adoption_records(work, [entry["source_turn_ref"]])
-
-    receipt =
-      case CharacterConfirmation.plan!(work, session, group, records) do
-        :pending ->
-          %{"action_status" => "recorded_in_group", "written" => false}
-
-        plan ->
-          book = Repo.get!(Work, work)
-          results = Enum.map(plan, &commit_profile!(book, session, &1))
-          written = Enum.any?(results, &(&1.action_status == "adopted"))
-
-          %{
-            "action_status" => if(written, do: "adopted", else: "discarded"),
-            "written" => written,
-            "results" => InteractionRepo.stringify_keys(results)
-          }
-      end
-      |> Map.merge(details)
-      |> Map.put("confirmation_ref", group["confirmation_ref"])
-      |> Map.put("duplicate", false)
-
-    row
-    |> Ecto.Changeset.change(content: Map.put(row.content, "confirmation_receipt", receipt))
-    |> Repo.update!()
-
-    receipt
-  end
-
-  defp commit_profile!(work, session, {entry, action, fact, payload}) do
-    # 同批多份原件可属于同一条交付。写下一项前读取已更新的行，避免覆盖上一项的回执。
-    row = Repo.get!(Interaction, entry["source_interaction_id"])
-    type = action["action_type"]
-    extra = Map.take(fact, ~w(confirmation_ref author_input_ref))
-
-    receipt = %{
-      source_turn_ref: row.turn_id,
-      target_artifact_ref: entry["artifact_id"],
-      duplicate: false,
-      author_input_ref: fact["author_input_ref"]
-    }
-
-    {status, extra, receipt} =
-      if payload do
-        status =
-          if type == "accept",
-            do: AdoptionStatus.accepted(),
-            else: AdoptionStatus.edited_accepted()
-
-        case adopt_character(work, payload, status) do
-          {:ok, effect} ->
-            {status, Map.put(extra, "adopted_effect", effect),
-             Map.merge(receipt, %{effect: effect, action_status: "adopted"})}
-
-          {:error, reason} ->
-            Repo.rollback(reason)
-        end
-      else
-        {AdoptionStatus.discarded(), extra, Map.put(receipt, :action_status, "discarded")}
-      end
-
-    case commit_decision(
-           work.id,
-           session,
-           row,
-           entry,
-           action["action_id"],
-           type,
-           status,
-           extra,
-           receipt
-         ) do
-      {:ok, saved} -> saved
-      _ -> Repo.rollback(:question_changed)
-    end
+    action = CharacterConfirmation.action!(entry, type, edit)
+    commit_bound_answer!(work, session, action, turn, :member)
   end
 
   defp question_action!(_, effect, nil), do: effect
@@ -647,11 +544,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp question_action!(_, _, _), do: Repo.rollback(:question_changed)
 
-  defp commit_bound_answer!(work_id, session_id, effect, submission) do
+  defp commit_bound_answer!(work_id, session_id, effect, submission, origin \\ :answer) do
     expected =
       if effect["action_type"] in ["accept", "edit_then_accept"], do: "adopted", else: "discarded"
 
-    case decide_current(work_id, session_id, effect, :answer) do
+    case decide_current(work_id, session_id, effect, origin) do
       {:ok, %{action_status: ^expected} = receipt} ->
         Map.merge(effect, %{
           "receipt" => InteractionRepo.stringify_keys(receipt),
@@ -668,34 +565,20 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   # 自然语言决定只引用已收到的版本。工具不能提交替换内容，手改仍走题内修改后确认的动作。
-  defp commit_dialogue!(work, session, action, row, hash, entry, change \\ nil)
-
   defp commit_dialogue!(
          work,
          session,
          action,
          row,
          nil,
-         %{"character_confirmation" => _} = entry,
-         change
-       ) do
-    kind = if action["action_type"] == "discard", do: "discarded", else: "confirmed"
-    receipt = commit_member!(work, session, row.turn_id, entry, kind, change)
+         %{"character_confirmation" => _} = entry
+       ),
+       do: commit_member!(work, session, row.turn_id, entry, action["action_type"], nil)
 
-    Map.merge(action, %{
-      "receipt" => receipt,
-      "author_input_ref" => "author_input:" <> row.turn_id,
-      "amendment" => change
-    })
-  end
-
-  defp commit_dialogue!(_, _, _, _, _, %{"character_confirmation" => _}, _),
+  defp commit_dialogue!(_, _, _, _, _, %{"character_confirmation" => _}),
     do: Repo.rollback(:adoption_action_unavailable)
 
-  defp commit_dialogue!(_, _, _, _, _, _, change) when not is_nil(change),
-    do: Repo.rollback(:adoption_action_unavailable)
-
-  defp commit_dialogue!(work, session, action, row, hash, entry, nil) do
+  defp commit_dialogue!(work, session, action, row, hash, entry) do
     id = action["target_ref"]
     type = action["action_type"]
     material = row.content["submission"]["material"]
@@ -761,39 +644,41 @@ defmodule NovelPersistence.AdoptionRepository do
   defp dialogue_committed_effects(content),
     do: Map.get(content, "committed_candidate_effects", %{})
 
+  defp matches_source?({turn, call}, entry, _) do
+    entry["source_turn_ref"] == turn and (is_nil(call) or entry["source_tool_result_ref"] == call)
+  end
+
+  # 同一作者输入已有实办回执才可按旧目录编号接续。当前原件和可执行动作仍在事务内重读。
+  defp matches_source?(:previously_listed, _, committed), do: map_size(committed) > 0
+
   @doc "普通对话按作者输入与交付身份核对回执。首次办理时复核交付时间和当前资格。"
   def apply_dialogue_decision(
         work,
         session,
         submission,
         id,
-        {turn, call},
+        origin,
         type,
         quote,
-        hash,
-        change \\ nil
+        hash
       )
-      when (type in ["accept", "discard"] and is_nil(change)) or
-             (type == "amend_confirmation" and is_map(change)) do
-    offered_type = if change, do: "edit_then_accept", else: type
-
+      when type in ["accept", "discard"] do
     Repo.transaction(
       fn ->
         with {:ok, %{status: "ACTIVE"}} <- author_session(work, session),
              %Interaction{content: %{"submission" => %{"kind" => kind}} = content} = row <-
                InteractionRepo.author_submission({work, session}, submission),
-             true <- kind in ["start", "steer"],
-             nil <- get_in(content, ["confirmation_receipt", "requested"]) do
+             true <-
+               kind in ["start", "steer"] and is_binary(quote) and
+                 String.trim(quote) != "" and String.trim(content["text"]) == String.trim(quote) do
           committed_effects = dialogue_committed_effects(content)
 
           case Map.get(committed_effects, id) do
             %{"target_ref" => ^id} = committed ->
-              if committed["amendment"] != change, do: Repo.rollback(:submission_conflict)
-              replay_decision!(committed, if(change, do: "accept", else: type), hash)
+              replay_decision!(committed, type, hash)
 
             nil ->
               with %{
-                     "source_turn_ref" => ^turn,
                      "source_delivered_at" => time,
                      "eligible_effects" => actions
                    } = offered <-
@@ -801,27 +686,29 @@ defmodule NovelPersistence.AdoptionRepository do
                        inbox(work).deliveries,
                        &(&1["artifact_id"] == id and AuthorActionInput.pending_delivery?(&1))
                      ),
-                   true <- is_nil(call) or offered["source_tool_result_ref"] == call,
+                   true <- matches_source?(origin, offered, committed_effects),
                    {:ok, delivered, _} <- DateTime.from_iso8601(time),
                    true <-
                      DateTime.compare(delivered, row.inserted_at) == :lt or
-                       author_verbatim_accept?(offered, type),
-                   %{} = effect <-
-                     Enum.find(
-                       actions,
-                       &(&1["action_type"] == offered_type and &1["enabled"] == true)
-                     ) do
-                unless is_nil(effect["discussion_reason"]) do
-                  review = Map.take(effect, ~w(discussion_reason changed_scopes))
-                  Repo.rollback({:adoption_action_unavailable, review})
-                end
+                       author_verbatim_accept?(offered, type) do
+                effect =
+                  Enum.find(actions, &(&1["action_type"] == type and &1["enabled"] == true))
 
-                committed = commit_dialogue!(work, session, effect, row, hash, offered, change)
+                reason =
+                  offered["discussion_only_reason"] ||
+                    Enum.find_value(actions, fn action ->
+                      if action["action_type"] == "discuss_candidate",
+                        do: action["discussion_reason"]
+                    end)
 
-                row =
-                  if offered["character_confirmation"],
-                    do: Repo.get!(Interaction, row.id),
-                    else: row
+                if type == "accept" and is_binary(reason),
+                  do:
+                    Repo.rollback(
+                      {:adoption_action_unavailable, %{"discussion_reason" => reason}}
+                    )
+
+                if is_nil(effect), do: Repo.rollback(:adoption_action_unavailable)
+                committed = commit_dialogue!(work, session, effect, row, hash, offered)
 
                 updated =
                   Map.put(
@@ -914,6 +801,7 @@ defmodule NovelPersistence.AdoptionRepository do
                   &(&1["artifact_id"] == artifact_id and AuthorActionInput.pending_delivery?(&1))
                 )
 
+              if is_nil(entry), do: Repo.rollback(:adoption_action_unavailable)
               committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
 
               result =
@@ -957,12 +845,49 @@ defmodule NovelPersistence.AdoptionRepository do
 
     input["submission"]["kind"] == "steer" and
       question["question_ref"] == ref and
-      question["material_refs"] == [input["submission"]["visible_material_ref"]] and
+      (question["material_refs"] == [input["submission"]["visible_material_ref"]] or
+         continues_confirmation?(question, author)) and
       input["agent_run_id"] == question["run_id"] and
       input["submission"]["expected_goal_version"] == question["goal_version"] and
       question["status"] == "open" and is_nil(question["later_ref"]) and
       DateTime.compare(row.inserted_at, author.inserted_at) == :lt
   end
+
+  # 另一题不能单凭本次输入可见的原稿取得权限。核对同一原话对同组首个可见项的真实办理记录。
+  defp continues_confirmation?(%{"confirmation_ref" => group}, author) when is_binary(group) do
+    visible = author.content["submission"]["visible_material_ref"]
+
+    is_binary(visible) and is_nil(author.content["submission"]["material"]) and
+      Repo.exists?(
+        from(i in Interaction,
+          where:
+            i.workspace_id == ^author.workspace_id and i.session_id == ^author.session_id and
+              i.role == "assistant" and i.turn_id != ^author.turn_id,
+          where:
+            fragment(
+              "json_extract(?, '$.turn_result.author_question.confirmation_ref')",
+              i.content
+            ) == ^group,
+          where:
+            fragment("json_extract(?, '$.turn_result.author_question.submission_id')", i.content) ==
+              ^author.turn_id,
+          where:
+            fragment(
+              "json_extract(?, '$.turn_result.author_question.material_refs[0]')",
+              i.content
+            ) == ^visible,
+          where:
+            not is_nil(
+              fragment(
+                "json_extract(?, '$.turn_result.author_question.committed_candidate_effect.receipt.decision_ref')",
+                i.content
+              )
+            )
+        )
+      )
+  end
+
+  defp continues_confirmation?(_, _), do: false
 
   @doc "恢复和提交按同一份待决版本和实际可用动作核验。"
   def current_question?(work_id, question, _inbox) do
@@ -1160,7 +1085,7 @@ defmodule NovelPersistence.AdoptionRepository do
         not pending ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
-        is_map(entry["character_confirmation"]) ->
+        is_map(entry["character_confirmation"]) != (origin == :member) ->
           {:error, :adoption_action_unavailable}
 
         is_nil(offered) ->
@@ -1227,7 +1152,7 @@ defmodule NovelPersistence.AdoptionRepository do
       Enum.map_reduce(entries, nil, fn entry, current ->
         if needs_context_check?(entry) do
           snapshot = current || CreativeMaterialRepo.formal_context_basis(work_id)
-          {review_actions(entry, context_review(entry, snapshot)), snapshot}
+          {annotate_context(entry, snapshot), snapshot}
         else
           {entry, current}
         end
@@ -1236,42 +1161,22 @@ defmodule NovelPersistence.AdoptionRepository do
     projected
   end
 
-  defp review_actions(entry, nil), do: entry
-
-  defp review_actions(entry, review) do
-    actions =
-      Enum.map(entry["eligible_effects"], fn
-        %{"action_type" => kind} = action when kind in ["accept", "edit_then_accept"] ->
-          Map.merge(action, review)
-
-        action ->
-          action
-      end)
-
-    Map.put(entry, "eligible_effects", actions)
+  # 全书资料变化供 Agent 按需核对，写入只验证当前目标与实际依赖。
+  defp annotate_context(entry, current) do
+    case CreativeMaterialRepo.formal_context_changes(entry["formal_context_basis"], current) do
+      {:changed, scopes} -> Map.put(entry, "changed_scopes", scopes)
+      :unknown -> Map.put(entry, "changed_scopes", [])
+      :unchanged -> entry
+    end
   end
 
   defp needs_context_check?(entry) do
-    not Map.has_key?(entry, "character_confirmation") and
-      entry["artifact_type"] in @structured_creative_types and
+    entry["artifact_type"] in @structured_creative_types and
       get_in(entry, ["payload", "origin"]) != "author_verbatim" and
       Enum.any?(
         entry["eligible_effects"],
         &(&1["action_type"] in ["accept", "edit_then_accept"])
       )
-  end
-
-  defp context_review(entry, current) do
-    case CreativeMaterialRepo.formal_context_changes(entry["formal_context_basis"], current) do
-      :unchanged ->
-        nil
-
-      {:changed, scopes} ->
-        %{"discussion_reason" => "formal_context_basis_changed", "changed_scopes" => scopes}
-
-      :unknown ->
-        %{"discussion_reason" => "formal_context_basis_unknown", "changed_scopes" => []}
-    end
   end
 
   defp reconsideration_gate(
@@ -1303,46 +1208,6 @@ defmodule NovelPersistence.AdoptionRepository do
       )
     else
       :ok
-    end
-  end
-
-  defp reconsideration_gate(
-         work_id,
-         row,
-         %{"artifact_type" => type, "payload" => payload} = entry,
-         action_id,
-         action_type,
-         author_edit
-       )
-       when type in @structured_creative_types do
-    # The original verified literal registration is an explicit author operation,
-    # not a model's judgment of the work. Its existing write gates still apply.
-    if payload["origin"] == "author_verbatim" do
-      :ok
-    else
-      current = CreativeMaterialRepo.formal_context_basis(work_id)
-      recorded = entry["formal_context_basis"]
-
-      case context_review(entry, current) do
-        nil ->
-          :ok
-
-        %{"discussion_reason" => reason, "changed_scopes" => scopes} ->
-          details = %{
-            "previous_formal_context_basis" => recorded,
-            "current_formal_context_basis" =>
-              case current do
-                {:ok, value} -> value
-                _ -> nil
-              end,
-            "changed_scopes" => scopes
-          }
-
-          details =
-            if author_edit == %{}, do: details, else: Map.put(details, "author_edit", author_edit)
-
-          discussion_required(work_id, row, entry, action_id, action_type, reason, details)
-      end
     end
   end
 
@@ -1517,6 +1382,22 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp edited_input(
          %{
+           "artifact_type" => "character_seed",
+           "character_confirmation" => %{},
+           "payload" => payload
+         } = entry,
+         %{"profile_edit" => edit} = input
+       )
+       when map_size(input) == 1 do
+    with {:ok, %{"name" => _} = profile} <- Character.profile_patch(edit) do
+      {:ok, %{entry | "payload" => Map.merge(payload, profile)}, input}
+    else
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
+  defp edited_input(
+         %{
            "artifact_type" => "prose_fragment",
            "payload" => %{"mode" => "replace_segments", "items" => items} = payload
          } = entry,
@@ -1607,8 +1488,8 @@ defmodule NovelPersistence.AdoptionRepository do
 
     groups = CharacterConfirmation.members(rows)
 
-    decisions =
-      CharacterConfirmation.decisions(work_id, Enum.uniq(for {_, g} <- groups, do: g.ref))
+    discussions =
+      if groups == %{}, do: %{}, else: CharacterConfirmation.discussions(work_id, rows)
 
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
@@ -1633,9 +1514,11 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put_new("outcome", nil)
             |> expose_chapter_title()
 
-          case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
-            nil -> {row, projected}
-            group -> {row, CharacterConfirmation.project(group, projected, decisions)}
+          if group =
+               kind == "pending" && groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
+            {row, CharacterConfirmation.project(group, projected, discussions)}
+          else
+            {row, projected}
           end
         end)
       end)

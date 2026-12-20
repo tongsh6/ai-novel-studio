@@ -110,9 +110,6 @@ defmodule NovelApplication.AuthoringAgent do
           source["action_type"] == "discuss_candidate" ->
             "重新讨论"
 
-          source["reason"] in ["formal_context_basis_changed", "formal_context_basis_unknown"] ->
-            "重新讨论"
-
           true ->
             "采纳"
         end
@@ -552,8 +549,7 @@ defmodule NovelApplication.AuthoringAgent do
                 "author_input_ref" => "author_input:" <> reply.turn,
                 "profile_edit" => reply.metadata["submission"]["profile_edit"],
                 "decision" => choice || "discuss",
-                "effect" =>
-                  "仅代表这名人物的取舍。手改覆盖原件同名字段，讨论不算确认。正式入档须有整组写入回执，查原件与当前取舍用 read_archive 的 pending。"
+                "effect" => "每项独立生效。确认已按原件及手改入档，舍弃只结束本项。讨论保留手改待定。正式人物查 characters，未决原件查 pending。"
               })
             ]
 
@@ -622,16 +618,16 @@ defmodule NovelApplication.AuthoringAgent do
         next.open_questions == []
 
     group = hd(replies).question["confirmation_ref"]
-    adopted? = adopted? or (not is_nil(group) and not discussing)
+    pending = pending_wait_refs(next)
 
     cond do
-      is_binary(group) and not discussing and next.open_questions != [] ->
-        [following | _] = next.open_questions
-        wait = Map.put(next.waiting, "question_refs", [following["question_ref"]])
-        target = %{next | waiting: wait}
+      state.status == "awaiting_author" and pending != [] and not discussing ->
+        target = %{next | waiting: Map.put(next.waiting, "question_refs", pending)}
 
         case persist_facts(target, messages, effects, wait_reason(target)) do
           {:ok, _} ->
+            if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
+            if adopted?, do: NovelApplication.ReviewDispatch.wake()
             broadcast(state.work_id, {:session_facts_changed, state.session_id})
             saved = broadcast_run_state(target)
             {:reply, {:ok, answer_receipt(saved)}, saved}
@@ -735,11 +731,23 @@ defmodule NovelApplication.AuthoringAgent do
     # 效果、答复和此结果在同一事务提交；失败不发布成功提示。
     receipt_text =
       case chosen_effects do
-        _ when is_binary(group) and discussing -> "已保留这组人物的取舍和手改，可以接着讨论。尚未入档。"
-        _ when is_binary(group) -> "本组已处理完。确认的人物已入档，舍弃的内容未写入。"
-        [] when discussing -> "可以接着讨论这份稿件。"
-        [] -> "已记录你的答复，本轮讨论已结束。"
-        options -> "已执行你的决定：" <> Enum.map_join(options, "；", & &1["label"]) <> "。"
+        _ when is_binary(group) and discussing ->
+          "这份小传已保留，可以接着讨论。此前的决定保持生效。"
+
+        [%{"candidate_effect" => %{"action_type" => "discard"}}] when is_binary(group) ->
+          "已舍弃这份小传。"
+
+        [_] when is_binary(group) ->
+          "这份小传已入档。"
+
+        [] when discussing ->
+          "可以接着讨论这份稿件。"
+
+        [] ->
+          "已记录你的答复，本轮讨论已结束。"
+
+        options ->
+          "已执行你的决定：" <> Enum.map_join(options, "；", & &1["label"]) <> "。"
       end
 
     receipt_text =
@@ -1042,13 +1050,6 @@ defmodule NovelApplication.AuthoringAgent do
     do:
       "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_archive 的 pending 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
 
-  defp adoption_discussion_effect("formal_context_basis_changed"),
-    do:
-      "候选提出时的正式作品事实与当前不同，changed_scopes 是应用能确认的变化范围，并非已发现文学冲突。按实际 candidate_ref 定点读取原候选，结合当前相关正式材料求证其采用意愿；原采纳未执行，不能只刷新依据或自动修改历史。"
-
-  defp adoption_discussion_effect("formal_context_basis_unknown"),
-    do: "缺少可核定的候选判断时正式事实依据，适用性未知，并不代表有冲突。定点读取真实原候选和当前相关正式作品材料，协作形成明确的当前方案；原采纳未执行。"
-
   defp start_execution(state) do
     owner = self()
     scope = run_scope(state)
@@ -1333,7 +1334,7 @@ defmodule NovelApplication.AuthoringAgent do
     request = request_scope(state)
     permitted = LaterQuestion.permitted_calls(request, call_blocks)
     {execution_calls, rejected} = AgentTools.prepare_calls(actual_request, call_blocks, permitted)
-    shared = NovelApplication.AuthorQuestionTool.shared_inputs(call_blocks, rejected)
+
     new_question_count = AgentTools.question_count(execution_calls)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
 
@@ -1366,7 +1367,6 @@ defmodule NovelApplication.AuthoringAgent do
               new_question_count: new_question_count,
               preview_only: acc_state.preview_only || request.preview_only,
               decision_batch: batch,
-              shared_inputs: shared,
               supplement: acc_state.supplement && acc_state.supplement.turn_id,
               sent_refs: if(acc_state.supplement, do: acc_state.supplement.ordinary, else: []),
               ordinary_refs: QuestionAnswers.ordinary_refs(acc_state),
@@ -1396,7 +1396,14 @@ defmodule NovelApplication.AuthoringAgent do
 
         acc_state =
           if tool_out[:author_effect_committed] && acc_state.supplement do
-            clear_wait(%{acc_state | open_questions: []})
+            # 当前原件已随回执在事务中办结，后续题各自等待授权。
+            [_current | remaining] = acc_state.open_questions
+            next = %{acc_state | open_questions: remaining}
+
+            case pending_wait_refs(next) do
+              [] -> clear_wait(next)
+              pending -> %{next | waiting: Map.put(next.waiting, "question_refs", pending)}
+            end
           else
             acc_state
           end
@@ -2252,7 +2259,7 @@ defmodule NovelApplication.AuthoringAgent do
         ),
       "saved_answer_count" => length(state.saved_answers),
       "available_actions" => QuestionWait.actions(state),
-      "waiting_question_refs" => pending_wait_refs(state),
+      "waiting_question_refs" => QuestionWait.submission_refs(state),
       "runtime_live" => state.status in ["running", "awaiting_author"]
     }
   end

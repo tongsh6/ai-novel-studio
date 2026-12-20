@@ -275,7 +275,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert [%{content: "停船两夜。", version: 2}] = WorkArchiveRepo.rules(work.id)
   end
 
-  test "later formal prose requires renewed judgment even when selected creative material still matches" do
+  test "其他范围变化只提供提示，保留原件、真实取材校验及讨论动作的权限边界" do
     alias NovelPersistence.CreativeMaterialRepo
 
     {:ok, work} = WorkRepo.create(%{title: "判断依据"})
@@ -337,8 +337,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       )
       |> Enum.filter(&(&1["artifact_id"] == action["target_ref"]))
 
-    discussion = Enum.find(changed["eligible_effects"], &(&1["action_type"] == "accept"))
-    assert discussion["changed_scopes"] == ["profile"]
+    offered = Enum.find(changed["eligible_effects"], &(&1["action_type"] == "accept"))
+    refute Map.has_key?(offered, "discussion_reason")
+    assert changed["changed_scopes"] == ["profile"]
+    discussion = Map.put(offered, "discussion_reason", "setting_revision_target_changed")
     {:ok, _} = WorkRepo.rename(renamed, work.title)
     assert {:ok, ^before} = CreativeMaterialRepo.formal_context_basis(work.id)
 
@@ -348,20 +350,14 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, %{action_status: "adopted"}} =
              AdoptionRepository.decide(work.id, fresh_row.session_id, fresh_action)
 
-    assert {:error, {:adoption_discussion_required, changed_rule}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
-
-    assert changed_rule["changed_scopes"] == ["rules"]
-
     [remaining] =
       Enum.filter(
         AdoptionRepository.inbox(work.id).deliveries,
         & &1["pending"]
       )
 
-    review = Enum.find(remaining["eligible_effects"], &(&1["action_type"] == "accept"))
-    assert review["discussion_reason"] == "formal_context_basis_changed"
-    assert review["changed_scopes"] == ["rules"]
+    assert remaining["changed_scopes"] == ["rules"]
+    refute Enum.any?(remaining["eligible_effects"], &Map.has_key?(&1, "discussion_reason"))
 
     assert {:ok, _} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "后文", "新的正式事实。"))
@@ -370,31 +366,22 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, current} = CreativeMaterialRepo.formal_context_basis(work.id)
     refute before == current
 
-    rules = WorkArchiveRepo.rules(work.id)
+    [pending] = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+    assert pending["changed_scopes"] == ["prose", "rules"]
 
-    assert {:error, {:adoption_discussion_required, source}} =
+    assert {:ok, %{action_status: "adopted"}} =
              AdoptionRepository.decide(work.id, row.session_id, action)
 
-    assert source["reason"] == "formal_context_basis_changed"
-    assert source["candidate_ref"] == "artifact:" <> action["target_ref"]
-    assert source["previous_formal_context_basis"] == before
-    assert source["current_formal_context_basis"] == current
-    assert source["changed_scopes"] == ["prose", "rules"]
-    assert WorkArchiveRepo.rules(work.id) == rules
-
-    assert Enum.any?(
-             Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
-               & &1["pending"]
-             ),
-             &(&1["artifact_id"] == action["target_ref"])
-           )
+    assert length(WorkArchiveRepo.rules(work.id)) == 2
 
     {unknown_row, unknown_action} =
-      propose_fixture(work.id, %{artifact | formal_context_basis: nil})
+      propose_fixture(work.id, %{
+        artifact
+        | formal_context_basis: nil,
+          payload: Map.put(artifact.payload, "title", "别处的设定")
+      })
 
-    assert {:error,
-            {:adoption_discussion_required, %{"reason" => "formal_context_basis_unknown"}}} =
+    assert {:ok, %{action_status: "adopted"}} =
              AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
   end
 

@@ -480,12 +480,12 @@ defmodule NovelApplication.WorkArchiveService do
   defp pending_data(candidate) do
     {effects, data} = Map.pop(candidate, "eligible_effects", [])
 
-    case Enum.find(effects, fn effect ->
-           effect["action_type"] in ["accept", "edit_then_accept"] and
-             is_binary(effect["discussion_reason"])
-         end) do
+    case Enum.find(
+           effects,
+           &(&1["action_type"] == "discuss_candidate" and is_binary(&1["discussion_reason"]))
+         ) do
       nil -> data
-      review -> Map.merge(data, Map.take(review, ~w(discussion_reason changed_scopes)))
+      review -> Map.put(data, "discussion_reason", review["discussion_reason"])
     end
   end
 

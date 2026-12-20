@@ -33,11 +33,6 @@ defmodule NovelApplication.CharacterProposal do
     }
   end
 
-  def change_schema do
-    properties = Map.take(spec().input_schema["properties"], Character.profile_keys())
-    %{"type" => "object", "properties" => properties, "additionalProperties" => false}
-  end
-
   def prepare(args, materials, context) do
     with true <- Map.keys(args) -- (Character.profile_keys() ++ ~w(revision profile_for)) == [],
          {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),

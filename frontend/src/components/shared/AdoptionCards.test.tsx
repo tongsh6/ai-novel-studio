@@ -230,7 +230,7 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("3 个版本");
   });
 
-  it("人物提案之后规则变化，先说明还要讨论，作者仍能修改小传", () => {
+  it("人物原稿卡只呈现原件，逐项决定留在对话中", () => {
     const old = AdoptionInboxEntrySchema.parse({
       ...candidate,
       artifact_type: "character_seed",
@@ -239,8 +239,6 @@ describe("AdoptionCards", () => {
       available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
         action_type,
         action_id: action_type + ":art-1",
-        discussion_reason: "formal_context_basis_changed",
-        changed_scopes: ["rules", "prose"],
       })),
     });
     const html = markup([old]);

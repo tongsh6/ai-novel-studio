@@ -2,20 +2,10 @@
 import {
   ProfileKey,
   type AuthorEdit,
-  type ChangedScope,
   type CreationTarget,
   type WorkProfile,
   type WorkStats,
 } from "./schemas";
-
-const scopeNames: Record<ChangedScope, string> = {
-  prose: "正文",
-  profile: "作品概况",
-  characters: "人物档案",
-  rules: "设定",
-  foreshadowing: "伏笔与剧情事实",
-  outline: "大纲",
-};
 
 export function profileValue(field: string, value: unknown): string | null {
   const text = typeof value === "number" ? value.toLocaleString("zh-CN") : value;
@@ -278,8 +268,7 @@ export const WORKBENCH = {
   adoptionDiscussEdit: "带着修改讨论",
   adoptionEditBeforeDiscussion: "先修改再讨论",
   adoptionDiscussEditHint: "把下面的修改发给助手一起商量。不会直接改写作品。",
-  contextChanged: (scopes: ChangedScope[]) =>
-    `从构思这版到现在，${scopes.map((scope) => scopeNames[scope]).join("、")}有了变化。先讨论一下是否还合适。`,
+
   submittedEdit: (edit: AuthorEdit) => {
     const body =
       "edited_content" in edit
@@ -328,8 +317,6 @@ export const WORKBENCH = {
   adoptionPendingDiscussion: "待重新讨论",
   adoptionUnsentEdit: "下方是你尚未提交的修改。",
   discussionReasons: {
-    formal_context_basis_changed: "作品有了变化。先讨论一下这份稿是否还合适。",
-    formal_context_basis_unknown: "还不能确认这份稿是否适用于现在的作品，可以先和助手核对。",
     prose_base_changed:
       "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
     work_decision_changed: "这份稿采用的取舍已变。原稿已保留，可以对照现在的想法重新讨论。",

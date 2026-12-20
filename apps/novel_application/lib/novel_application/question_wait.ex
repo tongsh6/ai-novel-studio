@@ -35,7 +35,7 @@ defmodule NovelApplication.QuestionWait do
       %{
         name: @tool,
         schema_version: "wait_for_author/v4",
-        description: "已经收到本组各题的登记回执后，再一次请求等待。不能和新提问同批。作者逐题回答，答齐后整组提交。",
+        description: "已经收到本组各题的登记回执后，再一次请求等待。不能和新提问同批。普通题可一起发送。带正式稿件取舍的题逐个确认、逐个生效。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -148,8 +148,9 @@ defmodule NovelApplication.QuestionWait do
 
   def attach(result, nil, _), do: result
 
-  def attach(%{question: %{"question_ref" => ref}} = result, mode, prior) when mode in @modes do
-    wait = group(prior, %{"question_refs" => [ref], "after_answer" => mode})
+  def attach(%{question: questions} = result, mode, prior) when mode in @modes do
+    refs = Enum.map(List.wrap(questions), & &1["question_ref"])
+    wait = group(prior, %{"question_refs" => refs, "after_answer" => mode})
 
     result
     |> Map.put(:wait, wait)
@@ -173,6 +174,22 @@ defmodule NovelApplication.QuestionWait do
 
     Enum.map(refs, &Map.fetch!(index, &1)) ++
       Enum.reject(questions, &(&1["question_ref"] in refs))
+  end
+
+  # 等待范围保留全部未决题，只有连续的普通问答可以共用一次提交。
+  def submission_refs(%{waiting: nil}), do: []
+
+  def submission_refs(%{waiting: %{"question_refs" => refs}, open_questions: questions}) do
+    decisions =
+      for q <- questions,
+          Enum.any?(q["options"] || [], & &1["candidate_effect"]),
+          into: MapSet.new(),
+          do: q["question_ref"]
+
+    case Enum.take_while(refs, &(not MapSet.member?(decisions, &1))) do
+      [] -> Enum.take(refs, 1)
+      ordinary -> ordinary
+    end
   end
 
   def current(%{collecting_questions: true}), do: nil
@@ -201,12 +218,15 @@ defmodule NovelApplication.QuestionWait do
            skipped_questions: passed
          } = state
        ) do
+    available = submission_refs(state)
+
     unless Map.has_key?(passed, origin(current)) do
       {ahead, behind} =
         rest
         |> Enum.take(length(refs))
         |> Enum.split_with(fn q ->
-          q["independent"] == true and not Map.has_key?(passed, origin(q))
+          q["question_ref"] in available and q["independent"] == true and
+            not Map.has_key?(passed, origin(q))
         end)
 
       if ahead != [] do

@@ -112,7 +112,7 @@ defmodule NovelApplication.QuestionInput do
           properties
           |> Map.put("confirm_separately", %{
             "type" => "boolean",
-            "description" => "本次已交付的多名新人物逐项决定、整组写入。互斥选稿、试读、一般提问均省略。"
+            "description" => "本次已交付的多名新人物逐人确认、确认即入档。互斥选稿、试读、一般提问均省略。"
           })
           |> Map.put("material_refs", %{
             "type" => "array",

@@ -3865,7 +3865,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   for {path, first, last} <- [
         {:discuss, 1, 2},
-        {:combined, 1, 2},
         {:compacted, 1, 2},
         {:rollback, 1, 2},
         {:external, 1, 1},
@@ -3874,12 +3873,156 @@ defmodule NovelApplication.AuthoringAgentTest do
         {:one, 1, 3},
         {:none, 3, 3}
       ] do
-    test "同组新人物逐人取舍，在末项后统一办理 #{path}", %{work: work} do
+    test "同组新人物逐人取舍，每项立即生效 #{path}", %{work: work} do
       check_character_group(work, unquote(path), unquote(first), unquote(last))
     end
   end
 
-  defp check_character_group(work, path, first, last) do
+  for mode <- [:registered, :resume] do
+    test "写入题独立提交并只接续未决原件 #{mode}", %{work: work} do
+      resume_or_continue(work, unquote(mode))
+    end
+  end
+
+  defp resume_or_continue(work, mode) do
+    {run, scope, a, b} = start_characters(work, mode)
+
+    answer = fn run_id, q, turn ->
+      option = hd(q["options"])
+
+      input =
+        Map.merge(reply_to(q, turn, option["label"]), %{
+          action_id: "choice:#{q["question_ref"]}:1",
+          candidate_ref: option["value"]
+        })
+
+      AuthoringAgent.answer_question(run_id, input, scope)
+    end
+
+    assert {:ok, %{agent_run_state: state}} = answer.(run.run_id, a, "first-person")
+    assert state["saved_answer_count"] == 0
+    assert state["waiting_question_refs"] == [b["question_ref"]]
+    assert [%{name: "陈钟"}] = WorkArchiveService.characters(work.id)
+
+    if mode == :resume do
+      {owner, _} = AuthoringAgent.runtime_owner(scope)
+      GenServer.stop(owner, :normal)
+      await_idle(scope)
+
+      assert {:ok, %{question_wait: %{remaining: 1, changed: false}}} =
+               NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+      assert {:ok, %{"run_id" => fresh}} = AuthoringAgent.resume_questions(run.run_id, scope)
+      assert_receive {:turn_result, %{"author_question" => pending}}, 3000
+      assert pending["origin_ref"] == b["question_ref"]
+      assert pending["material_refs"] == b["material_refs"]
+      assert {:error, :question_changed} = answer.(fresh, a, "already-closed")
+      assert {:ok, _} = answer.(fresh, pending, "second-person")
+    else
+      assert {:ok, _} = answer.(run.run_id, b, "second-person")
+    end
+
+    await_idle(scope)
+    assert Enum.sort(Enum.map(WorkArchiveService.characters(work.id), & &1.name)) == ["徐弦", "陈钟"]
+  end
+
+  for mode <- [:first_only, :all, :separate_calls] do
+    test "人物卡打开时原话只办理明确授权的项 #{mode}", %{work: work} do
+      confirm_from_main(work, unquote(mode))
+    end
+  end
+
+  defp confirm_from_main(work, mode) do
+    {started, scope, a, b} = start_characters(work, :from_main)
+    text = if mode == :first_only, do: "只确认陈钟，徐弦先别入档。", else: "陈钟和徐弦都按原稿采用。"
+
+    apply_one = fn question, id ->
+      %{
+        id: id,
+        name: "apply_author_answer",
+        arguments: %{
+          "author_input_ref" => "author_input:accept-people",
+          "action_type" => "accept",
+          "decision_quote" => text,
+          "artifact_ref" => hd(question["material_refs"])
+        }
+      }
+    end
+
+    author = self()
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "confirm-second" in ids ->
+            []
+
+          "confirm-first" in ids and mode == :separate_calls ->
+            send(author, {:first_committed, WorkArchiveService.characters(work.id)})
+            [apply_one.(b, "confirm-second")]
+
+          "confirm-first" in ids ->
+            []
+
+          mode == :all ->
+            [apply_one.(a, "confirm-first"), apply_one.(b, "confirm-second")]
+
+          true ->
+            [apply_one.(a, "confirm-first")]
+        end
+
+      if calls == [],
+        do: send(author, {:confirmed, NovelCommon.RequestIR.Observation.visible_observations(ir)})
+
+      {:ok, %{content: if(calls == [], do: "已核对。", else: ""), tool_calls: calls}}
+    end)
+
+    opts = %{
+      turn_id: "accept-people",
+      expected_goal_version: 1,
+      visible_material_ref: hd(a["material_refs"])
+    }
+
+    assert {:ok, _} = AuthoringAgent.steer(started.run_id, text, opts, scope)
+    assert_receive {:confirmed, observations}, 3000
+
+    for obs <- observations, obs.call_id in ["confirm-first", "confirm-second"] do
+      assert %{"action_status" => "adopted", "duplicate" => false} = obs.content
+    end
+
+    if mode == :first_only do
+      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+      assert [%{name: "陈钟"}] = WorkArchiveService.characters(work.id)
+
+      assert {:ok, %{questions: [remaining]}} =
+               NovelPersistence.WorkSessionRepo.question_wait(
+                 work.id,
+                 started.session_id,
+                 started.run_id
+               )
+
+      assert remaining["question_ref"] == b["question_ref"]
+      discard = List.last(b["options"])
+
+      input =
+        Map.merge(reply_to(b, "drop-apprentice", discard["label"]), %{
+          action_id: "choice:#{b["question_ref"]}:3",
+          candidate_ref: discard["value"]
+        })
+
+      assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+      await_idle(scope)
+      assert [%{name: "陈钟"}] = WorkArchiveService.characters(work.id)
+    else
+      if mode == :separate_calls, do: assert_receive({:first_committed, [%{name: "陈钟"}]})
+      await_idle(scope)
+      assert length(WorkArchiveService.characters(work.id)) == 2
+    end
+  end
+
+  defp start_characters(work, path) do
     target = if path == :external, do: known_apprentice(work)
     {:ok, counter} = Agent.start_link(fn -> if target, do: -1, else: 0 end)
 
@@ -3921,6 +4064,28 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           {:ok, %{content: "", tool_calls: calls}}
 
+        1 when path == :registered ->
+          calls =
+            for proposal <- SessionHistory.current_goal_proposals(ir) do
+              ref = proposal.artifact_ref
+
+              option = %{
+                "answer" => "采用",
+                "candidate_effect" => %{"artifact_ref" => ref, "action_type" => "accept"}
+              }
+
+              ask_call("confirm-" <> ref, "要采用这份人物小传吗？")
+              |> update_in(
+                [:arguments],
+                &Map.merge(&1, %{"material_refs" => [ref], "replies" => [option]})
+              )
+            end
+
+          {:ok, %{content: "", tool_calls: calls}}
+
+        2 when path == :registered ->
+          {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
+
         1 ->
           refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
 
@@ -3939,12 +4104,19 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, started} =
-             AuthoringAgent.start_turn(%{work_id: work.id, text: "设计钟匠和学徒，分别确认后一起入档。"})
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "设计钟匠和学徒，逐人确认，确认就入档。"})
 
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"author_question" => a}}, 3000
     assert_receive {:turn_result, %{"author_question" => b}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert Agent.get(counter, & &1) == if(path == :registered, do: 3, else: 2)
+    Agent.stop(counter)
+    {started, scope, a, b}
+  end
+
+  defp check_character_group(work, path, first, last) do
+    {started, scope, a, b} = start_characters(work, path)
     assert a["confirmation_order"] == a["material_refs"] ++ b["material_refs"]
     assert a["confirmation_ref"] == b["confirmation_ref"]
 
@@ -3981,13 +4153,19 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert state["open_question_refs"] == [b["question_ref"]]
     assert state["waiting_question_refs"] == [b["question_ref"]]
-    assert WorkArchiveService.characters(work.id) == []
     [ref] = a["material_refs"]
-    assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work.id, "pending", 0, ref)
+    assert %{deliveries: items} = NovelPersistence.AdoptionRepository.inbox(work.id)
+    original = Enum.find(items, &("artifact:" <> &1["artifact_id"] == ref))
+    refute original["pending"]
+    assert original["payload"]["name"] == "陈钟"
+    assert [remaining] = Enum.filter(items, & &1["pending"])
+    assert "artifact:" <> remaining["artifact_id"] == hd(b["material_refs"])
 
     if first == 1 do
-      assert fact["data"]["payload"]["name"] == "陈钟"
-      assert fact["data"]["character_confirmation"]["profile"] == Map.put(patch, "role", "钟匠")
+      assert [%{name: "陈时", aliases: ["时叔"], role: "钟匠", summary: "只修停在子夜的钟。"}] =
+               WorkArchiveService.characters(work.id)
+    else
+      assert WorkArchiveService.characters(work.id) == []
     end
 
     assert {:error, :question_changed} = answer.(a, 1, "old", nil)
@@ -4019,7 +4197,11 @@ defmodule NovelApplication.AuthoringAgentTest do
         :external ->
           occupied_profile(work, b)
           assert {:error, :adoption_action_unavailable} = answer.(b, 1, "stale", nil)
-          assert [%{name: "徐弦", summary: "另一份已采纳的小传。"}] = WorkArchiveService.characters(work.id)
+
+          assert Enum.sort(
+                   for p <- WorkArchiveService.characters(work.id), do: {p.name, p.summary}
+                 ) ==
+                   Enum.sort([{"徐弦", "另一份已采纳的小传。"}, {"陈时", "只修停在子夜的钟。"}])
 
           assert {:ok, %{changed: false, questions: [_]}} =
                    NovelPersistence.WorkSessionRepo.question_wait(
@@ -4036,8 +4218,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       end
 
     await_idle(scope)
-    assert Agent.get(counter, & &1) == 2
-    Agent.stop(counter)
+
     people = WorkArchiveService.characters(work.id)
 
     case path do
@@ -4050,10 +4231,10 @@ defmodule NovelApplication.AuthoringAgentTest do
         assert Enum.any?(people, &(&1.name == "徐弦" and &1.summary == "另一份已采纳的小传。"))
 
       :rollback ->
-        verify_group_rollback(work, started.session_id, b)
+        verify_item_rollback(work, started.session_id, b)
 
-      path when path in [:discuss, :combined, :compacted] ->
-        assert people == []
+      path when path in [:discuss, :compacted] ->
+        assert [%{name: "陈时", role: "钟匠"}] = people
 
         assert {:ok, %{open_author_question_turn_results: [], question_wait: nil}} =
                  NovelApplication.WorkSessionService.show(work.id, started.session_id)
@@ -4061,7 +4242,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         messages = SessionHistory.load_messages(work.id, started.session_id) |> Jason.encode!()
         assert messages =~ "只修停在子夜的钟。"
         assert messages =~ "只想找回父亲的怀表。"
-        amend_then_settle(work, started.session_id, ref, hd(b["material_refs"]), path)
+        settle_discussion(work, started.session_id, hd(b["material_refs"]), path)
 
       :both ->
         assert {:ok, _} = answer.(a, 1, "first", patch)
@@ -4126,7 +4307,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              })
   end
 
-  defp verify_group_rollback(work, session, q) do
+  defp verify_item_rollback(work, session, q) do
     alias NovelPersistence.AdoptionRepository
     quote = "按手改入档学徒。"
     Stub.set_handler(fn _ -> {:ok, %{content: "核对当前版本。", tool_calls: []}} end)
@@ -4165,13 +4346,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       Repo.query!("DROP TRIGGER reject_second_character")
     end
 
-    assert WorkArchiveService.characters(work.id) == []
-
+    assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
     assert %{deliveries: deliveries} = AdoptionRepository.inbox(work.id)
-    assert [_, _] = Enum.filter(deliveries, & &1["pending"])
-    refute Enum.any?(deliveries, &(not &1["pending"]))
+    assert [remaining] = Enum.filter(deliveries, & &1["pending"])
+    assert remaining["artifact_id"] == action["target_ref"]
+    assert remaining["character_confirmation"]["profile"]["summary"] == "只想找回父亲的怀表。"
 
-    assert {:ok, %{"written" => true, "duplicate" => false}} = submit.()
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => false}} = submit.()
     assert {:ok, %{"duplicate" => true}} = submit.()
     assert length(WorkArchiveService.characters(work.id)) == 2
   end
@@ -4195,14 +4376,14 @@ defmodule NovelApplication.AuthoringAgentTest do
       end
     end)
 
-    assert {:ok, _} = run_turn(%{work_id: work.id, session_id: session, text: "看看刚才钟匠的资料。"})
+    assert {:ok, _} = run_turn(%{work_id: work.id, session_id: session, text: "看看刚才学徒的资料。"})
     await_idle(scope)
     Stub.set_handler(fn _ -> {:ok, %{content: "再聊聊。", tool_calls: []}} end)
     assert {:ok, _} = run_turn(%{work_id: work.id, session_id: session, text: "先聊聊铺子的门面。"})
     await_idle(scope)
 
     count_provider(fn body ->
-      tokens = if contains_lookup?(body.messages, "只修停在子夜的钟。"), do: 2000, else: 1000
+      tokens = if contains_lookup?(body.messages, "只想找回父亲的怀表。"), do: 2000, else: 1000
       {:ok, 200, %{"input_tokens" => tokens}}
     end)
 
@@ -4210,9 +4391,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     Application.put_env(:novel_agent, :provider, default: :stub)
   end
 
-  defp amend_then_settle(work, session, first, second, path) do
-    if path == :compacted, do: compact_character_lookup(work, session, first)
-    text = "把陈时的身份改成修表匠，其他保持不变。"
+  defp settle_discussion(work, session, second, path) do
+    if path == :compacted, do: compact_character_lookup(work, session, second)
+    text = "学徒也按刚才手改的内容确认入档。"
     {:ok, steps} = Agent.start_link(fn -> 0 end)
 
     Stub.set_handler(fn ir ->
@@ -4220,7 +4401,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         case Agent.get_and_update(steps, &{&1, &1 + 1}) do
           0 ->
             if path == :compacted do
-              refute contains_lookup?(ir.messages, "只修停在子夜的钟。")
+              refute contains_lookup?(ir.messages, "只想找回父亲的怀表。")
               refute "earlier-profile" in NovelCommon.RequestIR.call_ids(ir.messages)
             end
 
@@ -4228,25 +4409,23 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "reread",
                 name: "read_archive",
-                arguments: %{"facet" => "pending", "target_ref" => first}
+                arguments: %{"facet" => "pending", "target_ref" => second}
               }
             ]
 
           1 ->
-            assert contains_lookup?(ir.messages, "只修停在子夜的钟。")
-            assert contains_lookup?(ir.messages, "author_input:first")
+            assert contains_lookup?(ir.messages, "只想找回父亲的怀表。")
+            assert contains_lookup?(ir.messages, "author_input:second")
 
             [
               %{
-                id: "amend",
+                id: "accept",
                 name: "apply_author_answer",
                 arguments: %{
                   "author_input_ref" => ir.run.goal["source_ref"],
-                  "artifact_ref" => first,
-                  "action_type" => "amend_confirmation",
-                  "confirmed_by" => "author_input:first",
-                  "decision_quote" => text,
-                  "changes" => %{"role" => "修表匠"}
+                  "artifact_ref" => second,
+                  "action_type" => "accept",
+                  "decision_quote" => text
                 }
               }
             ]
@@ -4259,63 +4438,19 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, _} =
-             run_turn(%{work_id: work.id, session_id: session, text: text, turn_id: "amended"})
-
-    await_idle({work.id, session})
-    assert WorkArchiveService.characters(work.id) == []
-    assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work.id, "pending", 0, first)
-
-    assert %{"name" => "陈时", "role" => "修表匠", "summary" => "只修停在子夜的钟。", "aliases" => ["时叔"]} =
-             fact["data"]["character_confirmation"]["profile"]
-
-    {finish, targets} =
-      if path == :combined do
-        {"舍弃学徒，只保留刚才回改的钟匠。", [{second, "discard"}, {first, "accept"}]}
-      else
-        {"学徒也按刚才手改的内容确认入档。", [{second, "accept"}]}
-      end
-
-    Stub.set_handler(fn ir ->
-      if Agent.get_and_update(steps, &{&1, &1 + 1}) == 3 do
-        calls =
-          for {{ref, action}, n} <- Enum.with_index(targets) do
-            %{
-              id: "last-person-#{n}",
-              name: "apply_author_answer",
-              arguments: %{
-                "author_input_ref" => ir.run.goal["source_ref"],
-                "artifact_ref" => ref,
-                "action_type" => action,
-                "decision_quote" => finish
-              }
-            }
-          end
-
-        {:ok, %{content: "", tool_calls: calls}}
-      else
-        {:ok, %{content: "已核对。", tool_calls: []}}
-      end
-    end)
-
-    assert {:ok, _} =
              run_turn(%{
                work_id: work.id,
                session_id: session,
-               text: finish,
+               text: text,
                turn_id: "finish-people"
              })
 
     await_idle({work.id, session})
     Agent.stop(steps)
     people = WorkArchiveService.characters(work.id)
-    assert Enum.find(people, &(&1.name == "陈时")).role == "修表匠"
-
-    if path == :combined do
-      assert [%{name: "陈时", aliases: ["时叔"]}] = people
-    else
-      assert length(people) == 2
-      assert Enum.find(people, &(&1.name == "徐弦")).summary == "只想找回父亲的怀表。"
-    end
+    assert length(people) == 2
+    assert Enum.find(people, &(&1.name == "陈时")).role == "钟匠"
+    assert Enum.find(people, &(&1.name == "徐弦")).summary == "只想找回父亲的怀表。"
   end
 
   defp assert_unified_question_effect(work, mode) do
@@ -6069,7 +6204,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [%{"data" => %{"payload" => %{"planned_volumes" => 2}} = data}] = current.facts
 
     refute Map.has_key?(data, "available_actions")
-    assert current.source_version == before.source_version
+    assert data["discussion_reason"] == "work_profile_review_required"
+    refute current.source_version == before.source_version
 
     assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(work.id, "pending")
     refute Map.has_key?(data, "available_actions")

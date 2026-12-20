@@ -698,17 +698,16 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              {:archive, "pending", "artifact:old-setting"}
 
     effect = %{
-      "action_type" => "accept",
+      "action_type" => "discuss_candidate",
       "action_id" => "private",
-      "discussion_reason" => "formal_context_basis_unknown",
-      "changed_scopes" => []
+      "discussion_reason" => "setting_revision_target_changed"
     }
 
     unknown = Map.put(candidate, "eligible_effects", [effect])
     assert {:ok, reviewed} = WorkArchiveService.pending_detail_page(unknown, 0)
     assert reviewed.source_version != page.source_version
     [%{"data" => detail}] = reviewed.facts
-    assert detail == Map.merge(candidate, Map.take(effect, ~w(discussion_reason changed_scopes)))
+    assert detail == Map.merge(candidate, Map.take(effect, ~w(discussion_reason)))
 
     ordinary =
       Map.put(candidate, "eligible_effects", [Map.take(effect, ~w(action_type action_id))])

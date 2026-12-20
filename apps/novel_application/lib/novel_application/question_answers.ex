@@ -1,7 +1,6 @@
 defmodule NovelApplication.QuestionAnswers do
   @moduledoc """
-  同组答复以原题身份记录，未答齐时只进入等待进度。
-  收齐时按实际作答顺序绑定仍有效的问题，统一交给会话写事务。
+  普通多题暂存至作者主动发送。稿件确认只提交当前项，立即办理。
   """
   alias NovelApplication.{AuthorInput, QuestionWait}
   alias NovelDomain.WorkDecision
@@ -30,7 +29,7 @@ defmodule NovelApplication.QuestionAnswers do
 
         {group, %{} = edit, _} when is_binary(group) ->
           target = if name = edit["name"], do: "「#{String.trim(name)}」", else: "这份人物资料"
-          "按修改确认" <> target <> "，整组处理后入档"
+          "按修改确认并入档" <> target
 
         _ ->
           text
@@ -121,6 +120,28 @@ defmodule NovelApplication.QuestionAnswers do
           q["run_id"] == state.run_id and is_nil(q["later_ref"]) and
           is_nil(q["material_refs"]) and not Enum.any?(q["options"], & &1["candidate_effect"]),
         do: q["question_ref"]
+  end
+
+  def supplement_scope(
+        %{
+          supplement: %{visible: visible, material: nil},
+          open_questions: [%{"confirmation_ref" => group, "material_refs" => [visible]} | _]
+        } = state
+      )
+      when is_binary(visible) do
+    refs =
+      for %{"confirmation_ref" => ^group, "material_refs" => [ref]} <- state.open_questions,
+          do: ref
+
+    [
+      NovelCommon.RequestIR.Scope.question_progress(state.work_id, %{
+        "confirmation_ref" => group,
+        "material_refs" => refs,
+        "artifact_ref" => visible,
+        "effect" =>
+          "当前显示第一份，其他原件已交付、未决定。作者只确认眼前一份时仅办理这一份。明确授权多份时按原顺序对各原件分别调用 apply_author_answer，使用本次完整原话，每次核对实际回执。没有明确授权的保持待定。"
+      })
+    ]
   end
 
   def supplement_scope(state) do
@@ -296,22 +317,23 @@ defmodule NovelApplication.QuestionAnswers do
       end)
   end
 
-  def advance(
-        %{status: "awaiting_author", waiting: %{"question_refs" => [_, _ | _]} = wait} = state,
-        answer
-      ) do
-    waiting = Map.update!(wait, "question_refs", &tl/1)
+  def advance(state, answer) do
+    if state.status == "awaiting_author" and length(QuestionWait.submission_refs(state)) > 1 do
+      waiting = Map.update!(state.waiting, "question_refs", &tl/1)
 
-    {:saved,
-     %{
-       state
-       | waiting: waiting,
-         open_questions: QuestionWait.ordered(state.open_questions, waiting),
-         saved_answers: state.saved_answers ++ [answer]
-     }}
+      {:saved,
+       %{
+         state
+         | waiting: waiting,
+           open_questions: QuestionWait.ordered(state.open_questions, waiting),
+           saved_answers: state.saved_answers ++ [answer]
+       }}
+    else
+      submit(state, answer)
+    end
   end
 
-  def advance(state, answer) do
+  defp submit(state, answer) do
     questions = Map.new(state.open_questions, &{QuestionWait.origin(&1), &1})
 
     entries =

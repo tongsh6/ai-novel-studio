@@ -121,14 +121,14 @@ defmodule NovelApplication.AuthorQuestionTool do
 
           accept =
             effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"})
-            |> Map.put("label", "确认「#{entry["payload"]["name"]}」，整组处理后入档")
+            |> Map.put("label", "确认并入档「#{entry["payload"]["name"]}」")
 
           question = %{
             "question_ref" => ref,
             "source_tool_result_ref" => call_id,
             "confirmation_ref" => first,
             "material_refs" => ["artifact:" <> entry["artifact_id"]],
-            "question" => "人物 #{index}/#{length(refs)} · #{entry["payload"]["name"]}（全部处理后统一入档）",
+            "question" => "人物 #{index}/#{length(refs)} · #{entry["payload"]["name"]}（确认即入档）",
             "options" => single_choices(accept, entry, ref)
           }
 
@@ -136,7 +136,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         end
 
       %{
-        question: hd(questions),
+        question: questions,
         artifact: nil,
         observation: %{
           call_id: call_id,
@@ -147,16 +147,15 @@ defmodule NovelApplication.AuthorQuestionTool do
             "question_ref" => first,
             "material_refs" => refs,
             "status" => "open",
-            "summary" => "本组人物已备齐，按顺序逐人确认，尚未入档。"
+            "summary" => "本组人物已备齐，逐人确认，每次确认立即入档。"
           }
         }
       }
       |> QuestionWait.attach(args["after_answer"], [])
-      |> Map.put(:question, questions)
     else
       _ ->
         {:error, :question_material_unavailable,
-         "请先交齐本次新人物，按序引用不同的实际原件。用一次 ask_and_wait，省略 replies。试读、补问和互斥写法不能成组入档。"}
+         "请先交齐本次新人物，按序引用不同的实际原件。用一次 ask_and_wait，省略 replies。试读、补问和互斥写法不适用逐人确认。"}
     end
   end
 
@@ -223,9 +222,9 @@ defmodule NovelApplication.AuthorQuestionTool do
   def answer_effect_spec do
     %{
       name: "apply_author_answer",
-      schema_version: "apply_author_answer/v4",
+      schema_version: "apply_author_answer/v5",
       description:
-        "同组人物逐人确认或舍弃，最后一项完成时只写入已确认的版本。只处理尚未办理的决定。作者明确回改已确认且未入档的人物时，先用 read_archive 的 pending 按 artifact_ref 读详情，按 character_confirmation.profile 为底稿，用 amend_confirmation 并传 confirmed_by、changes，只改指定字段，不重提、不提前写入。其他情况仅按作者本次明确要求正式采用或舍弃一份已经交付的候选；作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。讨论当前稿不属于取舍，按 resolve_author_question 的适用范围处理。无关补充保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。作者对原稿的授权不能沿用到后来重交或改写的稿件。带 discussion_reason 的稿件须先讨论，不能直接采用。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+        "按本次明确授权采用或舍弃一份已交付原稿，每项即时生效。作者明确要求多份时对每份原件分别调用，逐项核对真实回执，不重做已办项。涉及时序依赖需按顺序办理。已入档人物回改先读 characters 查当前版本，按人物修订处理。作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。讨论当前稿不属于取舍，按 resolve_author_question 的适用范围处理。无关补充保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。作者对原稿的授权不能沿用到后来重交或改写的稿件。带 discussion_reason 的稿件须先讨论，不能直接采用。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -244,12 +243,7 @@ defmodule NovelApplication.AuthorQuestionTool do
             "description" =>
               "同稿有手改时，采用必须逐字复制作者所指版本的 candidate_base_hash 或查稿返回的 base_hash。只认可明确决定。"
           },
-          "action_type" => %{"enum" => ["accept", "discard", "amend_confirmation"]},
-          "confirmed_by" => %{
-            "type" => "string",
-            "description" => "只在回改时填查到的 character_confirmation.author_input_ref。"
-          },
-          "changes" => NovelApplication.CharacterProposal.change_schema()
+          "action_type" => %{"enum" => ["accept", "discard"]}
         },
         "required" => ~w(author_input_ref artifact_ref action_type),
         "additionalProperties" => false
@@ -257,64 +251,41 @@ defmodule NovelApplication.AuthorQuestionTool do
     }
   end
 
-  # 原话对应多项时先合并核对，不能让执行顺序决定哪项抢先写入。
-  def shared_inputs(calls, rejected) do
-    calls
-    |> Enum.filter(&(&1.name == "apply_author_answer" and is_map(&1.arguments)))
-    |> Enum.group_by(& &1.arguments["author_input_ref"])
-    |> Enum.flat_map(fn {ref, group} ->
-      case Enum.uniq(Enum.map(group, & &1.arguments)) do
-        [_] ->
-          []
-
-        args ->
-          [
-            {ref,
-             if(Enum.any?(group, &Map.has_key?(rejected, &1.call_id)), do: :invalid, else: args)}
-          ]
-      end
-    end)
-    |> Map.new()
-  end
-
   def apply_answer(
         %{"author_input_ref" => ref, "artifact_ref" => "artifact:" <> id, "action_type" => type} =
           args,
         context
       )
-      when type in ["accept", "discard", "amend_confirmation"] do
+      when type in ["accept", "discard"] do
     answers = context[:answer_refs] || []
-    shared = Map.get(context, :shared_inputs, %{})[ref]
 
     with false <- context[:preview_only] == true,
-         true <- type == "amend_confirmation" or Map.take(args, ~w(changes confirmed_by)) == %{},
          {:ok, source, row} <- AuthorInput.committed(context, ref),
          run = context.actual_request.run,
          true <-
            AuthorInput.for_goal?(row.content, run, answers, :decision) or
              (row.turn_id == context[:supplement] and row.content["agent_run_id"] == run.run_id) do
       case row.content["submission"] do
-        _
-        when type == "amend_confirmation" and
-               (not is_map_key(args, "changes") or not is_map_key(args, "confirmed_by")) ->
-          {:error, :invalid_question_effect}
-
         %{
           "kind" => "steer",
           "visible_material_ref" => material,
           "expected_goal_version" => version
         } = submission
-        when is_binary(material) and type != "amend_confirmation" ->
+        when is_binary(material) ->
           with true <- row.turn_id == context[:supplement] and version == run.goal["version"],
-               [%{"question_ref" => q, "material_refs" => [^material]}] <- context.open_questions,
-               true <- material == "artifact:" <> id and context.saved_answers == [],
+               [%{"question_ref" => q, "material_refs" => [target]} = current | _] <-
+                 context.open_questions,
+               true <- target == "artifact:" <> id and context.saved_answers == [],
+               true <-
+                 material == target or
+                   (is_binary(current["confirmation_ref"]) and is_nil(submission["material"]) and
+                      match?({:ok, _}, supplied_target(nil, args, context.actual_request))),
                true <-
                  is_nil(submission["material"]) or
                    match?(
                      {:ok, _},
                      supplied_target(submission["material"], args, context.actual_request)
                    ),
-               nil <- shared,
                true <- source.text == args["decision_quote"] do
             AdoptionRepository.apply_question_answer(
               context.work_id,
@@ -329,7 +300,7 @@ defmodule NovelApplication.AuthorQuestionTool do
             _ -> {:error, :author_source_required}
           end
 
-        %{"kind" => "answer"} when type != "amend_confirmation" ->
+        %{"kind" => "answer"} ->
           # 题内自由答复只认原题已展示的效果，逐次核对原题绑定和实际回执。
           if is_nil(context[:supplement]) and row.turn_id in answers do
             AdoptionRepository.apply_question_answer(
@@ -349,27 +320,20 @@ defmodule NovelApplication.AuthorQuestionTool do
           with true <-
                  is_nil(context[:supplement]) and answers == [] and
                    Map.get(context, :open_questions, []) == [],
-               false <- shared == :invalid,
                quote when is_binary(quote) <- args["decision_quote"],
                true <- String.trim(quote) != "" and String.trim(quote) == String.trim(source.text),
-               true <- is_nil(shared) or is_nil(submission["material"]),
                {:ok, origin} <-
                  supplied_target(submission["material"], args, context.actual_request) do
-            if shared do
-              apply_together(context, row.turn_id, shared, quote)
-            else
-              AdoptionRepository.apply_dialogue_decision(
-                context.work_id,
-                context.session_id,
-                row.turn_id,
-                id,
-                origin,
-                type,
-                quote,
-                args["candidate_base_hash"],
-                if(type == "amend_confirmation", do: Map.take(args, ~w(changes confirmed_by)))
-              )
-            end
+            AdoptionRepository.apply_dialogue_decision(
+              context.work_id,
+              context.session_id,
+              row.turn_id,
+              id,
+              origin,
+              type,
+              quote,
+              args["candidate_base_hash"]
+            )
           else
             _ -> {:error, :author_source_required}
           end
@@ -381,61 +345,7 @@ defmodule NovelApplication.AuthorQuestionTool do
 
   def apply_answer(_, _), do: {:error, :invalid_question_effect}
 
-  defp apply_together(context, turn, args, quote) do
-    choices =
-      for %{
-            "action_type" => type,
-            "artifact_ref" => "artifact:" <> id,
-            "decision_quote" => ^quote
-          } = item <- args,
-          type in ["accept", "discard"],
-          map_size(item) == 4,
-          {:ok, {source, call}} <- [supplied_target(nil, item, context.actual_request)],
-          do: {id, source, call, type}
-
-    if length(choices) == length(args) and Enum.uniq_by(choices, &elem(&1, 0)) == choices do
-      AdoptionRepository.apply_group_answers(
-        context.work_id,
-        context.session_id,
-        turn,
-        choices,
-        quote
-      )
-    else
-      {:error, :author_source_required}
-    end
-  end
-
   # 显式引用限定原件，局部选段和只读查证不授权整稿写入。没有引用时只认同会话实际供给的交付回执或本次查到的目录。
-  defp supplied_target(
-         _,
-         %{"action_type" => "amend_confirmation", "artifact_ref" => ref, "confirmed_by" => prior},
-         request
-       ) do
-    Enum.find_value(RequestIR.Observation.usable_observations(request), fn
-      %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
-        Enum.find_value(facts, fn
-          %{
-            "ref" => ^ref,
-            "data" => %{
-              "source_turn_ref" => turn,
-              "character_confirmation" => %{
-                "status" => "confirmed",
-                "author_input_ref" => ^prior,
-                "profile" => %{}
-              }
-            }
-          } ->
-            {:ok, {turn, nil}}
-
-          _ ->
-            nil
-        end)
-
-      _ ->
-        nil
-    end)
-  end
 
   defp supplied_target(
          %{"candidate_ref" => ref, "source_turn_ref" => turn} = material,
@@ -447,7 +357,7 @@ defmodule NovelApplication.AuthorQuestionTool do
 
   defp supplied_target(
          nil,
-         %{"artifact_ref" => ref, "action_type" => type, "author_input_ref" => source},
+         %{"artifact_ref" => ref, "author_input_ref" => source},
          request
        ) do
     # 同一会话中已经供给的交付含真实回合和调用身份，不要求作者为重新定位再作一次决定。
@@ -459,32 +369,54 @@ defmodule NovelApplication.AuthorQuestionTool do
     if receipt do
       {:ok, {receipt.source_turn_ref, receipt.source_tool_result_ref}}
     else
-      from_pending(request, source, ref, type)
+      from_pending(request, source, ref)
     end
   end
 
   defp supplied_target(_, _, _), do: nil
 
-  defp from_pending(request, source, ref, _type) do
+  defp from_pending(request, source, ref) do
     messages =
       RequestIR.supplied_messages(request)
       |> Enum.drop_while(fn message ->
         not match?(%{ref: ^source}, RequestIR.MessageCoverage.author_source(message, request.run))
       end)
 
-    Enum.find_value(RequestIR.Observation.usable_observations(%{request | messages: messages}), fn
-      %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
-        Enum.find_value(facts, fn
-          %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn}} ->
-            {:ok, {turn, nil}}
+    scoped = %{request | messages: messages}
 
-          _ ->
-            nil
-        end)
+    current =
+      Enum.find_value(RequestIR.Observation.usable_observations(scoped), fn
+        %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
+          Enum.find_value(facts, fn
+            %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn}} -> {:ok, {turn, nil}}
+            _ -> nil
+          end)
 
-      _ ->
-        nil
-    end)
+        _ ->
+          nil
+      end)
+
+    current || previously_listed(scoped, ref)
+  end
+
+  # 首项入档会使整页目录过期。只沿本次输入后实际读过的原件编号定位，
+  # 不恢复旧页内容、材料资格或写入权限。
+  defp previously_listed(request, ref) do
+    reads =
+      for %{role: "assistant", provenance: "model", blocks: blocks} <- request.messages,
+          %{
+            type: "tool_call",
+            name: "read_archive",
+            arguments: %{"facet" => "pending"},
+            call_id: id
+          } <- blocks,
+          do: id
+
+    if Enum.any?(RequestIR.Observation.visible_observations(request), fn
+         %{status: "stale", call_id: id, source_refs: refs} -> id in reads and ref in refs
+         _ -> false
+       end),
+       do: {:ok, :previously_listed}
   end
 
   defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)

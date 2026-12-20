@@ -46,21 +46,7 @@ const DraftSourceSchema = z.object({
   title: z.string().optional(),
   source_delivered_at: z.iso.datetime().optional(),
 });
-const ContextReviewSchema = z.enum([
-  "formal_context_basis_changed",
-  "formal_context_basis_unknown",
-]);
-const ChangedScopeSchema = z.enum([
-  "prose",
-  "profile",
-  "characters",
-  "rules",
-  "foreshadowing",
-  "outline",
-]);
-export type ChangedScope = z.infer<typeof ChangedScopeSchema>;
 const DiscussionReasonSchema = z.enum([
-  ...ContextReviewSchema.options,
   "character_revision_target_changed",
   "prose_base_changed",
   "setting_category_required",
@@ -77,7 +63,7 @@ export const AdoptionActionSchema = z.object({
   target_ref: z.string().min(1),
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
-  changed_scopes: z.array(ChangedScopeSchema).optional(),
+
   discussion_reason: DiscussionReasonSchema.optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
@@ -761,13 +747,12 @@ const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
   enabled: true,
   action_type: true,
   discussion_reason: true,
-  changed_scopes: true,
 });
 const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal(CandidateAction.accept),
-    discussion_reason: ContextReviewSchema.optional(),
+    discussion_reason: z.never().optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: z.undefined().optional(),
   }),
@@ -782,7 +767,7 @@ const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
   }),
   CandidateDecisionIdentitySchema.extend({
     action_type: z.literal(CandidateAction.edit_then_accept),
-    discussion_reason: ContextReviewSchema.optional(),
+    discussion_reason: z.never().optional(),
     discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
     payload: AuthorEditSchema,
   }),
