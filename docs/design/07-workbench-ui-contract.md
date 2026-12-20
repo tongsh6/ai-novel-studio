@@ -169,9 +169,9 @@ Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，�
 
 **U3-B4 下一卷目标。** 档案的「规划下一卷」复用当前输入区：只准备作者可编辑的新目标，并展示服务端当前目录给出的下一卷/起始章范围。作者确认发送前不启动 run，已有草稿及其绑定不能被覆盖。实际 `user_message` 连同作者原话提交 `volume_scope`，沿同一消息身份、Outbox、当前作品和会话核验、持久 AgentRun 权限事实处理；目录范围过期拒收，不静默重新授权。作者可解除卷目标并保留原文。旧独立 `plan_next_volume` 发送入口退役；采纳仍走原大纲交付链。
 
-**U3-C 可恢复运行选择。** `bounded` / `durable` 是同一 Agent 的执行恢复策略，不是创作意图、任务分类或额外授权。普通新消息默认 bounded；当前新目标输入区可由作者显式选择或取消「可恢复运行」，与当前作品、会话和草稿绑定，发送前不启动 run，不因正文词语触发或推断选择。实际新 `user_message.run_mode` 与原话、消息身份一起进入 Outbox、接收记录及 AgentRun；durable 必须显式绑定真实作品和会话，非法值拒绝，同身份重传不能变更运行策略。调整目标、回答已有问题及确定性作者动作不重新选择运行模式。两种模式共用真实计划、权限和预算；durable 可从检查点恢复但不擅自续跑、不扩张写权限。沿 UA-01 现有 LongRunTask 恢复语义，不造第二执行链。原型沿用主输入区，Pencil `41§3-main-workbench`（ZOwOi）与 `41§6.3-next-volume-prepared`（HagPb）展示默认及明确选中态，见 UI41 §6.3/§6.5。
+**U3-C 可恢复运行选择（历史设计，现行输入与恢复见 §6.3）。** `bounded` / `durable` 是同一 Agent 的执行恢复策略，不是创作意图、任务分类或额外授权。普通新消息默认 bounded；当前新目标输入区可由作者显式选择或取消「可恢复运行」，与当前作品、会话和草稿绑定，发送前不启动 run，不因正文词语触发或推断选择。实际新 `user_message.run_mode` 与原话、消息身份一起进入 Outbox、接收记录及 AgentRun；durable 必须显式绑定真实作品和会话，非法值拒绝，同身份重传不能变更运行策略。调整目标、回答已有问题及确定性作者动作不重新选择运行模式。两种模式共用真实计划、权限和预算；durable 可从检查点恢复但不擅自续跑、不扩张写权限。沿 UA-01 现有 LongRunTask 恢复语义，不造第二执行链。原型沿用主输入区，Pencil `41§3-main-workbench`（ZOwOi）与 `41§6.3-next-volume-prepared`（HagPb）展示默认及明确选中态，见 UI41 §6.3/§6.5。
 
-**U3-E 执行选择的一致接收。** 同一新目标输入区的「本次只做一步」与可恢复运行选择共同属于当前草稿，不是全局开关；仅发送消费，失败恢复保留原选择而不覆盖后续编辑，切换作品/会话不继承。解除独立修订来源不应删除执行选择。`author_limits` 仅收窄入场额度，非法值拒绝而非退回默认额度；与原话、模式和绑定随同一作者接收记录持久化，同身份重传不得替换或省略实际限制。复用 AgentRunBudget、AgentRun 的 author_max_steps 与现有 Outbox/接收机制，不新增权限来源。已有任务继续执行使用原预算授权动作。
+**U3-E 执行选择的一致接收（历史设计）。** 同一新目标输入区的「本次只做一步」与可恢复运行选择共同属于当前草稿，不是全局开关；仅发送消费，失败恢复保留原选择而不覆盖后续编辑，切换作品/会话不继承。解除独立修订来源不应删除执行选择。`author_limits` 仅收窄入场额度，非法值拒绝而非退回默认额度；与原话、模式和绑定随同一作者接收记录持久化，同身份重传不得替换或省略实际限制。复用 AgentRunBudget、AgentRun 的 author_max_steps 与现有 Outbox/接收机制，不新增权限来源。已有任务继续执行使用原预算授权动作。
 
 **U3-E 前向裁决（2026-12-09，作者确认）**：以 [VS-00L §20.8.8](contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#2088-目标驱动执行真实终态与资源边界2026-12-09作者确认b91-待实施) 为准。退出普通创作固定步数、剩余步数及旧预算扩容的产品义务，不新增最大步数设置、额度审批或“继续”按钮来绕过人工上限。作者明确限定本次工作范围的语义仍有效，具体承载按现役输入/真实来源核定；历史 U3-E 的作者身份、发送/重传、作用域及真实授权不变量保持，不恢复旧 AgentRunBudget 或退役输入选择。运行控制与结果显示同源：正在执行、需要决定、实际结束、未完成/受限、失败、取消及已交付成果必须按真实事实表达；不能以模型停止或应用提示代签全部目标完成。展示具体文案/结构先复用现役工作台及已有结果合同，不新建模式或额外预算 UI。实施归 B91。
 
@@ -529,16 +529,11 @@ UI 回传给系统的输入分两类：
 
 ### 6.3 B31 运行绑定与输入路由（CP1，2026-10-25）
 
-多 live run 时，UI 不得以 Map 插入序/广播到达序决定输入目标；使用确定性 active run 选择（B31 Q01）：
+**2026-12-20 更新。** 每个作品会话只由当前执行进程接收运行指令。主输入在确认有实时创作运行时发送 `steer`，携带 `run_id` 和 `expected_goal_version`。确认空闲后，新目标走 `user_message`。明确答题走 `author_choice`，绑定题目、来源、目标与版本。桌面发件箱中普通新消息的 `bounded` 标记不授予恢复能力。
 
-1. 唯一 open author question（`author_question.status=open` 且 goal version 与 run 匹配）所属 run；
-2. 作者最近交互/focused 的 run（点击该 run 卡片/停等坞/结果、提交 steer 时记录）；
-3. 唯一 steerable run；
-4. 否则 null（歧义）。
+会话快照保留历史原文。活跃会话的题单和接回入口只取最近一段创作记录，手动压缩不替换该记录。显示可答问题还需实时运行的题目顺序、身份与目标版本一致。中断后另开目标时，旧问题只供回看。
 
-主输入（`AuthorTextInput`）仅在 active run 唯一确定、且会话中不存在其他 run 的未答 open question、且无 pending answer/计划选项时，才作为 plain steer 绑定该 run；否则按新请求（`user_message` 新 run）处理，并在输入区以现有 copy/notice 机制给可见提示（不新增隐藏 hook/testid）。显式问题/选项回复仍只走 B26 `AuthorActionInput(author_choice)`（question_ref/expected_goal_version/target_ref 绑定）。多 live run 时停等坞/输入区显示“输入将发给哪个任务”，歧义时提示作者选择。
-
-plain steer 请求携带 `expected_goal_version`；ack 返回 additive `resolved_run_id`/`binding_source`。JoinRestore/reconnect 的恢复广播稳定序仅保证刷新可复现，不参与 UI 选择（见 UA-01 §9.1）。
+通道回执用 `run_id` 标识运行，事件用 `run_ref`。实时状态以 §2.6 的订阅为准。历史消息和跨轮重取的回执均不能提供当前操作资格，详见 UA-01 §9.1。
 
 ---
 

@@ -829,16 +829,15 @@ turn_result → run 完成、暂停、失败或 awaiting author 时广播
 agent_command → pause / resume / cancel / steer
 ```
 
-Agent runtime 不持有 Phoenix socket。bounded runtime 通过 Channel 传入的 application-owned event sink 发布 author-visible 事件和最终 `TurnResult`；durable runtime 在 UA-CP5 中复用该 event sink，并在 Channel join recovery 时重新绑定 live runtime 或从 `LongRunTask` checkpoint 广播恢复状态。
+主 Agent 不持有 Phoenix socket。Channel 订阅当前作品会话，接入时读取运行快照，随后按顺序转发状态与事件。持久结果从会话快照和分页读取，见 [工作台契约 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)。
 
 ### 9.1 B31 CP1 additive：作者输入 → run 绑定、版本前置与恢复稳定序（2026-10-25）
 
-B31 CP1（`1a1fe079`）在既有 `agent_command` 协议上做 additive 扩展，不改既有字段语义、不新增 Channel 命令/问题表：
+**2026-12-20 更新，取代 B31 CP1 的多运行选择和按广播顺序恢复方案。**
 
-- **R08（2026-11-29 作者确认）现役 plain steer 提交契约**：`UserMessageSubmission` 在 `command=steer` 时要求 `run_id`、正整数 `expected_goal_version` 及既有 work/session/submission/作者原话身份；同一完整不可变 submission 先存后发，重传不重新选择 run 或版本。缺版本/无提交身份不是合法产品入口，退役旧迁移期兼容。服务端校验真实 work/session、存活执行实例及当前 goal version；冲突 `goal_version_conflict` 零推进/零写入。已提交相同身份、原话、目标及原版本的重传读取原持久回执，即使当前版本已变化；已提交的 steer Interaction 中 `goal_version` 是受理后版本（严格为前置版本+1），据此核同一提交，改版本不算幂等。不新增版本表/第二提交模型。运行中/paused 等合法状态仍可显式调整；未确认 live 或缺少可用目标版本的快照不授予实时输入资格，问题回复及 durable 恢复沿原各自契约。
-- **steer ack additive**：成功回执增加 `resolved_run_id`（实际绑定的 run）与 `binding_source`（如 `explicit_steer` / `active_run`），供前端与外部证据核对；既有 ack 字段（`run_id`/`turn_id`/`source_turn_ref`/`goal_version`/`agent_run_state`）语义不变。
-- **前端运行选择语义（Q01/Q02/Q05）**：唯一 open author question（且 goal version 与 run 匹配）所属 run > 作者最近交互/focused run > 唯一 steerable run > 否则 null（歧义不自动 steer）。仅当 active run 唯一确定、且会话中不存在其他 run 的未答 open question、且无 pending answer/计划选项时，主输入才走 plain steer；否则主输入按**新请求**（`user_message` 新 run）处理并给作者可见提示。显式问题/选项回复只走 B26 `author_choice`；多 live run 时输入区/停等坞必须可见“输入将发给哪个任务”，歧义时提示选择。禁止以 Map 插入序/广播到达序作为语义依据。
-- **JoinRestore/reconnect 广播稳定序**：恢复广播按 `{inserted_at, id}`（reconnect 用 `{created_at, run_id}`）稳定排序输出，保证刷新/重连/外部证据可复现；该序**仅供可复现，不构成前端选择依据**。
+- 普通引导 `steer` 绑定实际作品、会话、运行、投递编号、作者原话和正整数 `expected_goal_version`。重发沿用完整的原提交。新引导的目标版本不匹配时拒收，原提交已受理时按实际记录核对回执。
+- 回执以 `run_id` 表达绑定的运行。运行状态使用 `work_id` 与 `session_id` 限定范围，`runtime_live` 表示运行是否仍然在线。新写入的历史结果只记录当时的运行身份、状态、阶段和原因。
+- 恢复时只核对同一会话最近一段创作的等待记录。作者接回后，未答题使用新引用，已暂存的答复保留原始运行和投递身份。原答复跨轮重发只取回执，不附带新运行的实时状态。替换原运行编号、内容或选择不能复用回执。
 
 `user_message` 不保留同步 `DialogueGateway` / `sync_turn` fallback。普通 reply-only、direct tool 与创作 profile 都必须先 ack `run_id`，再在 AgentRun lifecycle 内完成 context / frame / plan / gate / execute / finalize。`author_action` 仍走专用 action 入口，但不得作为 `user_message` 的旧同步兼容路径回流。
 
@@ -859,7 +858,7 @@ Cancel：绑定明确 `run_id`，保留已完成 step / event / trace / tentativ
 
 Resume：paused run 检查 snapshot 是否 stale；stale 时 replan 或 awaiting author。
 
-Steer：递增 `goal.version`，旧 plan superseded，已完成 Observation 保留，未执行步骤失效并重新规划剩余步骤。现役产品提交必须绑定正整数 `expected_goal_version` 与完整提交身份；与当前版本不匹配且未曾受理该同一提交时拒绝（详见 §9.1）。ack 保留 `resolved_run_id` / `binding_source`；不再接受无 submission 的旧 Channel steer 路径。
+Steer 调整目标时更新目标版本，保留已完成的事实并重新规划。等待期间补充原目标可以保持当前版本。提交和重传按 §9.1 核对。
 
 当前已落地的是 ProviderExecution cancellation：AgentRun cancel 绑定明确 `run_id`，请求同一 ProviderExecution token 取消，adapter 在同一 ProviderRun/Event/Output stream 内物化 cancelled facts。
 
