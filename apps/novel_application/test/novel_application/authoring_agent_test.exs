@@ -1455,6 +1455,46 @@ defmodule NovelApplication.AuthoringAgentTest do
              WorkSessionService.show(work.id, started.session_id)
   end
 
+  test "中断后另开目标，只给当前轮的题，旧提问与原始投递仍能回看", %{work: work} do
+    alias NovelApplication.WorkSessionService
+
+    Stub.set_handler(fn _ ->
+      {:ok, %{content: "", tool_calls: [immediate(ask_call("ship", "何时开船？"), "finish")]}}
+    end)
+
+    input = %{work_id: work.id, text: "先问船期", turn_id: "first-ship"}
+    assert {:ok, first} = AuthoringAgent.start_turn(input)
+    scope = {work.id, first.session_id}
+    assert_receive {:turn_result, %{"author_question" => old}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    {owner, prior} = AuthoringAgent.runtime_owner(scope)
+    GenServer.stop(owner, :normal)
+    await_idle(scope)
+
+    assert {:ok, next} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               session_id: first.session_id,
+               text: "换一条船，重新问船期"
+             })
+
+    assert_receive {:turn_result, %{"author_question" => current}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert current["run_id"] == next.run_id
+    assert {:ok, %{run_id: ^prior, agent_run_state: nil}} = AuthoringAgent.start_turn(input)
+    assert {:ok, view} = WorkSessionService.show(work.id, first.session_id)
+    assert {:ok, _} = AuthoringAgent.cancel(next.run_id, scope)
+    await_idle(scope)
+
+    original = Enum.find(view.transcript, &(get_in(&1.turn_result, ["author_question"]) == old))
+    assert original.turn_result["agent_run"]["run_id"] == prior
+    refute Map.has_key?(original.turn_result["agent_run"], "runtime_live")
+    refute Map.has_key?(original.turn_result["agent_run"], "run_mode")
+    assert Enum.map(view.open_author_question_turn_results, & &1["author_question"]) == [current]
+    assert view.question_wait.run_id == next.run_id
+    assert {:error, :question_changed} = AuthoringAgent.resume_questions(prior, scope)
+  end
+
   test "中断后接回第二题，前一题的实际答复不必重说，失效的按钮不能重放", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelApplication.WorkSessionService
@@ -1473,7 +1513,13 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "", tool_calls: [wait_call("continue")]}}
 
         "ship" in ids ->
-          send(parent, {:continued, ir.messages})
+          send(parent, {:continued, self(), ir.messages})
+
+          receive do
+            :finish_replay_check -> :ok
+          after
+            3000 -> flunk("未核对接回前的原投递")
+          end
 
           {:ok,
            %{
@@ -1517,7 +1563,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} =
              AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
 
-    refute_received {:continued, _}
+    refute_received {:continued, _, _}
     {owner, _} = AuthoringAgent.runtime_owner(scope)
     :ok = GenServer.stop(owner, :normal)
     await_idle(scope)
@@ -1539,15 +1585,26 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert next["origin_ref"] == b["question_ref"]
     refute next["question_ref"] == b["question_ref"]
 
+    assert {:ok, %{action_status: "saved", agent_run_state: nil}} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+
+    assert {:error, :submission_conflict} =
+             AuthoringAgent.answer_question(fresh, reply_to(a, "arrival", first), scope)
+
     assert {:error, :question_changed} =
              AuthoringAgent.answer_question(fresh, reply_to(b, "late", "知道"), scope)
 
-    refute_received {:continued, _}
+    refute_received {:continued, _, _}
 
     assert {:ok, _} =
              AuthoringAgent.answer_question(fresh, reply_to(next, "answer", second), scope)
 
-    assert_receive {:continued, messages}, 3000
+    assert_receive {:continued, worker, messages}, 3000
+
+    assert {:ok, %{run_id: ^fresh, agent_run_state: nil}} =
+             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+
+    send(worker, :finish_replay_check)
 
     assert for(%{role: "user", blocks: [%{text: text}]} <- messages, do: text) == [
              "两件事都定好再继续写。",

@@ -333,46 +333,42 @@ export const QuestionSkipSchema = z.object({
 });
 export type QuestionSkip = z.infer<typeof QuestionSkipSchema>;
 
-export const AgentRunStateSchema = z
-  .object({
-    run_id: z.string().min(1),
-    operation_kind: z.undefined().optional(),
-    run_mode: z.enum(["bounded", "durable"]),
-    state_sequence: z.number().int().nonnegative(),
-    status: z.string(),
-    phase: z.string(),
-    workspace_id: z.string().nullable().optional(),
-    work_id: z.string().min(1),
-    session_id: z.string().min(1),
-    parent_turn_ref: z.string().nullable().optional(),
-    goal: z.object({
-      text: z.string(),
-      version: z.number().int().positive(),
-      target: z
-        .object({
-          position_label: z.string(),
-          title: z.string(),
-          goal_version: z.number().int().positive(),
-          relative_position: z.object({
-            prior_empty: z.number().int().nonnegative(),
-            prior_unwritten: z.number().int().nonnegative(),
-            following_with_prose: z.number().int().nonnegative(),
-            unknown_volumes_before: z.number().int().nonnegative(),
-            unknown_volumes_after: z.number().int().nonnegative(),
-            nearest_prior_prose: z.object({ position_label: z.string() }).nullable(),
-            nearest_following_prose: z.object({ position_label: z.string() }).nullable(),
-          }),
-        })
-        .nullable()
-        .optional(),
-    }),
-    open_question_refs: z.array(z.string()).optional(),
-    available_actions: z.array(QuestionSkipSchema).optional(),
-    waiting_question_refs: z.array(z.string()).optional(),
-    saved_answer_count: z.number().int().nonnegative().optional(),
-    runtime_live: z.boolean(),
-  })
-  .catchall(z.any());
+export const AgentRunStateSchema = z.object({
+  run_id: z.string().min(1),
+  operation_kind: z.undefined().optional(),
+  state_sequence: z.number().int().nonnegative(),
+  status: z.string(),
+  phase: z.string(),
+  work_id: z.string().min(1),
+  session_id: z.string().min(1),
+  parent_turn_ref: z.string().nullable().optional(),
+  goal: z.object({
+    text: z.string(),
+    version: z.number().int().positive(),
+    target: z
+      .object({
+        position_label: z.string(),
+        title: z.string(),
+        goal_version: z.number().int().positive(),
+        relative_position: z.object({
+          prior_empty: z.number().int().nonnegative(),
+          prior_unwritten: z.number().int().nonnegative(),
+          following_with_prose: z.number().int().nonnegative(),
+          unknown_volumes_before: z.number().int().nonnegative(),
+          unknown_volumes_after: z.number().int().nonnegative(),
+          nearest_prior_prose: z.object({ position_label: z.string() }).nullable(),
+          nearest_following_prose: z.object({ position_label: z.string() }).nullable(),
+        }),
+      })
+      .nullable()
+      .optional(),
+  }),
+  open_question_refs: z.array(z.string()).optional(),
+  available_actions: z.array(QuestionSkipSchema).optional(),
+  waiting_question_refs: z.array(z.string()).optional(),
+  saved_answer_count: z.number().int().nonnegative().optional(),
+  runtime_live: z.boolean(),
+});
 export type AgentRunState = z.infer<typeof AgentRunStateSchema>;
 export type CreationTarget = NonNullable<AgentRunState["goal"]["target"]>;
 
@@ -515,7 +511,6 @@ export const TurnResultSchema = z
     agent_run: z
       .object({
         run_id: z.string().optional(),
-        run_mode: z.string().optional(),
         status: z.string().optional(),
         phase: z.string().optional(),
         parent_turn_ref: z.string().nullable().optional(),
@@ -540,7 +535,6 @@ export const TurnResultSchema = z
             detail: z.string().optional(),
           })
           .optional(),
-        runtime_live: z.boolean().optional(),
       })
       .optional(),
     truthfulness: z
@@ -700,7 +694,7 @@ export const UserMessageSubmissionSchema = z
     session_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
     text: z.string().min(1),
     created_at: z.string(),
-    run_mode: z.enum(["bounded", "durable"]).optional(),
+    run_mode: z.literal("bounded").optional(),
     material: MaterialReferenceSchema.optional(),
     command: z.enum(["steer", "author_choice"]).optional(),
     run_id: z.string().min(1).optional(),

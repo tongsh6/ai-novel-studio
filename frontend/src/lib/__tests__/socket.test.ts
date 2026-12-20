@@ -655,7 +655,6 @@ describe("创作控制的作者反馈", () => {
     });
     const state = {
       run_id: "run-1",
-      run_mode: "bounded",
       state_sequence: 2,
       work_id: "w1",
       session_id: "s1",
@@ -715,7 +714,6 @@ describe("创作控制的作者反馈", () => {
     };
     const state = {
       run_id: "run-position",
-      run_mode: "bounded",
       state_sequence: 1,
       work_id: "w1",
       session_id: "s1",

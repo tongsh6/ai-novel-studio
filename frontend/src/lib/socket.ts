@@ -50,7 +50,6 @@ export type {
   WorkProfile,
   WorkStats,
 } from "./schemas";
-export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
 export const LLM_TURN_TIMEOUT_MS = 300_000;
@@ -93,13 +92,9 @@ export interface SendMessageResult {
   action_status?: string;
   received: boolean;
   agent_run_state?: AgentRunState | null;
-  runtime_live?: boolean | null;
   turn_id?: string;
   run_id?: string;
-  run_mode?: string;
   goal_version?: number;
-  resolved_run_id?: string;
-  turn_results?: Record<string, unknown>[];
 }
 
 export class MessageDeliveryError extends Error {
@@ -346,7 +341,6 @@ export async function sendQuestionReply(
 
 export interface AgentEventData {
   event_id: string;
-  run_id?: string;
   run_ref: string;
   step_ref?: string | null;
   sequence: number;

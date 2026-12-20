@@ -97,7 +97,6 @@ export interface ChatMessageFromTranscript {
   role: "user" | "assistant";
   text: string;
   turnId?: string | null;
-  agentRunId?: string | null;
   turnResult?: WireTurnResult;
 }
 
@@ -257,7 +256,6 @@ export function transcriptToChatMessages(
         ? entry.text + "\n\n" + WORKBENCH.submittedEdit(entry.author_adoption_intent.author_edit)
         : entry.text,
       turnId: entry.turn_id,
-      agentRunId: entry.agent_run_id ?? null,
       turnResult: entry.turn_result ? parseIncomingTurnResult(entry.turn_result) : undefined,
     }));
 }

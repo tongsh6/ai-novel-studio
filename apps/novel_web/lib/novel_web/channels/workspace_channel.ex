@@ -172,9 +172,7 @@ defmodule NovelWeb.WorkspaceChannel do
           received: true,
           turn_id: res.turn_id,
           run_id: res.run_id,
-          run_mode: "bounded",
-          agent_run_state: res.agent_run_state,
-          runtime_live: get_in(res.agent_run_state, ["runtime_live"]) == true
+          agent_run_state: res.agent_run_state
         }}, socket}
     else
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
@@ -262,10 +260,8 @@ defmodule NovelWeb.WorkspaceChannel do
                   received: true,
                   turn_id: Map.get(payload, "turn_id"),
                   run_id: res.run_id,
-                  resolved_run_id: res.run_id,
                   goal_version: res.goal_version,
-                  agent_run_state: res.agent_run_state,
-                  runtime_live: get_in(res.agent_run_state, ["runtime_live"]) == true
+                  agent_run_state: res.agent_run_state
                 }}, socket}
 
             {:error, reason} ->
@@ -499,8 +495,7 @@ defmodule NovelWeb.WorkspaceChannel do
           action_status: Map.get(res, :action_status, "answered"),
           turn_id: turn_id,
           run_id: res.run_id,
-          agent_run_state: res.agent_run_state,
-          runtime_live: get_in(res.agent_run_state, ["runtime_live"]) == true
+          agent_run_state: res.agent_run_state
         }}, socket}
     else
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}

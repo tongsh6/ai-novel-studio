@@ -385,10 +385,12 @@ defmodule NovelApplication.AuthoringAgent do
   def handle_call({:steer, _text, _opts}, _from, %{operation_kind: :compaction} = state),
     do: {:reply, {:error, :session_busy}, state}
 
-  def handle_call({:steer, text, opts}, _from, %{status: status, phase: phase} = state)
+  def handle_call(
+        {:steer, text, %{turn_id: turn_id} = opts},
+        _from,
+        %{status: status, phase: phase} = state
+      )
       when status in ["running", "awaiting_author"] and phase != "cancelling" do
-    turn_id = field(opts, :turn_id) || ID.unique("turn")
-
     submission = steer_submission(opts)
 
     with true <- submission_unused?(state, turn_id) || {:error, :submission_conflict},
@@ -440,10 +442,12 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  def handle_call({:answer_question, answer}, _from, %{status: status, phase: phase} = state)
+  def handle_call(
+        {:answer_question, %{turn_id: turn_id} = answer},
+        _from,
+        %{status: status, phase: phase} = state
+      )
       when status in ["running", "awaiting_author"] and phase != "cancelling" do
-    turn_id = field(answer, :turn_id) || ID.unique("turn")
-
     case QuestionAnswers.replay(
            state.saved_answers,
            state.run_id,
@@ -746,8 +750,7 @@ defmodule NovelApplication.AuthoringAgent do
       build_turn_result(next, %{
         status: "completed",
         phase: "completed",
-        assistant_text: receipt_text,
-        runtime_live: false
+        assistant_text: receipt_text
       })
 
     commit_transition(
@@ -1287,8 +1290,7 @@ defmodule NovelApplication.AuthoringAgent do
             status: "running",
             phase: "thinking",
             assistant_text: content,
-            provider_call_ref: provider_run.provider_call_ref,
-            runtime_live: true
+            provider_call_ref: provider_run.provider_call_ref
           })
 
         wait_for_reply(
@@ -1450,8 +1452,7 @@ defmodule NovelApplication.AuthoringAgent do
           phase: "thinking",
           assistant_text: if(has_narration, do: content, else: ""),
           provider_call_ref: if(has_narration, do: provider_run.provider_call_ref),
-          artifacts: artifacts,
-          runtime_live: true
+          artifacts: artifacts
         })
         |> WorkDecisionBatch.attach(batch)
       end
@@ -1518,8 +1519,7 @@ defmodule NovelApplication.AuthoringAgent do
         phase: "thinking",
         assistant_text: question["question"],
         available_actions: build_question_actions(question),
-        author_question: question,
-        runtime_live: true
+        author_question: question
       })
     end)
   end
@@ -1542,8 +1542,7 @@ defmodule NovelApplication.AuthoringAgent do
       build_turn_result(state, %{
         status: "awaiting_author",
         phase: "awaiting_author",
-        assistant_text: "本轮创作正在等待你的答复。",
-        runtime_live: true
+        assistant_text: "本轮创作正在等待你的答复。"
       })
 
     persist_transition(
@@ -1569,8 +1568,7 @@ defmodule NovelApplication.AuthoringAgent do
             status: "running",
             phase: "thinking",
             assistant_text: content,
-            provider_call_ref: provider_call_ref,
-            runtime_live: true
+            provider_call_ref: provider_call_ref
           })
 
         finalize_failed(state, {:incomplete_model_response, termination}, [message], [narration])
@@ -1580,8 +1578,7 @@ defmodule NovelApplication.AuthoringAgent do
             status: "completed",
             phase: "completed",
             assistant_text: content,
-            provider_call_ref: provider_call_ref,
-            runtime_live: false
+            provider_call_ref: provider_call_ref
           })
 
         persist_transition(
@@ -1606,8 +1603,7 @@ defmodule NovelApplication.AuthoringAgent do
       build_turn_result(state, %{
         status: "cancelled",
         phase: "cancelled",
-        assistant_text: text,
-        runtime_live: false
+        assistant_text: text
       })
 
     persist_transition(state, turn_result, [], :run_cancelled, text, reason)
@@ -1638,8 +1634,7 @@ defmodule NovelApplication.AuthoringAgent do
       build_turn_result(state, %{
         status: "failed",
         phase: "failed",
-        assistant_text: text,
-        runtime_live: false
+        assistant_text: text
       })
 
     persist_transition(state, turn_result, messages, :run_failed, text, reason, preceding)
@@ -1928,12 +1923,10 @@ defmodule NovelApplication.AuthoringAgent do
       },
       "agent_run" => %{
         "run_id" => state.run_id,
-        "run_mode" => "bounded",
         "status" => opts.status,
         "phase" => opts.phase,
         "parent_turn_ref" => state.turn_id,
-        "session_id" => state.session_id,
-        "runtime_live" => opts.runtime_live
+        "session_id" => state.session_id
       },
       "truthfulness" => %{
         "tool_called" => state.tool_called,
@@ -2231,11 +2224,9 @@ defmodule NovelApplication.AuthoringAgent do
   defp run_state_dto(state) do
     %{
       "run_id" => state.run_id,
-      "run_mode" => "bounded",
       "state_sequence" => state.state_sequence,
       "status" => state.status,
       "phase" => state.phase,
-      "workspace_id" => state.work_id,
       "work_id" => state.work_id,
       "session_id" => state.session_id,
       "parent_turn_ref" => state.turn_id,
@@ -2259,7 +2250,6 @@ defmodule NovelApplication.AuthoringAgent do
   defp serialize_event(%AgentEvent{} = e, state) do
     %{
       event_id: e.event_id,
-      run_id: e.run_ref,
       run_ref: e.run_ref,
       session_id: state.session_id,
       sequence: e.sequence,
@@ -2401,7 +2391,7 @@ defmodule NovelApplication.AuthoringAgent do
              Map.get(content, "submitted_text", content["text"]) == text do
           state =
             case runtime_owner(scope) do
-              {pid, ^committed_run} ->
+              {pid, ^committed_run} when submitted_run == committed_run ->
                 case runtime_snapshot(pid) do
                   %{state: current} -> current
                   _ -> nil

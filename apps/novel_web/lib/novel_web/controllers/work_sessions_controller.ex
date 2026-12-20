@@ -293,10 +293,9 @@ defmodule NovelWeb.WorkSessionsController do
       turn_id: interaction.turn_id,
       role: interaction.role,
       text: interaction.text,
-      author_adoption_intent: Map.get(interaction, :author_adoption_intent),
-      candidate_selection: interaction.candidate_selection,
-      agent_run_id: Map.get(interaction, :agent_run_id),
-      submission_id: Map.get(interaction, :submission_id),
+      author_adoption_intent: interaction.author_adoption_intent,
+      agent_run_id: interaction.agent_run_id,
+      submission_id: interaction.submission_id,
       turn_result: interaction.turn_result,
       inserted_at: iso(interaction.inserted_at)
     }

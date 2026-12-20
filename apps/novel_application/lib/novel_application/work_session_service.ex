@@ -183,34 +183,17 @@ defmodule NovelApplication.WorkSessionService do
   def search_hits(work_id, query, opts \\ []) when is_binary(work_id),
     do: WorkSessionRepo.search_hits(work_id, query || "", opts)
 
-  @spec restore_channel_turn_results(String.t(), String.t()) :: [map()]
-  def restore_channel_turn_results(work_id, session_id)
-      when is_binary(work_id) and is_binary(session_id) do
-    session_id
-    |> WorkSessionRepo.transcript()
-    |> Enum.flat_map(fn row ->
-      case get_in(row.content || %{}, ["turn_result"]) do
-        %{} = tr -> [tr]
-        _ -> []
-      end
-    end)
-  end
-
-  defp serialize_entry(row) do
-    content = row.content || %{}
-    tr = Map.get(content, "turn_result")
-
+  defp serialize_entry(%{content: %{"text" => text} = content} = row) do
     %{
       id: row.id,
       session_id: row.session_id,
       turn_id: row.turn_id,
       role: row.role,
-      text: Map.get(content, "text") || get_in(tr || %{}, ["assistant_message", "text"]) || "",
+      text: text,
       author_adoption_intent: adoption_intent(content),
-      candidate_selection: Map.get(content, "candidate_selection"),
       agent_run_id: Map.get(content, "agent_run_id"),
       submission_id: Map.get(content, "submission_id"),
-      turn_result: tr,
+      turn_result: content["turn_result"],
       inserted_at: row.inserted_at
     }
   end

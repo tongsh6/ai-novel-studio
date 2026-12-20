@@ -4,7 +4,15 @@ defmodule NovelPersistence.WorkSessionRepo do
   import Ecto.Query
 
   alias NovelFoundation.Enums.StructureStatus
-  alias NovelPersistence.{AdoptionRepository, Repo, WorkArchiveRepo, WorkDecisionTranscript}
+
+  alias NovelPersistence.{
+    AdoptionRepository,
+    AuthoringSessionLog,
+    Repo,
+    WorkArchiveRepo,
+    WorkDecisionTranscript
+  }
+
   alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
   @default_page_limit 30
@@ -207,8 +215,9 @@ defmodule NovelPersistence.WorkSessionRepo do
   def question_wait(work, session, run_id) do
     Repo.transaction(fn ->
       with %WorkSession{status: "ACTIVE"} <- get_by_work(work, session),
-           %{segment: %{run_id: ^run_id}} = wait <-
-             waiting(work, session, transcript(session), nil) do
+           %{run_id: ^run_id} = segment <-
+             AuthoringSessionLog.last_creative_segment(work, session),
+           %{} = wait <- waiting(work, segment, transcript(session), nil) do
         wait
       else
         _ -> Repo.rollback(:question_changed)
@@ -216,13 +225,12 @@ defmodule NovelPersistence.WorkSessionRepo do
     end)
   end
 
-  defp waiting(work, session, rows, inbox) do
+  defp waiting(work, segment, rows, inbox) do
     with %{
            header: %{
              "question_wait" => %{"goal_source_ref" => "author_input:" <> goal_id} = checkpoint
            }
-         } = segment <-
-           NovelPersistence.AuthoringSessionLog.last_creative_segment(work, session),
+         } <- segment,
          %{content: %{"text" => text} = goal} <-
            Enum.find(rows, &(&1.role == "user" and &1.turn_id == goal_id)) do
       ids = checkpoint["open_refs"]
@@ -266,14 +274,20 @@ defmodule NovelPersistence.WorkSessionRepo do
            all = transcript(session.id),
            {:ok, page} <- paginate_transcript(all, opts),
            {:ok, overview} <- WorkArchiveRepo.creation_overview(work_id) do
+        segment =
+          if session.status == "ACTIVE",
+            do: AuthoringSessionLog.last_creative_segment(work_id, session.id)
+
+        # 中断后另开目标时，旧问题仍留在原文里，不能重新进入当前题单。
         questions =
-          for row <- all,
-              %{"author_question" => %{"status" => "open"}} = result <-
-                [get_in(row.content, ["turn_result"])],
+          for %{run_id: run} <- [segment],
+              row <- all,
+              %{"author_question" => %{"status" => "open", "run_id" => ^run}} = result <-
+                [row.content["turn_result"]],
               do: result
 
         inbox = AdoptionRepository.inbox(work_id)
-        wait = if session.status == "ACTIVE", do: waiting(work_id, session.id, all, inbox)
+        wait = waiting(work_id, segment, all, inbox)
 
         %{
           session: session,
@@ -287,19 +301,6 @@ defmodule NovelPersistence.WorkSessionRepo do
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
-  end
-
-  @spec turn_result(String.t(), String.t()) :: map() | nil
-  def turn_result(work_id, turn_id) when is_binary(work_id) and is_binary(turn_id) do
-    Interaction
-    |> where([i], i.workspace_id == ^work_id and i.turn_id == ^turn_id and i.role == "assistant")
-    |> order_by([i], desc: i.inserted_at, desc: i.id)
-    |> limit(1)
-    |> Repo.one()
-    |> case do
-      %Interaction{content: %{"turn_result" => %{} = tr}} -> tr
-      _ -> nil
-    end
   end
 
   @spec touch(WorkSession.t()) :: {:ok, WorkSession.t()} | {:error, Ecto.Changeset.t()}

@@ -314,7 +314,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
     end)
 
     ref = push(socket, "user_message", %{"text" => "续写旧渡口", "turn_id" => "target-first"})
-    assert_reply(ref, :ok, %{received: true})
+
+    assert_reply(
+      ref,
+      :ok,
+      %{received: true, agent_run_state: %{"runtime_live" => true} = live} = ack
+    )
+
+    refute Map.has_key?(ack, :runtime_live)
+    refute Map.has_key?(ack, :run_mode)
+    refute Map.has_key?(live, "workspace_id")
+    refute Map.has_key?(live, "run_mode")
     assert_receive {:actual_target, 1, first_target, old_worker}, 5_000
 
     assert_push(
@@ -352,10 +362,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
         "text" => "改为续写新山道"
       })
 
-    assert_reply(steer, :ok, %{
-      goal_version: 2,
-      agent_run_state: %{"goal" => %{"version" => 2, "target" => nil}}
-    })
+    assert_reply(
+      steer,
+      :ok,
+      %{
+        run_id: ^run_id,
+        goal_version: 2,
+        agent_run_state: %{"goal" => %{"version" => 2, "target" => nil}}
+      } = steered
+    )
+
+    refute Map.has_key?(steered, :resolved_run_id)
 
     send(old_worker, :proceed)
 

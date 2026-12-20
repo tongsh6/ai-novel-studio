@@ -571,7 +571,6 @@ describe("ComposerDock live questions", () => {
     });
     const run = AgentRunStateSchema.parse({
       run_id: "run-1",
-      run_mode: "bounded",
       state_sequence: 1,
       status: "awaiting_author",
       phase: "awaiting_author",
