@@ -856,6 +856,13 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 同会话追问“接着写第六章，先给我看稿。”模型误用目标、用第五章章位核对第六章、将章位当章节引用均被拒，随后重读目录，按第五章真实引用交付《空行》。采纳前仍是五章，采纳后六章均有正文，第六章 8 段与候选一致，前五章 112 段未变。见 `state-six-candidate.json`、`state-six-approved.json`、`readback-six.txt`、`verification-six.txt`、`CP5-sixth.png`。仍可见标题自带章号时与界面章号重复。本轮只验证复建后两章，CP5 的 10–20 章连续观察仍未完成。
   - 桌面和后端已退出，4657/5768 释放，独立 profile 移入证据目录。Sandbox 回滚，开发库主文件 SHA-256 保持 `b2858137…b921f`。
 
+<a name="bug-015"></a>
+
+- [ ] **BUG-015** 查阅未采纳的全书大纲时，给主创的工具说明漏了原稿入口
+  - 2026-12-21，[B92 写前准备核查](B92-creative-capability-effectiveness-audit.md#preparation-audit)。`artifacts/p1-live-20261220-cp5-navigation-fdy2DZ/llm/2026-12-20.jsonl` 第 3 次交全书大纲，回执明示尚未写入。作者要求统一梗概和结局。第 6 次拿拟建节点改正式设计，返回 `outline_target_unavailable`。第 7 次用正确原件号 `artifact:art_mxvnulet_14` 调正文工具，返回 `candidate_revision_unavailable`。第 8 次重新提案成功，第 10 次只采用改稿。两次拒绝均保护了正确边界，未阻断最终交付。
+  - `095c10af` 的 `AdoptionRepository.pending_creative_candidate` 接受本书待采纳的 outline，`WorkArchiveService.read` 支持按 `pending` 和原件号查阅。第 7 次实际声明与当前 `AgentTools.specs` 的 `read_archive` 描述和 `target_ref` 说明均只列整卷大纲、人物、设定及作品概况。正文工具笼统写“已交付的草稿”。漏列属应用说明缺口，选错工具属本次模型行为。无法从一次绕路推断二者的因果强度。
+  - 由 CP5 的档案与大纲工具承接，局部缺陷，后续修订入口时复验。用同书两版待定全书稿，按作者点名查旧稿并核对完整原件，改稿前后确认待定节点不能改写正式设计，正文与整卷修订仍走各自入口。需核真实请求声明、回执、交付与采纳前后状态。原稿可查不授予直接修改或采纳权。
+
 <a name="p1-cp3-verbatim"></a>
 
 **2026-12-17 CP3 同一句话：讨论与按原话登记。** 基线 `de1da1a8`。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用既有开发库的 Sandbox 回滚。合成作品《潮声未歇》`ca0dfeb7-cfd2-4a00-a237-9520224461b9`，会话 `e5eefd46-4277-4be9-868f-792f51ef697b`。证据 `artifacts/p1-live-20261217-cp3-materials/`；R1–R14 为 `llm/2026-12-17.jsonl` 的实际请求次序。

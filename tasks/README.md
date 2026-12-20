@@ -50,6 +50,7 @@
 | [BUG-012](slices/VS00D-G-GAP-RECONCILIATION.md#bug-012) | 同一条作者原话同时采纳一稿、舍弃另一稿，第二项被判冲突 | 作者裁决 |
 | [BUG-013](slices/VS00D-G-GAP-RECONCILIATION.md#bug-013) | 确认已有章正文时无法区分整章替换与章末追加 | 正文交付与确认 |
 | [BUG-014](slices/VS00D-G-GAP-RECONCILIATION.md#bug-014) | 已读空章没有可修订的正文，错误提示仍让 Agent 重读同一章 | 正文工具反馈 |
+| [BUG-015](slices/VS00D-G-GAP-RECONCILIATION.md#bug-015) | 查阅未采纳的全书大纲时，给主创的工具说明漏了原稿入口 | 档案与大纲工具 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
