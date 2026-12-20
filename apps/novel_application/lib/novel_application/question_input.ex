@@ -4,19 +4,17 @@ defmodule NovelApplication.QuestionInput do
   alias NovelCommon.RequestIR
   @name "ask_author"
   @preview "preview"
-  @limits [@preview, "unchanged"]
+  @limits ["unchanged", @preview]
   @register "register"
   @immediate "ask_and_wait"
 
   # 模型可把当前目标收窄到试读，不能替作者开启新的写入权限。
-  defp delivery_schema do
-    %{
-      "type" => "string",
-      "enum" => @limits,
-      "description" =>
-        "按作者原目标选择。只有纯讨论、当场试读或比较用 preview，后续只查阅和问答。交付未定稿给作者阅读仍用 unchanged。作者还要求形成候选或登记取舍才用 unchanged，维持原权限。"
-    }
+  def delivery_help do
+    "delivery 决定答复的用途。作者要为作品定下方向、设定或今后沿用的写法，用 unchanged，暂不写正文也一样。交付未定稿也用 unchanged，只保留原权限。仅限当场讨论、比较或试读才用 preview，之后只能查阅和问答，答复不会记入作品取舍。"
   end
+
+  defp delivery_schema,
+    do: %{"type" => "string", "enum" => @limits, "description" => delivery_help()}
 
   def valid_delivery?(delivery), do: delivery in @limits
 

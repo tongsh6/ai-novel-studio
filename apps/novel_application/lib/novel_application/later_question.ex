@@ -124,8 +124,9 @@ defmodule NovelApplication.LaterQuestion do
         "answer_source" => "author_input:" <> turn,
         "effect" =>
           if(state.preview_only,
-            do: "答复仅供原委托的讨论或试读。按实际答复判断是否还需追问或回应，不能交稿或登记。",
-            else: "根据原委托、实际答复和当前权限判断是否仍需追问、回应或创作。答复本身不扩大权限。"
+            do: "本题只用于本次讨论或试读，不能交稿或登记。若作者要求记下，说明答复只在当前会话中，未写入作品取舍。",
+            else:
+              "结合原题和实际答复处理原委托。作者明确说定的作品取舍按当前权限用 identify_author_decisions 选择答复原话，保留否定和条件，收到成功回执才能说已记下。答复本身不扩大权限。"
           )
       })
     ]

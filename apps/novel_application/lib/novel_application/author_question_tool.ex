@@ -31,8 +31,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         {:error, :empty_question, "请先说明当前要决定的一件事。"}
 
       not QuestionInput.valid_delivery?(args["delivery"]) ->
-        {:error, :question_delivery_required,
-         "请按作者原要求声明 delivery。只在对话讨论、试读或比较用 preview，其他用途用 unchanged。"}
+        {:error, :question_delivery_required, QuestionInput.delivery_help()}
 
       not current_goal?(context[:actual_request]) ->
         {:error, :question_goal_required, "本次未提供可提问的作者委托。"}

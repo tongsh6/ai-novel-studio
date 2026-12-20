@@ -1200,7 +1200,7 @@ defmodule NovelApplication.WorkDecisionsTest do
   test "答复依赖题面时，新会话能核对原题和采纳范围，未选方案不成为作品事实", %{work: work} do
     topic = "船上的人是替身，全镇替他隐瞒，结尾由第二个知情人寄信。这个方向和结局都用吗？"
     statement = "认可这个方向，结局另议。"
-    answer = statement <> "先写第一章。"
+    answer = statement <> "先记下来，不写正文。"
     unchosen = "父亲其实从没上过船"
 
     Stub.set_handler(fn ir ->
@@ -1222,7 +1222,7 @@ defmodule NovelApplication.WorkDecisionsTest do
                 arguments: %{
                   "mode" => "ask_and_wait",
                   "delivery" => "unchanged",
-                  "after_answer" => "continue",
+                  "after_answer" => "finish",
                   "question" => topic,
                   "replies" => [%{"answer" => unchosen}]
                 }
