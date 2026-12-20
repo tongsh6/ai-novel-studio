@@ -777,7 +777,7 @@ defmodule NovelApplication.AuthoringAgent do
 
     {:noreply,
      start_task(state, "compacting", fn token ->
-       SessionHistory.prepare_compaction(scope, AgentTools.specs(), token)
+       SessionHistory.prepare_compaction(scope, AgentTools.specs(nil, [], scope), token)
      end)}
   end
 

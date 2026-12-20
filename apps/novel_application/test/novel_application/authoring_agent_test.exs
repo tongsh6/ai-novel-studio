@@ -332,6 +332,59 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:after_correction, ["question:" <> _]}
   end
 
+  test "空书按本次声明的唯一整书地址提纲，错误地址没有交付或写入权", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
+    ref = "main_outline:" <> work.id
+    synopsis = "修钟人追查父亲寄出的最后一封信。"
+
+    Stub.set_handler(fn ir ->
+      spec = Enum.find(ir.tools, &(&1.name == "propose_outline"))
+      field = spec.input_schema["properties"]["main_outline"]["properties"]["target_ref"]
+      assert [^ref] = field["enum"]
+      seen = Map.new(RequestIR.Observation.visible_observations(ir), &{&1.call_id, &1.content})
+
+      proposal = fn id, target ->
+        %{
+          id: id,
+          name: spec.name,
+          arguments: %{"main_outline" => %{"target_ref" => target, "synopsis" => synopsis}}
+        }
+      end
+
+      case seen do
+        %{"plan" => receipt} ->
+          assert receipt["artifact_type"] == "outline"
+          {:ok, %{content: "大纲已交给你看。", tool_calls: []}}
+
+        %{"wrong" => error, "guess" => unavailable} ->
+          assert error["error_code"] == "invalid_tool_arguments"
+          assert [%{"expected" => [^ref]}] = error["errors"]
+          assert unavailable["error_code"] == "outline_target_unavailable"
+          {:ok, %{content: "", tool_calls: [proposal.("plan", ref)]}}
+
+        _ ->
+          guess = %{
+            id: "guess",
+            name: "read_archive",
+            arguments: %{"facet" => "outline", "target_ref" => "main"}
+          }
+
+          {:ok, %{content: "", tool_calls: [guess, proposal.("wrong", "main_outline:other")]}}
+      end
+    end)
+
+    assert {:ok, run} = run_turn(%{work_id: work.id, text: "先给我全书大纲，不写正文。"})
+    assert run.turn_result["status"] == "completed"
+    await_idle({work.id, run.session_id})
+
+    assert [%{"payload" => %{"main_outline" => %{"target_ref" => ^ref, "synopsis" => ^synopsis}}}] =
+             AdoptionRepository.inbox(work.id).deliveries
+
+    assert {:ok, snapshot} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert snapshot.main_outline == %{}
+  end
+
   test "a corrected operation continues after deterministic rejection feedback",
        %{work: work} do
     {:ok, calls} = Agent.start_link(fn -> 0 end)

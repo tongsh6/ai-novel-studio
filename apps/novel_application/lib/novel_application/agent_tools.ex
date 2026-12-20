@@ -73,7 +73,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 目录仅发现真实设计 owner，定点读取实际 owner 或节点；节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，draft_number 是作者看见的稿号，稍后决定在 later 按原题查，material_refs 指向该题的原稿。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论；明确授权且核实真实原件才可按作者决定执行；discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际整卷大纲、人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，draft_number 是作者看见的稿号，稍后决定在 later 按原题查，material_refs 指向该题的原稿。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。available_actions 是作者当下可选操作，带 discussion_reason 时只能讨论；明确授权且核实真实原件才可按作者决定执行；discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。带实际整卷大纲、人物、设定或作品概况候选的 artifact:ref 读取原件，正文候选另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -187,7 +187,7 @@ defmodule NovelApplication.AgentTools do
       StoryTimeTool.spec(),
       ProseInput.candidate_read_spec(),
       ProseInput.spec(review, can_confirm),
-      OutlineTool.spec(can_confirm),
+      OutlineTool.spec(can_confirm, state),
       StructureTool.spec(),
       CharacterProposal.spec(),
       %{
@@ -579,6 +579,13 @@ defmodule NovelApplication.AgentTools do
           call_id,
           "未读取。for_operation 和 expected_chapter_seq 仅用于 chapters 定点核对已有章位。新建卷章请只传 {\"facet\":\"structure\"} 读取目录，再用 create。append 只会改动旧章。",
           :invalid_archive_position
+        )
+
+      {:error, :outline_target_unavailable} ->
+        error_result(
+          call_id,
+          "找不到这项大纲。仅传 {\"facet\":\"outline\"} 查目录，再用返回的 ref 定点读取。",
+          :outline_target_unavailable
         )
 
       {:error, :structure_target_unavailable} ->
