@@ -57,10 +57,6 @@
   gap: var(--space-1-5);
   min-width: 0;
   width: 100%;
-}
-
-.userMsg,
-.assistantMsg {
   max-width: var(--measure-chat);
   margin-inline: auto;
 }
