@@ -20,9 +20,9 @@ defmodule NovelApplication.ProseCorrection do
   defp repairable([key], _) when key in @choice, do: @choice
   defp repairable(_, _), do: nil
 
-  defp fields(args, errors) do
+  defp correction_groups(args, errors) do
     groups = Enum.map(errors, &repairable(&1["path"], args["target"]))
-    if nil in groups, do: [], else: Enum.uniq(List.flatten(groups))
+    if nil in groups, do: [], else: Enum.uniq(groups)
   end
 
   def feedback(
@@ -33,12 +33,16 @@ defmodule NovelApplication.ProseCorrection do
         },
         %{"errors" => errors} = content
       ) do
-    if ProseText.present?(body) and fields(args, errors) != [] do
+    groups = correction_groups(args, errors)
+
+    if ProseText.present?(body) and groups != [] do
       ref = Observation.identity(%{type: "observation", call_id: id})
 
       Map.merge(content, %{
         "correction_ref" => ref,
-        "summary" => "未交稿。用 propose_prose 的 correction_of 引用本回执，只补错误项，不重传正文。取材传完整选择。"
+        "summary" =>
+          "未交稿。用 propose_prose 的 correction_of 引用本回执，只补以下参数，不重传正文或其他字段。" <>
+            Enum.map_join(groups, &guidance/1)
       })
     else
       content
@@ -46,6 +50,15 @@ defmodule NovelApplication.ProseCorrection do
   end
 
   def feedback(_, content), do: content
+
+  # 同一组字段同时决定回执说明和对应引用允许提交的参数。
+  defp guidance(@choice),
+    do: "重报 request_confirmation。只交稿填 false 并省略 after_answer。需当场确认且允许时填 true 并指定 after_answer。"
+
+  defp guidance(["used_materials"]),
+    do: "用本次的短引用重报完整 used_materials，保留实际采用的全部依据。"
+
+  defp guidance([edge]) when edge in @edges, do: "在顶层补齐缺少的 #{edge}。"
 
   @doc "按明确引用衔接。仅成功或有新补正依据时消费前一次引用。"
   def pending(exchanges, %{"versions" => %{}, "source" => %{"run_sequence" => since}}) do
@@ -66,9 +79,11 @@ defmodule NovelApplication.ProseCorrection do
               pending
 
             full ->
+              keys = List.flatten(correction_groups(full, obs.content["errors"]))
+
               pending
               |> Map.delete(prior)
-              |> Map.put(ref, {full, fields(full, obs.content["errors"])})
+              |> Map.put(ref, {full, keys})
           end
 
         true ->

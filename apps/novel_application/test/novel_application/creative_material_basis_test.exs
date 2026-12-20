@@ -114,7 +114,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       ])
 
     {_, stale} = request([read], [revoked])
-    assert CreativeMaterialBasis.prose_choices(stale) == %{}
+    assert CreativeMaterialBasis.choices(stale) == %{}
 
     assert {:error, {:creative_material_required, [{0, :observation_unavailable}]}} =
              CreativeMaterialBasis.bind("work", stale, [selection("search", "chapter:a")])
@@ -138,9 +138,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     b = read.("雨", "rain")
     {_, request1} = request([a, b])
     {_, request2} = request([b, a])
-    choices = CreativeMaterialBasis.prose_choices(request1)
+    choices = CreativeMaterialBasis.choices(request1)
     assert map_size(choices) == 2
-    assert Map.keys(choices) == Map.keys(CreativeMaterialBasis.prose_choices(request2))
+    assert Map.keys(choices) == Map.keys(CreativeMaterialBasis.choices(request2))
 
     assert [key] =
              for(
@@ -149,18 +149,22 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              )
 
     assert {:ok, [%{"kind" => "search_excerpt", "observation_refs" => ["observation:rain"]}]} =
-             CreativeMaterialBasis.bind_prose("work", request2, [key])
+             CreativeMaterialBasis.bind_used("work", request2, [key])
+
+    # 即使原始定位对有效，也不能替代 used_materials 中实际声明的短引用。
+    assert {:error, {:creative_material_required, [{0, :unavailable_material}]}} =
+             CreativeMaterialBasis.bind_used("work", request1, [choices[key].selection])
 
     {_, other} = request([a, b], [], %{@run | run_id: "run-2"})
     {_, missing} = request([a])
 
     for invalid <- [other, missing] do
       assert {:error, {:creative_material_required, [{0, :unavailable_material}]}} =
-               CreativeMaterialBasis.bind_prose("work", invalid, [key])
+               CreativeMaterialBasis.bind_used("work", invalid, [key])
     end
 
     assert {:error, {:creative_material_required, [{1, :unavailable_material}]}} =
-             CreativeMaterialBasis.bind_prose("work", request1, [key, "Mforged"])
+             CreativeMaterialBasis.bind_used("work", request1, [key, "Mforged"])
   end
 
   test "a long targeted design is qualified by actual continuous pages, not a directory or a partial page" do
@@ -207,9 +211,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, {:creative_material_required, [{0, :outline_incomplete}]}} =
              CreativeMaterialBasis.bind("work", partial, [selection("first", ref)])
 
-    assert CreativeMaterialBasis.prose_choices(partial) == %{}
+    assert CreativeMaterialBasis.choices(partial) == %{}
     {_, complete} = request([r1, r2, rd])
-    choices = CreativeMaterialBasis.prose_choices(complete)
+    choices = CreativeMaterialBasis.choices(complete)
     assert map_size(choices) == 2
 
     refute Enum.any?(choices, fn {_, x} ->
@@ -556,13 +560,13 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert basis["version"] == a["material_version"]
 
     by_ref =
-      Map.new(CreativeMaterialBasis.prose_choices(actual), fn {key, choice} ->
+      Map.new(CreativeMaterialBasis.choices(actual), fn {key, choice} ->
         {choice.selection["source_ref"], {key, choice.label}}
       end)
 
     assert %{"character:a" => {key_a, label_a}, "character:b" => {_, label_b}} = by_ref
     refute label_a == label_b
-    assert {:ok, [^basis]} = CreativeMaterialBasis.bind_prose("work", actual, [key_a])
+    assert {:ok, [^basis]} = CreativeMaterialBasis.bind_used("work", actual, [key_a])
 
     assert {:error, :creative_material_required} =
              CreativeMaterialBasis.bind("wrong-work", actual, [selection("assets", "character:a")])
@@ -957,14 +961,14 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {unsupplied, partial} = request([last])
     {_, full} = request([first, last])
 
-    pages = CreativeMaterialBasis.prose_choices(full)
+    pages = CreativeMaterialBasis.choices(full)
     assert map_size(pages) == 2
 
     assert [last_page] =
              for({key, %{label: label}} <- pages, String.contains?(label, "[6000,"), do: key)
 
     assert {:ok, [%{"kind" => "chapter", "observation_refs" => ["observation:last-body"]}]} =
-             CreativeMaterialBasis.bind_prose("work", full, [last_page])
+             CreativeMaterialBasis.bind_used("work", full, [last_page])
 
     args = %{"chapter_id" => chapter.id, "base_hash" => chapter.base_hash}
     append = Map.merge(args, %{"mode" => "append", "body" => "续写。"})
@@ -1505,8 +1509,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     {_, actual} = request(reads, [], new_run)
 
-    assert {:ok, new_basis} =
-             CreativeMaterialBasis.bind("work", actual, [selection("shared-call", "chapter:b")])
+    selected = selection("shared-call", "chapter:b")
+
+    [key] =
+      for {key, %{selection: ^selected}} <- CreativeMaterialBasis.choices(actual), do: key
+
+    assert {:ok, new_basis} = CreativeMaterialBasis.bind_used("work", actual, [key])
 
     assert {:error, {:creative_material_required, _}} =
              CreativeMaterialBasis.bind("work", actual, [selection("shared-call", "chapter:a")])
@@ -1518,7 +1526,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       "items" => [
         %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "新句。"}
       ],
-      "used_materials" => [selection("shared-call", "chapter:b")]
+      "used_materials" => [key]
     }
 
     assert {:ok, revised} = ProseTool.prepare_candidate_revision(args, entry, actual, new_basis)

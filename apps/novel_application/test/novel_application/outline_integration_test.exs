@@ -569,7 +569,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       assert [chosen] =
                for(
                  {key, %{selection: %{"source_ref" => "character:" <> ^a}}} <-
-                   NovelApplication.CreativeMaterialBasis.prose_choices(selected),
+                   NovelApplication.CreativeMaterialBasis.choices(selected),
                  do: key
                )
 

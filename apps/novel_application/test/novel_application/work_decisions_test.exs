@@ -1011,9 +1011,8 @@ defmodule NovelApplication.WorkDecisionsTest do
       )
 
     assert fresh.id == session
-    used = [%{"observation_ref" => "observation:north", "source_ref" => first["decision_ref"]}]
 
-    offer = fn ref, summary, key ->
+    offer = fn ref, summary, key, used ->
       %{
         id: key,
         name: "propose_character",
@@ -1029,11 +1028,15 @@ defmodule NovelApplication.WorkDecisionsTest do
     play(
       work,
       "按北岸船娘的设定拟两份，署名柳娘子。",
-      [
-        offer.(north, "她掌船过河。", "version-1"),
-        offer.(north, "她接人回家。", "version-2"),
-        offer.(south, "不能拿北岸的依据去给南岸建小传。", "wrong-bank")
-      ],
+      fn ir ->
+        used = [material_source(ir, "north", first["decision_ref"])]
+
+        [
+          offer.(north, "她掌船过河。", "version-1", used),
+          offer.(north, "她接人回家。", "version-2", used),
+          offer.(south, "不能拿北岸的依据去给南岸建小传。", "wrong-bank", used)
+        ]
+      end,
       "choices"
     )
 
@@ -1634,11 +1637,11 @@ defmodule NovelApplication.WorkDecisionsTest do
   defp decision_material(id, ref),
     do: %{"observation_ref" => "observation:" <> id, "source_ref" => ref}
 
-  defp prose_source(ir, call, ref) do
+  defp material_source(ir, call, ref) do
     pair = decision_material(call, ref)
 
     [key] =
-      for {key, %{selection: ^pair}} <- NovelApplication.CreativeMaterialBasis.prose_choices(ir),
+      for {key, %{selection: ^pair}} <- NovelApplication.CreativeMaterialBasis.choices(ir),
           do: key
 
     key
@@ -1672,7 +1675,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     initial = DataCase.initial_prose_args(work, "渡口", body)
 
     calls = fn ir ->
-      sources = Enum.map([changed, independent], &prose_source(ir, read.id, &1))
+      sources = Enum.map([changed, independent], &material_source(ir, read.id, &1))
 
       [
         %{
@@ -1753,8 +1756,8 @@ defmodule NovelApplication.WorkDecisionsTest do
           {:ok, %{content: "", tool_calls: [%{read | id: "after"}]}}
 
         %{call_id: "after"} ->
-          {:ok,
-           %{content: "", tool_calls: [submit.("revised", [prose_source(ir, "after", changed)])]}}
+          source = material_source(ir, "after", changed)
+          {:ok, %{content: "", tool_calls: [submit.("revised", [source])]}}
 
         %{call_id: "revised"} ->
           {:ok, %{content: "下文仍写她在岸上。", tool_calls: []}}
@@ -1876,11 +1879,9 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     item = Enum.find(visible(work, session), &(&1["statement"] == hd(@clauses)))
 
-    used = [
-      %{"source_ref" => item["decision_ref"], "observation_ref" => "observation:read-for-two"}
-    ]
+    calls = fn ir ->
+      used = [material_source(ir, "read-for-two", item["decision_ref"])]
 
-    calls =
       for {name, materials} <- [{"沈怀舟", used}, {"周先生", []}] do
         %{
           id: "create-" <> name,
@@ -1888,6 +1889,7 @@ defmodule NovelApplication.WorkDecisionsTest do
           arguments: %{"name" => name, "summary" => "渡口的故人", "used_materials" => materials}
         }
       end
+    end
 
     play(work, "请给两份小传", calls, "two")
 

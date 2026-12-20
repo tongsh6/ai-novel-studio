@@ -69,7 +69,7 @@ defmodule NovelApplication.ProseTool do
          {:ok, body} <- ProseCandidate.revision_body(payload),
          {:ok, body} <- revise_trial(args, body, request),
          {:ok, extra} <-
-           CreativeMaterialBasis.bind_prose(context.work_id, request, args["used_materials"]),
+           CreativeMaterialBasis.bind_used(context.work_id, request, args["used_materials"]),
          :ok <- CreativeMaterialRepo.verify(context.work_id, extra) do
       ProseCandidate.build(
         Map.put(payload, "body", body),
@@ -93,7 +93,7 @@ defmodule NovelApplication.ProseTool do
     with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- ProseInput.validate_proposal(args, author_source),
          {:ok, basis} <-
-           CreativeMaterialBasis.bind_prose(
+           CreativeMaterialBasis.bind_used(
              context.work_id,
              context[:actual_request],
              args["used_materials"]
@@ -112,7 +112,7 @@ defmodule NovelApplication.ProseTool do
     with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
          :ok <- ProseInput.validate_input(args),
          {:ok, basis} <-
-           CreativeMaterialBasis.bind_prose(
+           CreativeMaterialBasis.bind_used(
              context.work_id,
              context[:actual_request],
              args["used_materials"]
@@ -724,6 +724,10 @@ defmodule NovelApplication.ProseTool do
   def error_message({:creative_material_required, _} = reason),
     do: CreativeMaterialBasis.error_message(reason)
 
+  def error_message(reason)
+      when reason in [:creative_material_required, :creative_material_stale],
+      do: CreativeMaterialBasis.error_message(reason)
+
   def error_message({:structure_kind_mismatch, _} = reason),
     do: StructureTool.kind_error_message(reason)
 
@@ -798,8 +802,6 @@ defmodule NovelApplication.ProseTool do
       "目标章存在前序未写缺口、已有后文或未知位置范围。先用 read_archive(facet=chapters, target_ref=#{target}, for_operation=propose_prose) 取得当前创作目标及前后关系；按实际相关材料读取正文后再生成。"
 
   def error_message(:prose_position_stale), do: "实际创作位置或相关前后关系已经变化，请重新读取并核定目标。"
-  def error_message(:creative_material_required), do: "文学材料必须来自本次实际供应的可用观察，请核对来源或重新读取。"
-  def error_message(:creative_material_stale), do: "采用的文学材料已变化，请重新读取并核定正文。"
   def error_message(:invalid_prose_candidate), do: "正文候选缺少当前契约所需的实际依据，请重新提出。"
 
   def error_message(code) when is_atom(code),

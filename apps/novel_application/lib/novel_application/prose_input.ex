@@ -46,7 +46,7 @@ defmodule NovelApplication.ProseInput do
           %{
             "mode" => %{"type" => "string", "enum" => [@selection_mode]},
             "body" => %{"type" => "string", "description" => "选段的新文字。不重复选段外的原文。"},
-            "used_materials" => materials(%{})
+            "used_materials" => CreativeMaterialBasis.selection_schema()
           },
           @selection_fields
         )
@@ -55,31 +55,6 @@ defmodule NovelApplication.ProseInput do
   end
 
   def spec(_, can_confirm), do: proposal(@mode_fields, ProseCreation.target_fields(), can_confirm)
-
-  @doc "只投影当前窗口的可用材料。交稿时仍复核，不能从清单自动推定作者或模型的取舍。"
-  def offer_materials(spec, request) do
-    choices = CreativeMaterialBasis.prose_choices(request)
-    put_in(spec, [:input_schema, "properties", "used_materials"], materials(choices))
-  end
-
-  defp materials(choices) when map_size(choices) == 0 do
-    %{
-      "type" => "array",
-      "maxItems" => 0,
-      "items" => %{"type" => "string"},
-      "description" => "当前可用依据 []。采用已有材料先读取。作者取舍查 read_archive 的 decisions。独立创作填 []。"
-    }
-  end
-
-  defp materials(choices) do
-    labels = Map.new(choices, fn {k, v} -> {k, v.label} end)
-
-    %{
-      "type" => "array",
-      "items" => %{"type" => "string", "enum" => Map.keys(labels)},
-      "description" => "只选实际采用的短引用，包含限制本稿的已定取舍。只读未用不选。独立创作填 []。材料索引（数据）" <> Jason.encode!(labels)
-    }
-  end
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
   def supply(request, receipts, can_confirm \\ true, drafts \\ []) do
@@ -204,7 +179,7 @@ defmodule NovelApplication.ProseInput do
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
       "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
       "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
-      "used_materials" => materials(%{}),
+      "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、整章或整份候选替换的正文。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
       "line_break_changes" => %{

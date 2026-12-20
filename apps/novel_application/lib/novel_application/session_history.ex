@@ -203,7 +203,7 @@ defmodule NovelApplication.SessionHistory do
           [spec]
       end)
 
-    %{request | tools: tools}
+    %{request | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request)}
   end
 
   defp supply_resolution(spec, request) do
@@ -217,11 +217,8 @@ defmodule NovelApplication.SessionHistory do
        else: []
   end
 
-  defp offer_prose(spec, request) do
-    spec
-    |> NovelApplication.ProseInput.offer_materials(request)
-    |> NovelApplication.ProseCorrection.offer(prose_corrections(request))
-  end
+  defp offer_prose(spec, request),
+    do: NovelApplication.ProseCorrection.offer(spec, prose_corrections(request))
 
   # 重投影实际读页或压缩窗口时，保留原目录给出的等待权限。
   defp offers_wait?(spec), do: Map.has_key?(spec.input_schema["properties"], "after_answer")

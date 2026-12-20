@@ -53,19 +53,9 @@ defmodule NovelApplication.AgentTools do
 
     setting_metadata = %{
       "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
-      "replacement" => %{
-        "type" => "object",
-        "description" => "仅用于明确替换同一全书世界规则；标题、标签与适用范围继承原设定。",
-        "properties" => %{
-          "observation_ref" => %{"type" => "string"},
-          "source_ref" => %{
-            "type" => "string",
-            "description" => "实际 rules 观察供应的 memory:ref"
-          }
-        },
-        "required" => ["observation_ref", "source_ref"],
-        "additionalProperties" => false
-      }
+      "replacement" =>
+        CreativeMaterialBasis.target_schema("实际 rules 观察供应的 memory:ref")
+        |> Map.put("description", "仅用于明确替换同一全书世界规则，标题、标签与适用范围继承原设定。")
     }
 
     [
@@ -192,8 +182,9 @@ defmodule NovelApplication.AgentTools do
       CharacterProposal.spec(),
       %{
         name: "propose_world_setting",
+        schema_version: "propose_world_setting/v2",
         description:
-          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。used_materials 声明实际采用的材料；依据正文提炼须读实际原文并选择真实观察，不把目录、摘要或未采纳候选当作正文。作者主动设定和自由设计未采用旧材料时填空数组，未解之事保持未定。",
+          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
         input_schema: %{
           "type" => "object",
           "properties" =>
@@ -1185,7 +1176,7 @@ defmodule NovelApplication.AgentTools do
     args = Map.drop(args, ["origin", "author_source"])
 
     with {:ok, materials} <-
-           CreativeMaterialBasis.bind(context.work_id, context[:actual_request], selected),
+           CreativeMaterialBasis.bind_used(context.work_id, context[:actual_request], selected),
          :ok <- CreativeMaterialRepo.verify(context.work_id, materials) do
       case type do
         "character_seed" -> exec_propose_character(args, call_id, context, source, materials)
@@ -1465,16 +1456,7 @@ defmodule NovelApplication.AgentTools do
                   source
                 )
 
-              type == "character_seed" ->
-                exec_material_proposal(
-                  type,
-                  Map.put(payload, "used_materials", []),
-                  call_id,
-                  context,
-                  source
-                )
-
-              type == "world_setting" ->
+              type in ["character_seed", "world_setting"] ->
                 exec_material_proposal(
                   type,
                   Map.put(payload, "used_materials", []),

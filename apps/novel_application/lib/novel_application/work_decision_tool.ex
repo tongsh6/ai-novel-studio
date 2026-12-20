@@ -17,7 +17,11 @@ defmodule NovelApplication.WorkDecisionTool do
 
   def spec do
     selector = AuthorInput.excerpt_schema()
-    selection = CreativeMaterialBasis.selection_schema()["items"]
+
+    selection =
+      CreativeMaterialBasis.target_schema(
+        "从同一读取的 source_refs 选实际对象 ref。档案须已读完整或收齐同版片段。作者取舍先通过 read_archive 的 decisions 核实，操作回执不授权使用。"
+      )
 
     person =
       object(

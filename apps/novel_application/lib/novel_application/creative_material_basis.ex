@@ -9,29 +9,58 @@ defmodule NovelApplication.CreativeMaterialBasis do
   alias NovelCommon.RequestIR.Observation
   @decision_facet NovelDomain.WorkDecision.facet()
 
-  @doc "Shared model input for explicitly used, actually supplied literary materials."
-  def selection_schema do
+  @doc "操作目标按原读取与具体对象定位，取材短引用不授予修订权。"
+  def target_schema(source_help) do
+    %{
+      "type" => "object",
+      "properties" => %{
+        "observation_ref" => %{"type" => "string", "description" => "实际供应的读取回执。"},
+        "source_ref" => %{"type" => "string", "description" => source_help}
+      },
+      "required" => ~w(observation_ref source_ref),
+      "additionalProperties" => false
+    }
+  end
+
+  @doc "在实际窗口确定后，共用同一份取材声明。没有取材工具时不构建清单。"
+  def offer_materials(tools, request) do
+    {tools, _} =
+      Enum.map_reduce(tools, nil, fn
+        %{input_schema: %{"properties" => %{"used_materials" => _}}} = spec, schema ->
+          schema = schema || selection_schema(choices(request))
+          {put_in(spec, [:input_schema, "properties", "used_materials"], schema), schema}
+
+        spec, schema ->
+          {spec, schema}
+      end)
+
+    tools
+  end
+
+  def selection_schema(choices \\ %{})
+
+  def selection_schema(choices) when map_size(choices) == 0 do
     %{
       "type" => "array",
-      "description" => "逐项选择本稿实际采用的已读依据，包括限制写法的作者取舍、排除方向和明确留白。只读过而没有采用的内容不选。独立构思未用已有材料才填空数组。",
-      "items" => %{
-        "type" => "object",
-        "properties" => %{
-          "observation_ref" => %{"type" => "string", "description" => "实际供应的文学材料观察回执。"},
-          "source_ref" => %{
-            "type" => "string",
-            "description" =>
-              "从同一观察的 source_refs 选实际对象 ref。档案对象须已读完整或已收齐同版片段。作者取舍先通过 read_archive 的 decisions 核实，操作回执不授权使用。"
-          }
-        },
-        "required" => ~w(observation_ref source_ref),
-        "additionalProperties" => false
-      }
+      "maxItems" => 0,
+      "items" => %{"type" => "string"},
+      "description" => "当前可用依据 []。采用已有材料先读取。作者取舍查 read_archive 的 decisions。独立创作填 []。"
+    }
+  end
+
+  def selection_schema(choices) do
+    labels = Map.new(choices, fn {k, v} -> {k, v.label} end)
+
+    %{
+      "type" => "array",
+      "items" => %{"type" => "string", "enum" => Map.keys(labels)},
+      "description" =>
+        "只选实际采用的短引用，包括限制写法的已定取舍和留白。只读未用不选。独立创作填 []。材料索引（数据）" <> Jason.encode!(labels)
     }
   end
 
   @doc "仅把本次请求里有取材资格的原件映射到短引用。清单顺序不参与引用身份。"
-  def prose_choices(%RequestIR{supply: %{}, run: run} = request) do
+  def choices(%RequestIR{supply: %{}, run: run} = request) do
     observations = Observation.usable_observations(request)
     index = Map.new(observations, &{Observation.identity(&1), &1})
     scope = Map.take(run, [:work_id, :session_id, :run_id, :parent_turn_ref])
@@ -82,11 +111,11 @@ defmodule NovelApplication.CreativeMaterialBasis do
     "读取#{position} #{kind} " <> String.slice(title, 0, 40) <> page
   end
 
-  @doc "正文从短引用恢复实际读取和来源，仍由原有绑定及入库校验复核。"
-  def bind_prose(_, _, []), do: {:ok, []}
+  @doc "从 used_materials 的短引用恢复实际读取和来源，仍由原有绑定及入库校验复核。"
+  def bind_used(_, _, []), do: {:ok, []}
 
-  def bind_prose(work, %RequestIR{supply: %{}} = request, keys) when is_list(keys) do
-    choices = prose_choices(request)
+  def bind_used(work, %RequestIR{supply: %{}} = request, keys) when is_list(keys) do
+    choices = choices(request)
 
     unknown =
       for {key, index} <- Enum.with_index(keys),
@@ -100,19 +129,16 @@ defmodule NovelApplication.CreativeMaterialBasis do
     end
   end
 
-  def bind_prose(_, _, _), do: {:error, :creative_material_required}
+  def bind_used(_, _, _), do: {:error, :creative_material_required}
 
   def error_message({:creative_material_required, issues}) do
-    details =
-      Enum.map_join(issues, "；", fn {index, reason} ->
-        "used_materials[#{index}]：" <> selection_error_message(reason)
-      end)
+    fields = Enum.map_join(issues, "、", fn {index, _} -> "used_materials[#{index}]" end)
 
-    "文学材料资格不满足：#{details}。仅修正实际采用的来源，不丢弃已采用材料的依赖。"
+    "#{fields} 无法核实。请从本次可用材料中选择实际采用的短引用。缺少依据就补读，已定取舍查 decisions。保留实际使用的全部依据。"
   end
 
   def error_message(:creative_material_required),
-    do: "used_materials 必须明确声明实际采用的文学材料。作者主动设定或自由构思未采用旧材料时可为空数组；不要伪造引用。"
+    do: "used_materials 只填本次实际采用的短引用，未采用已有材料时明确填 []。"
 
   def error_message(:creative_material_stale),
     do: "采用的文学材料已变化，请重新读取实际材料并核定候选。"
@@ -331,31 +357,6 @@ defmodule NovelApplication.CreativeMaterialBasis do
   end
 
   defp selection_basis(_, _, _, _), do: {:error, :invalid_selection}
-
-  def selection_error_message(:unavailable_material),
-    do: "请从本次可用材料中选择实际用过的短引用。缺少依据就补读，已定取舍查 decisions。"
-
-  def selection_error_message(:asset_incomplete),
-    do: "该对象的全部字段片段尚未在当前实际请求中供给；沿同版next_offset补齐，不能将单个片段当完整人物或设定。"
-
-  def selection_error_message(:outline_incomplete),
-    do: "定点大纲尚未完整读取；沿真实 next_offset 补齐同版本页面"
-
-  def selection_error_message(:outline_target_required),
-    do: "请使用完整定点大纲的 target_ref，不使用目录或其它设计对象的 ref"
-
-  def selection_error_message(:not_literary_material),
-    do:
-      "该观察不是已采纳的文学材料；提案回执/未采纳候选、目录和位置不能当正式材料。可依据作者实际对话创作；确实采用正式材料时须读取并引用其真实文学版本，不能靠清空依赖绕过。位置依据由应用按实际目标自动绑定。"
-
-  def selection_error_message(:source_ref_unavailable),
-    do: "source_ref 不是该观察实际供应的带文学版本的 source_refs.ref；不要构造片段或其它对象 ref"
-
-  def selection_error_message(:observation_unavailable),
-    do: "observation_ref 未在本次实际供应的可用观察中；使用当前有效观察或重新读取"
-
-  def selection_error_message(:invalid_selection),
-    do: "每项必须有实际 observation_ref 和 source_ref"
 
   defp material_kind(%{"tool" => "read_chapter"}), do: "chapter"
   defp material_kind(%{"tool" => "search_prose"}), do: "search_excerpt"

@@ -1815,6 +1815,91 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [] == ReadingProjectionService.chapter_directory(work.id)
   end
 
+  test "三类提案共用实际取材，只补交付选择时保留原稿与材料", %{work: work} do
+    alias NovelCommon.RequestIR
+    target = known_apprentice(work)
+    body = "  徐弦听见钟响。\r\n\r\n他放下锉刀。"
+    original = initial_prose_args(work.id, "钟声", body)
+    proposal = fn id, args -> %{id: id, name: "propose_prose", arguments: args} end
+
+    Stub.set_handler(fn ir ->
+      observations = RequestIR.Observation.visible_observations(ir)
+      last = List.last(observations)
+
+      calls =
+        case last && last.call_id do
+          "dir" ->
+            materials =
+              for spec <- ir.tools,
+                  spec.name in ~w(propose_prose propose_character propose_world_setting),
+                  do: spec.input_schema["properties"]["used_materials"]
+
+            assert [schema, schema, schema] = materials
+            assert %{"items" => %{"type" => "string", "enum" => [key]}} = schema
+            args = %{original | "used_materials" => [key]}
+            [proposal.("first", Map.put(args, "after_answer", "continue"))]
+
+          "first" ->
+            assert %{"correction_ref" => ref, "summary" => summary} = last.content
+            assert summary =~ "request_confirmation"
+            refute summary =~ "used_materials"
+            [proposal.("extra", %{"correction_of" => ref, "used_materials" => []})]
+
+          "extra" ->
+            assert last.status == "unavailable"
+            assert SessionHistory.proposal_receipts(ir) == []
+            ref = Enum.find(observations, &(&1.call_id == "first")).content["correction_ref"]
+            [proposal.("fixed", %{"correction_of" => ref, "request_confirmation" => false})]
+
+          "fixed" ->
+            assert last.status == "ok"
+            spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
+            [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
+
+            [
+              %{
+                name: "propose_world_setting",
+                id: "rule",
+                arguments: %{
+                  "category" => "world_rule",
+                  "content" => "钟铺学徒须听钟收工。",
+                  "used_materials" => [key]
+                }
+              }
+            ]
+
+          "rule" ->
+            assert last.status == "ok"
+            []
+
+          _ ->
+            [
+              %{id: "source", name: "read_archive", arguments: %{"facet" => "decisions"}},
+              %{id: "dir", name: "read_archive", arguments: %{"facet" => "structure"}}
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "请看两稿。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, res} = run_turn(%{work_id: work.id, text: "按学徒设定写开篇和铺规，只看稿。"})
+    assert res.turn_result["status"] == "completed"
+    drafts = NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+    assert [prose, rule] = Enum.sort_by(drafts, & &1["artifact_type"])
+    assert prose["artifact_type"] == "prose_fragment"
+    assert rule["artifact_type"] == "world_setting"
+    assert prose["payload"]["body"] == body
+
+    for draft <- drafts do
+      assert draft["pending"]
+      assert [basis] = draft["payload"]["material_basis"]
+      assert basis["ref"] == target["decision_ref"]
+      assert basis["observation_refs"] == ["observation:source"]
+    end
+
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+  end
+
   test "连续补正交付选择与材料，只交原件一次，沿用确认要求", %{work: work} do
     alias NovelCommon.RequestIR
     body = "  檐外，有人敲门。\r\n\r\n“是我。”  "
@@ -1857,7 +1942,9 @@ defmodule NovelApplication.AuthoringAgentTest do
           })
 
         "choice" ->
-          assert %{"correction_ref" => ref} = last.content
+          assert %{"correction_ref" => ref, "summary" => summary} = last.content
+          assert summary =~ "used_materials"
+          refute summary =~ "request_confirmation"
 
           assert [^original, patch] =
                    for(
@@ -2015,6 +2102,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "middle" ->
             assert %{"correction_ref" => ref, "errors" => errors} = last.content
+            assert last.content["summary"] =~ "before_chapter_ref"
+            assert last.content["summary"] =~ "used_materials"
             assert Enum.any?(errors, &(&1["path"] == ["target", "before_chapter_ref"]))
             assert Enum.any?(errors, &(&1["path"] == ["used_materials"]))
 
@@ -3810,13 +3899,9 @@ defmodule NovelApplication.AuthoringAgentTest do
             for {name, role} <- [{"陈钟", "钟匠"}, {"徐弦", "学徒"}] do
               {person, materials} =
                 if target && name == "徐弦" do
-                  {target["subject"]["ref"],
-                   [
-                     %{
-                       "observation_ref" => "observation:apprentice",
-                       "source_ref" => target["decision_ref"]
-                     }
-                   ]}
+                  spec = Enum.find(ir.tools, &(&1.name == "propose_character"))
+                  [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
+                  {target["subject"]["ref"], [key]}
                 else
                   {"new", []}
                 end
