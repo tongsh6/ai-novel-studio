@@ -203,6 +203,7 @@ defmodule NovelCommon.RequestIR.Transcript do
     cond do
       Enum.any?(names, &is_nil/1) -> {:error, :malformed_tool_schema}
       Enum.any?(names, &(&1 in @forbidden_tool_names)) -> {:error, :forbidden_tool_schema}
+      not Enum.all?(tools, &Tools.valid_input_schema?/1) -> {:error, :malformed_tool_schema}
       true -> :ok
     end
   end

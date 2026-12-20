@@ -110,9 +110,9 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "从当前会话历史与工具目录构造 canonical RequestIR。"
-  @spec build_request_ir(map(), [map()], [map()], keyword()) :: RequestIR.t()
-  def build_request_ir(run_scope, messages, tools, opts \\ []) do
-    tool_choice = Keyword.get(opts, :tool_choice, if(tools == [], do: "none", else: "auto"))
+  @spec build_request_ir(map(), [map()], [map()]) :: RequestIR.t()
+  def build_request_ir(run_scope, messages, tools) do
+    tool_choice = if tools == [], do: "none", else: "auto"
     base_refs = messages |> Enum.flat_map(&Map.get(&1, :base_refs, [])) |> Enum.uniq()
 
     RequestIR.new(%{

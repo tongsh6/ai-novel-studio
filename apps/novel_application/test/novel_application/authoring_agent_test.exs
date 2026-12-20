@@ -2739,6 +2739,11 @@ defmodule NovelApplication.AuthoringAgentTest do
         candidate_ref: hd(q["options"])["value"]
       })
 
+    nested = reply |> Map.delete(:text) |> Map.put("payload", %{"text" => answer})
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(started.run_id, nested, scope)
+
     assert {:error, :question_changed} =
              AuthoringAgent.answer_question(started.run_id, %{reply | text: "他没答应。"}, scope)
 

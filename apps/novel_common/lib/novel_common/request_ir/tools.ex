@@ -23,7 +23,14 @@ defmodule NovelCommon.RequestIR.Tools do
 
   def description(tool), do: to_string(field(tool, :description) || "")
 
-  def input_schema(tool), do: RequestIR.json_value(field(tool, :input_schema) || %{})
+  def valid_input_schema?(tool), do: is_map(field(tool, :input_schema))
+
+  def input_schema(tool) do
+    case field(tool, :input_schema) do
+      schema when is_map(schema) -> RequestIR.json_value(schema)
+      _ -> nil
+    end
+  end
 
   @doc "从本次实际工具定义读取契约版本；未知调用不冒充已声明工具的版本。"
   @spec schema_version(RequestIR.t(), String.t()) :: String.t() | nil
@@ -54,37 +61,20 @@ defmodule NovelCommon.RequestIR.Tools do
   def tool_call_prompt?(%RequestIR{} = ir),
     do: tool_specs(ir) != [] and tool_choice(ir) != "none"
 
-  @doc """
-  本次请求明确选中的唯一工具。
-
-  多工具 `auto`/`required`、禁用或未声明的选择都返回 nil；这里不猜 provider
-  路由或本阶段意图。
-  """
-  @spec active_tool_name(RequestIR.t()) :: String.t() | nil
-  def active_tool_name(%RequestIR{} = ir) do
-    names = Enum.map(tool_specs(ir), & &1.name)
-
-    case tool_choice(ir) do
-      choice when choice in [nil, "auto", "required"] -> single_tool_name(names)
-      "none" -> nil
-      name -> if name in names, do: name
-    end
-  end
-
   # 工具目录的唯一规范化视图：只保留 Provider 可投影的字段，schema 键统一为
   # 字符串；非法条目丢弃而不是伪造默认 schema（目录事实由 RequestIR.Transcript.validate/1
   # 校验，本模块不重复报错）。
   defp normalize_tool_specs(specs) when is_list(specs) do
     Enum.flat_map(specs, fn spec ->
-      name = field(spec, :name)
-      schema = field(spec, :input_schema) || field(spec, :parameters)
+      name = name(spec)
+      schema = input_schema(spec)
 
-      if is_binary(name) and name != "" and is_map(schema) do
+      if name && schema do
         [
           %{
             name: name,
             description: description(spec),
-            input_schema: RequestIR.json_value(schema)
+            input_schema: schema
           }
         ]
       else
@@ -94,9 +84,6 @@ defmodule NovelCommon.RequestIR.Tools do
   end
 
   defp normalize_tool_specs(_specs), do: []
-
-  defp single_tool_name([name]), do: name
-  defp single_tool_name(_names), do: nil
 
   defp field(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, to_string(key))

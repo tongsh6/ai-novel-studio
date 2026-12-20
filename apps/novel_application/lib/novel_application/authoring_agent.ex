@@ -14,7 +14,7 @@ defmodule NovelApplication.AuthoringAgent do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
-  alias NovelAgent.Provider.{CancellationToken, Execution, InferenceParams}
+  alias NovelAgent.Provider.{CancellationToken, Execution}
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.{AgentTools, SessionHistory, WorkSessionService, WorkDecisionBatch}
   alias NovelCommon.Contracts.AgentEvent
@@ -1233,16 +1233,11 @@ defmodule NovelApplication.AuthoringAgent do
          {:ok, %{result: result, actual_request: actual_request} = execution} <-
            Execution.execute(
              selected,
-             params: InferenceParams.new(),
              request_preflight: preflight,
              purpose: :conversation,
              content_visibility: :author,
              owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
-             event_sink:
-               if(RequestIR.Tools.tool_choice(selected) == "required",
-                 do: fn _ -> :ok end,
-                 else: event_sink
-               ),
+             event_sink: event_sink,
              cancellation_token: token
            ) do
       call_blocks =
@@ -2276,8 +2271,7 @@ defmodule NovelApplication.AuthoringAgent do
     }
   end
 
-  defp answer_text(answer),
-    do: field(answer, :text) || get_in(answer, ["payload", "text"]) || ""
+  defp answer_text(answer), do: field(answer, :text) || ""
 
   defp answer_submission(answer) do
     Map.new(

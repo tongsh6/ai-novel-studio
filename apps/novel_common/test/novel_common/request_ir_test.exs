@@ -327,6 +327,16 @@ defmodule NovelCommon.RequestIRTest do
       assert {:error, :missing_system_identity_ref} = RequestIR.Transcript.validate(ir)
     end
 
+    test "工具必须提供输入结构，不能将供应商的 parameters 当成内部工具定义" do
+      for tool <- [
+            %{name: "read_archive", parameters: %{"type" => "object"}},
+            %{"name" => "read_archive", "input_schema" => nil}
+          ] do
+        assert {:error, :malformed_tool_schema} =
+                 RequestIR.Transcript.select_supply(ir(g1_messages(), tools: [tool]))
+      end
+    end
+
     test "禁止 adopt/canon_write 类工具（I-ART-6）" do
       bad_tools = [%{name: "adopt", input_schema: %{}}]
 

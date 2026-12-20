@@ -45,7 +45,7 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
 - [request_ir.ex](lib/novel_common/request_ir.ex) 定义请求结构、执行身份、消息构造与 JSON 值边界。
 - [transcript.ex](lib/novel_common/request_ir/transcript.ex) 核对规范历史和执行引用，选出本次可见范围，发送前验证工具交换已闭合。见 VS-00L §3–§5、§19.1。
 - [request_ir/tools.ex](lib/novel_common/request_ir/tools.ex)：工具目录视图与本次选择查询
-  （`tool_specs/1`、`tool_choice/1`、`tool_call_prompt?/1`、`active_tool_name/1`）；投影与
+  （`tool_specs/1`、`tool_choice/1`、`tool_call_prompt?/1`）。投影与
   执行边界共用同一视图。
 - [projection.ex](lib/novel_common/request_ir/projection.ex) 按实际适配器的协议分发请求。[content.ex](lib/novel_common/request_ir/content.ex) 提供三种协议共用的消息、来源和整理文本。见 VS-00L §6。
 - [request_ir/projection/](lib/novel_common/request_ir/projection)：三类 wire 投影
