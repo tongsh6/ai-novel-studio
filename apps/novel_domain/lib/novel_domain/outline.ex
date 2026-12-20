@@ -68,6 +68,9 @@ defmodule NovelDomain.Outline do
   def node_specs(:chapter), do: %{"scene_plans" => {"scene_plan", @scene}}
   def node_specs(:volume), do: %{}
 
+  def required_node_field(prefix) when prefix in ~w(scene_plan volume_plan), do: "title"
+  def required_node_field(prefix) when prefix in ~w(plot_point revelation), do: "content"
+
   def patch_fields(type), do: fields(type) ++ Map.keys(node_specs(type))
   def label(key), do: Map.get(@labels, key, key)
 
@@ -375,7 +378,7 @@ defmodule NovelDomain.Outline do
                 end
               end)
 
-            required = if prefix in ~w(scene_plan volume_plan), do: "title", else: "content"
+            required = required_node_field(prefix)
             text!(item[required], p <> "." <> required)
             if prefix == "volume_plan", do: array!(item["chapters"], p <> ".chapters")
 

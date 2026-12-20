@@ -11,7 +11,7 @@ defmodule NovelApplication.OutlineTool do
   def spec(can_confirm, scope) do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v7",
+      schema_version: "propose_outline/v8",
       description:
         "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订未定稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。作者要求整卷确认时在 volume_plan 内带 after_answer，随稿只问一次；只试读或讨论时不发题。main_outline 提交整书大纲，target_ref 使用本次声明的唯一值。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。",
       input_schema: schema(can_confirm, scope)
@@ -209,21 +209,32 @@ defmodule NovelApplication.OutlineTool do
 
   defp design_fields(type) do
     nodes =
-      Map.new(Map.delete(Outline.node_specs(type), "volume_plans"), fn {key, {_prefix, fields}} ->
-        {key,
-         array(
-           object(
-             Map.merge(text_fields(fields), %{
-               "mode" => enum(~w(create update delete)),
-               "target_ref" => string(),
-               "after_ref" => nullable(string())
-             }),
-             ["mode"]
-           )
-         )}
+      Map.new(Map.delete(Outline.node_specs(type), "volume_plans"), fn {key, {prefix, fields}} ->
+        {key, array(node_operation(prefix, fields))}
       end)
 
     Map.merge(text_fields(Outline.fields(type)), nodes)
+  end
+
+  defp node_operation(prefix, fields) do
+    required = Outline.required_node_field(prefix)
+
+    values =
+      text_fields(fields)
+      |> Map.put(required, string())
+      |> Map.put("after_ref", nullable(string()))
+
+    target = %{"target_ref" => string()}
+
+    %{
+      "description" =>
+        "新建节点用 create，由应用分配编号，不传 target_ref。修改、删除才传已读节点的 target_ref。after_ref 只引用已有节点，置顶用 null。",
+      "oneOf" => [
+        object(Map.put(values, "mode", enum(["create"])), ["mode", required]),
+        object(Map.merge(values, Map.put(target, "mode", enum(["update"]))), ~w(mode target_ref)),
+        object(Map.put(target, "mode", enum(["delete"])), ~w(mode target_ref))
+      ]
+    }
   end
 
   defp object(properties, required \\ []),

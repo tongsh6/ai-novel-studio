@@ -337,6 +337,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
     ref = "main_outline:" <> work.id
     synopsis = "修钟人追查父亲寄出的最后一封信。"
+    point = "她查到信封上的邮戳是今天的。"
+    node = %{"mode" => "create", "content" => point}
 
     Stub.set_handler(fn ir ->
       spec = Enum.find(ir.tools, &(&1.name == "propose_outline"))
@@ -348,7 +350,13 @@ defmodule NovelApplication.AuthoringAgentTest do
         %{
           id: id,
           name: spec.name,
-          arguments: %{"main_outline" => %{"target_ref" => target, "synopsis" => synopsis}}
+          arguments: %{
+            "main_outline" => %{
+              "target_ref" => target,
+              "synopsis" => synopsis,
+              "plot_points" => [node]
+            }
+          }
         }
       end
 
@@ -357,7 +365,16 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert receipt["artifact_type"] == "outline"
           {:ok, %{content: "大纲已交给你看。", tool_calls: []}}
 
-        %{"wrong" => error, "guess" => unavailable} ->
+        %{"wrong" => error, "guess" => unavailable, "self-id" => rejected} ->
+          assert rejected["error_code"] == "invalid_tool_arguments"
+
+          assert [
+                   %{
+                     "path" => ["main_outline", "plot_points", 0, "target_ref"],
+                     "rule" => "additionalProperties"
+                   }
+                 ] = rejected["errors"]
+
           assert error["error_code"] == "invalid_tool_arguments"
           assert [%{"expected" => [^ref]}] = error["errors"]
           assert unavailable["error_code"] == "outline_target_unavailable"
@@ -370,7 +387,13 @@ defmodule NovelApplication.AuthoringAgentTest do
             arguments: %{"facet" => "outline", "target_ref" => "main"}
           }
 
-          {:ok, %{content: "", tool_calls: [guess, proposal.("wrong", "main_outline:other")]}}
+          self_id =
+            put_in(proposal.("self-id", ref), [:arguments, "main_outline", "plot_points"], [
+              Map.put(node, "target_ref", "local:pp1")
+            ])
+
+          {:ok,
+           %{content: "", tool_calls: [guess, proposal.("wrong", "main_outline:other"), self_id]}}
       end
     end)
 
@@ -378,8 +401,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert run.turn_result["status"] == "completed"
     await_idle({work.id, run.session_id})
 
-    assert [%{"payload" => %{"main_outline" => %{"target_ref" => ^ref, "synopsis" => ^synopsis}}}] =
+    assert [%{"payload" => %{"main_outline" => main}}] =
              AdoptionRepository.inbox(work.id).deliveries
+
+    assert %{
+             "target_ref" => ^ref,
+             "synopsis" => ^synopsis,
+             "plot_points" => [%{"target_ref" => "plot_point:" <> _, "content" => ^point}]
+           } = main
 
     assert {:ok, snapshot} = WorkArchiveRepo.outline_snapshot(work.id)
     assert snapshot.main_outline == %{}
