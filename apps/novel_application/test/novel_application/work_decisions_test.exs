@@ -1197,6 +1197,74 @@ defmodule NovelApplication.WorkDecisionsTest do
     session
   end
 
+  test "答复依赖题面时，新会话能核对原题和采纳范围，未选方案不成为作品事实", %{work: work} do
+    topic = "船上的人是替身，全镇替他隐瞒，结尾由第二个知情人寄信。这个方向和结局都用吗？"
+    statement = "认可这个方向，结局另议。"
+    answer = statement <> "先写第一章。"
+    unchosen = "父亲其实从没上过船"
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "identify-direction" in ids ->
+            []
+
+          "direction-question" in ids ->
+            [identify("direction", [choice(statement)])]
+
+          true ->
+            [
+              %{
+                id: "direction-question",
+                name: "ask_author",
+                arguments: %{
+                  "mode" => "ask_and_wait",
+                  "delivery" => "unchanged",
+                  "after_answer" => "continue",
+                  "question" => topic,
+                  "replies" => [%{"answer" => unchosen}]
+                }
+              }
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "收到。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work, text: "先和我定下故事方向。"})
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert {:ok, _} = submit_answer(run, q, answer, "direction", {work, run.session_id})
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+
+    {:ok, fresh} = WorkSessionService.create(work)
+    read = %{id: "direction-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    {session, next} = play(work, "按之前认可的方向写。", [read], "continue-direction")
+    assert session == fresh.id and session != run.session_id
+
+    assert [%{content: %{"facts" => [fact]}}] =
+             NovelCommon.RequestIR.Observation.usable_observations(next)
+
+    assert %{"question" => ^topic, "statement" => ^statement} = fact["data"]
+    assert [%{"question" => ^topic, "statement" => ^statement} = row] = visible(work, session)
+    refute Jason.encode!(next.messages) =~ unchosen
+    refute Jason.encode!(next.messages) =~ answer
+    assert {:ok, %{facts: [^fact]}} = WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+    assert {:ok, original} = WorkArchiveService.decision_source(work, fact["material_version"])
+    assert original == answer
+    assert {:ok, snapshot} = NovelPersistence.WorkArchiveRepo.outline_snapshot(work)
+    assert snapshot.main_outline == %{}
+
+    withdraw = List.last(row["available_actions"]) |> Map.put("submission_id", "drop-direction")
+    assert {:ok, _} = AdoptionService.handle_action(work, session, withdraw)
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work, "decisions")
+
+    assert {:error, :decision_inactive} =
+             WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+  end
+
   test "原话中的三项逐项进入同书新会话，不建小传或待采纳项", %{work: work} do
     session = decide(work)
     assert {:ok, original} = WorkSessionService.show(work, session)

@@ -80,7 +80,30 @@ defmodule NovelPersistence.WorkDecisionRepo do
   defp restore(nil), do: nil
   defp restore(row), do: WorkDecision.restore(row.content["author_decision"], row.turn_id)
 
-  def all(work), do: current(work) |> Repo.all() |> Enum.map(&restore/1)
+  def all(work), do: current(work) |> Repo.all() |> for_reading(work)
+
+  # 题面仅解释原话所指。已绑定原题的稍后决定保留自己的题面，不取重提时的改写。
+  defp for_reading(rows, work), do: rows |> Enum.map(&restore/1) |> with_topics(work)
+
+  defp with_topics(items, work) do
+    inputs =
+      for %{operation: op, source: %{"input_id" => id} = source} <- items,
+          op != @defer and not is_map_key(source, "question"),
+          do: id
+
+    topics = NovelPersistence.InteractionRepo.answered_topics(work, Enum.uniq(inputs))
+
+    Enum.map(items, fn
+      %{operation: @defer} = item ->
+        item
+
+      item ->
+        case topics[item.source["input_id"]] do
+          nil -> item
+          topic -> %{item | source: Map.put_new(item.source, "question", topic)}
+        end
+    end)
+  end
 
   @doc "模型按已确认的档案引用读取。名称命中仅供作者查找，不转成对象关联。"
   def selected(work, target) do
@@ -88,12 +111,12 @@ defmodule NovelPersistence.WorkDecisionRepo do
       WorkDecision.reference?(target) ->
         case find(work, target) do
           nil -> {:error, :decision_inactive}
-          item -> {:ok, [item]}
+          item -> {:ok, with_topics([item], work)}
         end
 
       String.starts_with?(target, ~w(character: memory: chapter:)) ->
         {:ok, query} = filter(current(work), %{"target" => target})
-        {:ok, Enum.map(Repo.all(query), &restore/1)}
+        {:ok, for_reading(Repo.all(query), work)}
 
       true ->
         {:error, :invalid_archive_target}
@@ -221,7 +244,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
   def read(work, %{"refs" => refs}, writable) when is_list(refs) do
     if Enum.all?(refs, &is_binary/1) do
       rows = active(work) |> where([i], i.scope_ref in ^refs) |> Repo.all()
-      present(rows, false, writable)
+      present(work, rows, false, writable)
     else
       {:error, :invalid_decision_query}
     end
@@ -239,14 +262,14 @@ defmodule NovelPersistence.WorkDecisionRepo do
         |> Repo.all()
         |> Enum.split(@page_size)
 
-      present(rows, more != [], writable)
+      present(work, rows, more != [], writable)
     end
   end
 
   def read(_, _, _), do: {:error, :invalid_decision_query}
 
-  defp present(rows, more, writable) do
-    decisions = Enum.map(rows, &WorkDecisionAction.view(restore(&1), writable))
+  defp present(work, rows, more, writable) do
+    decisions = rows |> for_reading(work) |> Enum.map(&WorkDecisionAction.view(&1, writable))
     {:ok, %{decisions: decisions, more: more}}
   end
 

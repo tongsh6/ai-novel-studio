@@ -71,6 +71,32 @@ defmodule NovelPersistence.InteractionRepo do
     end)
   end
 
+  @doc "按已提交的答复回查同书同会话的原题。一条消息答了多题时，不能替其中某句猜题。"
+  def answered_topics(_work, []), do: %{}
+
+  def answered_topics(work, inputs) do
+    from(a in Interaction,
+      join: q in Interaction,
+      on:
+        q.workspace_id == a.workspace_id and q.session_id == a.session_id and
+          fragment("json_extract(?, '$.turn_result.author_question.submission_id')", q.content) ==
+            a.turn_id,
+      where: a.workspace_id == ^work and a.role == "user" and a.id in ^inputs,
+      where: fragment("json_extract(?, '$.submission.kind')", a.content) in ["answer", "steer"],
+      where:
+        q.role == "assistant" and
+          fragment("json_extract(?, '$.turn_result.author_question.status')", q.content) ==
+            "answered",
+      group_by: a.id,
+      having: count(q.id) == 1,
+      select:
+        {a.id,
+         min(fragment("json_extract(?, '$.turn_result.author_question.question')", q.content))}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   @doc "Look up the committed author input at its actual session-scoped identity."
   def author_submission({work_id, session_id}, turn_id) do
     rows =
