@@ -647,10 +647,24 @@ defmodule NovelApplication.AuthorQuestionTool do
            ) do
       name = entry["title"] || get_in(entry, ["payload", "chapter_title"]) || "原稿"
       version = if entry["draft_number"], do: " · 第#{entry["draft_number"]}稿", else: ""
-      label = if type == "accept", do: "正式采用", else: "不采用"
+
+      label =
+        case {type, entry["artifact_type"], entry["payload"]} do
+          {"accept", "prose_fragment", %{"mode" => "replace_scope", "chapter_title" => title}} ->
+            "替换《#{title}》的整章正文"
+
+          {"accept", "prose_fragment", %{"mode" => "append", "chapter_title" => title}} ->
+            "追加到《#{title}》末尾"
+
+          {"accept", _, _} ->
+            "正式采用「#{name}」"
+
+          _ ->
+            "不采用「#{name}」"
+        end
 
       option
-      |> Map.put("label", label <> "「" <> name <> "」" <> version)
+      |> Map.put("label", label <> version)
       |> Map.put("candidate_effect", action)
     else
       _ -> nil

@@ -173,6 +173,7 @@ export function ComposerDock({
     entry && controller && typeof entry.payload?.body === "string" && discussion
       ? {
           body: entry.payload.body,
+          mode: typeof entry.payload.mode === "string" ? entry.payload.mode : undefined,
           chapter: originalTitle
             ? {
                 title: editedTitle ?? originalTitle,

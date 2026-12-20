@@ -184,7 +184,7 @@ defmodule NovelApplication.ProseInput do
   end
 
   defp help("append", _), do: "append 只追加到本章末尾，不能用于另写一章。"
-  defp help("replace_scope", _), do: "replace_scope 从正式章另起一稿。"
+  defp help("replace_scope", _), do: "replace_scope 采纳后替换目标章的全部正文，仅用于整章重写。"
   defp help("replace_segments", _), do: "replace_segments 局部改正式章，只提交 items。"
   defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
@@ -271,7 +271,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v14",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。要新增章节或卷而缺少对应位置，先用 read_archive(facet=structure) 读全目录。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。另写新章用 create，前章只作取材。未提供 create 或缺少对应位置，先用 read_archive(facet=structure) 读全目录，不要改写前章。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           @revision_basis,

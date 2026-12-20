@@ -10,6 +10,7 @@ import {
 } from "../../lib/candidateDecision";
 import { MATERIALS, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
+import { label } from "../../lib/manuscript";
 import { MarkdownText } from "./MarkdownText";
 import { CandidateMaterialDisclosure } from "./CandidateMaterialDisclosure";
 import styles from "./AdoptionCards.module.css";
@@ -35,9 +36,7 @@ export function AdoptionCards({
         props.onReview && !props.compact ? (
           <div className={styles.record} key={entry.artifact_id}>
             <span>
-              {entry.title}
-              {entry.draft_number ? " · " + MATERIALS.version(entry.draft_number) : ""} ·{" "}
-              {candidateDecision(entry, false).header.statusLabel}
+              {label(entry)} · {candidateDecision(entry, false).header.statusLabel}
             </span>
             <Button
               size="sm"

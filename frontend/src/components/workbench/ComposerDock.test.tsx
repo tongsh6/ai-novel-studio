@@ -215,23 +215,21 @@ describe("ComposerDock live questions", () => {
         },
       ],
     };
-    const writing = (edit?: string, chapterTitle?: string) =>
+    const writing = (edit?: string, chapterTitle?: string, mode = "create") =>
       render(null, false, {
         ...props,
         inputText: "主对话草稿",
         openQuestions: [{ result: single, waiting: true, reply: "" }],
-        draftSources:
-          chapterTitle === undefined
-            ? sources
-            : new Map([
-                [
-                  "artifact:draft",
-                  {
-                    ...sources.get("artifact:draft")!,
-                    editable_chapter_title: "渡口",
-                  },
-                ],
-              ]),
+        draftSources: new Map([
+          [
+            "artifact:draft",
+            {
+              ...sources.get("artifact:draft")!,
+              payload: { ...sources.get("artifact:draft")!.payload, mode },
+              editable_chapter_title: chapterTitle === undefined ? undefined : "渡口",
+            },
+          ],
+        ]),
         manuscripts: {
           channel: null,
           workId: "w",
@@ -247,6 +245,9 @@ describe("ComposerDock live questions", () => {
           },
         },
       });
+    expect(writing(undefined, undefined, "replace_scope")).toContain(">替换整章<");
+    expect(writing("改稿。", undefined, "replace_scope")).toContain(">修改并替换整章<");
+    expect(writing(undefined, undefined, "append")).toContain(">追加到章末<");
     const original = writing();
     expect(original).toContain("沈砚站在渡口，望着江面。");
     expect(original).toContain("主对话草稿");

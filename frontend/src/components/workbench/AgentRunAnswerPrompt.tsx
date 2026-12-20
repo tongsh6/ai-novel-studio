@@ -34,6 +34,7 @@ type AnswerProps = {
   profile?: { original: ProfileEdit; draft?: ProfileEdit; change: (draft: ProfileEdit) => void };
   prose?: {
     body: string;
+    mode?: string;
     chapter?: { title: string; change: (title: string) => void };
     draft?: string;
     change: (text: string) => void;
@@ -392,27 +393,27 @@ export function AgentRunAnswerPrompt({
         : question.question;
     return (
       <div className={styles.prompt} role="group" aria-label={heading}>
-        <div className={styles.material}>
-          <div className={styles.head}>
-            <span className={styles.brief}>{heading}</span>
-            <div className={styles.tools}>
-              {selection && prose?.quote && prose.draft && !invalid && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={answer.disabled}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    if (prose.draft) prose.quote?.(selection, prose.draft);
-                    setSelection(undefined);
-                  }}
-                >
-                  {MATERIALS.excerpt}
-                </Button>
-              )}
-              {tools}
-            </div>
+        <div className={styles.head}>
+          <span className={styles.brief}>{heading}</span>
+          <div className={styles.tools}>
+            {selection && prose?.quote && prose.draft && !invalid && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={answer.disabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  if (prose.draft) prose.quote?.(selection, prose.draft);
+                  setSelection(undefined);
+                }}
+              >
+                {MATERIALS.excerpt}
+              </Button>
+            )}
+            {tools}
           </div>
+        </div>
+        <div className={styles.material}>
           {editing && prose?.chapter && (
             <label className={styles.field}>
               <span>{MATERIALS.chapterTitle}</span>
@@ -452,7 +453,8 @@ export function AgentRunAnswerPrompt({
             disabled={answer.disabled || accept.enabled === false || invalid}
             onClick={() => answer.onAnswer(accept, accept.label, draft)}
           >
-            {editing ? MATERIALS.confirmChanges : COMMON.confirm}
+            {MATERIALS.proseOperation(prose?.mode, editing) ??
+              (editing ? MATERIALS.confirmChanges : COMMON.confirm)}
           </Button>
           {!editing && (
             <Button

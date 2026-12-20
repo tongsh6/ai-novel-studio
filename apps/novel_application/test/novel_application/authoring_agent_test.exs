@@ -3237,6 +3237,65 @@ defmodule NovelApplication.AuthoringAgentTest do
            ) == []
   end
 
+  for {mode, label, expected} <- [
+        {"replace_scope", "替换《船心里》的整章正文", "她推开钟楼的门。"},
+        {"append", "追加到《船心里》末尾", "小船靠岸。\n\n她推开钟楼的门。"}
+      ] do
+    test "已有章确认与实际写入一致：#{mode}", %{work: work} do
+      assert {:ok, %{"chapter_id" => chapter}} =
+               adopt_fixture(work.id, initial_prose_fixture(work.id, "船心里", "小船靠岸。"))
+
+      Stub.set_handler(fn ir ->
+        read =
+          Enum.find(
+            NovelCommon.RequestIR.Observation.current_turn_observations(ir),
+            &(&1.content["tool"] == "read_chapter")
+          )
+
+        call =
+          if read do
+            %{
+              name: "propose_prose",
+              id: "manuscript",
+              arguments: %{
+                "purpose" => "deliver",
+                "mode" => unquote(mode),
+                "chapter_id" => chapter,
+                "base_hash" => read.content["base_hash"],
+                "used_materials" => [],
+                "body" => "她推开钟楼的门。",
+                "request_confirmation" => true,
+                "after_answer" => "finish"
+              }
+            }
+          else
+            %{name: "read_chapter", id: "read", arguments: %{"chapter_id" => chapter}}
+          end
+
+        {:ok, %{content: "", tool_calls: [call]}}
+      end)
+
+      assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "给我看这份改稿，等我确认。"})
+      scope = {work.id, run.session_id}
+      assert_receive {:turn_result, %{"author_question" => question}}, 3000
+      assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+      label = hd(question["options"])["label"]
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "小船靠岸。"
+
+      assert {:ok, _} =
+               AuthoringAgent.answer_question(
+                 run.run_id,
+                 choose(question, "confirm", label),
+                 scope
+               )
+
+      await_idle(scope)
+      assert label =~ unquote(label)
+      assert question["question"] == label <> "？"
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == unquote(expected)
+    end
+  end
+
   test "主输入要求在手改版上只改第三段，修订稿替换原题，不提前写入", %{work: work} do
     alias NovelCommon.RequestIR
     original = "旧开头。\n旧中段。\n雾散了。"

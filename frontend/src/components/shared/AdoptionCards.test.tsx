@@ -35,6 +35,17 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("雪落无声。");
     expect(html).not.toContain("采纳</button>");
   });
+  it("同章同稿号的追加和替换在原对话中可区分", () => {
+    const entries = ["append", "replace_scope"].map((mode) => ({
+      ...candidate,
+      artifact_id: mode,
+      draft_number: 1,
+      payload: { ...candidate.payload, mode },
+    }));
+    const html = renderToStaticMarkup(createElement(AdoptionCards, { entries, onReview: vi.fn() }));
+    expect(html).toContain("第一章 寒夜 · 追加到章末 · 第1稿");
+    expect(html).toContain("第一章 寒夜 · 替换整章 · 第1稿");
+  });
   it("单份正文无论是否发题，档案只展示原稿，不接管输入区的手改", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...candidate,

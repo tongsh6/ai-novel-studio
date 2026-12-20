@@ -10,7 +10,11 @@ import {
 
 export function label(entry: Entry) {
   const title = entry.title || candidateDecision(entry, false).header.typeLabel;
-  return entry.draft_number ? title + " · " + copy.version(entry.draft_number) : title;
+  const scope =
+    entry.artifact_type === "prose_fragment" && copy.proseOperation(entry.payload?.mode);
+  return [title, scope, entry.draft_number && copy.version(entry.draft_number)]
+    .filter(Boolean)
+    .join(" · ");
 }
 export const reference = (entry: Entry) => "artifact:" + entry.artifact_id;
 export function manuscript(entry: Entry) {

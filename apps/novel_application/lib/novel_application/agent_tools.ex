@@ -1011,7 +1011,10 @@ defmodule NovelApplication.AgentTools do
         update_in(result, [:observation, :content], fn content ->
           # 交付时的底稿关系供后续定位。正式章仍需单独读取，不能从回执取得写入依据。
           content =
-            Map.merge(content, Map.take(payload, ~w(chapter_seq chapter_title revision_of)))
+            Map.merge(
+              content,
+              Map.take(payload, ~w(mode chapter_id chapter_seq chapter_title revision_of))
+            )
 
           if payload["mode"] == "create" do
             content
@@ -1094,7 +1097,7 @@ defmodule NovelApplication.AgentTools do
                     "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
                     "已生成候选「#{title}」，提交时为待采纳。此回执仅记录生成，当前作者可用操作见 read_archive 的 pending。"
