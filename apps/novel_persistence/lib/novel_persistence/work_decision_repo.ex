@@ -86,23 +86,51 @@ defmodule NovelPersistence.WorkDecisionRepo do
   defp for_reading(rows, work), do: rows |> Enum.map(&restore/1) |> with_topics(work)
 
   defp with_topics(items, work) do
-    inputs =
-      for %{operation: op, source: %{"input_id" => id} = source} <- items,
+    unbound =
+      for %{operation: op, source: source} = item <- items,
           op != @defer and not is_map_key(source, "question"),
-          do: id
+          do: item
 
-    topics = NovelPersistence.InteractionRepo.answered_topics(work, Enum.uniq(inputs))
+    revised = for %{ref: ref, previous: prev} <- unbound, not is_nil(prev), do: ref
+    sources = revision_inputs(work, revised)
+    direct = for %{source: %{"input_id" => id}} <- unbound, do: id
+    inputs = Enum.uniq(direct ++ List.flatten(Map.values(sources)))
+    topics = NovelPersistence.InteractionRepo.answered_topics(work, inputs)
 
     Enum.map(items, fn
       %{operation: @defer} = item ->
         item
 
       item ->
-        case topics[item.source["input_id"]] do
-          nil -> item
-          topic -> %{item | source: Map.put_new(item.source, "question", topic)}
-        end
+        topic =
+          Map.get_lazy(topics, item.source["input_id"], fn ->
+            unique_topic(topics, Map.get(sources, item.ref, []))
+          end)
+
+        if topic, do: %{item | source: Map.put_new(item.source, "question", topic)}, else: item
     end)
+  end
+
+  # 本次是答复时只用本次题面。其他改口只能继承同一取舍唯一可核实的答题背景。
+  defp unique_topic(topics, inputs) do
+    case Map.values(Map.take(topics, inputs)) do
+      [topic] -> topic
+      _ -> nil
+    end
+  end
+
+  # 只查来源编号，不载入旧决定正文或把旧答复当成本次来源。
+  defp revision_inputs(_, []), do: %{}
+
+  defp revision_inputs(work, refs) do
+    from(i in records(work),
+      where: i.scope_ref in ^refs,
+      where:
+        not is_nil(fragment("json_extract(?, '$.author_decision.source.input_id')", i.content)),
+      select: {i.scope_ref, i.source_ref}
+    )
+    |> Repo.all()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   @doc "模型按已确认的档案引用读取。名称命中仅供作者查找，不转成对象关联。"
@@ -481,6 +509,9 @@ defmodule NovelPersistence.WorkDecisionRepo do
   def act(_, _), do: {:error, :session_read_only}
 
   defp current_view(work, ref) do
-    if item = find(work, ref), do: WorkDecisionAction.view(item)
+    case selected(work, ref) do
+      {:ok, [item]} -> WorkDecisionAction.view(item)
+      _ -> nil
+    end
   end
 end

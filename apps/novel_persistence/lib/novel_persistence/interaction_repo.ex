@@ -88,13 +88,13 @@ defmodule NovelPersistence.InteractionRepo do
           fragment("json_extract(?, '$.turn_result.author_question.status')", q.content) ==
             "answered",
       group_by: a.id,
-      having: count(q.id) == 1,
       select:
-        {a.id,
+        {a.id, count(q.id),
          min(fragment("json_extract(?, '$.turn_result.author_question.question')", q.content))}
     )
     |> Repo.all()
-    |> Map.new()
+    # 答了多题也保留该输入的占位，不能回退到更早的题面。
+    |> Map.new(fn {id, count, topic} -> {id, if(count == 1, do: topic)} end)
   end
 
   @doc "Look up the committed author input at its actual session-scoped identity."

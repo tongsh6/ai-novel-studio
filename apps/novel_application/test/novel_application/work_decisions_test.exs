@@ -1197,27 +1197,24 @@ defmodule NovelApplication.WorkDecisionsTest do
     session
   end
 
-  test "答复依赖题面时，新会话能核对原题和采纳范围，未选方案不成为作品事实", %{work: work} do
-    topic = "船上的人是替身，全镇替他隐瞒，结尾由第二个知情人寄信。这个方向和结局都用吗？"
-    statement = "认可这个方向，结局另议。"
-    answer = statement <> "先记下来，不写正文。"
-    unchosen = "父亲其实从没上过船"
+  defp answer_direction(work, key, topic, unchosen, answer, item) do
+    question_id = key <> "-question"
 
     Stub.set_handler(fn ir ->
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
 
       calls =
         cond do
-          "identify-direction" in ids ->
+          ("identify-" <> key) in ids ->
             []
 
-          "direction-question" in ids ->
-            [identify("direction", [choice(statement)])]
+          question_id in ids ->
+            [identify(key, [item])]
 
           true ->
             [
               %{
-                id: "direction-question",
+                id: question_id,
                 name: "ask_author",
                 arguments: %{
                   "mode" => "ask_and_wait",
@@ -1236,13 +1233,23 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work, text: "先和我定下故事方向。"})
     assert_receive {:turn_result, %{"author_question" => q}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-    assert {:ok, _} = submit_answer(run, q, answer, "direction", {work, run.session_id})
+    assert {:ok, _} = submit_answer(run, q, answer, key, {work, run.session_id})
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    run.session_id
+  end
+
+  test "答复依赖题面时，新会话能核对原题和采纳范围，未选方案不成为作品事实", %{work: work} do
+    topic = "船上的人是替身，全镇替他隐瞒，结尾由第二个知情人寄信。这个方向和结局都用吗？"
+    statement = "认可这个方向，结局另议。"
+    answer = statement <> "先记下来，不写正文。"
+    unchosen = "父亲其实从没上过船"
+
+    first = answer_direction(work, "direction", topic, unchosen, answer, choice(statement))
 
     {:ok, fresh} = WorkSessionService.create(work)
     read = %{id: "direction-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
     {session, next} = play(work, "按之前认可的方向写。", [read], "continue-direction")
-    assert session == fresh.id and session != run.session_id
+    assert session == fresh.id and session != first
 
     assert [%{content: %{"facts" => [fact]}}] =
              NovelCommon.RequestIR.Observation.usable_observations(next)
@@ -1257,12 +1264,76 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, snapshot} = NovelPersistence.WorkArchiveRepo.outline_snapshot(work)
     assert snapshot.main_outline == %{}
 
-    withdraw = List.last(row["available_actions"]) |> Map.put("submission_id", "drop-direction")
-    assert {:ok, _} = AdoptionService.handle_action(work, session, withdraw)
+    target = %{"observation_ref" => "observation:direction-read", "source_ref" => fact["ref"]}
+    revised = "保留这个方向，结尾不要寄信。"
+    change = Map.merge(choice(revised), %{"operation" => "adjust", "target" => target})
+    {^session, _} = play(work, revised, [identify("direction-edit", [change])], "direction-edit")
+    assert [%{"question" => ^topic, "statement" => ^revised} = edited] = visible(work, session)
+    refute edited["revision_ref"] == row["revision_ref"]
+
+    last = "这个方向保留，结尾改为当面告别。"
+
+    action =
+      hd(edited["available_actions"])
+      |> Map.merge(%{"submission_id" => "direction-edit-again", "text" => last})
+
+    assert {:ok, %{current: %{"question" => ^topic, "statement" => ^last} = current}} =
+             AdoptionService.handle_action(work, session, action)
+
+    {:ok, reopened} = WorkSessionService.create(work)
+    {sid, again} = play(work, "照最后确定的方向写。", [%{read | id: "after-edits"}], "after-edits")
+    assert sid == reopened.id
+
+    assert [%{content: %{"facts" => [after_edit]}}] =
+             NovelCommon.RequestIR.Observation.usable_observations(again)
+
+    assert %{"question" => ^topic, "statement" => ^last} = after_edit["data"]
+    assert after_edit["ref"] == fact["ref"]
+    assert after_edit["material_version"] == current["revision_ref"]
+    refute Jason.encode!(again.messages) =~ statement
+    refute Jason.encode!(again.messages) =~ revised
+
+    assert {:ok, %{facts: [^after_edit]}} =
+             WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+
+    withdraw =
+      List.last(current["available_actions"]) |> Map.put("submission_id", "drop-direction")
+
+    assert {:ok, _} = AdoptionService.handle_action(work, sid, withdraw)
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work, "decisions")
 
     assert {:error, :decision_inactive} =
              WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+  end
+
+  test "改口对应新问题时只用新题，多道题都可能是背景时不猜", %{work: work} do
+    first = "她是替父亲渡船吗？"
+    session = answer_direction(work, "boat", first, "弃船", "对，替他。", choice("对，替他。"))
+    read = %{id: "boat-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    {^session, _} = play(work, "核对先前的决定。", [read], "boat-read")
+    [row] = visible(work, session)
+    assert row["question"] == first
+    target = %{"observation_ref" => "observation:boat-read", "source_ref" => row["decision_ref"]}
+    second = "要改成替母亲渡船吗？"
+    answer = "用这次的。"
+    change = Map.merge(choice(answer), %{"operation" => "adjust", "target" => target})
+    ^session = answer_direction(work, "boat-change", second, "不改", answer, change)
+    assert [%{"question" => ^second, "statement" => ^answer} = updated] = visible(work, session)
+    assert updated["decision_ref"] == row["decision_ref"]
+
+    text = "她为自己渡船。"
+
+    edit =
+      hd(updated["available_actions"])
+      |> Map.merge(%{"submission_id" => "boat-final", "text" => text})
+
+    assert {:ok, %{current: %{"statement" => ^text} = current}} =
+             AdoptionService.handle_action(work, session, edit)
+
+    refute Map.has_key?(current, "question")
+    assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work, "decisions")
+    assert fact["data"]["statement"] == text
+    refute Map.has_key?(fact["data"], "question")
   end
 
   test "原话中的三项逐项进入同书新会话，不建小传或待采纳项", %{work: work} do
