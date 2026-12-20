@@ -11,6 +11,10 @@ defmodule NovelApplication.WorkDecisionTool do
   @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
 
+  def subject_help do
+    "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 characters 或 decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
+  end
+
   def spec do
     selector = AuthorInput.excerpt_schema()
     selection = CreativeMaterialBasis.selection_schema()["items"]
@@ -54,8 +58,7 @@ defmodule NovelApplication.WorkDecisionTool do
         "operation" => %{"enum" => [@record]},
         "subject" => %{
           "anyOf" => [person, selection],
-          "description" =>
-            "已有角色补设定，从 read_archive 的 characters 或 decisions 选已读人物编号和所在观察。只有作者明确引入新人，才选择原话中的 new_person。称呼或代词所指不清先核对，不省掉人物改记为全书设定。"
+          "description" => subject_help()
         }
       })
 
@@ -252,8 +255,11 @@ defmodule NovelApplication.WorkDecisionTool do
          {:ok, subject} <- subject(item["subject"], {input, source}, context) do
       {:ok, WorkDecision.record(text, subject, area, source)}
     else
-      {:error, :ambiguous_person_name} = error -> error
-      _ -> {:error, :invalid_decision_input}
+      {:error, reason} = error when reason in [:ambiguous_person_name, :missing_person_name] ->
+        error
+
+      _ ->
+        {:error, :invalid_decision_input}
     end
   end
 

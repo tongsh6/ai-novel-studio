@@ -84,18 +84,21 @@ defmodule NovelApplication.WorkDecisionBatch do
     data = %{"tool" => @tool, "facts" => results}
 
     data =
-      case results do
-        [%{"reason" => "current_goal_only"}] ->
+      cond do
+        match?([%{"reason" => "current_goal_only"}], results) ->
           Map.put(data, "summary", "本句只供这次问答或试接，不是长期取舍。无需重试，按原作者目标继续。")
 
-        [%{"reason" => "invalid_decision_call"}] ->
+        match?([%{"reason" => "invalid_decision_call"}], results) ->
           Map.put(
             data,
             "summary",
             "本次调用格式有误。顶层只填 author_content_source_ref 和 items。items 是数组，operation、scope、statement 和所指放在每个条目内。"
           )
 
-        _ ->
+        Enum.any?(results, &(&1["reason"] == "missing_person_name")) ->
+          Map.put(data, "summary", "指定来源中找不到对应人物。" <> WorkDecisionTool.subject_help())
+
+        true ->
           data
       end
 

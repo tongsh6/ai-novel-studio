@@ -1458,10 +1458,28 @@ defmodule NovelApplication.WorkDecisionsTest do
       seen = for m <- ir.messages, m.role == "tool", b <- m.blocks, do: b.call_id
 
       cond do
-        retry.id in seen -> {:ok, %{content: "改好了。", tool_calls: []}}
-        verify.id in seen -> {:ok, %{content: "", tool_calls: [retry]}}
-        attempt.id in seen -> {:ok, %{content: "", tool_calls: [verify]}}
-        true -> {:ok, %{content: "我再核对一下。", tool_calls: [attempt]}}
+        retry.id in seen ->
+          {:ok, %{content: "改好了。", tool_calls: []}}
+
+        verify.id in seen ->
+          {:ok, %{content: "", tool_calls: [retry]}}
+
+        attempt.id in seen ->
+          result =
+            ir
+            |> NovelCommon.RequestIR.Observation.visible_observations()
+            |> Enum.find(&(&1.call_id == attempt.id))
+
+          assert %{
+                   "facts" => [_, %{"reason" => "missing_person_name"}],
+                   "summary" => help
+                 } = result.content
+
+          assert is_binary(help) and help != ""
+          {:ok, %{content: "", tool_calls: [verify]}}
+
+        true ->
+          {:ok, %{content: "我再核对一下。", tool_calls: [attempt]}}
       end
     end)
 
@@ -1479,7 +1497,7 @@ defmodule NovelApplication.WorkDecisionsTest do
           do: r
 
     assert [
-             %{"outcome" => "unresolved", "reason" => "invalid_decision_input"},
+             %{"outcome" => "unresolved", "reason" => "missing_person_name"},
              %{"outcome" => "committed", "statement" => ^new}
            ] = receipts
 
