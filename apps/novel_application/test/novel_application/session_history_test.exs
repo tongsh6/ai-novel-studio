@@ -482,11 +482,12 @@ defmodule NovelApplication.SessionHistoryTest do
           turn_id: "turn-a"
         },
         proposal.artifact,
-        "DISCARDED",
+        "discarded",
         %{}
       )
 
     assert recorded["material_kind"] == "recorded_resolution"
+    assert recorded["outcome"] == "discarded"
     refute Map.has_key?(recorded, "decision_id")
     refute Map.has_key?(recorded, "session_id")
     refute Map.has_key?(recorded, "occurred_at")

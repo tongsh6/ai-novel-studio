@@ -479,7 +479,6 @@ defmodule NovelApplication.WorkArchiveService do
         )
         |> Map.merge(%{
           "decision_group_ref" => candidate["decision_group_ref"] || ref,
-          "adopted_solution" => get_in(candidate, ["author_attention", "solution"]),
           "chapter_seq_at_proposal" =>
             if(payload["chapter_seq_complete"] == true, do: payload["chapter_seq"]),
           "chapter_title" => payload["chapter_title"],

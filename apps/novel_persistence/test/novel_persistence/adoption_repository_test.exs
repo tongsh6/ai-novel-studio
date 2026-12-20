@@ -1111,7 +1111,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert AuthoringSessionLog.fetch_tool_records(work.id, [Ecto.UUID.generate()]) == %{}
   end
 
-  test "同一作者输入可以采纳一条并舍弃另一条候选" do
+  test "同一句原话采纳一稿、舍弃另一稿，分别重放且不能反转决定" do
     alias NovelPersistence.{InteractionRepo, WorkSessionRepo}
 
     {:ok, work} = WorkRepo.create(%{title: "同句多决"})
@@ -1122,26 +1122,6 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     {_row_b, b} =
       propose_fixture(work.id, initial_prose_fixture(work.id, "白灯", "每当大潮，渡口挂起白灯笼。"))
-
-    for entry <-
-          Enum.filter(
-            AdoptionRepository.inbox(work.id).deliveries,
-            & &1["pending"]
-          ) do
-      all_actions = NovelDomain.AuthorActionInput.content_actions(entry)
-      row = Repo.get!(NovelPersistence.Schemas.Interaction, entry["source_interaction_id"])
-
-      row
-      |> Ecto.Changeset.change(
-        content:
-          Map.put(
-            row.content,
-            "turn_result",
-            Map.put(row.content["turn_result"] || %{}, "available_actions", all_actions)
-          )
-      )
-      |> Repo.update!()
-    end
 
     quote = "红灯这篇采纳，白灯这篇舍弃。"
 
@@ -1154,29 +1134,28 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         metadata: %{"submission" => %{"kind" => "start"}}
       })
 
-    assert {:ok, %{"action_status" => "adopted"}} =
-             AdoptionRepository.apply_dialogue_decision(
-               work.id,
-               session.id,
-               "same-input",
-               a["target_ref"],
-               {a["source_turn_ref"], nil},
-               "accept",
-               quote,
-               nil
-             )
+    decide = fn action, type ->
+      AdoptionRepository.apply_dialogue_decision(
+        work.id,
+        session.id,
+        "same-input",
+        action["target_ref"],
+        {action["source_turn_ref"], nil},
+        type,
+        quote,
+        nil
+      )
+    end
 
-    assert {:ok, %{"action_status" => "discarded"}} =
-             AdoptionRepository.apply_dialogue_decision(
-               work.id,
-               session.id,
-               "same-input",
-               b["target_ref"],
-               {b["source_turn_ref"], nil},
-               "discard",
-               quote,
-               nil
-             )
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => false} = accepted} =
+             decide.(a, "accept")
+
+    assert {:ok, %{"action_status" => "discarded", "duplicate" => false} = discarded} =
+             decide.(b, "discard")
+
+    assert decide.(a, "accept") == {:ok, Map.put(accepted, "duplicate", true)}
+    assert decide.(b, "discard") == {:ok, Map.put(discarded, "duplicate", true)}
+    assert {:error, :submission_conflict} = decide.(a, "discard")
 
     inbox = AdoptionRepository.inbox(work.id)
 

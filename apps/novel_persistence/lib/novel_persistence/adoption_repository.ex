@@ -393,13 +393,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
     for {row, entry} <- delivery_records(work_id, turn_refs),
         entry["outcome"] in ["accepted", "edited_accepted", "discarded"],
-        fact =
-          InteractionRepo.adoption_resolution_fact(
-            row,
-            entry,
-            entry["outcome"] |> to_string() |> String.upcase(),
-            entry
-          ),
+        fact = InteractionRepo.adoption_resolution_fact(row, entry, entry["outcome"], entry),
         MapSet.member?(bindings, fact_binding(fact)),
         do: fact
   end
@@ -763,19 +757,11 @@ defmodule NovelPersistence.AdoptionRepository do
       else: Repo.rollback(:submission_conflict)
   end
 
-  # 作者一条原话可以分别办理多条候选效果。旧行只有单值 committed_candidate_effect；
-  # 新记录按 artifact_id 累积，读到旧单值时合并即可继续追加/重放。
-  defp dialogue_committed_effects(content) do
-    legacy =
-      case content["committed_candidate_effect"] do
-        %{"target_ref" => id} = committed -> %{id => committed}
-        _ -> %{}
-      end
+  # 同一句原话可处理多份交付，每份交付独立重放。
+  defp dialogue_committed_effects(content),
+    do: Map.get(content, "committed_candidate_effects", %{})
 
-    Map.merge(legacy, Map.get(content, "committed_candidate_effects") || %{})
-  end
-
-  @doc "普通对话的原输入只执行一次。先核对作者提交之前就存在的交付及此刻仍开放的实际动作。"
+  @doc "普通对话按作者输入与交付身份核对回执。首次办理时复核交付时间和当前资格。"
   def apply_dialogue_decision(
         work,
         session,
@@ -1640,11 +1626,7 @@ defmodule NovelPersistence.AdoptionRepository do
               if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
             )
             |> Map.put("pending", kind == "pending")
-            |> Map.put(
-              "outcome",
-              entry["outcome"] || AuthorActionInput.outcome_for(entry["delivery_status"])
-            )
-            |> Map.delete("delivery_status")
+            |> Map.put_new("outcome", nil)
             |> expose_chapter_title()
 
           case groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do

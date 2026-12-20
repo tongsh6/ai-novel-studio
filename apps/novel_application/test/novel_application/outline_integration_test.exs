@@ -231,18 +231,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
     turn = artifact["source_turn_ref"]
     id = artifact["artifact_id"]
 
-    actions =
-      for kind <- ["accept", "discard"] do
-        %{
-          "action_id" => "#{kind}:#{id}",
-          "action_type" => kind,
-          "source_turn_ref" => turn,
-          "target_ref" => id,
-          "enabled" => true,
-          "idempotency_key" => "#{kind}:#{turn}:#{id}"
-        }
-      end
-
     {:ok, _} =
       InteractionRepo.record_turn_result(%{
         work_id: work.id,
@@ -254,11 +242,18 @@ defmodule NovelApplication.OutlineIntegrationTest do
           "status" => "completed",
           "assistant_message" => %{"text" => "候选已生成"},
           "adoption_state" => %{"pending" => [artifact], "resolved" => []},
-          "eligible_effects" => actions
+          "available_actions" => []
         }
       })
 
-    hd(actions)
+    %{
+      "action_id" => "accept:#{id}",
+      "action_type" => "accept",
+      "source_turn_ref" => turn,
+      "target_ref" => id,
+      "enabled" => true,
+      "idempotency_key" => "accept:#{turn}:#{id}"
+    }
   end
 
   # These tests use the real tool read results and the selected RequestIR.
@@ -1066,9 +1061,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "artifact_type" => "outline",
       "source_turn_ref" => ID.unique("turn"),
       "title" => "旧大纲",
-      "pending" => true,
-      "outcome" => nil,
-      "requires_adoption" => true,
       "payload" => %{"chapters" => "非法旧格式"}
     }
 

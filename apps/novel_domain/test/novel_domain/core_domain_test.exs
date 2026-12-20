@@ -2,7 +2,6 @@ defmodule NovelDomain.CoreDomainTest do
   use ExUnit.Case, async: true
 
   alias NovelDomain.{
-    AdoptionStatus,
     AuthorActionInput,
     ExportDocument,
     ProseWordCount,
@@ -35,7 +34,6 @@ defmodule NovelDomain.CoreDomainTest do
 
   test "交付资格只按真实内容计算，待决由调用方事实决定" do
     entry = %{
-      "requires_adoption" => true,
       "artifact_id" => "draft",
       "source_turn_ref" => "origin",
       "artifact_type" => "character_seed",

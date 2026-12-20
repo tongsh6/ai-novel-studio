@@ -4,7 +4,7 @@ defmodule NovelApplication.AgentTools do
 
   严格边界：
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
-  - 提案工具（`propose_*` / `register_author_content`）只产出 `TENTATIVE` 候选，绝不直接写入正式作品表；
+  - 提案工具交付候选，正式写入需核对作者授权和当前交付资格。
   - 普通提问由 `wait_for_author` 选择等待。已核实的稍后问题必须先得到答复。
   - 自由答复只可解释为原题已经绑定的效果；不向模型暴露任意采纳或直接写 canon 的工具。
   """

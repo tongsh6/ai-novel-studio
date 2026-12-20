@@ -144,7 +144,12 @@ defmodule NovelPersistence.InteractionRepo do
         extra
       ) do
     fact =
-      adoption_resolution_fact(source, entry, status, extra)
+      adoption_resolution_fact(
+        source,
+        entry,
+        NovelDomain.AuthorActionInput.outcome_for(status),
+        extra
+      )
       |> Map.merge(%{
         "material_kind" => "committed_action",
         "action_id" => action_id,
@@ -152,42 +157,6 @@ defmodule NovelPersistence.InteractionRepo do
       })
 
     record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
-  end
-
-  def candidate_attentions(work_id, artifact_ref \\ nil) do
-    query =
-      from(i in Interaction,
-        where:
-          i.workspace_id == ^work_id and i.role == "system" and i.source_type == "audit_event",
-        where:
-          fragment("json_extract(?, '$.author_decision.material_kind')", i.content) ==
-            "committed_candidate_attention"
-      )
-
-    query =
-      if is_binary(artifact_ref),
-        do: where(query, [i], i.source_ref == ^artifact_ref),
-        else: query
-
-    query
-    |> order_by([i], asc: i.inserted_at, asc: i.id)
-    |> Repo.all()
-    |> Enum.reduce(%{}, fn row, latest ->
-      fact = row.content["author_decision"]
-      ref = fact["artifact_ref"]
-
-      value =
-        Map.merge(fact, %{
-          "decision_ref" => "interaction:" <> row.id,
-          "session_id" => row.session_id
-        })
-
-      if fact["revision"] > Map.get(latest[ref] || %{}, "revision", 0) do
-        Map.put(latest, ref, value)
-      else
-        latest
-      end
-    end)
   end
 
   @doc "The exact committed deterministic action, for idempotent resubmission."
@@ -305,7 +274,7 @@ defmodule NovelPersistence.InteractionRepo do
   end
 
   @doc "The actual stored resolution; absent action metadata must remain unknown."
-  def adoption_resolution_fact(source, entry, status, extra) do
+  def adoption_resolution_fact(source, entry, outcome, extra) do
     %{
       "material_kind" => "recorded_resolution",
       "work_id" => source.workspace_id,
@@ -316,7 +285,7 @@ defmodule NovelPersistence.InteractionRepo do
       "source_session_id" => source.session_id,
       "source_turn_ref" => source.turn_id,
       "source_tool_result_ref" => entry["source_tool_result_ref"],
-      "outcome" => NovelDomain.AuthorActionInput.outcome_for(status)
+      "outcome" => outcome
     }
     |> Map.merge(
       Map.take(stringify_keys(extra), [
@@ -387,18 +356,11 @@ defmodule NovelPersistence.InteractionRepo do
           |> Map.put("outcome", NovelDomain.AuthorActionInput.outcome_for(new_status))
           |> Map.merge(stringify_keys(extra))
 
-        updated_actions =
-          tr
-          |> Map.get("available_actions", [])
-          |> Enum.reject(&(Map.get(&1, "target_ref") == artifact_id))
-
         updated_tr =
-          tr
-          |> Map.put("adoption_state", %{
+          Map.put(tr, "adoption_state", %{
             "pending" => rest_pending,
             "resolved" => resolved ++ [updated_entry]
           })
-          |> Map.put("available_actions", updated_actions)
 
         updated_content = Map.put(content, "turn_result", updated_tr)
 

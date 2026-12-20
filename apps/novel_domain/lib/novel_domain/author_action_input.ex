@@ -78,7 +78,7 @@ defmodule NovelDomain.AuthorActionInput do
 
   defp qualified_payload?(_, _), do: false
 
-  @doc "将旧记录结果映射为交付读模型的 outcome；待决/未知为空。"
+  @doc "将本次业务写入的状态转换为交付回执的 outcome。"
   def outcome_for("ACCEPTED"), do: "accepted"
   def outcome_for("EDITED_ACCEPTED"), do: "edited_accepted"
   def outcome_for("DISCARDED"), do: "discarded"

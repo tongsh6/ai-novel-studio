@@ -89,9 +89,7 @@ defmodule NovelPersistence.DataCase do
       |> InteractionRepo.stringify_keys()
       |> Map.merge(%{
         "artifact_id" => artifact_id,
-        "source_turn_ref" => turn_id,
-        "delivery_status" => "TENTATIVE",
-        "requires_adoption" => true
+        "source_turn_ref" => turn_id
       })
 
     # Transaction-only fixtures model a proposal with the current formal
@@ -124,7 +122,7 @@ defmodule NovelPersistence.DataCase do
           "phase" => "completed",
           "assistant_message" => %{"text" => "候选已生成"},
           "adoption_state" => %{"pending" => [entry], "resolved" => []},
-          "available_actions" => [action]
+          "available_actions" => []
         }
       })
 
