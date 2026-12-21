@@ -158,13 +158,18 @@ defmodule NovelApplication.SessionHistory do
          {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
          {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
          {:ok, source, selected} <- supply_formal_context_basis(source, selected, commit, basis) do
-      selected = supply_tools(selected)
+      selected = supply_tools(source, selected)
       {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
     end
   end
 
-  # 只收窄本次允许的工具。原始会话里曾有的材料，可能已失效或没有进入实际窗口。
-  defp supply_tools(request) do
+  # 工具和读章指引共用同一有效目标。历史中有过的材料未必进入本次实际窗口。
+  defp supply_tools(source, request) do
+    target =
+      if Enum.any?(request.tools, &match?(%{requires: :prose_target}, &1)),
+        do: supplied_creation_target(source, request)
+
+    request = NovelApplication.ProseInput.guide_chapter_source(request, target)
     receipts = proposal_receipts(request)
     internal = Map.keys(prose_drafts(request))
 
@@ -193,12 +198,7 @@ defmodule NovelApplication.SessionHistory do
 
         %{requires: :prose_target} = spec ->
           request
-          |> NovelApplication.ProseInput.supply(
-            receipts,
-            offers_wait?(spec),
-            internal,
-            supplied_creation_target(request, request)
-          )
+          |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec), internal, target)
           |> Enum.map(&offer_prose(&1, request))
 
         %{name: "propose_prose"} = spec ->
@@ -594,7 +594,7 @@ defmodule NovelApplication.SessionHistory do
           })
 
         with {:ok, selected} <- RequestIR.Transcript.select_supply(source),
-             selected = supply_tools(selected),
+             selected = supply_tools(source, selected),
              {:ok, block} <- readonly_checkpoint(source, selected),
              {:ok, message, candidate} <- replacement(source, block, ref),
              {:ok, original, measured} <-
@@ -681,9 +681,9 @@ defmodule NovelApplication.SessionHistory do
   defp replacement(source, block, ref) do
     message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
 
-    with {:ok, _candidate_source, candidate} <-
+    with {:ok, candidate_source, candidate} <-
            RequestIR.Transcript.extend_supply(source, message),
-         do: {:ok, message, supply_tools(candidate)}
+         do: {:ok, message, supply_tools(candidate_source, candidate)}
   end
 
   defp exact_count(%{metadata: %{request_capacity: %{quality: :exact, input_tokens: count}}})

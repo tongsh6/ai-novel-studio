@@ -360,6 +360,84 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert "append" in switched
   end
 
+  test "在实际请求中只提示当前拟写章缺的底稿，同批已读不再提示", %{work: work, session: session} do
+    alias NovelApplication.SessionHistory
+    alias NovelCommon.RequestIR.Observation
+
+    seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
+    [first, second] = toc_chapters(work)
+    ref = "chapter:" <> second.id
+    browse = %{"facet" => "chapters", "target_ref" => ref}
+    choose = {"read_archive", Map.put(browse, "for_operation", "propose_prose")}
+    read = {"read_chapter", %{"chapter_id" => second.id}}
+
+    prepare = fn source ->
+      messages =
+        Enum.with_index(source.messages, fn msg, seq ->
+          put_in(msg, [:canonical_ref, :sequence], seq + 1)
+        end)
+
+      assert {:ok, actual, _} =
+               SessionHistory.prepare_execution(%{source | messages: messages}, fn _, _ ->
+                 {:ok, 1}
+               end)
+
+      actual
+    end
+
+    paths = fn request ->
+      for obs <- Observation.usable_observations(request),
+          path = obs.content["chapter_source"],
+          do: path
+    end
+
+    earlier = {"read_archive", Map.put(elem(choose, 1), "target_ref", "chapter:" <> first.id)}
+    source = read_source(work, session, [earlier, choose])
+    [other, neutral] = paths.(select_reads(source))
+    actual = prepare.(source)
+    [^other, hint] = paths.(actual)
+    assert hint["meaning"] =~ "已定位第2章"
+    assert hint["meaning"] =~ "空章也要读"
+    assert Map.delete(hint, "meaning") == NovelApplication.MaterialSource.chapter_path(second.id)
+    refute Enum.any?(actual.tools, &(&1.name == "propose_prose"))
+    assert actual.refs == select_reads(source).refs
+
+    readonly = %{source | tools: Enum.reject(source.tools, &(&1.name == "propose_prose"))}
+    assert paths.(prepare.(readonly)) == [other, neutral]
+    assert paths.(prepare.(put_in(source.run.goal["version"], 2))) == [other, neutral]
+    ordinary = read_source(work, session, [{"read_archive", browse}])
+    assert paths.(prepare.(ordinary)) == [neutral]
+
+    loaded = read_source(work, session, [choose, read])
+    [base, author, a, result, b, chapter] = loaded.messages
+
+    batch = [
+      base,
+      author,
+      %{a | blocks: a.blocks ++ b.blocks},
+      %{result | blocks: result.blocks ++ chapter.blocks}
+    ]
+
+    # 空章创建可沿用窗口中仍有效的底稿，即使读章早于本次作者输入。
+    previous = [base, author, b, chapter, author, a, result]
+
+    for ready <- [
+          loaded,
+          %{loaded | messages: batch},
+          %{loaded | messages: previous},
+          read_source(work, session, [read, choose])
+        ] do
+      request = prepare.(ready)
+      assert paths.(request) == [neutral]
+      assert Enum.any?(request.tools, &(&1.name == "propose_prose"))
+    end
+
+    write_existing_chapter(work, session, second.id, "天亮了。")
+    changed = prepare.(source)
+    refute SessionHistory.supplied_creation_target(source, changed)
+    refute hint in paths.(changed)
+  end
+
   test "未提供交稿时只指向本轮仍有效的拟写章，补读前不受理原稿", %{work: work, session: session} do
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, second] = toc_chapters(work)
@@ -593,6 +671,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
   # These tests use the real tool read results and the selected RequestIR.
   # No fixture stamps observation qualifications on a proposal.
   defp read_request(work, session, reads) do
+    work |> read_source(session, reads) |> select_reads()
+  end
+
+  defp select_reads(source) do
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
+    selected
+  end
+
+  defp read_source(work, session, reads) do
     turn = ID.unique("turn")
     goal = %{version: 1, source_ref: "author_input:" <> turn, text: "依据已采纳材料创作"}
 
@@ -612,27 +699,24 @@ defmodule NovelApplication.OutlineIntegrationTest do
       })
     ]
 
-    build = fn msgs ->
-      source =
-        RequestIR.new(%{
-          context_scope: :session,
-          run: run,
-          system:
-            RequestIR.system_envelope(instructions: "根据实际材料创作", run_role: "authoring_agent"),
-          messages: RequestIR.MessageCoverage.annotate(msgs, run),
-          tools: AgentTools.specs()
-        })
-
-      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
-      selected
+    source = fn msgs ->
+      RequestIR.new(%{
+        context_scope: :session,
+        run: run,
+        system: RequestIR.system_envelope(instructions: "根据实际材料创作", run_role: "authoring_agent"),
+        messages: RequestIR.MessageCoverage.annotate(msgs, run),
+        tools: AgentTools.specs()
+      })
     end
 
-    {_, request} =
+    build = fn msgs -> select_reads(source.(msgs)) end
+
+    {messages, _} =
       Enum.reduce(reads, {messages, build.(messages)}, fn {name, args}, current ->
         read_pages(work, session, name, args, current, build)
       end)
 
-    request
+    source.(messages)
   end
 
   defp read_pages(work, session, name, args, {messages, request}, build) do

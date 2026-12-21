@@ -362,17 +362,57 @@ defmodule NovelApplication.ProseInput do
       do: %{"summary" => @target_help}
 
   def target_help(_, request, target) do
-    with id when is_binary(id) <- selected_chapter(target),
-         visible =
-           Enum.filter(Observation.current_turn_observations(request), &Observation.usable?/1),
-         [] <- chapter_bases(visible, id) do
+    if id = missing_chapter(request, target) do
       %{
         "summary" =>
           "本次未交稿。已定位#{target["position_label"]}，还缺该章底稿。请按 chapter_source 调用 read_chapter，空章也要读。取得本章版本后再按可用操作交稿。",
         "chapter_source" => MaterialSource.chapter_path(id)
       }
     else
-      _ -> %{"summary" => @target_help}
+      %{"summary" => @target_help}
+    end
+  end
+
+  @doc "只投影本次拟写章的导航说明。下一次供给仍从原始读取和整批结果重新核定。"
+  def guide_chapter_source(request, target) do
+    if missing_chapter(request, target) do
+      selected = fn
+        %{type: "observation", content: %{"chapter_source" => %{}}} = obs ->
+          Observation.identity(obs) == target["observation_ref"]
+
+        _ ->
+          false
+      end
+
+      path = [
+        Access.all(),
+        :blocks,
+        Access.filter(selected),
+        :content,
+        "chapter_source",
+        "meaning"
+      ]
+
+      meaning =
+        "已定位#{target["position_label"]}，交本章正文还缺该章底稿和版本。请按这里的参数调用 read_chapter，空章也要读。无正文场景时可在本章创建首场。"
+
+      %{request | messages: put_in(request.messages, path, meaning)}
+    else
+      request
+    end
+  end
+
+  defp missing_chapter(request, target) do
+    with id when is_binary(id) <- selected_chapter(target),
+         current =
+           Enum.filter(Observation.current_turn_observations(request), &Observation.usable?/1),
+         [] <- chapter_bases(current, id),
+         # 已有空章的创建依据可来自窗口内仍有效的早前读取。修订正文则须本轮读过。
+         visible = chapter_bases(Observation.usable_observations(request), id),
+         [] <- StructureMaterial.prose_targets(%{}, visible) do
+      id
+    else
+      _ -> nil
     end
   end
 
