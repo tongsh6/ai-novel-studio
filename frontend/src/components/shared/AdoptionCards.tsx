@@ -10,7 +10,7 @@ import {
 } from "../../lib/candidateDecision";
 import { MATERIALS, ARCHIVE, WORKBENCH, profileValue } from "../../lib/copy";
 import { Badge, Button, type BadgeTone } from "../ui";
-import { label } from "../../lib/manuscript";
+import { draftExcerpt, label } from "../../lib/manuscript";
 import { MarkdownText } from "./MarkdownText";
 import { CandidateMaterialDisclosure } from "./CandidateMaterialDisclosure";
 import styles from "./AdoptionCards.module.css";
@@ -34,23 +34,49 @@ export function AdoptionCards({
     <div className={styles.cardsStack}>
       {entries.map((entry) =>
         props.onReview && !props.compact ? (
-          <div className={styles.record} key={entry.artifact_id}>
-            <span>
-              {label(entry)} · {candidateDecision(entry, false).header.statusLabel}
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={props.disabled}
-              onClick={() => props.onReview?.(entry)}
-            >
-              {MATERIALS.original}
-            </Button>
-          </div>
+          <DeliveryRecord key={entry.artifact_id} entry={entry} {...props} />
         ) : (
           <AdoptionCard key={entry.artifact_id} entry={entry} {...props} />
         ),
       )}
+    </div>
+  );
+}
+
+function DeliveryRecord({
+  entry,
+  draftSources,
+  onReview,
+  disabled,
+}: { entry: AdoptionInboxEntry } & AdoptionCardCallbacks) {
+  const name = label(entry);
+  const excerpt = draftExcerpt(entry, draftSources);
+  return (
+    <div className={styles.record}>
+      <div className={styles.recordText}>
+        <span>
+          {name} · {candidateDecision(entry, false).header.statusLabel}
+        </span>
+        {entry.artifact_type === "prose_fragment" && (
+          <DraftOrigin entry={entry} sources={draftSources} compact />
+        )}
+        {excerpt && (
+          <span className={styles.decisionExcerpt}>{MATERIALS.originalExcerpt(excerpt)}</span>
+        )}
+      </div>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={
+          entry.artifact_type === "prose_fragment" && entry.draft_number
+            ? MATERIALS.openOriginal([name, excerpt].filter(Boolean).join(" · "))
+            : undefined
+        }
+        onClick={() => onReview?.(entry)}
+      >
+        {MATERIALS.original}
+      </Button>
     </div>
   );
 }
@@ -62,24 +88,31 @@ function badgeTone(tone: "tentative" | "accepted" | "muted"): BadgeTone {
 function DraftOrigin({
   entry,
   sources,
+  compact = false,
 }: {
   entry: AdoptionInboxEntry;
   sources?: ReadonlyMap<string, AdoptionInboxEntry>;
+  compact?: boolean;
 }) {
   const origin = entry.revision_source ?? entry.discussion_source ?? entry.comparison_source;
   if (!origin) return null;
   const previous = sources?.get(origin.artifact_ref);
-  const label = entry.revision_source
-    ? WORKBENCH.adoptionRevisionSource(origin.title, origin.source_delivered_at)
+  const sourceLabel = entry.revision_source
+    ? WORKBENCH.adoptionRevisionSource(
+        previous?.artifact_type === "prose_fragment"
+          ? label(previous, false, sources)
+          : origin.title,
+        origin.source_delivered_at,
+      )
     : entry.discussion_source
       ? WORKBENCH.discussionSource(origin.title || WORKBENCH.adoptionDefaultType)
       : WORKBENCH.comparisonSource(origin.title || WORKBENCH.adoptionDefaultType);
-  if (!previous) return <div className={styles.effect}>{label}</div>;
+  if (!previous || compact) return <div className={styles.effect}>{sourceLabel}</div>;
   const text = originalText(previous);
   return (
     <details className={styles.draftOrigin}>
       <summary>
-        {label}
+        {sourceLabel}
         <span className={styles.decisionExcerpt}>{ARCHIVE.decisionExcerpt(text)}</span>
       </summary>
       <div className={styles.originalText}>{text}</div>
@@ -122,7 +155,9 @@ function AdoptionCard({
     <div className={styles.card} data-tone={tone}>
       <div className={styles.header}>
         <div className={styles.titleRow}>
-          <span className={styles.title}>{entry.title || typeLabel}</span>
+          <span className={styles.title}>
+            {isProse && entry.draft_number ? label(entry, false) : entry.title || typeLabel}
+          </span>
           {entry.title && entry.title !== typeLabel && (
             <span className={styles.typeTag}>{typeLabel}</span>
           )}

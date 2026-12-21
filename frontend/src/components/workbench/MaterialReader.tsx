@@ -154,7 +154,7 @@ function Reading({
           >
             {compareTo.map((other) => (
               <option key={reference(other)} value={reference(other)}>
-                {label(other)}
+                {label(other, true, sources)}
               </option>
             ))}
           </Select>
@@ -253,7 +253,7 @@ export function MaterialReader({
           >
             {choices.map((v) => (
               <option key={reference(v)} value={reference(v)}>
-                {label(v)}
+                {label(v, true, sources)}
               </option>
             ))}
           </Select>

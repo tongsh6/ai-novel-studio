@@ -46,6 +46,67 @@ describe("AdoptionCards", () => {
     expect(html).toContain("第一章 寒夜 · 追加到章末 · 第1稿");
     expect(html).toContain("第一章 寒夜 · 替换整章 · 第1稿");
   });
+  it("同章独立首稿的同名同开头与后续修订都能由实际文字和来源区别", () => {
+    const common = "守灵后的清晨，沈砚翻开账本。".repeat(20);
+    const first = {
+      ...candidate,
+      draft_number: 1,
+      draft_origin: "artifact:art-1",
+      payload: {
+        ...candidate.payload,
+        chapter_id: "chapter-2",
+        scene_title: "取尺",
+        body: common + "旧徒缩手。",
+      },
+    };
+    const second = {
+      ...first,
+      artifact_id: "art-2",
+      draft_origin: "artifact:art-2",
+      payload: { ...first.payload, body: common + "旧徒用木尺推笔。" },
+    };
+    const revision = {
+      ...second,
+      artifact_id: "art-3",
+      draft_number: 2,
+      title: "第一章 寒夜（修订稿）",
+      source_turn_ref: "turn-2",
+      source_delivered_at: "2026-12-11T04:35:51.109729Z",
+      revision_source: {
+        artifact_ref: "artifact:art-2",
+        title: second.title,
+        source_delivered_at: second.source_delivered_at,
+      },
+      payload: { ...second.payload, body: common + "笔停在账簿边上。" },
+    };
+    const unrelated = {
+      ...first,
+      artifact_id: "art-4",
+      draft_origin: "artifact:art-4",
+      payload: { ...first.payload, chapter_id: "chapter-3", body: "另一章的稿件。" },
+    };
+    const sources = new Map(
+      [unrelated, first, second, revision].map((entry) => ["artifact:" + entry.artifact_id, entry]),
+    );
+    const render = (entries: AdoptionInboxEntry[]) =>
+      renderToStaticMarkup(
+        createElement(AdoptionCards, { entries, draftSources: sources, onReview: vi.fn() }),
+      );
+    const firstHtml = render([first, second]);
+    expect(firstHtml).toContain("取尺 · 第1稿 · 交付于");
+    expect(firstHtml).toContain("旧徒缩手。");
+    expect(firstHtml).toContain("旧徒用木尺推笔。");
+    expect(firstHtml).not.toContain("另一章的稿件。");
+    expect(firstHtml).not.toContain(common);
+    const buttons = firstHtml.match(/aria-label="查看原稿：[^"]+"/g);
+    expect(buttons).toHaveLength(2);
+    expect(new Set(buttons).size).toBe(2);
+    const secondHtml = render([revision]);
+    expect(secondHtml).toContain("修订自《第一章 寒夜 · 取尺 · 第1稿 ·");
+    expect(secondHtml).toContain("旧徒用木尺推笔。");
+    expect(secondHtml).toContain("笔停在账簿边上。");
+    expect(secondHtml).not.toContain("采纳</button>");
+  });
   it("单份正文无论是否发题，档案只展示原稿，不接管输入区的手改", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...candidate,

@@ -1,5 +1,5 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.6，docs/design/ui/42-card-system.md 统一问答中的稿件
-import { MATERIALS as copy } from "./copy";
+import { ARCHIVE, MATERIALS as copy, WORKBENCH } from "./copy";
 import { attentionView, candidateBody, candidateDecision } from "./candidateDecision";
 import {
   VolumePlanSchema,
@@ -8,11 +8,22 @@ import {
   type MaterialReference,
 } from "./schemas";
 
-export function label(entry: Entry) {
+export function label(entry: Entry, withDelivery = true, sources?: ReadonlyMap<string, Entry>) {
   const title = entry.title || candidateDecision(entry, false).header.typeLabel;
-  const scope =
-    entry.artifact_type === "prose_fragment" && copy.proseOperation(entry.payload?.mode);
-  return [title, scope, entry.draft_number && copy.version(entry.draft_number)]
+  const prose = entry.artifact_type === "prose_fragment";
+  const scene = prose && entry.payload?.scene_title;
+  const scope = prose && copy.proseOperation(entry.payload?.mode);
+  return [
+    title,
+    typeof scene === "string" && scene !== title && scene,
+    scope,
+    entry.draft_number && copy.version(entry.draft_number),
+    prose &&
+      entry.draft_number &&
+      withDelivery &&
+      WORKBENCH.adoptionDeliveredAt(entry.source_delivered_at),
+    sources && draftExcerpt(entry, sources),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -49,6 +60,43 @@ export function versions(current: Entry, sources: ReadonlyMap<string, Entry>) {
   return Array.from(sources.values())
     .filter((e) => e.draft_origin === current.draft_origin)
     .sort((a, b) => (a.draft_number ?? 0) - (b.draft_number ?? 0));
+}
+// 仅从真实交付原文中截取可辨认片段，不据此归组或改变来源。
+export function draftExcerpt(entry: Entry, sources?: ReadonlyMap<string, Entry>) {
+  if (
+    entry.artifact_type !== "prose_fragment" ||
+    typeof entry.payload?.body !== "string" ||
+    !sources
+  )
+    return;
+  const parent = entry.revision_source
+    ? sources.get(entry.revision_source.artifact_ref)
+    : entry.draft_origin === reference(entry) && typeof entry.payload.chapter_id === "string"
+      ? Array.from(sources.values()).find(
+          (other) =>
+            other.artifact_type === "prose_fragment" &&
+            other.draft_origin === reference(other) &&
+            other.draft_origin !== entry.draft_origin &&
+            other.source_session_id === entry.source_session_id &&
+            other.source_turn_ref === entry.source_turn_ref &&
+            other.payload?.chapter_id === entry.payload?.chapter_id &&
+            other.payload?.mode === entry.payload?.mode &&
+            typeof other.payload?.body === "string",
+        )
+      : undefined;
+  if (!parent || typeof parent.payload?.body !== "string") return;
+  const change = compareDrafts(parent.payload.body, entry.payload.body).find((item) =>
+    item.after.trim(),
+  );
+  if (!change) return;
+  // 同一段也可能有很长的共同开头，裁切到实际不同文字附近。
+  const before = Array.from(change.before.trim());
+  const after = Array.from(change.after.trim());
+  let i = 0;
+  while (i < before.length && i < after.length && before[i] === after[i]) i++;
+  const start = Math.max(0, i - 8);
+  const text = after.slice(start).join("");
+  return (start ? "…" : "") + ARCHIVE.decisionExcerpt(text, 48);
 }
 export function comparisonOrder(current: Entry, other: Entry): [Entry, Entry] {
   return current.draft_number && other.draft_number && current.draft_number < other.draft_number

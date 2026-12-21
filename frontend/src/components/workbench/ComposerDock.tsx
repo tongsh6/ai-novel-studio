@@ -405,7 +405,7 @@ export function ComposerDock({
               <span>
                 {attached
                   ? [
-                      material.edited_chapter_title ?? label(attached),
+                      material.edited_chapter_title ?? label(attached, true, draftSources),
                       material.edited_content && MATERIALS.edited,
                       material.byte_range && MATERIALS.excerpt,
                     ]

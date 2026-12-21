@@ -8,6 +8,13 @@
   font-size: var(--text-sm);
   color: var(--fg-secondary);
 }
+.recordText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record > button {
+  flex: none;
+}
 .cardsStack {
   display: flex;
   flex-direction: column;

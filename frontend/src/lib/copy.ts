@@ -67,6 +67,8 @@ export const COMMON = {
 
 export const MATERIALS = {
   original: "查看原稿",
+  openOriginal: (label: string) => `查看原稿：${label}`,
+  originalExcerpt: (text: string) => `原文片段：${text}`,
   originals: (count: number) => `查看原稿（${count}）`,
   shrink: "收起原稿",
   close: "关闭",
@@ -855,9 +857,9 @@ export const ARCHIVE = {
   currentDecisionsEmpty: "暂无当前待决定事项",
   referenceCandidates: (count: number) => `历史参考（${count} 份）`,
   decisionVersions: (title: string, count: number) => `${title}（${count} 个版本）`,
-  decisionExcerpt: (body: string) => {
+  decisionExcerpt: (body: string, limit = 24) => {
     const text = Array.from(body.trim().replace(/\s+/g, " "));
-    return text.length > 24 ? text.slice(0, 24).join("") + "…" : text.join("");
+    return text.length > limit ? text.slice(0, limit).join("") + "…" : text.join("");
   },
 } as const;
 
