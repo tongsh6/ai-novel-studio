@@ -55,6 +55,7 @@
 | [BUG-017](slices/VS00D-G-GAP-RECONCILIATION.md#bug-017) | 续写第二章的待审稿追加到第一章，模型仍称第二章已交 | 正文目标与交付答复 |
 | [BUG-018](slices/VS00D-G-GAP-RECONCILIATION.md#bug-018) | 已选拟写章时，另一章的有效提案仍能进入稿箱 | 正文提案与目标核对 |
 | [BUG-019](slices/VS00D-G-GAP-RECONCILIATION.md#bug-019) | 重复复用提案的无进展原因未通过前端校验 | 会话回读契约 |
+| [BUG-020](slices/VS00D-G-GAP-RECONCILIATION.md#bug-020) | 待审稿版本号传错，回执却断言底稿已经变化 | 正文修订回执 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
