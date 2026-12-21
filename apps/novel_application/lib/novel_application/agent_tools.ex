@@ -115,7 +115,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v2",
         description:
-          "只读已采纳正文。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】，表示创作设计。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "只读已采纳正文。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的额外规划。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -686,6 +686,7 @@ defmodule NovelApplication.AgentTools do
         %{"tool" => "read_archive", "facet" => page.facet, "facts" => facts}
         |> Map.merge(archive_material_metadata(page))
 
+      content = with_chapter_source(content)
       content = if target, do: Map.put(content, "creation_target", target), else: content
       content = if facts == [], do: Map.put(content, "summary", "当前范围没有对象或位置。"), else: content
 
@@ -706,6 +707,21 @@ defmodule NovelApplication.AgentTools do
        }}
     end
   end
+
+  defp with_chapter_source(
+         %{
+           "facet" => "chapters",
+           "facts" => [%{"data" => %{"position_basis" => %{"object_ref" => "chapter:" <> id}}}]
+         } = content
+       ) do
+    source =
+      MaterialSource.chapter_path(id)
+      |> Map.put("meaning", "读取这章的底稿、场景位置和已有设计入口。无正文场景时可在本章创建首场。")
+
+    Map.put(content, "chapter_source", source)
+  end
+
+  defp with_chapter_source(content), do: content
 
   defp fact_continuation(%{offset: 0}, _), do: :ok
 
@@ -787,8 +803,12 @@ defmodule NovelApplication.AgentTools do
 
   defp exec_read_chapter(work_id, args, call_id) do
     case ReadingProjectionService.chapter_observation(work_id, args, call_id) do
-      {:ok, observation} ->
-        %{observation: observation, artifact: nil, question: nil}
+      {:ok, observation, presence} ->
+        %{
+          observation: with_chapter_design_source(observation, presence),
+          artifact: nil,
+          question: nil
+        }
 
       {:error, :invalid_chapter_seq} ->
         error_result(
@@ -810,6 +830,26 @@ defmodule NovelApplication.AgentTools do
       _ ->
         error_result(call_id, "未找到指定章节，请先调用 read_archive(facet: \"chapters\") 确认章节列表。")
     end
+  end
+
+  # 主创可按需查设计。后台核对只消费原文，不能调用这个导航入口。
+  defp with_chapter_design_source(obs, %{has_chapter_plan: false, has_scene_plans: false}),
+    do: obs
+
+  defp with_chapter_design_source(%{source_refs: [%{ref: ref}]} = obs, presence) do
+    available =
+      cond do
+        presence.has_chapter_plan and presence.has_scene_plans -> "章规划和场景设计"
+        presence.has_chapter_plan -> "章规划"
+        true -> "场景设计"
+      end
+
+    source =
+      WorkArchiveService.archive_path("outline", ref)
+      |> Map.merge(RequestIR.json_value(presence))
+      |> Map.put("meaning", "本章另有#{available}，属于写前设计。")
+
+    put_in(obs, [:content, "chapter_design_source"], source)
   end
 
   defp exec_search_prose(work_id, args, call_id) do

@@ -57,8 +57,9 @@ defmodule NovelApplication.ProseInput do
   def spec(_, can_confirm), do: proposal(@mode_fields, ProseCreation.target_fields(), can_confirm)
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts, can_confirm \\ true, drafts \\ []) do
+  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil) do
     visible = Observation.usable_observations(request)
+    selected = selected_chapter(target)
 
     chapters =
       for %{
@@ -66,23 +67,26 @@ defmodule NovelApplication.ProseInput do
               %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter
           } <- visible,
           is_binary(id) and is_binary(hash),
+          is_nil(selected) or selected == id,
           do: chapter
 
-    pages = ArchiveReadBasis.complete_pages(visible, "structure")
+    # 拟写已有章时，其他章仍能取材。整书目录和预留章位不作为另建卷章的入口。
+    pages = if selected, do: %{}, else: ArchiveReadBasis.complete_pages(visible, "structure")
     positions = StructureMaterial.prose_targets(pages, chapters)
 
     reserved =
-      Enum.any?(receipts, fn receipt ->
-        receipt.source_session_id == request.run[:session_id] and
-          match?(
-            %{"artifact_type" => "structure", "reserved_chapters" => [%{"slot_ref" => _} | _]},
-            receipt.content
-          )
-      end)
+      is_nil(selected) and
+        Enum.any?(receipts, fn receipt ->
+          receipt.source_session_id == request.run[:session_id] and
+            match?(
+              %{"artifact_type" => "structure", "reserved_chapters" => [%{"slot_ref" => _} | _]},
+              receipt.content
+            )
+        end)
 
     kinds = if reserved, do: ["reserved_chapter" | positions], else: positions
     targets = Enum.filter(ProseCreation.target_fields(), fn {kind, _} -> kind in kinds end)
-    edits = revision_modes(Observation.current_turn_observations(request))
+    edits = revision_modes(Observation.current_turn_observations(request), selected)
 
     modes =
       Enum.filter(@mode_fields, fn
@@ -93,8 +97,11 @@ defmodule NovelApplication.ProseInput do
     if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
   end
 
+  defp selected_chapter(%{"basis" => %{"object_ref" => "chapter:" <> id}}), do: id
+  defp selected_chapter(_), do: nil
+
   # 本章追加要有末页，整稿替换要读全同一版，局部修订只绑定实际读过的段落。
-  defp revision_modes(observations) do
+  defp revision_modes(observations, selected) do
     pages =
       for %{
             status: status,
@@ -102,6 +109,7 @@ defmodule NovelApplication.ProseInput do
           } = obs <- observations,
           status in ["ok", "partial"] and is_binary(hash),
           tool in ["read_chapter", "read_prose_candidate"],
+          tool != "read_chapter" or is_nil(selected) or c["chapter_id"] == selected,
           c["mode"] != "format_only" and is_nil(c["draft_ref"]),
           tool == "read_chapter" or Observation.source_version(obs) == hash,
           do: c

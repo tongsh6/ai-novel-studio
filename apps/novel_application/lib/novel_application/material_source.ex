@@ -193,6 +193,8 @@ defmodule NovelApplication.MaterialSource do
 
   def guide(fact), do: fact
 
+  def chapter_path(id), do: path("read_chapter", %{"chapter_id" => id})
+
   defp reread({:archive, facet}, _), do: [archive(facet)]
   defp reread({:archive, facet, nil}, _), do: [archive(facet)]
 
@@ -200,7 +202,7 @@ defmodule NovelApplication.MaterialSource do
     do: [WorkArchiveService.archive_path(facet, target)]
 
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
-  defp reread({:chapter, id}, _), do: [path("read_chapter", %{"chapter_id" => id})]
+  defp reread({:chapter, id}, _), do: [chapter_path(id)]
 
   defp reread({:prose_edit, ref, _, hash}, _),
     do: [path("read_prose_candidate", %{"candidate_ref" => ref, "candidate_base_hash" => hash})]

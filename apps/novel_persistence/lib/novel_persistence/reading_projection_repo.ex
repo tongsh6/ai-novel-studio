@@ -570,6 +570,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
       has_prose: content != "",
       status: chapter.status,
       summary: Map.get(chapter, :summary),
+      design_presence: Outline.chapter_plan_presence(chapter),
       content: content,
       word_count: ProseWordCount.count(content),
       scenes: scenes,

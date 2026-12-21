@@ -177,6 +177,189 @@ defmodule NovelApplication.OutlineIntegrationTest do
     }
   end
 
+  test "读章只给同章已采纳的额外设计入口，按入口查阅后才能引用设计", %{
+    work: work,
+    session: session
+  } do
+    alias NovelApplication.CreativeMaterialBasis
+    alias NovelCommon.RequestIR.Observation
+
+    seed_outline(work, session, [{"一卷", ["重名", "重名"]}])
+    [first, second] = toc_chapters(work)
+    target = "chapter:" <> second.id
+    read = {"read_chapter", %{"chapter_seq" => 2}}
+
+    chapter = fn ->
+      [obs] = read_request(work, session, [read]) |> Observation.usable_observations()
+      obs
+    end
+
+    # 单行章纲、来源元数据和未采纳的规划均不产生入口。
+    before = chapter.()
+    refute Map.has_key?(before.content, "chapter_design_source")
+
+    plan = %{
+      "chapter_role" => "只立疑",
+      "scene_plans" => [%{"mode" => "create", "title" => "取尺", "remains_hidden" => "当票"}]
+    }
+
+    args = %{"designs" => [%{"target_ref" => target, "plan_direction" => plan}]}
+    draft = propose(work, session, "propose_outline", args, outline_read(work, session, target))
+    assert chapter.().content == before.content
+    accept(work, session, draft)
+
+    request = read_request(work, session, [read])
+    [observed] = Observation.usable_observations(request)
+
+    assert %{
+             "tool" => "read_archive",
+             "arguments" => %{"facet" => "outline", "target_ref" => ^target} = lookup,
+             "has_chapter_plan" => true,
+             "has_scene_plans" => true
+           } = observed.content["chapter_design_source"]
+
+    assert Map.delete(observed.content, "chapter_design_source") == before.content
+    assert observed.source_refs == before.source_refs
+    refute Observation.source_version(observed) == Observation.source_version(before)
+    assert [%{selection: only}] = Map.values(CreativeMaterialBasis.choices(request))
+    assert only["observation_ref"] == Observation.identity(observed)
+
+    directory = read_request(work, session, [{"read_archive", %{"facet" => "outline"}}])
+    [index] = Observation.usable_observations(directory)
+    entries = Map.new(index.content["facts"], &{&1["ref"], &1["data"]})
+
+    assert %{"has_chapter_plan" => false, "has_scene_plans" => false} =
+             entries["chapter:" <> first.id]
+
+    assert %{"has_chapter_plan" => true, "has_scene_plans" => true} = entries[target]
+    assert CreativeMaterialBasis.choices(directory) == %{}
+
+    actual = read_request(work, session, [{"read_archive", lookup}])
+    [detail] = Observation.usable_observations(actual)
+    assert [%{"data" => %{"design" => %{"scene_plans" => [scene]}}}] = detail.content["facts"]
+    assert scene["remains_hidden"] == "当票"
+    [key] = Map.keys(CreativeMaterialBasis.choices(actual))
+
+    assert {:ok, [%{"kind" => "outline", "ref" => ^target}]} =
+             CreativeMaterialBasis.bind_used(work.id, actual, [key])
+  end
+
+  test "已成文章按正式章场规划的增删更新入口，设计不冒充正文", %{work: work, session: session} do
+    seed_outline(work, session, [{"一卷", ["归来"]}])
+    [row] = toc_chapters(work)
+    target = "chapter:" <> row.id
+    write_existing_chapter(work, session, row.id, "他守了一夜。")
+
+    change = fn direction ->
+      args = %{
+        "designs" => [%{"target_ref" => target, "summary" => nil, "plan_direction" => direction}]
+      }
+
+      result =
+        propose(work, session, "propose_outline", args, outline_read(work, session, target))
+
+      accept(work, session, result)
+      request = read_request(work, session, [{"read_chapter", %{"chapter_id" => row.id}}])
+      [obs] = RequestIR.Observation.usable_observations(request)
+      assert [%{"text" => "他守了一夜。"}] = obs.content["segments"]
+      obs
+    end
+
+    by_scene = change.(%{"scene_plans" => [%{"mode" => "create", "title" => "傍晚离去"}]})
+
+    assert %{"has_chapter_plan" => false, "has_scene_plans" => true} =
+             by_scene.content["chapter_design_source"]
+
+    {:ok, %{facts: [%{"data" => %{"design" => %{"scene_plans" => [node]}}}]}} =
+      WorkArchiveService.read(work.id, "outline", 0, target)
+
+    by_chapter =
+      change.(%{
+        "scene_plans" => [%{"mode" => "delete", "target_ref" => node["ref"]}],
+        "emotion" => "犹豫"
+      })
+
+    assert %{"has_chapter_plan" => true, "has_scene_plans" => false} =
+             by_chapter.content["chapter_design_source"]
+
+    updated = change.(%{"emotion" => "释然"})
+    assert updated.content == by_chapter.content
+    assert updated.source_refs == by_chapter.source_refs
+
+    empty = change.(%{"emotion" => nil})
+    refute Map.has_key?(empty.content, "chapter_design_source")
+    assert empty.source_refs == by_scene.source_refs
+  end
+
+  test "明确拟写已有空章时可沿位置读章，前章仍能取材但不再单独推介修改前章", %{work: work, session: session} do
+    alias NovelApplication.{CreativeMaterialBasis, ProseInput, SessionHistory}
+    alias NovelCommon.RequestIR.Observation
+
+    seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
+    [first, second] = toc_chapters(work)
+    write_existing_chapter(work, session, first.id, "渡船靠岸。")
+    id = second.id
+    ref = "chapter:" <> id
+    args = %{"designs" => [%{"target_ref" => ref, "plan_direction" => %{"emotion" => "迟疑"}}]}
+
+    accept(
+      work,
+      session,
+      propose(work, session, "propose_outline", args, outline_read(work, session, ref))
+    )
+
+    previous = {"read_chapter", %{"chapter_id" => first.id}}
+    browse = %{"facet" => "chapters", "target_ref" => ref}
+
+    choose = fn target ->
+      {"read_archive",
+       Map.merge(browse, %{"target_ref" => target, "for_operation" => "propose_prose"})}
+    end
+
+    modes = fn reads ->
+      request = read_request(work, session, reads)
+      target = SessionHistory.supplied_creation_target(request, request)
+
+      modes =
+        for spec <- ProseInput.supply(request, [], true, [], target),
+            mode <- spec.input_schema["properties"]["mode"]["enum"],
+            do: mode
+
+      {request, modes}
+    end
+
+    {_, ordinary} = modes.([previous, {"read_archive", browse}])
+    assert "append" in ordinary
+    selected = [previous, choose.(ref)]
+    {request, []} = modes.(selected)
+    [prior, position] = Observation.usable_observations(request)
+
+    assert %{"tool" => "read_chapter", "arguments" => %{"chapter_id" => ^id} = lookup} =
+             position.content["chapter_source"]
+
+    refute Map.has_key?(position.content, "chapter_design_source")
+    assert [%{selection: only}] = Map.values(CreativeMaterialBasis.choices(request))
+    assert only["observation_ref"] == Observation.identity(prior)
+
+    {ready, ["create"]} = modes.(selected ++ [{"read_chapter", lookup}])
+    [_, _, read] = Observation.usable_observations(ready)
+    assert read.content["chapter_design_source"]["arguments"]["target_ref"] == ref
+    # 即使已读全目录，目标章与在它前面另插一章也不能混为一谈。
+    whole = {"read_archive", %{"facet" => "structure"}}
+    {_, browsing} = modes.([whole, previous, {"read_archive", browse}])
+    assert "create" in browsing and "append" in browsing
+    {_, []} = modes.([whole | selected])
+    {focused, ["create"]} = modes.([whole | selected] ++ [{"read_chapter", lookup}])
+    target = SessionHistory.supplied_creation_target(focused, focused)
+    [spec] = ProseInput.supply(focused, [], true, [], target)
+
+    assert [%{"properties" => %{"kind" => %{"enum" => ["empty_chapter"]}}}] =
+             spec.input_schema["properties"]["target"]["anyOf"]
+
+    {_, switched} = modes.(selected ++ [choose.("chapter:" <> first.id)])
+    assert "append" in switched
+  end
+
   test "同次读过前章和空章，沿原章创建首场，不把前章的修订权限带给空章", %{work: work, session: session} do
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, empty] = toc_chapters(work)

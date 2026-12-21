@@ -156,7 +156,7 @@ defmodule NovelApplication.ReviewAnalysis do
   end
 
   defp read_source(work, _, %{name: "read_chapter"} = tc) do
-    with {:ok, obs} <-
+    with {:ok, obs, _design_presence} <-
            ReadingProjectionService.chapter_observation(work, tc.arguments, tc.call_id) do
       {:ok, obs, MaterialSource.key(obs), obs.source_refs}
     end

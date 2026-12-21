@@ -22,7 +22,7 @@ defmodule NovelApplication.ReadingProjectionService do
     ReadingProjectionRepo.chapter_content(chapter_id, work_id)
   end
 
-  @doc "主会话与后台核对读取同一章页、证据范围和版本，只读已采纳正文。"
+  @doc "主会话与后台核对共用正文观察。另返回同一快照的设计可用范围，由调用方提供可执行入口。"
   def chapter_observation(work_id, args, call_id) do
     offset = Map.get(args, "offset", 0)
     chapter_id = resolve_chapter_id(work_id, args)
@@ -38,7 +38,7 @@ defmodule NovelApplication.ReadingProjectionService do
         cond do
           Map.has_key?(ch, :owner_path) ->
             header <>
-              "\n本章尚无场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash 和 target.scene_title。保留原章，不追加或替换。"
+              "\n本章尚未建立正文场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash 和 target.scene_title。保留原章，不追加或替换。"
 
           page.segments == [] ->
             header <> "\n（本章暂无已采纳正文）"
@@ -104,7 +104,7 @@ defmodule NovelApplication.ReadingProjectionService do
                  ),
                else: content
            end)
-       }}
+       }, ch.design_presence}
     end
   end
 
@@ -156,7 +156,7 @@ defmodule NovelApplication.ReadingProjectionService do
       {chapter.base_hash, chapter.seq, Map.get(chapter, :chapter_seq_complete),
        Map.get(chapter, :slot_ref), Map.get(chapter, :volume_ref),
        Map.get(chapter, :scene_positions), chapter.title, chapter.summary,
-       Enum.map(chapter.scenes, &{&1.id, &1.seq})}
+       Map.get(chapter, :design_presence), Enum.map(chapter.scenes, &{&1.id, &1.seq})}
 
     :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
     |> Base.encode16(case: :lower)

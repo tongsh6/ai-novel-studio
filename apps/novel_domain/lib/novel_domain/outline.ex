@@ -172,9 +172,20 @@ defmodule NovelDomain.Outline do
           label: c.title,
           design_state: state(chapter_design(c), :chapter)
         }
+        |> Map.merge(chapter_plan_presence(c))
       end)
 
     [main | volumes ++ chapters]
+  end
+
+  @doc "单行章纲之外的正式规划。只投影可查阅范围，不携带规划内容或来源资格。"
+  def chapter_plan_presence(chapter) do
+    plan = design_content(Map.get(chapter, :plan_direction) || %{}, :chapter)
+
+    %{
+      has_chapter_plan: Enum.any?(@chapter, &Map.has_key?(plan, &1)),
+      has_scene_plans: match?([_ | _], plan["scene_plans"])
+    }
   end
 
   defp state(data, type),
