@@ -947,7 +947,7 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 **单稿可用取材依据（2026-12-16 作者确认，正文已实施）。** 应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 的现有规则向主 Agent 明列本次可选的文学依据，无可用项时给出空列表。主 Agent 在 `propose_prose` 的 `used_materials` 中只选择实际采用的来源。读取返回中的通用 `source_refs` 仍可用于定位，不能直接当作取材清单。应用按实际供给和版本复核选择，错误反馈给模型修正。清单随本次交稿工具的 `used_materials` 声明提供，空清单只允许 `[]`。
 
-**取材短引用（2026-12-16 单稿，2026-12-20 统一三类提案）。** `propose_prose`、`propose_character` 和 `propose_world_setting` 在同一次实际请求中共用一份可选材料和编号。每项列出内容说明，`used_materials` 只回传实际采用的短引用，未采用已有材料时明确传 `[]`。应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 还原并核验原始引用对，失效或越界时反馈模型，不自动清空。`revision`、`replacement` 等独立目标仍按实际观察和来源定位。
+**取材短引用（2026-12-16 单稿，2026-12-20 统一三类提案）。** `propose_prose`、`propose_character` 和 `propose_world_setting` 在同一次实际请求中共用一份可选材料和编号。按 2026-12-21 作者确认的 [P1-1 边界](VS-00C-creative-context-assembly-contract-pack.md#p1-1-stable-materials)，同会话换轮时继续供应的同一读取沿用编号，资格仍按本次实际声明核定。每项列出内容说明，`used_materials` 只回传实际采用的短引用，未采用已有材料时明确传 `[]`。应用按 [VS-00C §3.0.1](VS-00C-creative-context-assembly-contract-pack.md#301-writingcoordinate) 还原并核验原始引用对，失效或越界时反馈模型，不自动清空。`revision`、`replacement` 等独立目标仍按实际观察和来源定位。
 
 现有 `propose_prose` 的 mode 描述写在哪里、如何改。题目的 `delivery=preview/unchanged` 限制后续行为。两者均不能说明某次工具结果是否要交给作者。建议复用各 `propose_*` 的业务参数与准备逻辑，以一个明确且必填的用途区分以下两种调用。协议遗漏或无效走现有工具反馈，不默认公开或猜测。作者原文登记、普通文本答复、只读工具和作者决定继续各守原权限。
 

@@ -59,19 +59,21 @@ defmodule NovelApplication.CreativeMaterialBasis do
     }
   end
 
-  @doc "仅把本次请求里有取材资格的原件映射到短引用。清单顺序不参与引用身份。"
+  @doc "按本次实际供给核定资格。同书同会话的同一次读取换轮保号，重读另编号。"
   def choices(%RequestIR{supply: %{}, run: run} = request) do
     observations = Observation.usable_observations(request)
     index = Map.new(observations, &{Observation.identity(&1), &1})
-    scope = Map.take(run, [:work_id, :session_id, :run_id, :parent_turn_ref])
+    scope = Map.take(run, [:work_id, :session_id])
 
     entries =
       for {obs, position} <- Enum.with_index(observations, 1),
           material_kind(obs.content) != nil,
           {%{"ref" => source} = item, ordinal} <- sources(obs),
-          selection = %{"observation_ref" => Observation.identity(obs), "source_ref" => source},
+          origin = Observation.identity(obs),
+          selection = %{"observation_ref" => origin, "source_ref" => source},
           {:ok, basis} <- [selection_basis(run.work_id, request, index, selection)] do
-        identity = :erlang.term_to_binary({scope, selection, basis["version"]}, [:deterministic])
+        # origin 区分同一材料的不同读取，basis 包含具体来源、版本和补全所需的实际页。
+        identity = :erlang.term_to_binary({scope, origin, basis}, [:deterministic])
         <<digest::binary-size(5), _::binary>> = :crypto.hash(:sha256, identity)
         key = "M" <> Base.encode16(digest)
 

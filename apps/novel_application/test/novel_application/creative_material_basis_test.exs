@@ -120,7 +120,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              CreativeMaterialBasis.bind("work", stale, [selection("search", "chapter:a")])
   end
 
-  test "同章不同读取各有自己的取材引用，重排不换来源，失效和跨轮引用不交稿" do
+  test "同一读取换轮、重排保号，同章重读和其他作品或会话不复用" do
     hit = hit("a", "渡口", "伞下落着雨。", 1)
 
     read = fn query, id ->
@@ -136,7 +136,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     a = read.("伞", "umbrella")
     b = read.("雨", "rain")
-    {_, request1} = request([a, b])
+    {source, request1} = request([a, b])
     {_, request2} = request([b, a])
     choices = CreativeMaterialBasis.choices(request1)
     assert map_size(choices) == 2
@@ -155,12 +155,31 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, {:creative_material_required, [{0, :unavailable_material}]}} =
              CreativeMaterialBasis.bind_used("work", request1, [choices[key].selection])
 
-    {_, other} = request([a, b], [], %{@run | run_id: "run-2"})
-    {_, missing} = request([a])
+    # 下一轮仍实际供应同一次读取。只有当前清单中的短引用可以取材。
+    run = %{@run | run_id: "run-2", parent_turn_ref: "turn-2"}
 
-    for invalid <- [other, missing] do
+    feedback =
+      RequestIR.message(:user, :author, [RequestIR.text_block("保留那场雨。")], %{
+        source_refs: [%{ref: "author_input:turn-2"}]
+      })
+
+    messages = MessageCoverage.annotate(source.messages ++ [feedback], run)
+
+    assert {:ok, next} =
+             RequestIR.Transcript.select_supply(%{source | run: run, messages: messages})
+
+    assert CreativeMaterialBasis.choices(next) == choices
+
+    assert {:ok, [%{"observation_refs" => ["observation:rain"]}]} =
+             CreativeMaterialBasis.bind_used("work", next, [key])
+
+    {_, other} = request([b], [], %{@run | session_id: "other"})
+    {_, another_book} = request([b], [], %{@run | work_id: "another"})
+    {_, reread} = request([read.("雨", "read-again")])
+
+    for invalid <- [other, another_book, reread] do
       assert {:error, {:creative_material_required, [{0, :unavailable_material}]}} =
-               CreativeMaterialBasis.bind_used("work", invalid, [key])
+               CreativeMaterialBasis.bind_used(invalid.run.work_id, invalid, [key])
     end
 
     assert {:error, {:creative_material_required, [{1, :unavailable_material}]}} =
@@ -258,6 +277,18 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert basis["version"] == first.source_version
     assert basis["kind"] == "outline"
     assert basis["observation_refs"] == ["observation:first", "observation:last"]
+
+    # 同版末页仍在，但补齐它的首页已换成另一次读取，旧号不能改绑这组新证据。
+    again = page_read.(first, "first-again", args, nil)
+    {_, recombined} = request([again, r2])
+
+    assert {:ok, [%{"observation_refs" => ["observation:first-again", "observation:last"]}]} =
+             CreativeMaterialBasis.bind("work", recombined, [selection("last", ref)])
+
+    assert MapSet.disjoint?(
+             MapSet.new(Map.keys(choices)),
+             MapSet.new(Map.keys(CreativeMaterialBasis.choices(recombined)))
+           )
 
     assert {:error, {:creative_material_required, [{0, :outline_target_required}]}} =
              CreativeMaterialBasis.bind("work", complete, [selection("directory", ref)])
