@@ -263,6 +263,45 @@ defmodule NovelApplication.AgentTools do
           {call, errors}
       end)
     end
+    |> check_batch_targets()
+  end
+
+  # A location selected in this batch cannot supply evidence to its sibling calls.
+  defp check_batch_targets({calls, rejected}) do
+    refs =
+      for %{
+            name: "read_archive",
+            call_id: id,
+            arguments: %{
+              "facet" => "chapters",
+              "for_operation" => "propose_prose",
+              "target_ref" => ref
+            }
+          } <- calls,
+          not Map.has_key?(rejected, id),
+          do: ref
+
+    errors =
+      Enum.reduce(calls, rejected, fn
+        %{name: "propose_prose", call_id: id, arguments: args}, errors
+        when refs != [] and not is_map_key(errors, id) ->
+          case ProseTool.batch_target_conflict(args, refs) do
+            nil ->
+              errors
+
+            reason ->
+              Map.put(
+                errors,
+                id,
+                error_result(id, ProseTool.error_message(reason), :prose_target_conflict)
+              )
+          end
+
+        _, errors ->
+          errors
+      end)
+
+    {calls, errors}
   end
 
   @doc "在任何业务准备之前核对本次输入。原批次仍用于权限、冲突和题数判定。"
@@ -1215,25 +1254,24 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp existing_creative_proposal(
-         %{"artifact_type" => type, "formal_context_basis" => %{} = basis} = artifact,
+         artifact,
          %{actual_request: %RequestIR{supply: %{}, run: run} = request} = context,
          nil
-       )
-       when type in ["character_seed", "world_setting"] do
+       ) do
     goal = get_in(run, [:goal, "source_ref"])
 
-    if is_binary(goal) and run.work_id == context.work_id and
+    identity = proposal_identity(artifact)
+
+    if not is_nil(identity) and is_binary(goal) and run.work_id == context.work_id and
          run.session_id == context[:session_id] and
          run.parent_turn_ref == context.turn_id and
          Enum.any?(request.messages, fn m ->
            get_in(m, [:canonical_ref, :run_id]) == run.run_id and
              match?(%{ref: ^goal}, RequestIR.MessageCoverage.author_source(m, run))
-         end) and CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged do
+         end) do
       match = fn entry ->
-        entry["pending"] != false and
-          entry["artifact_type"] == type and
-          entry["payload"] == artifact["payload"] and
-          entry["formal_context_basis"] == basis
+        entry["pending"] != false and entry["artifact_type"] == artifact["artifact_type"] and
+          proposal_identity(entry) == identity
       end
 
       Enum.find(context[:new_artifacts] || [], match) ||
@@ -1247,6 +1285,21 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp existing_creative_proposal(_, _, _), do: nil
+
+  defp proposal_identity(%{"artifact_type" => "outline", "payload" => payload}),
+    do: OutlineProposal.chapter_design_identity(payload)
+
+  defp proposal_identity(%{
+         "artifact_type" => type,
+         "formal_context_basis" => %{} = basis,
+         "payload" => payload
+       })
+       when type in ["character_seed", "world_setting"] do
+    if CreativeMaterialRepo.formal_context_changes(basis, {:ok, basis}) == :unchanged,
+      do: {type, basis, payload}
+  end
+
+  defp proposal_identity(_), do: nil
 
   defp reused_creative_proposal(entry, call_id) do
     id = entry["artifact_id"]
@@ -1415,12 +1468,16 @@ defmodule NovelApplication.AgentTools do
       {:ok, %{payload: payload, changes: changes}} ->
         result = exec_propose("outline", payload, call_id, context)
 
-        update_in(result, [:observation, :content], fn content ->
-          content
-          |> Map.put("summary", "大纲已交付，尚未入书。拟建节点的编号只能核对本稿，采纳前不能用于更新或删除。")
-          |> Map.put("proposed_effects", RequestIR.json_value(OutlineProposal.effects(changes)))
-          |> Map.put("structure_changes", payload["structure_changes"])
-        end)
+        if result.artifact do
+          update_in(result, [:observation, :content], fn content ->
+            content
+            |> Map.put("summary", "大纲已交付，尚未入书。拟建节点的编号只能核对本稿，采纳前不能用于更新或删除。")
+            |> Map.put("proposed_effects", RequestIR.json_value(OutlineProposal.effects(changes)))
+            |> Map.put("structure_changes", payload["structure_changes"])
+          end)
+        else
+          result
+        end
 
       {:error, :invalid_volume_revision} ->
         error_result(

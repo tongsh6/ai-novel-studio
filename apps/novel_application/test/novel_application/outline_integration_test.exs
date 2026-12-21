@@ -511,6 +511,154 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute reject.(browse, call, :all)["chapter_source"]
   end
 
+  test "已定拟写位置后，另一章的有效底稿不能交稿，同批选章也不能提前授权", %{
+    work: work,
+    session: session
+  } do
+    seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
+    [first, second] = toc_chapters(work)
+    first_ref = "chapter:" <> first.id
+    second_ref = "chapter:" <> second.id
+
+    select = %{
+      "facet" => "chapters",
+      "target_ref" => second_ref,
+      "for_operation" => "propose_prose"
+    }
+
+    reads = [
+      {"read_chapter", %{"chapter_id" => first.id}},
+      {"read_chapter", %{"chapter_id" => second.id}}
+    ]
+
+    request = read_request(work, session, reads ++ [{"read_archive", select}])
+    [one, two, _] = RequestIR.Observation.usable_observations(request)
+
+    input = fn ref, read ->
+      %{
+        "mode" => "create",
+        "purpose" => "deliver",
+        "request_confirmation" => false,
+        "target" => %{
+          "kind" => "empty_chapter",
+          "chapter_ref" => ref,
+          "base_hash" => read.content["base_hash"],
+          "scene_title" => "雨停"
+        },
+        "body" => "橹声停了。",
+        "used_materials" => []
+      }
+    end
+
+    wrong = input.(first_ref, one)
+    actual = propose(work, session, "propose_prose", wrong, request)
+    assert actual.observation.content["error_code"] == "prose_target_conflict"
+    assert actual.observation.content["summary"] =~ first_ref
+    assert actual.observation.content["summary"] =~ second_ref
+    refute actual.artifact
+    refute actual.question
+
+    right = input.(second_ref, two)
+
+    assert propose(work, session, "propose_prose", right, request).artifact["payload"][
+             "chapter_id"
+           ] ==
+             second.id
+
+    browse = read_request(work, session, reads)
+
+    calls = [
+      RequestIR.tool_call_block("propose_prose", wrong, "draft"),
+      RequestIR.tool_call_block("read_archive", select, "position")
+    ]
+
+    {_, errors} = AgentTools.prepare_calls(browse, calls, :all)
+    assert errors["draft"].observation.content["error_code"] == "prose_target_conflict"
+    refute errors["position"]
+    assert {_, allowed} = AgentTools.prepare_calls(browse, [hd(calls)], :all)
+    assert allowed == %{}
+    assert propose(work, session, "propose_prose", wrong, browse).artifact
+  end
+
+  test "同一委托内已交的章设计只复用仍待审的同一稿，改稿、改目标和已决原件各自独立", %{
+    work: work,
+    session: session
+  } do
+    seed_outline(work, session, [{"雾渡", ["渡口"]}])
+    [chapter] = toc_chapters(work)
+    ref = "chapter:" <> chapter.id
+    read = {"read_archive", %{"facet" => "outline", "target_ref" => ref}}
+    source = read_source(work, session, [read])
+    request = select_reads(source)
+
+    args = %{
+      "designs" => [
+        %{
+          "target_ref" => ref,
+          "summary" => "舟过雾港",
+          "plan_direction" => %{"scene_plans" => [%{"mode" => "create", "title" => "系船"}]}
+        }
+      ]
+    }
+
+    first = propose(work, session, "propose_outline", args, request)
+
+    duplicate =
+      AgentTools.execute("propose_outline", args, "same-batch", %{
+        work_id: work.id,
+        session_id: session.id,
+        turn_id: request.run.parent_turn_ref,
+        actual_request: request,
+        new_artifacts: [first.artifact]
+      })
+
+    assert duplicate.observation.content["artifact_id"] == first.artifact["artifact_id"]
+    refute duplicate.artifact
+
+    action = persist(work, session, first.artifact)
+    call_id = first.observation.call_id
+
+    history =
+      source.messages ++
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block("propose_outline", args, call_id)
+          ]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block(call_id, first.observation)
+          ])
+        ]
+
+    next =
+      select_reads(%{source | messages: RequestIR.MessageCoverage.annotate(history, source.run)})
+
+    # A second read gives new observation IDs. A new scene also receives a provisional ID.
+    {_, reread} =
+      read_pages(work, session, "read_archive", elem(read, 1), {history, next}, fn messages ->
+        select_reads(%{
+          source
+          | messages: RequestIR.MessageCoverage.annotate(messages, source.run)
+        })
+      end)
+
+    same = propose(work, session, "propose_outline", args, reread)
+    assert same.observation.content["status"] == "proposal_reused"
+    assert same.observation.content["artifact_id"] == first.artifact["artifact_id"]
+    refute same.artifact
+    refute same.question
+
+    changed = %{"designs" => [%{"target_ref" => ref, "summary" => "船没回来"}]}
+    assert propose(work, session, "propose_outline", changed, next).artifact
+
+    assert propose(work, session, "propose_outline", args, read_request(work, session, [read])).artifact
+
+    assert {:ok, %{action_status: "adopted"}} =
+             AdoptionRepository.decide(work.id, session.id, action)
+
+    refute propose(work, session, "propose_outline", args, next).observation.content["status"] ==
+             "proposal_reused"
+  end
+
   test "同次读过前章和空章，沿原章创建首场，不把前章的修订权限带给空章", %{work: work, session: session} do
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, empty] = toc_chapters(work)

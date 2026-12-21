@@ -203,7 +203,7 @@ defmodule NovelPersistence.AdoptionRepository do
     bindings = MapSet.new(proposals, &proposal_binding/1)
 
     for {_row, entry} <- adoption_records(work_id, turns),
-        entry["artifact_type"] in @structured_creative_types,
+        entry["artifact_type"] in ["outline" | @structured_creative_types],
         AuthorActionInput.pending_delivery?(entry),
         Enum.any?(entry["eligible_effects"], &(&1["action_type"] == "accept")),
         binding = Map.put(entry, "artifact_ref", "artifact:" <> entry["artifact_id"]),

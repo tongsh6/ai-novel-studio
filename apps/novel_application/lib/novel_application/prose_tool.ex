@@ -99,7 +99,7 @@ defmodule NovelApplication.ProseTool do
              args["used_materials"]
            ),
          {:ok, plan} <- prepare_prose(Map.delete(args, "used_materials"), context),
-         {:ok, plan} <- bind_prose_position(plan, context[:actual_request]),
+         {:ok, plan} <- bind_prose_position(plan, context[:actual_request], author_source),
          :ok <-
            verify_position_context(context.work_id, plan, context[:actual_request], author_source),
          :ok <- CreativeMaterialRepo.verify(context.work_id, basis),
@@ -501,49 +501,62 @@ defmodule NovelApplication.ProseTool do
 
   defp require_current_position({:error, reason}, _basis, _request, _ref), do: {:error, reason}
 
-  @doc "The application binds the actual supplied position; the model supplies only the target."
-  def bind_prose_position(%{"mode" => "format_only"} = payload, _), do: {:ok, payload}
+  @doc "Match the resolved chapter before binding position evidence. Material reads never change the target."
+  def bind_prose_position(payload, request, author_source \\ nil)
 
-  def bind_prose_position(payload, %RequestIR{supply: %{}} = request) do
+  def bind_prose_position(payload, %RequestIR{supply: %{}} = request, author_source) do
     {chapter_ref, slot_ref} = position_target(payload)
     target = SessionHistory.supplied_creation_target(request, request)
+    matches = is_map(target) and position_matches?(target["basis"], chapter_ref, slot_ref)
 
-    basis =
-      if is_map(target) and position_matches?(target["basis"], chapter_ref, slot_ref) do
-        Map.put(target["basis"], "observation_ref", target["observation_ref"])
-      else
-        request
-        |> RequestIR.Observation.usable_observations()
-        |> Enum.reverse()
-        |> Enum.find_value(fn
-          %{
-            status: "ok",
-            content: %{
-              "tool" => "read_archive",
-              "facet" => "chapters",
-              "target_ref" => ref,
-              "facts" => [%{"data" => %{"position_basis" => basis}}]
-            }
-          } = observation
-          when is_binary(ref) ->
-            if position_matches?(basis, chapter_ref, slot_ref),
-              do: Map.put(basis, "observation_ref", RequestIR.Observation.identity(observation))
+    cond do
+      is_nil(author_source) and is_map(target) and not matches ->
+        expected = target["basis"]["object_ref"] || target["basis"]["slot_ref"]
+        {:error, {:prose_target_conflict, {expected, chapter_ref}}}
 
-          _ ->
-            nil
-        end)
-      end
+      payload["mode"] == "format_only" ->
+        {:ok, payload}
 
-    {:ok, if(is_map(basis), do: Map.put(payload, "position_basis", basis), else: payload)}
+      matches ->
+        basis = Map.put(target["basis"], "observation_ref", target["observation_ref"])
+        {:ok, Map.put(payload, "position_basis", basis)}
+
+      true ->
+        basis = observed_position(request, chapter_ref, slot_ref)
+        {:ok, if(basis, do: Map.put(payload, "position_basis", basis), else: payload)}
+    end
   end
 
-  def bind_prose_position(payload, _), do: {:ok, payload}
+  def bind_prose_position(payload, _, _), do: {:ok, payload}
 
-  defp position_matches?(basis, chapter_ref, slot_ref) do
-    is_map(basis) and
-      (basis["object_ref"] == chapter_ref or
-         (is_binary(slot_ref) and basis["slot_ref"] == slot_ref))
+  defp observed_position(request, chapter_ref, slot_ref) do
+    request
+    |> RequestIR.Observation.usable_observations()
+    |> Enum.reverse()
+    |> Enum.find_value(fn
+      %{
+        status: "ok",
+        content: %{
+          "tool" => "read_archive",
+          "facet" => "chapters",
+          "target_ref" => ref,
+          "facts" => [%{"data" => %{"position_basis" => basis}}]
+        }
+      } = observation
+      when is_binary(ref) ->
+        if position_matches?(basis, chapter_ref, slot_ref),
+          do: Map.put(basis, "observation_ref", RequestIR.Observation.identity(observation))
+
+      _ ->
+        nil
+    end)
   end
+
+  defp position_matches?(%{"object_ref" => ref}, chapter_ref, _) when is_binary(ref),
+    do: ref == chapter_ref
+
+  defp position_matches?(basis, _, slot_ref),
+    do: is_binary(slot_ref) and basis["slot_ref"] == slot_ref
 
   defp prose_target(%{"chapter_id" => id}, work_id) when is_binary(id),
     do: ReadingProjectionService.chapter_content(id, work_id)
@@ -694,10 +707,32 @@ defmodule NovelApplication.ProseTool do
 
   defp read_refs(seen, required), do: required |> Enum.map(&Map.fetch!(seen, &1)) |> Enum.uniq()
 
+  # Only compare explicit destinations. A draft reference is resolved after the selection returns.
+  def batch_target_conflict(%{"mode" => mode}, _)
+      when mode in ["revise_candidate_segments", "replace_candidate", "replace_selection"],
+      do: nil
+
+  def batch_target_conflict(args, refs) do
+    destination =
+      case args do
+        %{"chapter_id" => id} -> "chapter:" <> id
+        %{"target" => %{"chapter_ref" => ref}} -> ref
+        %{"target" => %{"slot_ref" => ref}} -> ref
+        _ -> nil
+      end
+
+    if selected = Enum.find(refs, &(&1 != destination)),
+      do: {:prose_target_conflict, {selected, destination}}
+  end
+
   @doc "Keep the actual deterministic rejection code and specific correction feedback."
   def error_feedback({code, _} = reason) when is_atom(code), do: {error_message(reason), code}
   def error_feedback(code) when is_atom(code), do: {error_message(code), code}
   def error_feedback(reason), do: {error_message(reason), nil}
+
+  def error_message({:prose_target_conflict, {selected, actual}}) do
+    "未生成正文稿。拟写位置为 #{selected}，本次提交为 #{actual || "尚未核定的位置"}。请按作者要求核对，读准目标章底稿后再提。若需换章，先单独用 read_archive(facet=chapters, target_ref=目标引用, for_operation=propose_prose) 改选，收到位置后再提交。"
+  end
 
   def error_message({:candidate_version_required, choices}),
     do: "同稿有手改。核对作者所指的版本，传 candidate_base_hash，不能猜用原稿或最近一次编辑。" <> Enum.join(choices, "；")

@@ -31,6 +31,38 @@ defmodule NovelDomain.OutlineProposal do
          StructureProposal.qualified_candidate?(payload["structure"]))
   end
 
+  @doc "只比较已核实的纯章设计。保留目标、版本、顺序和全部改动，原稿的取证引用和拟建身份不变。"
+  def chapter_design_identity(
+        %{"designs" => [_ | _] = edits, "basis" => [_ | _] = basis} = payload
+      )
+      when not is_map_key(payload, "structure") and not is_map_key(payload, "main_outline") do
+    if qualified_candidate?(payload) and
+         Enum.all?(edits, &match?(%{"target_ref" => "chapter:" <> _}, &1)) and
+         Enum.all?(
+           basis,
+           &match?(%{"source_version" => v, "observation_refs" => [_ | _]} when is_binary(v), &1)
+         ) do
+      versions = Enum.map(basis, &Map.delete(&1, "observation_refs"))
+      %{payload | "basis" => versions, "designs" => Enum.map(edits, &chapter_edit/1)}
+    end
+  end
+
+  def chapter_design_identity(_), do: nil
+
+  # Only freshly allocated scene IDs vary on retry. Updates, deletes and anchors keep their refs.
+  defp chapter_edit(%{"plan_direction" => %{"scene_plans" => scenes}} = edit) do
+    put_in(
+      edit,
+      ["plan_direction", "scene_plans"],
+      Enum.map(scenes, fn
+        %{"mode" => "create"} = scene -> Map.delete(scene, "target_ref")
+        scene -> scene
+      end)
+    )
+  end
+
+  defp chapter_edit(edit), do: edit
+
   def prepare(state, args, allocate \\ &ID.uuid/0) do
     with :ok <- WorkStructure.validate(state),
          {:ok, structure} <- prepare_structure(state, args, allocate) do

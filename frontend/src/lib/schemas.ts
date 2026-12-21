@@ -509,7 +509,7 @@ export const TurnResultSchema = z
                   tool: z.string(),
                   call_ref: z.string(),
                   previous_call_ref: z.string(),
-                  kind: z.enum(["unchanged_read", "unchanged_rejection"]),
+                  kind: z.enum(["unchanged_read", "unchanged_rejection", "unchanged_proposal"]),
                 }),
               )
               .optional(),

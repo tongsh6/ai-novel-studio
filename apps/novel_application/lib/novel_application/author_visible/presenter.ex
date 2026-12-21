@@ -103,8 +103,13 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   def error_message({:incomplete_model_response, _termination}),
     do: "模型未完整结束本次回复。已收到的内容仍然保留。"
 
-  def error_message({:no_progress, _repeated_calls}),
-    do: "连续操作返回相同材料或相同不可重试的错误，已提示模型仍未取得新结果，本轮停止。此前已交付的内容仍然保留，你可以继续提出要求。"
+  def error_message({:no_progress, repeated_calls}) do
+    if Enum.any?(repeated_calls, &match?(%{"kind" => "unchanged_proposal"}, &1)) do
+      "创作助手收到提醒后仍重复提交待审方案，本轮停止。交付记录里保留了原稿，没有新增重复稿。你可以继续讨论或提出修改意见。"
+    else
+      "连续操作返回相同材料或相同不可重试的错误，已提示模型仍未取得新结果，本轮停止。此前已交付的内容仍然保留，你可以继续提出要求。"
+    end
+  end
 
   def error_message(:context_capacity_exceeded),
     do: "本轮创作所需的资料和预期回复超出当前模型可处理的长度。可以缩小讨论范围，或更换支持更长内容的模型。"

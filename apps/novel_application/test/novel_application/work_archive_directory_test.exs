@@ -245,16 +245,18 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     different_target = Map.put(payload, "target_path", [])
 
-    assert {:ok, ^different_target} =
+    assert {:error, {:prose_target_conflict, _}} =
              NovelApplication.ProseTool.bind_prose_position(different_target, selected)
 
-    refute Map.has_key?(different_target, "position_basis")
+    # A genuinely new position can still be established without an active selection.
+    assert {:ok, ^different_target} =
+             NovelApplication.ProseTool.bind_prose_position(different_target, nil)
 
     assert :ok =
              NovelApplication.ProseTool.qualify_position_context(
                %{volumes: [], known_chapter_positions: 0},
                different_target,
-               selected
+               nil
              )
 
     # Passive ordinal changes far from the actual neighborhood are not a new
