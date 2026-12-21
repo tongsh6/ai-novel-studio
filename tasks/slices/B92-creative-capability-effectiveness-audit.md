@@ -767,15 +767,23 @@ W 中“请求交稿”“内部试稿”对应工具参数，不代表应用受
 
 **主创主动定位和出错后恢复要分开。** 重排 §14、§15、§18 共 18 次自然续写的 273 份请求。以 `chapters` 带 `for_operation=propose_prose` 且得到成功回执为定位，保留所有被拒的 `propose_prose`，不只看最后的成功调用。15 次交稿中，4 次在首次提交前已定位，**5 次先提稿受拒才定位**（§15 NQ，§18 NQ、NF、N2F、N3Q），6 次没有成功定位。9 次定位后交稿中，6 次明确传了预期章号 2，另 3 次没传也交对。另有 3 次成功定位却没有提交正文。不能把“最后交对”解释为“一开始就知道该写哪章”，也不能凭此断定某个参数有因果效果。
 
-### 20.2 行业对照与取舍
+### 20.2 普通委托的同场景对照（2026-12-21 更正）
 
-公开资料核对至 2026-12-21。OpenAI 的[内部编程 Agent 观察](https://openai.com/index/how-we-monitor-internal-coding-agents-misalignment/)记录了工具结果及完成声明失实。Anthropic 的[长任务实验](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)观察到部分功能完成后提前收工，也发现局部测试通过而端到端操作失败。它们说明问题类型，不代表当前各客户端的发生率。
+**撤回把独立 Goal 模式作为本例基线的判断。** 上一版把“委托有没有兑现”和“是否为跨轮目标自动续行”放在一起比较。BUG-017 发生在普通对话的一次运行内。[VS-00D §3](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#goal-and-delivery-review) 所说的创作目标指作者希望得到的结果。记住上次还欠什么，不赋予应用在本次结束后自行重启的权限。
 
-| 已公开的机制 | 对本项目的启发和边界 |
-|---|---|
-| [Codex 目标续行指令](https://github.com/openai/codex/blob/main/codex-rs/ext/goal/templates/goals/continuation.md)要求逐项对照当前真实证据，核验范围要覆盖声称的范围。[ChatGPT 桌面版](https://learn.chatgpt.com/docs/long-running-work?surface=app)区分传统 Goal 和支持持续工作的模型，后者可以在同轮接收反馈继续 | 主创核对原要求、当前原件与缺口。可从作品验证“改了哪一段”，读者才知道“这场戏是否更动人”。普通讨论无需升级成长任务 |
-| DeepSeek Harness 的[目标工具](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/tool-goal/README.zh.md)按目标身份和版本更新，[续行驱动](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/goal-round-driver/README.md)明确完成证据是否充分由模型判断 | 复用当前作者来源与版本防止旧结果顶替新委托。版本无误仍可能一开始就选错章。该机制与本项目调用 DeepSeek Flash 模型分开评价 |
-| [Claude Code 的 /goal](https://code.claude.com/docs/en/goal)在轮末另由模型根据对话判断，评估者不能自己读文件或运行命令。自定义 Stop 检查另可执行脚本 | 客观事实直接查领域结果。额外模型或许能识别话稿冲突，但若只看到同一句自报也缺乏独立依据，且会增加成本和误续写风险。本轮不引入 |
+**当前工作台。** `AuthoringAgent.build_initial_state/1` 把这次输入记为 `goal_text`，`goal_source_ref` 指回原话。运行中改口时 `steer_target/5` 更新来源和版本并清除旧拟写章，等题时的补充则保留原委托。普通路径下，工具结果回到同一运行，完整的非空最终答复经 `finalize_model_response/5` 记录 `run_completed`。这是一次执行的结束。[B91](B91-agent-turn-step-execution.md) 的一轮多步、等待后恢复和 [B77](B77-goal-centric-runtime-architecture.md) 暂缓的常驻目标分属不同范围。当前没有让独立目标在普通运行结束后驱动下一轮的机制。
+
+**核对 §15 N3Q。** `artifacts/b92-20261221-before-prose-bbUjXK/N3Q/` 的主输入、请求与 `state-final.json` 只有一次作者输入、一个轮次、一次运行和六次模型请求。第 5 次调用成功，稿件追加在第一章。第 6 次请求同时含第二章委托与第一章回执，模型未再调用工具，答复称第二章已交，结束原因为 `model_response / complete / stop`。在本轮内已可发现矛盾。即便让它继续运行，若仍把第一章的稿误认作第二章，自动续行也没有可靠的触发依据。
+
+**固定类比。** 用户让编程助手参考 A 的实现，修改 B，先给他看改动。助手实际改了 A，工具如实回报成功，助手却说改了 B。以下核对公开文档中的普通工具循环和实际产物查看方式，未在外部产品实跑该错投案例。
+
+| 普通交互 | 可以核对的行为 | 证据边界 |
+|---|---|---|
+| [Codex](https://openai.com/index/unrolling-the-codex-agent-loop/) | 工具结果进入后续请求，最终消息结束本轮。[桌面端](https://learn.chatgpt.com/docs/reference/troubleshooting)可单看上一轮差异 | 可以查到 A 被改过。与 [Goal 模式](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex)继续追踪结果分开。不能外推到所有 ChatGPT 普通聊天 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/core.md) | 工具交换和新输入处理完后本轮可以结束。[交付展示](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/deliverables.md)区分模型主动呈交的文件和按快照等证据汇总的实际变更 | 最接近本例的事实分工。工作台还须区分待审稿和已入书正文，只看正式库差异会漏掉看稿委托。调用 Flash 也不代表运行了该 Harness |
+| [Claude Code](https://code.claude.com/docs/en/how-claude-code-works) | 模型依据工具结果决定后续行动，可用 [`/diff`](https://code.claude.com/docs/en/commands) 检查工作区实际变化 | 工作区可能含其他改动，不能全部归于本轮。[/goal 的额外评估](https://code.claude.com/docs/en/goal)不作为普通路径的前提 |
+
+**结论限于普通委托。** 可以独立查看产物，不足以证明产品会自动识别“要求 B、实际 A、口头 B”。本例中稿卡和回执已正确。主创选错目标并误述结果，应用在没有明确定位时缺少独立依据来判断该次合法追加是否符合原话。有定位的操作冲突按现有约束处理。先分别核实本轮的选章和答复，不能由此推导出要补常驻目标、自动续行或独立评审器。
 
 ### 20.3 下一步最小验证
 
