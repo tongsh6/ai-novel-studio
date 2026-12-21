@@ -882,6 +882,7 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 2026-12-21 [专项复核](B92-creative-capability-effectiveness-audit.md#writing-target-and-sources)。已从第 5、6 次原始请求、回执和稿卡再次核对，提交时没有 `creation_target`。此例不能靠校验已有绑定单独解决。未绑定下模型选错及误报仍在本条跟踪。已绑定时应用也能接收不同章的提案，另见 [BUG-018](#bug-018)。
   - 2026-12-21，`cc969cd3`。[桌面复验](B92-creative-capability-effectiveness-audit.md#guixiang-p0-delivery)六次自然续写均在交稿前明确定位第二章，均交对。没有覆盖本条未绑定条件，继续保留。正文中的动作和日期与模型自述仍有不符，见 N2F、N3Q。
   - **2026-12-21 [委托、交付与答复专项审查](B92-creative-capability-effectiveness-audit.md#guixiang-goal-receipt-reply)，仍开放。** `b8d419dd`。固定重放后在实窗复现。相同第一章追加在作者明确要求时合法。先选第二章能挡住错投，无法据此校验后续自由答复。固定错稿后，q5 直接接手三次均误报，增加一次原稿回读后三次都改了第一章的稿，仍误报第二章已交。这六次只验证恢复。交稿中改口前后的候选可共用轮次。下次分别核对主创表达的拟写位置、当前委托对应的真实交付及答复依据，覆盖未交、错交、正确交、跨章取材、换章及改口。不能以静默结束、强制回读或拦截全部未定位交稿结案。
+  - **2026-12-21 [创作目标与完成机制设计审查](B92-creative-capability-effectiveness-audit.md#creative-goal-review)，待核定。** 先按作者来源和有效版本核实真实交付、裁决及正式效果，另核主创对原委托的判断和最终答复。末条消息的采纳、写入字段为常量，不得作为完成依据。保留自然委托与明确定位两组，分别复核合法跨章、改口及错投后的恢复。未改产品。
 
 <a name="bug-018"></a>
 

@@ -1,6 +1,6 @@
 # B92 · 创作能力有效性审计与消费闭环收敛
 
-**状态**　**doing**。2026-12-21 完成[写前准备专项核查](#preparation-audit)、[CP2 整书实验](#book-preparation-run)及[《归乡》两组对照](#book-preparation-pair)。两组均接续到第二章。自然登记表现有差异，改口保留主题与未定事实仍有缺口。[P2 单章三组对照](#chapter-preparation-run)已完成。自然续写漏查场景设计，提醒后读全仍有时序偏差。[章设计发现与取材专项审查](#chapter-design-discovery)已复核入口、空材料和版本影响。[P0 发现入口与桌面复验](#chapter-design-p0)已完成。[同书跨模型对照](#guixiang-cross-model)已完成。六次自然续写均在原章交稿，Q5 有 1/3、Flash 有 3/3 查阅详细设计。[空章底稿与交稿恢复](#guixiang-chapter-recovery)已验证。拒绝后能回到原章，未尝试交正文时仍会偏离。[P0 第二阶段选章提示](#guixiang-selected-base)已验证。三次触发都立即读对章，六次自然续写五次交到第二章，一次误投第一章。[拟写目标与取材专项审查](#writing-target-and-sources)已完成，未选章误报与已选章错投分开跟踪，已有绑定的一致性未通过。[主创委托与实际交付复核](#author-goal-audit)已区分位置冲突、重复提案和模型误报。[P0 交付修复与三组续写](#guixiang-p0-delivery)已复验，六次交到原第二章，五次交稿前读到完整章设计。[BUG-017 专项审查](#guixiang-goal-receipt-reply)已完成，未选章的错投与交付误报仍开放。时序和作者改意仍有缺口。空设计取材资格另议。连续创作由[原任务](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)跟踪，排期见 [NEXT](../NEXT.md)。
+**状态**　**doing**。2026-12-21 完成[写前准备专项核查](#preparation-audit)、[CP2 整书实验](#book-preparation-run)及[《归乡》两组对照](#book-preparation-pair)。两组均接续到第二章。自然登记表现有差异，改口保留主题与未定事实仍有缺口。[P2 单章三组对照](#chapter-preparation-run)已完成。自然续写漏查场景设计，提醒后读全仍有时序偏差。[章设计发现与取材专项审查](#chapter-design-discovery)已复核入口、空材料和版本影响。[P0 发现入口与桌面复验](#chapter-design-p0)已完成。[同书跨模型对照](#guixiang-cross-model)已完成。六次自然续写均在原章交稿，Q5 有 1/3、Flash 有 3/3 查阅详细设计。[空章底稿与交稿恢复](#guixiang-chapter-recovery)已验证。拒绝后能回到原章，未尝试交正文时仍会偏离。[P0 第二阶段选章提示](#guixiang-selected-base)已验证。三次触发都立即读对章，六次自然续写五次交到第二章，一次误投第一章。[拟写目标与取材专项审查](#writing-target-and-sources)已完成，未选章误报与已选章错投分开跟踪，已有绑定的一致性未通过。[主创委托与实际交付复核](#author-goal-audit)已区分位置冲突、重复提案和模型误报。[P0 交付修复与三组续写](#guixiang-p0-delivery)已复验，六次交到原第二章，五次交稿前读到完整章设计。[BUG-017 专项审查](#guixiang-goal-receipt-reply)已完成，未选章的错投与交付误报仍开放。[创作目标与完成机制设计审查](#creative-goal-review)已提出职责边界与反例，待核定。时序和作者改意仍有缺口。空设计取材资格另议。连续创作由[原任务](VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作)跟踪，排期见 [NEXT](../NEXT.md)。
 
 2026-12-12 责任分流：本任务仍以 E01–E37 创作要素及能力价值审计为范围；B54 实测暴露的跨领域确定性能力选择、执行及结果消费机制由 [B102](B102-application-capability-consumption.md) 独立承接。共享真实证据，避免重复审计、建立平行能力地图或另造运行框架；本任务未因此开工或结案。
 
@@ -738,7 +738,47 @@ W 中“请求交稿”“内部试稿”对应工具参数，不代表应用受
 
 1. **先核交到哪里。** `SessionHistory.supplied_creation_target/2` 按运行、作者来源和目标版本选取有效定位，`ProseInput.supply/5` 和 `ProseTool.bind_prose_position/3` 约束实际操作。本例没有定位，应用掌握的是模型自行选择的第一章操作及其有效依据。主创没有核对所要写的章。建议优先验证主创能否在交稿前独立表达作者指定的章，沿用已有 `read_archive` 的 `chapters` 定位和可选的 `expected_chapter_seq`。对比读前章写后章、明确改前章、直接读对底稿、改口四类。不能从章节词、最近读章或取材引用自动改投，也不宜一概禁止无绑定交稿。
 2. **再核实际交付。** `AgentTools` 的正文回执记录稿件身份、章和操作。`ProseTool.candidate_observation/3` 返回待审原文，普通稿页含章名，追加等操作仍应对照对应回执。`prepare_candidate_revision/4` 保留原计划。按当前委托核实时可复用 `SessionHistory.current_goal_proposals/1` 定位当前实际请求内可见的交付，再核对真实稿件与裁决。历史待审稿要保留，窗口内没有回执不能推出从未交付。
-3. **最后核答复。** `AuthoringAgent.finalize_model_response/5` 结束正常回复。`build_turn_result/2` 里的 `truthfulness` 记录是否用工具、是否采纳或正式写入，不验证自然语言承诺。15 次新实窗的终条均无新增待审项，已有稿件来自更早的交付交互。`ConversationTimeline` 按交互读取稿卡，独立渲染模型原话。不能用末条、整个轮次、任一成功回执或 `completed` 代表当前委托已满足。交付事实应由真实交付记录承担，模型仍负责解释、核对委托与文学效果。
+3. **最后核答复。** `AuthoringAgent.finalize_model_response/5` 结束正常回复。`build_turn_result/2` 里的 `truthfulness.tool_called` 只表明是否用过工具。采纳和正式写入两项固定为 `false`，不能证明真实结果，详见 [§20.1](#creative-goal-review)。15 次新实窗的终条均无新增待审项，已有稿件来自更早的交付交互。`ConversationTimeline` 按交互读取稿卡，独立渲染模型原话。不能用末条、整个轮次、任一成功回执或 `completed` 代表当前委托已满足。交付事实应由真实交付记录承担，模型仍负责解释、核对委托与文学效果。
 4. **不把少说一句当作修复。** [VS-00M §14.1](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#141-在创作工具调用时说明用途) 已规划无需答复时结束。它可以减少看稿时重复报喜，但误投也有成功回执，不能凭此认定命中目标。保留正常讨论、如实说明未完成、应答和等待。下一步分别验证实际位置与可核实的交付陈述。若应用仍无法独立核定目标，应如实说明能确认的落点，保留作者裁决，不能悄悄覆盖、采纳或撤销已有稿件。
 
 **依据与范围。** [VS-00D 主创职责](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#主-agent-的创作职责)、[VS-00L §20.8.8](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 及上述 18 次历史实窗。新增 9 次受控实窗、6 次 q5 部分接手，证据在本机 `artifacts/b92-20261221-bug017-xPtE6C/`。按组核对 `input.txt`、`steps.txt`、`llm/`、`state-final.json`、`ax-final.txt`、`desktop.png` 和 `formal.txt`，改口另见 `before.json` 与 `after.json`，汇总见 `audit-results.json`。每次退出前均核对正式两章底稿未变。临时会话使用既有开发库回滚，15 个作品编号在 24 张作品关联表中均无残留。
+
+<a name="creative-goal-review"></a>
+
+## 20. 创作目标与完成机制专项设计审查（2026-12-21）
+
+**审查完成，建议待核定，[BUG-017](VS00D-G-GAP-RECONCILIATION.md#bug-017) 仍开放。** 以 `59184f63` 为基线，回查代码和既有实窗。没有新跑模型，也没有改产品。职责建议归 [VS-00D §3](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#goal-and-delivery-review)，整书与单章反例归 [AU-11](../../docs/design/acceptance/author/AU-11-ai-guided-authoring.md#goal-and-delivery-cases)。不重启 B77，不新增完成台账。
+
+### 20.1 哪个事实能证明什么
+
+**上一轮结论修正。** 复核 §19 的 15 次实窗（9 次受控、6 次固定前缀后由 q5 接手）。按各组 `state-final.json` 末条 `turn_result` 与相同 `source_turn_ref` 的真实交付分别统计。15 次均为 `completed`，均用过工具，末条新增待审数均为 0。实际有 **3 次无稿、7 次一稿、5 次两稿**，共 17 稿。这里只用原轮次枚举发生过什么，不能把同轮全部稿件算作最新要求的成果。与 §19.1 另外 18 次自然续写分开。
+
+反方向也成立。§9 B 组第一章第三稿从待审到正式采用。对照 `artifacts/b92-20261221-guixiang-cRbD2y/B/` 的 `state-t7r.json`、`state-t8.json` 和 `llm/`，第 48 次调用 `apply_author_answer` 指向同一稿，第 49 次请求收到第一章 `adopted` 回执，原件的裁决为 `accepted`，有正文的章从 0 变为 1。最后一条 `artifact_adopted` 和 `production_write_performed` 仍为 `false`。当前 `AuthoringAgent.build_turn_result/2` 对这两项直接赋常量。前端 `schemas.ts` 可接收，`sessions.ts` 按交互关联交付，未发现桌面稿卡用这两个值判定采纳。**不能用它们证明未写入，也没有证据说它们导致错投。**
+
+| 反例 | 会推翻哪种判断 | 应查的依据 |
+|---|---|---|
+| `wrong / legal` 同落第一章，两种委托 | 读了另一章设计就不能补这一章 | 原话、有效定位与实际操作分别核对 |
+| `wrong / admit` 同案同稿，答复相反 | 有稿就能保证说对 | 同一回执分别核对主创原答复。承认错误仍欠稿 |
+| `select / refuse / nocall` 都能正常结束 | 结束或调用过工具就等于交付 | 校验拒绝、只有读取与成功交稿各有独立证据 |
+| `late / repair` 都留下两稿 | 只看最后一稿、同轮两稿必重复 | 作者改口时点、目标版本、来源交互和稿件身份 |
+| §9 B 组改全书梗概、采用第一章第三稿 | 对象正确就代表内容正确，当轮没新稿就不可能采纳 | 读梗概与结尾判断死因有无擅定，沿作者指认的历史原件核实采纳 |
+
+等题时补充与普通改口走 `AuthoringAgent.steer_target` 的不同分支。取“最后一句”会丢原委托。现有 `SessionHistory.current_goal_proposals/1` 限于实际请求里可见的同运行、当前来源以后的提案。可找线索，无法独自覆盖跨轮采用、撤回、未了承诺或最新正式状态。
+
+**主创主动定位和出错后恢复要分开。** 重排 §14、§15、§18 共 18 次自然续写的 273 份请求。以 `chapters` 带 `for_operation=propose_prose` 且得到成功回执为定位，保留所有被拒的 `propose_prose`，不只看最后的成功调用。15 次交稿中，4 次在首次提交前已定位，**5 次先提稿受拒才定位**（§15 NQ，§18 NQ、NF、N2F、N3Q），6 次没有成功定位。9 次定位后交稿中，6 次明确传了预期章号 2，另 3 次没传也交对。另有 3 次成功定位却没有提交正文。不能把“最后交对”解释为“一开始就知道该写哪章”，也不能凭此断定某个参数有因果效果。
+
+### 20.2 行业对照与取舍
+
+公开资料核对至 2026-12-21。OpenAI 的[内部编程 Agent 观察](https://openai.com/index/how-we-monitor-internal-coding-agents-misalignment/)记录了工具结果及完成声明失实。Anthropic 的[长任务实验](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)观察到部分功能完成后提前收工，也发现局部测试通过而端到端操作失败。它们说明问题类型，不代表当前各客户端的发生率。
+
+| 已公开的机制 | 对本项目的启发和边界 |
+|---|---|
+| [Codex 目标续行指令](https://github.com/openai/codex/blob/main/codex-rs/ext/goal/templates/goals/continuation.md)要求逐项对照当前真实证据，核验范围要覆盖声称的范围。[ChatGPT 桌面版](https://learn.chatgpt.com/docs/long-running-work?surface=app)区分传统 Goal 和支持持续工作的模型，后者可以在同轮接收反馈继续 | 主创核对原要求、当前原件与缺口。可从作品验证“改了哪一段”，读者才知道“这场戏是否更动人”。普通讨论无需升级成长任务 |
+| DeepSeek Harness 的[目标工具](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/tool-goal/README.zh.md)按目标身份和版本更新，[续行驱动](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/goal-round-driver/README.md)明确完成证据是否充分由模型判断 | 复用当前作者来源与版本防止旧结果顶替新委托。版本无误仍可能一开始就选错章。该机制与本项目调用 DeepSeek Flash 模型分开评价 |
+| [Claude Code 的 /goal](https://code.claude.com/docs/en/goal)在轮末另由模型根据对话判断，评估者不能自己读文件或运行命令。自定义 Stop 检查另可执行脚本 | 客观事实直接查领域结果。额外模型或许能识别话稿冲突，但若只看到同一句自报也缺乏独立依据，且会增加成本和误续写风险。本轮不引入 |
+
+### 20.3 下一步最小验证
+
+1. **先验证应用能证明的范围。** 用既有桌面入口固定同一稿件与回执，独立改变委托、目标版本或答复。对有明确定位的错章、过期版本和缺少授权分别验证拒绝。对只有自然语言且操作合法的情况，核实实际章、操作、稿次和写入状态能从已有稿卡和回执查到，不能虚构“已按要求完成”或靠弹窗要求作者先选章。优先查清两个常量字段的实际消费者，再决定去除或纠正，不能把它们翻成整轮成功标志。
+2. **再验证主创能否利用依据。** 固定《归乡》快照与委托“借第一章的动作续写第二章，先看稿”，保持工具权限和其他条件一致。受控验证三种组合。选定第二章却提交到第一章，应当拒绝。选定和提交都在第一章，位置自洽仍违背原话。选定和提交都在第二章，允许借用第一章。分别让 q5、DeepSeek Flash 自主续写，再从相同错投回执接手。指定定位或前缀的样本不计入自主选章成功。分别记录首次提交前自主定位、受拒后才定位、实际落点、答复准确性、额外错稿和越权写入。保留只讨论、只看稿和改口作为反例。
+3. **何时放弃方案。** 18 次历史中 6 次交稿时未显式定位，其中 5 次交对。全面禁用会挡住原来的正确路径。若定位与提交都错，继续强化二者相等没有帮助。若只是取消了末句、稿仍交错，或增加追问、误拒合法操作，不能结案。模型已读到真实回执仍误述，单列模型表现。应用遗漏、错误关联或认可了可证伪的事实，按应用缺陷处理。缺证时保留未知。
