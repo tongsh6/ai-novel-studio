@@ -728,10 +728,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert is_nil(propose(work, session, "propose_prose", stale, request).artifact)
 
     result = propose(work, session, "propose_prose", args, request)
-    assert result.observation.status == "ok"
-    assert result.artifact["payload"]["chapter_id"] == empty.id
-    assert result.observation.content["mode"] == "create"
-    assert result.observation.content["summary"] =~ "在已有章创建首场"
+    assert_prose_receipt(result, empty.id, "create")
     source = RequestIR.Observation.identity(read)
     assert [^source] = result.artifact["payload"]["observation_refs"]
 
@@ -755,6 +752,18 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert ReadingProjectionRepo.accepted_chapter_prose(work.id, first.id) == "渡船靠岸。"
     assert is_nil(propose(work, session, "propose_prose", args, request).artifact)
+  end
+
+  defp assert_prose_receipt(result, chapter_id, mode) do
+    assert result.observation.status == "ok"
+    receipt = result.observation.content
+    assert receipt["status"] == "tentative_created"
+    assert receipt["artifact_id"] == result.artifact["artifact_id"]
+
+    for {key, expected} <- [{"chapter_id", chapter_id}, {"mode", mode}] do
+      assert result.artifact["payload"][key] == expected
+      assert receipt[key] == expected
+    end
   end
 
   defp write_existing_chapter(work, session, chapter_id, body) do
@@ -1097,10 +1106,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           Map.put(context, :actual_request, selected)
         )
 
-      assert result.observation.status == "ok"
-      assert result.observation.content["mode"] == "append"
-      assert result.observation.content["chapter_id"] == chapter.id
-      assert result.observation.content["summary"] =~ "追加到章末"
+      assert_prose_receipt(result, chapter.id, "append")
 
       assert [%{"kind" => "character", "ref" => "character:" <> ^a}] =
                result.artifact["payload"]["material_basis"]

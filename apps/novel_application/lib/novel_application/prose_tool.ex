@@ -725,19 +725,6 @@ defmodule NovelApplication.ProseTool do
       do: {:prose_target_conflict, {selected, destination}}
   end
 
-  @doc "Describe the prepared plan, including the original operation kept by a revision."
-  def delivery_operation(%{"mode" => "append"}), do: "追加到章末"
-  def delivery_operation(%{"mode" => "replace_scope"}), do: "替换整章正文"
-  def delivery_operation(%{"mode" => "replace_segments"}), do: "局部修改正文"
-
-  def delivery_operation(%{"mode" => "create"} = plan) do
-    cond do
-      NovelDomain.ProseCreation.new_chapter_title(plan) -> "新建章并写入首场"
-      plan["structure"] -> "在已有章创建首场"
-      true -> "为已有场景写正文"
-    end
-  end
-
   @doc "Keep the actual deterministic rejection code and specific correction feedback."
   def error_feedback({code, _} = reason) when is_atom(code), do: {error_message(reason), code}
   def error_feedback(code) when is_atom(code), do: {error_message(code), code}

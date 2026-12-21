@@ -1237,7 +1237,7 @@ defmodule NovelApplication.AgentTools do
                     "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，待审操作为#{ProseTool.delivery_operation(args)}，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
                     "已生成候选「#{title}」，提交时为待采纳。此回执只证明交稿。后续请用 read_archive 的 pending 核对原件和重议原因。"
