@@ -862,6 +862,7 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 2026-12-21，[B92 写前准备核查](B92-creative-capability-effectiveness-audit.md#preparation-audit)。`artifacts/p1-live-20261220-cp5-navigation-fdy2DZ/llm/2026-12-20.jsonl` 第 3 次交全书大纲，回执明示尚未写入。作者要求统一梗概和结局。第 6 次拿拟建节点改正式设计，返回 `outline_target_unavailable`。第 7 次用正确原件号 `artifact:art_mxvnulet_14` 调正文工具，返回 `candidate_revision_unavailable`。第 8 次重新提案成功，第 10 次只采用改稿。两次拒绝均保护了正确边界，未阻断最终交付。
   - `095c10af` 的 `AdoptionRepository.pending_creative_candidate` 接受本书待采纳的 outline，`WorkArchiveService.read` 支持按 `pending` 和原件号查阅。第 7 次实际声明与当前 `AgentTools.specs` 的 `read_archive` 描述和 `target_ref` 说明均只列整卷大纲、人物、设定及作品概况。正文工具笼统写“已交付的草稿”。漏列属应用说明缺口，选错工具属本次模型行为。无法从一次绕路推断二者的因果强度。
   - 由 CP5 的档案与大纲工具承接，局部缺陷，后续修订入口时复验。用同书两版待定全书稿，按作者点名查旧稿并核对完整原件，改稿前后确认待定节点不能改写正式设计，正文与整卷修订仍走各自入口。需核真实请求声明、回执、交付与采纳前后状态。原稿可查不授予直接修改或采纳权。
+  - 2026-12-21 [B92《归乡》两组改稿](B92-creative-capability-effectiveness-audit.md#book-preparation-pair)复现同一路径。A 第 14 次和 B 第 19 次 `update` 都用了待采纳首稿实际返回的剧情节点号。A 第 14–16 次、B 第 19–21 次均被拒绝，改为 `create` 重交整书才成功。`AgentTools` 的 `{code, path}` 分支对 `outline_target_unavailable` 只给字段路径和通用提示。应用能改进的是让主创分清“可查的候选节点”和“能更新的正式节点”。复验加入待定稿、正式稿两种来源，查原件、修订、采纳都要指向正确版本，失败回执应说明如何重新取得可操作的目标。不能通过放宽正式节点校验让改稿成功。
 
 <a name="p1-cp3-verbatim"></a>
 
@@ -2256,6 +2257,16 @@ AI 可核对材料、制作匿名包和收集表，不能代作者作文学结�
 [B92《归乡》](B92-creative-capability-effectiveness-audit.md#book-preparation-run) 第 8、17 次调用，对照 [ADR-0038](../../docs/design/adr/ADR-0038-work-author-decisions.md)。题材、父子主题和儿子的态度均来自作者。模型将后两项合选为一个片段。作者只改儿子态度且要求其他照旧。模型用新原句调整合并项 `9acd3188…`，版本变为 `a00f9ccc…`。原先“全书最要紧的是父子”不再单独有效。第 19 次重查和第 27 次正文请求均可见这一变化。没有改错作品、目标或版本。
 
 用相同作者输入和工具实参在 `4b0907cc` 纯函数复核。按 `AuthorSelection.excerpt` 取原句，`WorkDecision.change` 按整项替换。若首次分别取“全书最要紧的是父子”和“我想让儿子越查越恨父亲。”，两段不重叠，调整后者仍保留前者。此对照只验证领域行为，未让模型重新选择。当前证据指向模型选段过宽与应用按项调整共同产生的风险。后续在 CP5 核主动分项和误合并后的恢复，要求改一项保留另一项，原句可追溯，不恢复已作废的半句。暂不按标点截句或自动拼接新旧决定。
+
+[同题两组实测](B92-creative-capability-effectiveness-audit.md#book-preparation-pair)在 `cad9c221` 再现。A 第 4、10、12 次和 B 第 4、12、14 次分别核对登记、改口和重读。两组发给模型的声明都有“取可独立改口的一项原话”。增加登记嘱咐没有防止合并。两组第二章后再查，父子主题仍不在当前取舍。下一步优先用这两段已有原文对照独立登记和已误合并两种起点。只改态度后，核现行主题、原话与版本、重开后下一次起稿实收内容和两项暂缓。反例保留作者明确整体撤销或同时改两项的表达，不能自动沿用作者已撤回的意思，也不按标点或词表自动拆句。
+
+<a name="book-preparation-answer"></a>
+
+#### 2026-12-21 《归乡》题内说采用后仍需再确认
+
+[B92 对照](B92-creative-capability-effectiveness-audit.md#book-preparation-pair) B 第 26 次 `ask_author` 指向 `art_mxwowpco_2jo`，用自然语言承诺可以直接说采用，但只有 `material_refs`，没有带 `candidate_effect` 的选项。见 `ax-t4s.txt`。第 27、29 次均有真实作者原话和正确原件号，仍返回 `question_changed`。第 28 次读待定稿不能补授权。第 30 次正式选项出现，点选后仅该版入书。A 第 19 次是主输入直接授权，入口不同。
+
+`AuthorQuestionTool` 和 `AdoptionRepository` 限定题内自由答复只能对应原题已展示的效果，拒绝符合权限边界。已确认主创发题时承诺超出所提供的操作。工具中 `candidate_effect` 说明侧重点选，是否也影响发题选择待核，暂不定为应用写入缺陷。CP5 下次核全书大纲确认时对照普通讨论、明确展示采纳效果的题内自由答复和主输入。讨论不越权，确定接受时一次明确授权只应用指定版本，不以放宽题内权限或识别“采用”字样补救。
 
 #### 2026-12-20 接续核实改口、主输入采纳和新会话续章
 
