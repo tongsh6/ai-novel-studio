@@ -157,9 +157,9 @@ defmodule NovelApplication.ProseInput do
 
   @locations %{
     "opening" => "空书开篇",
-    "after_chapter" => "同卷紧接前章",
-    "between_chapters" => "相邻两章之间",
-    "after_volume" => "紧接前卷另开新卷",
+    "after_chapter" => "在卷末新建章，引用该卷末章",
+    "between_chapters" => "同卷插章，引用相邻的前后两章",
+    "after_volume" => "在书末另开新卷，引用末卷",
     "empty_chapter" => "已有空章首场，target 填 chapter_ref、base_hash、scene_title，沿用原章，不另建章",
     "empty_volume" => "空卷首章",
     "existing_scene" => "已读章中未写的场",
@@ -262,7 +262,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v14",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。另写新章用 create，前章只作取材。未提供 create 或缺少对应位置，先用 read_archive(facet=structure) 读全目录，不要改写前章。先分清底稿。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           @revision_basis,

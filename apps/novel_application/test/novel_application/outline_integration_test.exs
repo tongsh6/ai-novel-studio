@@ -346,8 +346,26 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert read.content["chapter_design_source"]["arguments"]["target_ref"] == ref
     # 即使已读全目录，目标章与在它前面另插一章也不能混为一谈。
     whole = {"read_archive", %{"facet" => "structure"}}
-    {_, browsing} = modes.([whole, previous, {"read_archive", browse}])
+    materials = [whole, previous, {"read_archive", browse}]
+    {unread, browsing} = modes.(materials)
     assert "create" in browsing and "append" in browsing
+
+    # 未指定拟写位置时，读过目录和前章仍不具备已有空章的底稿。
+    kinds = fn request ->
+      [tool] = ProseInput.supply(request, [])
+
+      for %{"properties" => %{"kind" => %{"enum" => [kind]}}} <-
+            tool.input_schema["properties"]["target"]["anyOf"],
+          do: kind
+    end
+
+    before = kinds.(unread)
+    assert "between_chapters" in before
+    refute "empty_chapter" in before
+    {with_base, edits} = modes.(materials ++ [{"read_chapter", lookup}])
+    assert "empty_chapter" in kinds.(with_base)
+    assert "append" in edits
+
     {_, []} = modes.([whole | selected])
     {focused, ["create"]} = modes.([whole | selected] ++ [{"read_chapter", lookup}])
     target = SessionHistory.supplied_creation_target(focused, focused)
