@@ -53,6 +53,7 @@
 | [BUG-015](slices/VS00D-G-GAP-RECONCILIATION.md#bug-015) | 查阅未采纳的全书大纲时，给主创的工具说明漏了原稿入口 | 档案与大纲工具 |
 | [BUG-016](slices/VS00D-G-GAP-RECONCILIATION.md#bug-016) | 同一委托重复交付相同章设计，稿箱出现多份相同候选 | 章设计交付 |
 | [BUG-017](slices/VS00D-G-GAP-RECONCILIATION.md#bug-017) | 续写第二章的待审稿追加到第一章，模型仍称第二章已交 | 正文目标与交付答复 |
+| [BUG-018](slices/VS00D-G-GAP-RECONCILIATION.md#bug-018) | 已选拟写章时，另一章的有效提案仍能进入稿箱 | 正文提案与目标核对 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
