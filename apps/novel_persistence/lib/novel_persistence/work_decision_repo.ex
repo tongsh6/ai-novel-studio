@@ -440,11 +440,30 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
+  @doc "保留项只从改口指向的同书同项前版取原文，不能以旧消息另行登记。"
+  def retained(work, %WorkDecision{source: %{"kept_ranges" => _}} = item) do
+    records(work)
+    |> where([i], i.scope_ref == ^item.ref and i.id == ^item.previous)
+    |> Repo.one!()
+    |> restore()
+    |> WorkDecision.retained(item)
+  end
+
+  def retained(_, _), do: []
+
   defp commit_one!(work, session, item) do
     case prepare(work, item) do
-      {:ok, ^item, :committed} -> insert!(work, session, item)
-      {:ok, ^item, :replayed} -> :ok
-      _ -> Repo.rollback(:work_decision_changed)
+      {:ok, ^item, :committed} ->
+        insert!(work, session, item)
+
+        # 保留项是这次替换的一部分，原输入的区间与旧项重叠。只随首次提交一起写入。
+        Enum.each(retained(work, item), &insert!(work, session, &1))
+
+      {:ok, ^item, :replayed} ->
+        :ok
+
+      _ ->
+        Repo.rollback(:work_decision_changed)
     end
   end
 

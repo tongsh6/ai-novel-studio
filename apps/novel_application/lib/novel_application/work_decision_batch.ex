@@ -31,22 +31,14 @@ defmodule NovelApplication.WorkDecisionBatch do
   end
 
   defp append(batch, id, {:ok, item, status}, selection) do
-    current =
-      case status do
-        :committed -> item
-        :replayed -> WorkDecisionRepo.latest(item.source["work_id"], item.ref)
-      end
-
-    receipt =
-      WorkDecision.statement_view(item)
-      |> Map.merge(%{
-        "outcome" => Atom.to_string(status),
-        "active" =>
-          current != nil and current.version == item.version and WorkDecision.active?(current)
-      })
-
+    work = item.source["work_id"]
     state = if status == :committed, do: %{batch | changes: [item | batch.changes]}, else: batch
-    register(state, id, receipt, selection)
+    state = register(state, id, receipt(work, item, status), selection)
+
+    # 保留项的依据来自前版，不能按本次改口的输入区间折叠回执。
+    Enum.reduce(WorkDecisionRepo.retained(work, item), state, fn kept, acc ->
+      register(acc, id, receipt(work, kept, status), nil)
+    end)
   end
 
   defp append(batch, id, {:error, reason}, selection) do
@@ -55,6 +47,21 @@ defmodule NovelApplication.WorkDecisionBatch do
     if reason in [:invalid_decision_call, :current_goal_only],
       do: reply(batch, id, receipt),
       else: register(batch, id, receipt, selection)
+  end
+
+  defp receipt(work, item, status) do
+    current =
+      case status do
+        :committed -> item
+        :replayed -> WorkDecisionRepo.latest(work, item.ref)
+      end
+
+    WorkDecision.statement_view(item)
+    |> Map.merge(%{
+      "outcome" => Atom.to_string(status),
+      "active" =>
+        current != nil and current.version == item.version and WorkDecision.active?(current)
+    })
   end
 
   # 关联重试只用于组装作者的消息，不能成为模型的取材引用。
@@ -94,6 +101,9 @@ defmodule NovelApplication.WorkDecisionBatch do
             "summary",
             "本次调用格式有误。顶层只填 author_content_source_ref 和 items。items 是数组，operation、scope、statement 和所指放在每个条目内。"
           )
+
+        Enum.any?(results, &(&1["reason"] == "invalid_kept_selection")) ->
+          Map.put(data, "summary", "该项未改。keep 必填，只从目标当前原话逐项选仍有效的独立片段，不重叠、不照留整项。整项替换或撤销填 []。")
 
         Enum.any?(results, &(&1["reason"] == "missing_person_name")) ->
           Map.put(data, "summary", "指定来源中找不到对应人物。" <> WorkDecisionTool.subject_help())

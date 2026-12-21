@@ -1,7 +1,7 @@
 defmodule NovelDomain.WorkDecision do
   @moduledoc "作者的一项决定。身份跨修订不变，内容、范围与每次变更的原始依据分别保留。"
 
-  alias NovelDomain.AuthorLiteral
+  alias NovelDomain.{AuthorLiteral, AuthorSelection}
   alias NovelFoundation.ID
 
   @kind "work_decision"
@@ -58,6 +58,61 @@ defmodule NovelDomain.WorkDecision do
       source: source,
       key: source_key(source)
     }
+  end
+
+  @doc "仅在已经核实的旧项内选择仍有效的独立原话。位置相对旧项，不授予整条旧消息的写入权。"
+  def change(decision, op, text, source, []), do: change(decision, op, text, source)
+
+  def change(decision, op, text, source, selectors) when is_list(selectors) do
+    ranges =
+      for selector <- selectors,
+          {:ok, _, span} <- [AuthorSelection.excerpt(decision.statement, selector)],
+          do: [span["start_byte"], span["end_byte"]]
+
+    sorted = Enum.sort(ranges)
+
+    if length(ranges) == length(selectors) and disjoint?(sorted, 0) and
+         Enum.sum(for [a, b] <- sorted, do: b - a) < byte_size(decision.statement) do
+      change(decision, op, text, Map.put(source, "kept_ranges", sorted))
+    else
+      {:error, :invalid_kept_selection}
+    end
+  end
+
+  def change(_, _, _, _, _), do: {:error, :invalid_kept_selection}
+
+  defp disjoint?([], _), do: true
+  defp disjoint?([[a, b] | rest], offset), do: a >= offset and disjoint?(rest, b)
+
+  @doc "回执和写入从同一改口版本派生独立编号。原文坐标回到最初的作者输入。"
+  def retained(%__MODULE__{version: version} = old, %__MODULE__{previous: version} = change) do
+    offset = Map.get(old.source, "start_byte", 0)
+
+    for [first, last] <- change.source["kept_ranges"] do
+      origin =
+        old.source
+        |> Map.delete("kept_ranges")
+        |> Map.merge(%{
+          "start_byte" => offset + first,
+          "end_byte" => offset + last,
+          "retained_from" => old.version,
+          "retained_by" => change.version
+        })
+
+      identity = {:retained, change.version, first, last}
+      id = ID.derived_uuid(identity)
+
+      %__MODULE__{
+        ref: @prefix <> id,
+        version: id,
+        operation: @record,
+        statement: binary_part(old.statement, first, last - first),
+        scope: old.scope,
+        subject: old.subject,
+        source: origin,
+        key: key(identity)
+      }
+    end
   end
 
   def change(%__MODULE__{} = decision, op, text, source) when op in [@adjust, @withdraw] do
@@ -130,6 +185,7 @@ defmodule NovelDomain.WorkDecision do
 
   def same_change?(a, b) do
     a.key == b.key and a.operation == b.operation and a.previous == b.previous and
+      a.source["kept_ranges"] == b.source["kept_ranges"] and
       a.statement == b.statement and a.scope == b.scope and a.subject == b.subject and
       (is_nil(a.previous) or a.ref == b.ref)
   end

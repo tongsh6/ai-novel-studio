@@ -935,13 +935,19 @@ defmodule NovelApplication.WorkDecisionsTest do
     }
 
     other = "柳三娘回乡时改为四十七岁"
-    different = Map.merge(person(other, "柳三娘"), %{"operation" => "adjust", "target" => target})
+
+    different =
+      Map.merge(person(other, "柳三娘"), %{"operation" => "adjust", "target" => target, "keep" => []})
+
     {^s, _} = play(work, other, [identify("other-person", [different])], "other-person")
     assert person_rows(work, s, first["subject"]["ref"]) == [first]
     assert [%{name: "沈砚"}] = WorkArchiveService.character_directory(work).settings
     updated = "回乡时改为三十六岁"
     letter = "他寄过信。"
-    change = Map.merge(choice(updated), %{"operation" => "adjust", "target" => target})
+
+    change =
+      Map.merge(choice(updated), %{"operation" => "adjust", "target" => target, "keep" => []})
+
     add = Map.put(choice(letter), "subject", target)
     {^s, _} = play(work, updated <> "。" <> letter, [identify("change", [change, add])], "change")
     rows = person_rows(work, s, first["subject"]["ref"])
@@ -1161,6 +1167,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     change =
       Map.merge(choice(updated), %{
         "operation" => "adjust",
+        "keep" => [],
         "target" => %{"observation_ref" => "observation:ages", "source_ref" => ref}
       })
 
@@ -1269,7 +1276,10 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     target = %{"observation_ref" => "observation:direction-read", "source_ref" => fact["ref"]}
     revised = "保留这个方向，结尾不要寄信。"
-    change = Map.merge(choice(revised), %{"operation" => "adjust", "target" => target})
+
+    change =
+      Map.merge(choice(revised), %{"operation" => "adjust", "target" => target, "keep" => []})
+
     {^session, _} = play(work, revised, [identify("direction-edit", [change])], "direction-edit")
     assert [%{"question" => ^topic, "statement" => ^revised} = edited] = visible(work, session)
     refute edited["revision_ref"] == row["revision_ref"]
@@ -1319,7 +1329,10 @@ defmodule NovelApplication.WorkDecisionsTest do
     target = %{"observation_ref" => "observation:boat-read", "source_ref" => row["decision_ref"]}
     second = "要改成替母亲渡船吗？"
     answer = "用这次的。"
-    change = Map.merge(choice(answer), %{"operation" => "adjust", "target" => target})
+
+    change =
+      Map.merge(choice(answer), %{"operation" => "adjust", "target" => target, "keep" => []})
+
     ^session = answer_direction(work, "boat-change", second, "不改", answer, change)
     assert [%{"question" => ^second, "statement" => ^answer} = updated] = visible(work, session)
     assert updated["decision_ref"] == row["decision_ref"]
@@ -1337,6 +1350,182 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work, "decisions")
     assert fact["data"]["statement"] == text
     refute Map.has_key?(fact["data"], "question")
+  end
+
+  defp read_decisions(work, id) do
+    play(
+      work,
+      "查一下已定取舍",
+      [%{name: "read_archive", id: id, arguments: %{"facet" => "decisions"}}],
+      id
+    )
+  end
+
+  test "改口只替代冲突的原话，误合并的主题独立保留，换会话能查证并单独撤销", %{work: work} do
+    theme = "全书最要紧的是父子"
+    old = theme <> "，我想让儿子越查越恨父亲。"
+    pending = ["父亲到底是不是被人害的先别定死。", "眼下咱们只拿一碗凉透的面试想一下开头，这个细节先不定。"]
+
+    first =
+      "我定了，就写离乡的捕快回乡办丧，查父亲的死因。这本书走写实武侠，不用鬼神。" <> old <> Enum.join(pending) <> "你觉得这条路能撑起一本书吗？"
+
+    later = Enum.map(pending, &Map.put(choice(&1), "operation", "defer"))
+    {s, _} = play(work, first, [identify("start", [choice(old) | later])], "start")
+    deferred = WorkDecisionRepo.deferred(work)
+    assert Enum.sort(Enum.map(deferred, & &1.statement)) == Enum.sort(pending)
+    [original] = visible(work, s)
+    {:ok, next} = WorkSessionService.create(work)
+    {session, request} = read_decisions(work, "before")
+    assert session == next.id
+    target = decision_material("before", original["decision_ref"])
+
+    assert {:ok, [old_basis]} =
+             NovelApplication.CreativeMaterialBasis.bind(work, request, [target])
+
+    new = "儿子越查越舍不得恨父亲。"
+
+    change =
+      Map.merge(choice(new), %{
+        "operation" => "adjust",
+        "target" => target,
+        "keep" => [%{"quote" => theme}]
+      })
+
+    input =
+      "我改主意了，整本书里，" <> new <> "其他已经定的方向照旧，没定的还是先别定。顺着这个变化，给我一版简短的全书大纲，写清事情怎样一步步推下去、读者最后看到什么。先看稿。"
+
+    {^session, result} = play(work, input, [identify("revise", [change])], "revise")
+    rows = visible(work, session)
+    assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([theme, new])
+    revised = Enum.find(rows, &(&1["statement"] == new))
+    kept = Enum.find(rows, &(&1["statement"] == theme))
+    assert revised["decision_ref"] == original["decision_ref"]
+    refute revised["revision_ref"] == original["revision_ref"]
+    refute kept["decision_ref"] == revised["decision_ref"]
+    assert {:ok, ^first} = WorkArchiveService.decision_source(work, kept["revision_ref"])
+    assert {:ok, ^input} = WorkArchiveService.decision_source(work, revised["revision_ref"])
+    assert {:ok, ^first} = WorkArchiveService.decision_source(work, original["revision_ref"])
+    assert {:error, _} = NovelPersistence.CreativeMaterialRepo.verify(work, [old_basis])
+    assert WorkDecisionRepo.deferred(work) == deferred
+    assert {start, length} = :binary.match(first, theme)
+    retained = WorkDecisionRepo.find(work, kept["decision_ref"])
+    assert retained.source["start_byte"] == start
+    assert retained.source["end_byte"] == start + length
+
+    observations = NovelCommon.RequestIR.Observation.usable_observations(result)
+    receipt = Enum.find(observations, &(&1.call_id == "identify-revise"))
+    assert [%{"statement" => ^new}, %{"statement" => ^theme}] = receipt.content["facts"]
+
+    saved = WorkDecisionRepo.find(work, revised["decision_ref"])
+
+    replay = fn ->
+      Repo.transaction(fn -> WorkDecisionRepo.commit!(work, session, [saved]) end)
+    end
+
+    assert {:ok, :ok} = replay.()
+    assert visible(work, session) == rows
+
+    {:ok, fresh} = WorkSessionService.create(work)
+    {other, after_change} = read_decisions(work, "after")
+    assert other == fresh.id
+
+    for row <- [kept, revised] do
+      origin = decision_material("after", row["decision_ref"])
+
+      assert {:ok, [basis]} =
+               NovelApplication.CreativeMaterialBasis.bind(work, after_change, [origin])
+
+      assert basis["version"] == row["revision_ref"]
+      assert :ok = NovelPersistence.CreativeMaterialRepo.verify(work, [basis])
+    end
+
+    withdraw = List.last(kept["available_actions"]) |> Map.put("submission_id", "only-theme")
+    assert {:ok, _} = AdoptionService.handle_action(work, other, withdraw)
+    assert {:ok, ^saved, :replayed} = WorkDecisionRepo.prepare(work, saved)
+    assert {:error, :session_read_only} = replay.()
+    assert visible(work, other) == [revised]
+    assert WorkDecisionRepo.deferred(work) == deferred
+  end
+
+  test "首次已分开登记时，整项改口只更新目标，独立主题的编号和版本不变", %{work: work} do
+    theme = "全书最要紧的是父子"
+    old = "儿子越查越恨父亲"
+    text = theme <> "，" <> old
+    {s, _} = play(work, text, [identify("initial", [choice(theme), choice(old)])], "initial")
+    [stable, arc] = Enum.sort_by(visible(work, s), &(&1["statement"] != theme))
+    read_decisions(work, "read-arc")
+    new = "儿子越查越舍不得恨父亲"
+
+    change =
+      Map.merge(choice(new), %{
+        "operation" => "adjust",
+        "target" => decision_material("read-arc", arc["decision_ref"]),
+        "keep" => []
+      })
+
+    play(work, new, [identify("change-arc", [change])], "change-arc")
+    rows = visible(work, s)
+    assert stable in rows
+    assert [revised] = rows -- [stable]
+    assert revised["statement"] == new
+    assert revised["decision_ref"] == arc["decision_ref"]
+  end
+
+  test "局部撤销可保留同一人物的两项独立原话", %{work: work} do
+    first = "沈砚是捕快"
+    last = "不识水性"
+    old = first <> "，用刀，" <> last
+    {s, _} = play(work, old, [identify("initial", [person(old, "沈砚")])], "initial")
+    [original] = visible(work, s)
+    read_decisions(work, "read-person")
+    text = "撤回用刀这件事"
+
+    item =
+      Map.merge(choice(text), %{
+        "operation" => "withdraw",
+        "target" => decision_material("read-person", original["decision_ref"]),
+        "keep" => [%{"quote" => last}, %{"quote" => first}]
+      })
+
+    play(work, text, [identify("withdraw-part", [item])], "withdraw-part")
+    rows = person_rows(work, s, original["subject"]["ref"])
+    assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([first, last])
+    assert Enum.all?(rows, &(&1["subject"] == original["subject"]))
+    assert WorkDecisionRepo.count(work) == 2
+
+    refute WorkDecisionRepo.find(work, original["decision_ref"])
+  end
+
+  test "保留片段缺失、越界、歧义或相交不覆盖原项，明确整项撤销不留残片", %{work: work} do
+    old = "甲等雪停，乙等雪停，丙留在城里。"
+    {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
+    [row] = visible(work, s)
+    read_decisions(work, "before")
+    target = decision_material("before", row["decision_ref"])
+    new = "丙留在渡口。"
+    change = Map.merge(choice(new), %{"operation" => "adjust", "target" => target})
+
+    invalid = [
+      change,
+      Map.put(change, "keep", [%{"quote" => new}]),
+      Map.put(change, "keep", [%{"quote" => "等雪停"}]),
+      Map.put(change, "keep", [%{"quote" => "甲等雪停"}, %{"quote" => "甲等"}]),
+      Map.put(change, "keep", [%{"quote" => old}])
+    ]
+
+    for {item, index} <- Enum.with_index(invalid) do
+      id = "bad-#{index}"
+      play(work, new, [identify(id, [item])], id)
+      assert visible(work, s) == [row]
+    end
+
+    text = "他们三个的安排全部撤回。"
+
+    withdraw =
+      Map.merge(choice(text), %{"operation" => "withdraw", "target" => target, "keep" => []})
+
+    play(work, text, [identify("undo", [withdraw])], "undo")
+    assert visible(work, s) == []
   end
 
   test "原话中的三项逐项进入同书新会话，不建小传或待采纳项", %{work: work} do
@@ -1516,6 +1705,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     adjust = fn observation ->
       Map.merge(choice(new), %{
         "operation" => "adjust",
+        "keep" => [],
         "target" => %{
           "observation_ref" => "observation:" <> observation,
           "source_ref" => first["decision_ref"]
@@ -1718,6 +1908,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     change =
       Map.merge(choice(new), %{
         "operation" => "adjust",
+        "keep" => [],
         "target" => decision_material(read.id, changed)
       })
 

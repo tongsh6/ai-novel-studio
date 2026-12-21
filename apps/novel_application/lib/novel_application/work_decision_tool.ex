@@ -10,6 +10,7 @@ defmodule NovelApplication.WorkDecisionTool do
   @adjust WorkDecision.adjust_operation()
   @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
+  @edits [@adjust, WorkDecision.withdraw_operation()]
 
   def subject_help do
     "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 characters 或 decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
@@ -68,9 +69,14 @@ defmodule NovelApplication.WorkDecisionTool do
 
     edit =
       Map.merge(common, %{
-        "operation" => %{"enum" => @operations -- [@record, @defer]},
+        "operation" => %{"enum" => @edits},
         "target" =>
-          Map.put(selection, "description", "从 read_archive 的 decisions 选择要改的那项决定，沿用其原对象和范围。")
+          Map.put(selection, "description", "从 read_archive 的 decisions 选择要改的那项决定，沿用其原对象和范围。"),
+        "keep" => %{
+          "type" => "array",
+          "items" => selector,
+          "description" => "逐项选出旧项中继续有效的独立原话，位置相对目标的 statement，保留条件和否定。整项替换或整项撤销才填空数组。"
+        }
       })
 
     reply =
@@ -90,15 +96,15 @@ defmodule NovelApplication.WorkDecisionTool do
           Map.put(common, "operation", %{"enum" => [@defer]}),
           ~w(operation statement scope)
         ),
-        object(edit, ~w(operation statement scope target))
+        object(edit, ~w(operation statement scope target keep))
       ]
     }
 
     %{
       name: @tool,
-      schema_version: @tool <> "/v5",
+      schema_version: @tool <> "/v6",
       description:
-        "保存作者明确说定、纠正、否定或留白的作品决定。选取原话，保留语境。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。旧话、台词、猜测、请教、试写及本次改稿要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
+        "保存作者明确说定、纠正、否定或留白的作品决定。选取原话，保留语境。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_archive 查 decisions，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只改一部分时，旧项中仍成立的独立原话放入 keep 逐项保留，statement 只选本次作者原话。旧话、台词、猜测、请教、试写及本次改稿要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
       input_schema:
         object(
           %{
@@ -147,7 +153,11 @@ defmodule NovelApplication.WorkDecisionTool do
          context
        )
        when op in @operations do
-    with true <- Map.keys(item) -- ~w(statement operation subject scope target later_ref) == [],
+    with true <-
+           Map.keys(item) -- ~w(statement operation subject scope target later_ref keep) == [],
+         true <-
+           not Map.has_key?(item, "keep") or
+             (op in @edits and is_map_key(item, "target")),
          {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
       source =
         Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
@@ -281,7 +291,7 @@ defmodule NovelApplication.WorkDecisionTool do
     with {:ok, basis} <- resolve(target, [@facet], context),
          %WorkDecision{scope: ^area} = current <- WorkDecisionRepo.find(work, basis["ref"]),
          true <- current.version == basis["version"] do
-      WorkDecision.change(current, op, text, source)
+      WorkDecision.change(current, op, text, source, item["keep"])
     else
       _ -> {:error, :work_decision_changed}
     end
