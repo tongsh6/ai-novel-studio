@@ -2291,6 +2291,93 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == final
   end
 
+  test "正文底稿版本传错时如实拒绝，重读正确原件后才交局部修订", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+    alias NovelDomain.ProseCandidate
+
+    original = "风停了。\n他举着伞。\n她去关窗。"
+    hash = ProseCandidate.body_hash(original)
+    wrong = if(String.starts_with?(hash, "0"), do: "1", else: "0") <> String.slice(hash, 1..-1//1)
+
+    {_, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "窗", original),
+          :source_tool_result_ref,
+          "call:prose"
+        )
+      )
+
+    ref = "artifact:" <> action["target_ref"]
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    proposal = fn version ->
+      %{
+        "purpose" => "deliver",
+        "mode" => "revise_candidate_segments",
+        "candidate_ref" => ref,
+        "candidate_base_hash" => version,
+        "items" => [
+          %{"operation" => "replace_text", "target_segment_refs" => ["t2"], "body" => "他收了伞。"}
+        ],
+        "used_materials" => [],
+        "request_confirmation" => false
+      }
+    end
+
+    Stub.set_handler(fn ir ->
+      last = List.last(RequestIR.Observation.visible_observations(ir))
+
+      case last && last.call_id do
+        nil ->
+          call.("read", "read_prose_candidate", %{"candidate_ref" => ref})
+
+        "read" ->
+          assert last.content["base_hash"] == hash
+          call.("wrong", "propose_prose", proposal.(wrong))
+
+        "wrong" ->
+          assert last.status == "unavailable"
+          assert last.content["error_code"] == "stale_candidate_base"
+
+          assert last.content["summary"] ==
+                   "未能核实所指候选正文版本。请重新读取 read_prose_candidate，核对作者所指底稿及实际版本后再提交。"
+
+          assert [] == SessionHistory.proposal_receipts(ir)
+
+          assert [first] =
+                   Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+          assert first["payload"]["body"] == original
+          call.("reread", "read_prose_candidate", %{"candidate_ref" => ref})
+
+        "reread" ->
+          assert last.content["base_hash"] == hash
+          call.("deliver", "propose_prose", proposal.(hash))
+
+        "deliver" ->
+          assert last.status == "ok"
+          {:ok, %{content: "改好了。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, res} = run_turn(%{work_id: work.id, text: "让他收了伞，其他照旧，先看稿。"})
+    assert res.turn_result["status"] == "completed"
+
+    assert [final, first] =
+             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+    assert first["payload"]["body"] == original
+    assert final["payload"]["body"] == "风停了。\n他收了伞。\n她去关窗。"
+    assert final["revision_source"]["artifact_ref"] == ref
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+  end
+
   test "先读合成的内部稿，再改另一段，作者只收到保留两处改动的一稿", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.AdoptionRepository

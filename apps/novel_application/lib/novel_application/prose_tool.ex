@@ -808,7 +808,7 @@ defmodule NovelApplication.ProseTool do
     do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"
 
   def error_message(:stale_candidate_base),
-    do: "候选正文基线已变化，请重新读取真实待采纳候选。"
+    do: "未能核实所指候选正文版本。请重新读取 read_prose_candidate，核对作者所指底稿及实际版本后再提交。"
 
   def error_message(:candidate_read_required),
     do: "请先在本轮 read_prose_candidate 读取确切候选和实际选段；整稿替换须读全同一版本。"
