@@ -887,6 +887,13 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - CP1 正文提案受理负责。沿用 [B93 共同位置](B93-nonlinear-authoring-coordinate.md) 与 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md) 的现有事实。操作种类和版本有效不能保证对象一致。应用允许拿另一章的可用底稿完成原章操作，位置校验只在部分前后文条件下要求与当前目标吻合。此项阻断已绑定目标的一致性验收。实际候选与稿卡指向相同，没有证据表明系统自行改投或绕过作者裁决。
   - 建议优先核定已选已有章的同一性。关闭前验证不同章同类操作、试稿复用、参数补正、换章及同批冲突，矛盾提案不得生成可采纳稿。保持跨章取材、明确改目标、预留位置与独立修订原稿的合法路径。复查真实桌面拟写提示、候选、回执及授权采纳，另用自然委托复验。证据在 `artifacts/b92-20261221-target-4bS0IX/` 的 `other/`、`matched/`、`trial/`、`extended.log` 与 `approval.log`。
 
+<a name="bug-019"></a>
+
+- [ ] **BUG-019** 会话回读的前端校验缺少重复复用提案的无进展原因
+  - 2026-12-21，`daf7a95f`，[B92 §17](B92-creative-capability-effectiveness-audit.md#author-goal-audit)。同一目标、依据与内容沿真实 `AgentTools.execute` 复用同一人物待审候选，连续三次复用回执交给 `AgentTools.repeat_feedback/3`，第 3 次给出 `unchanged_proposal`。在没有新交付和开放问题等条件下，`AuthoringAgent` 可将该依据放入 `no_progress` 终态的 `agent_run.transition_reason.repeated_calls`。
+  - 用该依据构造最小终态输入，`frontend/src/lib/schemas.ts` 的 `TurnResultSchema.safeParse` 在第一项的 `kind` 报错。仅改为 `unchanged_read`、`unchanged_rejection` 均通过。实际历史消费为 `sessions.ts` → `turnResultWire.ts`，校验失败仍透传原数据。已确认契约不一致，未观察到真实会话因此无法打开。该分支不解释 BUG-016 的新稿。
+  - CP5 随重复交付复验。保留三类来源的真实区别，核对实际终态及重开后的同一证据，校验通过且无需容错告警。保留不同提案和合法重读，不因同名或相似就终止。本轮只做无库局部验证。
+
 <a name="p1-cp3-verbatim"></a>
 
 **2026-12-17 CP3 同一句话：讨论与按原话登记。** 基线 `de1da1a8`。Mac Tauri、Splash `local/Q5-PLE8`、真实 Channel，借用既有开发库的 Sandbox 回滚。合成作品《潮声未歇》`ca0dfeb7-cfd2-4a00-a237-9520224461b9`，会话 `e5eefd46-4277-4be9-868f-792f51ef697b`。证据 `artifacts/p1-live-20261217-cp3-materials/`；R1–R14 为 `llm/2026-12-17.jsonl` 的实际请求次序。
