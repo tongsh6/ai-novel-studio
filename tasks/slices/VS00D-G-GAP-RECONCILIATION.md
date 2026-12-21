@@ -867,10 +867,11 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
 
 <a name="bug-016"></a>
 
-- [ ] **BUG-016** 同一委托重复交付完全相同的章设计，稿箱为每次调用新增候选
+- [x] **BUG-016** 同一委托重复交付完全相同的章设计，稿箱为每次调用新增候选
   - 2026-12-21，[B92《归乡》交稿恢复对照](B92-creative-capability-effectiveness-audit.md#guixiang-chapter-recovery)。`da83c07e`，同一作者输入让主创接写已建第二章，原文“接着写第二章，五六百字左右，先看稿。”。桌面 NF 产生五份大纲稿，其中四份完整 `payload` 相同。N3F 停止创作时有十七份大纲候选，十五份完全相同。均为不同交付编号。前次 F4 也有两份相同章设计。正式档案均未改变。
   - 主创多次主动提交相同设计。应用的 `AgentTools.outline_result` 对照正式大纲识别已生效内容，`existing_creative_proposal` 只对人物与设定复用，未覆盖待审章设计。参见 [VS-04 的同一决策边界](../../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md)。本例不是网络重送，也不能仅按标题或相似文本合并稿件。是否和如何把同一决策的复用范围扩到章设计，待单独核定。
   - CP5 交付复验时核对同一目标、同一有效依据、相同实际执行内容、旧稿仍待审且原件可核时的重复交付。需在真实稿箱和工具回执核对原件身份及数量，保留作者明确要求的独立版本。另测内容、授权目标、依据发生变化及原件已决，不得误用旧件或自动采纳。原件在 `artifacts/b92-20261221-recovery-0Li5Wj/{NF,N3F}/`，含交付快照、模型日志与实窗截图。
+  - **2026-12-21 复验通过。** `cc969cd3`。[桌面复验](B92-creative-capability-effectiveness-audit.md#guixiang-p0-delivery)中连续四次提相同章设计，只有一份待审原件。回执复用原编号，提示后仍无进展会停止。复核原先 17 份，15 份确属同一设计，另两种独立。复读同版及重新分配新场景编号可复用，修改内容、新委托、变更依据和已裁决原件分开处理。
 
 <a name="bug-017"></a>
 
@@ -879,20 +880,23 @@ Mac Tauri 实窗，Splash `local/Q5-PLE8`。空白合成作品《旧钟铺 · �
   - 分开核对模型与应用。工具说明已提醒不要改写前章，模型仍选错操作且未按回执陈述。应用忠实执行了这个合法提案，版本校验和稿卡均正确。没有显式目标时，读章既可为取材，也可为修订，应用不能仅由不同章的设计和正文或作者原话中的章号判定目标。待核定主创如何表达取材与拟写的区别，以及交付答复如何核实实际目标。不能把跨章取材本身报成冲突。
   - CP1 正文交付复验。沿同一自然委托，逐项核查作者意图、有效目标、实际操作、稿件章 ID、版本、回执、稿卡及答复。覆盖只读前章作依据、明确要求追加前章、从另一章借用设计、作者中途改意。不能悄悄替作者改投其他章或自动采纳。原证据在 `artifacts/b92-20261221-before-prose-bbUjXK/N3Q/` 的 `llm/`、`mismatch.json`、`state-final.json`、`ax-final.txt` 和 `desktop.png`。
   - 2026-12-21 [专项复核](B92-creative-capability-effectiveness-audit.md#writing-target-and-sources)。已从第 5、6 次原始请求、回执和稿卡再次核对，提交时没有 `creation_target`。此例不能靠校验已有绑定单独解决。未绑定下模型选错及误报仍在本条跟踪。已绑定时应用也能接收不同章的提案，另见 [BUG-018](#bug-018)。
+  - 2026-12-21，`cc969cd3`。[桌面复验](B92-creative-capability-effectiveness-audit.md#guixiang-p0-delivery)六次自然续写均在交稿前明确定位第二章，均交对。没有覆盖本条未绑定条件，继续保留。正文中的动作和日期与模型自述仍有不符，见 N2F、N3Q。
 
 <a name="bug-018"></a>
 
-- [ ] **BUG-018** 工作台显示拟写第二章，第一章的正文提案仍可进入待审稿
+- [x] **BUG-018** 工作台显示拟写第二章，第一章的正文提案仍可进入待审稿
   - 2026-12-21，`8749d244`，见 [B92 第 16 节](B92-creative-capability-effectiveness-audit.md#writing-target-and-sources)。两章均空，先读甲章，再定点选乙章并读乙章。下一请求与 Tauri 顶栏均明确拟写第 2 章。用甲章有效 ID 和版本提交 `create/empty_chapter`，实窗稿卡为甲章。使用乙章身份的对照组正确。第一章已有正文时，先在甲章试写，选乙章后 `reuse_draft` 仍可生成甲章追加稿。均为外部给定工具调用，应用真实执行，无自由生成、无自动采纳。
   - CP1 正文提案受理负责。沿用 [B93 共同位置](B93-nonlinear-authoring-coordinate.md) 与 [VS-00C](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md) 的现有事实。操作种类和版本有效不能保证对象一致。应用允许拿另一章的可用底稿完成原章操作，位置校验只在部分前后文条件下要求与当前目标吻合。此项阻断已绑定目标的一致性验收。实际候选与稿卡指向相同，没有证据表明系统自行改投或绕过作者裁决。
   - 建议优先核定已选已有章的同一性。关闭前验证不同章同类操作、试稿复用、参数补正、换章及同批冲突，矛盾提案不得生成可采纳稿。保持跨章取材、明确改目标、预留位置与独立修订原稿的合法路径。复查真实桌面拟写提示、候选、回执及授权采纳，另用自然委托复验。证据在 `artifacts/b92-20261221-target-4bS0IX/` 的 `other/`、`matched/`、`trial/`、`extended.log` 与 `approval.log`。
+  - **2026-12-21 复验通过。** `cc969cd3`。[桌面复验](B92-creative-capability-effectiveness-audit.md#guixiang-p0-delivery)中选乙交甲、改选乙复用甲试稿都在受理时被拒绝。矛盾回执可见，重交正确章后只出现乙章稿卡。合成作品实窗确认后只写乙章。另核同批、参数补正、排版、跨章取材及六次真实续写。未选章的误投另见 [BUG-017](#bug-017)。
 
 <a name="bug-019"></a>
 
-- [ ] **BUG-019** 会话回读的前端校验缺少重复复用提案的无进展原因
+- [x] **BUG-019** 会话回读的前端校验缺少重复复用提案的无进展原因
   - 2026-12-21，`daf7a95f`，[B92 §17](B92-creative-capability-effectiveness-audit.md#author-goal-audit)。同一目标、依据与内容沿真实 `AgentTools.execute` 复用同一人物待审候选，连续三次复用回执交给 `AgentTools.repeat_feedback/3`，第 3 次给出 `unchanged_proposal`。在没有新交付和开放问题等条件下，`AuthoringAgent` 可将该依据放入 `no_progress` 终态的 `agent_run.transition_reason.repeated_calls`。
   - 用该依据构造最小终态输入，`frontend/src/lib/schemas.ts` 的 `TurnResultSchema.safeParse` 在第一项的 `kind` 报错。仅改为 `unchanged_read`、`unchanged_rejection` 均通过。实际历史消费为 `sessions.ts` → `turnResultWire.ts`，校验失败仍透传原数据。已确认契约不一致，未观察到真实会话因此无法打开。该分支不解释 BUG-016 的新稿。
   - CP5 随重复交付复验。保留三类来源的真实区别，核对实际终态及重开后的同一证据，校验通过且无需容错告警。保留不同提案和合法重读，不因同名或相似就终止。本轮只做无库局部验证。
+  - **2026-12-21 复验通过。** `cc969cd3`。[桌面复验](B92-creative-capability-effectiveness-audit.md#guixiang-p0-delivery)核实四次提交后真实终态含 `unchanged_proposal`，重开仍有同一待审稿和停止原因，界面说明重复与保留。前端真实回读入口检查 36 条结果，无契约告警。
 
 <a name="p1-cp3-verbatim"></a>
 
