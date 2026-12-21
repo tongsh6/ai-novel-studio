@@ -730,6 +730,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
     result = propose(work, session, "propose_prose", args, request)
     assert result.observation.status == "ok"
     assert result.artifact["payload"]["chapter_id"] == empty.id
+    assert result.observation.content["mode"] == "create"
+    assert result.observation.content["summary"] =~ "在已有章创建首场"
     source = RequestIR.Observation.identity(read)
     assert [^source] = result.artifact["payload"]["observation_refs"]
 
@@ -1096,6 +1098,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
         )
 
       assert result.observation.status == "ok"
+      assert result.observation.content["mode"] == "append"
+      assert result.observation.content["chapter_id"] == chapter.id
+      assert result.observation.content["summary"] =~ "追加到章末"
 
       assert [%{"kind" => "character", "ref" => "character:" <> ^a}] =
                result.artifact["payload"]["material_basis"]
