@@ -963,6 +963,71 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert Repo.aggregate(from(s in Scene, where: s.work_id == ^work.id), :count) == 1
   end
 
+  test "按原件读回较早的全书稿，未采纳节点不能改正式大纲，采用后只改正式节点",
+       %{work: work, session: session} do
+    ref = "main_outline:" <> work.id
+
+    draft = fn text, nodes, request ->
+      main = %{"target_ref" => ref, "synopsis" => text, "plot_points" => nodes}
+      propose(work, session, "propose_outline", %{"main_outline" => main}, request)
+    end
+
+    create = fn text -> %{"mode" => "create", "content" => text} end
+
+    revise = fn target, text ->
+      %{"mode" => "update", "target_ref" => target, "content" => text}
+    end
+
+    first = draft.("死因不明", [create.("儿子烧了旧账")], read_request(work, session, []))
+    first_action = persist(work, session, first.artifact)
+    second = draft.("父亲死于意外", [create.("儿子交出旧账")], read_request(work, session, []))
+    second_action = persist(work, session, second.artifact)
+    older = "artifact:" <> first_action["target_ref"]
+
+    request =
+      read_request(work, session, [
+        {"read_archive", %{"facet" => "pending", "target_ref" => older}}
+      ])
+
+    assert [%{content: %{"facts" => [%{"ref" => ^older, "data" => %{"payload" => payload}}]}}] =
+             RequestIR.Observation.usable_observations(request)
+
+    assert payload == first.artifact["payload"]
+    [node] = payload["main_outline"]["plot_points"]
+    assert node["content"] == "儿子烧了旧账"
+
+    failed = draft.("仍未查明", [revise.(node["target_ref"], "儿子带走旧账")], request)
+    assert failed.artifact == nil
+
+    assert %{
+             "error_code" => "outline_target_unavailable",
+             "path" => "main_outline.plot_points[0]"
+           } =
+             failed.observation.content
+
+    assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert before.main_outline == %{}
+
+    revised = draft.("死因不明", [create.("儿子带走旧账")], request)
+    assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
+    accept(work, session, revised)
+    assert {:ok, current} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert current.main_outline["source_ref"] == "artifact:" <> revised.artifact["artifact_id"]
+    assert [%{"id" => id, "content" => "儿子带走旧账"}] = current.main_outline["plot_points"]
+
+    for action <- [first_action, second_action] do
+      assert {:error, :outline_basis_stale} =
+               AdoptionRepository.decide(work.id, session.id, action)
+    end
+
+    correction = revise.("plot_point:" <> id, "儿子带走半本旧账")
+    changed = draft.("死因不明", [correction], outline_read(work, session, ref))
+    assert {:ok, ^current} = WorkArchiveRepo.outline_snapshot(work.id)
+    accept(work, session, changed)
+    assert {:ok, final} = WorkArchiveRepo.outline_snapshot(work.id)
+    assert [%{"id" => ^id, "content" => "儿子带走半本旧账"}] = final.main_outline["plot_points"]
+  end
+
   test "two real candidates based on the same owner cannot overwrite the newly adopted design",
        %{work: work, session: session} do
     ref = "main_outline:" <> work.id

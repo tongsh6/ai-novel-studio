@@ -3070,6 +3070,101 @@ defmodule NovelApplication.AuthoringAgentTest do
             }} = WorkArchiveService.read(work.id, "decisions")
   end
 
+  for binding <- [:material_only, :offer] do
+    test "手写采用同一全书大纲只对原题确实展示的效果生效 #{binding}", %{work: work} do
+      check_outline_answer(work, unquote(binding))
+    end
+  end
+
+  defp check_outline_answer(work, binding) do
+    alias NovelCommon.RequestIR
+    parent = self()
+    target = "main_outline:" <> work.id
+    text = "把刚才交的这版全书大纲正式采用。先不写正文。"
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "apply-book" in ids ->
+            send(parent, {:checked_book, RequestIR.Observation.visible_observations(ir)})
+            []
+
+          "ask-book" in ids ->
+            [draft] = SessionHistory.proposal_receipts(ir)
+
+            [
+              %{
+                id: "apply-book",
+                name: "apply_author_answer",
+                arguments: %{
+                  "author_input_ref" => "author_input:book-answer",
+                  "artifact_ref" => draft.artifact_ref,
+                  "action_type" => "accept",
+                  "decision_quote" => text
+                }
+              }
+            ]
+
+          "book" in ids ->
+            [draft] = SessionHistory.proposal_receipts(ir)
+            effect = %{"action_type" => "accept", "artifact_ref" => draft.artifact_ref}
+
+            replies =
+              if binding == :offer,
+                do: [%{"answer" => "采用这版", "candidate_effect" => effect}],
+                else: []
+
+            ask =
+              ask_call("ask-book", "这版全书大纲是否采用？")
+              |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
+              |> put_in([:arguments, "replies"], replies)
+
+            [immediate(ask, "continue")]
+
+          true ->
+            [
+              %{
+                id: "book",
+                name: "propose_outline",
+                arguments: %{
+                  "main_outline" => %{"target_ref" => target, "synopsis" => "归乡查父亲的死因"}
+                }
+              }
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "已核对。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "拟一版全书大纲，交稿后问我是否采用。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [ref] = q["material_refs"]
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(run.run_id, reply_to(q, "book-answer", text), scope)
+
+    assert_receive {:checked_book, observations}, 3000
+    await_idle(scope)
+    result = Enum.find(observations, &(&1.call_id == "apply-book"))
+    assert {:ok, snapshot} = NovelPersistence.WorkArchiveRepo.outline_snapshot(work.id)
+
+    case binding do
+      :material_only ->
+        assert result.content["error_code"] == "question_effect_not_offered"
+        assert snapshot.main_outline == %{}
+        assert {:ok, _} = WorkArchiveService.read(work.id, "pending", 0, ref)
+
+      :offer ->
+        assert result.content["action_status"] == "adopted"
+        assert snapshot.main_outline["source_ref"] == ref
+        assert snapshot.main_outline["synopsis"] == "归乡查父亲的死因"
+    end
+  end
+
   for route <- [:direct, :manual] do
     test "先交稿再发确认题，档案不能另行写入，暂缓后由主对话采用指定版本 #{route}", %{work: work} do
       settle_deferred_draft(work, unquote(route))
@@ -4665,10 +4760,17 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           4 when mode == :explicit_text ->
-            encoded = Jason.encode!(ir.messages)
-            assert encoded =~ "question_changed"
-            assert encoded =~ "adopted"
-            assert encoded =~ ~s("duplicate":true)
+            results =
+              Map.new(NovelCommon.RequestIR.Observation.visible_observations(ir), fn obs ->
+                {obs.call_id, obs.content}
+              end)
+
+            assert %{"error_code" => "question_effect_not_offered"} = results["unbound"]
+
+            assert %{"action_status" => "adopted", "duplicate" => false, "decision_ref" => ref} =
+                     results["apply-answer"]
+
+            assert %{"duplicate" => true, "decision_ref" => ^ref} = results["repeat-answer"]
             []
 
           3 when mode == :discussion ->

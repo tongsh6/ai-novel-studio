@@ -777,14 +777,15 @@ defmodule NovelPersistence.AdoptionRepository do
                |> Repo.all(),
              %{} = question <- get_in(row.content, ["turn_result", "author_question"]),
              true <- submitted_for_question?(visible_ref, ref, submission, author, row, question),
-             true <- is_nil(question["answer_scope"]),
-             %{} = effect <-
-               Enum.find_value(question["options"], fn option ->
-                 case option["candidate_effect"] do
-                   %{"target_ref" => ^artifact_id, "action_type" => ^type} = effect -> effect
-                   _ -> nil
-                 end
-               end) do
+             true <- is_nil(question["answer_scope"]) do
+          effect =
+            Enum.find_value(question["options"], fn option ->
+              case option["candidate_effect"] do
+                %{"target_ref" => ^artifact_id, "action_type" => ^type} = effect -> effect
+                _ -> nil
+              end
+            end) || Repo.rollback(:question_effect_not_offered)
+
           case question["committed_candidate_effect"] do
             %{"target_ref" => ^artifact_id} = committed ->
               replay_decision!(committed, type, hash)

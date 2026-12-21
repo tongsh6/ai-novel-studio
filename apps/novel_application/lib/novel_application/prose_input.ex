@@ -488,7 +488,7 @@ defmodule NovelApplication.ProseInput do
       name: "read_prose_candidate",
       schema_version: "read_prose_candidate/v5",
       description:
-        "沿已交付的草稿讨论或修改，用交稿回执或 pending 的 artifact:ref 读对应原件。修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
+        "只读正文稿。用交稿回执或 pending 的正文 artifact:ref 读原件。大纲等非正文原件用 read_archive 的 pending 定点读取。修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
       input_schema: schema
     }
   end

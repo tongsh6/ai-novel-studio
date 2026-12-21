@@ -79,7 +79,7 @@ defmodule NovelApplication.QuestionInput do
       if refs == [],
         do: "需对待定稿件发题时先查 pending 或取得本次交付回执。",
         else:
-          "同组新人物逐人确认入档用一次 ask_and_wait，confirm_separately=true，material_refs 按序列全组，省略 replies。其他决定待定稿件时用 material_refs 引用候选，选项用 candidate_effect 指明对象和效果。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+          "同组新人物逐人确认入档用一次 ask_and_wait，confirm_separately=true，material_refs 按序列全组，省略 replies。其他稿件用 material_refs 附稿。要让作者点选或手写答复即正式采用或舍弃，须在 replies 中为相应稿件提供 candidate_effect。仅附稿可以讨论，不能承诺直接生效。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
 
     properties = %{
       "mode" => %{
@@ -119,7 +119,7 @@ defmodule NovelApplication.QuestionInput do
             "items" => %{"type" => "string", "enum" => refs},
             "uniqueItems" => true,
             "minItems" => 1,
-            "description" => "仅限需要作者阅读或决定的待定稿件。普通讨论省略。"
+            "description" => "附上需要作者阅读或决定的待定稿件。只引用原件不提供采用或舍弃操作。"
           })
 
     schema = %{
@@ -143,7 +143,7 @@ defmodule NovelApplication.QuestionInput do
 
   defp mode_help(true),
     do:
-      "多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。随稿请求确认直接用 propose_prose。"
+      "多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。正文随稿请求确认用 propose_prose。"
 
   defp wait_schema(schema, false) do
     schema
@@ -191,7 +191,7 @@ defmodule NovelApplication.QuestionInput do
               "artifact_ref" => %{"type" => "string", "enum" => refs},
               "action_type" => %{"enum" => ["accept", "discard"]}
             },
-            "description" => "可选。仅在作者点选时明确正式采用或舍弃已展示的同一真实候选。不能用于试读、评价或继续改稿；应用核可用动作并生成实际标签。"
+            "description" => "对本题展示的原稿提供采用或舍弃操作。点选和题内明确的自由答复都以此为限。试读、评价、改稿不填。应用核对可用操作并生成标签。"
           }
         }
       }
