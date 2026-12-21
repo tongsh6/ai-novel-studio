@@ -3,7 +3,13 @@ defmodule NovelApplication.ProseInput do
   正文工具的原生输入契约。只按本次请求实际获得的依据声明操作和位置，
   执行时复核同一份声明。作品当前状态和具体写入范围仍由正文用例核定。
   """
-  alias NovelApplication.{ArchiveReadBasis, CreativeMaterialBasis, StructureMaterial}
+  alias NovelApplication.{
+    ArchiveReadBasis,
+    CreativeMaterialBasis,
+    MaterialSource,
+    StructureMaterial
+  }
+
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   alias NovelDomain.ProseCreation
@@ -61,14 +67,7 @@ defmodule NovelApplication.ProseInput do
     visible = Observation.usable_observations(request)
     selected = selected_chapter(target)
 
-    chapters =
-      for %{
-            content:
-              %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter
-          } <- visible,
-          is_binary(id) and is_binary(hash),
-          is_nil(selected) or selected == id,
-          do: chapter
+    chapters = chapter_bases(visible, selected)
 
     # 拟写已有章时，其他章仍能取材。整书目录和预留章位不作为另建卷章的入口。
     pages = if selected, do: %{}, else: ArchiveReadBasis.complete_pages(visible, "structure")
@@ -95,6 +94,15 @@ defmodule NovelApplication.ProseInput do
       end)
 
     if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
+  end
+
+  defp chapter_bases(visible, selected) do
+    for %{
+          content: %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter
+        } <- visible,
+        is_binary(id) and is_binary(hash),
+        is_nil(selected) or selected == id,
+        do: chapter
   end
 
   defp selected_chapter(%{"basis" => %{"object_ref" => "chapter:" <> id}}), do: id
@@ -340,15 +348,39 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
-  def target_help,
-    do:
-      "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_prose_candidate 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+  @target_help "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_prose_candidate 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+
+  @doc "只有原章写作缺底稿时才指向该章。未采纳稿和内部试稿有各自的读取入口。"
+  def target_help(%{"mode" => mode}, _, _)
+      when mode in ~w(revise_candidate_segments replace_candidate reuse_draft) or
+             mode == @selection_mode,
+      do: %{"summary" => @target_help}
+
+  def target_help(args, _, _)
+      when is_map_key(args, "candidate_ref") or is_map_key(args, "draft_ref") or
+             is_map_key(args, "correction_of"),
+      do: %{"summary" => @target_help}
+
+  def target_help(_, request, target) do
+    with id when is_binary(id) <- selected_chapter(target),
+         visible =
+           Enum.filter(Observation.current_turn_observations(request), &Observation.usable?/1),
+         [] <- chapter_bases(visible, id) do
+      %{
+        "summary" =>
+          "本次未交稿。已定位#{target["position_label"]}，还缺该章底稿。请按 chapter_source 调用 read_chapter，空章也要读。取得本章版本后再按可用操作交稿。",
+        "chapter_source" => MaterialSource.chapter_path(id)
+      }
+    else
+      _ -> %{"summary" => @target_help}
+    end
+  end
 
   @doc "先核本次发出的声明，再解释交稿意图。未声明的操作不能借同批新读取放行。"
   def delivery(args, %RequestIR{supply: %{}} = request) do
     case Enum.find(request.tools, &(RequestIR.Tools.name(&1) == "propose_prose")) do
       nil ->
-        {:error, :prose_target_required, target_help()}
+        {:error, :prose_target_required, @target_help}
 
       spec ->
         properties = RequestIR.Tools.input_schema(spec)["properties"]

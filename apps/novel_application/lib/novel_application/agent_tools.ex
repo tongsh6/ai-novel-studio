@@ -252,7 +252,7 @@ defmodule NovelApplication.AgentTools do
 
             case NovelCommon.Contracts.ToolArgumentSchema.validate(effective, specs) do
               :ok -> {effective, errors}
-              error -> {effective, Map.put(errors, id, rejection(effective, error, permitted))}
+              error -> {effective, Map.put(errors, id, rejection(effective, error))}
             end
           else
             result = error_result(id, "未交稿。请只引用一份本次可核实的失败输入，同一稿一次只补正一笔。", :invalid_correction)
@@ -274,9 +274,9 @@ defmodule NovelApplication.AgentTools do
           result = NovelCommon.Contracts.ToolArgumentSchema.validate(call, specs),
           result != :ok,
           into: %{},
-          do: {call.call_id, rejection(call, result, permitted)}
+          do: {call.call_id, rejection(call, result, permitted, request)}
 
-    rejected = reject_conflicting_answers(calls, rejected, permitted)
+    rejected = reject_conflicting_answers(calls, rejected)
 
     # 同批登记的创作方向可能竞争同一原话，保留对登记工具的完整性检查。
     decisions = for %{name: @decision_tool, call_id: id} <- calls, do: id
@@ -284,7 +284,7 @@ defmodule NovelApplication.AgentTools do
     if Enum.any?(decisions, &Map.has_key?(rejected, &1)) do
       Enum.reduce(decisions, rejected, fn id, acc ->
         Map.put_new_lazy(acc, id, fn ->
-          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch, permitted)
+          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch)
         end)
       end)
     else
@@ -293,7 +293,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   # 同一句原话可以办理多个原件。只拦截对同一原件互相冲突的指令。
-  defp reject_conflicting_answers(calls, rejected, permitted) do
+  defp reject_conflicting_answers(calls, rejected) do
     calls
     |> Enum.filter(&(&1.name == "apply_author_answer" and is_map(&1.arguments)))
     |> Enum.group_by(&{&1.arguments["author_input_ref"], &1.arguments["artifact_ref"]})
@@ -305,7 +305,7 @@ defmodule NovelApplication.AgentTools do
         _ ->
           Enum.reduce(group, errors, fn call, acc ->
             Map.put_new_lazy(acc, call.call_id, fn ->
-              rejection(call, :conflicting_answer, permitted)
+              rejection(call, :conflicting_answer)
             end)
           end)
       end
@@ -314,19 +314,30 @@ defmodule NovelApplication.AgentTools do
 
   @read_only "本次只可查阅或在对话中回应，请按当前用途完成，不要交稿或登记。"
 
-  defp rejection(call, reason, permitted) do
+  defp rejection(call, :not_offered, permitted, request) do
+    help =
+      cond do
+        permitted != :all and call.name not in permitted ->
+          %{"summary" => @read_only}
+
+        call.name == "propose_prose" ->
+          target = SessionHistory.supplied_creation_target(request, request)
+          ProseInput.target_help(call.arguments, request, target)
+
+        true ->
+          %{"summary" => "本次未提供该工具，调用未执行。请核对当前工具说明，缺少依据时先补读，再按实际可用操作继续。"}
+      end
+
+    result = error_result(call.call_id, help["summary"], :tool_not_offered)
+    details = Map.merge(help, %{"tool" => call.name, "errors" => []})
+    update_in(result.observation.content, &Map.merge(&1, details))
+  end
+
+  defp rejection(call, reason, _permitted, _request), do: rejection(call, reason)
+
+  defp rejection(call, reason) do
     {code, message, errors} =
       case reason do
-        :not_offered ->
-          message =
-            cond do
-              permitted != :all and call.name not in permitted -> @read_only
-              call.name == "propose_prose" -> ProseInput.target_help()
-              true -> "本次未提供该工具，调用未执行。请核对当前工具说明，缺少依据时先补读，再按实际可用操作继续。"
-            end
-
-          {:tool_not_offered, message, []}
-
         :conflicting_answer ->
           {:submission_conflict, "同一原件的决定或底稿不一致，本项未执行。请核对作者原话与实际版本。", []}
 
