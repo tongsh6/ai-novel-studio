@@ -132,15 +132,41 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
-  def check_base(nil, _), do: :ok
+  def check_base(context, args), do: check_base(context[:material_reference], args, context)
 
-  def check_base(%{"read_only" => false, "candidate_ref" => ref}, %{
-        "candidate_ref" => ref,
-        "mode" => mode
-      })
-      when mode in ["revise_candidate_segments", "replace_candidate"], do: :ok
+  defp check_base(nil, _, _), do: :ok
 
-  def check_base(_, _), do: {:error, :wrong_review_base}
+  defp check_base(
+         %{"read_only" => false, "candidate_ref" => ref},
+         %{"candidate_ref" => ref, "mode" => mode},
+         _
+       )
+       when mode in ["revise_candidate_segments", "replace_candidate"], do: :ok
+
+  # 同一作者输入已经正式采纳引用原件后，另建正文不再是原稿修订。
+  # 仍由正文工具核对新位置及材料资格，引用不授予新增稿的采纳权。
+  defp check_base(
+         %{
+           "read_only" => false,
+           "selection" => nil,
+           "candidate_ref" => "artifact:" <> id,
+           "source_turn_ref" => origin
+         },
+         %{"mode" => "create"},
+         %{
+           work_id: work,
+           session_id: session,
+           actual_request: %RequestIR{
+             run: %{goal: %{"source_ref" => "author_input:" <> submission}}
+           }
+         }
+       ) do
+    if AdoptionRepository.dialogue_adopted?(work, session, submission, id, origin),
+      do: :ok,
+      else: {:error, :wrong_review_base}
+  end
+
+  defp check_base(_, _, _), do: {:error, :wrong_review_base}
 
   def annotate(observation, %{"selection" => range, "candidate_ref" => ref}, %{
         "artifact_id" => id,

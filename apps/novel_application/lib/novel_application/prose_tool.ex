@@ -90,7 +90,7 @@ defmodule NovelApplication.ProseTool do
       do: {:error, :candidate_revision_unavailable}
 
   def prepare(args, context, author_source) do
-    with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
+    with :ok <- DraftDiscussion.check_base(context, args),
          :ok <- ProseInput.validate_proposal(args, author_source),
          {:ok, basis} <-
            CreativeMaterialBasis.bind_used(
@@ -109,7 +109,7 @@ defmodule NovelApplication.ProseTool do
   end
 
   defp prepare_bound(args, context, entry) do
-    with :ok <- DraftDiscussion.check_base(context[:material_reference], args),
+    with :ok <- DraftDiscussion.check_base(context, args),
          :ok <- ProseInput.validate_input(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind_used(

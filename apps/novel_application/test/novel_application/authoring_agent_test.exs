@@ -2291,6 +2291,110 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == final
   end
 
+  test "引用原稿同轮采纳后可另起独立章，未采纳前不能换底稿", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+
+    original = "沈砚收好了旧信。"
+    continuation = "次日清晨，沈砚独自去了渡口。"
+    text = "我引用的第一章可以正式采纳，接着写独立第二章，先交稿。"
+
+    {row, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "旧信", original),
+          :source_tool_result_ref,
+          "call:prose"
+        )
+      )
+
+    id = action["target_ref"]
+    ref = "artifact:" <> id
+
+    material = %{
+      "candidate_ref" => ref,
+      "source_turn_ref" => row.turn_id,
+      "read_only" => false
+    }
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      last = List.last(RequestIR.Observation.visible_observations(ir))
+
+      case last && last.call_id do
+        nil ->
+          call.("position-before", "read_archive", %{"facet" => "structure"})
+
+        "position-before" ->
+          call.("premature", "propose_prose", initial_prose_args(work.id, "错位", continuation))
+
+        "premature" ->
+          assert last.status == "unavailable"
+          assert last.content["error_code"] == "wrong_review_base"
+          assert ReadingProjectionService.chapter_directory(work.id) == []
+
+          call.("accept-original", "apply_author_answer", %{
+            "author_input_ref" => ir.run.goal["source_ref"],
+            "artifact_ref" => ref,
+            "action_type" => "accept",
+            "decision_quote" => text
+          })
+
+        "accept-original" ->
+          assert last.status == "ok", inspect(last.content)
+          assert last.content["action_status"] == "adopted"
+          assert last.content["target_artifact_ref"] == id
+          assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == original
+
+          call.("position-after", "read_archive", %{"facet" => "structure"})
+
+        "position-after" ->
+          receipt =
+            Enum.find(
+              RequestIR.Observation.visible_observations(ir),
+              &(&1.call_id == "accept-original")
+            )
+
+          chapter = receipt.content["effect"]["chapter_id"]
+
+          call.("new-chapter", "propose_prose", %{
+            "mode" => "create",
+            "target" => %{
+              "kind" => "after_chapter",
+              "after_chapter_ref" => "chapter:" <> chapter,
+              "chapter_title" => "渡口",
+              "scene_title" => "清晨"
+            },
+            "body" => continuation,
+            "purpose" => "deliver",
+            "request_confirmation" => false,
+            "used_materials" => []
+          })
+
+        "new-chapter" ->
+          assert last.status == "ok", inspect(last.content)
+          {:ok, %{content: "第一章已采纳，第二章已交稿。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, result} = run_turn(%{work_id: work.id, text: text, material: material})
+    assert result.turn_result["status"] == "completed"
+
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == original
+    assert [_] = ReadingProjectionService.chapter_directory(work.id)
+
+    deliveries = AdoptionRepository.inbox(work.id).deliveries
+    assert Enum.find(deliveries, &(&1["artifact_id"] == id))["outcome"] == "accepted"
+    assert [next] = Enum.filter(deliveries, & &1["pending"])
+    assert next["payload"]["mode"] == "create"
+    assert next["payload"]["chapter_seq"] == 2
+    assert next["payload"]["body"] == continuation
+  end
+
   test "正文底稿版本传错时如实拒绝，重读正确原件后才交局部修订", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.AdoptionRepository

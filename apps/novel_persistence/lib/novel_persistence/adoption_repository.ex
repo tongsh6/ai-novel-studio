@@ -644,6 +644,23 @@ defmodule NovelPersistence.AdoptionRepository do
   defp dialogue_committed_effects(content),
     do: Map.get(content, "committed_candidate_effects", %{})
 
+  @doc "核实当前作者输入是否已经实际采纳指定交付，不从候选状态或旧会话推断。"
+  def dialogue_adopted?(work, session, submission, id, source_turn) do
+    with %Interaction{content: content} <-
+           InteractionRepo.author_submission({work, session}, submission),
+         %{
+           "receipt" => %{
+             "action_status" => "adopted",
+             "source_turn_ref" => ^source_turn,
+             "target_artifact_ref" => ^id
+           }
+         } <- Map.get(dialogue_committed_effects(content), id) do
+      true
+    else
+      _ -> false
+    end
+  end
+
   defp matches_source?({turn, call}, entry, _) do
     entry["source_turn_ref"] == turn and (is_nil(call) or entry["source_tool_result_ref"] == call)
   end
