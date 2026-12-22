@@ -5,7 +5,7 @@ defmodule NovelApplication.ReadingProjectionService do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.ProseRevision
-  alias NovelPersistence.{CreativeMaterialRepo, ReadingProjectionRepo}
+  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, ReadingProjectionRepo}
 
   @spec toc(String.t()) :: map()
   def toc(work_id) when is_binary(work_id), do: ReadingProjectionRepo.toc(work_id)
@@ -38,7 +38,7 @@ defmodule NovelApplication.ReadingProjectionService do
         cond do
           Map.has_key?(ch, :owner_path) ->
             header <>
-              "\n本章尚未建立正文场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash 和 target.scene_title。保留原章，不追加或替换。"
+              "\n本章尚未建立正文场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash。整章写作无需指定存储场名称。保留原章，不追加或替换。"
 
           page.segments == [] ->
             header <> "\n（本章暂无已采纳正文）"
@@ -105,6 +105,34 @@ defmodule NovelApplication.ReadingProjectionService do
                else: content
            end)
        }, ch.design_presence}
+    end
+  end
+
+  @doc "Read the past working design linked to an adopted manuscript, never as current outline or prose basis."
+  def working_design_observation(work, args, call_id) do
+    chapter_id = resolve_chapter_id(work, args)
+
+    with {:ok, chapter} <-
+           (chapter_id && chapter_content(chapter_id, work)) || {:error, :not_found},
+         :ok <- validate_read_chapter_selector(chapter, args) do
+      historical = AdoptionRepository.chapter_working_design(work, chapter.id)
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: "ok",
+         source_refs: [],
+         content: %{
+           "material_kind" => "historical_working_design",
+           "chapter_ref" => "chapter:" <> chapter.id,
+           "working_design" => historical,
+           "summary" =>
+             if(historical,
+               do: "这是与该章一份已采纳稿件关联的历史工作设计，并非当前正式大纲或实际正文事实。",
+               else: "该章已采纳稿件没有可回查的工作设计关联；不可推断当时没有在推理中规划。"
+             )
+         }
+       }}
     end
   end
 

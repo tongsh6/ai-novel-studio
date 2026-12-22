@@ -8,17 +8,58 @@ defmodule NovelDomain.ProseCreation do
   @doc "The independent coordinates an author can choose for first prose."
   def target_fields do
     [
-      {"opening", ~w(volume_title chapter_title scene_title)},
-      {"after_chapter", ~w(after_chapter_ref chapter_title scene_title)},
-      {"empty_chapter", ~w(chapter_ref base_hash scene_title)},
-      {"after_volume", ~w(after_volume_ref volume_title chapter_title scene_title)},
-      {"between_chapters", ~w(after_chapter_ref before_chapter_ref chapter_title scene_title)},
-      {"chapter_slot", ~w(slot_ref chapter_title scene_title)},
-      {"reserved_chapter", ~w(slot_ref chapter_title scene_title)},
-      {"empty_volume", ~w(volume_ref chapter_title scene_title)},
+      {"opening", ~w(volume_title chapter_title)},
+      {"after_chapter", ~w(after_chapter_ref chapter_title)},
+      {"empty_chapter", ~w(chapter_ref base_hash)},
+      {"after_volume", ~w(after_volume_ref volume_title chapter_title)},
+      {"between_chapters", ~w(after_chapter_ref before_chapter_ref chapter_title)},
+      {"chapter_slot", ~w(slot_ref chapter_title)},
+      {"reserved_chapter", ~w(slot_ref chapter_title)},
+      {"empty_volume", ~w(volume_ref chapter_title)},
       {"existing_scene", ~w(chapter_ref base_hash scene_ref)}
     ]
   end
+
+  @doc "A working chapter design addresses the chapter, not its storage scene."
+  def chapter_target_fields do
+    [
+      {"chapter", ["chapter_ref"]}
+      | Enum.reject(target_fields(), &(elem(&1, 0) in ["empty_chapter", "existing_scene"]))
+    ]
+  end
+
+  def optional_target_fields("existing_scene"), do: []
+  def optional_target_fields(_), do: ["scene_title"]
+
+  def chapter_target(%{"chapter_ref" => ref}), do: %{"kind" => "chapter", "chapter_ref" => ref}
+  def chapter_target(%{} = target), do: Map.drop(target, ["scene_title", "base_hash"])
+  def chapter_target(_), do: nil
+
+  @doc "A proposed title is presentation, not a chapter position or identity."
+  def chapter_target_identity(%{} = target),
+    do: target |> chapter_target() |> Map.drop(["chapter_title", "volume_title"])
+
+  def chapter_target_identity(_), do: nil
+
+  def validate_chapter_target(%{"kind" => "chapter", "chapter_ref" => "chapter:" <> id} = target)
+      when id != "" and map_size(target) == 2, do: :ok
+
+  def validate_chapter_target(%{"kind" => "chapter"}), do: {:error, :invalid_creation_target}
+
+  def validate_chapter_target(%{"kind" => kind} = target) do
+    case List.keyfind(chapter_target_fields(), kind, 0) do
+      {_, fields} ->
+        if Map.keys(target) -- ["kind" | fields] == [] and
+             Enum.all?(fields, &ProseText.present?(target[&1])),
+           do: :ok,
+           else: {:error, :invalid_creation_target}
+
+      _ ->
+        {:error, :invalid_creation_target}
+    end
+  end
+
+  def validate_chapter_target(_), do: {:error, :invalid_creation_target}
 
   def validate_target(%{"kind" => kind} = target) do
     case List.keyfind(target_fields(), kind, 0) do
@@ -26,7 +67,17 @@ defmodule NovelDomain.ProseCreation do
         missing =
           for field <- fields, not ProseText.present?(target[field]), do: "target." <> field
 
-        extra = for field <- Map.keys(target) -- ["kind" | fields], do: "target." <> field
+        optional = optional_target_fields(kind)
+
+        extra =
+          for field <- Map.keys(target) -- (["kind" | fields] ++ optional), do: "target." <> field
+
+        missing =
+          missing ++
+            for field <- optional,
+                Map.has_key?(target, field),
+                not ProseText.present?(target[field]),
+                do: "target." <> field
 
         if missing == [] and extra == [],
           do: :ok,
@@ -141,7 +192,8 @@ defmodule NovelDomain.ProseCreation do
   end
 
   defp new_scene(t, ops, chapter) do
-    ops = ops ++ create("scene", chapter, t["scene_title"], %{"kind" => "first"})
+    title = t["scene_title"] || t["chapter_title"] || "正文"
+    ops = ops ++ create("scene", chapter, title, %{"kind" => "first"})
 
     {:ok,
      Map.merge(Map.take(t, ["base_hash"]), %{

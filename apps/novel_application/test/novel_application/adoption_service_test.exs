@@ -658,6 +658,117 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert Enum.sort(delivered) == Enum.sort([a["artifact_id"], b["artifact_id"]])
   end
 
+  test "章工作设计不是候选裁决，随整章交稿保留并在正式章历史回读", %{work: work} do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+    target = %{"kind" => "opening", "volume_title" => "卷", "chapter_title" => "夜路"}
+
+    design = %{
+      "summary" => "夜里寻人",
+      "scene_plans" => [
+        %{"title" => "石桥", "goal" => "找到线索", "turn" => "听见来人"},
+        %{"title" => "药房", "emotion" => "不安转为希望", "consequence" => "决定同行"}
+      ]
+    }
+
+    body = "桥下响起脚步。\n\n他在药房等到了那个人。"
+
+    Stub.set_handler(fn _ir ->
+      case Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end) do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "work-design-structure",
+                 name: "read_archive",
+                 arguments: %{"facet" => "structure"}
+               }
+             ]
+           }}
+
+        2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "work-design-prepare",
+                 name: "propose_outline",
+                 arguments: %{
+                   "chapter_work" => %{"target" => target, "design" => design},
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+
+        3 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "work-design-deliver",
+                 name: "propose_prose",
+                 arguments: %{
+                   "mode" => "create",
+                   "purpose" => "deliver",
+                   "request_confirmation" => false,
+                   "target" => target,
+                   "body" => body,
+                   "working_design_ref" => "observation:work-design-prepare",
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+
+        4 ->
+          {:ok, %{content: "章稿已交付。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "写第一章，一章一起写完。"})
+
+    assert [pending] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               & &1["pending"]
+             )
+
+    assert pending["artifact_type"] == "prose_fragment"
+    assert pending["payload"]["working_design"]["design"] == design
+    assert pending["payload"]["working_design"]["ref"] == "observation:work-design-prepare"
+    assert pending["payload"]["body"] == body
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+
+    action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
+    approve = NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action)
+    assert {:ok, %{"action_status" => "adopted", "effect" => effect}} = approve.()
+    chapter_id = effect["chapter_id"]
+    assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
+    assert chapter.content == body
+    refute chapter.design_presence.has_chapter_plan
+    refute chapter.design_presence.has_scene_plans
+
+    assert {:ok, observation} =
+             ReadingProjectionService.working_design_observation(
+               work.id,
+               %{"chapter_id" => chapter_id},
+               "read-next-turn"
+             )
+
+    assert observation.source_refs == []
+    assert observation.content["material_kind"] == "historical_working_design"
+
+    assert observation.content["working_design"]["artifact_ref"] ==
+             "artifact:" <> pending["artifact_id"]
+
+    assert observation.content["working_design"]["design"]["design"] == design
+    refute Map.has_key?(observation.content, "base_hash")
+  end
+
   defp first_prose_call(work_id, call, title, body) do
     %{
       id: call,

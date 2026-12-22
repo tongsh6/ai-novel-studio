@@ -263,6 +263,29 @@ defmodule NovelPersistence.AdoptionRepository do
 
   def replace_volume_plan!(_, _, _), do: :ok
 
+  @doc "Find a prior accepted delivery's working design by its actual chapter identity; it is historical, not canon."
+  def chapter_working_design(work_id, chapter_id) do
+    Enum.find_value(delivery_records(work_id), fn
+      {_,
+       %{
+         "artifact_type" => "prose_fragment",
+         "outcome" => outcome,
+         "payload" => %{"chapter_id" => ^chapter_id, "working_design" => %{} = design}
+       } = entry}
+      when outcome in ["accepted", "edited_accepted"] ->
+        %{
+          "artifact_ref" => "artifact:" <> entry["artifact_id"],
+          "source_session_id" => entry["source_session_id"],
+          "source_turn_ref" => entry["source_turn_ref"],
+          "design" => design,
+          "outcome" => outcome
+        }
+
+      _ ->
+        nil
+    end)
+  end
+
   @doc "Resolve pending identity in the work. Reading changes and revising a body have different requirements."
   def pending_prose_candidate(work_id, artifact_id) do
     case candidate_record(work_id, artifact_id) do

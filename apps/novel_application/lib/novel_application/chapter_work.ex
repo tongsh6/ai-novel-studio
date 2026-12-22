@@ -1,0 +1,119 @@
+defmodule NovelApplication.ChapterWork do
+  @moduledoc """
+  Chapter-level working-design use case. Qualifies an intended chapter and its
+  explicit literary sources, then binds an observed design to a manuscript.
+  No persistent planning entity, no chapter creation, no author decision.
+  """
+  alias NovelDomain.{Outline, ProseCreation}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
+
+  alias NovelApplication.{
+    CreativeMaterialBasis,
+    MaterialPage,
+    ProseCreationTool,
+    ReadingProjectionService,
+    StructureTool
+  }
+
+  alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkStructureRepo}
+
+  @doc "Prepare the chapter design against the real target, without delivering or writing it."
+  def prepare(
+        work,
+        %{"target" => target, "design" => raw, "used_materials" => selected} = input,
+        %RequestIR{} = request
+      ) do
+    with true <- request.run[:work_id] == work || {:error, :invalid_creation_target},
+         true <- map_size(input) == 3 || {:error, :invalid_outline_structure},
+         :ok <- ProseCreation.validate_chapter_target(target),
+         :ok <- working_target(work, target, request),
+         {:ok, design} <- Outline.working_chapter_design(raw),
+         {:ok, basis} <- CreativeMaterialBasis.bind_used(work, request, selected),
+         :ok <- CreativeMaterialRepo.verify(work, basis) do
+      {:ok,
+       %{
+         "target" => target,
+         "design" => design,
+         "material_basis" => basis,
+         "work_id" => work,
+         "source_session_id" => request.run[:session_id]
+       }}
+    end
+  end
+
+  def prepare(_, _, _), do: {:error, :invalid_outline_structure}
+
+  defp working_target(work, %{"kind" => "chapter", "chapter_ref" => "chapter:" <> id}, request) do
+    with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work),
+         true <-
+           Enum.any?(Observation.usable_observations(request), fn obs ->
+             obs.content["tool"] == "read_chapter" and obs.content["chapter_id"] == id and
+               Observation.source_version(obs) ==
+                 ReadingProjectionService.material_version(chapter)
+           end) do
+      :ok
+    else
+      _ -> {:error, :prose_read_required}
+    end
+  end
+
+  defp working_target(work, %{"kind" => "reserved_chapter", "slot_ref" => slot}, request) do
+    with {:ok, "artifact:" <> id} <- ProseCreationTool.reservation_for(request, slot),
+         {:ok, _} <- AdoptionRepository.structure_candidate(work, id),
+         do: :ok
+  end
+
+  defp working_target(work, target, request) do
+    with {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
+         {:ok, %{"structure" => structure}} <-
+           ProseCreation.creation_input(snapshot, %{"target" => target}),
+         {:ok, %{payload: _}} <- StructureTool.prepare_snapshot(snapshot, structure, request) do
+      :ok
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_creation_target}
+    end
+  end
+
+  @doc "Bind only the actual supplied working-design receipt to the same prose chapter."
+  def bind(%{"working_design_ref" => ref} = args, plan, %{
+        work_id: work,
+        actual_request: %RequestIR{} = request
+      }) do
+    target =
+      case args["target"] do
+        %{} = t -> ProseCreation.chapter_target(t)
+        _ -> %{"kind" => "chapter", "chapter_ref" => "chapter:" <> plan["chapter_id"]}
+      end
+
+    found =
+      Enum.find(Observation.visible_observations(request), fn obs ->
+        obs.status == "ok" and Observation.identity(obs) == ref and
+          obs.content["material_kind"] == "chapter_working_design" and
+          obs.content["working_design_ref"] == ref
+      end)
+
+    with %{content: content} <- found,
+         value = Map.take(content, ~w(target design material_basis work_id source_session_id)),
+         true <-
+           value["work_id"] == work and value["source_session_id"] == request.run[:session_id],
+         true <-
+           ProseCreation.chapter_target_identity(value["target"]) ==
+             ProseCreation.chapter_target_identity(target),
+         version when is_binary(version) <- Observation.source_version(found),
+         true <- MaterialPage.version(value) == version,
+         :ok <- CreativeMaterialRepo.verify(work, value["material_basis"]) do
+      linked = Map.merge(value, %{"ref" => ref, "version" => version})
+      {:ok, Map.put(plan, "working_design", linked), value["material_basis"]}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :working_design_unavailable}
+    end
+  end
+
+  def bind(args, plan, _) when not is_map_key(args, "working_design_ref"),
+    do: {:ok, plan, []}
+
+  def bind(_, _, _), do: {:error, :working_design_unavailable}
+end

@@ -9,6 +9,7 @@ defmodule NovelApplication.ProseTool do
   alias NovelApplication.{
     MaterialPage,
     MaterialSource,
+    ChapterWork,
     ProseCreationTool,
     ProseInput,
     DraftDiscussion,
@@ -98,7 +99,10 @@ defmodule NovelApplication.ProseTool do
              context[:actual_request],
              args["used_materials"]
            ),
-         {:ok, plan} <- prepare_prose(Map.delete(args, "used_materials"), context),
+         {:ok, plan} <-
+           prepare_prose(Map.drop(args, ["used_materials", "working_design_ref"]), context),
+         {:ok, plan, design_basis} <- ChapterWork.bind(args, plan, context),
+         basis = Enum.uniq(basis ++ design_basis),
          {:ok, plan} <- bind_prose_position(plan, context[:actual_request], author_source),
          :ok <-
            verify_position_context(context.work_id, plan, context[:actual_request], author_source),
@@ -153,7 +157,12 @@ defmodule NovelApplication.ProseTool do
 
   # 新建章场仅在交付时保留拟建标识。原调用绑定目标，复算时核实既有位置、底稿与取材。
   defp trial_version(payload) do
-    basis = Map.take(payload, ~w(mode body base_hash material_basis revision_of position_basis))
+    basis =
+      Map.take(
+        payload,
+        ~w(mode body base_hash material_basis revision_of position_basis working_design)
+      )
+
     MaterialPage.version({basis, get_in(payload, ["structure", "basis"])})
   end
 
@@ -250,6 +259,8 @@ defmodule NovelApplication.ProseTool do
              "tool" => "read_prose_candidate",
              "candidate_ref" => ref,
              "chapter_title" => entry["payload"]["chapter_title"],
+             "working_design" =>
+               if(offset == 0, do: entry["payload"]["working_design"], else: nil),
              "edit_source" => entry["edit_source"],
              "source_session_id" => entry["source_session_id"],
              "source_turn_ref" => entry["source_turn_ref"],
@@ -737,6 +748,7 @@ defmodule NovelApplication.ProseTool do
   def error_message({:candidate_version_required, choices}),
     do: "同稿有手改。核对作者所指的版本，传 candidate_base_hash，不能猜用原稿或最近一次编辑。" <> Enum.join(choices, "；")
 
+  def error_message(:working_design_unavailable), do: "工作设计引用与本次实际供应或拟写章不符。回查对应设计/章位，或者省略引用直接交稿。"
   def error_message(:trial_unavailable), do: "本次没有可复核的这份内部稿。按当前委托、底稿和材料重新准备。"
 
   def error_message(:trial_read_required),

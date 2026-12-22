@@ -289,8 +289,13 @@ defmodule NovelApplication.StructureToolTest do
     assert {:error, :work_not_empty} = single(accepted.next, open_book())
     assert {:error, :work_not_empty} = single(fixture().state, open_book())
 
+    assert {:ok, whole} = single(state, Map.delete(open_book(), "scene_title"))
+    assert whole["scene_title"] == "空票"
+    assert whole["body"] == first["body"]
+    assert NovelDomain.ProseCreation.qualified_plan?(whole)
+
     assert {:error, {:invalid_prose_input, %{missing: ["target.scene_title"]}}} =
-             single(state, Map.delete(open_book(), "scene_title"))
+             single(state, Map.put(open_book(), "scene_title", ""))
   end
 
   test "continuation, explicit insertion and new volumes retain different boundaries" do

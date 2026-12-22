@@ -11,6 +11,26 @@ defmodule NovelDomain.OutlineTest do
 
   defp point(content), do: %{"mode" => "create", "content" => content}
 
+  test "working chapter scenes retain creative order without allocating formal identities" do
+    plan = %{
+      "plot_progress" => "找到药房",
+      "scene_plans" => [
+        %{"title" => "石桥", "goal" => "寻找线索"},
+        %{"title" => "药房", "emotion" => "释然"}
+      ]
+    }
+
+    assert {:ok, ^plan} = Outline.working_chapter_design(plan)
+
+    assert {:error, :invalid_outline_structure} =
+             Outline.working_chapter_design(
+               put_in(plan, ["scene_plans"], [%{"title" => "伪造场", "id" => ID.uuid()}])
+             )
+
+    assert {:error, :invalid_outline_structure} =
+             Outline.working_chapter_design(%{"summary" => nil})
+  end
+
   test "pure design creates durable independent identities without creating chapters" do
     s = empty()
 

@@ -16,9 +16,9 @@ defmodule NovelApplication.ProseInput do
 
   @common_required ~w(mode used_materials)
   @mode_fields [
-    {"create", ~w(target body), []},
-    {"append", ~w(chapter_id base_hash body), []},
-    {"replace_scope", ~w(chapter_id base_hash body), []},
+    {"create", ~w(target body), ["working_design_ref"]},
+    {"append", ~w(chapter_id base_hash body), ["working_design_ref"]},
+    {"replace_scope", ~w(chapter_id base_hash body), ["working_design_ref"]},
     {"replace_segments", ~w(chapter_id base_hash items), []},
     {"format_only", ~w(chapter_id base_hash line_break_changes), []},
     {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
@@ -160,7 +160,7 @@ defmodule NovelApplication.ProseInput do
     "after_chapter" => "在卷末新建章，引用该卷末章",
     "between_chapters" => "同卷插章，引用相邻的前后两章",
     "after_volume" => "在书末另开新卷，引用末卷",
-    "empty_chapter" => "已有空章首场，target 填 chapter_ref、base_hash、scene_title，沿用原章，不另建章",
+    "empty_chapter" => "已有空章首次写入，target 填 chapter_ref、base_hash，沿用原章，不另建章",
     "empty_volume" => "空卷首章",
     "existing_scene" => "已读章中未写的场",
     "chapter_slot" => "已有空章位",
@@ -171,7 +171,7 @@ defmodule NovelApplication.ProseInput do
     choices =
       Enum.map_join(targets, "、", fn {kind, _} -> "#{kind}（#{Map.fetch!(@locations, kind)}）" end)
 
-    "create 以 target.kind 选择#{choices}，随稿准备所需目录。"
+    "create 以 target.kind 选择#{choices}，随稿准备所需目录。交完整章不必提供 scene_title；应用准备正文承载位置。"
   end
 
   defp help("append", _), do: "append 仅用于已有正文的章末，不用于空章或新章。"
@@ -197,6 +197,8 @@ defmodule NovelApplication.ProseInput do
       "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
       "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、整章或整份候选替换的正文。"),
+      "working_design_ref" =>
+        string("可选：本次实际可见的 propose_outline chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不采纳为正式章纲。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
       "line_break_changes" => %{
         "type" => "array",
@@ -260,11 +262,12 @@ defmodule NovelApplication.ProseInput do
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v14",
+      schema_version: "propose_prose/v15",
       description:
         "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
+          "写一整章可以先用 propose_outline.chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>
           @revision_basis,
       input_schema:
         object(fields, @common_required)
@@ -481,7 +484,8 @@ defmodule NovelApplication.ProseInput do
   defp creation_target_schema(targets) do
     variants =
       for {kind, fields} <- targets do
-        properties = Map.new(fields, &{&1, %{"type" => "string", "minLength" => 1}})
+        optional = ProseCreation.optional_target_fields(kind)
+        properties = Map.new(fields ++ optional, &{&1, %{"type" => "string", "minLength" => 1}})
 
         object(Map.put(properties, "kind", %{"type" => "string", "enum" => [kind]}), [
           "kind" | fields

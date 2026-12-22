@@ -257,6 +257,39 @@ defmodule NovelDomain.Outline do
     data |> Map.take(keys) |> Map.reject(fn {_k, v} -> v in [nil, "", []] end)
   end
 
+  @doc "A working chapter direction is a pure design value, never a formal scene identity."
+  def working_chapter_design(raw) do
+    keys!(raw, patch_fields(:chapter) ++ ["summary"], "chapter_work.design")
+    ensure!(map_size(raw) > 0, :invalid_outline_structure, "chapter_work.design")
+
+    design =
+      Enum.into(raw, %{}, fn
+        {"scene_plans", scenes} ->
+          array!(scenes, "chapter_work.design.scene_plans")
+
+          values =
+            Enum.map(scenes, fn scene ->
+              keys!(scene, fields(:scene), "chapter_work.scene")
+              text!(scene["title"], "chapter_work.scene.title")
+
+              Map.new(scene, fn {key, value} ->
+                {key, scalar!(value, "chapter_work.scene." <> key)}
+              end)
+            end)
+
+          {"scene_plans", values}
+
+        {key, value} ->
+          {key, scalar!(value, "chapter_work.design." <> key)}
+      end)
+
+    design = design_content(design, :chapter)
+    ensure!(map_size(design) > 0, :invalid_outline_structure, "chapter_work.design")
+    {:ok, design}
+  catch
+    {:outline_error, _code, _path} -> {:error, :invalid_outline_structure}
+  end
+
   def render_design(data) do
     data
     |> Enum.sort_by(&elem(&1, 0))

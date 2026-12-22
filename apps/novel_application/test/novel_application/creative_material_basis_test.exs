@@ -63,6 +63,74 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     }
   end
 
+  test "chapter design links only a supplied source and the same chapter target" do
+    alias NovelApplication.{MaterialPage, ChapterWork}
+    target = %{"kind" => "opening", "volume_title" => "夜航", "chapter_title" => "空票"}
+    design = %{"summary" => "夜渡与抉择", "scene_plans" => [%{"title" => "船头", "turn" => "改变决定"}]}
+
+    value = %{
+      "target" => target,
+      "design" => design,
+      "material_basis" => [],
+      "work_id" => "work",
+      "source_session_id" => "session"
+    }
+
+    ref = "observation:plan"
+
+    observation = %{
+      call_id: "plan",
+      status: "ok",
+      source_refs: [],
+      versions: RequestIR.Observation.version_binding("plan", MaterialPage.version(value)),
+      content:
+        Map.merge(value, %{
+          "material_kind" => "chapter_working_design",
+          "working_design_ref" => ref
+        })
+    }
+
+    {_, selected} =
+      request([
+        {"propose_outline",
+         %{"chapter_work" => %{"target" => target, "design" => design}, "used_materials" => []},
+         "propose_outline/v9", observation}
+      ])
+
+    args = %{"target" => target, "working_design_ref" => ref}
+    context = %{work_id: "work", actual_request: selected}
+    assert {:ok, plan, []} = ChapterWork.bind(args, %{}, context)
+    assert plan["working_design"]["design"] == design
+    assert plan["working_design"]["ref"] == ref
+
+    assert {:ok, _, []} =
+             ChapterWork.bind(put_in(args, ["target", "chapter_title"], "新章名"), %{}, context)
+
+    assert {:error, :working_design_unavailable} =
+             ChapterWork.bind(
+               Map.put(args, "target", %{
+                 "kind" => "after_chapter",
+                 "after_chapter_ref" => "chapter:other",
+                 "chapter_title" => "另一章"
+               }),
+               %{},
+               context
+             )
+
+    assert {:error, :working_design_unavailable} =
+             ChapterWork.bind(
+               Map.put(args, "working_design_ref", "observation:unknown"),
+               %{},
+               context
+             )
+
+    assert {:ok, %{}, []} =
+             ChapterWork.bind(Map.delete(args, "working_design_ref"), %{}, context)
+
+    assert {:error, :working_design_unavailable} =
+             ChapterWork.bind(args, %{}, %{context | work_id: "other"})
+  end
+
   test "a real search observation binds only selected hits and not all material supplied" do
     a = hit("a", "渡口", "雨打船篷。", 1)
     b = hit("b", "客栈", "雨落旧灯。", 2)

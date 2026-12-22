@@ -3,7 +3,11 @@ defmodule NovelApplication.OutlineTool do
   大纲候选的实际工具适配：由领域字段派生 schema，核实际已供给材料，
   组合已验证的候选计划。不直接写入作品，也不持有独立裁决状态。
   """
-  alias NovelDomain.{Outline, OutlineProposal}
+  alias NovelDomain.{Outline, OutlineProposal, ProseCreation}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
+
+  alias NovelApplication.{ChapterWork, CreativeMaterialBasis, MaterialPage}
   alias NovelApplication.{AuthorQuestionTool, QuestionWait, StructureTool, WorkArchiveService}
   alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
   alias NovelApplication.ArchiveReadBasis
@@ -11,9 +15,9 @@ defmodule NovelApplication.OutlineTool do
   def spec(can_confirm, scope) do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v8",
+      schema_version: "propose_outline/v9",
       description:
-        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。作者要求整卷确认时在 volume_plan 内带 after_answer，随稿只问一次；只试读或讨论时不发题。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_archive 的 pending 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。",
+        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。作者要求整卷确认时在 volume_plan 内带 after_answer，随稿只问一次；只试读或讨论时不发题。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_archive 的 pending 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。写一整章前若需要组织目标、冲突、情绪与场景，可提交 chapter_work 和 used_materials（其他大纲操作不传 used_materials）：采用拟写章目标，不创建卷章场，不交付待采纳稿。其回执 working_design_ref 可供 propose_prose 引用；临时设计不等于正式章纲，不强制先规划。",
       input_schema: schema(can_confirm, scope)
     }
   end
@@ -69,7 +73,9 @@ defmodule NovelApplication.OutlineTool do
       "volume_plan" => plan_schema(can_confirm),
       "title" => Map.put(string(), "description", "候选的展示标题，不改变正式设计内容"),
       "designs" => array(%{"anyOf" => [volume, chapter]}),
-      "structure" => StructureTool.spec().input_schema
+      "structure" => StructureTool.spec().input_schema,
+      "chapter_work" => working_schema(),
+      "used_materials" => CreativeMaterialBasis.selection_schema()
     }
 
     if Map.get(scope, :work_id) do
@@ -80,6 +86,59 @@ defmodule NovelApplication.OutlineTool do
       object(fields)
     end
   end
+
+  defp working_schema do
+    targets =
+      for {kind, fields} <- ProseCreation.chapter_target_fields() do
+        object(Map.put(Map.new(fields, &{&1, string()}), "kind", enum([kind])), ["kind" | fields])
+      end
+
+    design =
+      text_fields(Outline.fields(:chapter) ++ ["summary"])
+      |> Map.put(
+        "scene_plans",
+        array(
+          object(text_fields(Outline.fields(:scene)) |> Map.put("title", string()), ["title"])
+        )
+      )
+
+    object(
+      %{
+        "target" => %{"oneOf" => targets},
+        "design" => object(design)
+      },
+      ~w(target design)
+    )
+  end
+
+  @doc "Adapt the working-design use case to the actual tool receipt."
+  def working(%{"chapter_work" => input, "used_materials" => selected} = args, call_id, %{
+        work_id: work,
+        actual_request: %RequestIR{} = request
+      })
+      when is_map(input) and map_size(args) == 2 do
+    with {:ok, value} <-
+           ChapterWork.prepare(work, Map.put(input, "used_materials", selected), request) do
+      ref = Observation.identity(%{type: "observation", call_id: call_id})
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: "ok",
+         source_refs: [],
+         versions: Observation.version_binding(call_id, MaterialPage.version(value)),
+         content:
+           Map.merge(value, %{
+             "material_kind" => "chapter_working_design",
+             "working_design_ref" => ref,
+             "summary" =>
+               "已准备本章工作设计，尚未交稿或入书。写该章时可在 propose_prose 引用 working_design_ref；可先修改设计，也可直接交稿。"
+           })
+       }}
+    end
+  end
+
+  def working(_, _, _), do: {:error, :invalid_outline_structure}
 
   defp plan_schema(can_confirm) do
     after_answer =
