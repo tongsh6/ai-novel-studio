@@ -7,6 +7,8 @@
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
 | P1 · 统一创作决策交互与生命周期重构 | CP3 六类材料，[同一句话的讨论与按原话登记](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-verbatim)、[同句明确授权直接写入](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-verbatim-direct)、[已有结果、部分相同、同名人物、人物转述](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-attribution)与[人物谎言与推断](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-lie-inference)已实窗核对；CP4 已核[新会话回查既有规则与人物](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp4-cross-session)，[整卷三轮修改与改回初稿](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp4-volume-rounds-pass)已按点击「继续讨论」路径通过，[跨会话两条独立分支的回查与单独采纳](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp4-branches)与[主输入文字「继续讨论」路径复核](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp4-main-input-continue)已核（后者未复现旧题残留），[旧 author_input 不能授权新会话采纳](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp4-old-author-input)已以直接测试核实；CP5 已[从空书连续写到三章并阅读](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-continuity-02)（前两章[曾重开读过](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-continuity-01)）。[BUG-012](slices/VS00D-G-GAP-RECONCILIATION.md#bug-012) 已复验，见[交付与确认题清理及最新快照核对](slices/VS00D-G-GAP-RECONCILIATION.md#p1-delivery-outcome-cleanup)。从 [CP5 整书大纲与跨会话取材](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-outline-direction)接续，已验证[逐项确认与连续采纳](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-individual-confirmation)，沿[《归乡》自然多轮对照](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-guixiang-natural)与[跨章正式改稿对照](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-cross-chapter-facts)，已核[自然反馈纠正章位、新会话取用最新正式事实](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-correction-fresh-session)，[十章级连续正式采纳实窗](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-ten-chapter)原核至七章；[BUG-021](slices/VS00D-G-GAP-RECONCILIATION.md#bug-021)已修及真实桌面复验，[十章续验](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-ten-chapter-bug021)按正式七章、九章正文重锚，最终一卷十章逐段回读全部一致，错误追加未生效；[跨会话续至十二章及历史显示](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-session-history)已核两个空新会话、旧11及32条记录、原稿/采纳/只读和分页、跨章实际取材；下一步 CP5 专项对照 B67 旧稿修订后的独立来源有效性及 C2F t23 已采纳效果与后续失败终态反馈，区分模型能力与应用缺口。CP3 未单验的已有结果／部分相同分支保留跟踪。[多稿与单稿对照](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp3-versions)已完成。[CP2 同组两人主流程已跑通](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp2-live)，CP1、CP2 按最新逐项生效口径回归。[《雾渡》第七章第四稿仅试采并续出第八章](slices/VS00D-G-GAP-RECONCILIATION.md#p1-cp5-wudu-trial8)，试验已回滚，正式选稿仍待作者决定。 | [作者裁决](slices/VS00D-G-GAP-RECONCILIATION.md#统一作者问答收敛2026-12-15)与[实施及退出判据](slices/VS00D-G-GAP-RECONCILIATION.md#p1-反向审查与实施顺序) |
+| B92 · 章级创作用例与 Application API 收敛 | 按作者最新实际创作反馈，先定章目标、临时设计、正式规划与正文交付的组合契约，复用现役能力后实施首个纵切；保留 CP5 原验收义务。 | [章级创作用例](slices/B92-creative-capability-effectiveness-audit.md#chapter-use-case-convergence) |
+
 
 ## 后续候选
 
@@ -32,7 +34,7 @@
 | 16 | [B82 · 真实模型交换证据](slices/B82-b71-golden-slice-evidence.md#三种协议的实际验证) | 优先从本地实际 G3/G5 校验拒绝/纠正、作者裁决与后继请求闭环补证；云端凭证另列条件，不恢复历史 runner。 |
 | 17 | [B90 · 只改排版](slices/B90-application-formatting-capability.md#排版的当前材料与事务) | 用真实排版需求核预览、原生采纳和重开阅读。逐字核对非换行内容，保留实际材料与版本资格。 |
 | 18 | [AU03 · 从只读历史另开对话](slices/AU03-branch-from-history.md#从历史来源另开) | 同书明确来源、空新会话和历史不被修改；不是默认恢复所有旧对话。 |
-| 19 | [B92 · 创作能力实际价值](slices/B92-creative-capability-effectiveness-audit.md) | 用已积累的实际书稿/返工与作者裁决核 37 要素，按真实质量问题回原任务；文学盲评按 I10 条件。 |
+
 | 20 | [B89 · 作者有界委托](slices/B89-author-controlled-execution.md#作者委托的最小闭环) | 定义明确范围、允许效果、期限及撤销，沿现主 Agent 和采纳边界；自动采纳不能先于真实授权。 |
 | 21 | [B52 · 批量初稿](slices/B52-longrun-batch-draft.md#逐章交稿与恢复) | 先验证明确的两至三章独立候选/逐章恢复；纯起草不依赖全 B89，自动采纳必须消费其对应授权。 |
 | 22 | [B50 · 按需独立复核](slices/B50-multi-agent-current-boundary.md#按需的独立复核) | 在已有审读和质量样本上比较独有发现、误报与成本，仅验证增量价值，不搭多 Agent 平台。 |
