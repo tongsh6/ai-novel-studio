@@ -550,15 +550,6 @@ export const TurnResultSchema = z
       .catchall(z.any())
       .optional(),
     produced_at: z.string().optional(),
-    writing_coordinate: z
-      .object({
-        volume_ref: z.string().nullable().optional(),
-        authoring_mode: z.string().nullable().optional(),
-        matched_chapter: z.string().nullable().optional(),
-      })
-      .strict()
-      .nullable()
-      .optional(),
     author_question: z
       .object({
         question_ref: z.string().min(1),
@@ -572,7 +563,6 @@ export const TurnResultSchema = z
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
         later_statement: z.string().min(1).optional(),
-        goal_quote: z.string().min(1).optional(),
         independent: z.boolean().optional(),
         answer_scope: z.literal("current_goal").optional(),
         preview_only: z.boolean().optional(),
