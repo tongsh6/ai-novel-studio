@@ -109,8 +109,6 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
   const open = (reading?: string) => setSession((old) => ({ ...old, reading }));
   const attach = (material?: MaterialReference) =>
     setSession((old) => ({ ...old, material, submittedTurnId: undefined }));
-  const changeEdit = (id: string, draft: AdoptionEdit | null) =>
-    changePage(id, { edit: draft ?? undefined });
   const clearEdit = (id: string, value: AdoptionEdit) =>
     update((old) => {
       const page = old.pages[id];
@@ -147,7 +145,6 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     answered,
     open,
     attach,
-    changeEdit,
     clearEdit,
     clearProfileEdit: (id: string) => clearFields(id, "profileEdit"),
     clearDesignFields: (id: string) => clearFields(id, "designFields"),

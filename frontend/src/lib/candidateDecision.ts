@@ -17,7 +17,6 @@ import {
   WorkDecisionScopeSchema,
   type AdoptionInboxEntry,
   type DeliveryOutcome,
-  type AdoptionEdit,
 } from "./schemas";
 
 const Kind = {
@@ -148,19 +147,6 @@ function cardTone(
 }
 
 export type RevisionItems = ReturnType<typeof ProseRevisionItemsSchema.parse>;
-
-export function validEdit(draft: AdoptionEdit, items: RevisionItems | null) {
-  if (typeof draft === "string") return draft.trim() !== "";
-  return draft.every((item) => {
-    const original = items?.find((value) => value.item_id === item.item_id);
-    if (original?.operation === Mode.replace_text)
-      return item.body.trim() !== "" && !/[\r\n]/.test(item.body);
-    return (
-      item.body.trim() !== "" ||
-      (original?.operation === Mode.replace_range && /^[\r\n]+$/.test(original.before))
-    );
-  });
-}
 
 export function changeLabel(item: RevisionItems[number] | undefined, index: number) {
   const textOnly = item?.operation === Mode.replace_text;

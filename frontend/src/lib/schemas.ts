@@ -56,7 +56,6 @@ export const EditedProseItemSchema = z.object({
 });
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
-export type AuthorEdit = { edited_content: string } | { edited_items: EditedProseItem[] };
 export const AdoptionPreviewSchema = z.object({ preview: z.string() });
 export const MaterialBasisSchema = z.array(
   z.object({
