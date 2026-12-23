@@ -118,14 +118,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "共享实际来源和裁决，版本归组不改变原件或采纳状态。"
   def inbox_projection(entries, occupied \\ MapSet.new(), submissions \\ %{}) do
-    versions = Enum.map(entries, &CandidateVersion.from_entry/1)
-
-    focus =
-      Map.new(versions, fn version ->
-        {CandidateVersion.ref(version), %{comparison: nil}}
-      end)
-
-    lineage = CandidateLineage.build(versions, submissions, focus)
+    {versions, lineage} = delivery_lineage(entries, submissions)
 
     {pending, resolved} =
       Enum.zip_with(versions, entries, fn version, entry ->
@@ -141,6 +134,12 @@ defmodule NovelPersistence.AdoptionRepository do
       |> Enum.split_with(&AuthorActionInput.pending_delivery?/1)
 
     %{deliveries: pending ++ resolved}
+  end
+
+  defp delivery_lineage(entries, submissions) do
+    versions = Enum.map(entries, &CandidateVersion.from_entry/1)
+    focus = Map.new(versions, &{CandidateVersion.ref(&1), %{comparison: nil}})
+    {versions, CandidateLineage.build(versions, submissions, focus)}
   end
 
   defp occupied_reference?(entry, targets_or_work) do
@@ -243,8 +242,19 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "Read the actual delivered original, regardless of its later disposition. This is not a write grant."
   def delivery_original(work_id, artifact_id) do
-    case candidate_record(work_id, artifact_id) do
+    records = delivery_records(work_id)
+
+    case candidate_record(work_id, artifact_id, records) do
       {_, %{"payload" => payload} = entry} when is_map(payload) ->
+        {_versions, lineage} =
+          delivery_lineage(
+            Enum.map(records, &elem(&1, 1)),
+            InteractionRepo.reconsideration_submissions(work_id)
+          )
+
+        # 复用历史展示的已核实来路；只核选中原件的现行写入资格。
+        entry = CandidateLineage.describe(lineage, CandidateVersion.from_entry(entry), entry)
+
         [entry] =
           [entry]
           |> project_creative_reviews(work_id)
@@ -506,9 +516,8 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp candidate_record(work_id, artifact_id) do
-    work_id
-    |> delivery_records()
+  defp candidate_record(work_id, artifact_id, records \\ nil) do
+    (records || delivery_records(work_id))
     |> Enum.filter(fn {_row, entry} -> entry["artifact_id"] == artifact_id end)
     |> project_revision_targets(work_id)
     |> List.first()

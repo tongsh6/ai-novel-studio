@@ -4480,6 +4480,18 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{"chapters" => ^expected} =
              NovelDomain.OutlineProposal.volume_plan(revised["payload"])
 
+    assert %{observation: %{status: "ok", content: %{"facts" => facts}}} =
+             NovelApplication.AgentTools.execute(
+               "read_delivery",
+               %{"candidate_ref" => "artifact:" <> revised["artifact_id"]},
+               "read-volume-source",
+               %{work_id: work.id, session_id: run.session_id, turn_id: "volume-source-check"}
+             )
+
+    assert Enum.any?(facts, fn fact ->
+             get_in(fact, ["data", "revision_source"]) == revised["revision_source"]
+           end)
+
     assert {:ok, %{main_outline: ^blank}} = WorkArchiveRepo.outline_snapshot(work.id)
 
     assert [%{"eligible_effects" => [], "payload" => original}] =

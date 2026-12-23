@@ -2067,6 +2067,17 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert revised["revision_source"]["artifact_ref"] == ref
     assert revised["payload"]["material_basis"] == [independent]
     assert original["payload"] == first["payload"]
+
+    %{observation: %{status: "ok"} = read} =
+      NovelApplication.AgentTools.execute(
+        "read_delivery",
+        %{"candidate_ref" => "artifact:" <> revised["artifact_id"]},
+        "read-revision-source",
+        %{work_id: work, session_id: session, turn_id: "source-check"}
+      )
+
+    assert read.content["revision_source"] == revised["revision_source"]
+    refute Map.has_key?(read.content, "discussion_source")
     refute Enum.any?(original["eligible_effects"], &(&1["action_type"] == "accept"))
     assert WorkDecisionRepo.find(work, changed) == nil
   end

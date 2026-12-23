@@ -592,7 +592,7 @@ defmodule NovelApplication.ProseInput do
       name: "read_delivery",
       schema_version: "read_delivery/v1",
       description:
-        "按需定位或只读实际交付原稿及内部试稿。未知原件编号时用非空 query 查本书历史交付，结果仅为定位线索，不证明已读原稿或作者选稿；再用实际 candidate_ref 读取。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。fulfilled_by 是应用核实后来真实提交已满足整份原稿的全部效果后记录的来源，不代表作者确认过该原稿，不得重复执行或要求再次确认。核对作品概况稿与当前正式作品资料的关系时，另用 read_archive(facet=profile) 读取当前值；历史原稿和版本号不能替代当前资料。正文修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
+        "按需定位或只读实际交付原稿及内部试稿。未知原件编号时用非空 query 查本书历史交付，结果仅为定位线索，不证明已读原稿或作者选稿；再用实际 candidate_ref 读取。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。revision_source 是核实的真实上一稿，discussion_source 是讨论起点，comparison_source 只提示可对照；这些关系不授写权或证明同一事项已解决，不按同名或时间猜测关系。fulfilled_by 是应用核实后来真实提交已满足整份原稿的全部效果后记录的来源，不代表作者确认过该原稿，不得重复执行或要求再次确认。核对作品概况稿与当前正式作品资料的关系时，另用 read_archive(facet=profile) 读取当前值；历史原稿和版本号不能替代当前资料。正文修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
       input_schema: schema
     }
   end
