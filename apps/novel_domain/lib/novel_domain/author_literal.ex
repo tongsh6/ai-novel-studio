@@ -15,6 +15,9 @@ defmodule NovelDomain.AuthorLiteral do
 
   def artifact_types, do: Map.keys(@contracts) |> Enum.sort()
 
+  @doc "各类原文字段与操作元数据由同一业务契约提供。"
+  def fields(type), do: Map.fetch!(@contracts, type)
+
   @doc "The same current fields drive tool admission; routing metadata cannot supply author text."
   def materialize(type, metadata, fields, text)
       when is_map(metadata) and is_map(fields) and is_binary(text) do

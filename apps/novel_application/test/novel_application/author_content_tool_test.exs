@@ -48,6 +48,59 @@ defmodule NovelApplication.AuthorContentToolTest do
     }
   end
 
+  test "人物原文登记实际声明与业务字段一致，路由元数据不混入原文" do
+    text = "原样登记这四项到正式人物档案，不要扩写：姓名：阿禾；身份：卖药人；叙事角色：主角；简介：父亲三年前入山失踪。"
+
+    input =
+      args(
+        "character_seed",
+        %{
+          "name" => %{"quote" => "阿禾"},
+          "role" => %{"quote" => "卖药人"},
+          "summary" => %{"quote" => "父亲三年前入山失踪。"}
+        },
+        %{"narrative_role" => "PROTAGONIST"}
+      )
+      |> Map.put("registration_request", %{"source_ref" => @ref, "quote" => "原样登记这四项到正式人物档案"})
+
+    spec = AgentTools.specs()
+    call = %{name: "register_author_content", arguments: input}
+    assert :ok = NovelCommon.Contracts.ToolArgumentSchema.validate(call, spec)
+
+    invalid = %{call | arguments: put_in(input, ["payload", "mode"], "create")}
+    assert {:error, issues} = NovelCommon.Contracts.ToolArgumentSchema.validate(invalid, spec)
+
+    assert Enum.any?(
+             issues,
+             &(&1["path"] == ["payload", "mode"] and &1["rule"] == "additionalProperties")
+           )
+
+    invalid = %{
+      call
+      | arguments: put_in(input, ["source_fields", "narrative_role"], %{"quote" => "主角"})
+    }
+
+    assert {:error, _} = NovelCommon.Contracts.ToolArgumentSchema.validate(invalid, spec)
+
+    assert {:ok, payload, proof} =
+             AuthorContentTool.materialize(
+               Map.delete(input, "registration_request"),
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+
+    assert payload == %{
+             "name" => "阿禾",
+             "role" => "卖药人",
+             "narrative_role" => "PROTAGONIST",
+             "summary" => "父亲三年前入山失踪。"
+           }
+
+    assert :ok = AuthorLiteral.verify(payload, text, proof)
+  end
+
   test "全书规划保留作者数字原文，非法或混入未声明字段的提案不交付" do
     text = "我打算写3卷。"
     input = args("work_profile", %{"planned_volumes" => %{"quote" => "3"}}, %{})
