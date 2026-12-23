@@ -184,7 +184,7 @@ defmodule NovelApplication.AgentTools do
       OutlineTool.spec(can_confirm, state),
       OutlineTool.working_spec(),
       StructureTool.spec(),
-      CharacterProposal.spec(),
+      CharacterProposal.spec(can_wait and Map.get(state, :open_questions, []) == []),
       %{
         name: "propose_world_setting",
         schema_version: "propose_world_setting/v2",
@@ -407,10 +407,18 @@ defmodule NovelApplication.AgentTools do
   # 按整个回复预先核对，等待不能因调用的排列顺序而纳入尚未回传的新题。
   def question_count(calls) do
     Enum.count(calls, fn
-      %{name: "ask_author"} -> true
-      %{name: "propose_outline", arguments: %{"volume_plan" => %{"after_answer" => _}}} -> true
-      %{name: "propose_prose", arguments: %{"request_confirmation" => true}} -> true
-      _ -> false
+      %{name: "ask_author"} ->
+        true
+
+      %{name: "propose_outline", arguments: %{"volume_plan" => %{"after_answer" => _}}} ->
+        true
+
+      %{name: name, arguments: %{"request_confirmation" => true}}
+      when name in ["propose_prose", "propose_character"] ->
+        true
+
+      _ ->
+        false
     end)
   end
 
@@ -496,7 +504,22 @@ defmodule NovelApplication.AgentTools do
         exec_propose_structure(args, call_id, context)
 
       "propose_character" ->
-        exec_material_proposal("character_seed", args, call_id, context)
+        case NovelApplication.QuestionInput.confirmation_intent(args) do
+          {:ok, input, nil} ->
+            exec_material_proposal("character_seed", input, call_id, context)
+
+          {:ok, input, mode} ->
+            confirm_delivery(context, call_id, mode, fn ->
+              exec_material_proposal("character_seed", input, call_id, context)
+            end)
+
+          {:error, reason} ->
+            error_result(
+              call_id,
+              "请明确本次是只交稿（request_confirmation=false），还是随稿提问（true，并填写 after_answer）。",
+              reason
+            )
+        end
 
       "propose_world_setting" ->
         exec_material_proposal("world_setting", args, call_id, context)
@@ -1263,13 +1286,13 @@ defmodule NovelApplication.AgentTools do
               "summary" =>
                 cond do
                   args["mode"] == "format_only" ->
-                    "已生成候选「#{title}」，应用已计算排版预览；作者可采纳或舍弃，尚未写入正文。"
+                    "「#{title}」的排版预览已交付，尚未写入正文。若需要作者正式决定，请通过统一问答或明确原话办理。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
                     "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
-                    "已生成候选「#{title}」，提交时为待采纳。此回执只证明交稿。后续请用 read_archive 的 pending 核对原件和重议原因。"
+                    "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要要求作者另行点击采纳。原件按需回读。"
                 end
             }
           },
@@ -1346,7 +1369,7 @@ defmodule NovelApplication.AgentTools do
           "artifact_id" => id,
           "artifact_type" => entry["artifact_type"],
           "pending" => true,
-          "summary" => "同一作者目标下，该完整方案及实际判断依据已形成待采纳候选；复用原件，不重复生成或采纳。"
+          "summary" => "同一作者目标下已交付相同材料及完整依据，复用原件，本次没有新增交付或确认题。若需要决定，先读取该真实原件并按统一问答办理，不重交。"
         }
       }
     }

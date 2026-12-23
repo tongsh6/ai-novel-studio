@@ -321,7 +321,12 @@ defmodule NovelApplication.AdoptionServiceTest do
         call = %{
           id: "late-letter",
           name: "propose_character",
-          arguments: %{"name" => "阿芦", "summary" => "每天搭船送信。", "used_materials" => []}
+          arguments: %{
+            "name" => "阿芦",
+            "summary" => "每天搭船送信。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          }
         }
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -402,7 +407,12 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "call-c1",
                  name: "propose_character",
-                 arguments: %{"name" => "舍弃角色", "summary" => "不会入库", "used_materials" => []}
+                 arguments: %{
+                   "name" => "舍弃角色",
+                   "summary" => "不会入库",
+                   "used_materials" => [],
+                   "request_confirmation" => false
+                 }
                }
              ]
            }}
@@ -500,7 +510,12 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "candidate-a",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "第一版人物", "used_materials" => []}
+                 arguments: %{
+                   "name" => "沈砚",
+                   "summary" => "第一版人物",
+                   "used_materials" => [],
+                   "request_confirmation" => false
+                 }
                }
              ]
            }}
@@ -521,7 +536,12 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "candidate-b",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "第二版人物", "used_materials" => []}
+                 arguments: %{
+                   "name" => "沈砚",
+                   "summary" => "第二版人物",
+                   "used_materials" => [],
+                   "request_confirmation" => false
+                 }
                }
              ]
            }}

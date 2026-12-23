@@ -238,7 +238,12 @@ defmodule NovelApplication.SessionHistoryTest do
     proposal =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "summary" => "第二版", "used_materials" => []},
+        %{
+          "name" => "沈砚",
+          "summary" => "第二版",
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "candidate",
         %{work_id: "work-1", turn_id: "turn-1"}
       )
@@ -246,7 +251,12 @@ defmodule NovelApplication.SessionHistoryTest do
     proposal_call =
       RequestIR.tool_call_block(
         "propose_character",
-        %{"name" => "沈砚", "summary" => "第二版", "used_materials" => []},
+        %{
+          "name" => "沈砚",
+          "summary" => "第二版",
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "candidate"
       )
 
@@ -299,7 +309,12 @@ defmodule NovelApplication.SessionHistoryTest do
     result =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "summary" => "原话：ref 与 UUID", "used_materials" => []},
+        %{
+          "name" => "沈砚",
+          "summary" => "原话：ref 与 UUID",
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "candidate-call",
         %{work_id: "work-1", turn_id: "turn-1"}
       )
@@ -356,7 +371,12 @@ defmodule NovelApplication.SessionHistoryTest do
       parent_turn_ref: "turn-a"
     }
 
-    args = %{"name" => "沈砚", "summary" => "35岁", "used_materials" => []}
+    args = %{
+      "name" => "沈砚",
+      "summary" => "35岁",
+      "used_materials" => [],
+      "request_confirmation" => false
+    }
 
     proposal =
       AgentTools.execute("propose_character", args, "proposal", %{
@@ -861,7 +881,12 @@ defmodule NovelApplication.SessionHistoryTest do
       assert Enum.all?(Map.values(first["versions"]), &String.contains?(Jason.encode!(wire), &1))
     end
 
-    args = %{"name" => "新角色", "summary" => "未采纳构想", "used_materials" => []}
+    args = %{
+      "name" => "新角色",
+      "summary" => "未采纳构想",
+      "used_materials" => [],
+      "request_confirmation" => false
+    }
 
     context = %{
       work_id: run.work_id,
@@ -972,7 +997,12 @@ defmodule NovelApplication.SessionHistoryTest do
     proposal =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "新角色", "summary" => "新方案", "used_materials" => []},
+        %{
+          "name" => "新角色",
+          "summary" => "新方案",
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "proposal",
         context
       )
@@ -1035,7 +1065,13 @@ defmodule NovelApplication.SessionHistoryTest do
       actual_request: actual
     }
 
-    args = %{"name" => "甲", "summary" => "一个尚未确认的构想", "used_materials" => []}
+    args = %{
+      "name" => "甲",
+      "summary" => "一个尚未确认的构想",
+      "used_materials" => [],
+      "request_confirmation" => false
+    }
+
     first = AgentTools.execute("propose_character", args, "first-proposal", context)
     assert first.observation.content["status"] == "tentative_created"
     id = first.artifact["artifact_id"]

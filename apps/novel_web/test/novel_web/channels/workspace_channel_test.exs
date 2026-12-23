@@ -281,7 +281,12 @@ defmodule NovelWeb.WorkspaceChannelTest do
                    %{
                      id: "obsolete-proposal",
                      name: "propose_character",
-                     arguments: %{"name" => "过期人物", "summary" => "不应被执行", "used_materials" => []}
+                     arguments: %{
+                       "name" => "过期人物",
+                       "summary" => "不应被执行",
+                       "used_materials" => [],
+                       "request_confirmation" => false
+                     }
                    }
                  ]
                }}

@@ -196,6 +196,7 @@ defmodule NovelApplication.AuthorContentToolTest do
         "propose_character",
         %{
           "name" => "生成",
+          "request_confirmation" => false,
           "origin" => "author_verbatim",
           "author_source" => %{"version" => 1},
           "used_materials" => []

@@ -7,6 +7,86 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
   alias NovelDomain.Outline
   alias NovelPersistence.CreativeMaterialRepo
 
+  test "an existing waiting question does not advertise a second formal confirmation group" do
+    alias NovelApplication.QuestionInput
+    alias NovelCommon.Contracts.ToolArgumentSchema
+
+    refs = ["artifact:first", "artifact:second"]
+    wait = QuestionInput.spec(refs, true)
+    busy = QuestionInput.spec(refs, false)
+    refute Map.has_key?(busy.input_schema["properties"], "confirmation_mode")
+
+    call = fn args -> %{name: "ask_author", arguments: args} end
+
+    valid = %{
+      "mode" => "ask_and_wait",
+      "delivery" => "unchanged",
+      "question" => "分别确认两份资料",
+      "confirmation_mode" => "each",
+      "material_refs" => refs,
+      "after_answer" => "continue"
+    }
+
+    assert :ok = ToolArgumentSchema.validate(call.(valid), [wait])
+    register = valid |> Map.put("mode", "register") |> Map.delete("after_answer")
+    assert {:error, _} = ToolArgumentSchema.validate(call.(register), [wait])
+    assert {:error, _} = ToolArgumentSchema.validate(call.(register), [busy])
+
+    assert {:error, _} =
+             ToolArgumentSchema.validate(call.(Map.put(valid, "delivery", "preview")), [wait])
+
+    ordinary = Map.delete(register, "confirmation_mode")
+    assert :ok = ToolArgumentSchema.validate(call.(ordinary), [busy])
+  end
+
+  test "a single person delivery requests the same confirmation as prose without creating a second artifact" do
+    alias NovelApplication.AgentTools
+    context = %{work_id: "work", turn_id: "turn"}
+    args = %{"name" => "陈九", "profile_for" => "new", "used_materials" => []}
+
+    direct =
+      AgentTools.execute(
+        "propose_character",
+        Map.put(args, "request_confirmation", false),
+        "deliver",
+        context
+      )
+
+    assert direct.question == nil
+    assert direct.observation.content["summary"] =~ "未登记确认题"
+    assert direct.artifact["payload"]["name"] == "陈九"
+
+    wanted = Map.merge(args, %{"request_confirmation" => true, "after_answer" => "finish"})
+    result = AgentTools.execute("propose_character", wanted, "confirm", context)
+    ref = "artifact:" <> result.artifact["artifact_id"]
+    assert result.observation.status == "ok"
+    assert result.question["material_refs"] == [ref]
+    assert result.question["confirmation_order"] == [ref]
+    assert result.observation.content["confirmation"] == "registered"
+    assert result.observation.content["production_write_performed"] == false
+
+    assert hd(result.question["options"])["candidate_effect"]["target_ref"] ==
+             result.artifact["artifact_id"]
+
+    refute Map.has_key?(result.artifact["payload"], "request_confirmation")
+    refute Map.has_key?(result.artifact["payload"], "after_answer")
+
+    invalid = AgentTools.execute("propose_character", args, "missing-choice", context)
+    assert invalid.artifact == nil
+    assert invalid.observation.content["error_code"] == "invalid_delivery_confirmation"
+
+    busy =
+      AgentTools.execute(
+        "propose_character",
+        wanted,
+        "busy",
+        Map.put(context, :open_questions, [%{}])
+      )
+
+    assert busy.artifact == nil
+    assert busy.observation.content["error_code"] == "confirmation_unavailable"
+  end
+
   @run %{
     work_id: "work",
     workspace_id: "work",
@@ -452,7 +532,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     create =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "used_materials" => []},
+        %{"name" => "沈砚", "used_materials" => [], "request_confirmation" => false},
         "new",
         context
       )
@@ -466,7 +546,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     wrong =
       AgentTools.execute(
         "propose_character",
-        %{"name" => "沈砚", "character_id" => "invented", "used_materials" => []},
+        %{
+          "name" => "沈砚",
+          "character_id" => "invented",
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "old",
         context
       )
@@ -478,6 +563,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
         "propose_character",
         %{
           "summary" => "修订",
+          "request_confirmation" => false,
           "used_materials" => [],
           "revision" => %{
             "observation_ref" => "observation:missing",
@@ -507,7 +593,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     context = %{work_id: "work", turn_id: "turn"}
 
     for {tool, payload} <- [
-          {"propose_character", %{"name" => "陆远", "summary" => "离乡多年的船匠"}},
+          {"propose_character",
+           %{"name" => "陆远", "summary" => "离乡多年的船匠", "request_confirmation" => false}},
           {"propose_world_setting",
            %{"title" => "送桨", "content" => "下葬前把船桨挂在门外。", "category" => "world_rule"}}
         ] do

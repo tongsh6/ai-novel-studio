@@ -1190,7 +1190,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       proposal =
         AgentTools.execute(
           "propose_character",
-          Map.put(args, "used_materials", []),
+          Map.merge(args, %{"used_materials" => [], "request_confirmation" => false}),
           ID.unique("call"),
           %{
             work_id: work.id,

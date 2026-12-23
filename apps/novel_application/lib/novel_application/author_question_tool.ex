@@ -50,7 +50,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       not valid_replies?(replies) ->
         {:error, :invalid_question_replies, "replies 每项用 answer 提供一个能直接回答题干的选项。写法的影响另填 effect。"}
 
-      args["confirm_separately"] == true ->
+      args["confirmation_mode"] == "each" ->
         character_questions(args, call_id, link, context)
 
       true ->
@@ -99,7 +99,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     refs = args["material_refs"]
     delivered = SessionHistory.current_goal_proposals(context.actual_request)
 
-    with [_, _ | _] <- refs,
+    with [_ | _] <- refs,
          true <-
            Enum.uniq(refs) == refs and context.open_questions == [] and
              is_nil(link["later_ref"]) and not QuestionInput.preview?(args) and
@@ -155,7 +155,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     else
       _ ->
         {:error, :question_material_unavailable,
-         "请先交齐本次新人物，按序引用不同的实际原件。用一次 ask_and_wait，省略 replies。试读、补问和互斥写法不适用逐人确认。"}
+         "未登记确认题，已交付原件不受影响。请引用本次一份或多份实际新人物资料，用 ask_and_wait、confirmation_mode=each，省略 replies。试读或互斥写法请用普通问答，不要重交或要求作者点击原稿采纳。"}
     end
   end
 
@@ -202,6 +202,17 @@ defmodule NovelApplication.AuthorQuestionTool do
       "question" => question_text(options, accept["label"]),
       "options" => options
     }
+
+    # 新人物现有类型化手改和逐项事务同样覆盖一份资料；模型不需要指定分组。
+    question =
+      if art["artifact_type"] == "character_seed" and art["payload"]["mode"] == "create" do
+        Map.merge(question, %{
+          "confirmation_ref" => ref,
+          "confirmation_order" => [material]
+        })
+      else
+        question
+      end
 
     result
     |> Map.put(:question, question)

@@ -28,6 +28,58 @@ defmodule NovelApplication.QuestionInput do
 
   def valid_wait?(_), do: false
 
+  # 创作交付的确认意图与领域数据分离。正文和其他交付使用同一条件。
+  def confirmation_fields(can_confirm) do
+    request = %{
+      "type" => "boolean",
+      "description" =>
+        if(can_confirm,
+          do: "false 只交稿供作者阅读或修改；true 随本稿产生统一确认题，填写 after_answer。不存在另行点击采纳的操作。",
+          else: "当前不能新增等待，只交稿供读，填 false。"
+        )
+    }
+
+    if can_confirm do
+      %{"request_confirmation" => request, "after_answer" => QuestionWait.after_answer_schema()}
+    else
+      %{"request_confirmation" => Map.put(request, "enum", [false])}
+    end
+  end
+
+  def confirmation_choices(can_confirm) do
+    direct = %{
+      "properties" => %{"request_confirmation" => %{"enum" => [false]}},
+      "required" => ["request_confirmation"],
+      "not" => %{"required" => ["after_answer"]}
+    }
+
+    confirm = %{
+      "properties" => %{"request_confirmation" => %{"enum" => [true]}},
+      "required" => ["request_confirmation", "after_answer"]
+    }
+
+    if can_confirm, do: [direct, confirm], else: [direct]
+  end
+
+  def with_confirmation(schema, can_confirm) do
+    schema
+    |> Map.update!("properties", &Map.merge(&1, confirmation_fields(can_confirm)))
+    |> Map.update!("required", &(&1 ++ ["request_confirmation"]))
+    |> Map.put("oneOf", confirmation_choices(can_confirm))
+  end
+
+  def confirmation_intent(%{"request_confirmation" => false} = args)
+      when not is_map_key(args, "after_answer"),
+      do: {:ok, Map.delete(args, "request_confirmation"), nil}
+
+  def confirmation_intent(%{"request_confirmation" => true, "after_answer" => mode} = args) do
+    if QuestionWait.valid_mode?(mode),
+      do: {:ok, Map.drop(args, ["request_confirmation", "after_answer"]), mode},
+      else: {:error, :invalid_delivery_confirmation}
+  end
+
+  def confirmation_intent(_), do: {:error, :invalid_delivery_confirmation}
+
   # 历史交付记录不是当前待决定的证明。排除已决项。实际执行还会按原件复核版本和动作。
   def supply(request, receipts, resolved, can_wait) do
     from_receipts = for r <- receipts, r.artifact_ref not in resolved, do: r.artifact_ref
@@ -76,10 +128,16 @@ defmodule NovelApplication.QuestionInput do
 
   def spec(refs, can_wait) do
     candidate_help =
-      if refs == [],
-        do: "需对待定稿件发题时先查 pending 或取得本次交付回执。",
-        else:
-          "同组新人物逐人确认入档用一次 ask_and_wait，confirm_separately=true，material_refs 按序列全组，省略 replies。其他稿件用 material_refs 附稿。要让作者点选或手写答复即正式采用或舍弃，须在 replies 中为相应稿件提供 candidate_effect。仅附稿可以讨论，不能承诺直接生效。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+      cond do
+        refs == [] ->
+          "需要引用已交付稿件时先核对真实原件。"
+
+        not can_wait ->
+          "已有等待。本次只能登记尚需讨论的独立问题，不重新登记正式确认，不抢占当前问题。"
+
+        true ->
+          "对一份或多份已交付的新人物资料需确认时，ask_and_wait，confirmation_mode=each，material_refs 按实际独立事项顺序，省略 replies。已经随稿登记确认题时不重问。其他类型稿件用 material_refs 附稿。要让作者点选或手写答复即正式采用或舍弃，须在 replies 中为相应稿件提供 candidate_effect。仅附稿可以讨论，不能承诺直接生效。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+      end
 
     properties = %{
       "mode" => %{
@@ -110,9 +168,10 @@ defmodule NovelApplication.QuestionInput do
         do: properties,
         else:
           properties
-          |> Map.put("confirm_separately", %{
-            "type" => "boolean",
-            "description" => "本次已交付的多名新人物逐人确认、确认即入档。互斥选稿、试读、一般提问均省略。"
+          |> Map.put("confirmation_mode", %{
+            "type" => "string",
+            "enum" => ["each"],
+            "description" => "对本次已交付的一份或多份新人物资料分别确认；普通讨论、试读及互斥选稿省略。"
           })
           |> Map.put("material_refs", %{
             "type" => "array",
@@ -131,7 +190,7 @@ defmodule NovelApplication.QuestionInput do
 
     %{
       name: @name,
-      schema_version: "ask_author/v8",
+      schema_version: "ask_author/v9",
       description:
         "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。重提原事项带已读 later_ref。" <>
           mode_help(can_wait) <> candidate_help,
@@ -147,21 +206,41 @@ defmodule NovelApplication.QuestionInput do
 
   defp wait_schema(schema, false) do
     schema
-    |> update_in(["properties"], &Map.delete(&1, "after_answer"))
+    |> update_in(["properties"], &Map.drop(&1, ["after_answer", "confirmation_mode"]))
     |> put_in(["properties", "mode"], %{"type" => "string", "enum" => [@register]})
   end
 
   defp wait_schema(schema, true) do
-    Map.put(schema, "oneOf", [
+    normal = [
       %{
         "properties" => %{"mode" => %{"enum" => [@register]}},
-        "not" => %{"required" => ["after_answer"]}
+        "not" => %{
+          "anyOf" => [%{"required" => ["after_answer"]}, %{"required" => ["confirmation_mode"]}]
+        }
       },
       %{
         "properties" => %{"mode" => %{"enum" => [@immediate]}},
-        "required" => ["after_answer"]
+        "required" => ["after_answer"],
+        "not" => %{"required" => ["confirmation_mode"]}
       }
-    ])
+    ]
+
+    confirmation = %{
+      "properties" => %{
+        "mode" => %{"enum" => [@immediate]},
+        "delivery" => %{"enum" => ["unchanged"]},
+        "replies" => %{"maxItems" => 0}
+      },
+      "required" => ["confirmation_mode", "material_refs", "after_answer"],
+      "not" => %{"required" => ["later_ref"]}
+    }
+
+    choices =
+      if Map.has_key?(schema["properties"], "confirmation_mode"),
+        do: normal ++ [confirmation],
+        else: normal
+
+    Map.put(schema, "oneOf", choices)
   end
 
   defp replies_schema(refs) do

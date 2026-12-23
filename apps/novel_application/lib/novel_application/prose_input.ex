@@ -303,8 +303,10 @@ defmodule NovelApplication.ProseInput do
     draft_modes = Enum.filter(schema["properties"]["mode"]["enum"], &(&1 in @draft_modes))
     purposes = if draft_modes == [], do: ["deliver"], else: ["deliver", "draft"]
 
-    fields = %{
-      "purpose" => %{
+    fields =
+      NovelApplication.QuestionInput.confirmation_fields(can_confirm)
+      |> put_in(["request_confirmation", "description"], delivery_help(can_confirm))
+      |> Map.put("purpose", %{
         "type" => "string",
         "enum" => purposes,
         "description" =>
@@ -312,45 +314,17 @@ defmodule NovelApplication.ProseInput do
             do: "此操作只能交付。",
             else: "deliver 交给作者。draft 只在内部准备正文，不传 request_confirmation 或 after_answer，不让作者选择。"
           )
-      },
-      "request_confirmation" => %{
-        "type" => "boolean",
-        "description" => delivery_help(can_confirm)
-      }
-    }
+      })
 
     schema =
       schema
       |> Map.update!("properties", &Map.merge(&1, fields))
       |> Map.update!("required", &(&1 ++ ["purpose"]))
 
-    direct = %{
-      "properties" => %{
-        "purpose" => %{"enum" => ["deliver"]},
-        "request_confirmation" => %{"enum" => [false]}
-      },
-      "required" => ["request_confirmation"],
-      "not" => %{"required" => ["after_answer"]}
-    }
-
-    confirm = %{
-      "properties" => %{
-        "purpose" => %{"enum" => ["deliver"]},
-        "request_confirmation" => %{"enum" => [true]}
-      },
-      "required" => ["request_confirmation", "after_answer"]
-    }
-
-    {schema, choices} =
-      if can_confirm do
-        {put_in(
-           schema,
-           ["properties", "after_answer"],
-           NovelApplication.QuestionWait.after_answer_schema()
-         ), [direct, confirm]}
-      else
-        {put_in(schema, ["properties", "request_confirmation", "enum"], [false]), [direct]}
-      end
+    choices =
+      Enum.map(NovelApplication.QuestionInput.confirmation_choices(can_confirm), fn choice ->
+        put_in(choice, ["properties", "purpose"], %{"enum" => ["deliver"]})
+      end)
 
     if draft_modes == [] do
       schema
@@ -479,16 +453,11 @@ defmodule NovelApplication.ProseInput do
        do: {:draft, Map.delete(args, "purpose")}
 
   # 交稿选择只控制本次对话，不能混入稿件内容或成为写入权限。
-  defp delivery(%{"purpose" => "deliver", "request_confirmation" => false} = args)
-       when not is_map_key(args, "after_answer"),
-       do: {:ok, Map.drop(args, @delivery_fields), nil}
-
-  defp delivery(
-         %{"purpose" => "deliver", "request_confirmation" => true, "after_answer" => mode} = args
-       ) do
-    if NovelApplication.QuestionWait.valid_mode?(mode),
-      do: {:ok, Map.drop(args, @delivery_fields), mode},
-      else: invalid_delivery()
+  defp delivery(%{"purpose" => "deliver"} = args) do
+    case NovelApplication.QuestionInput.confirmation_intent(Map.delete(args, "purpose")) do
+      {:ok, _, _} = result -> result
+      {:error, _} -> invalid_delivery()
+    end
   end
 
   defp delivery(_), do: invalid_delivery()

@@ -34,6 +34,62 @@ defmodule NovelApplication.AuthoringAgentTest do
     %{work: work}
   end
 
+  test "single character delivery opens one real question and applies the edited profile exactly once",
+       %{work: work} do
+    Stub.set_handler(fn _ir ->
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             id: "single-character",
+             name: "propose_character",
+             arguments: %{
+               "profile_for" => "new",
+               "name" => "陈九",
+               "role" => "卖药人",
+               "used_materials" => [],
+               "request_confirmation" => true,
+               "after_answer" => "finish"
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "拟一下陈九的资料，先让我确认再入档。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => question}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert WorkArchiveService.characters(work.id) == []
+    assert question["confirmation_order"] == question["material_refs"]
+    accept = hd(question["options"])
+    original = accept["candidate_effect"]
+
+    assert {:error, :adoption_action_unavailable} =
+             NovelApplication.AdoptionService.handle_action(work.id, started.session_id, original)
+
+    edit = %{"name" => "陈时", "summary" => "走街串巷。"}
+
+    input =
+      Map.merge(reply_to(question, "single-author-confirm", accept["label"]), %{
+        action_id: "choice:#{question["question_ref"]}:1",
+        candidate_ref: accept["value"],
+        profile_edit: edit
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+    await_idle(scope)
+
+    assert [%{name: "陈时", role: "卖药人", summary: "走街串巷。"}] =
+             WorkArchiveService.characters(work.id)
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+    assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
+  end
+
   test "completes plain conversation turn and persists canonical history", %{work: work} do
     Stub.set_handler(fn _ir ->
       {:ok, %{content: "我们可以先定下主角的处境。", tool_calls: []}}
@@ -146,7 +202,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "before-repeat",
                  name: "propose_character",
-                 arguments: %{"name" => "沈砚", "summary" => "已交付候选", "used_materials" => []}
+                 arguments: %{
+                   "name" => "沈砚",
+                   "summary" => "已交付候选",
+                   "used_materials" => [],
+                   "request_confirmation" => false
+                 }
                }
              ]
            }}
@@ -694,7 +755,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "unrequested",
                  name: "propose_character",
-                 arguments: %{"name" => "船家", "summary" => "住在渡口。", "used_materials" => []}
+                 arguments: %{
+                   "name" => "船家",
+                   "summary" => "住在渡口。",
+                   "used_materials" => [],
+                   "request_confirmation" => false
+                 }
                },
                %{
                  id: "preview-draft",
@@ -4411,6 +4477,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 name: "propose_character",
                 arguments: %{
                   "profile_for" => person,
+                  "request_confirmation" => false,
                   "used_materials" => materials,
                   "name" => name,
                   "role" => role,
@@ -4450,7 +4517,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             immediate(ask_call("people", "这两人要入档吗？"), "finish")
             |> update_in(
               [:arguments],
-              &Map.merge(&1, %{"material_refs" => refs, "confirm_separately" => true})
+              &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
             )
 
           {:ok, %{content: "", tool_calls: [ask]}}
@@ -5841,6 +5908,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                      name: "propose_character",
                      arguments: %{
                        "name" => "过期内容",
+                       "request_confirmation" => false,
                        "summary" => "有效但已过期的提案",
                        "used_materials" => []
                      }
@@ -5925,7 +5993,12 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                id: "call-history-proposal",
                name: "propose_character",
-               arguments: %{"name" => "沈砚", "summary" => "已经交付的暂定人物", "used_materials" => []}
+               arguments: %{
+                 "name" => "沈砚",
+                 "summary" => "已经交付的暂定人物",
+                 "used_materials" => [],
+                 "request_confirmation" => false
+               }
              }
            ]
          }}
@@ -6062,6 +6135,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "propose_character",
                  arguments: %{
                    "name" => "不能执行的旧候选",
+                   "request_confirmation" => false,
                    "summary" => "有效但已过期的提案",
                    "used_materials" => []
                  }
@@ -6162,7 +6236,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                  %{
                    id: "stale-call",
                    name: "propose_character",
-                   arguments: %{"name" => "旧目标", "summary" => "有效但已过期的提案", "used_materials" => []}
+                   arguments: %{
+                     "name" => "旧目标",
+                     "summary" => "有效但已过期的提案",
+                     "used_materials" => [],
+                     "request_confirmation" => false
+                   }
                  }
                ]
              }}

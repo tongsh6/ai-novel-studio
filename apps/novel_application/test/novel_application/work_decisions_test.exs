@@ -642,7 +642,15 @@ defmodule NovelApplication.WorkDecisionsTest do
         name: "propose_character",
         id: id,
         arguments:
-          Map.merge(%{"revision" => target, "used_materials" => [], "role" => "捕快"}, attrs)
+          Map.merge(
+            %{
+              "revision" => target,
+              "used_materials" => [],
+              "role" => "捕快",
+              "request_confirmation" => false
+            },
+            attrs
+          )
       }
     end
 
@@ -1025,6 +1033,7 @@ defmodule NovelApplication.WorkDecisionsTest do
         arguments: %{
           "name" => "柳娘子",
           "summary" => summary,
+          "request_confirmation" => false,
           "profile_for" => ref,
           "used_materials" => used
         }
@@ -2077,7 +2086,12 @@ defmodule NovelApplication.WorkDecisionsTest do
         %{
           id: "create-" <> name,
           name: "propose_character",
-          arguments: %{"name" => name, "summary" => "渡口的故人", "used_materials" => materials}
+          arguments: %{
+            "name" => name,
+            "summary" => "渡口的故人",
+            "used_materials" => materials,
+            "request_confirmation" => false
+          }
         }
       end
     end
