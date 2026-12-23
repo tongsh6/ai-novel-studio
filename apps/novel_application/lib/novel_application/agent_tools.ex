@@ -1805,7 +1805,7 @@ defmodule NovelApplication.AgentTools do
 
   defp artifact_title("prose_fragment", args) do
     title =
-      args["chapter_title"] || (args["chapter_seq"] && "第#{args["chapter_seq"]}章 正文候选") || "正文候选"
+      args["chapter_title"] || (args["chapter_seq"] && "第#{args["chapter_seq"]}章 正文稿") || "正文稿"
 
     cond do
       args["mode"] == "format_only" -> title <> "（排版方案）"
@@ -1814,15 +1814,15 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp artifact_title("outline", args), do: args["title"] || "大纲规划候选"
-  defp artifact_title("structure", args), do: args["title"] || "作品结构候选"
+  defp artifact_title("outline", args), do: args["title"] || "大纲规划稿"
+  defp artifact_title("structure", args), do: args["title"] || "作品结构稿"
 
   defp artifact_title("character_seed", args),
-    do: get_in(args, ["revision", "target_name"]) || args["name"] || "人物档案候选"
+    do: get_in(args, ["revision", "target_name"]) || args["name"] || "人物资料稿"
 
-  defp artifact_title("world_setting", args), do: args["title"] || "世界观与设定候选"
-  defp artifact_title("work_profile", args), do: args["title"] || "作品概况候选"
-  defp artifact_title(_, args), do: args["title"] || "创作候选"
+  defp artifact_title("world_setting", args), do: args["title"] || "世界观与设定稿"
+  defp artifact_title("work_profile", args), do: args["title"] || "作品概况稿"
+  defp artifact_title(_, args), do: args["title"] || "创作原稿"
 
   defp normalize_args(args) when is_map(args),
     do: Map.new(args, fn {k, v} -> {to_string(k), v} end)

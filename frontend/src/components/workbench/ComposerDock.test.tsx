@@ -316,6 +316,41 @@ describe("ComposerDock live questions", () => {
     expect(setting).toContain(">确认修改<");
     expect(setting).not.toContain("修改章名");
 
+    const workProfile = render(null, false, {
+      ...props,
+      openQuestions: [{ result: single, waiting: true, reply: "" }],
+      draftSources: new Map([
+        [
+          "artifact:draft",
+          {
+            ...sources.get("artifact:draft")!,
+            artifact_type: "work_profile",
+            payload: { planned_volumes: 2, synopsis: "渡口药商。" },
+          },
+        ],
+      ]),
+      manuscripts: {
+        channel: null,
+        workId: "w",
+        controller: {
+          ready: true,
+          error: undefined,
+          pages: { draft: { profileEdit: { planned_volumes: 3 } } },
+          changePage: vi.fn(),
+          open: vi.fn(),
+          attach: vi.fn(),
+          reading: undefined,
+          material: undefined,
+        },
+      },
+    });
+    expect(workProfile).toContain("预计卷数");
+    expect(workProfile).toContain('value="3"');
+    expect(workProfile).toContain("渡口药商。");
+    expect(workProfile).not.toContain(">书名<");
+    expect(workProfile).not.toContain(">笔名<");
+    expect(workProfile).toContain(">确认修改<");
+
     const original = writing();
     expect(original).toContain("沈砚站在渡口，望着江面。");
     expect(original).toContain("主对话草稿");

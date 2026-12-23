@@ -46,7 +46,7 @@ import {
   type QuestionSkip,
   type AdoptionEdit,
   type ContentEdit,
-  type ProfileEdit,
+  type ProfileEditSubmission,
   type OutlineEdit,
   type MaterialReference,
   type AuthorDecisionAction,
@@ -329,7 +329,7 @@ export function WorkbenchScreen() {
       actionId: string;
       candidateRef?: string | null;
       contentEdit?: ContentEdit;
-      profileEdit?: ProfileEdit;
+      profileEdit?: ProfileEditSubmission;
       outlineEdit?: OutlineEdit;
       text: string;
     },
@@ -396,7 +396,11 @@ export function WorkbenchScreen() {
           const source = draftSources.get(answer.outlineEdit.artifact_ref);
           if (source) manuscripts.clearVolumePlan(source.artifact_id);
         }
-        if (q.confirmation_ref && q.material_refs && receipt.action_status === "answered") {
+        if (
+          (q.confirmation_ref || (!discussing && q.material_refs?.length === 1)) &&
+          receipt.action_status === "answered" &&
+          q.material_refs
+        ) {
           const source = draftSources.get(q.material_refs[0]);
           if (source) manuscripts.clearProfileEdit(source.artifact_id);
         }

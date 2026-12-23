@@ -22,7 +22,17 @@ defmodule NovelDomain.AuthorActionInput do
       else: entry
   end
 
-  def standalone(entry), do: entry
+  def standalone(entry) do
+    if profile_editable?(entry) and is_nil(editable_field(entry)) do
+      Map.update!(
+        entry,
+        "eligible_effects",
+        &Enum.reject(&1, fn action -> action["action_type"] == "edit_then_accept" end)
+      )
+    else
+      entry
+    end
+  end
 
   @doc "只按真实交付内容核定可办效果；是否仍待决定由调用方的当前事实决定。"
   def content_actions(entry) do
@@ -51,7 +61,7 @@ defmodule NovelDomain.AuthorActionInput do
   defp content_types(entry) do
     cond do
       not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
-      is_nil(editable_field(entry)) -> ["accept", "discard"]
+      is_nil(editable_field(entry)) and not profile_editable?(entry) -> ["accept", "discard"]
       true -> @decisions
     end
   end
@@ -90,6 +100,19 @@ defmodule NovelDomain.AuthorActionInput do
   @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果是否非空为准。"
   def pending_delivery?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
   def pending_delivery?(_), do: false
+
+  @doc "结构化概况/人物资料可编辑实际交付字段，不把内部身份或作者原话当编辑目标。"
+  def profile_editable?(%{"artifact_type" => "work_profile", "payload" => payload})
+      when is_map(payload),
+      do: is_nil(payload["origin"])
+
+  def profile_editable?(%{
+        "artifact_type" => "character_seed",
+        "payload" => %{"mode" => mode} = payload
+      }),
+      do: mode in ["create", "revise"] and is_nil(payload["origin"])
+
+  def profile_editable?(_), do: false
 
   @doc "作者修改后采纳时允许编辑的字段。"
   def editable_field(%{

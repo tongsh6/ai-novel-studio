@@ -28,7 +28,11 @@ defmodule NovelApplication.QuestionAnswers do
           if(map_size(edit) > 0, do: "带着修改继续讨论", else: text)
 
         {group, %{} = edit, _} when is_binary(group) ->
-          target = if name = edit["name"], do: "「#{String.trim(name)}」", else: "这份人物资料"
+          target =
+            if name = get_in(edit, ["fields", "name"]),
+              do: "「#{String.trim(name)}」",
+              else: "这份人物资料"
+
           "按修改确认并入档" <> target
 
         _ ->

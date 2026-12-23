@@ -318,6 +318,23 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Validate only the typed profile changes of the actual offered original."
+  def pending_profile_edit(work, id, source, fields) do
+    with {_, %{"source_turn_ref" => ^source} = entry} <- candidate_record(work, id),
+         true <- AuthorActionInput.profile_editable?(entry),
+         true <-
+           Enum.any?(
+             entry["eligible_effects"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] and
+                 is_nil(&1["discussion_reason"]))
+           ),
+         {:ok, _, _} <- edited_input(entry, %{"profile_edit" => fields}) do
+      {:ok, entry}
+    else
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
   @doc "沿真实提交核版本。已有手改时，裸稿号不能再唯一标识正文。"
   def prose_version(
         work,
@@ -540,7 +557,7 @@ defmodule NovelPersistence.AdoptionRepository do
           question_action!(
             work_id,
             effect,
-            submitted["content_edit"] || submitted["outline_edit"]
+            submitted["content_edit"] || submitted["outline_edit"] || submitted["profile_edit"]
           )
 
         commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
@@ -557,8 +574,49 @@ defmodule NovelPersistence.AdoptionRepository do
     unless entry["source_session_id"] == session and AuthorActionInput.pending_delivery?(entry),
       do: Repo.rollback(:question_changed)
 
-    action = CharacterConfirmation.action!(entry, type, edit)
+    fields =
+      case edit do
+        nil ->
+          nil
+
+        %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => source, "fields" => fields}
+        when map_size(edit) == 3 ->
+          with true <- entry["artifact_id"] == id,
+               {:ok, _} <- pending_profile_edit(work, id, source, fields) do
+            fields
+          else
+            _ -> Repo.rollback(:question_changed)
+          end
+
+        _ ->
+          Repo.rollback(:question_changed)
+      end
+
+    action = CharacterConfirmation.action!(entry, type, fields)
     commit_bound_answer!(work, session, action, turn, :member)
+  end
+
+  defp question_action!(
+         work,
+         %{"action_type" => "accept", "target_ref" => id, "source_turn_ref" => source} = effect,
+         %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => source, "fields" => fields} =
+           submitted
+       )
+       when map_size(submitted) == 3 do
+    with {:ok, entry} <- pending_profile_edit(work, id, source, fields),
+         {:ok, revised, _} <- edited_input(entry, %{"profile_edit" => fields}),
+         %{} = edit <-
+           Enum.find(
+             entry["eligible_effects"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] and
+                 is_nil(&1["discussion_reason"]))
+           ) do
+      if revised["payload"] == entry["payload"],
+        do: effect,
+        else: Map.put(edit, "payload", %{"profile_edit" => fields})
+    else
+      _ -> Repo.rollback(:question_changed)
+    end
   end
 
   defp question_action!(_, effect, nil), do: effect
@@ -1177,6 +1235,11 @@ defmodule NovelPersistence.AdoptionRepository do
         is_map(entry["character_confirmation"]) != (origin == :member) ->
           {:error, :adoption_action_unavailable}
 
+        origin not in [:answer, :member] and action_type == "edit_then_accept" and
+          is_map(field(action, :payload)) and
+            Map.has_key?(field(action, :payload), "profile_edit") ->
+          {:error, :adoption_action_unavailable}
+
         is_nil(offered) ->
           {:error, :adoption_action_unavailable}
 
@@ -1470,16 +1533,33 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp edited_input(
-         %{
-           "artifact_type" => "character_seed",
-           "character_confirmation" => %{},
-           "payload" => payload
-         } = entry,
+         %{"artifact_type" => "character_seed", "payload" => %{"mode" => mode} = payload} = entry,
          %{"profile_edit" => edit} = input
        )
        when map_size(input) == 1 do
-    with {:ok, %{"name" => _} = profile} <- Character.profile_patch(edit) do
-      {:ok, %{entry | "payload" => Map.merge(payload, profile)}, input}
+    with true <- AuthorActionInput.profile_editable?(entry),
+         {:ok, profile} <- Character.profile_patch(edit),
+         true <- map_size(profile) > 0,
+         true <- mode == "create" or Map.keys(profile) -- Map.keys(payload) == [],
+         merged <- Map.merge(payload, profile),
+         true <- mode != "create" or is_binary(merged["name"]) do
+      {:ok, %{entry | "payload" => merged}, input}
+    else
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
+  defp edited_input(
+         %{"artifact_type" => "work_profile", "payload" => payload} = entry,
+         %{"profile_edit" => edit} = input
+       )
+       when map_size(input) == 1 and is_map(edit) do
+    with true <- AuthorActionInput.profile_editable?(entry),
+         true <- Map.keys(edit) -- Map.keys(payload) == [],
+         {:ok, _} <- WorkProfile.changes(edit, :model),
+         merged <- Map.merge(payload, edit),
+         {:ok, _} <- WorkProfile.changes(merged, :model) do
+      {:ok, %{entry | "payload" => merged}, input}
     else
       _ -> {:error, :adoption_edit_unavailable}
     end

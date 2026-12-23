@@ -465,13 +465,13 @@ export const WORKBENCH = {
     }
   },
   adoptionTypeLabels: {
-    prose_fragment: "正文候选",
-    outline: "大纲规划候选",
-    structure: "作品结构候选",
-    chapter_plan: "章节计划候选",
-    character_seed: "人物档案候选",
-    world_setting: "世界观与设定候选",
-    work_profile: "作品概况候选",
+    prose_fragment: "正文稿",
+    outline: "大纲规划稿",
+    structure: "作品结构稿",
+    chapter_plan: "章节计划稿",
+    character_seed: "人物资料稿",
+    world_setting: "世界观与设定稿",
+    work_profile: "作品概况稿",
   } as Record<string, string>,
   adoptionStatusLabels: {
     TENTATIVE: "尚未采用",

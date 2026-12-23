@@ -11,11 +11,13 @@ import type {
   QuestionWait,
   ContentEdit,
   ProfileEdit,
+  ProfileEditSubmission,
+  WorkProfileDraftFields,
   OutlineEdit,
   VolumePlan,
   MaterialReference,
 } from "../../lib/schemas";
-import { CharacterProfileFieldsSchema } from "../../lib/schemas";
+import { CharacterProfileFieldsSchema, WorkProfileDraftFieldsSchema } from "../../lib/schemas";
 import type { WireTurnResult } from "../../lib/turnResultWire";
 import { MATERIALS, COMMON, WORKBENCH } from "../../lib/copy";
 import { isImeComposing } from "../../lib/ime";
@@ -69,7 +71,7 @@ export interface ComposerDockProps {
       actionId: string;
       candidateRef?: string | null;
       contentEdit?: ContentEdit;
-      profileEdit?: ProfileEdit;
+      profileEdit?: ProfileEditSubmission;
       outlineEdit?: OutlineEdit;
       text: string;
     },
@@ -174,9 +176,7 @@ export function ComposerDock({
       ? entry.payload?.body
       : entry?.artifact_type === "world_setting"
         ? entry.payload?.content
-        : entry?.artifact_type === "character_seed" && entry.payload?.mode === "revise"
-          ? entry.payload?.summary
-          : undefined;
+        : undefined;
   const prose =
     entry &&
     controller &&
@@ -210,11 +210,33 @@ export function ComposerDock({
         }
       : undefined;
   const profile =
-    entry && controller && current?.result.author_question?.confirmation_ref
+    entry &&
+    controller &&
+    discussion &&
+    entry.artifact_type === "character_seed" &&
+    !entry.payload?.origin
       ? {
+          mode: entry.payload?.mode === "revise" ? ("revise" as const) : ("create" as const),
           original: CharacterProfileFieldsSchema.parse(entry.payload),
-          draft: controller.pages[entry.artifact_id]?.profileEdit,
+          draft: CharacterProfileFieldsSchema.strict().safeParse(
+            controller.pages[entry.artifact_id]?.profileEdit,
+          ).data,
           change: (profileEdit: ProfileEdit) =>
+            controller.changePage(entry.artifact_id, { profileEdit }),
+        }
+      : undefined;
+  const workProfileSource =
+    entry?.artifact_type === "work_profile" && !entry.payload?.origin
+      ? WorkProfileDraftFieldsSchema.safeParse(entry.payload).data
+      : undefined;
+  const workProfile =
+    entry && controller && discussion && workProfileSource
+      ? {
+          original: workProfileSource,
+          draft: WorkProfileDraftFieldsSchema.safeParse(
+            controller.pages[entry.artifact_id]?.profileEdit,
+          ).data,
+          change: (profileEdit: WorkProfileDraftFields) =>
             controller.changePage(entry.artifact_id, { profileEdit }),
         }
       : undefined;
@@ -369,11 +391,12 @@ export function ComposerDock({
               }
               prose={prose}
               profile={profile}
+              workProfile={workProfile}
               outline={outline}
               onAnswer={(
                 action: QuestionAction,
                 text: string,
-                edited?: string | ProfileEdit | VolumePlan,
+                edited?: string | ProfileEdit | WorkProfileDraftFields | VolumePlan,
               ) =>
                 onSend({
                   questionRef: ref,
@@ -382,8 +405,13 @@ export function ComposerDock({
                   profileEdit:
                     typeof edited === "object" &&
                     !("chapters" in edited) &&
+                    entry &&
                     Object.keys(edited).length
-                      ? edited
+                      ? {
+                          artifact_ref: questionRefs[0],
+                          source_turn_ref: entry.source_turn_ref,
+                          fields: edited,
+                        }
                       : undefined,
                   outlineEdit:
                     typeof edited === "object" && "chapters" in edited && entry

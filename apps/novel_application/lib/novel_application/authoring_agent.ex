@@ -563,6 +563,7 @@ defmodule NovelApplication.AuthoringAgent do
                 "reply_to" => reply.question["question_ref"],
                 "material_refs" => reply.question["material_refs"],
                 "content_edit" => reply.metadata["submission"]["content_edit"],
+                "profile_edit" => reply.metadata["submission"]["profile_edit"],
                 "outline_edit" => reply.metadata["submission"]["outline_edit"],
                 "candidate_base_hash" =>
                   text_edit_hash(next.work_id, reply.metadata["submission"]["content_edit"]),
@@ -1998,12 +1999,13 @@ defmodule NovelApplication.AuthoringAgent do
         {:error, :question_changed}
 
       not is_nil(field(answer, :profile_edit)) and
-          (is_nil(question["confirmation_ref"]) or not is_nil(field(answer, :content_edit)) or
-             not NovelPersistence.CharacterConfirmation.valid_edit?(field(answer, :profile_edit)) or
-             get_in(Enum.find(question["options"], &(&1["value"] == action["candidate_ref"])), [
-               "candidate_effect",
-               "action_type"
-             ]) == "discard") ->
+          (field(answer, :content_edit) != nil or
+             not valid_profile_edit?(
+               state.work_id,
+               question,
+               action,
+               field(answer, :profile_edit)
+             )) ->
         {:error, :question_changed}
 
       not is_nil(field(answer, :content_edit)) and
@@ -2046,6 +2048,23 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp valid_outline_edit?(_, _, _, _), do: false
+
+  defp valid_profile_edit?(
+         work,
+         %{"material_refs" => ["artifact:" <> id], "options" => options},
+         action,
+         %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => source, "fields" => fields} =
+           edit
+       )
+       when map_size(edit) == 3 do
+    accepts_edit?(action, options, id, source) and
+      match?(
+        {:ok, _},
+        NovelPersistence.AdoptionRepository.pending_profile_edit(work, id, source, fields)
+      )
+  end
+
+  defp valid_profile_edit?(_, _, _, _), do: false
 
   defp valid_content_edit?(
          work,

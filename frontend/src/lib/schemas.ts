@@ -638,10 +638,48 @@ export const QuestionWaitSchema = z.object({
   changed: z.boolean(),
 });
 export type QuestionWait = z.infer<typeof QuestionWaitSchema>;
+const EditableProfileSchema = z.object({
+  pen_name: z.string().nullable(),
+  synopsis: z.string().nullable(),
+  tags: z.string().nullable(),
+  style_summary: z.string().nullable(),
+  writing_status: z.string().nullable(),
+  title: z.string(),
+  genre: z.string().nullable(),
+  premise: z.string().nullable(),
+  theme: z.string().nullable(),
+  main_goal: z.string().nullable(),
+  core_selling_point: z.string().nullable(),
+  target_reader: z.string().nullable(),
+  tone_preference: z.string().nullable(),
+  planned_volumes: z.number().int().nullable(),
+  target_length: z.number().int().nullable(),
+  serial_form: z.string().nullable(),
+});
+export const WorkProfileDraftFieldsSchema = EditableProfileSchema.omit({
+  pen_name: true,
+  writing_status: true,
+})
+  .partial()
+  .strict();
+export type WorkProfileDraftFields = z.infer<typeof WorkProfileDraftFieldsSchema>;
+const ProfileDraftFieldsSchema = z.union([
+  CharacterProfileFieldsSchema.strict(),
+  WorkProfileDraftFieldsSchema,
+]);
+const ProfileEditSubmissionSchema = z
+  .object({
+    artifact_ref: z.string().startsWith("artifact:"),
+    source_turn_ref: z.string().min(1),
+    fields: ProfileDraftFieldsSchema,
+  })
+  .strict();
+export type ProfileEditSubmission = z.infer<typeof ProfileEditSubmissionSchema>;
+
 // 本机只记作者尚未提交的输入、引用与阅读位置，动作资格来自作品当前查询。
 const ReadingPageSchema = z.object({
   chapterTitle: z.string().optional(),
-  profileEdit: CharacterProfileFieldsSchema.strict().optional(),
+  profileEdit: ProfileDraftFieldsSchema.optional(),
   volumePlan: VolumePlanSchema.optional(),
   top: z.number().optional(),
   changeTop: z.number().optional(),
@@ -701,7 +739,7 @@ export const UserMessageSubmissionSchema = z
             submission_id: z.string().min(1),
             content_edit: ContentEditSchema.optional(),
             outline_edit: OutlineEditSchema.optional(),
-            profile_edit: CharacterProfileFieldsSchema.strict().optional(),
+            profile_edit: ProfileEditSubmissionSchema.optional(),
             question_ref: z.string().min(1),
             expected_goal_version: z.number().int().gte(1),
             text: z.string().min(1).optional(),
@@ -868,24 +906,6 @@ export const ChapterContentSchema = z.object({
 });
 export type ChapterContent = z.infer<typeof ChapterContentSchema>;
 
-const EditableProfileSchema = z.object({
-  pen_name: z.string().nullable(),
-  synopsis: z.string().nullable(),
-  tags: z.string().nullable(),
-  style_summary: z.string().nullable(),
-  writing_status: z.string().nullable(),
-  title: z.string(),
-  genre: z.string().nullable(),
-  premise: z.string().nullable(),
-  theme: z.string().nullable(),
-  main_goal: z.string().nullable(),
-  core_selling_point: z.string().nullable(),
-  target_reader: z.string().nullable(),
-  tone_preference: z.string().nullable(),
-  planned_volumes: z.number().int().nullable(),
-  target_length: z.number().int().nullable(),
-  serial_form: z.string().nullable(),
-});
 export const ProfileKey = EditableProfileSchema.keyof().enum;
 export type ProfileKey = keyof typeof ProfileKey;
 export type ProfileChanges = Partial<z.infer<typeof EditableProfileSchema>> & {

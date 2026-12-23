@@ -70,9 +70,13 @@ defmodule NovelPersistence.CharacterConfirmation do
            %{"candidate_ref" => "discuss:" <> _, "author_question_ref" => q} = input} <- inputs,
           {ref, item, ^q} <- [questions[{session, turn}]],
           into: %{},
-          do: {{ref, item}, {turn, input["submission"]["profile_edit"] || %{}}}
+          do: {{ref, item}, {turn, profile_fields(input["submission"]["profile_edit"])}}
     end
   end
+
+  defp profile_fields(%{"fields" => fields}) when is_map(fields), do: fields
+  defp profile_fields(fields) when is_map(fields), do: fields
+  defp profile_fields(_), do: %{}
 
   def valid_edit?(patch) when is_map(patch) and map_size(patch) > 0,
     do: match?({:ok, _}, Character.profile_patch(patch))

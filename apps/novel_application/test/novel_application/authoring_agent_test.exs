@@ -77,7 +77,11 @@ defmodule NovelApplication.AuthoringAgentTest do
       Map.merge(reply_to(question, "single-author-confirm", accept["label"]), %{
         action_id: "choice:#{question["question_ref"]}:1",
         candidate_ref: accept["value"],
-        profile_edit: edit
+        profile_edit: %{
+          "artifact_ref" => hd(question["material_refs"]),
+          "source_turn_ref" => accept["candidate_effect"]["source_turn_ref"],
+          "fields" => edit
+        }
       })
 
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
@@ -289,6 +293,82 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [%{id: ^id, name: "陈九", role: "卖药人", summary: ^edited}] =
              WorkArchiveService.characters(work.id)
+  end
+
+  test "typed work profile edits preserve the offered fields and reject scope expansion", %{
+    work: work
+  } do
+    Stub.set_handler(fn _ ->
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             name: "propose_work_profile",
+             id: "draft-profile",
+             arguments: %{
+               "planned_volumes" => 2,
+               "synopsis" => "渡口药商。",
+               "request_confirmation" => true,
+               "after_answer" => "finish"
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "拟作品简介和卷数，让我修改确认。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [ref] = q["material_refs"]
+    accept = hd(q["options"])
+
+    input =
+      Map.merge(reply_to(q, "profile-fields", accept["label"]), %{
+        action_id: accept["value"],
+        candidate_ref: accept["value"],
+        profile_edit: %{
+          "artifact_ref" => ref,
+          "source_turn_ref" => accept["candidate_effect"]["source_turn_ref"],
+          "fields" => %{"planned_volumes" => 3}
+        }
+      })
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               put_in(input.profile_edit["fields"], %{"title" => "不应修改未交付书名"}),
+               scope
+             )
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               put_in(input.profile_edit["fields"], %{"planned_volumes" => 0}),
+               scope
+             )
+
+    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+    action = Enum.find(draft["eligible_effects"], &(&1["action_type"] == "edit_then_accept"))
+
+    assert {:error, :adoption_action_unavailable} =
+             NovelApplication.AdoptionService.handle_action(
+               work.id,
+               started.session_id,
+               Map.put(action, "payload", %{"profile_edit" => %{"planned_volumes" => 4}})
+             )
+
+    assert WorkArchiveService.profile(work.id).planned_volumes == nil
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+    await_idle(scope)
+
+    assert %{planned_volumes: 3, synopsis: "渡口药商。", title: "青冥纪"} =
+             WorkArchiveService.profile(work.id)
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
   end
 
   test "each confirms independent mixed deliveries one at a time", %{work: work} do
@@ -4845,7 +4925,14 @@ defmodule NovelApplication.AuthoringAgentTest do
         Map.merge(reply_to(q, turn, option["label"]), %{
           action_id: "choice:#{q["question_ref"]}:#{idx}",
           candidate_ref: option["value"],
-          profile_edit: edit
+          profile_edit:
+            if(edit,
+              do: %{
+                "artifact_ref" => hd(q["material_refs"]),
+                "source_turn_ref" => hd(q["options"])["candidate_effect"]["source_turn_ref"],
+                "fields" => edit
+              }
+            )
         })
 
       AuthoringAgent.answer_question(started.run_id, input, scope)
