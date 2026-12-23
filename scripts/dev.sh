@@ -28,9 +28,11 @@ terminate_pid() {
   local pid="$1"
 
   [[ -n "$pid" ]] || return 0
-  # 不只杀包装进程，连同其进程树/进程组一并回收（孤儿 vite/app 也在内）。
-  kill_process_tree "$pid"
-  wait "$pid" 2>/dev/null || true
+  # 共用已有有界回收入口，避免包装进程退出后遗留实例，也不在回收失败时无限 wait。
+  if ! reap_process_tree "$pid"; then
+    echo "[dev] ERROR: could not confirm cleanup of owned process tree $pid" >&2
+    return 1
+  fi
 }
 
 cleanup() {
@@ -39,22 +41,34 @@ cleanup() {
   fi
   CLEANED_UP=true
 
-  terminate_pid "$TAURI_PID"
-  terminate_pid "$VITE_PID"
-  terminate_pid "$PHX_PID"
+  local failed=0
+  terminate_pid "$TAURI_PID" || failed=1
+  terminate_pid "$VITE_PID" || failed=1
+  terminate_pid "$PHX_PID" || failed=1
   if [[ -n "$TAURI_CONFIG_OVERRIDE" ]]; then
-    rm -f "$TAURI_CONFIG_OVERRIDE" 2>/dev/null || true
+    if ! rm -f "$TAURI_CONFIG_OVERRIDE"; then
+      echo "[dev] ERROR: could not remove owned temporary Tauri configuration" >&2
+      failed=1
+    fi
   fi
+  return "$failed"
 }
 
-on_signal() {
+on_exit() {
   local exit_code="$1"
-  cleanup
+  if ! cleanup; then
+    [[ "$exit_code" != "0" ]] || exit_code=1
+  fi
   trap - EXIT INT TERM
   exit "$exit_code"
 }
 
-trap cleanup EXIT
+on_signal() {
+  local exit_code="$1"
+  on_exit "$exit_code"
+}
+
+trap 'on_exit $?' EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 
