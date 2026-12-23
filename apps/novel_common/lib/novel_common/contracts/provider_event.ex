@@ -6,7 +6,7 @@ defmodule NovelCommon.Contracts.ProviderEvent do
   into author-safe AgentRun activity, but raw prompts, private reasoning, and
   secrets must never be carried in author-visible provider events. The only
   generated-text delta allowed at this level is an explicit author-facing
-  narrative field such as `author_narrative_delta` for `:author_reasoning`;
+  narrative field `author_narrative_delta` for explicitly public conversation text;
   generic raw `content` / `text_delta` / `raw_output` keys remain forbidden.
   """
 

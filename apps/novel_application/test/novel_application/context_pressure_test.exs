@@ -203,7 +203,7 @@ defmodule NovelApplication.ContextPressureTest do
     %NovelCommon.Contracts.ProviderRun{
       provider_run_id: "fixture-prepared-run",
       provider_call_ref: "fixture-prepared-call",
-      purpose: :planner,
+      purpose: :conversation,
       execution_mode: :event_stream,
       provider_id: "splash",
       model: "fixture",

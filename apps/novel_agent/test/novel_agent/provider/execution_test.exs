@@ -20,59 +20,28 @@ defmodule NovelAgent.Provider.ExecutionTest do
     end)
   end
 
-  test "公开 content 的流可见性独立于 planner 路由，花括号不截断自然文本" do
+  test "公开叙述保持完整，内部流不暴露正文或叙述" do
     text = "前段 {这是作者可见的文本} 后段"
 
-    assert {^text, true} =
-             AdapterExecution.author_reasoning_delta(
-               %{purpose: :planner, content_visibility: :author},
-               text,
-               true
-             )
+    assert ^text =
+             AdapterExecution.author_narrative_delta(%{content_visibility: :author}, text)
 
-    assert {nil, true} = AdapterExecution.author_reasoning_delta(%{purpose: :planner}, text, true)
+    assert nil == AdapterExecution.author_narrative_delta(%{purpose: :tool}, text)
 
     assert {:ok, %{events: events}} =
              Execution.execute(TestRequestIR.selected(ir("只是测试公开内容，不含私有推理")),
                provider: :stub,
-               purpose: :planner,
+               purpose: :conversation,
                content_visibility: :author
              )
 
     assert Enum.any?(events, &is_binary(&1.payload[:author_narrative_delta]))
   end
 
-  test "text_chunk_events extracts prose body deltas as author_content_delta" do
-    ctx = %{
-      provider_name: "stub",
-      model_name: "stub-model",
-      provider_run_id: "prun_prose_stream",
-      provider_call_ref: "pcall_prose_stream",
-      content_visibility: :author,
-      purpose: :writer
-    }
-
-    json = ~s([{"item_id":"i1","body":"雨夜里，灯楼忽明忽暗。","rationale":"x"}])
-    events = AdapterExecution.text_chunk_events(ctx, json, 1)
-    assert events != []
-
-    deltas =
-      for event <- events,
-          delta = event.payload[:author_content_delta],
-          is_binary(delta),
-          delta != "",
-          do: delta
-
-    assert Enum.join(deltas) == "雨夜里，灯楼忽明忽暗。"
-    # 提取器只放行 body 文本，不泄漏 JSON 键或 item 元数据。
-    refute Enum.join(deltas) =~ "item_id"
-    refute Enum.join(deltas) =~ "rationale"
-  end
-
   test "execute exposes the unified provider execution result" do
     assert {:ok, %{provider_run: run, output: output, result: result, events: events}} =
              Execution.execute(TestRequestIR.selected(ir("hello execution stream")),
-               purpose: :evaluator,
+               purpose: :tool,
                provider_call_ref: "pcall_execution_stream_test"
              )
 
@@ -104,28 +73,60 @@ defmodule NovelAgent.Provider.ExecutionTest do
     refute Map.has_key?(chunk.payload, :text_delta)
   end
 
-  test "author reasoning chunks expose only JSON-prefix narrative deltas" do
-    content = "模型正在判断下一步。\n{\"evaluation_of_last\":{\"advanced\":true}}"
+  test "public narrative is exact and internal content remains redacted" do
+    content = "这段用 {花括号}，正文例子：雨夜里，灯楼忽明忽暗。"
 
     author_events =
-      AdapterExecution.text_chunk_events(provider_ctx(:author_reasoning), content, 4)
+      AdapterExecution.text_chunk_events(
+        Map.put(provider_ctx(:conversation), :content_visibility, :author),
+        content,
+        4
+      )
 
     author_deltas =
       author_events
       |> Enum.map(& &1.payload[:author_narrative_delta])
       |> Enum.reject(&is_nil/1)
 
-    author_delta = Enum.join(author_deltas)
-
     assert length(author_deltas) >= 2
-    assert author_delta == "模型正在判断下一步。\n"
-    refute author_delta =~ "evaluation_of_last"
+    assert Enum.join(author_deltas) == content
+    refute Enum.any?(author_events, &Map.has_key?(&1.payload, :author_content_delta))
     refute Enum.any?(author_events, &Map.has_key?(&1.payload, :text_delta))
     refute Enum.any?(author_events, &Map.has_key?(&1.payload, :content))
 
-    telemetry_events = AdapterExecution.text_chunk_events(provider_ctx(:conversation), content, 4)
+    internal = ~s([{"item_id":"i1","body":"内部草稿","rationale":"x"}])
+    telemetry_events = AdapterExecution.text_chunk_events(provider_ctx(:tool), internal, 4)
 
+    assert telemetry_events != []
     refute Enum.any?(telemetry_events, &Map.has_key?(&1.payload, :author_narrative_delta))
+    refute Enum.any?(telemetry_events, &Map.has_key?(&1.payload, :author_content_delta))
+    refute inspect(telemetry_events) =~ "内部草稿"
+  end
+
+  test "ProviderRun accepts current purposes, not retired fixed roles" do
+    attrs = %{
+      provider_run_id: "prun_purpose_contract",
+      provider_call_ref: "pcall_purpose_contract",
+      execution_mode: :event_stream
+    }
+
+    for purpose <- [:conversation, :tool] do
+      assert {:ok, %{purpose: ^purpose}} =
+               NovelCommon.Contracts.ProviderRun.new(Map.put(attrs, :purpose, purpose))
+    end
+
+    for purpose <- [
+          :planner,
+          :writer,
+          :evaluator,
+          :author_reasoning,
+          :revision,
+          :narration,
+          :other
+        ] do
+      assert {:error, ["purpose is invalid"]} =
+               NovelCommon.Contracts.ProviderRun.new(Map.put(attrs, :purpose, purpose))
+    end
   end
 
   test "cancelled token materializes provider cancellation facts" do
@@ -134,7 +135,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
 
     assert {:error, %{provider_run: run, output: output, error: error, events: events}} =
              Execution.execute(TestRequestIR.selected(ir("hello cancelled execution")),
-               purpose: :writer,
+               purpose: :conversation,
                provider_call_ref: "pcall_execution_cancel_test",
                provider_run_id: "prun_execution_cancel_test",
                cancellation_token: token
@@ -182,7 +183,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
              Execution.execute(TestRequestIR.selected(ir("one admitted execution")),
                provider: :stub,
                model: "admission-model",
-               purpose: :other,
+               purpose: :tool,
                owner_refs: %{operation: "transcript_compaction", coverage_key: "coverage"},
                execution_admission: fn initialized ->
                  send(parent, {:admitted, initialized})
@@ -207,7 +208,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert {:error, %{provider_run: initialized, events: [], output: nil, error: error}} =
              Execution.execute(TestRequestIR.selected(ir("must not dispatch")),
                provider: :stub,
-               purpose: :other,
+               purpose: :tool,
                event_sink: fn facts -> send(parent, {:unexpected_dispatch, facts}) end,
                execution_admission: fn _initialized -> {:error, :already_attempted} end
              )

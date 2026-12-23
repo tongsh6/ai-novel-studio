@@ -9,7 +9,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
   """
 
   alias NovelAgent.Provider
-  alias NovelAgent.Provider.AuthorProseStream
   alias NovelAgent.Provider.CancellationToken
   alias NovelAgent.Provider.Result
   alias NovelAgent.Provider.TimeoutPolicy
@@ -19,7 +18,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
   alias NovelCommon.Contracts.ProviderRun
   alias NovelCommon.RequestIR
 
-  @author_reasoning_delta_chunk_size 8
+  @author_narrative_delta_chunk_size 8
 
   @type context :: %{
           required(:provider_name) => atom(),
@@ -161,35 +160,29 @@ defmodule NovelAgent.Provider.AdapterExecution do
   @doc """
   Build author-safe text chunk events for an adapter-owned execution.
 
-  Chunk payloads intentionally carry only sequence/length metadata. The final
-  provider output remains the only place where generated text is materialized.
+  Chunks carry lengths and, only when explicitly public, narrative text.
+  Internal tool arguments and outputs are not draft previews.
   """
   @spec text_chunk_events(context(), String.t(), pos_integer()) :: [ProviderEvent.t()]
   def text_chunk_events(ctx, content, first_sequence) when is_integer(first_sequence) do
     content
     |> text_chunks(ctx)
     |> Enum.with_index(1)
-    |> Enum.reduce({[], 0, true, AuthorProseStream.new()}, fn {chunk, index},
-                                                              {events, accumulated, author_open?,
-                                                               content_stream} ->
+    |> Enum.map_reduce(0, fn {chunk, index}, accumulated ->
       length = String.length(chunk)
       next_accumulated = accumulated + length
-      {author_delta, next_author_open?} = author_reasoning_delta(ctx, chunk, author_open?)
-      {next_content_stream, content_delta} = AuthorProseStream.feed(content_stream, chunk)
 
       event =
         chunk_event!(ctx, first_sequence + index - 1,
           chunk_index: index,
           content_length: length,
           accumulated_content_length: next_accumulated,
-          author_narrative_delta: author_delta,
-          author_content_delta: content_delta
+          author_narrative_delta: author_narrative_delta(ctx, chunk)
         )
 
-      {[event | events], next_accumulated, next_author_open?, next_content_stream}
+      {event, next_accumulated}
     end)
     |> elem(0)
-    |> Enum.reverse()
   end
 
   @doc "Build one author-safe chunk event without carrying raw generated text."
@@ -211,7 +204,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
         accumulated_content_length: accumulated_content_length
       }
       |> maybe_put_payload(:author_narrative_delta, Keyword.get(attrs, :author_narrative_delta))
-      |> maybe_put_payload(:author_content_delta, Keyword.get(attrs, :author_content_delta))
 
     provider_event!(
       event_id: provider_event_id(),
@@ -225,28 +217,12 @@ defmodule NovelAgent.Provider.AdapterExecution do
     )
   end
 
-  @doc """
-  Extract the author-visible reasoning delta from an `:author_reasoning` chunk.
+  @doc "Expose only explicitly public provider narrative; private reasoning stays private."
+  @spec author_narrative_delta(context(), String.t()) :: String.t() | nil
+  def author_narrative_delta(%{content_visibility: :author}, content) when is_binary(content),
+    do: non_empty_string(content)
 
-  Agentic next-step provider output is a two-part stream: author-visible prose
-  followed by a JSON tail. Only prose before the first JSON object boundary may
-  be projected to the UI while the provider is still streaming.
-  """
-  @spec author_reasoning_delta(context(), String.t(), boolean()) ::
-          {String.t() | nil, boolean()}
-  def author_reasoning_delta(%{content_visibility: :author}, content, _author_open?)
-      when is_binary(content),
-      do: {non_empty_string(content), true}
-
-  def author_reasoning_delta(ctx, content, author_open?) when is_binary(content) do
-    if author_reasoning_purpose?(ctx) and author_open? do
-      split_author_reasoning_delta(content)
-    else
-      {nil, author_open?}
-    end
-  end
-
-  def author_reasoning_delta(_ctx, _content, author_open?), do: {nil, author_open?}
+  def author_narrative_delta(_ctx, _content), do: nil
 
   @doc "Emit a batch of execution events to the optional adapter event sink."
   @spec emit_events(map(), [ProviderEvent.t()], atom(), ProviderOutput.t() | nil, map() | nil) ::
@@ -591,18 +567,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
 
   defp emit_event_batch(_ctx, _events, _status, _output, _error), do: :ok
 
-  defp author_reasoning_purpose?(ctx) when is_map(ctx),
-    do: Map.get(ctx, :purpose) in [:author_reasoning, "author_reasoning"]
-
-  defp author_reasoning_purpose?(_ctx), do: false
-
-  defp split_author_reasoning_delta(content) do
-    case String.split(content, "{", parts: 2) do
-      [before_json, _after_json] -> {non_empty_string(before_json), false}
-      [delta] -> {non_empty_string(delta), true}
-    end
-  end
-
   defp non_empty_string(""), do: nil
   defp non_empty_string(value), do: value
 
@@ -625,29 +589,10 @@ defmodule NovelAgent.Provider.AdapterExecution do
   defp text_chunks(content, ctx) do
     text = to_string(content)
 
-    cond do
-      Map.get(ctx, :content_visibility) == :author ->
-        fixed_text_chunks(text, @author_reasoning_delta_chunk_size)
-
-      author_reasoning_purpose?(ctx) ->
-        author_reasoning_text_chunks(text)
-
-      true ->
-        safe_text_chunks(text)
-    end
-  end
-
-  defp author_reasoning_text_chunks(content) do
-    {author_prefix, json_tail} = split_before_json_tail(content)
-
-    fixed_text_chunks(author_prefix, @author_reasoning_delta_chunk_size) ++
-      safe_text_chunks(json_tail)
-  end
-
-  defp split_before_json_tail(content) do
-    case String.split(content, "{", parts: 2) do
-      [before_json, after_json] -> {before_json, "{" <> after_json}
-      [text] -> {text, ""}
+    if Map.get(ctx, :content_visibility) == :author do
+      fixed_text_chunks(text, @author_narrative_delta_chunk_size)
+    else
+      safe_text_chunks(text)
     end
   end
 

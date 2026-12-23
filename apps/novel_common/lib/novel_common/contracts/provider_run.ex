@@ -8,16 +8,7 @@ defmodule NovelCommon.Contracts.ProviderRun do
   output, but they must not define a second provider execution mode.
   """
 
-  @type purpose ::
-          :conversation
-          | :author_reasoning
-          | :planner
-          | :writer
-          | :evaluator
-          | :revision
-          | :tool
-          | :narration
-          | :other
+  @type purpose :: :conversation | :tool
 
   @type status ::
           :initialized
@@ -43,17 +34,7 @@ defmodule NovelCommon.Contracts.ProviderRun do
           completed_at: DateTime.t() | nil
         }
 
-  @purposes [
-    :conversation,
-    :author_reasoning,
-    :planner,
-    :writer,
-    :evaluator,
-    :revision,
-    :tool,
-    :narration,
-    :other
-  ]
+  @purposes [:conversation, :tool]
   @statuses [:initialized, :running, :completed, :failed, :cancel_requested, :cancelled]
   @execution_modes [:event_stream]
 

@@ -18,7 +18,6 @@
 - [timeout_policy.ex](lib/novel_agent/provider/timeout_policy.ex) 解析连接、静默和可选总时限。配置见[模型调用时限](../../docs/design/foundation/08-provider-abstraction.md#253-配置优先级)。
 - [request_capacity.ex](lib/novel_agent/provider/request_capacity.ex) 负责请求容量探测和超限拒绝。
 - [sse_stream.ex](lib/novel_agent/provider/sse_stream.ex)：三 wire 共用 SSE 生命周期（见下节）。
-- [author_prose_stream.ex](lib/novel_agent/provider/author_prose_stream.ex)：写作工具参数写正文增量 → 作者可见 `author_content_delta`。
 - [runtime_config.ex](lib/novel_agent/provider/runtime_config.ex)：当前 provider 选择与运行时配置持有。
 
 ## B71 R2 统一流式生命周期（VS-00L §19.3，2026-11-07）

@@ -818,14 +818,14 @@ defmodule NovelAgent.Provider.GatewayTest do
                  TestRequestIR.selected(op_ir("hello novel")),
                  nil,
                  %InferenceParams{},
-                 purpose: :writer,
+                 purpose: :conversation,
                  provider_call_ref: "pcall_gateway_test",
                  owner_refs: %{"run_ref" => "run_gateway_test", "step_ref" => "step_gateway_test"}
                )
 
       assert provider_run.execution_mode == :event_stream
       assert provider_run.status == :completed
-      assert provider_run.purpose == :writer
+      assert provider_run.purpose == :conversation
       assert provider_run.provider_call_ref == "pcall_gateway_test"
       assert provider_run.owner_refs["run_ref"] == "run_gateway_test"
 

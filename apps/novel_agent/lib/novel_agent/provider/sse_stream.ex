@@ -15,11 +15,10 @@ defmodule NovelAgent.Provider.SSEStream do
 
   各协议的 decoder 解析文本、工具参数、用量和错误帧，流结束后生成
   `content` 与 `Result.tool_calls`，保留 call_id 和 raw_arguments。
-  作者可见的正文增量由 AuthorProseStream 提取。
+  工具参数只投影进度长度，正文由应用成功交付的原件展示。
   """
 
   alias NovelAgent.Provider.AdapterExecution
-  alias NovelAgent.Provider.AuthorProseStream
   alias NovelAgent.Provider.HTTP
   alias NovelAgent.Provider.RequestCapacity
   alias NovelAgent.Provider.SSEStream.Result
@@ -130,14 +129,12 @@ defmodule NovelAgent.Provider.SSEStream do
           accumulated_content_length: 0,
           tool_arguments_length: 0,
           emitted_tool_arguments_length: 0,
-          author_narrative_open?: true,
           started: started,
           ttft_ms: nil,
           parse_error?: false,
           deadline_exceeded?: false,
           decoder: decoder,
-          decoder_state: decoder.init(state),
-          content_stream: AuthorProseStream.new()
+          decoder_state: decoder.init(state)
         }
       end)
 
@@ -382,43 +379,8 @@ defmodule NovelAgent.Provider.SSEStream do
   # 这里只报长度，稿件由提交后的交付事件展示。公开叙述仍走 append_delta。
   defp append_tool_argument_delta(acc, _ctx, ""), do: acc
 
-  defp append_tool_argument_delta(acc, %{purpose: purpose} = ctx, delta)
-       when purpose in [:conversation, "conversation"] and is_binary(delta),
-       do: append_redacted_tool_progress(acc, ctx, String.length(delta))
-
-  defp append_tool_argument_delta(acc, ctx, delta) when is_binary(delta) do
-    if Map.get(ctx, :content_visibility) == :author do
-      {next_stream, content_delta} = AuthorProseStream.feed(acc.content_stream, delta)
-
-      if content_delta == "" do
-        %{acc | content_stream: next_stream}
-      else
-        content_length = String.length(content_delta)
-        accumulated = acc.accumulated_content_length + content_length
-        chunk_index = acc.chunk_index + 1
-
-        event =
-          AdapterExecution.chunk_event!(ctx, acc.next_sequence,
-            chunk_index: chunk_index,
-            content_length: content_length,
-            accumulated_content_length: accumulated,
-            author_content_delta: content_delta
-          )
-
-        %{
-          acc
-          | events: [event | acc.events],
-            next_sequence: acc.next_sequence + 1,
-            chunk_index: chunk_index,
-            accumulated_content_length: accumulated,
-            content_stream: next_stream,
-            ttft_ms: acc.ttft_ms || System.monotonic_time(:millisecond) - acc.started
-        }
-      end
-    else
-      append_redacted_tool_progress(acc, ctx, String.length(delta))
-    end
-  end
+  defp append_tool_argument_delta(acc, ctx, delta) when is_binary(delta),
+    do: append_redacted_tool_progress(acc, ctx, String.length(delta))
 
   defp append_redacted_tool_progress(acc, _ctx, 0), do: acc
 
@@ -459,19 +421,12 @@ defmodule NovelAgent.Provider.SSEStream do
     accumulated = acc.accumulated_content_length + content_length
     chunk_index = acc.chunk_index + 1
 
-    {author_delta, author_open?} =
-      AdapterExecution.author_reasoning_delta(ctx, content, acc.author_narrative_open?)
-
-    {next_content_stream, content_delta} =
-      maybe_author_content_delta(ctx, acc.content_stream, content)
-
     event =
       AdapterExecution.chunk_event!(ctx, acc.next_sequence,
         chunk_index: chunk_index,
         content_length: content_length,
         accumulated_content_length: accumulated,
-        author_narrative_delta: author_delta,
-        author_content_delta: content_delta
+        author_narrative_delta: AdapterExecution.author_narrative_delta(ctx, content)
       )
 
     %{
@@ -480,19 +435,7 @@ defmodule NovelAgent.Provider.SSEStream do
         next_sequence: acc.next_sequence + 1,
         chunk_index: chunk_index,
         accumulated_content_length: accumulated,
-        author_narrative_open?: author_open?,
-        content_stream: next_content_stream,
         ttft_ms: acc.ttft_ms || System.monotonic_time(:millisecond) - acc.started
     }
   end
-
-  # 写作类 Provider 的正文在 JSON 流的 body 字段里：把 decoder 的正文增量喂给
-  # AuthorProseStream，只把提取后的正文文本作为作者可见 content delta。与
-  # AdapterExecution.text_chunk_events/3（final-only 路径）同一提取事实，
-  # 仅作者可见的生成提取正文预览。
-  defp maybe_author_content_delta(%{content_visibility: :author}, content_stream, content) do
-    AuthorProseStream.feed(content_stream, content)
-  end
-
-  defp maybe_author_content_delta(_ctx, content_stream, _content), do: {content_stream, ""}
 end
