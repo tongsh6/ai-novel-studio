@@ -27,11 +27,16 @@ defmodule NovelTelemetry.LLMLogTest do
   end
 
   test "writes shared turn correlation keys into LLM JSONL", %{dir: dir} do
-    LogContext.put_turn("ws-llm", "work-llm", "turn-llm", "session-llm")
+    LogContext.restore(
+      work_id: "work-llm",
+      turn_id: "turn-llm",
+      session_id: "session-llm",
+      agent_run_id: "run-llm"
+    )
 
     :ok =
       LLMLog.append(%{
-        step: "planner.form_frame",
+        step: "provider_gateway.complete",
         provider: "test-provider",
         request: %{
           method: "POST",
@@ -45,7 +50,8 @@ defmodule NovelTelemetry.LLMLogTest do
     [_prefix, json] = path |> File.read!() |> String.trim() |> String.split("] ", parts: 2)
     record = Jason.decode!(json)
 
-    assert record["workspace_id"] == "ws-llm"
+    assert record["agent_run_id"] == "run-llm"
+    refute Map.has_key?(record, "workspace_id")
     assert record["work_id"] == "work-llm"
     assert record["session_id"] == "session-llm"
     assert record["turn_id"] == "turn-llm"

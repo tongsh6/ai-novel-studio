@@ -100,14 +100,12 @@ defmodule NovelTelemetry.LogEmit do
 
     enriched =
       base
-      |> maybe_put_from_meta(:workspace_id, metadata)
       |> maybe_put_from_meta(:work_id, metadata)
       |> maybe_put_from_meta(:session_id, metadata)
       |> maybe_put_from_meta(:turn_id, metadata)
-      |> maybe_put_from_meta(:frame_id, metadata)
-      |> maybe_put_from_meta(:behavior_id, metadata)
-      |> maybe_put_from_meta(:decision_id, metadata)
-      |> maybe_put_from_meta(:tool_request_id, metadata)
+      |> maybe_put_from_meta(:agent_run_id, metadata)
+      |> maybe_put_from_meta(:provider_call_ref, metadata)
+      |> maybe_put_from_meta(:provider_run_ref, metadata)
 
     # Merge caller-supplied business fields last so they can override inferred
     # fields.  `event`/`level`/`timestamp` 由相位推导，不可覆盖；`outcome` 是业务

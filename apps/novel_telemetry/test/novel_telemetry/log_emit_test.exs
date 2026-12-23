@@ -33,7 +33,12 @@ defmodule NovelTelemetry.LogEmitTest do
   # error；噪声门禁据此实现「正常路径 0 error 级」。同步写出后立即读真实文件，
   # 期望值独立于实现（不轮询、不从 writer 派生）。
   test "writes level, correlation keys, and reserved fields before returning", %{dir: dir} do
-    LogContext.put_turn("ws-log", "work-log", "turn-log", "session-log")
+    LogContext.restore(
+      work_id: "work-log",
+      turn_id: "turn-log",
+      session_id: "session-log",
+      agent_run_id: "run-log"
+    )
 
     assert :ok ==
              LogEmit.__emit__(:probe, :done_step, :done, %{
@@ -68,7 +73,8 @@ defmodule NovelTelemetry.LogEmitTest do
 
     assert done["turn_id"] == "turn-log"
     assert done["work_id"] == "work-log"
-    assert done["workspace_id"] == "ws-log"
+    assert done["agent_run_id"] == "run-log"
+    refute Map.has_key?(done, "workspace_id")
     assert done["session_id"] == "session-log"
 
     # caller 字段不得覆盖 event/level/timestamp。

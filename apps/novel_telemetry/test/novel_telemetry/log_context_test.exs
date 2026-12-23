@@ -9,141 +9,43 @@ defmodule NovelTelemetry.LogContextTest do
     :ok
   end
 
-  describe "put_turn/2" do
-    test "sets workspace_id and work_id in Logger metadata" do
-      :ok = LogContext.put_turn("ws-1", "work-1")
+  describe "with_request_owner/2" do
+    test "uses one work identity and the actual run's session and author turn" do
+      LogContext.restore(work_id: "previous", session_id: "previous-session")
 
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "ws-1"
-      assert Keyword.fetch!(meta, :work_id) == "work-1"
+      LogContext.with_request_owner(
+        %{work_id: "book", session_id: "session", parent_turn_ref: "turn", run_id: "run"},
+        fn ->
+          meta = Logger.metadata()
+          assert meta[:work_id] == "book"
+          assert meta[:session_id] == "session"
+          assert meta[:turn_id] == "turn"
+          assert meta[:agent_run_id] == "run"
+          refute Keyword.has_key?(meta, :workspace_id)
+        end
+      )
+
+      assert Logger.metadata()[:work_id] == "previous"
+      assert Logger.metadata()[:session_id] == "previous-session"
+      refute Keyword.has_key?(Logger.metadata(), :agent_run_id)
     end
 
-    test "sets turn_id when the gateway has already allocated one" do
-      :ok = LogContext.put_turn("ws-1", "work-1", "turn-1")
+    test "operation without author scope does not inherit unrelated prior identity" do
+      LogContext.restore(work_id: "previous", session_id: "old-session", turn_id: "old-turn")
 
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "ws-1"
-      assert Keyword.fetch!(meta, :work_id) == "work-1"
-      assert Keyword.fetch!(meta, :turn_id) == "turn-1"
-    end
+      assert_raise RuntimeError, "end", fn ->
+        LogContext.with_request_owner(%{run_id: "maintenance"}, fn ->
+          assert Logger.metadata()[:agent_run_id] == "maintenance"
+          refute Keyword.has_key?(Logger.metadata(), :work_id)
+          refute Keyword.has_key?(Logger.metadata(), :turn_id)
+          refute Keyword.has_key?(Logger.metadata(), :session_id)
+          raise "end"
+        end)
+      end
 
-    test "sets and clears session_id at turn boundaries" do
-      :ok = LogContext.put_turn("ws-1", "work-1", "turn-1", "session-1")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :session_id) == "session-1"
-
-      :ok = LogContext.put_turn("ws-1", "work-1", "turn-2")
-
-      meta = Logger.metadata()
-      refute Keyword.has_key?(meta, :session_id)
-      assert Keyword.fetch!(meta, :turn_id) == "turn-2"
-    end
-
-    test "does not set work_id when nil" do
-      :ok = LogContext.put_turn("ws-2")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "ws-2"
-      refute Keyword.has_key?(meta, :work_id)
-    end
-
-    test "clears previous turn local keys" do
-      # Simulate a previous turn that set frame_id, decision_id
-      Logger.metadata(frame_id: "old-frame", decision_id: "old-dec", turn_id: "old-turn")
-      LogContext.put_turn("ws-3")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "ws-3"
-      # Logger drops keys with nil values — they simply don't appear
-      refute Keyword.has_key?(meta, :turn_id)
-      refute Keyword.has_key?(meta, :frame_id)
-      refute Keyword.has_key?(meta, :decision_id)
-      refute Keyword.has_key?(meta, :behavior_id)
-      refute Keyword.has_key?(meta, :tool_request_id)
-    end
-
-    test "clears provider execution refs left by the previous turn" do
-      Logger.metadata(provider_call_ref: "pcall-old", provider_run_ref: "prun-old")
-
-      :ok = LogContext.put_turn("ws-new", "work-new", "turn-new")
-
-      meta = Logger.metadata()
-      refute Keyword.has_key?(meta, :provider_call_ref)
-      refute Keyword.has_key?(meta, :provider_run_ref)
-    end
-  end
-
-  describe "put_frame/1" do
-    test "sets frame_id" do
-      :ok = LogContext.put_frame("frame-1")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :frame_id) == "frame-1"
-    end
-  end
-
-  describe "put_behavior/1" do
-    test "sets behavior_id when non-nil" do
-      :ok = LogContext.put_behavior("beh-1")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :behavior_id) == "beh-1"
-    end
-
-    test "no-ops on nil" do
-      :ok = LogContext.put_behavior(nil)
-
-      meta = Logger.metadata()
-      refute Keyword.has_key?(meta, :behavior_id)
-    end
-  end
-
-  describe "put_decision/1" do
-    test "sets decision_id" do
-      :ok = LogContext.put_decision("dec-1")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :decision_id) == "dec-1"
-    end
-  end
-
-  describe "put_tool_request/1" do
-    test "sets tool_request_id" do
-      :ok = LogContext.put_tool_request("tq-1")
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :tool_request_id) == "tq-1"
-    end
-  end
-
-  describe "snapshot/restore roundtrip" do
-    test "roundtrip preserves all set keys" do
-      LogContext.put_turn("ws", "w")
-      LogContext.put_frame("f")
-
-      snap = LogContext.snapshot()
-      assert Keyword.fetch!(snap, :workspace_id) == "ws"
-      assert Keyword.fetch!(snap, :work_id) == "w"
-      assert Keyword.fetch!(snap, :frame_id) == "f"
-
-      Logger.reset_metadata([])
-      :ok = LogContext.restore(snap)
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "ws"
-      assert Keyword.fetch!(meta, :frame_id) == "f"
-    end
-
-    test "restore clears previous metadata" do
-      LogContext.put_turn("old-ws")
-      snap = LogContext.snapshot()
-
-      LogContext.put_turn("new-ws")
-      LogContext.restore(snap)
-
-      meta = Logger.metadata()
-      assert Keyword.fetch!(meta, :workspace_id) == "old-ws"
+      assert Logger.metadata()[:work_id] == "previous"
+      assert Logger.metadata()[:turn_id] == "old-turn"
+      assert Logger.metadata()[:session_id] == "old-session"
     end
   end
 
@@ -159,11 +61,11 @@ defmodule NovelTelemetry.LogContextTest do
   end
 
   test "a turn switch inside nested calls cannot restore invalidated request evidence" do
-    LogContext.put_turn("workspace-old", "work-old", "turn-old", "session-old")
+    LogContext.restore(work_id: "work-old", turn_id: "turn-old", session_id: "session-old")
 
     LogContext.with_provider_call("call-outer", "run-outer", %{base_refs: ["work:old"]}, fn ->
       LogContext.with_provider_call("call-inner", "run-inner", %{base_refs: ["work:inner"]}, fn ->
-        LogContext.put_turn("workspace-new", "work-new", "turn-new", "session-new")
+        LogContext.restore(work_id: "work-new", turn_id: "turn-new", session_id: "session-new")
       end)
 
       assert LogContext.provider_request_refs() == nil
@@ -186,7 +88,7 @@ defmodule NovelTelemetry.LogContextTest do
           %{base_refs: ["work:inner"]},
           fn ->
             LogContext.restore(
-              workspace_id: "workspace-restored",
+              work_id: "work-restored",
               turn_id: "turn-restored",
               provider_call_ref: "call-restored",
               provider_run_ref: "run-restored"
@@ -373,7 +275,7 @@ defmodule NovelTelemetry.LogContextTest do
 
   test "a new turn clears stale private provider request evidence" do
     LogContext.with_provider_call("pcall-old", "prun-old", %{base_refs: ["work:old"]}, fn ->
-      LogContext.put_turn("new-workspace", "new-work", "new-turn", "new-session")
+      LogContext.restore(work_id: "new-work", turn_id: "new-turn", session_id: "new-session")
       assert LogContext.provider_request_refs() == nil
       refute Keyword.has_key?(Logger.metadata(), :provider_request_refs)
     end)
@@ -433,7 +335,7 @@ defmodule NovelTelemetry.LogContextTest do
     # `Task.async` inherits parent metadata automatically (OTP 25+).
     # This test verifies the snapshot/restore path for `Kernel.spawn`.
     test "snapshot/restore in spawned process" do
-      LogContext.put_turn("parent-ws", "parent-work")
+      LogContext.restore(work_id: "parent-work")
 
       snap = LogContext.snapshot()
 
@@ -448,7 +350,6 @@ defmodule NovelTelemetry.LogContextTest do
       assert_receive {:meta, meta}, 1000
       Process.exit(ref, :kill)
 
-      assert Keyword.fetch!(meta, :workspace_id) == "parent-ws"
       assert Keyword.fetch!(meta, :work_id) == "parent-work"
     end
   end

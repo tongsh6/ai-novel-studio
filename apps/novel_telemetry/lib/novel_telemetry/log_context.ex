@@ -1,71 +1,27 @@
 defmodule NovelTelemetry.LogContext do
   require Logger
 
-  @moduledoc """
-  Logger metadata injection & cross-process transfer protocol.
+  @moduledoc "实际模型请求的作品、会话、执行与调用关联；私有请求证据不进入 Logger metadata。"
 
-  ADR-0018 §2: LogContext is the single entry point for every process that
-  needs to attach workspace / turn / frame / behavior / decision / tool keys
-  to Elixir's `Logger.metadata`.  Keys set here are read by `LogEmit.emit/4`
-  and `LLMLog.record/5` to produce the shared correlation token set.
-  """
-
-  @doc """
-  Entry-point call — set workspace & work correlation keys (before Planner
-  produces a turn_id).  Called once at the top of the author-message entrypoint
-  and again at `WorkspaceChannel.handle_in("user_message", …)`.
-
-  The gateway should pass an already allocated `turn_id` so every downstream
-  business log line can share the same correlation key from the first event.
-  """
   @provider_request_binding {__MODULE__, :provider_request_binding}
 
-  @spec put_turn(String.t(), String.t() | nil, String.t() | nil, String.t() | nil) :: :ok
-  def put_turn(workspace_id, work_id \\ nil, turn_id \\ nil, session_id \\ nil) do
-    Process.delete(@provider_request_binding)
-    # Clear previous turn's local keys so the new turn starts with a
-    # clean correlation slate. turn_id/session_id are set only when the entry
-    # point has already allocated/restored them.
-    Logger.metadata(
-      workspace_id: workspace_id,
-      work_id: work_id,
-      session_id: session_id,
-      turn_id: turn_id,
-      frame_id: nil,
-      behavior_id: nil,
-      decision_id: nil,
-      tool_request_id: nil,
-      provider_call_ref: nil,
-      provider_run_ref: nil
-    )
+  @doc "仅在实际请求的运行身份范围内附带日志关联；缺失身份如实留空。"
+  def with_request_owner(run, fun) when is_map(run) and is_function(fun, 0) do
+    owner = [
+      work_id: run[:work_id],
+      session_id: run[:session_id],
+      turn_id: run[:parent_turn_ref],
+      agent_run_id: run[:run_id]
+    ]
 
-    :ok
-  end
+    previous = Logger.metadata()
+    Logger.metadata(owner)
 
-  @doc "Set `frame_id` after Planner returns a DialogueFrame."
-  @spec put_frame(String.t()) :: :ok
-  def put_frame(frame_id) do
-    Logger.metadata(frame_id: frame_id)
-  end
-
-  @doc "Set `behavior_id` after a durable BehaviorState is opened."
-  @spec put_behavior(String.t() | nil) :: :ok
-  def put_behavior(nil), do: :ok
-
-  def put_behavior(behavior_id) do
-    Logger.metadata(behavior_id: behavior_id)
-  end
-
-  @doc "Set `decision_id` after Orchestrator issues a decision."
-  @spec put_decision(String.t()) :: :ok
-  def put_decision(decision_id) do
-    Logger.metadata(decision_id: decision_id)
-  end
-
-  @doc "Set `tool_request_id` before Toolbox dispatch."
-  @spec put_tool_request(String.t()) :: :ok
-  def put_tool_request(tool_request_id) do
-    Logger.metadata(tool_request_id: tool_request_id)
+    try do
+      fun.()
+    after
+      Logger.metadata(Enum.map(owner, fn {key, _} -> {key, previous[key]} end))
+    end
   end
 
   @doc """

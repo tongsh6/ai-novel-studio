@@ -11,14 +11,10 @@ import Config
 
 config :logger,
   metadata: [
-    workspace_id: nil,
     work_id: nil,
     session_id: nil,
     turn_id: nil,
-    frame_id: nil,
-    behavior_id: nil,
-    decision_id: nil,
-    tool_request_id: nil,
+    agent_run_id: nil,
     current_step: nil,
     provider_call_ref: nil,
     provider_run_ref: nil
@@ -26,14 +22,10 @@ config :logger,
 
 config :logger, :default_formatter,
   metadata: [
-    :workspace_id,
     :work_id,
     :session_id,
     :turn_id,
-    :frame_id,
-    :behavior_id,
-    :decision_id,
-    :tool_request_id,
+    :agent_run_id,
     :current_step,
     :provider_call_ref,
     :provider_run_ref

@@ -238,17 +238,19 @@ defmodule NovelAgent.Provider.Gateway do
     ctx = request_context(provider_name, route, ir, opts)
     started = System.monotonic_time(:millisecond)
 
-    LogContext.with_provider_call(ctx.provider_call_ref, ctx.provider_run_id, nil, fn ->
-      LogEmit.emit(:provider_gateway, :complete, :start, %{
-        provider: provider_name,
-        model: ctx.model_name,
-        purpose: ctx.purpose,
-        route_hint: Keyword.get(opts, :route_hint)
-      })
+    LogContext.with_request_owner(ir.run, fn ->
+      LogContext.with_provider_call(ctx.provider_call_ref, ctx.provider_run_id, nil, fn ->
+        LogEmit.emit(:provider_gateway, :complete, :start, %{
+          provider: provider_name,
+          model: ctx.model_name,
+          purpose: ctx.purpose,
+          route_hint: Keyword.get(opts, :route_hint)
+        })
 
-      execution = execute_admitted(route, ir, params, bind_request_preflight(ctx, opts), opts)
-      emit_provider_execution_result(provider_name, ctx.model_name, execution, started)
-      execution
+        execution = execute_admitted(route, ir, params, bind_request_preflight(ctx, opts), opts)
+        emit_provider_execution_result(provider_name, ctx.model_name, execution, started)
+        execution
+      end)
     end)
   end
 

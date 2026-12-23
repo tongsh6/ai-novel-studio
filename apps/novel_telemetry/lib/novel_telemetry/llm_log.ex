@@ -90,8 +90,8 @@ defmodule NovelTelemetry.LLMLog do
           sanitize_request(entry.request, NovelTelemetry.LogContext.provider_request_refs()),
         response: sanitize_response(entry.response)
       }
-      |> maybe_put_from_meta(:workspace_id, metadata)
       |> maybe_put_from_meta(:work_id, metadata)
+      |> maybe_put_from_meta(:agent_run_id, metadata)
       |> maybe_put_from_meta(:session_id, metadata)
       |> maybe_put_from_meta(:provider_call_ref, metadata)
       |> maybe_put_from_meta(:provider_run_ref, metadata)
