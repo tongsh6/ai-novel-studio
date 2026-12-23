@@ -253,7 +253,9 @@ export function MaterialReader({
           >
             {choices.map((v) => (
               <option key={reference(v)} value={reference(v)}>
-                {label(v, true, sources)}
+                {question && refs.length > 1
+                  ? copy.indexedOriginal(refs.indexOf(reference(v)) + 1, label(v, true, sources))
+                  : label(v, true, sources)}
               </option>
             ))}
           </Select>

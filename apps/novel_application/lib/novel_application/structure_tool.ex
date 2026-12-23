@@ -7,7 +7,7 @@ defmodule NovelApplication.StructureTool do
   alias NovelDomain.StructureProposal
   alias NovelPersistence.WorkStructureRepo
 
-  def spec do
+  def operation_schema do
     fields = %{
       "kind" =>
         Map.put(
@@ -60,23 +60,27 @@ defmodule NovelApplication.StructureTool do
         ])
       end)
 
+    object(
+      %{
+        "title" => string(),
+        "operations" => %{
+          "type" => "array",
+          "minItems" => 1,
+          "items" => %{"anyOf" => operations}
+        }
+      },
+      ["operations"]
+    )
+  end
+
+  def spec(can_confirm \\ true) do
     %{
       name: "propose_structure",
-      schema_version: "propose_structure/v2",
+      schema_version: "propose_structure/v3",
       description:
-        "提交明确的卷、章、场结构候选，不写正文、不采纳。实际层级 work→volume→chapter→scene；work 下只能建卷，不能直接建章。先 read_archive facet=structure 读取实际父对象或位置。reserve 指明 kind 并建空位置，as 是位置别名；create_attach 指明相同 kind，在该空位置创建并挂接对象，as 是对象别名。新父对象后续用 create_attach 的 local:key，不用 reserve 的位置别名。attach 挂接已有未挂接对象；detach 保留对象与子结构；move_slot 移动位置及占用对象；move_attachment 移动对象到空位；swap_attachments 交换两个占用对象；remove_slot 仅移除空位。真实 slot:kind:uuid、对象 ref 或已声明 local:key 才是身份，章号和标题不是类型。应用分配身份、版本并计算实际效果。",
+        "提交明确的卷、章、场结构交付，不写正文。实际层级 work→volume→chapter→scene；work 下只能建卷，不能直接建章。先 read_archive facet=structure 读取实际父对象或位置。reserve 指明 kind 并建空位置，as 是位置别名；create_attach 指明相同 kind，在该空位置创建并挂接对象，as 是对象别名。新父对象后续用 create_attach 的 local:key，不用 reserve 的位置别名。attach 挂接已有未挂接对象；detach 保留对象与子结构；move_slot 移动位置及占用对象；move_attachment 移动对象到空位；swap_attachments 交换两个占用对象；remove_slot 仅移除空位。真实 slot:kind:uuid、对象 ref 或已声明 local:key 才是身份，章号和标题不是类型。应用分配身份、版本并计算实际效果。只有实际需要作者决定时才随稿发题。",
       input_schema:
-        object(
-          %{
-            "title" => string(),
-            "operations" => %{
-              "type" => "array",
-              "minItems" => 1,
-              "items" => %{"anyOf" => operations}
-            }
-          },
-          ["operations"]
-        )
+        operation_schema() |> NovelApplication.QuestionInput.with_confirmation(can_confirm)
     }
   end
 

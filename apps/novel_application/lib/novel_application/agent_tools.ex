@@ -46,9 +46,10 @@ defmodule NovelApplication.AgentTools do
   def specs(review \\ nil, open_refs \\ [], state \\ %{}) do
     can_wait = is_nil(Map.get(state, :waiting))
     confirmation = AuthorQuestionTool.visible_confirmation(state)
+    can_confirm_new = can_wait and Map.get(state, :open_questions, []) == []
 
     can_confirm =
-      (can_wait and Map.get(state, :open_questions, []) == []) or
+      can_confirm_new or
         not is_nil(confirmation)
 
     setting_metadata = %{
@@ -183,46 +184,50 @@ defmodule NovelApplication.AgentTools do
       ProseInput.spec(review, can_confirm),
       OutlineTool.spec(can_confirm, state),
       OutlineTool.working_spec(),
-      StructureTool.spec(),
-      CharacterProposal.spec(can_wait and Map.get(state, :open_questions, []) == []),
+      StructureTool.spec(can_confirm_new),
+      CharacterProposal.spec(can_confirm_new),
       %{
         name: "propose_world_setting",
-        schema_version: "propose_world_setting/v2",
+        schema_version: "propose_world_setting/v3",
         description:
-          "提交世界观规则、风俗文化、伏笔、关键剧情事实或风格约束候选供作者审阅与采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
-        input_schema: %{
-          "type" => "object",
-          "properties" =>
-            Map.merge(setting_metadata, %{
-              "title" => %{"type" => "string"},
-              "content" => %{"type" => "string"},
-              "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
-              "used_materials" => CreativeMaterialBasis.selection_schema()
-            }),
-          "required" => ["content", "used_materials"],
-          "anyOf" => [%{"required" => ["category"]}, %{"required" => ["replacement"]}],
-          "additionalProperties" => false
-        }
+          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。需要作者明确决定时随稿发题，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
+        input_schema:
+          %{
+            "type" => "object",
+            "properties" =>
+              Map.merge(setting_metadata, %{
+                "title" => %{"type" => "string"},
+                "content" => %{"type" => "string"},
+                "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
+                "used_materials" => CreativeMaterialBasis.selection_schema()
+              }),
+            "required" => ["content", "used_materials"],
+            "anyOf" => [%{"required" => ["category"]}, %{"required" => ["replacement"]}],
+            "additionalProperties" => false
+          }
+          |> NovelApplication.QuestionInput.with_confirmation(can_confirm_new)
       },
       %{
         name: "propose_work_profile",
-        schema_version: "propose_work_profile/v3",
+        schema_version: "propose_work_profile/v4",
         description:
-          "就作品概况或全书规划提出可采纳的修改，只提交拟变更的字段。synopsis 为给读者的作品简介，tags 为标签文本，style_summary 为整体文风，具体规则另用设定。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
-        input_schema: %{
-          "type" => "object",
-          "properties" =>
-            Map.new(WorkProfile.fields(), fn field ->
-              schema =
-                if WorkProfile.quantity?(field),
-                  do: %{"type" => "integer", "minimum" => 1},
-                  else: %{"type" => "string", "minLength" => 1}
+          "交付作品概况或全书规划的变更，只提交拟变更的字段；需要明确决定时随稿发题。synopsis 为给读者的作品简介，tags 为标签文本，style_summary 为整体文风，具体规则另用设定。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
+        input_schema:
+          %{
+            "type" => "object",
+            "properties" =>
+              Map.new(WorkProfile.fields(), fn field ->
+                schema =
+                  if WorkProfile.quantity?(field),
+                    do: %{"type" => "integer", "minimum" => 1},
+                    else: %{"type" => "string", "minLength" => 1}
 
-              {Atom.to_string(field), schema}
-            end),
-          "minProperties" => 1,
-          "additionalProperties" => false
-        }
+                {Atom.to_string(field), schema}
+              end),
+            "anyOf" => Enum.map(WorkProfile.fields(), &%{"required" => [Atom.to_string(&1)]}),
+            "additionalProperties" => false
+          }
+          |> NovelApplication.QuestionInput.with_confirmation(can_confirm_new)
       },
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
@@ -410,11 +415,8 @@ defmodule NovelApplication.AgentTools do
       %{name: "ask_author"} ->
         true
 
-      %{name: "propose_outline", arguments: %{"volume_plan" => %{"after_answer" => _}}} ->
-        true
-
       %{name: name, arguments: %{"request_confirmation" => true}}
-      when name in ["propose_prose", "propose_character"] ->
+      when name in ~w(propose_prose propose_character propose_world_setting propose_work_profile propose_outline propose_structure) ->
         true
 
       _ ->
@@ -495,37 +497,32 @@ defmodule NovelApplication.AgentTools do
         exec_propose_prose(args, call_id, context)
 
       "propose_outline" ->
-        exec_propose_outline(args, call_id, context)
+        with_delivery_confirmation(args, call_id, context, fn input, mode ->
+          exec_propose_outline(input, call_id, context, mode)
+        end)
 
       "prepare_chapter_work" ->
         exec_prepare_chapter_work(args, call_id, context)
 
       "propose_structure" ->
-        exec_propose_structure(args, call_id, context)
+        with_delivery_confirmation(args, call_id, context, fn input, _mode ->
+          exec_propose_structure(input, call_id, context)
+        end)
 
       "propose_character" ->
-        case NovelApplication.QuestionInput.confirmation_intent(args) do
-          {:ok, input, nil} ->
-            exec_material_proposal("character_seed", input, call_id, context)
-
-          {:ok, input, mode} ->
-            confirm_delivery(context, call_id, mode, fn ->
-              exec_material_proposal("character_seed", input, call_id, context)
-            end)
-
-          {:error, reason} ->
-            error_result(
-              call_id,
-              "请明确本次是只交稿（request_confirmation=false），还是随稿提问（true，并填写 after_answer）。",
-              reason
-            )
-        end
+        with_delivery_confirmation(args, call_id, context, fn input, _mode ->
+          exec_material_proposal("character_seed", input, call_id, context)
+        end)
 
       "propose_world_setting" ->
-        exec_material_proposal("world_setting", args, call_id, context)
+        with_delivery_confirmation(args, call_id, context, fn input, _mode ->
+          exec_material_proposal("world_setting", input, call_id, context)
+        end)
 
       "propose_work_profile" ->
-        propose_profile(args, call_id, context, nil)
+        with_delivery_confirmation(args, call_id, context, fn input, _mode ->
+          propose_profile(input, call_id, context, nil)
+        end)
 
       "register_author_content" ->
         exec_register_author_content(args, call_id, context)
@@ -1482,30 +1479,42 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_propose_outline(%{"volume_plan" => plan} = args, call_id, context)
-       when is_map(plan) do
-    {mode, input} = Map.pop(plan, "after_answer")
+  defp with_delivery_confirmation(args, call_id, context, deliver) do
+    case NovelApplication.QuestionInput.confirmation_intent(args) do
+      {:ok, input, nil} ->
+        deliver.(input, nil)
 
-    deliver = fn ->
-      outline_result(OutlineTool.prepare_volume(input, args["title"], context), call_id, context)
-    end
+      {:ok, input, mode} ->
+        confirm_delivery(context, call_id, mode, fn -> deliver.(input, mode) end)
 
-    cond do
-      Map.keys(args) -- ~w(title volume_plan) != [] ->
-        error_result(call_id, "整卷规划只带候选标题和 volume_plan，不能合并其他规划或目录操作。", :invalid_volume_plan)
-
-      Map.has_key?(plan, "after_answer") ->
-        confirm_delivery(context, call_id, mode, deliver)
-
-      context[:replacement] && input["candidate_ref"] ->
-        error_result(call_id, "修订正在确认的整卷大纲时请用 after_answer 随新稿替换原题。", :confirmation_unavailable)
-
-      true ->
-        deliver.()
+      {:error, reason} ->
+        error_result(
+          call_id,
+          "请明确本次是只交稿（request_confirmation=false），还是随稿提问（true，并填写 after_answer）。",
+          reason
+        )
     end
   end
 
-  defp exec_propose_outline(args, call_id, context) do
+  defp exec_propose_outline(%{"volume_plan" => plan} = args, call_id, context, mode)
+       when is_map(plan) do
+    cond do
+      Map.keys(args) -- ~w(title volume_plan) != [] ->
+        error_result(call_id, "整卷规划只带标题和 volume_plan，不能合并其他规划或目录操作。", :invalid_volume_plan)
+
+      context[:replacement] && plan["candidate_ref"] && is_nil(mode) ->
+        error_result(
+          call_id,
+          "修订正在确认的整卷大纲时请用 request_confirmation=true 随新稿替换原题。",
+          :confirmation_unavailable
+        )
+
+      true ->
+        outline_result(OutlineTool.prepare_volume(plan, args["title"], context), call_id, context)
+    end
+  end
+
+  defp exec_propose_outline(args, call_id, context, _mode) do
     outline_result(
       OutlineTool.prepare(context.work_id, args, context[:actual_request]),
       call_id,

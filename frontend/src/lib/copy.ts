@@ -70,6 +70,7 @@ export const MATERIALS = {
   openOriginal: (label: string) => `查看原稿：${label}`,
   originalExcerpt: (text: string) => `原文片段：${text}`,
   originals: (count: number) => `查看原稿（${count}）`,
+  indexedOriginal: (index: number, label: string) => `原稿 ${index} · ${label}`,
   shrink: "收起原稿",
   close: "关闭",
   read: "全文",

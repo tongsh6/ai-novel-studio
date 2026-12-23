@@ -115,7 +115,11 @@ defmodule NovelApplication.WorkProfileEditTest do
              %{
                id: "plan",
                name: "propose_work_profile",
-               arguments: %{"planned_volumes" => 2, "synopsis" => "关于一场大雨的故事。"}
+               arguments: %{
+                 "planned_volumes" => 2,
+                 "synopsis" => "关于一场大雨的故事。",
+                 "request_confirmation" => false
+               }
              }
            ]
          }}
@@ -189,7 +193,11 @@ defmodule NovelApplication.WorkProfileEditTest do
              %{
                id: "plan",
                name: "propose_work_profile",
-               arguments: %{"planned_volumes" => 2, "synopsis" => "雨落南岸。"}
+               arguments: %{
+                 "planned_volumes" => 2,
+                 "synopsis" => "雨落南岸。",
+                 "request_confirmation" => false
+               }
              }
            ]
          }}

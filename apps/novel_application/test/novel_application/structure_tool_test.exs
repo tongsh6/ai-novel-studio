@@ -454,7 +454,7 @@ defmodule NovelApplication.StructureToolTest do
               "propose_structure",
               parent_args,
               "reserve-call",
-              "propose_structure/v2"
+              "propose_structure/v3"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [receipt])
@@ -861,7 +861,12 @@ defmodule NovelApplication.StructureToolTest do
              artifact: nil,
              observation: %{status: "unavailable", content: %{"error_code" => "unknown_tool"}}
            } =
-             AgentTools.execute("propose_structure", fill(x.a, "候选"), "call-new", context)
+             AgentTools.execute(
+               "propose_structure",
+               Map.put(fill(x.a, "候选"), "request_confirmation", false),
+               "call-new",
+               context
+             )
 
     assert %{
              artifact: nil,

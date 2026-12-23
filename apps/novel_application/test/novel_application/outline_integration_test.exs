@@ -71,6 +71,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
   end
 
   defp propose(work, session, name, args, request) do
+    args =
+      if name in ~w(propose_outline propose_structure),
+        do: Map.put_new(args, "request_confirmation", false),
+        else: args
+
     AgentTools.execute(name, args, ID.unique("call"), %{
       work_id: work.id,
       session_id: session.id,
@@ -622,13 +627,18 @@ defmodule NovelApplication.OutlineIntegrationTest do
     first = propose(work, session, "propose_outline", args, request)
 
     duplicate =
-      AgentTools.execute("propose_outline", args, "same-batch", %{
-        work_id: work.id,
-        session_id: session.id,
-        turn_id: request.run.parent_turn_ref,
-        actual_request: request,
-        new_artifacts: [first.artifact]
-      })
+      AgentTools.execute(
+        "propose_outline",
+        Map.put(args, "request_confirmation", false),
+        "same-batch",
+        %{
+          work_id: work.id,
+          session_id: session.id,
+          turn_id: request.run.parent_turn_ref,
+          actual_request: request,
+          new_artifacts: [first.artifact]
+        }
+      )
 
     assert duplicate.observation.content["artifact_id"] == first.artifact["artifact_id"]
     refute duplicate.artifact
@@ -640,7 +650,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
       source.messages ++
         [
           RequestIR.message(:assistant, :model, [
-            RequestIR.tool_call_block("propose_outline", args, call_id)
+            RequestIR.tool_call_block(
+              "propose_outline",
+              Map.put(args, "request_confirmation", false),
+              call_id
+            )
           ]),
           RequestIR.message(:tool, :tool_result, [
             RequestIR.Observation.block(call_id, first.observation)

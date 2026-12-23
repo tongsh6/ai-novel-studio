@@ -59,7 +59,15 @@ defmodule NovelApplication.WorkArchiveServiceTest do
           {"constraint", "CONSTRAINT", "rules"}
         ] do
       args = %{"content" => text, "category" => category, "used_materials" => []}
-      proposal = AgentTools.execute("propose_world_setting", args, "new", context)
+
+      proposal =
+        AgentTools.execute(
+          "propose_world_setting",
+          Map.put(args, "request_confirmation", false),
+          "new",
+          context
+        )
+
       assert %{"artifact_type" => kind, "payload" => payload} = proposal.artifact
       assert payload["category"] == category
 

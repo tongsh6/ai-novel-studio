@@ -64,7 +64,7 @@ defmodule NovelApplication.QuestionInput do
   def with_confirmation(schema, can_confirm) do
     schema
     |> Map.update!("properties", &Map.merge(&1, confirmation_fields(can_confirm)))
-    |> Map.update!("required", &(&1 ++ ["request_confirmation"]))
+    |> Map.update("required", ["request_confirmation"], &(&1 ++ ["request_confirmation"]))
     |> Map.put("oneOf", confirmation_choices(can_confirm))
   end
 
@@ -116,8 +116,8 @@ defmodule NovelApplication.QuestionInput do
         (not Map.has_key?(args, "material_refs") or selected != []) and
         Enum.all?(selected, &(&1 in refs)) and
         Enum.all?(List.wrap(args["replies"]), fn
-          %{"candidate_effect" => %{"artifact_ref" => ref}} -> ref in refs
-          _ -> true
+          %{} = reply -> Map.keys(reply) -- ~w(answer effect) == []
+          _ -> false
         end)
     else
       _ -> false
@@ -136,7 +136,7 @@ defmodule NovelApplication.QuestionInput do
           "已有等待。本次只能登记尚需讨论的独立问题，不重新登记正式确认，不抢占当前问题。"
 
         true ->
-          "对一份或多份已交付的新人物资料需确认时，ask_and_wait，confirmation_mode=each，material_refs 按实际独立事项顺序，省略 replies。已经随稿登记确认题时不重问。其他类型稿件用 material_refs 附稿。要让作者点选或手写答复即正式采用或舍弃，须在 replies 中为相应稿件提供 candidate_effect。仅附稿可以讨论，不能承诺直接生效。单份可编辑正文给出 accept 即可，应用提供确认、修改后确认、舍弃和继续讨论。"
+          "确认已经交付的原稿时，ask_and_wait：独立事项用 confirmation_mode=each，按实际顺序逐项生效；只有明确需要从真正互斥的已交付写法中选一份才用 choose_one。两者都填 material_refs，省略 replies。已经随稿登记确认题时不重问。普通讨论可附原稿，不表示授权。"
       end
 
     properties = %{
@@ -144,7 +144,7 @@ defmodule NovelApplication.QuestionInput do
         "type" => "string",
         "enum" => [@register, @immediate],
         "description" =>
-          "register 只登记本题。需要一起准备的多道独立题逐题用 register，全部登记后再统一等待。ask_and_wait 立即展示并等待本题，适用于单题或后题依赖本题答复。"
+          "register 仅登记普通讨论问题，需要一起准备的普通问题逐题登记后再统一等待。正式确认已交付原稿，无论一份或多份，都用 ask_and_wait 和 confirmation_mode，不用 register。"
       },
       "delivery" => delivery_schema(),
       "after_answer" => QuestionWait.after_answer_schema(),
@@ -160,7 +160,7 @@ defmodule NovelApplication.QuestionInput do
         "type" => "string",
         "description" => "直接问作者要决定的那件事。重提时交代为什么现在需要选。各选项的影响写在各自的 effect 里。"
       },
-      "replies" => replies_schema(refs)
+      "replies" => replies_schema()
     }
 
     properties =
@@ -170,15 +170,15 @@ defmodule NovelApplication.QuestionInput do
           properties
           |> Map.put("confirmation_mode", %{
             "type" => "string",
-            "enum" => ["each"],
-            "description" => "对本次已交付的一份或多份新人物资料分别确认；普通讨论、试读及互斥选稿省略。"
+            "enum" => ["each", "choose_one"],
+            "description" => "each 逐份独立决定；choose_one 仅比较两份以上互斥原稿，选择其中一份，不自动舍弃其余稿件。普通讨论或试读省略。"
           })
           |> Map.put("material_refs", %{
             "type" => "array",
             "items" => %{"type" => "string", "enum" => refs},
             "uniqueItems" => true,
             "minItems" => 1,
-            "description" => "附上需要作者阅读或决定的待定稿件。只引用原件不提供采用或舍弃操作。"
+            "description" => "实际已交付原件的引用。带 confirmation_mode 时应用据此生成正式确认选项；普通讨论只附原件，不提供采用或舍弃操作。"
           })
 
     schema = %{
@@ -190,9 +190,9 @@ defmodule NovelApplication.QuestionInput do
 
     %{
       name: @name,
-      schema_version: "ask_author/v9",
+      schema_version: "ask_author/v10",
       description:
-        "作者要求你问，或确实需要作者做决定时使用。普通讨论直接回应，受托创作的细节自行拟定。可以只问问题，不预设选项。重提原事项带已读 later_ref。" <>
+        "确需作者决定时提问。正式确认既有原稿与普通讨论是两种契约：正式确认必须选 confirmation_mode，应用生成实际写入选项；普通讨论可以只问题目，不预设选项。重提原事项带已读 later_ref。" <>
           mode_help(can_wait) <> candidate_help,
       input_schema: wait_schema(schema, can_wait)
     }
@@ -202,7 +202,7 @@ defmodule NovelApplication.QuestionInput do
 
   defp mode_help(true),
     do:
-      "多题用 register 先备齐，收到真实回执后用 wait_for_author 指定顺序。单题立即等答用 ask_and_wait 并填 after_answer。正文随稿请求确认用 propose_prose。"
+      "多道普通讨论问题用 register 先备齐，再用 wait_for_author。正式确认原稿不走这条路径，需 ask_and_wait + confirmation_mode（本次已经交付）或 request_confirmation（随新稿发题）。"
 
   defp wait_schema(schema, false) do
     schema
@@ -231,22 +231,28 @@ defmodule NovelApplication.QuestionInput do
         "delivery" => %{"enum" => ["unchanged"]},
         "replies" => %{"maxItems" => 0}
       },
-      "required" => ["confirmation_mode", "material_refs", "after_answer"],
-      "not" => %{"required" => ["later_ref"]}
+      "required" => ["confirmation_mode", "material_refs", "after_answer"]
     }
 
     choices =
       if Map.has_key?(schema["properties"], "confirmation_mode"),
-        do: normal ++ [confirmation],
+        do:
+          normal ++
+            [
+              put_in(confirmation, ["properties", "confirmation_mode"], %{"enum" => ["each"]}),
+              confirmation
+              |> put_in(["properties", "confirmation_mode"], %{"enum" => ["choose_one"]})
+              |> put_in(["properties", "material_refs"], %{"minItems" => 2})
+            ],
         else: normal
 
     Map.put(schema, "oneOf", choices)
   end
 
-  defp replies_schema(refs) do
-    schema = %{
+  defp replies_schema do
+    %{
       "type" => "array",
-      "description" => "每个 answer 单独拿出来都要直接回答题干。遵守作者要求的选项数，没有合适选项或重提选稿时省略。",
+      "description" => "每个 answer 单独拿出来都要直接回答题干。普通问答不赋予原稿写入权限。",
       "items" => %{
         "type" => "object",
         "additionalProperties" => false,
@@ -255,29 +261,15 @@ defmodule NovelApplication.QuestionInput do
           "answer" => %{
             "type" => "string",
             "minLength" => 1,
-            "description" => "作者点选后实际提交的回答。只写题目所问的内容，不用写法的意义或后续动作代替。"
+            "description" => "作者点选后实际提交的回答。只写题目所问的内容。"
           },
           "effect" => %{
             "type" => "string",
             "minLength" => 1,
             "description" => "可选。用一句话解释这种写法的影响，不当作作者答复。"
-          },
-          "candidate_effect" => %{
-            "type" => "object",
-            "additionalProperties" => false,
-            "required" => ["artifact_ref", "action_type"],
-            "properties" => %{
-              "artifact_ref" => %{"type" => "string", "enum" => refs},
-              "action_type" => %{"enum" => ["accept", "discard"]}
-            },
-            "description" => "对本题展示的原稿提供采用或舍弃操作。点选和题内明确的自由答复都以此为限。试读、评价、改稿不填。应用核对可用操作并生成标签。"
           }
         }
       }
     }
-
-    if refs == [],
-      do: update_in(schema, ["items", "properties"], &Map.delete(&1, "candidate_effect")),
-      else: schema
   end
 end

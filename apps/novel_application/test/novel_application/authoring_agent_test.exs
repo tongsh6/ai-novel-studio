@@ -90,6 +90,134 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
   end
 
+  test "each confirms independent mixed deliveries one at a time", %{work: work} do
+    Stub.set_handler(fn ir ->
+      if "deliver-profile" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
+        ask = immediate(ask_call("mixed-question", "分别确认人物和作品概况"), "finish")
+
+        ask =
+          update_in(
+            ask.arguments,
+            &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
+          )
+
+        {:ok, %{content: "", tool_calls: [ask]}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               name: "propose_character",
+               id: "deliver-person",
+               arguments: %{
+                 "profile_for" => "new",
+                 "name" => "陈九",
+                 "role" => "卖药人",
+                 "used_materials" => [],
+                 "request_confirmation" => false
+               }
+             },
+             %{
+               name: "propose_work_profile",
+               id: "deliver-profile",
+               arguments: %{"planned_volumes" => 2, "request_confirmation" => false}
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "拟定陈九及两卷规划，分别让我确认。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => person}}, 3000
+    assert_receive {:turn_result, %{"author_question" => profile}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert WorkArchiveService.characters(work.id) == []
+    assert WorkArchiveService.profile(work.id).planned_volumes == nil
+
+    answer = fn q, id, idx ->
+      option = Enum.at(q["options"], idx)
+
+      input =
+        Map.merge(reply_to(q, id, option["label"]), %{
+          action_id: option["value"],
+          candidate_ref: option["value"]
+        })
+
+      AuthoringAgent.answer_question(started.run_id, input, scope)
+    end
+
+    assert {:ok, _} = answer.(person, "confirm-person", 0)
+    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+    assert WorkArchiveService.profile(work.id).planned_volumes == nil
+
+    assert {:ok, _} = answer.(profile, "confirm-profile", 0)
+    await_idle(scope)
+    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+    assert WorkArchiveService.profile(work.id).planned_volumes == 2
+  end
+
+  test "choose_one binds actual alternatives and writes only the selected one", %{work: work} do
+    Stub.set_handler(fn ir ->
+      if "alternative-b" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
+        ask = immediate(ask_call("compare-profiles", "请选择一套卷数"), "finish")
+
+        ask =
+          update_in(
+            ask.arguments,
+            &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "choose_one"})
+          )
+
+        {:ok, %{content: "", tool_calls: [ask]}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               name: "propose_work_profile",
+               id: "alternative-a",
+               arguments: %{"planned_volumes" => 2, "request_confirmation" => false}
+             },
+             %{
+               name: "propose_work_profile",
+               id: "alternative-b",
+               arguments: %{"planned_volumes" => 3, "request_confirmation" => false}
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "拟两个互斥的分卷方案，我只选一个。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert length(q["material_refs"]) == 2
+    assert WorkArchiveService.profile(work.id).planned_volumes == nil
+    assert [one, two, %{"label" => "继续讨论"}] = q["options"]
+    assert one["candidate_effect"]["target_ref"] != two["candidate_effect"]["target_ref"]
+    assert String.starts_with?(one["label"], "原稿 1 · ")
+    assert String.starts_with?(two["label"], "原稿 2 · ")
+
+    input =
+      Map.merge(reply_to(q, "choose-b", two["label"]), %{
+        action_id: two["value"],
+        candidate_ref: two["value"]
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+    await_idle(scope)
+    assert WorkArchiveService.profile(work.id).planned_volumes == 3
+  end
+
   test "completes plain conversation turn and persists canonical history", %{work: work} do
     Stub.set_handler(fn _ir ->
       {:ok, %{content: "我们可以先定下主角的处境。", tool_calls: []}}
@@ -412,6 +540,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           id: id,
           name: spec.name,
           arguments: %{
+            "request_confirmation" => false,
             "main_outline" => %{
               "target_ref" => target,
               "synopsis" => synopsis,
@@ -1198,6 +1327,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  id: "plain-propose",
                  name: "propose_world_setting",
                  arguments: %{
+                   "request_confirmation" => false,
                    "title" => "夜航规则",
                    "content" => "渡船每夜子时靠岸。",
                    "category" => "world_rule",
@@ -1927,6 +2057,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 name: "propose_world_setting",
                 id: "rule",
                 arguments: %{
+                  "request_confirmation" => false,
                   "category" => "world_rule",
                   "content" => "钟铺学徒须听钟收工。",
                   "used_materials" => [key]
@@ -2872,18 +3003,11 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert Enum.sort(ask_spec.input_schema["properties"]["material_refs"]["items"]["enum"]) ==
                    Enum.sort(expected)
 
-          replies =
-            Enum.map(refs, fn ref ->
-              %{
-                "answer" => "采用" <> ref,
-                "candidate_effect" => %{"action_type" => "accept", "artifact_ref" => ref}
-              }
-            end)
-
           ask =
             ask_call("choose", question)
             |> update_in([:arguments], &Map.merge(&1, link))
-            |> put_in([:arguments, "replies"], replies)
+            |> put_in([:arguments, "material_refs"], refs)
+            |> put_in([:arguments, "confirmation_mode"], "choose_one")
 
           {:ok, %{content: "", tool_calls: [immediate(ask, "finish")]}}
         else
@@ -3253,7 +3377,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           early = %{
             id: "premature",
             name: "propose_work_profile",
-            arguments: %{"planned_volumes" => 3}
+            arguments: %{"planned_volumes" => 3, "request_confirmation" => false}
           }
 
           {:ok, %{content: "", tool_calls: [early, immediate(ask, "continue")]}}
@@ -3437,17 +3561,15 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "book" in ids ->
             [draft] = SessionHistory.proposal_receipts(ir)
-            effect = %{"action_type" => "accept", "artifact_ref" => draft.artifact_ref}
-
-            replies =
-              if binding == :offer,
-                do: [%{"answer" => "采用这版", "candidate_effect" => effect}],
-                else: []
 
             ask =
               ask_call("ask-book", "这版全书大纲是否采用？")
               |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
-              |> put_in([:arguments, "replies"], replies)
+
+            ask =
+              if binding == :offer,
+                do: put_in(ask.arguments["confirmation_mode"], "each"),
+                else: ask
 
             [immediate(ask, "continue")]
 
@@ -3457,6 +3579,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 id: "book",
                 name: "propose_outline",
                 arguments: %{
+                  "request_confirmation" => false,
                   "main_outline" => %{"target_ref" => target, "synopsis" => "归乡查父亲的死因"}
                 }
               }
@@ -3543,22 +3666,12 @@ defmodule NovelApplication.AuthoringAgentTest do
             props = ask.input_schema["properties"]
             assert props["material_refs"]["items"]["enum"] == [draft.artifact_ref]
 
-            assert props["replies"]["items"]["properties"]["candidate_effect"]["properties"][
-                     "artifact_ref"
-                   ]["enum"] == [draft.artifact_ref]
+            refute Map.has_key?(props["replies"]["items"]["properties"], "candidate_effect")
 
             ask =
               ask_call("adopt", "是否正式采用？")
               |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
-              |> put_in([:arguments, "replies"], [
-                %{
-                  "answer" => "采用",
-                  "candidate_effect" => %{
-                    "artifact_ref" => draft.artifact_ref,
-                    "action_type" => "accept"
-                  }
-                }
-              ])
+              |> put_in([:arguments, "confirmation_mode"], "each")
 
             [immediate(ask, "finish")]
 
@@ -3699,7 +3812,9 @@ defmodule NovelApplication.AuthoringAgentTest do
                name: "propose_outline",
                arguments: %{
                  "title" => "夜钟分章稿",
-                 "volume_plan" => Map.put(input, "after_answer", "finish")
+                 "volume_plan" => input,
+                 "request_confirmation" => true,
+                 "after_answer" => "finish"
                }
              }
            ]
@@ -4301,7 +4416,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
-  for mode <- [:registered, :resume] do
+  for mode <- [:live, :resume] do
     test "写入题独立提交并只接续未决原件 #{mode}", %{work: work} do
       resume_or_continue(work, unquote(mode))
     end
@@ -4488,28 +4603,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           {:ok, %{content: "", tool_calls: calls}}
 
-        1 when path == :registered ->
-          calls =
-            for proposal <- SessionHistory.current_goal_proposals(ir) do
-              ref = proposal.artifact_ref
-
-              option = %{
-                "answer" => "采用",
-                "candidate_effect" => %{"artifact_ref" => ref, "action_type" => "accept"}
-              }
-
-              ask_call("confirm-" <> ref, "要采用这份人物小传吗？")
-              |> update_in(
-                [:arguments],
-                &Map.merge(&1, %{"material_refs" => [ref], "replies" => [option]})
-              )
-            end
-
-          {:ok, %{content: "", tool_calls: calls}}
-
-        2 when path == :registered ->
-          {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
-
         1 ->
           refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
 
@@ -4534,7 +4627,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"author_question" => a}}, 3000
     assert_receive {:turn_result, %{"author_question" => b}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
-    assert Agent.get(counter, & &1) == if(path == :registered, do: 3, else: 2)
+    assert Agent.get(counter, & &1) == 2
     Agent.stop(counter)
     {started, scope, a, b}
   end
@@ -6588,8 +6681,16 @@ defmodule NovelApplication.AuthoringAgentTest do
          %{
            content: "",
            tool_calls: [
-             %{name: "propose_work_profile", id: "plan", arguments: plan},
-             %{name: "propose_work_profile", id: "other", arguments: %{"planned_volumes" => 2}}
+             %{
+               name: "propose_work_profile",
+               id: "plan",
+               arguments: Map.put(plan, "request_confirmation", false)
+             },
+             %{
+               name: "propose_work_profile",
+               id: "other",
+               arguments: %{"planned_volumes" => 2, "request_confirmation" => false}
+             }
            ]
          }}
       end
@@ -7248,6 +7349,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                id: "a-propose",
                name: "propose_world_setting",
                arguments: %{
+                 "request_confirmation" => false,
                  "title" => "大潮红灯",
                  "content" => "每逢大潮，渡船挂红灯笼。",
                  "category" => "world_rule",

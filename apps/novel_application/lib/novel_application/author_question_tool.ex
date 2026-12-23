@@ -50,8 +50,12 @@ defmodule NovelApplication.AuthorQuestionTool do
       not valid_replies?(replies) ->
         {:error, :invalid_question_replies, "replies 每项用 answer 提供一个能直接回答题干的选项。写法的影响另填 effect。"}
 
-      args["confirmation_mode"] == "each" ->
-        character_questions(args, call_id, link, context)
+      Map.has_key?(args, "confirmation_mode") and
+          args["confirmation_mode"] not in ["each", "choose_one"] ->
+        {:error, :invalid_question_input, "确认方式是 each 或 choose_one；普通讨论不填。"}
+
+      args["confirmation_mode"] in ["each", "choose_one"] ->
+        delivery_questions(args, call_id, link, context)
 
       true ->
         ref = QuestionWait.new_ref()
@@ -92,6 +96,153 @@ defmodule NovelApplication.AuthorQuestionTool do
           |> QuestionWait.attach(args["after_answer"], Map.get(context, :open_questions, []))
         end
     end
+  end
+
+  # 正式确认只能由真实原件、实际供给和当前可以执行的效果生成。
+  # 每个独立问题沿用既有 QuestionWait 的逐项提交机制。
+  defp delivery_questions(args, call_id, link, context) do
+    refs = args["material_refs"]
+    mode = args["confirmation_mode"]
+
+    with [_ | _] <- refs,
+         true <-
+           Enum.uniq(refs) == refs and Map.get(context, :open_questions, []) == [] and
+             not QuestionInput.preview?(args) and
+             context[:preview_only] != true and args["mode"] == "ask_and_wait" and
+             args["after_answer"] in ["continue", "finish"] and args["replies"] in [nil, []],
+         true <- mode == "each" or length(refs) >= 2,
+         true <-
+           is_nil(link["later_ref"]) or
+             (link["material_refs"] == refs and (mode == "choose_one" or length(refs) == 1)),
+         entries <- delivery_entries(context),
+         true <-
+           Enum.all?(refs, fn ref ->
+             case entries[ref] do
+               %{"character_confirmation" => _} ->
+                 false
+
+               %{} = entry ->
+                 link["material_refs"] == refs or
+                   supplied_candidate?(context.actual_request, ref, entry)
+
+               _ ->
+                 false
+             end
+           end) do
+      selected = Enum.map(refs, &entries[&1])
+      current = SessionHistory.current_goal_proposals(context.actual_request)
+
+      typed_group? =
+        mode == "each" and is_nil(link["later_ref"]) and
+          Enum.all?(selected, fn entry ->
+            entry["artifact_type"] == "character_seed" and entry["payload"]["mode"] == "create"
+          end) and Enum.all?(refs, fn ref -> Enum.any?(current, &(&1.artifact_ref == ref)) end)
+
+      if typed_group? do
+        character_questions(args, call_id, link, context)
+      else
+        case formal_questions(mode, selected, args["question"], call_id) do
+          {:ok, questions} ->
+            questions = Enum.map(questions, &Map.merge(link, &1))
+            first = hd(questions)["question_ref"]
+
+            %{
+              question: if(mode == "choose_one", do: hd(questions), else: questions),
+              artifact: nil,
+              observation: %{
+                call_id: call_id,
+                status: "ok",
+                source_refs: Enum.map(questions, &%{ref: &1["question_ref"]}),
+                content: %{
+                  "tool" => @name,
+                  "question_ref" => first,
+                  "material_refs" => refs,
+                  "status" => "open",
+                  "summary" =>
+                    if(mode == "each",
+                      do: "原件已备齐，逐项确认，每项独立生效。",
+                      else: "原件可比较，选择的原件才执行；其余不自动舍弃。"
+                    )
+                }
+              }
+            }
+            |> QuestionWait.attach(args["after_answer"], [])
+
+          _ ->
+            material_error()
+        end
+      end
+    else
+      _ -> material_error()
+    end
+  end
+
+  defp formal_questions("each", entries, _question, call_id) do
+    questions =
+      Enum.map(entries, fn entry ->
+        ref = QuestionWait.new_ref()
+        material = "artifact:" <> entry["artifact_id"]
+
+        case effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"}) do
+          %{} = accept ->
+            options = single_choices(accept, entry, ref)
+
+            %{
+              "question_ref" => ref,
+              "source_tool_result_ref" => call_id,
+              "independent" => true,
+              "material_refs" => [material],
+              "question" => question_text(options, accept["label"]),
+              "options" => options
+            }
+
+          _ ->
+            nil
+        end
+      end)
+
+    if Enum.any?(questions, &is_nil/1), do: :error, else: {:ok, questions}
+  end
+
+  defp formal_questions("choose_one", entries, question, call_id) do
+    ref = QuestionWait.new_ref()
+
+    choices =
+      entries
+      |> Enum.with_index(1)
+      |> Enum.map(fn {entry, index} ->
+        case effect_option(entry, "accept", %{
+               "kind" => "choice",
+               "value" => "choice:#{ref}:#{index}"
+             }) do
+          %{} = option -> Map.update!(option, "label", &("原稿 #{index} · " <> &1))
+          nil -> nil
+        end
+      end)
+
+    if Enum.any?(choices, &is_nil/1) do
+      :error
+    else
+      {:ok,
+       [
+         %{
+           "question_ref" => ref,
+           "source_tool_result_ref" => call_id,
+           "independent" => true,
+           "material_refs" => Enum.map(entries, &("artifact:" <> &1["artifact_id"])),
+           "question" => String.trim(question),
+           "options" =>
+             choices ++ [%{"kind" => "choice", "value" => "discuss:" <> ref, "label" => "继续讨论"}]
+         }
+       ]}
+    end
+  end
+
+  defp delivery_entries(context) do
+    context.work_id
+    |> AdoptionRepository.inbox()
+    |> Map.fetch!(:deliveries)
+    |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
   end
 
   # 完整范围由 Agent 明确指定，不能由等待题数、同名或同回合猜测。
@@ -155,7 +306,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     else
       _ ->
         {:error, :question_material_unavailable,
-         "未登记确认题，已交付原件不受影响。请引用本次一份或多份实际新人物资料，用 ask_and_wait、confirmation_mode=each，省略 replies。试读或互斥写法请用普通问答，不要重交或要求作者点击原稿采纳。"}
+         "未登记确认题，已交付原件不受影响。请引用本次一份或多份实际新人物资料，用 ask_and_wait、confirmation_mode=each，省略 replies。试读用普通问答，互斥选稿用 choose_one，不要重交或要求作者点击原稿采纳。"}
     end
   end
 
@@ -175,14 +326,15 @@ defmodule NovelApplication.AuthorQuestionTool do
 
   # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
   def confirm_delivery(%{artifact: art} = result, mode, {question, ref}) do
-    if get_in(art, ["payload", "revision_of", "artifact_ref"]) == ref do
-      confirm_delivery(result, mode, nil)
+    with true <- get_in(art, ["payload", "revision_of", "artifact_ref"]) == ref,
+         %{question: %{}} = delivery <- confirm_delivery(result, mode, nil) do
+      delivery
       |> Map.put(:resolutions, [
         %{"question_ref" => question, "status" => "closed", "close_reason" => "superseded"}
       ])
       |> put_in([:observation, :content, "superseded_question_ref"], question)
     else
-      {:error, :confirmation_unavailable}
+      _ -> {:error, :confirmation_unavailable}
     end
   end
 
@@ -191,42 +343,46 @@ defmodule NovelApplication.AuthorQuestionTool do
     material = "artifact:" <> art["artifact_id"]
     entry = art
 
-    accept = effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"})
-    options = single_choices(accept, entry, ref)
+    with %{} = accept <-
+           effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"}) do
+      options = single_choices(accept, entry, ref)
 
-    question = %{
-      "question_ref" => ref,
-      "source_tool_result_ref" => art["source_tool_result_ref"],
-      "independent" => true,
-      "material_refs" => [material],
-      "question" => question_text(options, accept["label"]),
-      "options" => options
-    }
-
-    # 新人物现有类型化手改和逐项事务同样覆盖一份资料；模型不需要指定分组。
-    question =
-      if art["artifact_type"] == "character_seed" and art["payload"]["mode"] == "create" do
-        Map.merge(question, %{
-          "confirmation_ref" => ref,
-          "confirmation_order" => [material]
-        })
-      else
-        question
-      end
-
-    result
-    |> Map.put(:question, question)
-    |> QuestionWait.attach(mode, [])
-    |> update_in([:observation, :source_refs], &(&1 ++ [%{ref: ref}]))
-    |> update_in(
-      [:observation, :content],
-      &Map.merge(&1, %{
+      question = %{
         "question_ref" => ref,
-        "confirmation" => "registered",
-        "production_write_performed" => false,
-        "summary" => "「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
-      })
-    )
+        "source_tool_result_ref" => art["source_tool_result_ref"],
+        "independent" => true,
+        "material_refs" => [material],
+        "question" => question_text(options, accept["label"]),
+        "options" => options
+      }
+
+      # 新人物现有类型化手改和逐项事务同样覆盖一份资料；模型不需要指定分组。
+      question =
+        if art["artifact_type"] == "character_seed" and art["payload"]["mode"] == "create" do
+          Map.merge(question, %{
+            "confirmation_ref" => ref,
+            "confirmation_order" => [material]
+          })
+        else
+          question
+        end
+
+      result
+      |> Map.put(:question, question)
+      |> QuestionWait.attach(mode, [])
+      |> update_in([:observation, :source_refs], &(&1 ++ [%{ref: ref}]))
+      |> update_in(
+        [:observation, :content],
+        &Map.merge(&1, %{
+          "question_ref" => ref,
+          "confirmation" => "registered",
+          "production_write_performed" => false,
+          "summary" => "「#{art["title"]}」已交付。确认题已登记，提交后只等本题。尚未写入作品。"
+        })
+      )
+    else
+      _ -> {:error, :confirmation_unavailable}
+    end
   end
 
   @doc "核定原题答复或当前对话中针对既有稿件的明确决定。"
@@ -433,74 +589,41 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
 
   defp valid_reply?(%{"answer" => text} = item) do
-    present?(text) and (not Map.has_key?(item, "effect") or present?(item["effect"])) and
-      (not Map.has_key?(item, "candidate_effect") or valid_effect?(item["candidate_effect"]))
+    present?(text) and Map.keys(item) -- ~w(answer effect) == [] and
+      (not Map.has_key?(item, "effect") or present?(item["effect"]))
   end
 
   defp valid_reply?(_), do: false
   defp present?(text), do: is_binary(text) and String.trim(text) != ""
 
-  defp valid_effect?(%{"artifact_ref" => "artifact:" <> id, "action_type" => type} = effect),
-    do: id != "" and type in ["accept", "discard"] and map_size(effect) == 2
-
-  defp valid_effect?(_), do: false
-
+  # Ordinary questions may attach actual material for reference only.
   defp bind_options(args, replies, link, context, ref) do
     materials = Map.get(args, "material_refs", link["material_refs"] || [])
-    effects = Enum.any?(replies, &Map.has_key?(&1, "candidate_effect"))
 
     cond do
       not is_list(materials) or not Enum.all?(materials, &present?/1) or
           Enum.uniq(materials) != materials ->
         material_error()
 
-      effects and
-          (materials == [] or QuestionInput.preview?(args) or context[:preview_only] == true or
-             (Map.has_key?(link, "later_ref") and not Map.has_key?(link, "material_refs"))) ->
-        material_error()
-
       link["material_refs"] && materials != link["material_refs"] ->
         material_error()
 
       materials == [] ->
-        {:ok, Map.get_lazy(link, "options", fn -> options(replies, ref) end), []}
+        {:ok, options(replies, ref), []}
 
       true ->
-        entries =
-          context.work_id
-          |> AdoptionRepository.inbox()
-          |> Map.fetch!(:deliveries)
-          |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
+        entries = delivery_entries(context)
 
         if Enum.all?(materials, fn material ->
              case entries[material] do
-               nil ->
-                 false
-
-               %{"character_confirmation" => _} when effects ->
-                 false
-
-               entry ->
+               %{} = entry ->
                  link["material_refs"] == materials or
                    supplied_candidate?(context.actual_request, material, entry)
-             end
-           end) do
-          if effects do
-            bound =
-              Enum.zip(replies, options(replies, ref))
-              |> Enum.map(fn {reply, option} ->
-                bind_effect(reply, option, materials, entries)
-              end)
 
-            if Enum.any?(bound, &is_nil/1),
-              do: material_error(),
-              else: {:ok, writing_choices(bound, materials, entries, link, ref), materials}
-          else
-            {:ok, Map.get_lazy(link, "options", fn -> options(replies, ref) end), materials}
-          end
-        else
-          material_error()
-        end
+               _ ->
+                 false
+             end
+           end), do: {:ok, options(replies, ref), materials}, else: material_error()
     end
   end
 
@@ -509,27 +632,6 @@ defmodule NovelApplication.AuthorQuestionTool do
     do: label <> "？"
 
   defp question_text(_, question), do: String.trim(question)
-
-  # 单份可编辑的正文或整卷规划共用交互，执行权限仍来自真实交付。
-  defp writing_choices(bound, [key], entries, link, ref) when not is_map_key(link, "later_ref") do
-    with %{} = entry <- entries[key],
-         field when field in ["body", "volume_plan"] <- AuthorActionInput.editable_field(entry),
-         true <- field == "volume_plan" or is_binary(entry["payload"]["body"]),
-         %{} = accept <-
-           Enum.find(bound, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept")),
-         true <-
-           Enum.any?(
-             entry["eligible_effects"] || AuthorActionInput.content_actions(entry),
-             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
-                 is_nil(&1["discussion_reason"]))
-           ) do
-      single_choices(accept, entry, ref)
-    else
-      _ -> bound
-    end
-  end
-
-  defp writing_choices(bound, _, _, _, _), do: bound
 
   defp single_choices(accept, entry, ref) do
     discuss = %{"kind" => "choice", "value" => "discuss:" <> ref, "label" => "继续讨论"}
@@ -568,17 +670,6 @@ defmodule NovelApplication.AuthorQuestionTool do
           false
       end)
   end
-
-  defp bind_effect(
-         %{"candidate_effect" => %{"artifact_ref" => ref, "action_type" => type}},
-         option,
-         materials,
-         entries
-       ) do
-    if ref in materials and is_map(entries[ref]), do: effect_option(entries[ref], type, option)
-  end
-
-  defp bind_effect(_, option, _, _), do: option
 
   defp effect_option(entry, type, option) do
     with %{} = action <-

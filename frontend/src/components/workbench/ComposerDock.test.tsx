@@ -6,6 +6,7 @@ import { orderedQuestions } from "../../lib/agentRunStateWire";
 import { AgentRunStateSchema, SessionCompactionStateSchema } from "../../lib/schemas";
 import { ComposerDock, type ComposerDockProps } from "./ComposerDock";
 import type { WireTurnResult } from "../../lib/turnResultWire";
+import { MaterialReader } from "./MaterialReader";
 
 type Compaction = NonNullable<ComposerDockProps["compactionState"]>;
 
@@ -69,6 +70,40 @@ describe("ComposerDock live questions", () => {
     const ordinary = render(null, false, { runLive: true, inputText: "原来的要求" });
     expect(ordinary).toContain("原来的要求");
     expect(ordinary).toContain("补充");
+  });
+
+  it("同名互斥原稿按题内真实引用顺序编号，与选择按钮对应", () => {
+    const sources: NonNullable<ComposerDockProps["draftSources"]> = new Map(
+      ["two", "three"].map((id, index) => [
+        "artifact:" + id,
+        {
+          artifact_id: id,
+          artifact_type: "work_profile" as const,
+          title: "未命名作品",
+          pending: true,
+          outcome: null,
+          source_interaction_id: "source-" + id,
+          source_session_id: "session",
+          source_turn_ref: "source-turn",
+          source_delivered_at: "2026-12-23T06:00:00Z",
+          decision_group_ref: "artifact:" + id,
+          available_actions: [],
+          payload: { planned_volumes: index + 2 },
+        },
+      ]),
+    );
+    const html = renderToStaticMarkup(
+      <MaterialReader
+        active="artifact:three"
+        refs={["artifact:three", "artifact:two"]}
+        sources={sources}
+        question
+        allowQuote={false}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).toContain('value="artifact:three" selected="">原稿 1 · 未命名作品');
+    expect(html).toContain('value="artifact:two">原稿 2 · 未命名作品');
   });
 
   it("正文和同组人物在原题内取舍，卡内手改与主对话草稿相互独立", () => {

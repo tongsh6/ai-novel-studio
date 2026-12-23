@@ -578,8 +578,85 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert revise.observation.content["error_code"] == "character_revision_source_required"
   end
 
+  test "all non-prose deliveries share explicit confirmation intent, without leaking it to domain payloads" do
+    names =
+      ~w(propose_character propose_world_setting propose_work_profile propose_outline propose_structure)
+
+    context = %{work_id: "work", turn_id: "turn"}
+
+    for name <- names do
+      spec = Enum.find(AgentTools.specs(), &(&1.name == name))
+      assert "request_confirmation" in spec.input_schema["required"]
+      assert spec.input_schema["properties"]["after_answer"]
+
+      assert AgentTools.question_count([
+               %{name: name, arguments: %{"request_confirmation" => true}}
+             ]) == 1
+
+      assert AgentTools.question_count([
+               %{name: name, arguments: %{"request_confirmation" => false}}
+             ]) == 0
+
+      assert AgentTools.execute(name, %{}, "missing", context).observation.content["error_code"] ==
+               "invalid_delivery_confirmation"
+
+      assert AgentTools.execute(
+               name,
+               %{"request_confirmation" => false, "after_answer" => "finish"},
+               "contradiction",
+               context
+             ).observation.content["error_code"] == "invalid_delivery_confirmation"
+    end
+
+    outline = Enum.find(AgentTools.specs(), &(&1.name == "propose_outline"))
+
+    refute Map.has_key?(
+             outline.input_schema["properties"]["structure"]["properties"],
+             "request_confirmation"
+           )
+
+    for variant <- outline.input_schema["properties"]["volume_plan"]["anyOf"] do
+      refute Map.has_key?(variant["properties"], "after_answer")
+    end
+
+    for {name, payload} <- [
+          {"propose_world_setting",
+           %{
+             "title" => "钟声",
+             "content" => "子夜鸣钟。",
+             "category" => "world_rule",
+             "used_materials" => []
+           }},
+          {"propose_work_profile", %{"planned_volumes" => 2}}
+        ] do
+      direct =
+        AgentTools.execute(
+          name,
+          Map.put(payload, "request_confirmation", false),
+          "direct",
+          context
+        )
+
+      assert direct.artifact
+      refute direct.question
+      refute Map.has_key?(direct.artifact["payload"], "request_confirmation")
+
+      input = Map.merge(payload, %{"request_confirmation" => true, "after_answer" => "finish"})
+      waiting = AgentTools.execute(name, input, "waiting", context)
+      assert waiting.artifact
+      assert waiting.question["material_refs"] == ["artifact:" <> waiting.artifact["artifact_id"]]
+      assert waiting.observation.content["confirmation"] == "registered"
+      refute Map.has_key?(waiting.artifact["payload"], "after_answer")
+    end
+  end
+
   test "a new setting needs a supported category even when the prose names a world rule" do
-    args = %{"content" => "她说：“这可是全城的规矩。”", "used_materials" => []}
+    args = %{
+      "content" => "她说：“这可是全城的规矩。”",
+      "used_materials" => [],
+      "request_confirmation" => false
+    }
+
     context = %{work_id: "work", turn_id: "turn"}
 
     for extra <- [%{}, %{"category" => "idea"}, %{"category" => "不确定"}] do
@@ -596,7 +673,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
           {"propose_character",
            %{"name" => "陆远", "summary" => "离乡多年的船匠", "request_confirmation" => false}},
           {"propose_world_setting",
-           %{"title" => "送桨", "content" => "下葬前把船桨挂在门外。", "category" => "world_rule"}}
+           %{
+             "title" => "送桨",
+             "content" => "下葬前把船桨挂在门外。",
+             "category" => "world_rule",
+             "request_confirmation" => false
+           }}
         ] do
       result = AgentTools.execute(tool, Map.put(payload, "used_materials", []), "new", context)
       refute Map.has_key?(result.artifact, "delivery_status")

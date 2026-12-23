@@ -8,17 +8,17 @@ defmodule NovelApplication.OutlineTool do
   alias NovelCommon.RequestIR.Observation
 
   alias NovelApplication.{ChapterWork, CreativeMaterialBasis, MaterialPage}
-  alias NovelApplication.{AuthorQuestionTool, QuestionWait, StructureTool, WorkArchiveService}
+  alias NovelApplication.{AuthorQuestionTool, QuestionInput, StructureTool, WorkArchiveService}
   alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
   alias NovelApplication.ArchiveReadBasis
 
   def spec(can_confirm, scope) do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v10",
+      schema_version: "propose_outline/v11",
       description:
-        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。作者要求整卷确认时在 volume_plan 内带 after_answer，随稿只问一次；只试读或讨论时不发题。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_archive 的 pending 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
-      input_schema: schema(can_confirm, scope)
+        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。所有大纲交付用顶层 request_confirmation 表达是否随稿确认；true 时填顶层 after_answer，只试读或讨论时填 false。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_archive 的 pending 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
+      input_schema: schema(scope) |> QuestionInput.with_confirmation(can_confirm)
     }
   end
 
@@ -52,7 +52,7 @@ defmodule NovelApplication.OutlineTool do
          do: {:ok, Map.put(structure, "basis", basis)}
   end
 
-  defp schema(can_confirm, scope) do
+  defp schema(scope) do
     volume =
       object(%{"target_ref" => string(), "blueprint" => object(design_fields(:volume))}, [
         "target_ref",
@@ -70,10 +70,10 @@ defmodule NovelApplication.OutlineTool do
       )
 
     fields = %{
-      "volume_plan" => plan_schema(can_confirm),
+      "volume_plan" => plan_schema(),
       "title" => Map.put(string(), "description", "候选的展示标题，不改变正式设计内容"),
       "designs" => array(%{"anyOf" => [volume, chapter]}),
-      "structure" => StructureTool.spec().input_schema
+      "structure" => StructureTool.operation_schema()
     }
 
     if Map.get(scope, :work_id) do
@@ -149,10 +149,7 @@ defmodule NovelApplication.OutlineTool do
 
   def working(_, _, _), do: {:error, :invalid_outline_structure}
 
-  defp plan_schema(can_confirm) do
-    after_answer =
-      if can_confirm, do: %{"after_answer" => QuestionWait.after_answer_schema()}, else: %{}
-
+  defp plan_schema do
     change =
       object(
         %{
@@ -169,15 +166,15 @@ defmodule NovelApplication.OutlineTool do
     %{
       "anyOf" => [
         object(
-          Map.merge(after_answer, %{
+          %{
             "title" => string(),
             "chapters" => array(string()),
             "target_ref" => Map.put(string(), "description", "只在重写已采纳的整卷规划时传入实际 volume_plan: 引用")
-          }),
+          },
           ~w(title chapters)
         ),
         object(
-          Map.merge(after_answer, %{"candidate_ref" => string(), "changes" => array(change)}),
+          %{"candidate_ref" => string(), "changes" => array(change)},
           ~w(candidate_ref changes)
         )
       ]

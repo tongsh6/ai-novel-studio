@@ -71,7 +71,14 @@ defmodule NovelApplication.AuthorContentToolTest do
           %{"serial_form" => "  "},
           %{"title" => "秋声", "volumes" => 2}
         ] do
-      result = AgentTools.execute("propose_work_profile", invalid, "plan", @run)
+      result =
+        AgentTools.execute(
+          "propose_work_profile",
+          Map.put(invalid, "request_confirmation", false),
+          "plan",
+          @run
+        )
+
       assert result.artifact == nil
       assert result.observation.content["error_code"] == "invalid_work_profile"
     end
