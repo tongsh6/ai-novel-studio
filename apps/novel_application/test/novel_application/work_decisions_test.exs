@@ -1876,6 +1876,81 @@ defmodule NovelApplication.WorkDecisionsTest do
     key
   end
 
+  test "同轮已经提交的决定可直接作为人物材料，历史回执与失败项不授予取材资格", %{work: work} do
+    alias NovelApplication.CreativeMaterialBasis
+    alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo}
+
+    statement = "阿禾是卖药人"
+    turn = "direct-source"
+    source = identify(turn, [person(statement, "阿禾"), choice("并不存在的原话")])
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      case ir.messages |> Enum.filter(&(&1.role == "tool")) |> List.last() do
+        nil ->
+          {:ok, %{content: "", tool_calls: [source]}}
+
+        %{blocks: [%{call_id: "identify-direct-source"} = obs]} ->
+          [fact] = Enum.filter(obs.content["facts"], &(&1["active"] == true))
+          selection = decision_material(source.id, fact["decision_ref"])
+          key = material_source(ir, source.id, fact["decision_ref"])
+          send(parent, {:receipt_basis, ir, selection, key, fact})
+
+          call = %{
+            id: "direct-profile",
+            name: "propose_character",
+            arguments: %{
+              "name" => "阿禾",
+              "summary" => "走村卖药。",
+              "profile_for" => fact["subject"]["ref"],
+              "used_materials" => [key],
+              "request_confirmation" => false
+            }
+          }
+
+          {:ok, %{content: "", tool_calls: [call]}}
+
+        _ ->
+          {:ok, %{content: "小传已经交付。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work, text: statement, turn_id: turn})
+    assert_receive {:turn_result, %{"turn_id" => ^turn, "status" => "completed"}}, 5000
+    assert_receive {:receipt_basis, ir, selection, key, fact}
+    assert map_size(CreativeMaterialBasis.choices(ir)) == 1
+
+    tool = Enum.find(ir.tools, &(&1.name == "propose_character"))
+    assert get_in(tool, [:input_schema, "properties", "used_materials", "items", "enum"]) == [key]
+    assert {:ok, [basis]} = CreativeMaterialBasis.bind(work, ir, [selection])
+    assert basis["version"] == fact["revision_ref"]
+    assert :ok = CreativeMaterialRepo.verify(work, [basis])
+
+    [entry] = Enum.filter(AdoptionRepository.delivery_history(work).deliveries, & &1["pending"])
+    assert entry["payload"]["material_basis"] == [basis]
+    assert entry["payload"]["profile_for"]["ref"] == fact["subject"]["ref"]
+
+    assert {:ok, %{evidence: [%{available: true, facts: [historical]}]}} =
+             AdoptionService.materials(work, entry["artifact_id"])
+
+    assert historical["material_version"] == fact["revision_ref"]
+    assert historical["data"]["statement"] == statement
+
+    next_read = %{id: "other", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    {session, next} = play(work, "再查设定", [next_read], "new-turn")
+    assert session == started.session_id
+    refute Map.has_key?(CreativeMaterialBasis.choices(next), key)
+    assert {:error, _} = CreativeMaterialBasis.bind(work, next, [selection])
+    assert map_size(CreativeMaterialBasis.choices(next)) == 1
+
+    assert {:ok, [new_basis]} =
+             CreativeMaterialBasis.bind(work, next, [
+               decision_material("other", fact["decision_ref"])
+             ])
+
+    assert new_basis["version"] == basis["version"]
+  end
+
   defp draft_with_two_decisions(work) do
     alias NovelPersistence.{AdoptionRepository, DataCase}
     old = "姐姐不上船"

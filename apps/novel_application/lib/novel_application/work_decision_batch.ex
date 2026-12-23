@@ -64,7 +64,7 @@ defmodule NovelApplication.WorkDecisionBatch do
     })
   end
 
-  # 关联重试只用于组装作者的消息，不能成为模型的取材引用。
+  # 关联重试的 selection 只用于组装作者消息，不能成为取材引用；实际已提交且有效的来源见工具回执。
   defp register(batch, id, receipt, selection) do
     entry = Map.put(receipt, "selection", selection)
     reply(%{batch | receipts: batch.receipts ++ [entry]}, id, receipt)

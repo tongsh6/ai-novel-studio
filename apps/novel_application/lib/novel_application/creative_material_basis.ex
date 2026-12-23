@@ -8,6 +8,8 @@ defmodule NovelApplication.CreativeMaterialBasis do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   @decision_facet NovelDomain.WorkDecision.facet()
+  @decision_tool NovelDomain.WorkDecision.tool()
+  @defer NovelDomain.WorkDecision.defer_operation()
 
   @doc "操作目标按原读取与具体对象定位，取材短引用不授予修订权。"
   def target_schema(source_help) do
@@ -61,7 +63,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
 
   @doc "按本次实际供给核定资格。同书同会话的同一次读取换轮保号，重读另编号。"
   def choices(%RequestIR{supply: %{}, run: run} = request) do
-    observations = Observation.usable_observations(request)
+    observations = material_observations(request)
     index = Map.new(observations, &{Observation.identity(&1), &1})
     scope = Map.take(run, [:work_id, :session_id])
 
@@ -87,9 +89,45 @@ defmodule NovelApplication.CreativeMaterialBasis do
         do: {key, choice}
   end
 
+  # 同一作者输入下真实、已提交并经当前版本资格核定的决定可以直接取材。
+  # 历史回执不直接授予新一轮取材资格；新轮仍按普通档案来源核对。
+  defp material_observations(request) do
+    current = MapSet.new(Observation.current_turn_observations(request), &Observation.identity/1)
+
+    Enum.filter(Observation.usable_observations(request), fn
+      %{content: %{"tool" => @decision_tool}} = obs ->
+        MapSet.member?(current, Observation.identity(obs))
+
+      _ ->
+        true
+    end)
+  end
+
+  # 原始业务事实和精确版本必须同时在真实工具回执中，拒绝、已撤销、待决定都不构成材料。
+  defp receipt_materials(%{"facts" => facts}, refs) when is_list(facts) do
+    for %{"decision_ref" => ref, "revision_ref" => version, "active" => true} = fact <- facts,
+        fact["outcome"] in ["committed", "replayed"],
+        fact["operation"] != @defer,
+        is_binary(fact["statement"]),
+        Enum.any?(refs, fn source ->
+          RequestIR.json_value(source) == %{"ref" => ref, "material_version" => version}
+        end) do
+      %{
+        "ref" => ref,
+        "material_version" => version,
+        "data" => Map.take(fact, ~w(statement subject scope question options))
+      }
+    end
+  end
+
+  defp receipt_materials(_, _), do: []
+
   # 长档案的单页可能只有分片，没有独立来源。资格仍由 asset_refs 按同版完整供给核实。
   defp sources(%{content: %{"tool" => "read_archive", "facts" => facts}}),
     do: facts |> Enum.with_index(1) |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
+
+  defp sources(%{content: %{"tool" => @decision_tool} = content, source_refs: refs}),
+    do: content |> receipt_materials(refs) |> Enum.with_index(1)
 
   defp sources(obs),
     do: obs.source_refs |> Enum.map(&RequestIR.json_value/1) |> Enum.with_index(1)
@@ -110,7 +148,8 @@ defmodule NovelApplication.CreativeMaterialBasis do
           ""
       end
 
-    "读取#{position} #{kind} " <> String.slice(title, 0, 40) <> page
+    origin = if obs.content["tool"] == @decision_tool, do: "本轮已记住", else: "读取"
+    "#{origin}#{position} #{kind} " <> String.slice(title, 0, 40) <> page
   end
 
   @doc "从 used_materials 的短引用恢复实际读取和来源，仍由原有绑定及入库校验复核。"
@@ -151,7 +190,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
     if request.run[:work_id] == work and is_binary(request.run[:session_id]) do
       observations =
         Map.new(
-          RequestIR.Observation.usable_observations(request),
+          material_observations(request),
           &{Observation.identity(&1), &1}
         )
 
@@ -224,6 +263,32 @@ defmodule NovelApplication.CreativeMaterialBasis do
         end
       end)
     end)
+  end
+
+  defp evidence_page(
+         %{"kind" => @decision_facet, "ref" => ref, "version" => version},
+         _observation_ref,
+         %{"content" => %{"tool" => @decision_tool} = content, "source_refs" => refs} = obs
+       ) do
+    matching =
+      Enum.filter(
+        receipt_materials(content, refs),
+        &(&1["ref"] == ref and &1["material_version"] == version)
+      )
+
+    if obs["status"] == "ok" and matching != [] do
+      %{
+        kind: @decision_facet,
+        available: true,
+        label: nil,
+        read_status: obs["status"],
+        coverage: %{},
+        facts: matching,
+        chapter_context: nil
+      }
+    else
+      %{kind: @decision_facet, available: false}
+    end
   end
 
   defp evidence_page(
@@ -333,6 +398,15 @@ defmodule NovelApplication.CreativeMaterialBasis do
           {:ok, basis(material_kind(observation.content), source, version, refs)}
         end
 
+      %{content: %{"tool" => @decision_tool} = content, source_refs: refs} ->
+        case Enum.find(receipt_materials(content, refs), &(&1["ref"] == source)) do
+          %{"material_version" => version} ->
+            {:ok, basis(@decision_facet, source, version, [ref])}
+
+          _ ->
+            {:error, :source_ref_unavailable}
+        end
+
       %{content: content, source_refs: source_refs} ->
         kind = material_kind(content)
 
@@ -372,6 +446,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
        when facet in ["profile", "rules", "foreshadowing", @decision_facet],
        do: facet
 
+  defp material_kind(%{"tool" => @decision_tool}), do: @decision_facet
   defp material_kind(_), do: nil
 
   defp basis(kind, source, version, refs),

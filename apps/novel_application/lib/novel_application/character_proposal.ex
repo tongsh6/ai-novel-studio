@@ -9,14 +9,15 @@ defmodule NovelApplication.CharacterProposal do
       name: "propose_character",
       schema_version: "propose_character/v4",
       description:
-        "交付人物资料。确认意图按本次实际 request_confirmation 参数声明填写。多份需要逐项确认时先交付，再使用之后实际提供的问答参数。作者仅在主对话表达明确决定或回答当前问题，不需要另行操作。给已有设定的人物首次拟小传时，读 decisions，profile_for 填所指的 subject.ref，在 used_materials 选对应决定。另创新人时 profile_for 填 new。首次小传和新人均提供 name。修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。依据正文提炼须读取实际原文，摘要、未写入的交付稿不授予正式正文依据。used_materials 只填本次实际采用的材料短引用。",
+        "交付人物资料。确认意图按本次实际 request_confirmation 参数声明填写。多份需要逐项确认时先交付，再使用之后实际提供的问答参数。作者仅在主对话表达明确决定或回答当前问题，不需要另行操作。给已有设定的人物首次拟小传时，profile_for 填实际已供应取舍的 subject.ref，在 used_materials 选对应决定的材料短引用。本轮刚记住的决定可直接选，缺少材料时读 decisions。另创新人时 profile_for 填 new。首次小传和新人均提供 name。修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。依据正文提炼须读取实际原文，摘要、未写入的交付稿不授予正式正文依据。used_materials 只填本次实际采用的材料短引用。",
       input_schema:
         %{
           "type" => "object",
           "properties" => %{
             "profile_for" => %{
               "type" => "string",
-              "description" => "首次小传选实际已读的 character:编号，独立新人填 new。只在尚无小传时使用。"
+              "description" =>
+                "首次小传选所采用取舍中的 subject.ref（character:编号，不是材料短引用或决定编号），独立新人填 new。只在尚无小传时使用。"
             },
             "revision" =>
               CreativeMaterialBasis.target_schema("实际 characters 观察供应的 character:ref"),
@@ -79,7 +80,7 @@ defmodule NovelApplication.CharacterProposal do
 
       :missing ->
         {:error, :character_identity_required,
-         "请从 read_archive 的 decisions 中选所指人物的 subject.ref 填入 profile_for，并在 used_materials 选该决定。确实另创新人才填 new。"}
+         "请用已供应取舍的 subject.ref 填 profile_for，在 used_materials 选该决定的材料短引用；若缺少依据再读 decisions。确实另创新人才填 new。"}
 
       :exists ->
         {:error, :character_revision_source_required,
