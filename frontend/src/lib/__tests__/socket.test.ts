@@ -6,6 +6,7 @@ import {
   onAgentRuntime,
   sendMessage,
   sendSteerMessage,
+  sendQuestionReply,
   checkSubmission,
   sendAgentCommand,
   sendStructureCorrection,
@@ -546,6 +547,44 @@ describe("创作控制的作者反馈", () => {
         WORKBENCH.creationControlNotice(agentCommandErrorReason(error), "send") ===
         "这轮创作的要求已经变化，请根据最新讨论继续提出要求。",
     );
+  });
+
+  it.each([
+    [
+      "adoption_action_unavailable",
+      "这份稿已不满足本次写入条件，未写入作品。此前已确认的内容不受影响，可以继续讨论。",
+    ],
+    [
+      "creative_material_stale",
+      "这份稿所依据的作品内容已变化，本次没有写入。此前已确认的内容不受影响，可以继续讨论。",
+    ],
+  ])("明确写入拒绝 %s 不冒充消息送达不确定", async (reason, notice) => {
+    const { channel, pushes } = mockChannel("error", { reason });
+    const action = {
+      source_turn_ref: "source",
+      action_id: "choice:question:q:1",
+      target_ref: "question:q",
+      action_type: "author_choice" as const,
+      candidate_ref: "choice:question:q:1",
+      idempotency_key: "choice:question:q:1",
+      payload: {
+        question_ref: "question:q",
+        submission_id: "confirm",
+        text: "确认写入「林舟」",
+        run_id: "run",
+        expected_goal_version: 1,
+      },
+    };
+    await expect(
+      sendQuestionReply(channel, "work", "session", "confirm", action.payload.text, action),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof MessageDeliveryError &&
+        error.kind === "rejected" &&
+        agentCommandErrorReason(error) === reason &&
+        WORKBENCH.creationControlNotice(agentCommandErrorReason(error), "send") === notice,
+    );
+    expect(pushes).toEqual([{ event: "author_action", payload: { action } }]);
   });
 
   it("停止命令未确认送达时不声称创作已经停止或已经失败", async () => {

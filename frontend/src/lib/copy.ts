@@ -440,6 +440,10 @@ export const WORKBENCH = {
         return "这条创作要求未能保存，尚未发送。请确认工作台能够正常保存记录后再试。";
       case "goal_version_changed":
         return "这轮创作的要求已经变化，请根据最新讨论继续提出要求。";
+      case "creative_material_stale":
+        return "这份稿所依据的作品内容已变化，本次没有写入。此前已确认的内容不受影响，可以继续讨论。";
+      case "adoption_action_unavailable":
+        return "这份稿已不满足本次写入条件，未写入作品。此前已确认的内容不受影响，可以继续讨论。";
       case "question_changed":
         return "这道创作问题已经变化，请根据当前讨论中的问题回复。";
       case "session_busy":
