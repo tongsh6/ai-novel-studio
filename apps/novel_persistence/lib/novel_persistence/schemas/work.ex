@@ -2,7 +2,7 @@ defmodule NovelPersistence.Schemas.Work do
   @moduledoc """
   Ecto schema for `works` table — the first Domain Object persistence.
 
-  新建作品默认为正式 `ACCEPTED`；既有历史状态仍按 Foundation 状态值只读。
+  作品从正式创建开始；隐藏作品按 DISCARDED 或 ARCHIVED 保留，交付稿不进入作品状态。
   """
 
   use Ecto.Schema
@@ -59,17 +59,14 @@ defmodule NovelPersistence.Schemas.Work do
     |> maybe_optimistic_lock(work)
     |> validate_required([:title, :status])
     |> validate_length(:title, min: 1, max: 120)
-    |> validate_inclusion(:status, AdoptionStatus.values())
+    |> validate_inclusion(:status, [
+      AdoptionStatus.accepted(),
+      AdoptionStatus.discarded(),
+      AdoptionStatus.archived()
+    ])
   end
 
-  @doc "Mark a tentative work as accepted. Includes optimistic_lock on revision."
-  def adopt_changeset(work) do
-    work
-    |> change(status: AdoptionStatus.accepted(), adopted_at: DateTime.utc_now())
-    |> optimistic_lock(:revision)
-  end
-
-  @doc "Mark a tentative work as discarded."
+  @doc "Hide a formally created work without deleting its contents."
   def discard_changeset(work) do
     work
     |> change(status: AdoptionStatus.discarded())

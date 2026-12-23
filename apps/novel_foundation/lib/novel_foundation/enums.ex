@@ -8,8 +8,7 @@ for {mod, values} <- [
        ~w(WORLD_RULE PLOT_FACT FORESHADOWING STYLE_RULE CONSTRAINT)},
       {NovelFoundation.Enums.NarrativeRole,
        ~w(PROTAGONIST ANTAGONIST SUPPORTING MINOR ENSEMBLE_POV)},
-      {NovelFoundation.Enums.SourceType,
-       ~w(turn task_event artifact object_snapshot object_summary registry audit_event external_import)},
+      {NovelFoundation.Enums.SourceType, ~w(turn artifact audit_event)},
       {NovelFoundation.Enums.StructureStatus, ~w(PLANNED DRAFTING COMPLETED ARCHIVED)}
     ] do
   defmodule mod do

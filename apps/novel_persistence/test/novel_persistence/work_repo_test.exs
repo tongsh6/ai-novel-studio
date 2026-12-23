@@ -49,6 +49,13 @@ defmodule NovelPersistence.WorkRepoTest do
       assert is_binary(work.id)
     end
 
+    test "rejects delivery-only and draft revision states as work states" do
+      for status <- ~w(TENTATIVE EDITED_ACCEPTED SUPERSEDED INVALIDATED) do
+        assert {:error, changeset} = WorkRepo.create(%{title: "Invalid state", status: status})
+        assert "is invalid" in errors_on(changeset, :status)
+      end
+    end
+
     test "rejects missing title" do
       assert {:error, changeset} = WorkRepo.create(%{})
       assert "can't be blank" in errors_on(changeset, :title)

@@ -89,7 +89,7 @@ defmodule NovelPersistence.Schemas.Character do
       :status
     ])
     |> validate_required([:work_id, :name, :status])
-    |> validate_inclusion(:status, AdoptionStatus.values())
+    |> validate_inclusion(:status, [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()])
     |> validate_inclusion(:narrative_role, NarrativeRole.values())
   end
 end

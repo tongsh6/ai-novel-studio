@@ -513,6 +513,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert patch == %{"summary" => "新  简介"}
     change = Character.changeset(old, patch)
     assert change.valid?
+
+    for status <- ~w(TENTATIVE DISCARDED SUPERSEDED INVALIDATED ARCHIVED) do
+      refute Character.changeset(old, %{status: status}).valid?
+    end
+
+    assert Character.changeset(old, %{status: "EDITED_ACCEPTED"}).valid?
     assert change.changes == %{summary: "新  简介"}
     assert Ecto.Changeset.apply_changes(change).narrative_role == "SUPPORTING"
     assert Ecto.Changeset.apply_changes(change).aliases == ["阿砚"]
