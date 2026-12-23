@@ -2648,6 +2648,85 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.chapter_directory(work.id) == []
   end
 
+  test "已生成正文缺交付意图与材料字段时原样补正，不自动决定是否写入", %{work: work} do
+    alias NovelCommon.RequestIR
+    body = "  药摊上只有一盏灯。\r\n\r\n她抬头。  "
+
+    original =
+      initial_prose_args(work.id, "灯", body)
+      |> Map.drop(~w(purpose request_confirmation used_materials))
+
+    proposal = fn id, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: "propose_prose", arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      last = List.last(RequestIR.Observation.visible_observations(ir))
+
+      case last && last.call_id do
+        nil ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "dir", name: "read_archive", arguments: %{"facet" => "structure"}}
+             ]
+           }}
+
+        "dir" ->
+          proposal.("missing_intent", original)
+
+        "missing_intent" ->
+          assert %{"correction_ref" => ref, "errors" => errors} = last.content
+          assert Enum.any?(errors, &(&1["path"] == ["purpose"]))
+          assert Enum.any?(errors, &(&1["path"] == ["used_materials"]))
+          assert SessionHistory.proposal_receipts(ir) == []
+
+          proposal.("bad_body", %{
+            "correction_of" => ref,
+            "purpose" => "deliver",
+            "request_confirmation" => false,
+            "used_materials" => [],
+            "body" => "替换正文"
+          })
+
+        "bad_body" ->
+          assert last.status == "unavailable"
+          assert SessionHistory.proposal_receipts(ir) == []
+
+          original_failure =
+            Enum.find(
+              RequestIR.Observation.visible_observations(ir),
+              &(&1.call_id == "missing_intent")
+            )
+
+          proposal.("fixed", %{
+            "correction_of" => original_failure.content["correction_ref"],
+            "purpose" => "deliver",
+            "request_confirmation" => false,
+            "used_materials" => []
+          })
+
+        "fixed" ->
+          assert last.status == "ok", inspect(last.content)
+          assert [%{source_tool_result_ref: "fixed"}] = SessionHistory.proposal_receipts(ir)
+          {:ok, %{content: "请读这一稿。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, res} = run_turn(%{work_id: work.id, text: "写第一章给我看看。"})
+    assert res.turn_result["status"] == "completed"
+
+    assert [draft] =
+             Enum.filter(
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+               & &1["pending"]
+             )
+
+    assert draft["payload"]["body"] == body
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+  end
+
   test "补正不能夹带改稿、改为提问或重复交付", %{work: work} do
     alias NovelCommon.RequestIR
     original = initial_prose_args(work.id, "来客", "门外只有一双鞋。")

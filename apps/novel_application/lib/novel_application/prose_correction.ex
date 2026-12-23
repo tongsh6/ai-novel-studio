@@ -7,6 +7,7 @@ defmodule NovelApplication.ProseCorrection do
   alias NovelDomain.ProseText
 
   @choice ~w(request_confirmation after_answer)
+  @intent ["purpose" | @choice]
   @edges ~w(after_chapter_ref before_chapter_ref)
 
   # 一侧已确定的相邻章间隙只允许补缺少的另一侧。新位置仍由目录用例复核。
@@ -21,21 +22,34 @@ defmodule NovelApplication.ProseCorrection do
   defp repairable(_, _), do: nil
 
   defp correction_groups(args, errors) do
-    groups = Enum.map(errors, &repairable(&1["path"], args["target"]))
+    groups =
+      Enum.map(errors, fn
+        %{"path" => ["purpose"], "rule" => "required"} when not is_map_key(args, "purpose") ->
+          @intent
+
+        error ->
+          repairable(error["path"], args["target"])
+      end)
+
     if nil in groups, do: [], else: Enum.uniq(groups)
   end
 
   def feedback(
         %{
           name: "propose_prose",
-          arguments: %{"purpose" => "deliver", "body" => body} = args,
+          arguments: %{"body" => body} = args,
           call_id: id
         },
         %{"errors" => errors} = content
       ) do
     groups = correction_groups(args, errors)
 
-    if ProseText.present?(body) and groups != [] do
+    # When the original call omitted its intent, preserve its actual text and
+    # require the model to select the intent explicitly in the next request.
+    # A supplied intent is never converted by a correction.
+    correctable_intent = not Map.has_key?(args, "purpose") or args["purpose"] == "deliver"
+
+    if correctable_intent and ProseText.present?(body) and groups != [] do
       ref = Observation.identity(%{type: "observation", call_id: id})
 
       Map.merge(content, %{
@@ -52,6 +66,10 @@ defmodule NovelApplication.ProseCorrection do
   def feedback(_, content), do: content
 
   # 同一组字段同时决定回执说明和对应引用允许提交的参数。
+  defp guidance(@intent),
+    do:
+      "补 purpose：交给作者填 deliver，并明确 request_confirmation（false 不等待，true 按声明指定 after_answer）；只内部试写填 draft，不带确认字段。"
+
   defp guidance(@choice),
     do: "重报 request_confirmation。只交稿填 false 并省略 after_answer。需当场确认且允许时填 true 并指定 after_answer。"
 
@@ -99,9 +117,16 @@ defmodule NovelApplication.ProseCorrection do
       {edges, updates} = Map.split(Map.delete(patch, "correction_of"), @edges)
 
       args =
-        if updates["request_confirmation"] == false,
-          do: Map.delete(original, "after_answer"),
-          else: original
+        cond do
+          updates["purpose"] == "draft" ->
+            Map.drop(original, @choice)
+
+          updates["request_confirmation"] == false ->
+            Map.delete(original, "after_answer")
+
+          true ->
+            original
+        end
 
       args = Map.merge(args, updates)
       if edges == %{}, do: args, else: Map.update!(args, "target", &Map.merge(&1, edges))
