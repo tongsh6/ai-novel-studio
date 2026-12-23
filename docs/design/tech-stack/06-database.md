@@ -14,8 +14,8 @@ adapter_alpha:   ecto_sqlite3 (Stage 1: 单机)
 adapter_beta:    postgrex (Stage 2: B/S)
 migration:       Ecto.Migration（手写, 不依赖 codegen）
 revision_audit:  source_revision_ref + StateTrace  # 当前权威；PaperTrail 已按 ADR-0032 逻辑退役，versions 表仅历史痕迹。
-schema_source:   docs/design/schemas/*.json （SSOT, codegen Ecto schema）
-multi_tenant:    workspace_id 列 + Ecto query scope
+schema_source:   当前 Ecto Schema + 唯一空库初始化 migration（ADR-0037 当前裁决）
+work_scope:      work_id（现役作品身份；旧 workspace_id 退役）
 event_emit:      after_commit hook → Phoenix.PubSub
 backup:          阶段 1 SQLite 文件备份；阶段 2 pg_dump
 ```
@@ -23,6 +23,7 @@ backup:          阶段 1 SQLite 文件备份；阶段 2 pg_dump
 ---
 
 ## 1.1 当前阶段数据库资源契约（2026-12-05 作者批准 B84 CP1–CP5）
+**2026-12-23 当前物理基线以 [持久化 README](../../../apps/novel_persistence/README.md) 及 ADR-0037 为准。** 下文 §3–§5 中旧多租户 workspace、paper_trail、旧生成 schema 示例是历史设计，不得据此新增旧字段、旧表或兼容迁移。当前 Dev/Stage 真实库保留原件、另存后按明确裁决重建；未实际重建前不能启动新基线自动迁移。
 
 当前阶段只使用 SQLite。常驻开发库固定为项目根 `priv/ai_novel_studio_dev.db`；正式用户库由 Tauri 的用户数据目录确定，首次初始化必须是作者主动确认；历史 stage 数据保留但不是普通 prod/development 的默认库。研发、测试、验收无独立资源授权不得创建、复制、恢复或重建库。2026-12-15 作者确认根目录 mix test 默认以手动 Sandbox 借用已存在且迁移匹配的开发库，真实独立提交另验。显式临时模式只消费当前有效 owned run 中已批准且已分配的绝对物理路径 `NOVEL_DB_PATH`，不从 PID、cwd、artifact、partition 或旧目录变量派生；无库的纯检查不启动 Repo。普通连接只允许打开既有文件，SQLite 使用 mode=rw 禁止缺失文件的隐式创建；Repo 的物理路径与连接 URI 由同一契约绑定。生产/开发不可作为破坏性测试资源。
 

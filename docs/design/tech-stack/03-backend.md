@@ -194,11 +194,7 @@ apps/
 
 ### 5.2 Schema 来源唯一
 
-**SSOT 是 `docs/design/schemas/*.json`**（ADR-0001 锁定路径）。
-
-Ecto schema 由自定义 mix task 从 JSON Schema codegen 生成。**禁止手写 Ecto schema 又同时修改 JSON Schema**——会漂移。
-
-详见 [`09-schema-codegen.md`](./09-schema-codegen.md)。
+**现役：** Ecto Schema 和 Changeset 定义持久化结构及校验，当前唯一 migration 定义物理约束；请求及消息边界由实际生产者和接收校验共同落实现行契约。ADR-0037 已退役旧静态 Schema 与双端 codegen；不恢复平行的镜像定义。前后端字段语义应以现行契约和真实消息对照核查。见 [`09-schema-codegen.md`](./09-schema-codegen.md) 首部。
 
 ### 5.3 Persistence
 

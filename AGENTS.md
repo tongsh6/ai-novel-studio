@@ -343,7 +343,7 @@ slice 可以只覆盖其中一段连续链路，但必须形成可执行闭环�
 | 设计、运行时、状态、UI 设计 | `docs/design/` | `docs/design/README.md`（当前唯一设计真源，禁止新建版本化目录） |
 | ADR（冻结决策） | `docs/design/adr/` | 当前唯一 ADR 目录 |
 | Contract pack / spec | `docs/design/contracts/` | 契约冻结前文档 |
-| JSON Schema / enum SSOT | `docs/design/schemas/` | codegen 源 |
+| 实际 Schema / enum 边界 | `apps/novel_foundation/lib/novel_foundation/enums.ex`、`apps/novel_persistence/lib/novel_persistence/schemas/` 与 migration、`apps/novel_common/lib/novel_common/request_ir/`、`apps/novel_application/lib/novel_application/agent_tools.ex`、`frontend/src/lib/schemas.ts` | 分工对应实际生产者/消费者；共享语义以现行设计契约为准，旧静态 JSON Schema/codegen 已退役（ADR-0037），不得恢复旧体系或把各层结构强行合一 |
 | 验收设计 | `docs/design/acceptance/` | 场景化验收 |
 | 技术栈 | `docs/design/tech-stack/` | — |
 | 工程实践规则 | `docs/engineering/` | vertical-slice、scenario-invariants 等 |

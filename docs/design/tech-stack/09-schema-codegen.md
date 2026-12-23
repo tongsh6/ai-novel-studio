@@ -1,8 +1,8 @@
 # Schema Codegen：JSON Schema → Ecto + Zod
 
-> 状态：历史设计草案，后端 Ecto 镜像/漂移方案已于 2026-12-06 退役。
+> 状态：**已退役历史方案**。2026-12-07 ADR-0037 Wave 1（`6ca95232`）移除静态 JSON Schema、Mix/Node 生成链、生成的 TS 文件；旧 Ecto 镜像此前亦已退役。下文全部是历史设计（包括“必须 codegen”、路径与命令），不作为当前执行要求。
 >
-> 当前保留实际消费的前端 Zod 与后端枚举生成，以及真实产品契约与持久化实现。下文后端镜像、双向生成及 reverse-check 示例仅供理解历史方案，不是当前执行要求；不得复活无消费者的 Ecto 镜像或 `mix codegen.schemas`。见 [B45 最新裁决](../../../tasks/slices/B45-schema-legacy-governance.md)。
+> 现役结构各有责任：physical migration + Ecto Schema/Changeset（持久化）；实际工具 `input_schema` 和 RequestIR（模型边界）；后端实际协议生产者 + `frontend/src/lib/schemas.ts`、wire parser（前后端）；`novel_foundation/enums.ex`（后端真实枚举）。共享语义由最新业务契约约束。是否应引入同源生成机制必须以实际漂移、可维护性、必要性论证，不因历史方案存在而直接恢复。见 [ADR-0037](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)。
 
 ---
 

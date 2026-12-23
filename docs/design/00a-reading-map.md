@@ -1,6 +1,6 @@
 # v3 文档导航：按角色找入口
 
-> 状态：草案（2026-05-02）
+> 状态：历史阅读地图（2026-05-02 草案），不作为现役研发开工顺序。现行入口见 [设计 README](README.md#当前入口)、[ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[实现态能力图谱](00f-capability-atlas.md)。下方旧 Planner、DialogueFrame、Execution Orchestrator 与独立库存等不构成当前要求。
 >
 > 角色：v3 设计体系的阅读入口。本文按角色给出阅读路径、时间预算、读完能回答的问题，并标明当前已存在文档与计划中文档。
 >

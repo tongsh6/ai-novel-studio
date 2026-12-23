@@ -2,7 +2,7 @@
 
 > 2026-12-04 创作坐标体系前向设计评审：[08 §7.2 全局语义与不变量](08-novel-element-model.md#72-创作坐标体系) → [VS-00C §3.0.1.2 目标绑定与坐标消费](contracts/VS-00C-creative-context-assembly-contract-pack.md#3012-目标绑定与坐标消费) → [B93 既有任务](../../tasks/slices/B93-nonlinear-authoring-coordinate.md)。沿原领域、记忆、UI 和模型交互合同衔接；总体方向已获作者认可，具体字段及迁移待核定，不新增实施批次或改变主线排期。
 
-> 模型交互协议候选的完整阅读入口：[VS-00M 配套规范与样例](contracts/model-interaction/README.md)。历史候选 Schema/派生样例通过固定 Git 归档查阅；[覆盖矩阵](acceptance/model-interaction-coverage.md) 与 [B87](../../tasks/slices/B87-model-interaction-request-projection.md) 相互关联，不另建协议/任务真源。
+> 现役模型交互设计读 [VS-00M](contracts/VS-00M-model-interaction-request-response-contract-pack.md)、[VS-00L](contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 及 [ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 后续裁决。旧候选 Schema、配套规范和派生样例于 `6ca95232` 退役，Git `6ca95232^` 保留；不作为当前协议或验证真源。
 
 > 2026-12-09 设计复核：[多 Agent 的按需独立复核](tech-stack/08-multi-agent.md#按需复核的架构适配)、[可撤销的有界委托](contracts/VS-00M-model-interaction-request-response-contract-pack.md#有界委托的当代执行边界)、[逐章批量初稿](04a-planning-and-long-run.md#统一运行的逐章交付) 各有设计入口。11 月 24 日的范围拆分保留：B89 承接原 R09–R16，B87 原签收范围独立。其它任务去向见[全池复核](../../tasks/2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)。
 
@@ -111,14 +111,11 @@
 
 建议阅读顺序：
 
-1. `00a-reading-map.md`：按角色选择阅读路径。
-2. `00c-state-and-contract-atlas.md`：查状态、contract、ADR 和 slice 入口。
-3. `00d-runtime-architecture.md`：确认运行时边界。
-4. `adr/README.md`：确认当前冻结决策。
-5. `contracts/`：查具体 contract pack。
-6. `acceptance/README.md` 与 `acceptance/SCENARIO-BLUEPRINT.md`：查场景化验收口径。
-7. `ui/README.md` 与 `ui/traceability/screen-to-doc-map.md`：查 UI 实现追溯。
-8. `00f-capability-atlas.md`：查「实现态功能域 → 真实入口 → 证据 → 缺口」（写/完善功能前先定位所属域）。
+1. [项目愿景与元原则](00-vision-and-engineering-roadmap.md)。
+2. [ADR-0037 最新架构及退役裁决](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [能力图谱](00f-capability-atlas.md)：明确现役职责、生产入口、证据及暂退边界。
+3. [统一 Agent 运行](contracts/UA-01-unified-agent-run-loop-contract-pack.md)、[RequestIR](contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md)、[模型交互](contracts/VS-00M-model-interaction-request-response-contract-pack.md)、[统一交付与问答](contracts/VS-04-adoption-boundary-contract-pack.md#p1-unified-delivery-20261223)：按最新裁决定义当前边界。
+4. [当前 UI 契约](07-workbench-ui-contract.md)、[设计系统](ui/48-design-system-and-tokens.md)、当前代码入口与 [NEXT](../../tasks/NEXT.md)；验收以实际桌面和直接产品测试为准。
+5. [旧阅读地图](00a-reading-map.md)、[状态与契约历史图谱](00c-state-and-contract-atlas.md)、[历史运行时](00d-runtime-architecture.md) 可供追溯，不能据其旧 Frame/Planner/Orchestrator 恢复退役机制。按最新 ADR 和实际能力核实适用段落。
 
 ## 合并来源
 

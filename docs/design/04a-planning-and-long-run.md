@@ -50,7 +50,7 @@
 
 ## 3. 生命周期（TaskPhase 11 态，ADR-0002 §4）
 
-冻结点：`schemas/foundation/enums/task_phase.json` → `NovelFoundation.Enums.TaskPhase`。
+历史冻结点（已由 ADR-0037 退役）：`schemas/foundation/enums/task_phase.json` → `NovelFoundation.Enums.TaskPhase`。不得恢复旧枚举或独立长跑表；本节以下旧生命周期仅为历史方案，现行未来批量创作方向见前文“统一运行的逐章交付”。
 
 ```text
 PLANNED → ESTIMATED → CONFIRMATION_REQUIRED → CONFIRMED → RUNNING ⇄ CHECKPOINT

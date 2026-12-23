@@ -13,7 +13,7 @@
 | R-01 | LLM 实验工具弱于 Python | 中 | 高 | ✅ 隔离方案 |
 | R-02 | Elixir 招人困难 | 高 | 高 | ⚠️ 部分缓解 |
 | R-03 | BEAM VM 启动延迟（用户感知） | 低 | 中 | ✅ Splash + 暖启动 |
-| R-04 | Schema 静态保证不及 sealed/record | 中 | 中 | ✅ 双端 codegen + 契约测试 |
+| R-04 | Schema 静态保证不及 sealed/record | 中 | 中 | ⚠️ 旧 codegen 已退役；现役边界校验与直接产品回归，跨端一致性需真实对照 |
 | R-05 | langchain_elixir 跟随主流 LLM 工具滞后 + transport 错误归一化漏网 | 中 | 高 | ⚠️ Provider Gateway 吸收 + 直连 Req fallback（2026-04-26 实测） |
 | R-06 | Tauri 2 生产案例较少 | 中 | 低 | ⚠️ 监控生态成熟度 |
 | R-07 | OTP 学习曲线超预期 | 高 | 中 | ⚠️ 培训 + 渐进引入 |
@@ -149,16 +149,7 @@ Java sealed interface + Kotlin sealed class + Rust enum + TS+Zod 在编译期能
 
 ### 5.3 缓解
 
-✅ **多重缓解**：
-
-- **JSON Schema 是 SSOT**：所有 schema 定义在 `docs/design/schemas/*.json`
-- **双端 codegen**：Ecto schema + Zod schema 都从 SSOT 生成
-- **契约测试**：CI 强制 codegen 输出与代码一致
-- **属性测试**（StreamData）：state machine invariant 全模式检查
-- **Dialyxir + ex_json_schema**：尽可能多的静态 + 运行时保证
-- **代码审查纪律**：sensitive 模块（adoption boundary、authority gate）必须双人评审
-
-详见 [`09-schema-codegen.md`](./09-schema-codegen.md)。
+**现役缓解与仍存风险：** ADR-0037 已退役旧静态 Schema、双端 codegen 与生成漂移门禁；现由 Ecto Changeset、RequestIR/工具输入校验、Zod 消费校验及直接产品测试保护各自边界。前后端对同一业务语义的重复表达仍可能漂移，不能以测试数量或能够解析代表语义正确。是否需要共享生成以真实缺陷和长期维护成本评估；旧设计见 [`09-schema-codegen.md`](./09-schema-codegen.md)。
 
 ### 5.4 监控
 

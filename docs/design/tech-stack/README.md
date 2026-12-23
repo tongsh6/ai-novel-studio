@@ -1,6 +1,6 @@
 # tech-stack 技术栈文档目录
 
-> 状态：草案
+> 状态：早期技术栈选型及实施历史；现役选型以 [ADR-0037](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[能力图谱](../00f-capability-atlas.md)、AGENTS.md、实际依赖与构建入口为准。本文保留候选与旧设计证据，不把已退役的 codegen、Planner/Orchestrator 或独立系统当作现行实施要求。
 >
 > 目的：把 v2 的技术栈选型与工程实施决策组织成一套独立的文档集。本目录回答"用什么具体的语言、框架、工具来实现 v2 的 Foundation / Domain / UI contract"。
 >
@@ -61,7 +61,7 @@ docs/design/             docs/design/tech-stack/
 |---|---|
 | [`07-provider.md`](./07-provider.md) | §08 Provider Abstraction 在 Elixir 上的实现 |
 | [08-multi-agent.md](./08-multi-agent.md) | 主运行发起只读复核的当前设计和收益边界，以及早期 OTP 选型记录。 |
-| [`09-schema-codegen.md`](./09-schema-codegen.md) | ADR-0001 等 JSON Schema → Ecto + Zod codegen |
+| [`09-schema-codegen.md`](./09-schema-codegen.md) | 已退役的 JSON Schema 双端 codegen 历史方案；首部标明现役 Schema 边界 |
 | [`10-observability.md`](./10-observability.md) | §09 Observability 的 OTel-erlang 落地 |
 
 ### 工程实施
@@ -97,13 +97,7 @@ docs/design/             docs/design/tech-stack/
 2. `13-risks.md` - 风险是否可接受
 3. `01-decision-rationale.md` 第 5 节 - 会动摇推荐的条件
 
-实施时：
-
-1. `../00-vision-and-engineering-roadmap.md` - 路线图
-2. `12-development.md` - 仓库结构
-3. `verification/README.md` - 前置技术验证任务
-4. `03`-`06` - 各层栈具体清单
-5. `07`-`10` - 关键子系统的技术实现
+实施时：从 [当前设计入口](../README.md#当前入口)、实际 `mix.exs`/`frontend/package.json`、当前模块与工程规则出发。本目录旧技术示例仅在确认仍有效后参考；不得照搬早期依赖、生成链或 CI 命令。
 
 ---
 

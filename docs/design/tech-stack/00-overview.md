@@ -81,10 +81,12 @@ frontend_bundle: ~2-5MB（React + Radix + TanStack Query + phoenix npm client + 
 total_pkg:       ~50-60MB 单安装包（压缩前；签名 / notarize 不显著影响体积）
                  # 与 Electron 同等功能 ~200MB+ 仍有 3-4 倍优势
 
-# Schema as single source of truth
-schemas_root:    docs/design/schemas/*.json   # ADR-0001 锁定路径
-ecto_codegen:    自定义 mix task: schemas → Ecto schemas
-ts_codegen:      openapi-typescript / @hey-api/openapi-ts → Zod + TS types
+# Schema boundaries (ADR-0037 Wave 1)
+physical_schema: Ecto.Migration（当前唯一空库基线）
+persistence:     Ecto.Schema / Changeset（实际持久化边界）
+wire_schema:     后端实际协议生产者 + frontend Zod（实际消费校验）
+agent_tools:     实际工具 input_schema + RequestIR / Provider 投影
+codegen:         已退役；不以历史静态 Schema 为当前真源
 
 # Experimental work (隔离, 不进 production)
 experiments:     experiments/ 目录, Python + Jupyter, 输出 prompt 模板
