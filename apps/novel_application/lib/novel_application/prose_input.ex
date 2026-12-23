@@ -198,7 +198,7 @@ defmodule NovelApplication.ProseInput do
       "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、整章或整份候选替换的正文。"),
       "working_design_ref" =>
-        string("可选：本次实际可见的 propose_outline chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不采纳为正式章纲。"),
+        string("可选：本次实际可见的 prepare_chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不采纳为正式章纲。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
       "line_break_changes" => %{
         "type" => "array",
@@ -267,7 +267,7 @@ defmodule NovelApplication.ProseInput do
         "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
-          "写一整章可以先用 propose_outline.chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>
+          "写一整章可以先用 prepare_chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>
           @revision_basis,
       input_schema:
         object(fields, @common_required)

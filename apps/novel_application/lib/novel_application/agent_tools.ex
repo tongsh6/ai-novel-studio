@@ -182,6 +182,7 @@ defmodule NovelApplication.AgentTools do
       ProseInput.candidate_read_spec(),
       ProseInput.spec(review, can_confirm),
       OutlineTool.spec(can_confirm, state),
+      OutlineTool.working_spec(),
       StructureTool.spec(),
       CharacterProposal.spec(),
       %{
@@ -487,6 +488,9 @@ defmodule NovelApplication.AgentTools do
 
       "propose_outline" ->
         exec_propose_outline(args, call_id, context)
+
+      "prepare_chapter_work" ->
+        exec_prepare_chapter_work(args, call_id, context)
 
       "propose_structure" ->
         exec_propose_structure(args, call_id, context)
@@ -1441,6 +1445,20 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
+  defp exec_prepare_chapter_work(args, call_id, context) do
+    case OutlineTool.working(args, call_id, context) do
+      {:ok, observation} ->
+        %{observation: observation, artifact: nil, question: nil}
+
+      {:error, reason} ->
+        {message, code} = ProseTool.error_feedback(reason)
+        error_result(call_id, "未准备章设计，#{message}。此操作不会创建位置或正式章纲。", code)
+
+      _ ->
+        error_result(call_id, "章设计目标不可用。请先读取实际目录或目标章。", :invalid_creation_target)
+    end
+  end
+
   defp exec_propose_outline(%{"volume_plan" => plan} = args, call_id, context)
        when is_map(plan) do
     {mode, input} = Map.pop(plan, "after_answer")
@@ -1461,20 +1479,6 @@ defmodule NovelApplication.AgentTools do
 
       true ->
         deliver.()
-    end
-  end
-
-  defp exec_propose_outline(%{"chapter_work" => _} = args, call_id, context) do
-    case OutlineTool.working(args, call_id, context) do
-      {:ok, observation} ->
-        %{observation: observation, artifact: nil, question: nil}
-
-      {:error, reason} ->
-        {message, code} = ProseTool.error_feedback(reason)
-        error_result(call_id, "未准备章设计，#{message}。此操作不会创建位置或正式章纲。", code)
-
-      _ ->
-        error_result(call_id, "章设计目标不可用。请先读取实际目录或目标章。", :invalid_creation_target)
     end
   end
 

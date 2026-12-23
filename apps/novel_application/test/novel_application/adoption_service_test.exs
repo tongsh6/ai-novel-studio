@@ -666,13 +666,22 @@ defmodule NovelApplication.AdoptionServiceTest do
       "summary" => "夜里寻人",
       "scene_plans" => [
         %{"title" => "石桥", "goal" => "找到线索", "turn" => "听见来人"},
-        %{"title" => "药房", "emotion" => "不安转为希望", "consequence" => "决定同行"}
+        %{"title" => "药房", "emotion" => "不安转为希望", "consequence" => "决定由北门离开"}
       ]
     }
 
-    body = "桥下响起脚步。\n\n他在药房等到了那个人。"
+    body = "桥下响起脚步。\n\n他在药房等到了那个人，随后由北门离开。"
 
-    Stub.set_handler(fn _ir ->
+    Stub.set_handler(fn ir ->
+      spec = Enum.find(ir.tools, &(&1.name == "prepare_chapter_work"))
+      assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
+
+      assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
+               ~w(design target used_materials)
+
+      outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
+      refute Map.has_key?(outline.input_schema["properties"], "chapter_work")
+
       case Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end) do
         1 ->
           {:ok,
@@ -694,9 +703,10 @@ defmodule NovelApplication.AdoptionServiceTest do
              tool_calls: [
                %{
                  id: "work-design-prepare",
-                 name: "propose_outline",
+                 name: "prepare_chapter_work",
                  arguments: %{
-                   "chapter_work" => %{"target" => target, "design" => design},
+                   "target" => target,
+                   "design" => design,
                    "used_materials" => []
                  }
                }
@@ -744,20 +754,39 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
     action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
-    approve = NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action)
+    edited = String.replace(body, "北门", "南门")
+
+    approve =
+      NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action, edited)
+
     assert {:ok, %{"action_status" => "adopted", "effect" => effect}} = approve.()
     chapter_id = effect["chapter_id"]
     assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
-    assert chapter.content == body
+    assert chapter.content == edited
     refute chapter.design_presence.has_chapter_plan
     refute chapter.design_presence.has_scene_plans
 
-    assert {:ok, observation} =
-             ReadingProjectionService.working_design_observation(
-               work.id,
-               %{"chapter_id" => chapter_id},
-               "read-next-turn"
-             )
+    %{observation: current} =
+      NovelApplication.AgentTools.execute(
+        "read_chapter",
+        %{"chapter_id" => chapter_id},
+        "read-current-chapter",
+        %{work_id: work.id}
+      )
+
+    assert current.status == "ok"
+    assert Enum.map_join(current.content["segments"], "", & &1["text"]) == edited
+    refute Map.has_key?(current.content, "working_design")
+
+    %{observation: observation} =
+      NovelApplication.AgentTools.execute(
+        "read_chapter",
+        %{"chapter_id" => chapter_id, "working_design_only" => true},
+        "read-historical-design",
+        %{work_id: work.id}
+      )
+
+    assert observation.status == "ok"
 
     assert observation.source_refs == []
     assert observation.content["material_kind"] == "historical_working_design"

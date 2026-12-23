@@ -59,6 +59,7 @@ export const DISPLAY_NAMES = {
     analyze_story_time: "分析故事时间关系",
     propose_prose: "起草正文候选",
     propose_outline: "规划章节大纲",
+    prepare_chapter_work: "准备本章工作设计",
     propose_structure: "调整作品结构",
     propose_character: "拟定人物档案",
     propose_world_setting: "拟定世界观与伏笔",

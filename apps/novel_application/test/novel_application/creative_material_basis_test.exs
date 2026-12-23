@@ -92,9 +92,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     {_, selected} =
       request([
-        {"propose_outline",
-         %{"chapter_work" => %{"target" => target, "design" => design}, "used_materials" => []},
-         "propose_outline/v9", observation}
+        {"prepare_chapter_work",
+         %{"target" => target, "design" => design, "used_materials" => []}, "propose_outline/v9",
+         observation}
       ])
 
     args = %{"target" => target, "working_design_ref" => ref}
