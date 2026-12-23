@@ -8,38 +8,6 @@ defmodule NovelDomain.AuthorActionInput do
   @decisions ~w(accept edit_then_accept discard)
   def decision_types, do: @decisions
 
-  @doc "档案不单独裁决连续正文。是否发过确认题不改变这条边界，讨论和原稿对照仍可用。"
-  def standalone(%{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}} = entry)
-      when is_binary(body) do
-    Map.update!(entry, "eligible_effects", fn actions ->
-      Enum.reject(actions, &(&1["action_type"] in @decisions))
-    end)
-  end
-
-  def standalone(%{"artifact_type" => type} = entry) when type in ["outline", "structure"] do
-    if editable_field(entry) == "volume_plan" do
-      Map.put(entry, "eligible_effects", [])
-    else
-      Map.update!(
-        entry,
-        "eligible_effects",
-        &Enum.reject(&1, fn action -> action["action_type"] == "edit_then_accept" end)
-      )
-    end
-  end
-
-  def standalone(entry) do
-    if profile_editable?(entry) and is_nil(editable_field(entry)) do
-      Map.update!(
-        entry,
-        "eligible_effects",
-        &Enum.reject(&1, fn action -> action["action_type"] == "edit_then_accept" end)
-      )
-    else
-      entry
-    end
-  end
-
   @doc "只按真实交付内容核定可办效果；是否仍待决定由调用方的当前事实决定。"
   def content_actions(entry) do
     actions(entry, content_types(entry))

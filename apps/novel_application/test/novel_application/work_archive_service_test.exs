@@ -71,7 +71,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert %{"artifact_type" => kind, "payload" => payload} = proposal.artifact
       assert payload["category"] == category
 
-      assert {:ok, %{type: ^type, memory_id: id}} =
+      assert {:ok, %{"type" => ^type, "memory_id" => id}} =
                adopt_fixture(work.id, %{artifact_type: kind, payload: payload})
 
       assert {:ok, %{facts: facts}} = WorkArchiveService.read(work.id, facet)

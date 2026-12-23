@@ -46,8 +46,36 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
   test "adopts outline, prose (with supersede on replace), character, world_setting, and work_profile atomically" do
     {:ok, work} = WorkRepo.create(%{title: "旧书名"})
 
-    assert {:ok, %{kind: :work_profile, title: "星海孤舟"}} =
-             adopt_fixture(work.id, %{
+    adopt = fn artifact ->
+      {row, action} = propose_fixture(work.id, artifact)
+
+      entry =
+        Enum.find(
+          AdoptionRepository.inbox(work.id).deliveries,
+          &(&1["artifact_id"] == action["target_ref"])
+        )
+
+      assert entry["pending"]
+
+      for effect <- entry["eligible_effects"],
+          effect["action_type"] in ~w(accept edit_then_accept discard) do
+        assert {:error, :adoption_action_unavailable} =
+                 AdoptionRepository.decide(work.id, row.session_id, effect)
+      end
+
+      assert entry ==
+               Enum.find(
+                 AdoptionRepository.inbox(work.id).deliveries,
+                 &(&1["artifact_id"] == action["target_ref"])
+               )
+
+      decide = delivery_decision_fixture(work.id, row.session_id, action)
+      assert {:ok, %{"action_status" => "adopted", "effect" => effect}} = decide.()
+      {:ok, effect}
+    end
+
+    assert {:ok, %{"kind" => "work_profile", "title" => "星海孤舟"}} =
+             adopt.(%{
                artifact_type: "work_profile",
                payload: %{"title" => "星海孤舟", "genre" => "科幻", "premise" => "孤舟求生"}
              })
@@ -98,11 +126,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     outline = Map.update!(plan.payload, "structure", &qualify_structure_fixture/1)
 
-    assert {:ok, %{kind: :outline, changes: changes}} =
-             adopt_fixture(work.id, %{artifact_type: "outline", payload: outline})
+    assert {:ok, %{"kind" => "outline", "changes" => changes}} =
+             adopt.(%{artifact_type: "outline", payload: outline})
 
-    assert Enum.any?(changes, &(&1.target_ref == "chapter:" <> ch1_id))
-    assert Enum.any?(changes, &(&1.target_ref == "chapter:" <> second.id))
+    assert Enum.any?(changes, &(&1["target_ref"] == "chapter:" <> ch1_id))
+    assert Enum.any?(changes, &(&1["target_ref"] == "chapter:" <> second.id))
 
     assert {:ok, %{summary: "警报拉响", content: ""} = empty} =
              ReadingProjectionRepo.chapter_content(ch1_id, work.id)
@@ -133,7 +161,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              )
 
     assert {:ok, %{"kind" => "prose", "chapter_id" => ^ch1_id}} =
-             adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: candidate})
+             adopt.(%{artifact_type: "prose_fragment", payload: candidate})
 
     assert {:ok, %{content: "第一版正文。", base_hash: original_hash}} =
              ReadingProjectionRepo.chapter_content(ch1_id, work.id)
@@ -151,12 +179,12 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              )
 
     assert {:ok, %{"kind" => "prose"}} =
-             adopt_fixture(work.id, %{artifact_type: "prose_fragment", payload: replacement})
+             adopt.(%{artifact_type: "prose_fragment", payload: replacement})
 
     assert {:ok, %{content: "修订后正文。"}} = ReadingProjectionRepo.chapter_content(ch1_id, work.id)
 
-    assert {:ok, %{kind: :character, name: "林舟"}} =
-             adopt_fixture(work.id, %{
+    assert {:ok, %{"kind" => "character", "name" => "林舟"}} =
+             adopt.(%{
                artifact_type: "character_seed",
                payload: %{
                  "mode" => "create",
@@ -170,8 +198,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert [%{name: "林舟", narrative_role: "PROTAGONIST"}] = WorkArchiveRepo.characters(work.id)
 
-    assert {:ok, %{kind: :world_setting}} =
-             adopt_fixture(work.id, %{
+    assert {:ok, %{"kind" => "world_setting"}} =
+             adopt.(%{
                artifact_type: "world_setting",
                payload: %{
                  "title" => "跃迁代价",
@@ -255,8 +283,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     {row, first} = proposal.("停船两夜。")
     {_, old} = proposal.("停船三夜。")
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, row.session_id, first)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, row.session_id, first).()
 
     assert [entry] =
              Enum.filter(
@@ -347,8 +375,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, row.session_id, discussion)
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, fresh_row.session_id, fresh_action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, fresh_row.session_id, fresh_action).()
 
     [remaining] =
       Enum.filter(
@@ -369,8 +397,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     [pending] = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
     assert pending["changed_scopes"] == ["prose", "rules"]
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, row.session_id, action).()
 
     assert length(WorkArchiveRepo.rules(work.id)) == 2
 
@@ -381,8 +409,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
           payload: Map.put(artifact.payload, "title", "别处的设定")
       })
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, unknown_row.session_id, unknown_action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, unknown_row.session_id, unknown_action).()
   end
 
   test "a changed biography preserves a literal role for discussion without reauthorizing it" do
@@ -517,8 +545,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              %{binding | source_session_id: "wrong-session"}
            ]) == []
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, row.session_id, action).()
 
     assert AdoptionRepository.pending_creative_proposals(work.id, [binding]) == []
   end
@@ -540,14 +568,14 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     {:ok, operation_session} = WorkSessionRepo.create_active(%{work_id: work.id, title: "作者裁决"})
     {:ok, foreign_session} = WorkSessionRepo.ensure_active_for_work(other_work.id)
 
-    assert {:error, :session_scope_mismatch} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, foreign_session.id, action)
 
     assert InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], []) ==
              []
 
-    assert {:ok, %{action_status: "adopted", decision_ref: decision_ref}} =
-             AdoptionRepository.decide(work.id, operation_session.id, action)
+    decide = delivery_decision_fixture(work.id, operation_session.id, action)
+    assert {:ok, %{"action_status" => "adopted", "decision_ref" => decision_ref}} = decide.()
 
     ref = "artifact:#{action["target_ref"]}"
 
@@ -574,8 +602,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
              []
            ) == []
 
-    assert {:ok, %{action_status: "already_resolved"}} =
-             AdoptionRepository.decide(work.id, operation_session.id, action)
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => true}} = decide.()
 
     assert InteractionRepo.committed_adoption_decisions(work.id, operation_session.id, [], []) ==
              [fact]
@@ -615,7 +642,14 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert fact["material_kind"] == "committed_action"
 
-    assert WorkSessionRepo.transcript(operation_session.id) == []
+    assert [%{role: "user", turn_id: input, content: content}] =
+             WorkSessionRepo.transcript(operation_session.id)
+
+    assert %{
+             "author_input_ref" => "author_input:" <> ^input,
+             "receipt" => %{"decision_ref" => ^decision_ref}
+           } =
+             content["committed_candidate_effects"][action["target_ref"]]
   end
 
   test "recorded resolution is supplied for the exact visible proposal without inventing an action" do
@@ -725,8 +759,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     {row, action} = propose_fixture(work.id, artifact)
     assert {:ok, ^base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
 
-    assert {:ok, %{action_status: "adopted", effect: %{draft_ids: [id]}}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
+    decide = delivery_decision_fixture(work.id, row.session_id, action)
+    assert {:ok, %{"action_status" => "adopted", "effect" => %{"draft_ids" => [id]}}} = decide.()
 
     assert {:ok, %{content: ^expected, scenes: [after_scene]}} =
              ReadingProjectionRepo.chapter_content(chapter_id, work.id)
@@ -737,10 +771,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert ProseDocument.to_text(old.document) == original
     assert ProseDocument.to_text(Repo.get!(Draft, id).document) == expected
 
-    assert {:ok, %{action_status: "already_resolved"}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => true}} = decide.()
 
-    assert {:error, :adoption_action_unavailable} = adopt_fixture(work.id, artifact)
+    assert {:error,
+            {:adoption_action_unavailable, %{"discussion_reason" => "prose_base_changed"}}} =
+             adopt_fixture(work.id, artifact)
 
     assert [old_preview] =
              Enum.filter(
@@ -887,10 +922,12 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert content == base.content
     expected = "开篇。\r\n重复。\r\n新动作。\r\n末尾。\n\n" <> other
 
-    assert {:ok, %{action_status: "adopted", effect: %{draft_ids: [_]} = effect}} =
-             AdoptionRepository.decide(work.id, row.session_id, action)
+    approve = delivery_decision_fixture(work.id, row.session_id, action)
 
-    refute Map.has_key?(effect, :prose_text)
+    assert {:ok, %{"action_status" => "adopted", "effect" => %{"draft_ids" => [_]} = effect}} =
+             approve.()
+
+    refute Map.has_key?(effect, "prose_text")
 
     assert {:ok, revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
     assert revised.content == expected
@@ -908,7 +945,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     hand_edit = %{"edited_items" => edits}
     decide = &AdoptionRepository.decide(work.id, older.session_id, &1)
 
-    assert {:ok, %{duplicate: true}} = decide.(action)
+    assert {:ok, %{"duplicate" => true}} = approve.()
     assert {:error, :adoption_action_unavailable} = decide.(prior_accept)
 
     assert {:error, :adoption_action_unavailable} =
@@ -1171,7 +1208,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
   import Ecto.Query
 
   import NovelPersistence.DataCase,
-    only: [propose_fixture: 2, initial_prose_fixture: 3, prose_approval_fixture: 3]
+    only: [propose_fixture: 2, initial_prose_fixture: 3, delivery_decision_fixture: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelPersistence.{AdoptionRepository, Repo, WorkRepo}
@@ -1201,7 +1238,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       {row, action} =
         propose_fixture(work_id, initial_prose_fixture(work_id, "雨夜", body))
 
-      approve = prose_approval_fixture(work_id, row.session_id, action)
+      approve = delivery_decision_fixture(work_id, row.session_id, action)
 
       # Real SQLite rejects the interaction update only after verifying the
       # draft is present in that very transaction. No replacement Repo or

@@ -46,7 +46,7 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   @decision_actions AuthorActionInput.decision_types()
-  @discussion_actions ["accept", "edit_then_accept", "discuss_candidate"]
+  @discussion_actions ["discuss_candidate"]
   @occupied_reason "prose_creation_target_occupied"
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
@@ -550,18 +550,22 @@ defmodule NovelPersistence.AdoptionRepository do
       {fact["artifact_ref"], fact["source_session_id"], fact["source_turn_ref"],
        fact["source_tool_result_ref"]}
 
-  @doc "Commit the actual available author decision and its work effect together."
+  @doc "正式资产的作者直接操作或稿件讨论；稿件裁决只由已绑定的作者答复提交。"
   def decide(work_id, session_id, action)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
-    Repo.transaction(
-      fn ->
-        case decide_current(work_id, session_id, action, :standalone) do
-          {:ok, receipt} -> receipt
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end,
-      mode: :immediate
-    )
+    if field(action, :action_type) in @decision_actions do
+      {:error, :adoption_action_unavailable}
+    else
+      Repo.transaction(
+        fn ->
+          case decide_current(work_id, session_id, action, :standalone) do
+            {:ok, receipt} -> receipt
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end,
+        mode: :immediate
+      )
+    end
   end
 
   def commit_question_effect!(work_id, session_id, question, resolution) do
@@ -770,11 +774,14 @@ defmodule NovelPersistence.AdoptionRepository do
 
           body = version["payload"]["body"]
 
-          if material &&
+          if material && is_binary(body) &&
                ProseCandidate.edit_hash(
                  Map.put_new(material, "edited_content", entry["payload"]["body"])
                ) != ProseCandidate.version_hash(version),
              do: Repo.rollback(:stale_candidate_base)
+
+          if material && not is_binary(body) && Map.has_key?(material, "edited_content"),
+            do: Repo.rollback(:adoption_edit_unavailable)
 
           if source = version["edit_source"] do
             Map.merge(Map.take(source, ["edited_chapter_title"]), %{
@@ -1263,8 +1270,6 @@ defmodule NovelPersistence.AdoptionRepository do
       entry = current_candidate(work_id, entry, action_type)
       pending = AuthorActionInput.pending_delivery?(entry)
 
-      entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
-
       offered =
         Enum.find(entry["eligible_effects"], fn available ->
           available["action_id"] == action_id and available["action_type"] == action_type and
@@ -1276,11 +1281,6 @@ defmodule NovelPersistence.AdoptionRepository do
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
         origin == :standalone and entry["question_bound"] == true ->
-          {:error, :adoption_action_unavailable}
-
-        origin != :answer and action_type == "edit_then_accept" and
-          is_map(field(action, :payload)) and
-            Enum.any?(~w(profile_edit design_fields), &Map.has_key?(field(action, :payload), &1)) ->
           {:error, :adoption_action_unavailable}
 
         is_nil(offered) ->

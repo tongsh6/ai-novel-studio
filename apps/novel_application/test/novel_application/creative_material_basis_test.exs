@@ -645,8 +645,20 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       input = Map.merge(payload, %{"request_confirmation" => true, "after_answer" => "finish"})
       waiting = AgentTools.execute(name, input, "waiting", context)
       assert waiting.artifact
-      assert waiting.question["material_refs"] == ["artifact:" <> waiting.artifact["artifact_id"]]
-      assert waiting.observation.content["confirmation"] == "registered"
+
+      if name == "propose_work_profile" do
+        # This isolated input has no actual work profile version. A requested
+        # confirmation cannot manufacture current qualification.
+        refute waiting.question
+        assert waiting.observation.content["confirmation"] == "unavailable"
+      else
+        assert waiting.question["material_refs"] == [
+                 "artifact:" <> waiting.artifact["artifact_id"]
+               ]
+
+        assert waiting.observation.content["confirmation"] == "registered"
+      end
+
       refute Map.has_key?(waiting.artifact["payload"], "after_answer")
     end
   end

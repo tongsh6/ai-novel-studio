@@ -672,7 +672,9 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     action = fn entry, type ->
       command = Enum.find(entry["eligible_effects"], &(&1["action_type"] == type))
-      assert {:ok, _} = AdoptionService.handle_action(work, session, command)
+
+      assert {:ok, _} =
+               NovelPersistence.DataCase.delivery_decision_fixture(work, session, command).()
     end
 
     exact = draft.(one, %{}, "exact")
@@ -1071,7 +1073,10 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     second_action = accept.(two)
     assert second_action
-    assert {:ok, _} = AdoptionService.handle_action(work, session, accept.(one))
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(work, session, accept.(one)).()
+
     assert [%{id: ^id, name: "柳娘子"}] = WorkArchiveService.characters(work)
     assert {:ok, %{characters: 2}} = NovelPersistence.WorkArchiveRepo.creation_overview(work)
     assert {:ok, %{facts: after_adopt}} = WorkArchiveService.read(work, "characters")

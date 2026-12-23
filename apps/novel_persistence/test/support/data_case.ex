@@ -25,34 +25,31 @@ defmodule NovelPersistence.DataCase do
     :ok
   end
 
-  # A fixture supplies an actual proposed candidate and uses the production
-  # decision boundary; no test-only path writes canon in production code.
+  # A fixture supplies an actual delivery and explicit author input.
+  # Its decision uses the same source-bound transaction as the main conversation.
   def adopt_fixture(work_id, artifact) do
     {row, action} = propose_fixture(work_id, artifact)
+    decide = delivery_decision_fixture(work_id, row.session_id, action)
 
-    case InteractionRepo.stringify_keys(artifact) do
-      %{"artifact_type" => "prose_fragment", "payload" => %{"body" => body}}
-      when is_binary(body) ->
-        approve = prose_approval_fixture(work_id, row.session_id, action)
-
-        with {:ok, %{"action_status" => "adopted", "effect" => effect}} <- approve.(),
-             do: {:ok, effect}
-
-      _ ->
-        with {:ok, %{action_status: "adopted", effect: effect}} <-
-               AdoptionRepository.decide(work_id, row.session_id, action),
-             do: {:ok, effect}
-    end
+    with {:ok, %{"action_status" => "adopted", "effect" => effect}} <- decide.(),
+         do: {:ok, effect}
   end
 
-  # 主对话引用已交付原稿。重试复用同一条作者输入，和真实的决定事务一致。
-  def prose_approval_fixture(work, session, action, edit \\ nil) do
+  # 重试复用同一条作者输入，和真实的决定事务一致。正文手改仍引用准确原件与版本。
+  def delivery_decision_fixture(work, session, action, edit \\ nil) do
     id = action["target_ref"]
     turn = action["source_turn_ref"]
     input = ID.unique("turn")
     material = %{"candidate_ref" => "artifact:" <> id, "source_turn_ref" => turn}
     material = if edit, do: Map.put(material, "edited_content", edit), else: material
-    quote = if edit, do: "采用我改过的这一稿。", else: "原样采用这份正文。"
+    type = if action["action_type"] == "discard", do: "discard", else: "accept"
+
+    quote =
+      cond do
+        type == "discard" -> "舍弃这份稿件。"
+        edit -> "采用我改过的这一稿。"
+        true -> "原样采用这份稿件。"
+      end
 
     {:ok, _} =
       InteractionRepo.record_user_message(%{
@@ -72,7 +69,7 @@ defmodule NovelPersistence.DataCase do
         input,
         id,
         {turn, nil},
-        "accept",
+        type,
         quote,
         hash
       )

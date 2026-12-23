@@ -591,7 +591,12 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert %{turn_result: %{"status" => "completed", "adoption_state" => %{"pending" => []}}} =
              List.last(finished.transcript)
 
-    # 重复采纳幂等
+    # 同一真实作者输入可查回执；废弃的独立稿件裁决即使原稿已处理也不得重新执行。
+    replay =
+      push(socket, "get_submission_receipt", %{"text" => decision, "turn_id" => "use-opening"})
+
+    assert_reply(replay, :ok, %{turn_id: "use-opening", action_status: "received"})
+
     dup_ref =
       push(socket, "author_action", %{
         "action" => %{
@@ -602,7 +607,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
         }
       })
 
-    assert_reply(dup_ref, :ok, %{action_status: "already_resolved", duplicate: true})
+    assert_reply(dup_ref, :error, %{reason: "adoption_action_unavailable"})
 
     # 采纳后阅读投影 & 导出可用
     ch_ref = push(socket, "get_chapter_content", %{"work_id" => work.id, "chapter_id" => ch_id})

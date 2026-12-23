@@ -1,7 +1,7 @@
 defmodule NovelApplication.AdoptionService do
   @moduledoc """
-  作者采纳门禁。消费真实候选动作，由 AdoptionRepository 在一个事务内
-  提交作品事实与候选裁决；返回已提交的实际裁决结果。
+  正式资产直接操作与稿件讨论入口。稿件确认、舍弃必须由共同问答或作者原话的
+  真实授权事务处理，本入口不授予独立稿件写入权限。
   """
 
   alias NovelApplication.{AuthoringAgent, CreativeMaterialBasis}

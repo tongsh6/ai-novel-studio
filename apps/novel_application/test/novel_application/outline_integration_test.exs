@@ -2,7 +2,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import NovelPersistence.DataCase, only: [adopt_fixture: 2, prose_approval_fixture: 3]
+  import NovelPersistence.DataCase, only: [adopt_fixture: 2, delivery_decision_fixture: 3]
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelPersistence.Repo
 
@@ -85,7 +85,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
   end
 
   defp approve_prose(work, session, action) do
-    approve = prose_approval_fixture(work.id, session.id, action)
+    approve = delivery_decision_fixture(work.id, session.id, action)
     approve.()
   end
 
@@ -94,10 +94,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert is_map(result.artifact)
     action = persist(work, session, result.artifact)
 
-    assert {:ok, %{action_status: "adopted"} = receipt} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    decide = delivery_decision_fixture(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted"} = receipt} = decide.()
 
-    {receipt, action}
+    {receipt, decide}
   end
 
   defp toc_chapters(work) do
@@ -684,8 +684,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert propose(work, session, "propose_outline", args, read_request(work, session, [read])).artifact
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, session.id, action).()
 
     refute propose(work, session, "propose_outline", args, next).observation.content["status"] ==
              "proposal_reused"
@@ -1216,7 +1216,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert proposal.artifact["artifact_type"] == "character_seed"
 
-      assert {:ok, %{character_id: actual}} =
+      assert {:ok, %{"character_id" => actual}} =
                adopt_fixture(work.id, %{
                  artifact_type: "character_seed",
                  payload: proposal.artifact["payload"]
@@ -1469,9 +1469,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
     p = propose(work, session, "propose_outline", input, structure_read(work, session))
     assert p.observation.status == "ok"
     assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
-    {receipt, action} = accept(work, session, p)
-    assert receipt.effect.structure_changes == p.artifact["payload"]["structure_changes"]
-    assert p.observation.content["structure_changes"] == receipt.effect.structure_changes
+    {receipt, decide} = accept(work, session, p)
+    assert receipt["effect"]["structure_changes"] == p.artifact["payload"]["structure_changes"]
+    assert p.observation.content["structure_changes"] == receipt["effect"]["structure_changes"]
 
     rows = toc_chapters(work)
     assert Enum.map(rows, & &1.title) == ["A", "B", "群像", "C", "新名", "E"]
@@ -1494,8 +1494,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {after_prose.content, after_prose.base_hash, after_prose.scenes} ==
              {before_prose.content, before_prose.base_hash, before_prose.scenes}
 
-    assert {:ok, %{action_status: "already_resolved"}} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => true}} = decide.()
 
     assert {:ok, ^committed} = WorkArchiveRepo.outline_snapshot(work.id)
 
@@ -1594,7 +1593,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
            ] = initial.artifact["payload"]["basis"]
 
     assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
-    {receipt, action} = accept(work, session, initial)
+    {receipt, decide} = accept(work, session, initial)
     assert {:ok, canon} = WorkArchiveRepo.outline_snapshot(work.id)
     assert canon.chapters == [] and canon.volumes == []
     assert canon.main_outline["source_ref"] == "artifact:" <> aid
@@ -1612,8 +1611,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert Enum.map(canon.main_outline["plot_points"], &("plot_point:" <> &1["id"])) ==
              Enum.map(proposed_nodes, & &1["target_ref"])
 
-    assert [%{target_ref: ^ref, before_version: prior, after_version: after_version}] =
-             receipt.effect.material_versions
+    assert [%{"target_ref" => ^ref, "before_version" => prior, "after_version" => after_version}] =
+             receipt["effect"]["material_versions"]
 
     assert {:ok, ^prior} = Outline.owner_version(before, ref)
     assert {:ok, ^after_version} = Outline.owner_version(canon, ref)
@@ -1626,8 +1625,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert WorkArchiveRepo.profile(work.id).main_outline_text =~ "发现假账"
     refute WorkArchiveRepo.profile(work.id).main_outline_text =~ "plot_point:"
 
-    assert {:ok, %{action_status: "already_resolved", duplicate: true}} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => true}} = decide.()
 
     {structure, _, _} = seed_outline(work, session, [{"第一卷", Enum.map(1..12, &"计划#{&1}")}])
     rows = toc_chapters(work)
@@ -1734,7 +1732,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     for action <- [first_action, second_action] do
       assert {:error, :outline_basis_stale} =
-               AdoptionRepository.decide(work.id, session.id, action)
+               delivery_decision_fixture(work.id, session.id, action).()
     end
 
     correction = revise.("plot_point:" <> id, "儿子带走半本旧账")
@@ -1777,11 +1775,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
     first_action = persist(work, session, first.artifact)
     second_action = persist(work, session, second.artifact)
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, session.id, first_action)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             delivery_decision_fixture(work.id, session.id, first_action).()
 
     assert {:error, :outline_basis_stale} =
-             AdoptionRepository.decide(work.id, session.id, second_action)
+             delivery_decision_fixture(work.id, session.id, second_action).()
 
     assert {:ok, canon} = WorkArchiveRepo.outline_snapshot(work.id)
     assert canon.main_outline["synopsis"] == "作者确认的新方向"
@@ -1829,6 +1827,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert p.observation.status == "ok"
     action = persist(work, session, p.artifact)
+    decide = delivery_decision_fixture(work.id, session.id, action)
     aid = p.artifact["artifact_id"]
 
     # The final group has four positions. The production SlotStore must first
@@ -1846,7 +1845,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     try do
       assert_raise Exqlite.Error, ~r/b93_reorder_rejected_after_slot_move/, fn ->
-        AdoptionRepository.decide(work.id, session.id, action)
+        decide.()
       end
 
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
@@ -1865,8 +1864,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
     end
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted"}} = decide.()
 
     assert Enum.map(toc_chapters(work), &{&1.seq, &1.title}) == [
              {1, "C"},
@@ -1899,6 +1897,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     proposed = propose(work, session, "propose_outline", input, request)
     assert proposed.observation.status == "ok"
     action = persist(work, session, proposed.artifact)
+    decide = delivery_decision_fixture(work.id, session.id, action)
     aid = proposed.artifact["artifact_id"]
     turn = proposed.artifact["source_turn_ref"]
     assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
@@ -1923,7 +1922,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     try do
       assert_raise Exqlite.Error, ~r/b93_decision_rejected_after_combined_effect/, fn ->
-        AdoptionRepository.decide(work.id, session.id, action)
+        decide.()
       end
 
       assert {:ok, ^before} = WorkArchiveRepo.outline_snapshot(work.id)
@@ -1944,8 +1943,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
     end
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionRepository.decide(work.id, session.id, action)
+    assert {:ok, %{"action_status" => "adopted"}} = decide.()
 
     assert {:ok, adopted} = WorkArchiveRepo.outline_snapshot(work.id)
     assert adopted.main_outline["synopsis"] == "组合事务设计"
@@ -1980,7 +1978,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
              ["discard"]
 
     assert {:error, :adoption_action_unavailable} =
-             AdoptionRepository.decide(work.id, session.id, action)
+             delivery_decision_fixture(work.id, session.id, action).()
 
     assert Repo.aggregate(from(c in Chapter, where: c.work_id == ^work.id), :count) == 0
     assert Repo.aggregate(from(v in Volume, where: v.work_id == ^work.id), :count) == 0

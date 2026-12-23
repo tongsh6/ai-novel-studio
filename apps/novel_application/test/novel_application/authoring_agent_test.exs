@@ -2927,7 +2927,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     final = "凌晨三点，大雪封了路。"
 
     approve =
-      NovelPersistence.DataCase.prose_approval_fixture(work.id, res.session_id, accept, final)
+      NovelPersistence.DataCase.delivery_decision_fixture(work.id, res.session_id, accept, final)
 
     assert {:ok, %{"action_status" => "adopted"}} = approve.()
 
@@ -7290,10 +7290,24 @@ defmodule NovelApplication.AuthoringAgentTest do
       Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
     end
 
-    decide = &AdoptionRepository.decide(work.id, turn.session_id, &1)
-    assert {:ok, %{action_status: "adopted"}} = decide.(accept.(accepted))
-    assert {:ok, %{action_status: "already_resolved"}} = decide.(accept.(accepted))
-    assert {:error, :adoption_action_unavailable} = decide.(accept.(other))
+    decide =
+      NovelPersistence.DataCase.delivery_decision_fixture(
+        work.id,
+        turn.session_id,
+        accept.(accepted)
+      )
+
+    assert {:ok, %{"action_status" => "adopted"}} = decide.()
+    assert {:ok, %{"action_status" => "adopted", "duplicate" => true}} = decide.()
+
+    assert {:error,
+            {:adoption_action_unavailable,
+             %{"discussion_reason" => "work_profile_review_required"}}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(
+               work.id,
+               turn.session_id,
+               accept.(other)
+             ).()
 
     assert %{
              title: "青冥纪",
@@ -7744,7 +7758,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert item["body"] == "新句。"
     assert item["operation"] == "replace_text"
 
-    alias NovelApplication.{AdoptionService, AgentTools, WorkSessionService}
+    alias NovelApplication.{AgentTools, WorkSessionService}
     alias NovelCommon.RequestIR.Observation
 
     await_idle({work.id, res.session_id})
@@ -7775,7 +7789,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              })
 
     discard = Enum.find(actions, &(&1["action_type"] == "discard"))
-    assert {:ok, _} = AdoptionService.handle_action(work.id, res.session_id, discard)
+
+    assert {:ok, %{"action_status" => "discarded"}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(work.id, other.id, discard).()
+
     assert {:error, _} = NovelApplication.MaterialSource.version(work.id, source)
 
     assert %{observation: %{status: "unavailable"}} =

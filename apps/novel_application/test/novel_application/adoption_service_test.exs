@@ -79,7 +79,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert pending["source_turn_ref"] == turn.turn_id
     art_id = pending["artifact_id"]
 
-    assert {:error, :artifact_not_found} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "accept",
                "action_id" => "accept:missing",
@@ -87,7 +87,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                "source_turn_ref" => turn.turn_id
              })
 
-    assert {:error, :adoption_source_changed} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "accept",
                "action_id" => "accept:#{art_id}",
@@ -126,7 +126,9 @@ defmodule NovelApplication.AdoptionServiceTest do
     refute Map.has_key?(original, "eligible_effects")
 
     action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
-    approve = NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action)
+
+    approve =
+      NovelPersistence.DataCase.delivery_decision_fixture(work.id, turn.session_id, action)
 
     assert {:ok, %{"action_status" => "adopted", "duplicate" => false, "effect" => effect}} =
              approve.()
@@ -340,7 +342,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     discuss = Map.put(action.(idea, "discuss_candidate"), "discussion_submission_id", "review-1")
     assert {:ok, %{action_status: "discussion_started", run_id: run}} = handle.(discuss)
     assert_receive {:waiting, 1, first, basis}, 5_000
-    assert {:ok, %{action_status: "adopted"}} = handle.(profile)
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, row.session_id, profile).()
+
     current = CreativeMaterialRepo.formal_context_basis(work.id)
     assert {:changed, ["profile"]} = CreativeMaterialRepo.formal_context_changes(basis, current)
     send(first, :proceed)
@@ -371,7 +376,65 @@ defmodule NovelApplication.AdoptionServiceTest do
       refute Map.has_key?(data, "available_actions")
     end
 
-    assert {:ok, %{action_status: "adopted"}} = handle.(edit)
+    assert {:error, :adoption_action_unavailable} = handle.(edit)
+    assert WorkArchiveService.characters(work.id) == []
+
+    Stub.set_handler(fn ir ->
+      call =
+        if "read-late-profile" in NovelCommon.RequestIR.call_ids(ir.messages) do
+          %{
+            id: "confirm-late-profile",
+            name: "ask_author",
+            arguments: %{
+              "mode" => "ask_and_wait",
+              "after_answer" => "finish",
+              "delivery" => "unchanged",
+              "question" => "确认这一份人物资料",
+              "replies" => [],
+              "material_refs" => [ref],
+              "confirmation_mode" => "each"
+            }
+          }
+        else
+          %{
+            id: "read-late-profile",
+            name: "read_archive",
+            arguments: %{"facet" => "pending", "target_ref" => ref}
+          }
+        end
+
+      {:ok, %{content: "", tool_calls: [call]}}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               session_id: row.session_id,
+               text: "再看阿芦的资料，我要手改小传并确认。"
+             })
+
+    assert_receive {:turn_result, %{"author_question" => q}}, 5_000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5_000
+    assert q["material_refs"] == [ref]
+    option = hd(q["options"])
+
+    input = %{
+      turn_id: "confirm-late-edited",
+      text: option["label"],
+      question_ref: q["question_ref"],
+      target_ref: q["question_ref"],
+      source_turn_ref: q["source_turn_ref"],
+      action_id: "choice:#{q["question_ref"]}:1",
+      candidate_ref: option["value"],
+      expected_goal_version: q["goal_version"],
+      profile_edit: %{
+        "artifact_ref" => ref,
+        "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+        "fields" => %{"summary" => text}
+      }
+    }
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
     assert [%{name: "阿芦", summary: ^text}] = WorkArchiveService.characters(work.id)
     assert InteractionRepo.author_submission(scope, "review-2") == nil
   end
@@ -434,7 +497,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     accept = Enum.find(prose_art["eligible_effects"], &(&1["action_type"] == "accept"))
 
     approve =
-      NovelPersistence.DataCase.prose_approval_fixture(
+      NovelPersistence.DataCase.delivery_decision_fixture(
         work.id,
         turn.session_id,
         accept,
@@ -446,15 +509,20 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert {:ok, %{content: "作者亲手改写的定稿正文。"}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)
 
-    assert {:ok, discarded} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "discard",
-               "action_id" => "discard:#{char_art["artifact_id"]}",
-               "target_ref" => char_art["artifact_id"],
-               "source_turn_ref" => turn.turn_id
-             })
+    discard = %{
+      "action_type" => "discard",
+      "action_id" => "discard:#{char_art["artifact_id"]}",
+      "target_ref" => char_art["artifact_id"],
+      "source_turn_ref" => turn.turn_id
+    }
 
-    assert discarded.action_status == "discarded"
+    assert {:ok, %{"action_status" => "discarded"}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(
+               work.id,
+               turn.session_id,
+               discard
+             ).()
+
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
 
     facts =
@@ -613,8 +681,8 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     accept = Enum.find(offered_a["eligible_effects"], &(&1["action_type"] == "accept"))
 
-    assert {:ok, %{action_status: "adopted"}} =
-             AdoptionService.handle_action(work.id, session_id, accept)
+    assert {:ok, %{"action_status" => "adopted"}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(work.id, session_id, accept).()
 
     send(worker_a, :proceed)
 
@@ -642,8 +710,8 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     discard = Enum.find(offered_b["eligible_effects"], &(&1["action_type"] == "discard"))
 
-    assert {:ok, %{action_status: "discarded"}} =
-             AdoptionService.handle_action(work.id, session_id, discard)
+    assert {:ok, %{"action_status" => "discarded"}} =
+             NovelPersistence.DataCase.delivery_decision_fixture(work.id, session_id, discard).()
 
     send(worker_b, :proceed)
 
@@ -777,7 +845,12 @@ defmodule NovelApplication.AdoptionServiceTest do
     edited = String.replace(body, "北门", "南门")
 
     approve =
-      NovelPersistence.DataCase.prose_approval_fixture(work.id, turn.session_id, action, edited)
+      NovelPersistence.DataCase.delivery_decision_fixture(
+        work.id,
+        turn.session_id,
+        action,
+        edited
+      )
 
     assert {:ok, %{"action_status" => "adopted", "effect" => effect}} = approve.()
     chapter_id = effect["chapter_id"]
