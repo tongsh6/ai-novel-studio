@@ -10,9 +10,9 @@ defmodule NovelApplication.AuthorContentTool do
 
     %{
       name: "register_author_content",
-      schema_version: "register_author_content/v10",
+      schema_version: "register_author_content/v11",
       description:
-        "仅在作者明确要求原样登记作品内容时使用。registration_request 引用当前委托，author_content_source_ref 指向要复制的原文（历史原文须完整读取）。普通回答和创作取舍不自动产生稿件。source_fields 从原消息复制精确字节，不接受模型提交正文。whole=true、lines=[首行,末行]保留原换行、quote 选择原文，重复时加 occurrence 选第几处（从1开始），或用已知的 UTF-8 byte_range=[起,止)。正文body、人物name/role/summary/aliases、设定title/content/tags、概况字段由选择取得；aliases/tags为选择数组，局部正文items为各项原文选择数组。payload只给目标、结构、模式或分类元数据；replace_segments的items仅给operation与实际target_segment_refs，作者原文含分隔时选择明确replace_range，不改写作者字节。人物新建只在 source_fields 选择 name、role、summary、aliases 原文，payload 不填 mode；明确叙事角色在 payload 填 NarrativeRole 枚举（主角 PROTAGONIST），修订用真实 revision 引用；新增设定须给出 payload.category，用途未定时先讨论。明确替换已有全书规则时，payload.replacement 选实际目标，source_fields.content 选择完整新原句，沿用原标题与标签。提炼/改写走普通propose_*，不伪造原文，只交付供作者阅读的稿件，正式写入仍核实作者明确授权。",
+        "仅在作者明确要求原样登记作品内容时使用。registration_request 引用当前委托，author_content_source_ref 指向要复制的原文（历史原文须完整读取）。普通回答和创作取舍不自动产生稿件。source_fields 从原消息复制精确字节，不接受模型提交正文。whole=true、lines=[首行,末行]保留原换行、quote 选择原文，重复时加 occurrence 选第几处（从1开始），或用已知的 UTF-8 byte_range=[起,止)。正文body、人物name/role/summary/aliases、设定title/content/tags、概况字段由选择取得；aliases/tags为选择数组，局部正文items为各项原文选择数组。正文新章在 payload 用 mode=create 和 target 选择实际章位置，需先读目录（空书也读）；改已有章先读本章版本，沿本次提供的模式操作。payload只给目标、模式或分类元数据；replace_segments的items仅给operation与实际target_segment_refs，作者原文含分隔时选择明确replace_range，不改写作者字节。人物新建只在 source_fields 选择 name、role、summary、aliases 原文，payload 不填 mode；明确叙事角色在 payload 填 NarrativeRole 枚举（主角 PROTAGONIST），修订用真实 revision 引用；新增设定须给出 payload.category，用途未定时先讨论。明确替换已有全书规则时，payload.replacement 选实际目标，source_fields.content 选择完整新原句，沿用原标题与标签。提炼/改写走普通propose_*，不伪造原文，只交付供作者阅读的稿件，正式写入仍核实作者明确授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -63,6 +63,17 @@ defmodule NovelApplication.AuthorContentTool do
         {field, value}
       end)
 
+    payload_schema = %{
+      "type" => "object",
+      "properties" => Map.new(routing, &{&1, routing_schema(&1, setting_metadata)}),
+      "additionalProperties" => false
+    }
+
+    payload_schema =
+      if type == "prose_fragment",
+        do: Map.put(payload_schema, "required", ["mode"]),
+        else: payload_schema
+
     %{
       "properties" => %{
         "artifact_type" => %{"enum" => [type]},
@@ -72,11 +83,7 @@ defmodule NovelApplication.AuthorContentTool do
           "minProperties" => 1,
           "additionalProperties" => false
         },
-        "payload" => %{
-          "type" => "object",
-          "properties" => Map.new(routing, &{&1, routing_schema(&1, setting_metadata)}),
-          "additionalProperties" => false
-        }
+        "payload" => payload_schema
       }
     }
   end
@@ -90,7 +97,11 @@ defmodule NovelApplication.AuthorContentTool do
   defp routing_schema("mode", _),
     do: %{"type" => "string", "enum" => ~w(create append replace_scope replace_segments)}
 
-  defp routing_schema("structure", _), do: %{"type" => "object"}
+  defp routing_schema("target", _),
+    do:
+      NovelApplication.ProseInput.creation_target_schema(
+        NovelDomain.ProseCreation.target_fields()
+      )
 
   defp routing_schema("items", _) do
     %{
@@ -116,7 +127,7 @@ defmodule NovelApplication.AuthorContentTool do
     do: Map.fetch!(setting_metadata, field)
 
   defp routing_schema(field, _)
-       when field in ~w(chapter_id chapter_ref scene_ref reservation_ref base_hash),
+       when field in ~w(chapter_id base_hash),
        do: %{"type" => "string", "minLength" => 1}
 
   def prepare(args, %{work_id: work, session_id: session, actual_request: %RequestIR{}} = context) do

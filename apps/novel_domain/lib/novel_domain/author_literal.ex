@@ -5,9 +5,7 @@ defmodule NovelDomain.AuthorLiteral do
   """
 
   @contracts %{
-    "prose_fragment" =>
-      {~w(body items),
-       ~w(mode chapter_id chapter_ref scene_ref reservation_ref structure base_hash items)},
+    "prose_fragment" => {~w(body items), ~w(mode target chapter_id base_hash items)},
     "character_seed" => {~w(name role summary aliases), ~w(revision narrative_role)},
     "world_setting" => {~w(title content tags), ~w(category replacement)},
     "work_profile" => {NovelDomain.WorkProfile.keys(), []}

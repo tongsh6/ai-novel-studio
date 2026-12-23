@@ -78,6 +78,54 @@ defmodule NovelApplication.ProseInput do
     if modes == [] and drafts == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
   end
 
+  @doc "原文登记使用与正文创作相同的实际位置、章版本与操作范围，不因作者提供文字绕开。"
+  def supply_literal(spec, request, receipts, target) do
+    props =
+      case supply(request, receipts, false, [], target) do
+        [prose] -> prose.input_schema["properties"]
+        [] -> %{}
+      end
+
+    literal_modes =
+      Enum.filter(
+        get_in(props, ["mode", "enum"]) || [],
+        &(&1 in ~w(create append replace_scope replace_segments))
+      )
+
+    schema = spec.input_schema
+
+    branches =
+      Enum.flat_map(schema["oneOf"], fn branch ->
+        if get_in(branch, ["properties", "artifact_type", "enum"]) == ["prose_fragment"] do
+          if literal_modes == [] do
+            []
+          else
+            path = ["properties", "payload", "properties"]
+            routing = get_in(branch, path)
+            routing = put_in(routing, ["mode", "enum"], literal_modes)
+
+            routing =
+              if "create" in literal_modes,
+                do: Map.put(routing, "target", props["target"]),
+                else: Map.delete(routing, "target")
+
+            [put_in(branch, path, routing)]
+          end
+        else
+          [branch]
+        end
+      end)
+
+    types = Enum.flat_map(branches, &get_in(&1, ["properties", "artifact_type", "enum"]))
+
+    schema =
+      schema
+      |> Map.put("oneOf", branches)
+      |> put_in(["properties", "artifact_type", "enum"], types)
+
+    %{spec | input_schema: schema}
+  end
+
   @doc "工作设计和正文共用实际章位置依据，已有章还可单独准备工作设计。"
   def supply_working(spec, request, receipts, target) do
     {kinds, chapters} = position_basis(request, receipts, selected_chapter(target))
@@ -494,7 +542,7 @@ defmodule NovelApplication.ProseInput do
   defp string(description),
     do: %{"type" => "string", "minLength" => 1, "description" => description}
 
-  defp creation_target_schema(targets) do
+  def creation_target_schema(targets) do
     variants =
       for {kind, fields} <- targets do
         optional = ProseCreation.optional_target_fields(kind)
@@ -508,21 +556,12 @@ defmodule NovelApplication.ProseInput do
     %{"type" => "object", "anyOf" => variants}
   end
 
-  def validate_proposal(%{"mode" => "create"} = args, author_source)
-      when not is_nil(author_source) do
-    validate_fields(
-      args,
-      @common_required ++ ~w(chapter_ref scene_ref body),
-      ~w(base_hash structure reservation_ref)
-    )
-  end
-
-  def validate_proposal(%{"mode" => "create"} = args, nil) do
+  def validate_proposal(%{"mode" => "create"} = args) do
     with :ok <- validate_input(args),
          do: NovelDomain.ProseCreation.validate_target(args["target"])
   end
 
-  def validate_proposal(args, _), do: validate_input(args)
+  def validate_proposal(args), do: validate_input(args)
 
   def validate_selection(args), do: validate_fields(args, @selection_fields, [])
 

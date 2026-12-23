@@ -147,8 +147,7 @@ defmodule NovelApplication.AuthorContentToolTest do
       input =
         args("prose_fragment", %{"body" => %{"lines" => range}}, %{
           "mode" => "create",
-          "chapter_ref" => "local:ch",
-          "scene_ref" => "local:sc"
+          "target" => %{"kind" => "opening", "volume_title" => "一卷", "chapter_title" => "一章"}
         })
 
       assert {:ok, payload, proof} =

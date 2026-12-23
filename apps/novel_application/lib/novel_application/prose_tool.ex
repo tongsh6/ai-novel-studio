@@ -68,7 +68,7 @@ defmodule NovelApplication.ProseTool do
     with :ok <- ProseInput.validate_input(args),
          {:ok, payload} <- restore_trial(args["draft_ref"], context),
          {:ok, payload} <- bind_prose_position(payload, request),
-         :ok <- verify_position_context(context.work_id, payload, request, nil),
+         :ok <- verify_position_context(context.work_id, payload, request),
          {:ok, body} <- ProseCandidate.revision_body(payload),
          {:ok, body} <- revise_trial(args, body, request),
          {:ok, extra} <-
@@ -92,9 +92,9 @@ defmodule NovelApplication.ProseTool do
       when mode in ["revise_candidate_segments", "replace_candidate"],
       do: {:error, :candidate_revision_unavailable}
 
-  def prepare(args, context, author_source) do
+  def prepare(args, context, _author_source) do
     with :ok <- DraftDiscussion.check_base(context, args),
-         :ok <- ProseInput.validate_proposal(args, author_source),
+         :ok <- ProseInput.validate_proposal(args),
          {:ok, basis} <-
            CreativeMaterialBasis.bind_used(
              context.work_id,
@@ -105,9 +105,9 @@ defmodule NovelApplication.ProseTool do
            prepare_prose(Map.drop(args, ["used_materials", "working_design_ref"]), context),
          {:ok, plan, design_basis} <- ChapterWork.bind(args, plan, context),
          basis = Enum.uniq(basis ++ design_basis),
-         {:ok, plan} <- bind_prose_position(plan, context[:actual_request], author_source),
+         {:ok, plan} <- bind_prose_position(plan, context[:actual_request]),
          :ok <-
-           verify_position_context(context.work_id, plan, context[:actual_request], author_source),
+           verify_position_context(context.work_id, plan, context[:actual_request]),
          :ok <- CreativeMaterialRepo.verify(context.work_id, basis),
          {:ok, candidate} <- ProseCandidate.build(plan, basis) do
       {:ok, candidate}
@@ -443,12 +443,9 @@ defmodule NovelApplication.ProseTool do
   # Verbatim author content is not a new literary generation. Preserve its
   # actual author-source proof and the existing structural/version checks.
   # Formatting acts on exact current draft bytes, not literary position.
-  defp verify_position_context(_work_id, %{"mode" => "format_only"}, _request, nil), do: :ok
+  defp verify_position_context(_work_id, %{"mode" => "format_only"}, _request), do: :ok
 
-  defp verify_position_context(work_id, payload, _request, %{}),
-    do: ReadingProjectionService.verify_prose_position(work_id, payload["position_basis"])
-
-  defp verify_position_context(work_id, payload, request, nil) do
+  defp verify_position_context(work_id, payload, request) do
     with {:ok, snapshot} <- ReadingProjectionService.position_snapshot(work_id),
          do: qualify_position_context(snapshot, payload, request)
   end
@@ -519,15 +516,14 @@ defmodule NovelApplication.ProseTool do
   defp require_current_position({:error, reason}, _basis, _request, _ref), do: {:error, reason}
 
   @doc "Match the resolved chapter before binding position evidence. Material reads never change the target."
-  def bind_prose_position(payload, request, author_source \\ nil)
 
-  def bind_prose_position(payload, %RequestIR{supply: %{}} = request, author_source) do
+  def bind_prose_position(payload, %RequestIR{supply: %{}} = request) do
     {chapter_ref, slot_ref} = position_target(payload)
     target = SessionHistory.supplied_creation_target(request, request)
     matches = is_map(target) and position_matches?(target["basis"], chapter_ref, slot_ref)
 
     cond do
-      is_nil(author_source) and is_map(target) and not matches ->
+      is_map(target) and not matches ->
         expected = target["basis"]["object_ref"] || target["basis"]["slot_ref"]
         {:error, {:prose_target_conflict, {expected, chapter_ref}}}
 
@@ -544,7 +540,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def bind_prose_position(payload, _, _), do: {:ok, payload}
+  def bind_prose_position(payload, _), do: {:ok, payload}
 
   defp observed_position(request, chapter_ref, slot_ref) do
     request

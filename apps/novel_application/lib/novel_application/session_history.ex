@@ -200,6 +200,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: "propose_prose"} = spec ->
           [offer_prose(spec, request)]
 
+        %{name: "register_author_content"} = spec ->
+          [NovelApplication.ProseInput.supply_literal(spec, request, receipts, target)]
+
         %{name: "prepare_chapter_work"} = spec ->
           NovelApplication.ProseInput.supply_working(spec, request, receipts, target)
 

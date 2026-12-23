@@ -5087,6 +5087,82 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
   end
 
+  test "作者原文写入新章使用当前章级位置能力，保留原字和换行", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    body = "雨停了。\r\n\r\n阿禾把铃收进怀里。"
+    instruction = "第一章就用下面这段，别改。"
+    goal = instruction <> "\r\n" <> body
+    ref = "author_input:my-first-chapter"
+
+    call = fn id, name, arguments ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: arguments}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      obs = RequestIR.Observation.visible_observations(ir)
+      literal = Enum.find(ir.tools, &(&1.name == "register_author_content"))
+      types = literal.input_schema["properties"]["artifact_type"]["enum"]
+
+      cond do
+        "write-literal" in ids ->
+          assert %{status: "ok", content: %{"action_status" => "adopted"}} =
+                   Enum.find(obs, &(&1.call_id == "write-literal"))
+
+          assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+          {:ok, %{content: "第一章写好了，原文未改。", tool_calls: []}}
+
+        "literal-prose" in ids ->
+          assert %{status: "ok", content: %{"artifact_id" => id}} =
+                   Enum.find(obs, &(&1.call_id == "literal-prose"))
+
+          call.("write-literal", "apply_author_answer", %{
+            "artifact_ref" => "artifact:" <> id,
+            "action_type" => "accept",
+            "author_input_ref" => ref,
+            "decision_quote" => goal
+          })
+
+        "directory" in ids ->
+          assert "prose_fragment" in types
+
+          branch =
+            Enum.find(
+              literal.input_schema["oneOf"],
+              &(get_in(&1, ["properties", "artifact_type", "enum"]) == ["prose_fragment"])
+            )
+
+          fields = get_in(branch, ["properties", "payload", "properties"])
+          assert fields["mode"]["enum"] == ["create"]
+          refute Map.has_key?(fields, "chapter_ref")
+          refute Map.has_key?(fields, "scene_ref")
+          refute Map.has_key?(fields, "structure")
+
+          call.("literal-prose", "register_author_content", %{
+            "artifact_type" => "prose_fragment",
+            "author_content_source_ref" => ref,
+            "registration_request" => %{"source_ref" => ref, "quote" => instruction},
+            "source_fields" => %{"body" => %{"quote" => body}},
+            "payload" => %{
+              "mode" => "create",
+              "target" => %{"kind" => "opening", "volume_title" => "第一卷", "chapter_title" => "药铃"}
+            }
+          })
+
+        true ->
+          refute "prose_fragment" in types
+          call.("directory", "read_archive", %{"facet" => "structure"})
+      end
+    end)
+
+    assert {:ok, turn} = run_turn(%{work_id: work.id, turn_id: "my-first-chapter", text: goal})
+    assert turn.turn_result["status"] == "completed"
+    await_idle({work.id, turn.session_id})
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+    assert [%{title: "药铃"}] = ReadingProjectionService.chapter_directory(work.id)
+  end
+
   test "作者撤销旧确认并明确原文登记时，保留旧原稿且按新目标继续写入", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}

@@ -20,21 +20,13 @@ defmodule NovelApplication.ProseCreationTool do
     end
   end
 
-  # Verbatim registrations already carry a separately checked source and coordinates.
-  def prepare(work_id, %{"reservation_ref" => "artifact:" <> id} = args, request) do
-    with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
-         {:ok, entry} <- AdoptionRepository.structure_candidate(work_id, id) do
-      prepare_reserved_snapshot(state, args, entry, request)
-    end
-  end
-
   def prepare(work_id, args, request) do
     with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
          do: prepare_snapshot(state, args, request)
   end
 
   def prepare_snapshot(state, args, request) do
-    with {:ok, input} <- coordinates(state, args),
+    with {:ok, input} <- ProseCreation.creation_input(state, args),
          {:ok, plan} <- structure(state, input, args["target"], request),
          {:ok, {:chapter, id}} <- ProseCreation.resolve(input["chapter_ref"], locals(plan)),
          {:ok, prior} <- prior(state, id),
@@ -48,9 +40,6 @@ defmodule NovelApplication.ProseCreationTool do
       _ -> {:error, :invalid_prose_target}
     end
   end
-
-  defp coordinates(state, %{"target" => _} = args), do: ProseCreation.creation_input(state, args)
-  defp coordinates(_, args), do: {:ok, args}
 
   @doc "Only new, still empty chapter slots can be consumed from a proposed structure."
   def reserved_chapters(payload) do
