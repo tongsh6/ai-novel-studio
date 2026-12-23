@@ -41,6 +41,34 @@ defmodule NovelDomain.ProseRevisionTest do
     assert ProseDocument.to_text(revised) == "开篇。\r\n重复。\r\n新的动作。\r\n末尾。"
   end
 
+  test "whole-chapter replacements bind every actual prose scene in source order, never a literary label" do
+    first = "内部标签不在原文。\r\n重复。"
+    second = "# 作者标题\n重复。"
+    source = chapter([first, second])
+
+    replacements = [
+      %{"scene_ref" => "scene:scene-2", "body" => "# 作者标题\n终点改写。"},
+      %{"scene_ref" => "scene:scene-1", "body" => "开端改写。\r\n重复。"}
+    ]
+
+    assert {:ok, [one, two] = items} = ProseRevision.whole_chapter_items(source, replacements)
+    assert one["body"] == "开端改写。\r\n重复。"
+    assert two["body"] == "# 作者标题\n终点改写。"
+    assert {:ok, %{"draft-1" => a, "draft-2" => b}} = ProseRevision.apply(source, items)
+    assert ProseDocument.to_text(a) == one["body"]
+    assert ProseDocument.to_text(b) == two["body"]
+
+    for invalid <- [
+          [hd(replacements)],
+          [hd(replacements), hd(replacements)],
+          [Map.put(hd(replacements), "scene_ref", "scene:unattached"), List.last(replacements)],
+          [Map.put(hd(replacements), "body", " "), List.last(replacements)]
+        ] do
+      assert {:error, :invalid_scene_replacements} =
+               ProseRevision.whole_chapter_items(source, invalid)
+    end
+  end
+
   test "long lines stay readable across bounded pages and only fully supplied intervals receive references" do
     first = String.duplicate("甲", 7_000)
     chapter = chapter([first])

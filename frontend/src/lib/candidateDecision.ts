@@ -191,7 +191,12 @@ function proseView(entry: AdoptionInboxEntry) {
               : item.body,
         }))
       : null;
-  const effect = proseMode ? WORKBENCH.adoptionProseEffects[proseMode] : undefined;
+  const effect =
+    items && entry.payload?.revision_scope === "whole_chapter"
+      ? WORKBENCH.adoptionWholeChapterEffect
+      : proseMode
+        ? WORKBENCH.adoptionProseEffects[proseMode]
+        : undefined;
   return { items, effect, formatting: proseMode === Mode.format_only };
 }
 

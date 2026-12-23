@@ -113,9 +113,9 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "read_chapter",
-        schema_version: "read_chapter/v3",
+        schema_version: "read_chapter/v4",
         description:
-          "读取已有章的底稿和版本，正文只含已采纳内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取已有章的底稿和版本，正文只含已采纳内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -1174,7 +1174,7 @@ defmodule NovelApplication.AgentTools do
               content,
               Map.take(
                 payload,
-                ~w(mode chapter_id chapter_seq chapter_title revision_of)
+                ~w(mode chapter_id chapter_seq chapter_title revision_of revision_scope)
               )
             )
 

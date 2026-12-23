@@ -85,6 +85,45 @@ defmodule NovelDomain.ProseRevision do
     for %{ref: ref} <- source_parts(source), is_binary(ref), do: ref
   end
 
+  @doc "Expand an explicit whole-chapter rewrite to one full-source range per existing prose scene."
+  def whole_chapter_items(%{scenes: scenes} = chapter, replacements) when is_list(replacements) do
+    sources = ProseText.sections(scenes)
+    expected = Enum.map(sources, &("scene:" <> &1.id))
+
+    with true <- length(sources) > 1,
+         true <-
+           Enum.all?(replacements, fn
+             %{"scene_ref" => ref, "body" => body} = replacement ->
+               map_size(replacement) == 2 and is_binary(ref) and ProseText.present?(body)
+
+             _ ->
+               false
+           end),
+         refs = Enum.map(replacements, & &1["scene_ref"]),
+         true <- Enum.sort(refs) == Enum.sort(expected) do
+      bodies = Map.new(replacements, &{&1["scene_ref"], &1["body"]})
+
+      source_refs =
+        chapter
+        |> source_parts()
+        |> Enum.reject(&is_nil(&1.ref))
+        |> Enum.group_by(& &1.source_id, & &1.ref)
+
+      {:ok,
+       Enum.map(sources, fn scene ->
+         %{
+           "operation" => "replace_range",
+           "target_segment_refs" => Map.fetch!(source_refs, scene.draft_id),
+           "body" => Map.fetch!(bodies, "scene:" <> scene.id)
+         }
+       end)}
+    else
+      _ -> {:error, :invalid_scene_replacements}
+    end
+  end
+
+  def whole_chapter_items(_, _), do: {:error, :invalid_scene_replacements}
+
   @doc "核定各候选项的连续真实源区间；派生 before 和机器绑定。"
   def prepare(source, items) when is_list(items) and items != [] do
     index =

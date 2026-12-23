@@ -306,6 +306,7 @@ export const WORKBENCH = {
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
   adoptionFormattingPreview: "排版预览（应用生成）",
+  adoptionWholeChapterEffect: "采纳后按原场分别替换整章正文，保留场及顺序。",
   adoptionProseEffects: {
     create: "创建本章正文。",
     append: "追加到当前正文末尾，原正文保持不变。",

@@ -7,11 +7,9 @@ defmodule NovelPersistence.ProseRepository do
   import Ecto.Query
 
   alias NovelDomain.{ProseCandidate, ProseCreation, ProseDocument, ProseRevision, ProseText}
-  alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
+  alias NovelFoundation.Enums.StructureStatus
   alias NovelPersistence.{CreativeMaterialRepo, ReadingProjectionRepo, Repo, WorkStructureRepo}
   alias NovelPersistence.Schemas.{Chapter, Draft}
-
-  @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
 
   def adopt(work_id, payload, status) do
     mode = payload["mode"]
@@ -131,28 +129,17 @@ defmodule NovelPersistence.ProseRepository do
                do: {:ok, [draft]}
 
         "replace_scope" ->
-          scene = Enum.find(before.scenes, & &1.has_prose)
-          scene_ids = Enum.map(before.scenes, & &1.id)
+          # A whole-body plan cannot assign text across independent source scenes.
+          # Multi-scene plans already use the per-source revisions above.
+          case Enum.filter(before.scenes, & &1.has_prose) do
+            [scene] ->
+              with {:ok, draft} <-
+                     replace_current_draft(work_id, scene, ProseDocument.from_text(body), status),
+                   do: {:ok, [draft]}
 
-          current =
-            Draft
-            |> where(
-              [d],
-              d.work_id == ^work_id and d.scene_id in ^scene_ids and
-                d.status in ^@accepted_statuses
-            )
-            |> Repo.all()
-
-          with :ok <- supersede_drafts(current),
-               {:ok, draft} <-
-                 insert_prose(
-                   work_id,
-                   scene.id,
-                   ProseDocument.from_text(body),
-                   status,
-                   next_revision(work_id, scene.id)
-                 ),
-               do: {:ok, [draft]}
+            _ ->
+              {:error, :multi_scene_scope_required}
+          end
       end
     else
       {:error, :empty_prose}

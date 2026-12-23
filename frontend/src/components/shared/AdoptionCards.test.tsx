@@ -837,6 +837,18 @@ describe("AdoptionCards", () => {
       expect(html).not.toContain("hidden-source");
       expect(html).not.toContain("hidden-item");
     }
+    const complete = markup([
+      {
+        ...local,
+        payload: { ...local.payload, revision_scope: "whole_chapter" },
+      },
+    ]);
+    expect(complete).toContain("采纳后按原场分别替换整章正文，保留场及顺序。");
+    expect(complete).toContain("新句一。");
+    expect(complete).toContain("新句二。");
+    expect(complete).not.toContain("hidden-source");
+    expect(complete).not.toContain("只替换下列原文区间");
+
     const resolved = markup([
       {
         ...local,

@@ -18,7 +18,7 @@ defmodule NovelApplication.ProseInput do
   @mode_fields [
     {"create", ~w(target body), ["working_design_ref"]},
     {"append", ~w(chapter_id base_hash body), ["working_design_ref"]},
-    {"replace_scope", ~w(chapter_id base_hash body), ["working_design_ref"]},
+    {"replace_scope", ~w(chapter_id base_hash), ~w(body scene_replacements working_design_ref)},
     {"replace_segments", ~w(chapter_id base_hash items), []},
     {"format_only", ~w(chapter_id base_hash line_break_changes), []},
     {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
@@ -175,7 +175,11 @@ defmodule NovelApplication.ProseInput do
   end
 
   defp help("append", _), do: "append 仅用于已有正文的章末，不用于空章或新章。"
-  defp help("replace_scope", _), do: "replace_scope 仅用于重写已有正文，采纳后替换目标章的全部正文。"
+
+  defp help("replace_scope", _),
+    do:
+      "replace_scope 重写已有章的全部正文。read_chapter 的 prose_sections 只有一项时填 body；有多项时用 scene_replacements，给每个已有正文的场一次 scene_ref 和完整新正文，应用组成同一稿并保留场次序。多场只交稿 purpose=deliver，不用 draft。文学场景无需等同存储场。"
+
   defp help("replace_segments", _), do: "replace_segments 局部改正式章，只提交 items。"
   defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
@@ -196,7 +200,17 @@ defmodule NovelApplication.ProseInput do
       "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
       "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
       "used_materials" => CreativeMaterialBasis.selection_schema(),
-      "body" => string("创建、追加、整章或整份候选替换的正文。"),
+      "body" => string("创建、追加、单正文场的整章或整份候选替换的正文。"),
+      "scene_replacements" => %{
+        "type" => "array",
+        "minItems" => 2,
+        "description" => "多正文场的整章替换。每个实际 prose_sections.scene_ref 提交一次完整正文，不新建、合并或排序。",
+        "items" =>
+          object(
+            %{"scene_ref" => string("实际 prose_sections.scene_ref"), "body" => string("该场完整的新正文")},
+            ~w(scene_ref body)
+          )
+      },
       "working_design_ref" =>
         string("可选：本次实际可见的 prepare_chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不采纳为正式章纲。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
@@ -246,23 +260,32 @@ defmodule NovelApplication.ProseInput do
       )
 
     modes =
-      Enum.map(operations, fn {mode, required, optional} ->
-        required = @common_required ++ required
+      Enum.flat_map(operations, fn {mode, required, optional} ->
+        variants =
+          if mode == "replace_scope",
+            do:
+              Enum.map(
+                ~w(body scene_replacements),
+                &{required ++ [&1], optional -- ~w(body scene_replacements)}
+              ),
+            else: [{required, optional}]
 
-        allowed =
-          required ++ optional ++ if(can_confirm, do: @delivery_fields, else: @delivery_required)
+        Enum.map(variants, fn {req, opt} ->
+          req = @common_required ++ req
+          allowed = req ++ opt ++ if(can_confirm, do: @delivery_fields, else: @delivery_required)
 
-        object(
-          Map.new(allowed, &{&1, %{}})
-          |> Map.put("mode", %{"type" => "string", "enum" => [mode]}),
-          required
-        )
+          object(
+            Map.new(allowed, &{&1, %{}})
+            |> Map.put("mode", %{"type" => "string", "enum" => [mode]}),
+            req
+          )
+        end)
       end)
 
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v15",
+      schema_version: "propose_prose/v16",
       description:
         "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
@@ -342,7 +365,8 @@ defmodule NovelApplication.ProseInput do
         "not" => %{
           "anyOf" => [
             %{"required" => ["request_confirmation"]},
-            %{"required" => ["after_answer"]}
+            %{"required" => ["after_answer"]},
+            %{"required" => ["scene_replacements"]}
           ]
         }
       }
@@ -451,7 +475,7 @@ defmodule NovelApplication.ProseInput do
 
   defp delivery(%{"purpose" => "draft", "mode" => mode} = args)
        when mode in @draft_modes and not is_map_key(args, "request_confirmation") and
-              not is_map_key(args, "after_answer"),
+              not is_map_key(args, "after_answer") and not is_map_key(args, "scene_replacements"),
        do: {:draft, Map.delete(args, "purpose")}
 
   # 交稿选择只控制本次对话，不能混入稿件内容或成为写入权限。
@@ -512,6 +536,14 @@ defmodule NovelApplication.ProseInput do
   def validate_proposal(args, _), do: validate_input(args)
 
   def validate_selection(args), do: validate_fields(args, @selection_fields, [])
+
+  def validate_input(%{"mode" => "replace_scope"} = args) do
+    field = if Map.has_key?(args, "scene_replacements"), do: "scene_replacements", else: "body"
+
+    validate_fields(args, @common_required ++ ~w(chapter_id base_hash) ++ [field], [
+      "working_design_ref"
+    ])
+  end
 
   def validate_input(args) do
     case Enum.find([@reuse | @mode_fields], &(elem(&1, 0) == args["mode"])) do

@@ -1108,6 +1108,125 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              ProseTool.prepare_revision(Map.put(append, "base_hash", "old-base"), chapter, full)
   end
 
+  test "whole-chapter input binds complete actual scene coverage into one revision candidate" do
+    alias NovelApplication.{ProseInput, ProseTool}
+    alias NovelCommon.Contracts.ToolArgumentSchema
+    alias NovelCommon.RequestIR.Observation
+    alias NovelDomain.{ProseCandidate, ProseDocument, ProseRevision}
+
+    a = String.duplicate("甲", 6_005) <> "\n重复。"
+    b = "# 作者标题\n重复。"
+
+    chapter = %{
+      id: "multi",
+      work_id: @run.work_id,
+      title: "跨场",
+      seq: 1,
+      base_hash: "multi-base",
+      summary: nil,
+      content: a <> "\n\n" <> b,
+      scenes: [
+        %{
+          id: "first",
+          seq: 1,
+          draft_id: "a",
+          revision: 1,
+          content: a,
+          document: ProseDocument.from_text(a)
+        },
+        %{
+          id: "second",
+          seq: 2,
+          draft_id: "b",
+          revision: 1,
+          content: b,
+          document: ProseDocument.from_text(b)
+        }
+      ]
+    }
+
+    read = fn offset, call ->
+      assert {:ok, page} = ProseRevision.page(chapter, offset)
+      args = %{"chapter_id" => chapter.id, "offset" => offset}
+
+      observation = %{
+        call_id: call,
+        status: "partial",
+        source_refs: [
+          %{
+            ref: "chapter:" <> chapter.id,
+            label: chapter.title,
+            material_version: CreativeMaterialRepo.version("chapter", chapter)
+          }
+        ],
+        versions:
+          Observation.version_binding(
+            call,
+            NovelApplication.ReadingProjectionService.material_version(chapter)
+          ),
+        coverage: %{
+          "kind" => "character_range",
+          "offset" => offset,
+          "returned" => (page.next_offset || page.total_chars) - offset,
+          "total" => page.total_chars
+        },
+        next_offset: page.next_offset,
+        content: %{
+          "tool" => "read_chapter",
+          "chapter_id" => chapter.id,
+          "base_hash" => chapter.base_hash,
+          "segments" => RequestIR.json_value(page.segments)
+        }
+      }
+
+      {"read_chapter", args, "tools/v1", observation}
+    end
+
+    first = read.(0, "whole-first")
+    last = read.(6_000, "whole-last")
+    {_, partial} = request([first])
+    {_, full} = request([first, last])
+
+    fields = %{
+      "mode" => "replace_scope",
+      "chapter_id" => chapter.id,
+      "base_hash" => chapter.base_hash,
+      "used_materials" => []
+    }
+
+    replacements = [
+      %{"scene_ref" => "scene:second", "body" => "# 作者标题\n乙。"},
+      %{"scene_ref" => "scene:first", "body" => "新开篇。"}
+    ]
+
+    input = Map.put(fields, "scene_replacements", replacements)
+    call = fn args -> %{name: "propose_prose", arguments: args} end
+    spec = ProseInput.spec()
+    deliver = Map.merge(input, %{"purpose" => "deliver", "request_confirmation" => false})
+
+    assert :ok = ToolArgumentSchema.validate(call.(deliver), [spec])
+    assert :ok = ProseInput.validate_input(input)
+
+    assert {:error, _} =
+             ToolArgumentSchema.validate(call.(Map.put(deliver, "body", "不许混传")), [spec])
+
+    assert {:error, _} =
+             ToolArgumentSchema.validate(call.(input |> Map.put("purpose", "draft")), [spec])
+
+    assert {:error, :prose_read_required} = ProseTool.prepare_revision(input, chapter, partial)
+
+    assert {:error, :multi_scene_scope_required} =
+             ProseTool.prepare_revision(Map.put(fields, "body", "不可压平"), chapter, full)
+
+    assert {:ok, plan} = ProseTool.prepare_revision(input, chapter, full)
+    assert plan["mode"] == "replace_segments"
+    assert plan["revision_scope"] == "whole_chapter"
+    assert plan["observation_refs"] == ["observation:whole-first", "observation:whole-last"]
+    assert Enum.map(plan["items"], & &1["body"]) == ["新开篇。", "# 作者标题\n乙。"]
+    assert {:ok, candidate} = ProseCandidate.build(plan, [])
+    assert ProseCandidate.qualified?(candidate)
+  end
+
   test "format-only plan needs the complete current chapter and actual supplied sites, never model replacement text" do
     alias NovelApplication.ProseTool
     alias NovelCommon.RequestIR.Observation

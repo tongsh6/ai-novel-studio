@@ -595,7 +595,7 @@ defmodule NovelApplication.ProseTool do
       {:ok,
        prose_identity(chapter)
        |> Map.merge(material)
-       |> Map.put("mode", mode)}
+       |> Map.put_new("mode", mode)}
     end
   end
 
@@ -662,10 +662,36 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp revision_material(mode, args, _chapter, seen, refs, _request) do
+  defp revision_material(
+         "replace_scope",
+         %{"scene_replacements" => replacements},
+         chapter,
+         seen,
+         refs,
+         request
+       ) do
+    with true <- Enum.all?(refs, &Map.has_key?(seen, &1)) || {:error, :prose_read_required},
+         {:ok, items} <- ProseRevision.whole_chapter_items(chapter, replacements),
+         {:ok, plan} <-
+           revision_material(
+             "replace_segments",
+             %{"items" => items},
+             chapter,
+             seen,
+             refs,
+             request
+           ) do
+      {:ok, Map.merge(plan, %{"mode" => "replace_segments", "revision_scope" => "whole_chapter"})}
+    end
+  end
+
+  defp revision_material(mode, args, chapter, seen, refs, _request) do
     required = if mode == "append", do: [List.last(refs)], else: refs
 
     cond do
+      mode == "replace_scope" and length(ProseText.sections(chapter.scenes)) != 1 ->
+        {:error, :multi_scene_scope_required}
+
       not ProseText.present?(args["body"]) or not is_nil(args["items"]) ->
         {:error, :empty_prose}
 
@@ -800,6 +826,13 @@ defmodule NovelApplication.ProseTool do
     do: "请用 read_chapter(formatting=true) 读取完整当前章及所选换行边界，不可使用未供应的边界。"
 
   def error_message(:formatting_no_change), do: "所选分隔已经符合计划，没有实际排版变化，未生成候选。"
+
+  def error_message(:multi_scene_scope_required),
+    do:
+      "目标章含多个已有正文的场。整章改写用 scene_replacements 为 read_chapter 的每个 prose_sections.scene_ref 提供完整新正文，应用保留原场身份与次序。不要用一个 body 把多场合并。若作者明确要求改结构，另行核定结构变更。"
+
+  def error_message(:invalid_scene_replacements),
+    do: "整章改写必须覆盖 read_chapter 返回的全部 prose_sections，每个已有正文的场只给一次 scene_ref 和非空完整新正文，不添加新场，也不改空位。"
 
   def error_message(:invalid_prose_segments),
     do:

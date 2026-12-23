@@ -754,6 +754,166 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert is_nil(propose(work, session, "propose_prose", args, request).artifact)
   end
 
+  test "多场整章替换复用真实场范围，局部改稿不碰其他场，阅读保留作者标题", %{work: work, session: session} do
+    seed_outline(work, session, [{"卷", ["行路"]}])
+    [chapter] = toc_chapters(work)
+    first_body = "第一段。\r\n重复。"
+    second_body = "# 作者所写的小标题\n重复。"
+    write_existing_chapter(work, session, chapter.id, first_body)
+
+    structure = %{
+      "operations" => create_ops("scene", "chapter:" <> chapter.id, "other", "内部辅助标签")
+    }
+
+    result = propose(work, session, "propose_structure", structure, structure_read(work, session))
+    accept(work, session, result)
+
+    assert {:ok, before} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    assert [first, second] = before.scenes
+    assert first.content == first_body
+    assert is_nil(second.draft_id)
+
+    request =
+      read_request(work, session, [
+        {"read_archive", %{"facet" => "structure"}},
+        {"read_chapter", %{"chapter_id" => chapter.id}}
+      ])
+
+    create = %{
+      "mode" => "create",
+      "purpose" => "deliver",
+      "request_confirmation" => false,
+      "target" => %{
+        "kind" => "existing_scene",
+        "chapter_ref" => "chapter:" <> chapter.id,
+        "base_hash" => before.base_hash,
+        "scene_ref" => "scene:" <> second.id
+      },
+      "body" => second_body,
+      "used_materials" => []
+    }
+
+    result = propose(work, session, "propose_prose", create, request)
+    assert_prose_receipt(result, chapter.id, "create")
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             approve_prose(work, session, persist(work, session, result.artifact))
+
+    assert {:ok, original} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    assert original.content == first_body <> "\n\n" <> second_body
+    refute original.content =~ "内部辅助标签"
+    [first, second] = original.scenes
+    ids = Enum.map(original.scenes, & &1.id)
+
+    request = read_request(work, session, [{"read_chapter", %{"chapter_id" => chapter.id}}])
+
+    read =
+      Enum.find(
+        RequestIR.Observation.usable_observations(request),
+        &(&1.content["tool"] == "read_chapter")
+      )
+
+    assert [%{"scene_ref" => first_ref}, %{"scene_ref" => second_ref}] =
+             read.content["prose_sections"]
+
+    assert first_ref == "scene:" <> first.id
+    assert second_ref == "scene:" <> second.id
+
+    target =
+      Enum.find(
+        read.content["segments"],
+        &(&1["scene_seq"] == second.seq and &1["text"] == "重复。")
+      )
+
+    common = %{
+      "chapter_id" => chapter.id,
+      "base_hash" => original.base_hash,
+      "purpose" => "deliver",
+      "request_confirmation" => false,
+      "used_materials" => []
+    }
+
+    local =
+      Map.merge(common, %{
+        "mode" => "replace_segments",
+        "items" => [
+          %{
+            "operation" => "replace_text",
+            "target_segment_refs" => [target["ref"]],
+            "body" => "只改第二场。"
+          }
+        ]
+      })
+
+    result = propose(work, session, "propose_prose", local, request)
+    assert result.observation.status == "ok"
+    assert {:ok, ^original} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             approve_prose(work, session, persist(work, session, result.artifact))
+
+    assert {:ok, local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    assert Enum.map(local_after.scenes, & &1.id) == ids
+    assert hd(local_after.scenes).draft_id == first.draft_id
+    assert hd(local_after.scenes).content == first_body
+    assert List.last(local_after.scenes).content == "# 作者所写的小标题\n只改第二场。"
+
+    request = read_request(work, session, [{"read_chapter", %{"chapter_id" => chapter.id}}])
+
+    whole =
+      common |> Map.put("base_hash", local_after.base_hash) |> Map.put("mode", "replace_scope")
+
+    unsafe =
+      propose(work, session, "propose_prose", Map.put(whole, "body", "不应把两场压成一场。"), request)
+
+    assert is_nil(unsafe.artifact)
+    assert unsafe.observation.content["error_code"] == "multi_scene_scope_required"
+
+    new_first = "开篇重写。\r\n重复。"
+    new_second = "# 作者所写的小标题\n全场重写。"
+
+    replacements = [
+      %{"scene_ref" => second_ref, "body" => new_second},
+      %{"scene_ref" => first_ref, "body" => new_first}
+    ]
+
+    incomplete =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        Map.put(whole, "scene_replacements", [hd(replacements)]),
+        request
+      )
+
+    assert is_nil(incomplete.artifact)
+    assert incomplete.observation.content["error_code"] == "invalid_scene_replacements"
+
+    result =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        Map.put(whole, "scene_replacements", replacements),
+        request
+      )
+
+    assert result.observation.status == "ok"
+    assert result.artifact["payload"]["revision_scope"] == "whole_chapter"
+    assert result.artifact["payload"]["mode"] == "replace_segments"
+    assert Enum.map(result.artifact["payload"]["items"], & &1["body"]) == [new_first, new_second]
+    assert {:ok, ^local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             approve_prose(work, session, persist(work, session, result.artifact))
+
+    assert {:ok, final} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
+    assert Enum.map(final.scenes, & &1.id) == ids
+    assert Enum.map(final.scenes, & &1.content) == [new_first, new_second]
+    assert final.content == new_first <> "\n\n" <> new_second
+    refute final.content =~ "内部辅助标签"
+  end
+
   defp assert_prose_receipt(result, chapter_id, mode) do
     assert result.observation.status == "ok"
     receipt = result.observation.content

@@ -1054,3 +1054,11 @@ Mac 主线 `0f6b744e`，已只读核对《神仙》的 1 个真实会话、29 �
 - 有效证据：artifacts/slice-verify/b92-chapter-work-20261223-01/llm-calls.jsonl、app-events.jsonl、canonical-messages.jsonl、evidence.json、resource-cleanup.json（仅合成验收原件，不含数据库副本）。本轮唯一主库已实际回收，WAL/SHM/journal 不存在；独立 profile、临时静态构建与日志目录均移除，4658/5769 无监听；作者原 4657/5768 进程仍原 PID。仅主工作树，未动真实作品、未推送。
 
 **后续边界：** 该首个闭环通过，不等于全部 B92/CP5 完成，也不以篇幅或场数声称文学质量提高。仍需核实已有多条物理 Scene 的整章替换/局部改稿时实际结构保留、显式合并与跨章连续创作。未执行这些实际场景，不作推断、不补造场或自动迁移。真实桌面中失败工具曾显示为“已完成”，其他工具通用反馈是否误导需独立核因，沿现有运行反馈职责跟踪，不在本批扩建新流程。
+
+### 25.4 多物理场章节修订（2026-12-23，实施中，尚未持久化/桌面验收）
+
+作者同意继续。HEAD aa22e57c 反查现役 `ProseRepository.commit_prose/5`：replace_scope 将章内所有已采纳 draft 退为历史，却仅向首个有正文的 Scene 插入整章新稿，使其他 Scene 仍挂接而当前正文被清空。与 B28 §3.1 保留场边界或明确合并的原则不符。replace_segments 和 format_only 已按 source draft 归组，以 commit_revised_documents 分别写入原场；复用该事务写入，不新增存储、裁决机制、拆场算法或模糊标题匹配。
+
+实施：read_chapter/v4 的 prose_sections 从实际有正文的场投影真实 scene_ref/scene_seq，不使用内部场标题。propose_prose/v16 的 replace_scope 在仅一条有正文的 Scene 时用 body；多条时 scope 接受 scene_replacements，每实际场恰一项完整非空正文，供给完整章且同 base_hash 才可申请；应用按原 source draft 解析全部实际引用、组成同一现役 replace_segments 候选（revision_scope=whole_chapter，UI 说明整章按原场替换），不让模型人工拼段引用。复用既有按场版本写入、历史、原子采纳和作者改单项的入口。只替换正文，保留 Scene/Slot ID、原次序和空位；显式改变结构另审作者意图。单 body 的 persistence 边界也不再允许多有正文场落入首场写入；不为退役的隐式合并做兼容。
+
+审查与验证：75 项无 DB 测试通过（含全章供给约束、重复/缺失/非法场身份、反序输入仍按原场顺序，局部改稿现有字节保真）；严格编译（dev/test）、架构、TypeScript、41 项相关前端测试通过。真实 DB 多场集成已编写、加载/编译但未运行。样本采用两条独立已挂接 Scene、重复相同句、第二场真实作者标题与内部场标签不同。验证局部只改第二场且首场原 draft 保持，再整章替换分别保留两个场 ID/slot/order，确认前不写正式稿；正式阅读不能出现内部标签。随后真实 Tauri 局部改稿→整章改写→新会话续章，检查正式来源、作者交互与旧稿保护。只要用户明确授权一份新的空白隔离 SQLite 才能启动本批数据库测试与原生验收；上一批库已清理，不借用常驻真实作品，不新增工作树。现不签收本批持久化或桌面、CP5 全量。

@@ -1023,11 +1023,13 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 | 修订正文 | 沿现 ProseTool、ProseRevision、内部稿/待审稿/正式稿基线与版本，局部改稿保持未修改内容和真实结构。只改一段不必另拟章设计；整章再写可调整工作设计，不能暗中把多个独立正式场压扁成一场。 |
 | 采纳结果 | 沿 AdoptionService/AdoptionRepository 现有原子作者决策，不建第二采纳门。确认正文不等于确认独立设计、设定或人物；若明确授权不可分割的章结构及章设计随正文变更，须呈现真实效果并提交同一事务。 |
 
-**首个纵切（作者 2026-12-23 确认工作设计随稿保留并可跨轮回读）**：扩展现 propose_outline 的章级准备语义，不新增通用 planner 或独立存储实体；与 propose_prose 的现用 target.kind 对齐，允许 opening、after_chapter、空章等合法位置及已有章身份。拟写章尚无真实 ID 时使用目标位置及其真实结构依据，不伪造 ID，也不要求模型拼接 local:key。复用当前 Outline 章/场设计语义。主 Agent 可先提交内部工作设计，随后从实际成功的调用回执引用其版本，或者直接提交正文（允许不经过工作设计工具）。已采纳章纲经原实际读取及 used_materials 使用，不重复生成工作设计；待审设计只能作为明确选择的设计候选，不作 canon。若设计与正文在同一响应提交，只证明存在所提交设计，不能证明写前规划已被消费。
+**首个纵切（作者 2026-12-23 确认工作设计随稿保留并可跨轮回读）**：以 prepare_chapter_work 承担章级准备语义，与 propose_outline 正式大纲提案分离，不新增通用 planner 或独立存储实体；与 propose_prose 的现用 target.kind 对齐，允许 opening、after_chapter、空章等合法位置及已有章身份。拟写章尚无真实 ID 时使用目标位置及其真实结构依据，不伪造 ID，也不要求模型拼接 local:key。复用当前 Outline 章/场设计语义。主 Agent 可先提交内部工作设计，随后从实际成功的调用回执引用其版本，或者直接提交正文（允许不经过工作设计工具）。已采纳章纲经原实际读取及 used_materials 使用，不重复生成工作设计；待审设计只能作为明确选择的设计候选，不作 canon。若设计与正文在同一响应提交，只证明存在所提交设计，不能证明写前规划已被消费。
 
 实施语义：prepare_chapter_work 的 target、design 与 used_materials（独立章准备工具，不复用正式大纲提案的参数） 进入 Application.ChapterWork.prepare；输出真实工作设计观察和 working_design_ref。propose_prose 的 create/append/replace_scope 可选 working_design_ref 经 ChapterWork.bind 核实际供给、工作/会话、目标位置与材料版本后，随原正文候选保留工作设计引用和版本快照。新章位置沿现 ProseCreation，章标题不作为身份；整章新建时 scene_title 不再必填，由实际章题或正文默认名称承载。正式交稿回执仅保留设计引用、版本及目标；待审稿的 read_prose_candidate 首页可回读设计内容。read_chapter 的 working_design_only=true 从该章真实已采纳稿件回查历史工作设计，不供正文或版本写权，不冒充当前章纲。直接写稿仍不需要工作设计，已存设计引用历史回读不等于恢复授权。复用 RequestIR 实际供给、canonical 调用与回执及现内部试写作用域，不新增影子运行状态、章纲台账或双向重复字段。复用既有候选 payload 与真实交付记录保存设计快照及来源关系；无新增数据库实体或字段迁移。为作者后续查询保留真实设计版本及其与交稿的关系；历史回读不自动恢复旧工作目标、材料资格或授权。只在目标或实际依据失效时重新核定，不复制全文、不自动读取整本作品。
 
 **文学与结构须分责。** 文学场景内的因果、人物动机、信息差、情绪转移、冲突及感官细节可由一个连续正文实现；规划 scene_plan 不是持久 Scene。不得按标题、字数或数量机械切正文；只有真实结构需求才使用场实体及其独立版本。已有正式多场章的整章编辑必须保留明确的结构语义，独立内容删除/合并须有明确作者意图。正式设计可与正文有不同生命周期。
+
+**已有多正文场的整章修改。** read_chapter/v4 从同一实际正文快照提供 prose_sections（scene_ref、scene_seq，不含内部场标题）。propose_prose/v16 replace_scope 仅一条有正文的 Scene 时以 body 改写原场；多条时用 scene_replacements，按全部真实场引用各交完整非空正文。应用按同一版完整供给及源身份派生实际全场区间，归一到既有 replace_segments 候选、revision_scope=whole_chapter，按当前顺序原子采纳；维持原场、场位和空位，作者只作一次稿件裁决。多场交稿不支持内部单正文试写，不压平或猜测标题分隔，也不授权隐式结构删除/合并；结构调整需单独明确意图。历史不提供可执行的旧平铺方案。
 
 **历史复用。** 退役前的 ChapterMission（目标/必须推进和避免/实际依据）、ReaderEffectBrief（情绪/悬念/读者期待）、ProseExecutionBrief（场级因果、人物动机、信息与情绪、对白、感官）属于有价值的创作设计语义。先逐字段与现 Outline 及实际主 Agent 指令对账，确有缺失且具备当前消费者才补充，复用合适的纯逻辑。不得按照旧名称重新建立三套对象、固定 Planner/Writer/Evaluator、预填全量 prompt packet、强制质量评分或重新引入已退役的独立调度。旧实现存在不是充分保留理由，退役过也不是禁止复用理由。
 
