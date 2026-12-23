@@ -2922,3 +2922,17 @@ CP2 当前应用工程验收收口（不是模型能力或文学评判全部通�
 - [x] **BUG-024** 已有结果归属的界面和 Agent 回读表达缺失，且正式作品资料入口描述不清。修复 `7019ba41`：原「已随创作采纳」改「已有此结果」，read_delivery 供应已有真实 fulfilled_by（只读），明确该来源不表示作者本次确认；read_archive(profile) 描述清楚正式资料与大纲/目录/统计的语义差异。复用既有 FulfilledProposal、WorkReviewQueue、正式归属身份和实际档案读取，不添加等价推断/新写入口/状态机。直接回归 517 项后端通过，工具说明与实际 profile 回读断言追加后6项专项通过；165 前端、typecheck/lint、严格编译、format、架构/diff通过。两轮真实桌面限域验证如上。仅一获准空白库 inode137771437，四个进程76636/76669/76987/77020终止，quick_check ok/fk[]/checkpoint[0,0,0]；库、附属文件、临时构建与隔离 profile 回收，4658/5769空闲，原4657/5768/8000保持，不新建工作树、不 push。
 
 CP3 当前应用工程范围收口。既有六类、同名及人物转述、谎言和推断证据、整章整卷与多稿独立性仍有效，不外推到全部文学语义组合；对语义差异仍由主 Agent 按事实与作者原话判断，不依关键词或强制每稿问答。下一步 CP4 核当前统一契约下跨会话分支、旧原件可读与正式写入权限、已结束的真实决定不复活等剩余义务，已有真实证据不重复跑。
+
+<a id="p1-cp4-current-lineage"></a>
+
+**2026-12-23 CP4 当前统一交付下的跨会话真实修订来源与跨类型独立写入。** 基线 `68aa93f5`。已有[跨会话正式事实](#p1-cp4-cross-session)、[整卷实际多轮修改](#p1-cp4-volume-rounds-pass)、[独立分支](#p1-cp4-branches)、[主输入继续讨论](#p1-cp4-main-input-continue)、[旧 author_input 授权拒绝](#p1-cp4-old-author-input)证据，结合 12-23 统一交付退役旧独立裁决；不得恢复旧 close_candidate 或凭语义相似自动结束其他稿件。真实同一书 Mac Tauri Splash local/Q5-PLE8：
+
+- 初次自然作者委托只交《渡口》短正文不写入，不发确认。实际初稿 `art_my000zma_1r`。后一轮自然要求仅改「灯罩擦了三遍」→「灯罩擦了两遍」，真实 read_delivery→propose_prose(revise_candidate_segments) 交 `art_my001lox_bs`，全文仅一字不同，revision_of 的原件、原正文哈希、来源会话/回合/工具回执与真实读取一致。正式卷/章/场/draft 均为零，桌面显示「修订自《渡口 · 第1稿》」。
+- 真实菜单新建同书会话，请回查两稿并基于白灯急信构想另拟规则，不写入或改动正文。实际 read_delivery(query=渡口)→精确两份 candidate_ref，修订稿的 revision_source 真实指第一稿，原字/版本准确。模型口头把三遍→两遍说反，实际原文及来源均正确，标为模型表达偏差（不据此改写本文或设计模型压测）。规则拟稿时模型曾误传未正式写入的 artifact 到 used_materials 被参数校验拒绝，随后按[]正常交《渡口灯语》 `art_my002kcp_m1`，material_basis=[]，非正式正文出处、非同型修订或自动等价。正式事实仍零。
+- 作者在当前会话明确只按该原稿写入全书规则、保留两正文；真实规则 accepted，memory `4958cb26-1273-4c05-aad5-056635cc028c` WORLD_RULE，逐字等于规则原稿。实测前后只有规则0→1，两个正文整个原件、状态、来源、正文完全不变，卷/章/场/draft/人物均0，交付总共三个。新会话答复据实际回执并查档；返回历史会话主输入 disabled、原稿两个可读、来源正确。无扩大授权/额外写入/自动舍弃。跨类型灵感来自本次实际原文回查和作者请求，不补造跨类型 revision_source。
+
+<a id="bug-025"></a>
+
+- [x] **BUG-025** Agent 定点历史原稿回读遗漏真实修订/讨论/对照来源，桌面已有同一事实投影。修复 `020458bf`：复用已有 CandidateLineage 与实际持久来源记录，定点只核所选原稿当前资格，不对全书原件执行资格刷新；ProseTool 带已核真实关系，现存结构化 detail 同享来源，明确 read_delivery 三种关系不是作者授权或同一事项的证据。不新增实体、隐式合并、写口或者模型专用规则。既有正文修订及整卷手改集成加实际定点读来源断言，517 项后端回归通过，严格编译/格式/架构/diff 通过；原生证据 `artifacts/slice-verify/cp4-lineage-20261223-01/`，first/second draft、before/after-rule-confirm、final-ax、reopened-old-session-ax、真实 llm 日志和 resource-cleanup。唯一获准库 inode137774393，quick_check ok/fk[]/checkpoint[0,0,0]，77822/77856终止，4658/5769空闲、原4657/5768/8000保持，隔离库/附属文件/profile/build回收。无新工作树、无 push。
+
+CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作者交付/问答及连续创作工程证据收口，尚不代签未覆盖文学语义、真实《雾渡》第七章作者选择或人工文学盲评。另实际观察初始正文工具选择过程中三次 propose_structure 明确失败（structure_kind_mismatch、invalid_local_structure_ref、structure_read_required），桌面一度提示「已完成：交付作品结构」，事实上没有创建正式对象；沿 B92 已登记真实失败工具反馈问题核查，不将模型的错误工具选择冒充应用写入失败或开启模型专项。后续优先现役可证实反馈缺陷，保留其他独立候选。
