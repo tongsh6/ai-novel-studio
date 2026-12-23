@@ -4076,6 +4076,120 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  for mode <- [:accept, :discuss] do
+    test "ordinary outline edits bind the offered business field, not preview or identity: #{mode}",
+         %{work: work} do
+      assert_ordinary_design_edit(work, unquote(mode))
+    end
+  end
+
+  defp assert_ordinary_design_edit(work, mode) do
+    alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
+    assert {:ok, _} = adopt_fixture(work.id, initial_prose_fixture(work.id, "正式第一章", "桥下红灯未灭。"))
+    directory = ReadingProjectionService.chapter_directory(work.id)
+    assert [_] = directory
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "桥下红灯未灭。"
+    target = "main_outline:" <> work.id
+
+    Stub.set_handler(fn _ ->
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             id: "ordinary-outline",
+             name: "propose_outline",
+             arguments: %{
+               "title" => "全书走向",
+               "main_outline" => %{
+                 "target_ref" => target,
+                 "synopsis" => "寻找钟声",
+                 "plot_points" => [%{"mode" => "create", "content" => "原计划第一章"}]
+               },
+               "request_confirmation" => true,
+               "after_answer" => "finish"
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "拟一版全书走向后让我确认。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 5000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
+    [ref] = q["material_refs"]
+    [entry] = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+    field =
+      Enum.find(
+        entry["editable_design_fields"],
+        &(&1["id"] == "main_outline/plot_points/0/content")
+      )
+
+    assert field["value"] == "原计划第一章"
+    [accept, discuss, _] = q["options"]
+    fields = %{field["id"] => "修改计划第一章"}
+
+    edit = %{
+      "artifact_ref" => ref,
+      "source_turn_ref" => entry["source_turn_ref"],
+      "design_fields" => fields
+    }
+
+    bad = %{edit | "design_fields" => %{"main_outline/target_ref" => "伪造"}}
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               run.run_id,
+               Map.put(choose(q, "bad", accept["label"]), :outline_edit, bad),
+               scope
+             )
+
+    assert {:ok, %{main_outline: %{}}} = WorkArchiveRepo.outline_snapshot(work.id)
+    option = if mode == :accept, do: accept, else: discuss
+    index = if mode == :accept, do: "1", else: "2"
+
+    reply =
+      Map.merge(reply_to(q, "edited", option["label"]), %{
+        action_id: "choice:" <> q["question_ref"] <> ":" <> index,
+        candidate_ref: option["value"],
+        outline_edit: edit
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(run.run_id, reply, scope)
+    await_idle(scope)
+    assert {:ok, snapshot} = WorkArchiveRepo.outline_snapshot(work.id)
+
+    assert ReadingProjectionService.chapter_directory(work.id) == directory
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "桥下红灯未灭。"
+
+    if mode == :accept do
+      assert snapshot.main_outline["synopsis"] == "寻找钟声"
+      assert [%{"content" => "修改计划第一章"}] = snapshot.main_outline["plot_points"]
+
+      assert [
+               %{
+                 "outcome" => "edited_accepted",
+                 "payload" => %{"main_outline" => %{"synopsis" => "寻找钟声"}}
+               }
+             ] =
+               Enum.filter(
+                 AdoptionRepository.inbox(work.id).deliveries,
+                 &(&1["artifact_id"] == entry["artifact_id"])
+               )
+    else
+      assert snapshot.main_outline == %{}
+
+      assert {:ok,
+              %{
+                "edited_design_fields" => ^fields,
+                "payload" => %{"main_outline" => %{"synopsis" => "寻找钟声"}}
+              }} =
+               AdoptionRepository.pending_creative_candidate(work.id, entry["artifact_id"])
+    end
+  end
+
   test "整卷大纲手改后继续讨论，只修指定章，整卷一次确认且不建立实际目录", %{work: work} do
     alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
     chapters = for n <- 1..30, do: "第#{n}晚，阿遥在修表铺听见钟声。"

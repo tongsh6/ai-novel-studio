@@ -444,6 +444,66 @@ describe("ComposerDock live questions", () => {
     expect(hand).toContain("随这条消息发送当前手改");
     expect(outline({ ...plan, title: " " })).toMatch(/<button[^>]*disabled=""[^>]*>确认修改/);
 
+    const designView = (reading?: string) =>
+      render(null, false, {
+        ...props,
+        openQuestions: reading ? [] : [{ result: single, waiting: true, reply: "" }],
+        draftSources: new Map([
+          [
+            "artifact:draft",
+            {
+              ...sources.get("artifact:draft")!,
+              artifact_type: "structure",
+              payload: { preview: "目录操作", operations: [{ object_ref: "chapter:immutable" }] },
+              editable_design_fields: [
+                {
+                  id: "operations/0/position/kind",
+                  label: "目录变更 · 位置",
+                  value: "first",
+                  nullable: false,
+                  choices: [
+                    { value: "first", label: "最前" },
+                    { value: "last", label: "最后" },
+                  ],
+                },
+                {
+                  id: "operations/1/object/title",
+                  label: "目录变更 · 标题",
+                  value: "原章名",
+                  nullable: false,
+                  choices: [],
+                },
+              ],
+              edited_design_fields: { "operations/0/position/kind": "last" },
+            },
+          ],
+        ]),
+        manuscripts: {
+          channel: null,
+          workId: "w",
+          controller: {
+            ready: true,
+            error: undefined,
+            pages: {},
+            changePage: vi.fn(),
+            open: vi.fn(),
+            attach: vi.fn(),
+            reading,
+            material: undefined,
+          },
+        },
+      });
+    const editedDesign = designView();
+    expect(editedDesign).toContain("目录变更 · 位置");
+    expect(editedDesign).toContain('value="last" selected=""');
+    expect(editedDesign).toContain("原章名");
+    expect(editedDesign).not.toContain("chapter:immutable");
+    expect(editedDesign).toContain(">确认修改<");
+    const originalDesign = designView("artifact:draft");
+    expect(originalDesign).toContain("目录操作");
+    expect(originalDesign).toContain("查看手改设计");
+    expect(originalDesign).not.toContain("chapter:immutable");
+
     // 同一套选择用于同组人物。默认可直接阅读，只有作者主动编辑才展开字段。
     const person = {
       ...single,

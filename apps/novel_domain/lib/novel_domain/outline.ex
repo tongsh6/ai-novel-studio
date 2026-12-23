@@ -39,6 +39,7 @@ defmodule NovelDomain.Outline do
     "opening_hook" => "开篇钩子",
     "ending_hook" => "结尾钩子",
     "word_count_and_scenes" => "篇幅与场次意向",
+    "content" => "内容",
     "title" => "标题",
     "goal" => "目标",
     "agendas" => "人物目的",

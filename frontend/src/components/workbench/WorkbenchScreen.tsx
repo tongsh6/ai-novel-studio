@@ -394,7 +394,10 @@ export function WorkbenchScreen() {
         }
         if (answer.outlineEdit && receipt.action_status === "answered") {
           const source = draftSources.get(answer.outlineEdit.artifact_ref);
-          if (source) manuscripts.clearVolumePlan(source.artifact_id);
+          if (source && "volume_plan" in answer.outlineEdit)
+            manuscripts.clearVolumePlan(source.artifact_id);
+          if (source && "design_fields" in answer.outlineEdit && !discussing)
+            manuscripts.clearDesignFields(source.artifact_id);
         }
         if (
           (q.confirmation_ref || (!discussing && q.material_refs?.length === 1)) &&

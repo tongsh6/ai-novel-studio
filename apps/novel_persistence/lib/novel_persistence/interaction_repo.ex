@@ -49,9 +49,9 @@ defmodule NovelPersistence.InteractionRepo do
   end
 
   @doc "按原稿和实际投递查本组卷纲已发送的手改，未发送的编辑只留在本机。"
-  def volume_edits(_work, []), do: %{}
+  def design_edits(_work, []), do: %{}
 
-  def volume_edits(work, refs) do
+  def design_edits(work, refs) do
     from(i in Interaction,
       where: i.workspace_id == ^work and i.role == "user",
       where:
@@ -64,7 +64,14 @@ defmodule NovelPersistence.InteractionRepo do
     |> Enum.reduce(%{}, fn {session, %{"submission" => submitted}}, acc ->
       case submitted["outline_edit"] || submitted["material"] do
         %{"source_turn_ref" => turn, "volume_plan" => plan} = input ->
-          Map.put(acc, {session, turn, input["artifact_ref"] || input["candidate_ref"]}, plan)
+          Map.put(acc, {session, turn, input["artifact_ref"] || input["candidate_ref"]}, %{
+            "edited_volume_plan" => plan
+          })
+
+        %{"source_turn_ref" => turn, "design_fields" => fields} = input when is_map(fields) ->
+          Map.put(acc, {session, turn, input["artifact_ref"] || input["candidate_ref"]}, %{
+            "edited_design_fields" => fields
+          })
 
         _ ->
           acc
@@ -318,6 +325,7 @@ defmodule NovelPersistence.InteractionRepo do
       Map.take(stringify_keys(extra), [
         "edited_content",
         "edited_chapter_title",
+        "edited_design_fields",
         "edited_volume_plan",
         "edited_items",
         "adopted_effect",

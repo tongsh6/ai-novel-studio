@@ -2047,6 +2047,31 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  defp valid_outline_edit?(
+         state,
+         %{"material_refs" => ["artifact:" <> id], "options" => options},
+         action,
+         %{
+           "artifact_ref" => "artifact:" <> id,
+           "source_turn_ref" => turn,
+           "design_fields" => fields
+         } = submitted
+       )
+       when map_size(submitted) == 3 do
+    with true <- accepts_edit?(action, options, id, turn),
+         {:ok, %{"source_session_id" => session}, _} when session == state.session_id <-
+           NovelPersistence.AdoptionRepository.pending_design_edit(
+             state.work_id,
+             id,
+             turn,
+             fields
+           ) do
+      true
+    else
+      _ -> false
+    end
+  end
+
   defp valid_outline_edit?(_, _, _, _), do: false
 
   defp valid_profile_edit?(

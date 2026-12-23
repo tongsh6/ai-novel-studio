@@ -237,17 +237,29 @@ export const VolumePlanSchema = z.object({
   chapters: z.array(z.string()).min(1),
 });
 export type VolumePlan = z.infer<typeof VolumePlanSchema>;
-const OutlineEditSchema = z
-  .object({
-    artifact_ref: z.string().startsWith("artifact:"),
-    source_turn_ref: z.string().min(1),
-    volume_plan: VolumePlanSchema,
-  })
-  .strict();
+const DesignFieldsSchema = z.record(z.string().min(1), z.string().nullable());
+export type DesignFields = z.infer<typeof DesignFieldsSchema>;
+const EditableDesignFieldSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  value: z.string().nullable(),
+  nullable: z.boolean(),
+  choices: z.array(z.object({ value: z.string(), label: z.string() })),
+});
+const OutlineEditOriginSchema = z.object({
+  artifact_ref: z.string().startsWith("artifact:"),
+  source_turn_ref: z.string().min(1),
+});
+const OutlineEditSchema = z.union([
+  OutlineEditOriginSchema.extend({ volume_plan: VolumePlanSchema }).strict(),
+  OutlineEditOriginSchema.extend({ design_fields: DesignFieldsSchema }).strict(),
+]);
 export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   pending: z.boolean(),
   outcome: OutcomeSchema.nullable(),
+  edited_design_fields: DesignFieldsSchema.optional(),
+  editable_design_fields: z.array(EditableDesignFieldSchema).optional(),
   edited_volume_plan: VolumePlanSchema.optional(),
   volume_changes: z
     .record(z.string(), z.array(z.tuple([z.enum(["same", "prior", "current"]), z.string()])))
@@ -680,6 +692,7 @@ export type ProfileEditSubmission = z.infer<typeof ProfileEditSubmissionSchema>;
 const ReadingPageSchema = z.object({
   chapterTitle: z.string().optional(),
   profileEdit: ProfileDraftFieldsSchema.optional(),
+  designFields: DesignFieldsSchema.optional(),
   volumePlan: VolumePlanSchema.optional(),
   top: z.number().optional(),
   changeTop: z.number().optional(),

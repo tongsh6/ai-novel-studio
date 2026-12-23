@@ -120,7 +120,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
         pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } },
       };
     });
-  const clearFields = (id: string, key: "profileEdit" | "volumePlan") =>
+  const clearFields = (id: string, key: "profileEdit" | "volumePlan" | "designFields") =>
     update((old) => {
       const page = old.pages[id];
       if (!page?.[key] || page !== notes.pages[id]) return old;
@@ -150,6 +150,7 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     changeEdit,
     clearEdit,
     clearProfileEdit: (id: string) => clearFields(id, "profileEdit"),
+    clearDesignFields: (id: string) => clearFields(id, "designFields"),
     clearVolumePlan: (id: string) => clearFields(id, "volumePlan"),
     submittedTurnId: session.submittedTurnId,
     submitting,

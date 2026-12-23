@@ -18,6 +18,12 @@ defmodule NovelApplication.QuestionAnswers do
         {nil, %{"volume_plan" => %{"title" => title}}, _} ->
           "按修改确认「#{title}」整卷大纲"
 
+        {nil, %{"design_fields" => _}, "discuss:" <> _} ->
+          "带着设计修改继续讨论"
+
+        {nil, %{"design_fields" => _}, _} ->
+          "按修改确认设计"
+
         {nil, %{"edited_chapter_title" => title}, "discuss:" <> _} ->
           "带着《#{title}》的修改继续讨论"
 

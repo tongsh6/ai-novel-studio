@@ -114,7 +114,7 @@ function Reading({
     const start = prefix.toString().length;
     setSelection(range.toString().trim() ? [start, start + range.toString().length] : undefined);
   };
-  if (!prose && !volumePlan(entry))
+  if (!prose && !volumePlan(entry) && !entry.editable_design_fields?.length)
     return (
       <>
         <div className={styles.tabs}>{heading}</div>
@@ -159,11 +159,18 @@ function Reading({
             ))}
           </Select>
         )}
-        {(entry.edited_content || entry.edited_volume_plan) && !compare && (
-          <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
-            {edited ? copy.origin : entry.edited_volume_plan ? copy.planEdited : copy.finalEdit}
-          </Button>
-        )}
+        {(entry.edited_content || entry.edited_volume_plan || entry.edited_design_fields) &&
+          !compare && (
+            <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
+              {edited
+                ? copy.origin
+                : entry.edited_volume_plan
+                  ? copy.planEdited
+                  : entry.edited_design_fields
+                    ? copy.designEdited
+                    : copy.finalEdit}
+            </Button>
+          )}
         {showSource && (
           <CandidateMaterialDisclosure
             material={materials}
@@ -212,9 +219,30 @@ function Reading({
           ) : edited ? (
             entry.edited_volume_plan ? (
               volumeText(entry.edited_volume_plan)
+            ) : entry.edited_design_fields && entry.editable_design_fields ? (
+              <>
+                {entry.outcome === "edited_accepted" &&
+                  typeof entry.adopted_effect?.preview === "string" && (
+                    <p>{entry.adopted_effect.preview}</p>
+                  )}
+                {entry.editable_design_fields.map((field) => {
+                  const edits = entry.edited_design_fields!;
+                  const value = field.id in edits ? edits[field.id] : field.value;
+                  return (
+                    <div key={field.id}>
+                      <strong>{field.label}</strong>
+                      <p>
+                        {field.choices.find((choice) => choice.value === value)?.label ?? value}
+                      </p>
+                    </div>
+                  );
+                })}
+              </>
             ) : (
               body
             )
+          ) : entry.editable_design_fields?.length && typeof entry.payload?.preview === "string" ? (
+            entry.payload.preview
           ) : (
             manuscript(entry)
           )}

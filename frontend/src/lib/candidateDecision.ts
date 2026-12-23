@@ -107,7 +107,8 @@ export function candidateBody(entry: AdoptionInboxEntry): string {
   const payload = entry.payload ?? {};
   if (
     entry.outcome === "accepted" ||
-    (entry.outcome === "edited_accepted" && entry.edited_volume_plan)
+    (entry.outcome === "edited_accepted" &&
+      (entry.edited_volume_plan || entry.edited_design_fields))
   ) {
     const actual = previewText(entry.adopted_effect);
     if (actual !== null) return actual;

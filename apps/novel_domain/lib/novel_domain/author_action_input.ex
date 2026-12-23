@@ -16,10 +16,16 @@ defmodule NovelDomain.AuthorActionInput do
     end)
   end
 
-  def standalone(%{"artifact_type" => "outline"} = entry) do
-    if editable_field(entry) == "volume_plan",
-      do: Map.put(entry, "eligible_effects", []),
-      else: entry
+  def standalone(%{"artifact_type" => type} = entry) when type in ["outline", "structure"] do
+    if editable_field(entry) == "volume_plan" do
+      Map.put(entry, "eligible_effects", [])
+    else
+      Map.update!(
+        entry,
+        "eligible_effects",
+        &Enum.reject(&1, fn action -> action["action_type"] == "edit_then_accept" end)
+      )
+    end
   end
 
   def standalone(entry) do
@@ -60,11 +66,28 @@ defmodule NovelDomain.AuthorActionInput do
 
   defp content_types(entry) do
     cond do
-      not qualified?(entry["artifact_type"], entry["payload"]) -> ["discard"]
-      is_nil(editable_field(entry)) and not profile_editable?(entry) -> ["accept", "discard"]
-      true -> @decisions
+      not qualified?(entry["artifact_type"], entry["payload"]) ->
+        ["discard"]
+
+      is_nil(editable_field(entry)) and not profile_editable?(entry) and
+          design_fields(entry) == [] ->
+        ["accept", "discard"]
+
+      true ->
+        @decisions
     end
   end
+
+  def design_fields(%{"artifact_type" => "outline", "payload" => payload} = entry) do
+    if editable_field(entry) == "volume_plan",
+      do: [],
+      else: OutlineProposal.editable_fields(payload)
+  end
+
+  def design_fields(%{"artifact_type" => "structure", "payload" => payload}),
+    do: StructureProposal.editable_fields(payload)
+
+  def design_fields(_), do: []
 
   defp qualified?(type, %{"origin" => "author_verbatim"} = payload) do
     get_in(payload, ["author_source", "version"]) == 1 and qualified_payload?(type, payload)

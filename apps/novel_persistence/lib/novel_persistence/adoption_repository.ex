@@ -60,7 +60,7 @@ defmodule NovelPersistence.AdoptionRepository do
         |> adoption_records()
         |> Enum.map(fn {_row, entry} -> entry end)
         |> project_creative_reviews(work_id)
-        |> with_volume_edits(work_id)
+        |> with_design_edits(work_id)
 
       occupied =
         if Enum.any?(entries, fn entry ->
@@ -91,20 +91,21 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp with_volume_edits(entries, work) do
+  defp with_design_edits(entries, work) do
     refs =
       for entry <- entries,
-          AuthorActionInput.editable_field(entry) == "volume_plan",
+          AuthorActionInput.editable_field(entry) == "volume_plan" or
+            AuthorActionInput.design_fields(entry) != [],
           do: "artifact:" <> entry["artifact_id"]
 
-    edits = InteractionRepo.volume_edits(work, refs)
+    edits = InteractionRepo.design_edits(work, refs)
 
     Enum.map(entries, fn entry ->
       key =
         {entry["source_session_id"], entry["source_turn_ref"],
          "artifact:" <> entry["artifact_id"]}
 
-      if edit = edits[key], do: Map.put_new(entry, "edited_volume_plan", edit), else: entry
+      if edit = edits[key], do: Map.merge(edit, entry), else: entry
     end)
   end
 
@@ -187,7 +188,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
          )}
 
       _ ->
@@ -330,6 +331,23 @@ defmodule NovelPersistence.AdoptionRepository do
            ),
          {:ok, _, _} <- edited_input(entry, %{"profile_edit" => fields}) do
       {:ok, entry}
+    else
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
+  @doc "Validate the offered design values against the original and its current actual basis."
+  def pending_design_edit(work, id, source, fields) do
+    with {_, %{"source_turn_ref" => ^source} = entry} <- candidate_record(work, id),
+         [_ | _] <- AuthorActionInput.design_fields(entry),
+         true <-
+           Enum.any?(
+             entry["eligible_effects"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] and
+                 is_nil(&1["discussion_reason"]))
+           ),
+         {:ok, revised, _} <- edited_design_input(work, entry, fields) do
+      {:ok, entry, revised}
     else
       _ -> {:error, :adoption_edit_unavailable}
     end
@@ -619,6 +637,31 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp question_action!(
+         work,
+         %{"action_type" => "accept", "target_ref" => id, "source_turn_ref" => source} = effect,
+         %{
+           "artifact_ref" => "artifact:" <> id,
+           "source_turn_ref" => source,
+           "design_fields" => fields
+         } = submitted
+       )
+       when map_size(submitted) == 3 do
+    with {:ok, entry, revised} <- pending_design_edit(work, id, source, fields),
+         %{} = edit <-
+           Enum.find(
+             entry["eligible_effects"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] and
+                 is_nil(&1["discussion_reason"]))
+           ) do
+      if revised["payload"] == entry["payload"],
+        do: effect,
+        else: Map.put(edit, "payload", %{"design_fields" => fields})
+    else
+      _ -> Repo.rollback(:question_changed)
+    end
+  end
+
   defp question_action!(_, effect, nil), do: effect
 
   defp question_action!(
@@ -712,6 +755,18 @@ defmodule NovelPersistence.AdoptionRepository do
               "artifact_ref" => "artifact:" <> id,
               "source_turn_ref" => entry["source_turn_ref"],
               "volume_plan" => plan
+            }
+          end
+
+        type == "accept" and AuthorActionInput.design_fields(entry) != [] ->
+          if fields = entry["edited_design_fields"] do
+            if session != entry["source_session_id"],
+              do: Repo.rollback(:adoption_action_unavailable)
+
+            %{
+              "artifact_ref" => "artifact:" <> id,
+              "source_turn_ref" => entry["source_turn_ref"],
+              "design_fields" => fields
             }
           end
 
@@ -1237,7 +1292,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
         origin not in [:answer, :member] and action_type == "edit_then_accept" and
           is_map(field(action, :payload)) and
-            Map.has_key?(field(action, :payload), "profile_edit") ->
+            Enum.any?(~w(profile_edit design_fields), &Map.has_key?(field(action, :payload), &1)) ->
           {:error, :adoption_action_unavailable}
 
         is_nil(offered) ->
@@ -1267,7 +1322,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
         true ->
           with :ok <- verify_author_source(work_id, entry),
-               {:ok, effective, status, extra} <- adoption_input(entry, action),
+               {:ok, effective, status, extra} <- adoption_input(work_id, entry, action),
                :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type, extra),
                true <-
                  is_nil(field(action, :discussion_reason)) ||
@@ -1522,15 +1577,48 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp verify_author_source(_, _), do: :ok
 
-  defp adoption_input(entry, action) do
+  defp adoption_input(work, entry, action) do
     if field(action, :action_type) == "edit_then_accept" do
-      with {:ok, revised, edit} <- edited_input(entry, field(action, :payload)) do
+      result =
+        case field(action, :payload) do
+          %{"design_fields" => fields} = input when map_size(input) == 1 ->
+            edited_design_input(work, entry, fields)
+
+          input ->
+            edited_input(entry, input)
+        end
+
+      with {:ok, revised, edit} <- result do
         {:ok, revised, AdoptionStatus.edited_accepted(), edit}
       end
     else
       {:ok, entry, AdoptionStatus.accepted(), %{}}
     end
   end
+
+  defp edited_design_input(
+         work,
+         %{"artifact_type" => "outline", "payload" => payload} = entry,
+         fields
+       ) do
+    with {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(work),
+         {:ok, revised} <- OutlineProposal.edit_fields(snapshot, payload, fields) do
+      {:ok, %{entry | "payload" => revised}, %{"edited_design_fields" => fields}}
+    end
+  end
+
+  defp edited_design_input(
+         work,
+         %{"artifact_type" => "structure", "payload" => payload} = entry,
+         fields
+       ) do
+    with {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
+         {:ok, revised} <- StructureProposal.edit_fields(snapshot, payload, fields) do
+      {:ok, %{entry | "payload" => revised}, %{"edited_design_fields" => fields}}
+    end
+  end
+
+  defp edited_design_input(_, _, _), do: {:error, :adoption_edit_unavailable}
 
   defp edited_input(
          %{"artifact_type" => "character_seed", "payload" => %{"mode" => mode} = payload} = entry,
@@ -1682,6 +1770,7 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("pending", kind == "pending")
             |> Map.put_new("outcome", nil)
             |> expose_chapter_title()
+            |> expose_design_fields()
 
           if group =
                kind == "pending" && groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
@@ -1830,6 +1919,13 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp expose_chapter_title(entry), do: entry
+
+  defp expose_design_fields(entry) do
+    case AuthorActionInput.design_fields(entry) do
+      [] -> entry
+      fields -> Map.put(entry, "editable_design_fields", fields)
+    end
+  end
 
   defp base_eligible_effects(entry, turn_id) do
     actions = AuthorActionInput.content_actions(entry)

@@ -13,6 +13,7 @@ import type {
   ProfileEdit,
   ProfileEditSubmission,
   WorkProfileDraftFields,
+  DesignFields,
   OutlineEdit,
   VolumePlan,
   MaterialReference,
@@ -169,6 +170,16 @@ export function ComposerDock({
           changes: entry.volume_changes,
           change: (volumePlan: VolumePlan) =>
             controller.changePage(entry.artifact_id, { volumePlan }),
+        }
+      : undefined;
+  const design =
+    entry && controller && discussion && entry.editable_design_fields?.length
+      ? {
+          preview: typeof entry.payload?.preview === "string" ? entry.payload.preview : undefined,
+          original: entry.editable_design_fields,
+          draft: page?.designFields ?? entry.edited_design_fields,
+          change: (designFields: DesignFields) =>
+            controller.changePage(entry.artifact_id, { designFields }),
         }
       : undefined;
   const textBody =
@@ -392,11 +403,17 @@ export function ComposerDock({
               prose={prose}
               profile={profile}
               workProfile={workProfile}
+              design={design}
               outline={outline}
               onAnswer={(
                 action: QuestionAction,
                 text: string,
-                edited?: string | ProfileEdit | WorkProfileDraftFields | VolumePlan,
+                edited?:
+                  | string
+                  | ProfileEdit
+                  | WorkProfileDraftFields
+                  | VolumePlan
+                  | { design_fields: DesignFields },
               ) =>
                 onSend({
                   questionRef: ref,
@@ -404,6 +421,7 @@ export function ComposerDock({
                   candidateRef: action.candidate_ref,
                   profileEdit:
                     typeof edited === "object" &&
+                    !("design_fields" in edited) &&
                     !("chapters" in edited) &&
                     entry &&
                     Object.keys(edited).length
@@ -414,12 +432,20 @@ export function ComposerDock({
                         }
                       : undefined,
                   outlineEdit:
-                    typeof edited === "object" && "chapters" in edited && entry
-                      ? {
-                          artifact_ref: questionRefs[0],
-                          source_turn_ref: entry.source_turn_ref,
-                          volume_plan: edited,
-                        }
+                    typeof edited === "object" && entry
+                      ? "chapters" in edited
+                        ? {
+                            artifact_ref: questionRefs[0],
+                            source_turn_ref: entry.source_turn_ref,
+                            volume_plan: edited,
+                          }
+                        : "design_fields" in edited && Object.keys(edited.design_fields).length
+                          ? {
+                              artifact_ref: questionRefs[0],
+                              source_turn_ref: entry.source_turn_ref,
+                              design_fields: edited.design_fields,
+                            }
+                          : undefined
                       : undefined,
                   contentEdit:
                     typeof edited === "string" && entry

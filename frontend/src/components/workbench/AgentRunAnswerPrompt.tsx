@@ -7,6 +7,7 @@ import {
   type AdoptionInboxEntry,
   type VolumePlan,
   type ProfileEdit,
+  type DesignFields,
   type WorkProfileDraftFields,
   AuthorChoiceType,
   QuestionResponseKind,
@@ -29,8 +30,19 @@ type AnswerProps = {
   onAnswer: (
     action: Action,
     text: string,
-    edited?: string | ProfileEdit | WorkProfileDraftFields | VolumePlan,
+    edited?:
+      | string
+      | ProfileEdit
+      | WorkProfileDraftFields
+      | VolumePlan
+      | { design_fields: DesignFields },
   ) => void;
+  design?: {
+    preview?: string;
+    original: NonNullable<AdoptionInboxEntry["editable_design_fields"]>;
+    draft?: DesignFields;
+    change: (draft: DesignFields) => void;
+  };
   outline?: {
     original: VolumePlan;
     draft?: VolumePlan;
@@ -276,6 +288,44 @@ function WorkProfileContent({ original, draft, change }: NonNullable<AnswerProps
   );
 }
 
+function DesignContent({ original, draft, change, preview }: NonNullable<AnswerProps["design"]>) {
+  return (
+    <div className={styles.profile}>
+      {preview && (
+        <div className={styles.prose}>
+          <strong>{MATERIALS.origin}</strong>
+          <div>{preview}</div>
+        </div>
+      )}
+      {original.map((field) => {
+        const value = draft && field.id in draft ? draft[field.id] : field.value;
+        const update = (text: string) =>
+          change({ ...draft, [field.id]: field.nullable && !text.trim() ? null : text });
+        return (
+          <label key={field.id} className={styles.field}>
+            <span>{field.label}</span>
+            {!draft ? (
+              <div className={styles.prose}>
+                {field.choices.find((choice) => choice.value === value)?.label ?? value}
+              </div>
+            ) : field.choices.length ? (
+              <Select value={value ?? ""} onChange={(e) => update(e.target.value)}>
+                {field.choices.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Textarea rows={3} value={value ?? ""} onChange={(e) => update(e.target.value)} />
+            )}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 function CharacterContent({ mode, original, draft, change }: NonNullable<AnswerProps["profile"]>) {
   const profile = { ...original, ...draft };
   const roles = ARCHIVE.narrativeRoleLabels;
@@ -444,18 +494,32 @@ export function AgentRunAnswerPrompt({
   const profile = answer.profile;
   const outline = answer.outline;
   const workProfile = answer.workProfile;
-  if ((prose || profile || outline || workProfile) && accept && discuss) {
-    const draft = outline?.draft ?? profile?.draft ?? workProfile?.draft ?? prose?.draft;
+  const design = answer.design;
+  if ((prose || profile || outline || workProfile || design) && accept && discuss) {
+    const draft =
+      design?.draft !== undefined
+        ? { design_fields: design.draft }
+        : (outline?.draft ?? profile?.draft ?? workProfile?.draft ?? prose?.draft);
     const editing = draft !== undefined;
-    const invalid = outline
-      ? !validVolume(outline.draft ?? outline.original)
-      : profile
-        ? (profile.mode === "create" || "name" in profile.original) &&
-          !(profile.draft?.name ?? profile.original.name)?.trim()
-        : workProfile
-          ? !validWorkDraft(workProfile.original, workProfile.draft)
-          : editing &&
-            (!prose?.draft?.trim() || (prose.chapter !== undefined && !prose.chapter.title.trim()));
+    const invalid = design
+      ? design.original.some((field) => {
+          const value =
+            design.draft && field.id in design.draft ? design.draft[field.id] : field.value;
+          return value === null
+            ? !field.nullable
+            : !value.trim() ||
+                (!!field.choices.length && !field.choices.some((choice) => choice.value === value));
+        })
+      : outline
+        ? !validVolume(outline.draft ?? outline.original)
+        : profile
+          ? (profile.mode === "create" || "name" in profile.original) &&
+            !(profile.draft?.name ?? profile.original.name)?.trim()
+          : workProfile
+            ? !validWorkDraft(workProfile.original, workProfile.draft)
+            : editing &&
+              (!prose?.draft?.trim() ||
+                (prose.chapter !== undefined && !prose.chapter.title.trim()));
     const heading = outline
       ? MATERIALS.volumePlan(outline.original.title, outline.original.chapters.length)
       : prose?.chapter
@@ -495,7 +559,9 @@ export function AgentRunAnswerPrompt({
               />
             </label>
           )}
-          {outline ? (
+          {design ? (
+            <DesignContent {...design} />
+          ) : outline ? (
             <VolumeContent {...outline} />
           ) : profile ? (
             <CharacterContent {...profile} />
@@ -537,7 +603,8 @@ export function AgentRunAnswerPrompt({
               variant="secondary"
               disabled={answer.disabled || accept.enabled === false}
               onClick={() => {
-                if (outline) outline.change(outline.original);
+                if (design) design.change({});
+                else if (outline) outline.change(outline.original);
                 else if (profile) profile.change({});
                 else if (workProfile) workProfile.change({});
                 else prose?.change(prose.body);
