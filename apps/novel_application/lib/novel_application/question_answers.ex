@@ -164,7 +164,7 @@ defmodule NovelApplication.QuestionAnswers do
             "question" => question["question"],
             "artifact_ref" => ref,
             "effect" =>
-              "此确认已显示，应用默认保留，无需再问。下一条是作者的独立补充。先分清它与本稿的关系：仅涉及别的事项时直接回应，不处置本题；针对本稿追问或讨论时先单独调用 resolve_author_question 的 discuss，再回答。改稿或明确取舍各走对应操作。"
+              "此确认已显示，应用默认保留，无需再问。下一条是作者的独立补充。先分清它与本稿的关系：仅涉及别的事项时直接回应，不处置本题；只追问或讨论本稿时用 resolve_author_question 的 discuss，只讨论原稿。作者明确撤销本次确认要求并给出替代委托时用 obsolete 关闭此题、保留原稿，再按这次原话继续。改稿或明确取舍各走对应操作。"
           })
         ]
 
@@ -175,7 +175,7 @@ defmodule NovelApplication.QuestionAnswers do
 
   def resolution_specs(%{supplement: %{turn_id: turn}}, {question, ref}) do
     description =
-      "作者从主输入追问或讨论眼前稿件 #{ref}（包括所附手改）时，先用 discuss 结束这一道确认，再回答作者。保留稿件和手改，不写入、不重提。无关补充、明确要求保留确认、要求修订或已作取舍时不要用。"
+      "处理主输入与眼前稿件 #{ref} 的关系。只追问或讨论本稿（包括手改）用 discuss，结束这一题并只读讨论，不写入。作者明确不再需要当前确认、另有替代委托时用 obsolete 并说明 reason，结束原题、保留原稿，下一次按补充原话继续工作。两者都不是采用或舍弃原稿，不得用于无关补充、保留确认或明确要求直接采用/舍弃时；要求修订当前确认稿则按修订契约操作。"
 
     resolution_spec(turn, description, %{
       "type" => "object",
@@ -183,8 +183,16 @@ defmodule NovelApplication.QuestionAnswers do
       "required" => ["question_ref", "outcome"],
       "properties" => %{
         "question_ref" => %{"type" => "string", "enum" => [question]},
-        "outcome" => %{"type" => "string", "enum" => ["discuss"]}
-      }
+        "outcome" => %{"type" => "string", "enum" => ~w(discuss obsolete)},
+        "reason" => %{"type" => "string", "minLength" => 1}
+      },
+      "oneOf" => [
+        %{
+          "properties" => %{"outcome" => %{"enum" => ["discuss"]}},
+          "not" => %{"required" => ["reason"]}
+        },
+        %{"properties" => %{"outcome" => %{"enum" => ["obsolete"]}}, "required" => ["reason"]}
+      ]
     })
   end
 
@@ -304,12 +312,15 @@ defmodule NovelApplication.QuestionAnswers do
   end
 
   defp eligible?(
-         [%{"outcome" => "discuss", "question_ref" => q}],
+         [%{"outcome" => outcome, "question_ref" => q} = item],
          [q],
          %{"visible_material_ref" => ref} = submission,
          %{replacement: {q, ref}, waiting_refs: [q]}
-       ) do
-    is_nil(submission["material"]) or submission["material"]["candidate_ref"] == ref
+       )
+       when outcome in ~w(discuss obsolete) do
+    selected = is_nil(submission["material"]) or submission["material"]["candidate_ref"] == ref
+    valid_outcome = outcome == "discuss" or String.trim(item["reason"] || "") != ""
+    selected and valid_outcome
   end
 
   defp eligible?(items, refs, _, context) do

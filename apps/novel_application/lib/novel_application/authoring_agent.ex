@@ -1002,7 +1002,7 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   # 等题期间的补充是独立原话。原目标、已答内容和题目顺序均继续有效。
-  defp steer_target(%{open_questions: [_ | _]} = state, turn, _, review, visible) do
+  defp steer_target(%{open_questions: [_ | _]} = state, turn, text, review, visible) do
     waiting =
       state.waiting ||
         %{
@@ -1015,6 +1015,7 @@ defmodule NovelApplication.AuthoringAgent do
       | status: "running",
         supplement: %{
           turn_id: turn,
+          text: text,
           material: review,
           visible: visible,
           ordinary: QuestionAnswers.ordinary_refs(state)
@@ -1252,7 +1253,14 @@ defmodule NovelApplication.AuthoringAgent do
          assistant_msg
        ) do
     request = request_scope(state)
-    permitted = LaterQuestion.permitted_calls(request, call_blocks)
+
+    permitted =
+      LaterQuestion.permitted_calls(
+        request,
+        call_blocks,
+        NovelApplication.AuthorQuestionTool.visible_confirmation(request)
+      )
+
     {execution_calls, rejected} = AgentTools.prepare_calls(actual_request, call_blocks, permitted)
 
     new_question_count = AgentTools.question_count(execution_calls)
@@ -1446,6 +1454,16 @@ defmodule NovelApplication.AuthoringAgent do
         case resolutions do
           [%{"outcome" => "discuss", "question_ref" => q}] ->
             %{clear_wait(request_scope(next)) | inquiry: q}
+
+          [%{"outcome" => "obsolete", "question_ref" => q}] ->
+            case {NovelApplication.AuthorQuestionTool.visible_confirmation(state),
+                  state.supplement} do
+              {{^q, _}, %{turn_id: turn, text: text, material: review}} ->
+                steer_target(next, turn, text, review, nil)
+
+              _ ->
+                clear_wait(next)
+            end
 
           _ ->
             clear_wait(next)

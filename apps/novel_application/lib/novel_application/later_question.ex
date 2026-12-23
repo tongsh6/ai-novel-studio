@@ -42,15 +42,15 @@ defmodule NovelApplication.LaterQuestion do
     end
   end
 
-  def permitted_calls(state, calls) do
+  def permitted_calls(state, calls, confirmation) do
     case allowed(state) do
       @read_tools ->
         @read_tools
 
       names ->
         cond do
-          Enum.any?(calls, &discuss_draft?/1) ->
-            if Enum.all?(calls, &(&1.name in @read_tools or discuss_draft?(&1))),
+          Enum.any?(calls, &formal_close?(&1, confirmation)) ->
+            if Enum.all?(calls, &(&1.name in @read_tools or formal_close?(&1, confirmation))),
               do: ["resolve_author_question" | @read_tools],
               else: @read_tools
 
@@ -68,12 +68,21 @@ defmodule NovelApplication.LaterQuestion do
 
   defp discussion_call?(_), do: false
 
-  # 一条回复不能同时转入单稿讨论并另行登记、交付或再次提问。
-  defp discuss_draft?(%{name: "resolve_author_question", arguments: %{"resolutions" => items}})
-       when is_list(items),
-       do: Enum.any?(items, &match?(%{"outcome" => "discuss"}, &1))
+  # 结束正式确认与下一委托的真实供给分开：不能借同一请求扩大写入权限。
+  defp formal_close?(
+         %{name: "resolve_author_question", arguments: %{"resolutions" => items}},
+         confirmation
+       )
+       when is_list(items) do
+    Enum.any?(items, fn item ->
+      ref = item["question_ref"]
 
-  defp discuss_draft?(_), do: false
+      item["outcome"] == "discuss" or
+        (item["outcome"] == "obsolete" and match?({^ref, _}, confirmation))
+    end)
+  end
+
+  defp formal_close?(_, _), do: false
 
   def scope(work, question) do
     RequestIR.Scope.question_progress(work, %{

@@ -4952,7 +4952,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 [input] = fields["author_input_ref"]["enum"]
                 item = fields["resolutions"]["items"]["properties"]
                 [question] = item["question_ref"]["enum"]
-                assert item["outcome"]["enum"] == ["discuss"]
+                assert item["outcome"]["enum"] == ~w(discuss obsolete)
 
                 resolution = %{
                   "author_input_ref" => input,
@@ -5085,6 +5085,153 @@ defmodule NovelApplication.AuthoringAgentTest do
              ReadingProjectionService.chapter_content(id, work.id)
 
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
+  end
+
+  test "作者撤销旧确认并明确原文登记时，保留旧原稿且按新目标继续写入", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
+
+    goal = "不要采用扩写小传。按我的原话正式登记：姓名：阿禾；身份：卖药人；叙事角色：主角；简介：父亲三年前入山失踪。"
+    ref = "author_input:replacement-goal"
+
+    call = fn id, name, arguments ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: arguments}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      observations = RequestIR.Observation.visible_observations(ir)
+
+      cond do
+        "registered-effect" in ids ->
+          assert %{status: "ok"} =
+                   obs = Enum.find(observations, &(&1.call_id == "registered-effect"))
+
+          assert obs.content["action_status"] == "adopted", inspect(obs.content)
+
+          assert [
+                   %{
+                     name: "阿禾",
+                     role: "卖药人",
+                     narrative_role: "PROTAGONIST",
+                     summary: "父亲三年前入山失踪。"
+                   }
+                 ] =
+                   WorkArchiveRepo.characters(work.id)
+
+          {:ok, %{content: "已按原话登记。", tool_calls: []}}
+
+        "literal" in ids ->
+          assert ir.run.goal["source_ref"] == ref
+          assert ir.run.goal["version"] == 2
+
+          assert %{status: "ok", content: %{"artifact_id" => id}} =
+                   Enum.find(observations, &(&1.call_id == "literal"))
+
+          call.("registered-effect", "apply_author_answer", %{
+            "action_type" => "accept",
+            "artifact_ref" => "artifact:" <> id,
+            "author_input_ref" => ref,
+            "decision_quote" => goal
+          })
+
+        "closed-old-effect" in ids ->
+          assert %{status: "unavailable"} =
+                   Enum.find(observations, &(&1.call_id == "closed-old-effect"))
+
+          assert ir.run.goal["source_ref"] == ref
+          assert ir.run.goal["text"] == goal
+          assert ir.run.goal["version"] == 2
+          assert Enum.any?(ir.tools, &(&1.name == "register_author_content"))
+          assert [] == WorkArchiveRepo.characters(work.id)
+
+          call.("literal", "register_author_content", %{
+            "artifact_type" => "character_seed",
+            "author_content_source_ref" => ref,
+            "registration_request" => %{"source_ref" => ref, "quote" => "按我的原话正式登记"},
+            "source_fields" => %{
+              "name" => %{"quote" => "阿禾"},
+              "role" => %{"quote" => "卖药人"},
+              "summary" => %{"quote" => "父亲三年前入山失踪。"}
+            },
+            "payload" => %{"narrative_role" => "PROTAGONIST"}
+          })
+
+        "close-old" in ids ->
+          assert ir.run.goal["source_ref"] == ref
+          assert ir.run.goal["version"] == 2
+          [old] = SessionHistory.proposal_receipts(ir)
+
+          call.("closed-old-effect", "apply_author_answer", %{
+            "action_type" => "accept",
+            "artifact_ref" => old.artifact_ref,
+            "author_input_ref" => ref,
+            "decision_quote" => goal
+          })
+
+        "old-draft" in ids ->
+          assert ir.run.goal["version"] == 1
+          spec = Enum.find(ir.tools, &(&1.name == "resolve_author_question"))
+
+          [question] =
+            spec.input_schema["properties"]["resolutions"]["items"]["properties"]["question_ref"][
+              "enum"
+            ]
+
+          call.("close-old", "resolve_author_question", %{
+            "author_input_ref" => ref,
+            "resolutions" => [
+              %{
+                "question_ref" => question,
+                "outcome" => "obsolete",
+                "reason" => "作者要求保留原稿但以明确原话另行登记。"
+              }
+            ]
+          })
+
+        true ->
+          call.("old-draft", "propose_character", %{
+            "profile_for" => "new",
+            "name" => "阿禾",
+            "role" => "卖药人",
+            "summary" => "扩写的未确认背景。",
+            "used_materials" => [],
+            "request_confirmation" => true,
+            "after_answer" => "continue"
+          })
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "拟人物小传，等我决定。"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => question}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [old_ref] = question["material_refs"]
+    assert [] == WorkArchiveRepo.characters(work.id)
+
+    assert {:ok, _} =
+             AuthoringAgent.steer(
+               started.run_id,
+               goal,
+               %{
+                 turn_id: "replacement-goal",
+                 expected_goal_version: 1,
+                 visible_material_ref: old_ref
+               },
+               scope
+             )
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+    await_idle(scope)
+
+    assert [%{name: "阿禾", summary: "父亲三年前入山失踪。", status: "ACCEPTED"}] =
+             WorkArchiveRepo.characters(work.id)
+
+    assert {:ok, %{open_author_question_turn_results: []}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    assert [%{"pending" => true, "payload" => %{"summary" => "扩写的未确认背景。"}}] =
+             Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
   end
 
   for {path, first, last} <- [

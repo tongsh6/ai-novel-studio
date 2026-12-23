@@ -386,14 +386,16 @@ defmodule NovelApplication.AuthorQuestionTool do
          true <-
            AuthorInput.for_goal?(row.content, run, answers, :decision) or
              (row.turn_id == context[:supplement] and row.content["agent_run_id"] == run.run_id) do
+      supplement = context[:supplement]
+
       case row.content["submission"] do
         %{
           "kind" => "steer",
           "visible_material_ref" => material,
           "expected_goal_version" => version
         } = submission
-        when is_binary(material) ->
-          with true <- row.turn_id == context[:supplement] and version == run.goal["version"],
+        when is_binary(material) and not is_nil(supplement) ->
+          with true <- row.turn_id == supplement and version == run.goal["version"],
                [%{"question_ref" => q, "material_refs" => [target]} = current | _] <-
                  context.open_questions,
                true <- target == "artifact:" <> id and context.saved_answers == [],
@@ -438,7 +440,9 @@ defmodule NovelApplication.AuthorQuestionTool do
           end
 
         %{"kind" => kind} = submission when kind in ["start", "steer"] ->
-          with true <-
+          # 已撤销的等待题不能由同一次替代委托重新取得写入资格。
+          with false <- submission["visible_material_ref"] == "artifact:" <> id,
+               true <-
                  is_nil(context[:supplement]) and answers == [] and
                    Map.get(context, :open_questions, []) == [],
                quote when is_binary(quote) <- args["decision_quote"],
