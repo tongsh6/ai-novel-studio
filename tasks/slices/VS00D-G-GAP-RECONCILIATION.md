@@ -3036,3 +3036,15 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 发现实际候选债务：`NovelCommon.Contracts.AgentEvent` 声明30类事件，逐项查 `apps/`、`frontend/src/` 共18类在该模块之外无生产引用，包括 goal_understood、judgment_decided、plan_drafted、mission_derived、gate_decided、quality_finding_created、budget_expanded 等。唯一实际生产入口为 AuthoringAgent.emit_event，需在第3轮全面核动态分支及真实状态事件、消费和直接验证后退役无来源枚举，不把名称/零引用单独当作业务判据。第一轮只进行文档和只读审查；未改运行时、未建库、不跑模型。后续重点按第2轮/第3轮继续实际契约治理，必要性复核不等于重建旧 codegen。
 
 **第一轮 C：已证无现役来源的前端契约字段。** B 文档提交 `b7ed2402`，C 代码 `670b2627`。全仓实际代码中 `writing_coordinate` 只有前端 TurnResultSchema 定义一处；`goal_quote` 只有前端定义和后端明确不供给的反例测试。删去两项过时 Schema 声明，保留业务坐标能力、真实问答、原始历史内容和有效反例。确认当前 `confirmation_order` 虽无前端业务读取但后端实际生产且有按项顺序测试，先不按名字删除，后续按运行协调职责核清。实际前端 schema 格式、TypeScript、lint、164项产品回归全通过；全局格式检查另发现早已存在的 AdoptionCards.tsx / copy.ts 两项格式问题，已交第9轮，不将本轮冒称全局门禁 PASS。未开数据库、未跑模型、未启动或迁移常驻库。第一轮当前设计入口与明确重复契约范围收口；跨端语义、事件流与后续精细退役由第2/3/8轮承接。
+
+<a id="p1-governance-round2"></a>
+
+**第二轮：Prompt、工具定义与实际供给（限域完成）。** 基线 `5fcbf054`，代码 `6e6668d9`。从当前 SystemIdentity/SessionHistory、AgentTools 动态声明、RequestIR、QuestionInput/ToolArgumentSchema、实际 AuthorQuestionTool/事务及真实桌面日志纵向核查。上一轮合成书实模日志8次 `ask_author` 声明无 `confirmation_mode` 和 `material_refs`，但 tool description 仍无条件要求该模式；另有等待状态声明 request_confirmation 只能 false，而五类交付描述仍暗示可随稿新发题。修正描述按真实声明分支，普通讨论、等待中独立登记、可确认真实原稿的描述不相互借权；保留当前模型按需探索，不减少有效工具、不做关键词/模型特判。人物叙事角色复用真实 Foundation NarrativeRole 已有 values（额外 nil 表示清除），不维护两份后端枚举，不恢复静态生成链。工具版本更新与现役直接测试的构造引用同步，未改变业务写入资格或字段结构。
+
+- 无库严格编译、格式、架构检查与实际 QuestionInput 4种 refs/wait 判据、AgentTools 5种交付声明正反状态核对通过；作者明确授权唯一空库，实际新基线与全8 App 691项后端回归通过，隔离 Tauri 构建成功。
+- 真实桌面 Splash 21次请求全HTTP200。普通问答两题无写入选项；期间补充要求只交林舟人物资料稿，不正式写入，实际只交 `art_my074kir_al`。同一稿后续真实问答确认（不新建稿），正式确认前 characters=0，点击后恰1条正式人物；核定 `author_decision` 同一原件 accepted。模型实际收到19份 ask_author：16无确认字段、1等待中仅register、2允许确认且 material_refs 指定实际原件。三类模型可见描述均与声明一致；没有把非空 refs 或某模型答复当作者授权。真实输入/回执/事务证据保留于本轮合成运行。模型创作能力与其他未证分支不代签。
+- 旁路观察：普通问题明确选择后模型尝试登记取舍，两项实际 work_decision 提交（人物名及身份取舍），六次未办（missing_person_name、invalid_decision_input×2、invalid_decision_basis、overlapping_decision、invalid_kept_selection）。不能仅凭作者选择就断言所有后续登记合适，也不能把模型内部错误等同应用故障；真实正式人物在作者确认前仍未写入。界面多次显示要求作者重新明确，实际主创还在内部修正且最终提交已有结果，见 BUG-028 待第3/8轮核应用反馈边界。
+- 唯一授权库 quick_check=ok，FK检查空，WAL checkpoint=[0,0,0]，无打开连接；所有隔离原生/后端进程停止、临时库及侧文件、构建目录与隔离 profile 均回收。4658/5769释放，原4657/5768/8000 PID 保持。工作区代码提交，未 push，实际Dev/Stage未动。
+
+<a id="bug-028"></a>
+- [ ] **BUG-028** 普通作者问答后，内部取舍登记重试的未办回执重复出现面向作者的「请再明确一下原话或范围」提示，即使同次主创继续核对并实际登记成功。真实复现见本轮：六次未办与两个提交。源码 `WorkDecisionBatch.append` 部分工具误用仅回复模型，但其他未办按交换直接登记作者回执，`ConversationTimeline`/`WorkDecisions` 逐条消费，`copy.ts` 文案无是否确需作者介入或已修复的区别。待核真实尚未解决事项与模型内部可自行纠正的尝试，保留真实结果/历史审计，不把重复失败推给作者；不得加关键词规则、隐匿正式失败或用模型回复代替权威状态。非阻塞，按第3/8轮结合现有运行、已办结果与消费机制修复及直接验证。
