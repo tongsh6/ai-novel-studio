@@ -212,7 +212,7 @@ UI 实现遵循 `docs/design/ui/`（`40`–`48`）设计体系；视觉令牌与
   // Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
   // Prototype: novel-studio.pen → 41§3-workbench-default (WBd01)
   ```
-- **卡片与动作必须来自当前 UI contract**：交付/候选卡只读展示真实身份、版本、来源与状态；作者写入资格与可执行选项只能来自当前 `author_question` 的选项效果或明确原话的正式写入资格/回执，不允许前端自行发明卡片类型、伪造可执行动作或恢复已退役的交付级 `available_actions`。现行契约见 `docs/design/07-workbench-ui-contract.md` §2.5「统一创作决策问答」及 VS-04/UA-01。
+- **交付记录、问答和动作必须来自当前 UI contract**：无独立候选卡/候选库存（即使只读也不保留该交互）。原对话交付和共享阅读仅展示真实原件、版本、出处及结果；创作写入资格只来自当前 `author_question` 的权威选项效果或明确原话的授权与真实回执。正式作品直接维护保持其独立合法入口。不得新增或恢复交付级 `available_actions`、独立采纳业务路径或候选库存查询。见 [07 §2.5](docs/design/07-workbench-ui-contract.md#统一创作决策问答)、[VS-04 定稿](docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#p1-unified-delivery-20261223)、UA-01。
 - **文案必须集中管理**：所有用户可见文案必须放在 `frontend/src/lib/copy.ts`，不允许在组件 JSX 中散落硬编码中文或暴露内部英文枚举。参考 `docs/design/ui/47-ui-copy-guidelines.md`。
 - **样式与原语纪律**：使用 **Design Tokens（`styles/tokens.css` CSS 变量）+ 组件自有 CSS Modules**；禁止内联 `style={{...}}`、禁止在组件 CSS 硬编码裸色值、**禁止跨组件寄生导入其他业务组件的 `.module.css`**；通用交互原语统一复用 `frontend/src/components/ui/`。
 
