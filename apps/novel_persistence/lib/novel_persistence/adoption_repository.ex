@@ -55,7 +55,7 @@ defmodule NovelPersistence.AdoptionRepository do
     read = fn ->
       records = delivery_records(work_id)
       entries = Enum.map(records, &elem(&1, 1))
-      lineage = lineage_projection(entries, InteractionRepo.reconsideration_submissions(work_id))
+      lineage = lineage_projection(entries)
       selected = select_deliveries(lineage, selector)
       refs = MapSet.new(selected, & &1["artifact_id"])
       sources = Map.new(selected, &{&1["artifact_id"], &1})
@@ -105,10 +105,7 @@ defmodule NovelPersistence.AdoptionRepository do
       Enum.reduce(entries, refs, fn entry, acc ->
         if MapSet.member?(refs, "artifact:" <> entry["artifact_id"]) do
           links =
-            [entry["draft_origin"]] ++
-              Enum.map(~w(revision_source discussion_source comparison_source), fn kind ->
-                get_in(entry, [kind, "artifact_ref"])
-              end)
+            [entry["draft_origin"], get_in(entry, ["revision_source", "artifact_ref"])]
 
           Enum.reduce(Enum.filter(links, &is_binary/1), acc, &MapSet.put(&2, &1))
         else
@@ -162,16 +159,16 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   @doc "在真实交付历史上投影来源及稿号，不依赖独立候选归组。"
-  def lineage_projection(entries, submissions \\ %{}) do
-    {versions, lineage} = delivery_lineage(entries, submissions)
+  def lineage_projection(entries) do
+    {versions, lineage} = delivery_lineage(entries)
 
     Enum.zip_with(versions, entries, &CandidateLineage.describe(lineage, &1, &2))
     |> CandidateLineage.number_drafts(lineage)
   end
 
-  defp delivery_lineage(entries, submissions) do
+  defp delivery_lineage(entries) do
     versions = Enum.map(entries, &CandidateVersion.from_entry/1)
-    {versions, CandidateLineage.build(versions, submissions)}
+    {versions, CandidateLineage.build(versions)}
   end
 
   defp project_reference(entry, occupied) do
@@ -288,7 +285,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_reason discussion_only_reason revision_source discussion_source comparison_source edited_profile_fields edit_author_input_refs)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_reason discussion_only_reason revision_source edited_profile_fields edit_author_input_refs)
          )}
 
       _ ->
@@ -1846,7 +1843,7 @@ defmodule NovelPersistence.AdoptionRepository do
            new_profile(payload)
            |> Character.changeset(
              attrs
-             |> CandidateVersion.new_character_fields()
+             |> Map.put_new("aliases", [])
              |> Map.merge(%{"work_id" => work.id, "status" => status})
            )
            |> Repo.insert() do
@@ -1910,9 +1907,7 @@ defmodule NovelPersistence.AdoptionRepository do
          true <- content != old.content || {:error, :setting_revision_unchanged},
          attrs =
            old
-           |> Map.take(
-             ~w(work_id volume_id arc_id chapter_id summary type scope weight confidence source_confidence locked recallable common_sense valid_from valid_until expire_condition tags)a
-           )
+           |> Map.take(~w(work_id summary type scope tags)a)
            |> Map.merge(%{
              id: Ecto.UUID.generate(),
              content: content,
@@ -1963,7 +1958,6 @@ defmodule NovelPersistence.AdoptionRepository do
              scope: MemoryScope.work(),
              status: MemoryStatus.confirmed(),
              source_type: MemorySourceType.author_confirmed(),
-             recallable: true,
              tags: tags
            })
            |> Repo.insert() do

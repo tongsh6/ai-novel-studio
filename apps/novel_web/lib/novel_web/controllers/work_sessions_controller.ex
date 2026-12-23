@@ -150,16 +150,14 @@ defmodule NovelWeb.WorkSessionsController do
 
   def create(conn, %{"work_id" => work_id} = params) do
     t0 = System.monotonic_time(:millisecond)
-    attrs = Map.take(params, ["title", "summary", "source_session_ref", "source_turn_ref"])
+    attrs = Map.take(params, ["title"])
 
     case WorkSessionService.create(work_id, attrs) do
       {:ok, session} ->
         LogEmit.emit(:work_session, :create, :done, %{
           duration_ms: System.monotonic_time(:millisecond) - t0,
           work_id: work_id,
-          session_id: session.id,
-          source_session_ref: session.source_session_ref,
-          source_turn_ref: session.source_turn_ref
+          session_id: session.id
         })
 
         conn
@@ -276,10 +274,7 @@ defmodule NovelWeb.WorkSessionsController do
       id: session.id,
       work_id: session.work_id,
       title: session.title,
-      summary: session.summary,
       status: session.status,
-      source_session_ref: session.source_session_ref,
-      source_turn_ref: session.source_turn_ref,
       last_opened_at: iso(session.last_opened_at),
       updated_at: iso(session.updated_at),
       inserted_at: iso(session.inserted_at)
@@ -293,7 +288,6 @@ defmodule NovelWeb.WorkSessionsController do
       turn_id: interaction.turn_id,
       role: interaction.role,
       text: interaction.text,
-      author_adoption_intent: interaction.author_adoption_intent,
       agent_run_id: interaction.agent_run_id,
       submission_id: interaction.submission_id,
       turn_result: interaction.turn_result,

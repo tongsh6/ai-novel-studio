@@ -11,7 +11,6 @@ defmodule NovelPersistence.WorkArchiveRepo do
   alias NovelPersistence.Schemas.{Character, Draft, MemoryItem, Work}
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
-  @confirmed_memory_statuses [MemoryStatus.confirmed(), MemoryStatus.stabilized()]
   @profile_columns [:id, :planning_direction, :status, :revision, :updated_at] ++
                      WorkProfile.fields()
 
@@ -259,11 +258,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
     with_uuid(work_id, [], fn uuid ->
       current_memory_query(uuid)
-      |> where(
-        [m],
-        m.type == ^MemoryType.world_rule() and m.scope == ^MemoryScope.work() and
-          is_nil(m.valid_from) and is_nil(m.valid_until) and is_nil(m.expire_condition)
-      )
+      |> where([m], m.type == ^MemoryType.world_rule())
       |> where([m], m.id in ^ids)
       |> Repo.all()
     end)
@@ -272,7 +267,8 @@ defmodule NovelPersistence.WorkArchiveRepo do
   defp current_memory_query(work_id) do
     from(m in MemoryItem,
       where:
-        m.work_id == ^work_id and m.status in ^@confirmed_memory_statuses and m.recallable == true
+        m.work_id == ^work_id and m.status == ^MemoryStatus.confirmed() and
+          m.scope == ^MemoryScope.work()
     )
   end
 

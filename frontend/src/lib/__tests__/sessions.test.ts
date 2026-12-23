@@ -17,9 +17,6 @@ const session = {
   work_id: "w1",
   title: "第一章讨论",
   status: "ACTIVE" as const,
-  summary: null,
-  source_session_ref: null,
-  source_turn_ref: null,
   last_opened_at: null,
   updated_at: null,
   inserted_at: null,
@@ -78,42 +75,6 @@ function response(data: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("session facts: authoritative subscribed reads", () => {
-  it("重开讨论保留手改原句和逐处修改的顺序，不外露内部编号", () => {
-    const intent = {
-      candidate_ref: "artifact:prose",
-      source_turn_ref: "turn:source",
-      action_id: "discuss_candidate:prose",
-      action_type: "discuss_candidate" as const,
-    };
-    const selected = sessionFactsView([
-      snapshot([
-        {
-          ...row("1", "带着修改讨论"),
-          author_adoption_intent: {
-            ...intent,
-            author_edit: { edited_content: "雨落在她袖口。\n\n她回过头。" },
-          },
-        },
-        {
-          ...row("2", "带着修改讨论"),
-          author_adoption_intent: {
-            ...intent,
-            author_edit: {
-              edited_items: [
-                { item_id: "unseen-1", body: "桥下有灯。" },
-                { item_id: "unseen-2", body: "" },
-              ],
-            },
-          },
-        },
-      ]),
-    ]);
-    const [sentence, changes] = selected.messages;
-    expect(sentence.text).toContain("雨落在她袖口。\n\n她回过头。");
-    expect(changes.text).toContain("修改内容 1\n桥下有灯。\n\n修改内容 2\n（删除分隔）");
-    expect(changes.text).not.toContain("unseen");
-  });
-
   it("reads active session, anchored history and search through the actual API consumers", async () => {
     const client = new QueryClient();
     const hit = {

@@ -115,7 +115,6 @@ defmodule NovelPersistence.WorkSessionRepo do
       |> list_by_work(include_archived: true)
       |> Enum.filter(fn session ->
         contains_text?(session.title, needle) or
-          contains_text?(session.summary, needle) or
           session.id |> transcript() |> Enum.any?(&contains_text?(interaction_text(&1), needle))
       end)
     end

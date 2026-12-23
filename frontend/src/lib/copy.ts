@@ -1,7 +1,6 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
 import {
   ProfileKey,
-  type AuthorEdit,
   type CreationTarget,
   type WorkProfile,
   type WorkStats,
@@ -263,15 +262,6 @@ export const WORKBENCH = {
 
   // 历史交付原件的阅读信息。
 
-  submittedEdit: (edit: AuthorEdit) => {
-    const body =
-      "edited_content" in edit
-        ? edit.edited_content
-        : edit.edited_items
-            .map((item, index) => `修改内容 ${index + 1}\n${item.body || "（删除分隔）"}`)
-            .join("\n\n");
-    return "【作者实际编辑内容】\n" + body;
-  },
   adoptionDefaultType: "创作稿件",
   adoptionDeliveredAt: (value: string) => `交付于 ${deliveryTime(value)}`,
   adoptionRevisionSource: (title?: string, deliveredAt?: string) =>
@@ -283,8 +273,6 @@ export const WORKBENCH = {
   fulfilled: "已有此结果",
   fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
   fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
-  discussionSource: (title: string) => `讨论《${title}》时提出，单独考虑`,
-  comparisonSource: (title: string) => `可对照《${title}》的另一稿`,
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
   adoptionDiscard: "舍弃",
   adoptionFormattingPreview: "排版预览（应用生成）",

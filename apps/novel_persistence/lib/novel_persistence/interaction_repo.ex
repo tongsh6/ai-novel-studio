@@ -1,7 +1,7 @@
 defmodule NovelPersistence.InteractionRepo do
   @moduledoc """
   工作台会话消息（`interactions` 表）的唯一读写边界。
-  保持与既有 SQLite `interactions.content`（JSON map）格式完全兼容。
+  以现役作者提交、正式裁决和原件投影契约读写，不维持废弃历史协议。
   """
 
   import Ecto.Query
@@ -9,21 +9,6 @@ defmodule NovelPersistence.InteractionRepo do
   alias NovelFoundation.ID
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
-
-  @doc "只取本作品实际重议提交，保留作者手改的来源与发生时点。"
-  def reconsideration_submissions(work_id) do
-    from(i in Interaction,
-      where: i.workspace_id == ^work_id and i.role == "user",
-      where:
-        fragment("json_extract(?, '$.submission.kind')", i.content) == "adoption_reconsideration",
-      select: {i.session_id, i.turn_id, i.content, i.inserted_at}
-    )
-    |> Repo.all()
-    |> Enum.reduce(%{}, fn {session, turn, data, at}, acc ->
-      content = Map.put(data, "submitted_at", DateTime.to_iso8601(at))
-      Map.update(acc, {work_id, session, turn}, content, fn _ -> :ambiguous end)
-    end)
-  end
 
   @doc "本会话曾向这份交付提交的手改。未发送的编辑和其它稿件不在查询范围内。"
   def content_edits(work, session, ref, source) do

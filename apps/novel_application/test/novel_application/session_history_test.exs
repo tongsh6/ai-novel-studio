@@ -781,7 +781,7 @@ defmodule NovelApplication.SessionHistoryTest do
     non_literary = %{
       input
       | characters: Enum.map(input.characters, &Map.put(&1, :updated_at, "later")),
-        rules: Enum.map(input.rules, &Map.merge(&1, %{reference_count: 10, updated_at: "later"})),
+        rules: Enum.map(input.rules, &Map.put(&1, :updated_at, "later")),
         outline: %{
           input.outline
           | chapters: [

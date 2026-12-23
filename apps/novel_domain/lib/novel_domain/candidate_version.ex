@@ -6,27 +6,13 @@ defmodule NovelDomain.CandidateVersion do
   alias NovelDomain.ProseCandidate
 
   defmodule Source do
-    @moduledoc "原件的交付身份，同时用于核对作者选择和持久回执。"
-    @enforce_keys [:ref, :session, :turn, :interaction]
-    defstruct [:ref, :session, :turn, :interaction]
+    @moduledoc "核实直接上一稿所需的交付身份。"
+    @enforce_keys [:ref, :session, :turn]
+    defstruct [:ref, :session, :turn]
   end
 
-  defmodule Edit do
-    @moduledoc "只有作者实际提交过的改句可以参与版本比较。"
-    @enforce_keys [:source, :request, :at, :text]
-    defstruct [:source, :request, :at, :text]
-  end
-
-  @character "character_seed"
-  @setting "world_setting"
   @prose "prose_fragment"
-  @profile "work_profile"
-  @create "create"
-  @edit_action "edit_then_accept"
-  @handoff "adoption_reconsideration"
-  @source_keys ~w(candidate_ref source_interaction_ref source_session_id source_turn_ref action_id action_type)
   @artifact_prefix "artifact:"
-  @interaction_prefix "interaction:"
 
   @enforce_keys [
     :source,
@@ -36,8 +22,7 @@ defmodule NovelDomain.CandidateVersion do
     :delivered,
     :text,
     :target,
-    :revision,
-    :request
+    :revision
   ]
   defstruct @enforce_keys
 
@@ -48,8 +33,7 @@ defmodule NovelDomain.CandidateVersion do
     %Source{
       ref: reference(entry["artifact_id"]),
       session: entry["source_session_id"],
-      turn: entry["source_turn_ref"],
-      interaction: entry["source_interaction_id"]
+      turn: entry["source_turn_ref"]
     }
   end
 
@@ -65,20 +49,9 @@ defmodule NovelDomain.CandidateVersion do
       delivered: entry["source_delivered_at"],
       text: text,
       target: target,
-      revision: revision,
-      request: request(entry["reconsideration_context"], source)
+      revision: revision
     }
   end
-
-  # 目标依据包含所有实际写入效果。新建人物的空别名与正式写口保持一致；
-  # 对既有人物，省略别名和显式清空是两种操作。
-  defp content(@character, payload) do
-    changes = if payload["mode"] == @create, do: new_character_fields(payload), else: payload
-    {:character, changes["summary"], Map.drop(changes, ~w(summary material_basis)), nil}
-  end
-
-  defp content(@setting, payload),
-    do: {:setting, payload["content"], Map.drop(payload, ~w(content material_basis)), nil}
 
   defp content(@prose, payload) do
     case ProseCandidate.revision_body(payload) do
@@ -96,10 +69,7 @@ defmodule NovelDomain.CandidateVersion do
     {:volume_plan, nil, plan["target_ref"], payload["revision_of"]}
   end
 
-  defp content(@profile, _), do: {:profile, nil, nil, nil}
   defp content(_, _), do: {:unreadable, nil, nil, nil}
-
-  def new_character_fields(attrs), do: Map.put_new(attrs, "aliases", [])
 
   defp revision(
          %{
@@ -117,57 +87,6 @@ defmodule NovelDomain.CandidateVersion do
   end
 
   defp revision(_), do: nil
-
-  defp request(
-         %{
-           "work_id" => work,
-           "session_id" => session,
-           "turn_ref" => turn,
-           "run_id" => run,
-           "source" => source
-         },
-         %Source{session: session, turn: turn}
-       ),
-       do: {{work, session, turn}, run, source}
-
-  defp request(_, _), do: nil
-
-  def submission(
-        {work, _, _} = key,
-        %{
-          "agent_run_id" => run,
-          "submission" => %{"kind" => @handoff, "source" => intent}
-        } = record
-      ) do
-    case intent do
-      %{
-        "work_id" => ^work,
-        "candidate_ref" => ref,
-        "source_session_id" => session,
-        "source_turn_ref" => turn,
-        "source_interaction_ref" => @interaction_prefix <> id
-      } ->
-        %Edit{
-          source: %Source{ref: ref, session: session, turn: turn, interaction: id},
-          request: {key, run, Map.take(intent, @source_keys)},
-          at: record["submitted_at"],
-          text: edited_text(intent)
-        }
-
-      _ ->
-        nil
-    end
-  end
-
-  def submission(_, _), do: nil
-
-  defp edited_text(%{
-         "action_type" => @edit_action,
-         "author_edit" => %{"edited_content" => text}
-       }),
-       do: text
-
-  defp edited_text(_), do: nil
 
   def revision_parent(
         %__MODULE__{
@@ -221,15 +140,6 @@ defmodule NovelDomain.CandidateVersion do
   end
 
   def revision_parent(_, _), do: nil
-
-  def carries?(
-        %__MODULE__{kind: kind, text: text, target: target},
-        %__MODULE__{kind: kind, text: prior, target: target, source: source},
-        %Edit{source: source, text: text}
-      )
-      when kind in [:character, :setting] and is_binary(text), do: text != prior
-
-  def carries?(_, _, _), do: false
 
   def description(version) do
     %{

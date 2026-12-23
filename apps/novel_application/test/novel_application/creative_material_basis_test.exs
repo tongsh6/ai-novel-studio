@@ -1591,7 +1591,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     {_, supplied} =
       request([
-        {"read_delivery", %{"candidate_ref" => "artifact:edit"}, "read_delivery/v1", first}
+        {"read_delivery", %{"candidate_ref" => "artifact:edit"}, "read_delivery/v2", first}
       ])
 
     attempt = %{
@@ -1645,7 +1645,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
 
     read =
-      {"read_delivery", %{"candidate_ref" => "artifact:pending-a"}, "read_delivery/v1", obs}
+      {"read_delivery", %{"candidate_ref" => "artifact:pending-a"}, "read_delivery/v2", obs}
 
     {unsupplied, supplied} = request([read])
 
@@ -1798,7 +1798,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     read = fn o ->
       {"read_delivery", %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
-       "read_delivery/v1", o}
+       "read_delivery/v2", o}
     end
 
     {_, partial} = request([read.(last)])
@@ -1897,7 +1897,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
 
     reads = [
-      {"read_delivery", %{"candidate_ref" => "artifact:old-candidate"}, "read_delivery/v1", obs},
+      {"read_delivery", %{"candidate_ref" => "artifact:old-candidate"}, "read_delivery/v2", obs},
       {"search_prose", %{"query" => "灯"}, "tools/v1", new_observation}
     ]
 
@@ -1976,7 +1976,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {_, actual2} =
       request(
         [
-          {"read_delivery", %{"candidate_ref" => "artifact:new-candidate"}, "read_delivery/v1",
+          {"read_delivery", %{"candidate_ref" => "artifact:new-candidate"}, "read_delivery/v2",
            obs2}
         ],
         [],

@@ -212,42 +212,6 @@ describe("AdoptionCards", () => {
     expect(reference).not.toContain("<button");
   });
 
-  it("可以展开上一个版本，讨论中顺带出现的想法单列", () => {
-    const parent = {
-      ...candidate,
-      title: "阿芦",
-      artifact_type: "character_seed",
-      payload: { summary: "她欠一笔旧债。", mode: "create" },
-    };
-    const source = {
-      artifact_ref: "artifact:" + parent.artifact_id,
-      title: parent.title,
-      source_delivered_at: parent.source_delivered_at,
-    };
-    const versions = ["替父还债。", "她欠的是一条命。"].map((summary, i) => ({
-      ...parent,
-      artifact_id: "draft-" + i,
-      payload: { summary, mode: "create" },
-      revision_source: source,
-    }));
-    const related = {
-      ...parent,
-      artifact_id: "other",
-      payload: { summary: "她会吹骨笛。", mode: "create" },
-      discussion_source: source,
-    };
-    const html = renderToStaticMarkup(
-      createElement(AdoptionCards, {
-        entries: [...versions, related],
-        draftSources: new Map([[source.artifact_ref, parent]]),
-      }),
-    );
-    expect(html).toContain("修订自《阿芦》");
-    expect(html).toContain("她欠一笔旧债。");
-    expect(html).toContain("讨论《阿芦》时提出，单独考虑");
-    expect(html).not.toContain("3 个版本");
-  });
-
   it("人物原稿卡只呈现原件，逐项决定留在对话中", () => {
     const old = AdoptionInboxEntrySchema.parse({
       ...candidate,

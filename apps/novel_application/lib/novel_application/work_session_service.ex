@@ -152,11 +152,7 @@ defmodule NovelApplication.WorkSessionService do
 
         WorkSessionRepo.create_active(%{
           work_id: work_id,
-          title: title,
-          summary: Map.get(attrs, "summary") || Map.get(attrs, :summary),
-          source_session_ref:
-            Map.get(attrs, "source_session_ref") || Map.get(attrs, :source_session_ref),
-          source_turn_ref: Map.get(attrs, "source_turn_ref") || Map.get(attrs, :source_turn_ref)
+          title: title
         })
     end
   end
@@ -189,23 +185,12 @@ defmodule NovelApplication.WorkSessionService do
       turn_id: row.turn_id,
       role: row.role,
       text: text,
-      author_adoption_intent: adoption_intent(content),
       agent_run_id: Map.get(content, "agent_run_id"),
       submission_id: Map.get(content, "submission_id"),
       turn_result: content["turn_result"],
       inserted_at: row.inserted_at
     }
   end
-
-  # Project the same committed source used by the author-submission gate.
-  # It is neither a fresh author instruction nor a new candidate.
-  defp adoption_intent(%{
-         "submission" => %{"kind" => "adoption_reconsideration", "source" => source}
-       })
-       when is_map(source),
-       do: Map.take(source, ~w(candidate_ref source_turn_ref action_id action_type author_edit))
-
-  defp adoption_intent(_), do: nil
 
   defp page_dto(page, limit, around_turn_id) do
     after_id =

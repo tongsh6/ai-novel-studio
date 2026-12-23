@@ -94,19 +94,15 @@ function DraftOrigin({
   sources?: ReadonlyMap<string, AdoptionInboxEntry>;
   compact?: boolean;
 }) {
-  const origin = entry.revision_source ?? entry.discussion_source ?? entry.comparison_source;
+  const origin = entry.revision_source;
   if (!origin) return null;
   const previous = sources?.get(origin.artifact_ref);
-  const sourceLabel = entry.revision_source
-    ? WORKBENCH.adoptionRevisionSource(
-        previous?.artifact_type === "prose_fragment"
-          ? label(previous, false, sources)
-          : origin.title,
-        origin.source_delivered_at,
-      )
-    : entry.discussion_source
-      ? WORKBENCH.discussionSource(origin.title || WORKBENCH.adoptionDefaultType)
-      : WORKBENCH.comparisonSource(origin.title || WORKBENCH.adoptionDefaultType);
+  const sourceLabel = WORKBENCH.adoptionRevisionSource(
+    previous?.artifact_type === "prose_fragment"
+      ? label(previous, false, sources)
+      : origin.title,
+    origin.source_delivered_at,
+  );
   if (!previous || compact) return <div className={styles.effect}>{sourceLabel}</div>;
   const text = originalText(previous);
   return (

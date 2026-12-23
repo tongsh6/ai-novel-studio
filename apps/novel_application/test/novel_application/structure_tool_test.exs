@@ -941,7 +941,7 @@ defmodule NovelApplication.StructureToolTest do
               "read_delivery",
               %{"candidate_ref" => "artifact:pending"},
               "candidate-read",
-              "read_delivery/v1"
+              "read_delivery/v2"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [

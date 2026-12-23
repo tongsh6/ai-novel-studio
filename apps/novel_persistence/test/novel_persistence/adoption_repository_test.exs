@@ -819,7 +819,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert base.content == original <> "\n\n" <> other
     [first, _second] = base.scenes
 
-    # A still pending manuscript selected this exact chapter before auto-recaps retired.
+    # A retired chapter basis cannot authorize a current write; require a fresh actual read.
     historical_fields = %{
       id: chapter_id,
       title: "渡口",
@@ -843,24 +843,6 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     fresh = %{prior | "version" => CreativeMaterialRepo.version("chapter", base)}
     assert :ok = CreativeMaterialRepo.verify(work.id, [fresh])
     assert {:error, :creative_material_stale} = CreativeMaterialRepo.verify(work.id, [prior])
-
-    now = NaiveDateTime.utc_now() |> NaiveDateTime.to_iso8601()
-
-    Repo.insert_all("chapter_summaries", [
-      %{
-        id: Ecto.UUID.bingenerate(),
-        work_id: work.id,
-        chapter_id: chapter_id,
-        status: "ACCEPTED",
-        summary_text: "旧摘要",
-        revision_base: base.source_hash,
-        inserted_at: now,
-        updated_at: now
-      }
-    ])
-
-    assert {:ok, ^base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
-    assert :ok = CreativeMaterialRepo.verify(work.id, [prior, fresh])
 
     assert {:ok, local} =
              ProseCandidate.build(

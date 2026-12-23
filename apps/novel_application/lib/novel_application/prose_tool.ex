@@ -267,7 +267,7 @@ defmodule NovelApplication.ProseTool do
              "source_turn_ref" => entry["source_turn_ref"],
              "source_tool_result_ref" => entry["source_tool_result_ref"]
            })
-           |> Map.merge(Map.take(entry, ~w(revision_source discussion_source comparison_source)))
+           |> Map.merge(Map.take(entry, ~w(revision_source)))
        })}
     end
   end

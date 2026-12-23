@@ -1,87 +1,28 @@
 defmodule NovelDomain.CandidateLineage do
   @moduledoc """
-  每份交付只跟随已核实或作者明确选择的上一稿。讨论起点、可比较原稿
-  不自动归组；沿采纳稿回查时只向前走，不访问旁支。
+  每份交付只关联已核实的真实直接上一稿；不凭同名、文字相同或时间推断关系。
   """
   alias NovelDomain.CandidateVersion, as: Version
-  alias NovelDomain.CandidateVersion.Edit
 
   @enforce_keys [:versions, :links]
   defstruct @enforce_keys
 
-  def build(versions, submissions) do
+  def build(versions) do
     by_ref = Map.new(versions, &{Version.ref(&1), &1})
-
-    edits =
-      for {key, record} <- submissions,
-          %Edit{} = edit <- [Version.submission(key, record)],
-          %Version{source: source} <- [by_ref[edit.source.ref]],
-          source == edit.source,
-          do: edit
-
-    requests = Map.new(edits, &{&1.request, &1})
-    by_text = edits |> Enum.reject(&is_nil(&1.text)) |> Enum.group_by(&edit_key/1)
 
     links =
       Map.new(versions, fn version ->
-        ref = Version.ref(version)
-        link = relation(version, by_ref, requests, by_text)
-        {ref, link}
+        {Version.ref(version), Version.revision_parent(version, by_ref)}
       end)
 
     %__MODULE__{versions: by_ref, links: links}
   end
 
-  defp edit_key(%Edit{request: {{_, session, _}, _, _}, text: text}), do: {session, text}
-
-  defp relation(version, versions, requests, by_text) do
-    cond do
-      parent = Version.revision_parent(version, versions) ->
-        {:revision_source, parent}
-
-      edit = requests[version.request] ->
-        parent = edit.source.ref
-
-        kind =
-          if Version.carries?(version, versions[parent], edit),
-            do: :revision_source,
-            else: :discussion_source
-
-        {kind, parent}
-
-      is_binary(version.text) ->
-        comparison(
-          version,
-          versions,
-          Map.get(by_text, {version.source.session, version.text}, [])
-        )
-
-      true ->
-        nil
-    end
-  end
-
-  # 追问后的新回合没有原重议授权，只能提示作者比较唯一吻合的手改。
-  defp comparison(version, versions, edits) do
-    matches =
-      for edit <- edits,
-          edit.at < version.delivered,
-          parent = edit.source.ref,
-          Version.carries?(version, versions[parent], edit),
-          uniq: true,
-          do: parent
-
-    case matches do
-      [parent] -> {:comparison_source, parent}
-      _ -> nil
-    end
-  end
-
   @doc "真实改稿链不会随作者选择单独考虑而变化。"
   def draft_origin(%__MODULE__{} = family, ref) do
     case family.links[ref] do
-      {:revision_source, parent} -> draft_origin(family, parent)
-      _ -> ref
+      nil -> ref
+      parent -> draft_origin(family, parent)
     end
   end
 
@@ -90,8 +31,8 @@ defmodule NovelDomain.CandidateLineage do
       nil ->
         entry
 
-      {kind, parent} ->
-        Map.put(entry, Atom.to_string(kind), Version.description(family.versions[parent]))
+      parent ->
+        Map.put(entry, "revision_source", Version.description(family.versions[parent]))
     end
   end
 

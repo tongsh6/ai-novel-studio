@@ -34,8 +34,6 @@ config :logger, level: :warning
 config :novel_agent, :provider, default: :stub
 config :novel_agent, :extra_providers, %{stub: NovelAgent.Provider.Stub}
 
-config :novel_application, sync_memory_reference_log: true
-
 # Sandbox 事务由各用例持有。用例在同一事务内显式领取和执行核对。
 config :novel_application, :review_dispatch, :manual
 

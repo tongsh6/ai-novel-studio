@@ -281,8 +281,6 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   discussion_only_reason: ReferenceReasonSchema.optional(),
   discussion_reason: z.string().optional(),
   revision_source: DraftSourceSchema.optional(),
-  discussion_source: DraftSourceSchema.optional(),
-  comparison_source: DraftSourceSchema.optional(),
   editable_chapter_title: z.string().optional(),
   edited_chapter_title: z.string().optional(),
   edited_content: z.string().optional(),

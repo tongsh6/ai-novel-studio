@@ -17,10 +17,7 @@ defmodule NovelPersistence.Schemas.WorkSession do
   schema "work_sessions" do
     field(:work_id, :binary_id)
     field(:title, :string)
-    field(:summary, :string)
     field(:status, :string, default: "ACTIVE")
-    field(:source_session_ref, :binary_id)
-    field(:source_turn_ref, :string)
     field(:last_opened_at, :utc_datetime_usec)
 
     timestamps(type: :utc_datetime_usec)
@@ -44,10 +41,7 @@ defmodule NovelPersistence.Schemas.WorkSession do
     |> cast(attrs, [
       :work_id,
       :title,
-      :summary,
       :status,
-      :source_session_ref,
-      :source_turn_ref,
       :last_opened_at
     ])
     |> put_default_last_opened_at()

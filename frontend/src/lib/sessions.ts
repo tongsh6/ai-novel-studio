@@ -6,18 +6,13 @@ import {
   type QuestionWait,
   AdoptionInboxEntrySchema,
   type AdoptionInboxEntry,
-  type AuthorEdit,
 } from "./schemas";
-import { WORKBENCH } from "./copy";
 
 export interface WorkSessionDto {
   id: string;
   work_id: string;
   title: string;
-  summary: string | null;
   status: "ACTIVE" | "EXITED" | "ARCHIVED";
-  source_session_ref: string | null;
-  source_turn_ref: string | null;
   last_opened_at: string | null;
   updated_at: string | null;
   inserted_at: string | null;
@@ -30,13 +25,6 @@ export interface SessionTranscriptEntry {
   role: "user" | "assistant" | "system";
   text: string;
   submission_id?: string | null;
-  author_adoption_intent?: {
-    candidate_ref: string;
-    source_turn_ref: string;
-    action_id: string;
-    action_type: "accept" | "edit_then_accept" | "discuss_candidate";
-    author_edit?: AuthorEdit;
-  } | null;
   agent_run_id?: string | null;
   turn_result: Record<string, unknown> | null;
   inserted_at?: string | null;
@@ -102,9 +90,6 @@ export interface ChatMessageFromTranscript {
 
 export interface CreateWorkSessionInput {
   title?: string;
-  summary?: string;
-  source_session_ref?: string;
-  source_turn_ref?: string;
 }
 
 function url(path: string): string {
@@ -252,9 +237,7 @@ export function transcriptToChatMessages(
       sessionId: entry.session_id ?? null,
       clientMessageId: entry.submission_id ?? undefined,
       role: entry.role as "user" | "assistant",
-      text: entry.author_adoption_intent?.author_edit
-        ? entry.text + "\n\n" + WORKBENCH.submittedEdit(entry.author_adoption_intent.author_edit)
-        : entry.text,
+      text: entry.text,
       turnId: entry.turn_id,
       turnResult: entry.turn_result ? parseIncomingTurnResult(entry.turn_result) : undefined,
     }));
