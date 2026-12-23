@@ -98,9 +98,7 @@ function DraftOrigin({
   if (!origin) return null;
   const previous = sources?.get(origin.artifact_ref);
   const sourceLabel = WORKBENCH.adoptionRevisionSource(
-    previous?.artifact_type === "prose_fragment"
-      ? label(previous, false, sources)
-      : origin.title,
+    previous?.artifact_type === "prose_fragment" ? label(previous, false, sources) : origin.title,
     origin.source_delivered_at,
   );
   if (!previous || compact) return <div className={styles.effect}>{sourceLabel}</div>;
