@@ -3011,7 +3011,7 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 
 <a id="bug-027"></a>
 
-- [ ] **BUG-027** 同一运行内补充「直接把现在这版完整稿交给我看」使实际内部试稿引用退出工具供给。真实《雾铃》内部多次修订并通过 read_delivery/v2 可读取，作者补充后 propose_prose 只允许 create、read_delivery 无 draft_ref；实际 reuse_draft 请求被 schema 拒绝，随后 read_delivery 的 draft_ref 被拒，误用 candidate_ref 又返回 candidate_revision_unavailable。模型最终直接创建并交稿，未写入正式作品；原样交付未核实。源码 SessionHistory.prose_exchanges 只取最后 user 消息之后的调用，故 steer 切断真实原内部稿资格；这不是本轮 v2 版本关系改动造成的新行为，且不因用户补充就证明旧稿应取得写权。待按真实作者目标保留读原文/原样交付与当前正式权限的边界核定最小修复，不为了特定模型做关键词解析或无条件恢复旧授权。暂不阻塞本轮现行机制退役核查。
+- [x] **BUG-027** 同一运行内补充「直接把现在这版完整稿交给我看」使实际内部试稿引用退出工具供给。真实《雾铃》内部多次修订并通过 read_delivery/v2 可读取，作者补充后 propose_prose 只允许 create、read_delivery 无 draft_ref；实际 reuse_draft 请求被 schema 拒绝，随后 read_delivery 的 draft_ref 被拒，误用 candidate_ref 又返回 candidate_revision_unavailable。模型最终直接创建并交稿，未写入正式作品；原样交付未核实。源码 SessionHistory.prose_exchanges 只取最后 user 消息之后的调用，故 steer 切断真实原内部稿资格；这不是本轮 v2 版本关系改动造成的新行为，且不因用户补充就证明旧稿应取得写权。待按真实作者目标保留读原文/原样交付与当前正式权限的边界核定最小修复，不为了特定模型做关键词解析或无条件恢复旧授权。暂不阻塞本轮现行机制退役核查。2026-12-23 第4轮已修复并真实桌面限域复验，见 [第4轮证据](#p1-governance-round4)。
 
 **下一步：统一研发数据库基线。** 隔离实际 schema 中现役16个 Ecto 实体 + 正文 FTS 与水位两张 SQL 实体（18个业务逻辑表）；5张先前空表与剩余11张旧追踪/摘要/五账及对账表均无现役生产路径，当前 schema 已收敛26个旧列。物理 schema 在干净基线中只保留实际消费者，保留现有位置唯一性、同书复合外键、FTS、作品提交维护和历史原件持久化。另核 canonical 表重复 work_id/workspace_id 与 Interaction 旧 workspace 命名（现在确有真实消费者，不是可直接删除的空字段），在基线内统一作品身份，不维持旧格式。历史 migration 由 Git 保留证据，现项目只需新建当前基线，产出与验证前核现有实际表/索引/约束及启动路径。实际 Dev/Stage 重建及真实作品数据归属仍单独确认；不擅自动真实数据或隐式执行。
 
@@ -3057,3 +3057,12 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - 真实 Mac Tauri/Splash 9次HTTP200。初次模型发普通问题误称已交稿，应用无原件/无写入选项，未写入；一次自然补充纠正后两份实际陈钟、阿鸣原稿完成，只交稿未写入。后续作者明确要求顺次正式确认，模型选择分别发题（不是预先整组登记 each）：第一题仅指陈钟原稿，确认后正式仅陈钟1条；第二题实际指阿鸣，停止创作后题关闭、阿鸣原稿仍可读且未写入，桌面显示陈钟已确认及停止反馈、下一条可发送。两个 canonical run completed/cancelled，15交互、36消息；实际历史和题均无旧 confirmation_order。真实逐项等待/补充/停止路径通过；同组一次登记 each 由上述直接后端集成测试覆盖，本轮不冒称原生双题预登记已证或模型首次理解正确。
 - BUG-028 已反查：既有直接测试明确区分 tool observation 与持久 unresolved 回执、混合成功/失败，历史真实未办不能直接删掉；问题在作者界面把内部未办错误当成要求作者立即补充，交第8轮以运行事实/实际作者问题和已提交结果收敛展示，不以强行过滤所有失败或字符串相似推断解决。未将当前元原则已允许的自然多轮修正当作故障。
 - 唯一库 quick_check=ok、FK检查空、checkpoint=[0,0,0]、无打开连接；隔离原生和后端、临时库/WAL/SHM、构建目录与 profile 已回收，4658/5769释放，原4657/5768/8000 PID保持。未实际迁移Dev/Stage、未push。下一轮核上下文、历史、取材、记忆、原稿生命周期的现役职责，并处理已有 BUG-027 真实引用资格缺口，不恢复旧摘要/库存/记忆空壳。
+
+<a id="p1-governance-round4"></a>
+
+**第四轮：上下文、历史材料、记忆与原稿生命周期（限域完成）。** 基线 `70445a1a`，代码 `8c8d7513`。反查 canonical 消息、RequestIR 实供窗口、实际决策和正式材料版本、内部稿复原、正文动态工具供给与归档写入。现役 memory_items 是作品正式档案规则/设定等实际记录，非旧自动记忆机制；MemoryItem 在归档服务、确认事务、前端查询和展示均有真实消费者。保留现役决策材料、formal_context_basis、正文检索与 watermark，不用空表或名称决定退役。旧 summary_memory、memory_snapshot、chapter_summary、context_inventory、context_compaction、long_term_memory 名称未见现役代码引用；未因此宣称完整历史记忆体系无缺陷，未来启用须重新核对替代关系和必要性。
+
+- BUG-027 的两个独立缺口：同一运行补充前的已闭合内部试稿被截掉；即使稿可恢复，普通正文目标为空时交稿工具整体被隐藏。试稿仅由同作品/会话/run/parent 下实际供应的原生 tool call、相邻真实成功 observation、原作者 source_ref/version 及当时实供消息前缀复原，不复制正文，不恢复旧写入资格。新轮修改仍核当前章位置/材料及实际版本；修正引用继续保持当前作者输入边界。无跨运行授权；不增加历史兼容逻辑。
+- 初次专项回归 116/117，剩余一项揭示动态工具供给的第二处缺口；修复后两条同目标与 steer 的原样合成稿回归、8 App 共692项测试、严格编译、架构无环、格式与 diff 检查均通过。没有为通过测试弱化业务断言。
+- 实际 Mac Tauri、本地 Splash，同一合成作品《雾铃》：内部试写后 read_delivery、reuse_draft 局部修订，seq16 保留真实内部稿 observation:call_adfe79de1de4f8d04e10a01ebee31a80_0；作者桌面补充 seq17 目标版本1→2，实际 seq19 回读418字符全文，seq20 reuse_draft/purpose=deliver 使用同一 draft_ref，seq21 交付 art_my086c6a_35。原样回读与实际交付 payload.body 逐字节相等（1226 bytes，SHA256 64e908c1b8a0507e6999db161c2c03cb4fc35d21e88fc24af9661f168e1b2e2e），真实桌面显示正文，正式 chapters/scenes/drafts 均0。模型后续仍问是否确认写入，作者明确只读故未确认并停止，运行 cancelled；请求确认本身不产生写入，保留为第8轮反馈边界旁路观察，不签收模型遵循性。实窗证据 artifacts/slice-verify/governance-r4-20261223-01/result.json、llm/app 日志。
+- 唯一授权空库 quick_check=ok、FK空、WAL checkpoint=[0,0,0]、无打开连接，隔离原生和后端、临时库/WAL/SHM、构建目录与桌面 profile 已回收；4658/5769释放、4657/5768/8000原PID保持。实际Dev/Stage未动、未push。下一轮反查领域实体与状态是否有概念重复、状态无生产者/消费者或与现役业务冲突；不以表空/代码量作为删除依据。
