@@ -6,6 +6,33 @@ import {
   type WorkDecisionReceipt,
 } from "./schemas";
 
+import type { ChatMessageFromTranscript } from "./sessions";
+
+// 运行过程中的失败可能被助手自行纠正。仅折叠未保存提示，不改变实际回执或问题。
+export function decisionReceiptsForTimeline(
+  messages: ChatMessageFromTranscript[],
+  activeRun: string | null,
+): Map<string, WorkDecisionReceipt[]> {
+  const result = new Map<string, WorkDecisionReceipt[]>();
+  const reported = new Set<string>();
+  for (const message of [...messages].reverse()) {
+    const receipts = message.turnResult?.work_decisions;
+    if (!receipts?.length) continue;
+    const run = message.turnResult?.agent_run?.run_id;
+    const key = run ?? message.turnId ?? message.interactionId;
+    result.set(
+      message.interactionId,
+      receipts.filter((receipt) => {
+        if (receipt.outcome !== "unresolved") return true;
+        if ((run && run === activeRun) || reported.has(key)) return false;
+        reported.add(key);
+        return true;
+      }),
+    );
+  }
+  return result;
+}
+
 // 草稿保留编辑基线。决定被改过时只允许核对，不替作者改投新版本。
 export class DecisionEdit {
   readonly action: WorkDecisionAction;

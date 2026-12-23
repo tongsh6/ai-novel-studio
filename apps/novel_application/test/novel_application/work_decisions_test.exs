@@ -1782,7 +1782,16 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert_receive {:turn_result, %{"turn_id" => ^turn, "status" => "completed"}}, 5000
     assert {:ok, view} = WorkSessionService.show(work, s)
-    assert Enum.any?(view.transcript, &(&1.text == "我再核对一下。"))
+
+    assert Enum.any?(view.transcript, fn row ->
+             row.text == "我再核对一下。" and
+               get_in(row.turn_result, ["assistant_message", "presentation"]) == "process"
+           end)
+
+    assert Enum.any?(view.transcript, fn row ->
+             row.turn_id == turn and row.turn_result["status"] == "completed" and
+               is_nil(get_in(row.turn_result, ["assistant_message", "presentation"]))
+           end)
 
     receipts =
       for row <- view.transcript,

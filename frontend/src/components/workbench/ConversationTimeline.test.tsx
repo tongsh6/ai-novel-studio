@@ -322,3 +322,31 @@ describe("ConversationTimeline source handoff", () => {
     expect(unknown).toContain("梳理创作进度");
   });
 });
+
+describe("作者可见过程与正式回复", () => {
+  it("仅将实际工具批次中的公开过程折叠，最终回复不折叠且历史仍保留原文", () => {
+    const process = row("process", "正在核对旧稿");
+    process.turnResult!.assistant_message.presentation = "process";
+    const final = row("final", "这一章已经写好了");
+    final.turnResult!.status = "completed";
+    const live = render([process], []);
+    expect(live).toContain("<details");
+    expect(live).toContain("open=");
+    expect(live).toContain("正在核对旧稿");
+    const done = render([process, final], [], { isRunning: false, runtimeRunId: null });
+    expect(done).toContain("创作过程");
+    expect(done).toContain("正在核对旧稿");
+    expect(done).not.toContain("open=");
+    expect(done.indexOf("这一章已经写好了")).toBeGreaterThan(done.indexOf("</details>"));
+  });
+  it("只含内部失败回执的消息在执行中不产生空通知，正常回复仍保留", () => {
+    const message = row("failure", "");
+    message.turnResult!.work_decisions = [{ outcome: "unresolved", reason: "no_selection" }];
+    const final = row("final", "我继续写");
+    expect(render([message, final], [])).not.toContain("discussion-interaction-failure");
+    expect(render([message, final], [])).toContain("我继续写");
+    expect(render([message, final], [], { isRunning: false })).toContain(
+      "discussion-interaction-failure",
+    );
+  });
+});

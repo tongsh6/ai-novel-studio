@@ -487,6 +487,7 @@ export const TurnResultSchema = z
     assistant_message: z.object({
       text: z.string(),
       provider_call_ref: z.string().min(1).optional(),
+      presentation: z.literal("process").optional(),
     }),
     available_actions: z
       .array(

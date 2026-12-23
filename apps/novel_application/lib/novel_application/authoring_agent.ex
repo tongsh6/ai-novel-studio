@@ -1395,6 +1395,7 @@ defmodule NovelApplication.AuthoringAgent do
           phase: "thinking",
           assistant_text: if(has_narration, do: content, else: ""),
           provider_call_ref: if(has_narration, do: provider_run.provider_call_ref),
+          presentation: if(has_narration, do: "process"),
           artifacts: artifacts
         })
         |> WorkDecisionBatch.attach(batch)
@@ -1877,6 +1878,11 @@ defmodule NovelApplication.AuthoringAgent do
     |> broadcast_run_state()
   end
 
+  defp put_assistant_field(message, key, value) when is_binary(value) and value != "",
+    do: Map.put(message, key, value)
+
+  defp put_assistant_field(message, _key, _value), do: message
+
   defp build_turn_result(state, opts) do
     artifacts = Map.get(opts, :artifacts, [])
 
@@ -1886,13 +1892,9 @@ defmodule NovelApplication.AuthoringAgent do
       "phase" => opts.phase,
       "status" => opts.status,
       "assistant_message" =>
-        case Map.get(opts, :provider_call_ref) do
-          ref when is_binary(ref) and ref != "" ->
-            %{"text" => opts.assistant_text, "provider_call_ref" => ref}
-
-          _ ->
-            %{"text" => opts.assistant_text}
-        end,
+        %{"text" => opts.assistant_text}
+        |> put_assistant_field("provider_call_ref", Map.get(opts, :provider_call_ref))
+        |> put_assistant_field("presentation", Map.get(opts, :presentation)),
       "available_actions" => Map.get(opts, :available_actions, []),
       "adoption_state" => %{
         "pending" => artifacts,

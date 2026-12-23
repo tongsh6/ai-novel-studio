@@ -12,6 +12,7 @@ import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import type { ChatMessageFromTranscript, WorkCreationOverview } from "../../lib/sessions";
 import { WORKBENCH } from "../../lib/copy";
+import { decisionReceiptsForTimeline } from "../../lib/workDecisions";
 import { AdoptionCards } from "../shared/AdoptionCards";
 import { MarkdownText } from "../shared/MarkdownText";
 import { Banner, Button, EmptyState } from "../ui";
@@ -129,6 +130,12 @@ export function ConversationTimeline({
         ? []
         : narrativePreviews(sessionId, runtimeRunId, isRunning, runtimeEvents, messages),
     [readOnlySession, sessionId, runtimeRunId, isRunning, runtimeEvents, messages],
+  );
+
+  const receiptsByMessage = useMemo(
+    () =>
+      decisionReceiptsForTimeline(messages, !readOnlySession && isRunning ? runtimeRunId : null),
+    [messages, readOnlySession, isRunning, runtimeRunId],
   );
 
   const searchMessageId = aroundTurnId
@@ -258,6 +265,16 @@ export function ConversationTimeline({
           if (!readOnlySession && !inConversation(msg, interruptedRunId ?? runtimeRunId, reply))
             return null;
           const entries = entriesFor(msg.interactionId);
+          const receipts = receiptsByMessage.get(msg.interactionId) ?? [];
+          const process = msg.turnResult?.assistant_message.presentation === "process";
+          if (
+            msg.turnResult?.work_decisions?.length &&
+            !receipts.length &&
+            !msg.text &&
+            !question &&
+            !entries.length
+          )
+            return null;
           if (
             !readOnlySession &&
             inQuestion &&
@@ -285,13 +302,28 @@ export function ConversationTimeline({
                       ? WORKBENCH.creationSystemNotice
                       : WORKBENCH.creationAssistantLabel}
                 </div>
-                {msg.text !== "" && (
-                  <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
-                    <MarkdownText text={msg.text} />
-                  </div>
-                )}
-                {decisions && msg.turnResult?.work_decisions && (
-                  <WorkDecisions controller={decisions} receipts={msg.turnResult.work_decisions} />
+                {msg.text !== "" &&
+                  (process ? (
+                    <details
+                      className={styles.reviewContext}
+                      open={
+                        isRunning &&
+                        !readOnlySession &&
+                        msg.turnResult?.agent_run?.run_id === runtimeRunId
+                      }
+                    >
+                      <summary>{WORKBENCH.creationProcessLabel}</summary>
+                      <div className={styles.assistantBody}>
+                        <MarkdownText text={msg.text} />
+                      </div>
+                    </details>
+                  ) : (
+                    <div className={msg.role === "user" ? styles.userBubble : styles.assistantBody}>
+                      <MarkdownText text={msg.text} />
+                    </div>
+                  ))}
+                {decisions && receipts.length > 0 && (
+                  <WorkDecisions controller={decisions} receipts={receipts} />
                 )}
                 {question?.status === "answered" && (
                   <div className={styles.role}>{WORKBENCH.authorQuestionAnswered}</div>

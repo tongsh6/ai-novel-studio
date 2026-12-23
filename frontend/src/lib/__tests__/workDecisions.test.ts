@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { evidenceValue } from "../candidateDecision";
-import { DecisionEdit, DecisionLookup, WorkDecisionBook } from "../workDecisions";
+import {
+  DecisionEdit,
+  DecisionLookup,
+  WorkDecisionBook,
+  decisionReceiptsForTimeline,
+} from "../workDecisions";
 import { WorkDecisionSchema, WorkDecisionReceiptSchema } from "../schemas";
 
 const saved = {
@@ -146,5 +151,39 @@ describe("作品取舍", () => {
       reason: "invalid_decision_input",
     });
     expect(new WorkDecisionBook([current]).forMessage([error])[0].status).toBe("unresolved");
+  });
+});
+
+describe("作者时间线", () => {
+  it("运行期间不催作者纠正内部失败，结束后按运行显示一次提示并保留成功回执", () => {
+    const rejected = WorkDecisionReceiptSchema.parse({
+      outcome: "unresolved",
+      reason: "no_selection",
+    });
+    const make = (
+      interactionId: string,
+      run_id: string,
+      work_decisions: import("../schemas").WorkDecisionReceipt[],
+    ) =>
+      ({
+        role: "assistant",
+        interactionId,
+        text: "",
+        turnResult: { agent_run: { run_id }, work_decisions },
+      }) as unknown as import("../sessions").ChatMessageFromTranscript;
+    const messages = [
+      make("old", "older", [rejected]),
+      make("a", "current", [rejected]),
+      make("b", "current", [receipt, rejected, rejected]),
+    ];
+    const running = decisionReceiptsForTimeline(messages, "current");
+    expect(running.get("a")).toEqual([]);
+    expect(running.get("b")).toEqual([receipt]);
+    expect(running.get("old")).toEqual([rejected]);
+    const completed = decisionReceiptsForTimeline(messages, null);
+    expect(completed.get("a")).toEqual([]);
+    expect(completed.get("b")).toEqual([receipt, rejected]);
+    expect(completed.get("old")).toEqual([rejected]);
+    expect(messages[2].turnResult?.work_decisions).toEqual([receipt, rejected, rejected]);
   });
 });

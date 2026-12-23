@@ -1,10 +1,5 @@
 // 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
-import {
-  ProfileKey,
-  type CreationTarget,
-  type WorkProfile,
-  type WorkStats,
-} from "./schemas";
+import { ProfileKey, type CreationTarget, type WorkProfile, type WorkStats } from "./schemas";
 
 export function profileValue(field: string, value: unknown): string | null {
   const text = typeof value === "number" ? value.toLocaleString("zh-CN") : value;
@@ -132,6 +127,7 @@ export const WORKBENCH = {
   discussionRegionLabel: "会话消息",
   creationAssistantLabel: "创作助手",
   creationWorkingLabel: "创作助手 · 处理中",
+  creationProcessLabel: "创作过程",
   creationStop: "停止",
   creationStopping: "正在停止",
   creationStopLabel: "停止创作",
@@ -638,7 +634,7 @@ export const WORK_DECISIONS = {
   changed: "后来已调整",
   withdrawn: "已撤销",
   unknown: "当前状态待核实",
-  unresolved: "这项取舍还没有记下，请再明确一下原话或范围。",
+  unresolved: "本轮有取舍未保存。",
   loading: "正在读取本书的取舍…",
   failed: "暂时无法读取本书的取舍。",
   original: "查看原话",
