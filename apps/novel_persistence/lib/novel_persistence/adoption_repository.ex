@@ -184,6 +184,64 @@ defmodule NovelPersistence.AdoptionRepository do
     end)
   end
 
+  @doc "Read-only qualification for one actual delivery at the decision point. Never refresh its evidence."
+  def confirmation_entry(work, entry) do
+    entry =
+      Map.put_new_lazy(entry, "eligible_effects", fn ->
+        AuthorActionInput.content_actions(entry)
+      end)
+
+    if Enum.any?(
+         entry["eligible_effects"],
+         &(&1["action_type"] == "accept" and &1["enabled"] == true and
+             is_nil(&1["discussion_reason"]))
+       ) do
+      case qualification(work, entry) do
+        :ok -> entry
+        {:error, reason} -> require_review(entry, qualification_reason(reason))
+      end
+    else
+      entry
+    end
+  end
+
+  defp qualification(work, %{"artifact_type" => "prose_fragment", "payload" => payload}) do
+    with :ok <- require_reservation(work, payload["reservation_ref"]),
+         do: ProseRepository.confirmation_qualification(work, payload)
+  end
+
+  defp qualification(work, %{"artifact_type" => "outline", "payload" => payload}) do
+    with {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(work),
+         {:ok, _} <- OutlineProposal.replay(snapshot, payload),
+         do: :ok
+  end
+
+  defp qualification(work, %{"artifact_type" => "structure", "payload" => payload}) do
+    with {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
+         {:ok, _} <- StructureProposal.replay(snapshot, payload),
+         do: :ok
+  end
+
+  defp qualification(work, %{"artifact_type" => type, "payload" => payload})
+       when type in ["character_seed", "world_setting"] do
+    CreativeMaterialRepo.verify(work, payload["material_basis"])
+  end
+
+  defp qualification(work, %{"artifact_type" => "work_profile"} = entry) do
+    expected = get_in(entry, ["formal_context_basis", "versions", "profile"])
+
+    if is_binary(expected) and
+         CreativeMaterialRepo.version("profile", WorkArchiveRepo.profile(work)) == expected,
+       do: :ok,
+       else: {:error, :work_profile_review_required}
+  end
+
+  defp qualification(_, _), do: {:error, :adoption_action_unavailable}
+
+  defp qualification_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp qualification_reason({reason, _}) when is_atom(reason), do: Atom.to_string(reason)
+  defp qualification_reason(_), do: "candidate_execution_unqualified"
+
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
     # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。

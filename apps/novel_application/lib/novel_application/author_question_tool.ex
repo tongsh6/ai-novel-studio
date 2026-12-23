@@ -126,12 +126,22 @@ defmodule NovelApplication.AuthorQuestionTool do
                  false
              end
            end) do
-      selected = Enum.map(refs, &entries[&1])
+      selected =
+        Enum.map(refs, &AdoptionRepository.confirmation_entry(context.work_id, entries[&1]))
 
-      case formal_questions(mode, selected, args["question"], call_id) do
+      {eligible, blocked} = Enum.split_with(selected, &confirmable?/1)
+      unavailable = Enum.map(blocked, &unavailable_delivery/1)
+      eligible_refs = Enum.map(eligible, &("artifact:" <> &1["artifact_id"]))
+
+      case if(eligible != [] and (mode == "each" or blocked == []),
+             do: formal_questions(mode, eligible, args["question"], call_id),
+             else: :error
+           ) do
         {:ok, questions} ->
           questions =
-            questions |> Enum.map(&Map.merge(link, &1)) |> ordered_confirmation(mode, refs)
+            questions
+            |> Enum.map(&Map.merge(link, &1))
+            |> ordered_confirmation(mode, eligible_refs)
 
           first = hd(questions)["question_ref"]
 
@@ -145,11 +155,12 @@ defmodule NovelApplication.AuthorQuestionTool do
               content: %{
                 "tool" => @name,
                 "question_ref" => first,
-                "material_refs" => refs,
+                "material_refs" => eligible_refs,
+                "unavailable_deliveries" => unavailable,
                 "status" => "open",
                 "summary" =>
                   if(mode == "each",
-                    do: "原件已备齐，逐项确认，每项独立生效。",
+                    do: "可执行原件逐项确认，每项独立生效。不可执行原件保留，可继续讨论；不要自动换绑或舍弃。",
                     else: "原件可比较，选择的原件才执行；其余不自动舍弃。"
                   )
               }
@@ -158,11 +169,32 @@ defmodule NovelApplication.AuthorQuestionTool do
           |> QuestionWait.attach(args["after_answer"], [])
 
         _ ->
-          material_error()
+          if unavailable == [],
+            do: material_error(),
+            else:
+              {:error, :question_material_unavailable,
+               "原件当前不能按原依据正式写入；保留原件，先核实具体失效范围：" <> Jason.encode!(unavailable)}
       end
     else
       _ -> material_error()
     end
+  end
+
+  defp confirmable?(entry),
+    do:
+      Enum.any?(
+        entry["eligible_effects"] || [],
+        &(&1["action_type"] == "accept" and &1["enabled"] == true and
+            is_nil(&1["discussion_reason"]))
+      )
+
+  defp unavailable_delivery(entry) do
+    reason = Enum.find_value(entry["eligible_effects"] || [], & &1["discussion_reason"])
+
+    %{
+      "artifact_ref" => "artifact:" <> entry["artifact_id"],
+      "reason" => reason || entry["discussion_only_reason"] || "candidate_execution_unqualified"
+    }
   end
 
   defp formal_questions("each", entries, _question, call_id) do
@@ -267,22 +299,25 @@ defmodule NovelApplication.AuthorQuestionTool do
   def visible_confirmation(_), do: nil
 
   # 一次交稿只有一个真实工具回执。登记、等待和交付由同一会话事务提交。
-  def confirm_delivery(%{artifact: art} = result, mode, {question, ref}) do
+  def confirm_delivery(%{artifact: art} = result, work, mode, {question, ref}) do
     with true <- get_in(art, ["payload", "revision_of", "artifact_ref"]) == ref,
-         %{question: %{}} = delivery <- confirm_delivery(result, mode, nil) do
+         %{question: %{}} = delivery <- confirm_delivery(result, work, mode, nil) do
       delivery
       |> Map.put(:resolutions, [
         %{"question_ref" => question, "status" => "closed", "close_reason" => "superseded"}
       ])
       |> put_in([:observation, :content, "superseded_question_ref"], question)
     else
+      %{observation: _} = withheld -> withheld
       _ -> {:error, :confirmation_unavailable}
     end
   end
 
-  def confirm_delivery(%{artifact: art} = result, mode, nil) do
+  def confirm_delivery(%{artifact: art} = result, work, mode, nil) do
+    qualified = AdoptionRepository.confirmation_entry(work, art)
+
     with {:ok, [%{"question_ref" => ref} = question]} <-
-           formal_questions("each", [art], nil, art["source_tool_result_ref"]) do
+           formal_questions("each", [qualified], nil, art["source_tool_result_ref"]) do
       result
       |> Map.put(:question, question)
       |> QuestionWait.attach(mode, [])
@@ -297,7 +332,17 @@ defmodule NovelApplication.AuthorQuestionTool do
         })
       )
     else
-      _ -> {:error, :confirmation_unavailable}
+      _ ->
+        update_in(
+          result,
+          [:observation, :content],
+          &Map.merge(&1, %{
+            "confirmation" => "unavailable",
+            "unavailable_deliveries" => [unavailable_delivery(qualified)],
+            "production_write_performed" => false,
+            "summary" => "原件已交付，但实际依据或目标不再适用。保留原件，未登记正式写入确认题。"
+          })
+        )
     end
   end
 

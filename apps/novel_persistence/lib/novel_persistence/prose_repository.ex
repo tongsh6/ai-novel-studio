@@ -6,7 +6,15 @@ defmodule NovelPersistence.ProseRepository do
 
   import Ecto.Query
 
-  alias NovelDomain.{ProseCandidate, ProseCreation, ProseDocument, ProseRevision, ProseText}
+  alias NovelDomain.{
+    ProseCandidate,
+    ProseCreation,
+    ProseDocument,
+    ProseRevision,
+    ProseText,
+    StructureProposal
+  }
+
   alias NovelFoundation.Enums.StructureStatus
   alias NovelPersistence.{CreativeMaterialRepo, ReadingProjectionRepo, Repo, WorkStructureRepo}
   alias NovelPersistence.Schemas.{Chapter, Draft}
@@ -14,9 +22,7 @@ defmodule NovelPersistence.ProseRepository do
   def adopt(work_id, payload, status) do
     mode = payload["mode"]
 
-    with true <- ProseCandidate.qualified?(payload) || {:error, :invalid_prose_candidate},
-         :ok <- ReadingProjectionRepo.verify_prose_position(work_id, payload["position_basis"]),
-         :ok <- CreativeMaterialRepo.verify(work_id, payload["material_basis"]),
+    with :ok <- verify_context(work_id, payload),
          {:ok, structure_effect} <- prepare_prose_write(work_id, payload, mode),
          {:ok, chapter} <- resolve_prose_chapter(work_id, payload),
          {:ok, before} <- ReadingProjectionRepo.chapter_content(chapter.id, work_id),
@@ -36,6 +42,40 @@ defmodule NovelPersistence.ProseRepository do
          source_hash: after_commit.source_hash
        }}
     end
+  end
+
+  @doc "Check the current original targets and evidence without mounting or writing anything."
+  def confirmation_qualification(work, payload) do
+    with :ok <- verify_context(work, payload) do
+      case payload["mode"] do
+        "create" ->
+          with {:ok, state} <- creation_base(work, payload),
+               {:ok, planned} <- replay_structure(state, payload["structure"]),
+               :ok <- ProseCreation.verify_target(planned, payload) do
+            :ok
+          end
+
+        mode ->
+          with {:ok, before} <- ReadingProjectionRepo.chapter_content(payload["chapter_id"], work),
+               do: validate_prose_base(payload, before, mode)
+      end
+    end
+  end
+
+  defp verify_context(work, payload) do
+    with true <- ProseCandidate.qualified?(payload) || {:error, :invalid_prose_candidate},
+         :ok <- ReadingProjectionRepo.verify_prose_position(work, payload["position_basis"]),
+         do: CreativeMaterialRepo.verify(work, payload["material_basis"])
+  end
+
+  defp replay_structure(state, nil), do: {:ok, state}
+
+  defp replay_structure(state, payload) do
+    with true <-
+           StructureProposal.qualified_candidate?(payload) ||
+             {:error, :invalid_structure_candidate},
+         {:ok, plan} <- StructureProposal.replay(state, payload),
+         do: {:ok, plan.next}
   end
 
   @doc "Exact reachable chapter/scene identities with current accepted drafts."
@@ -217,6 +257,17 @@ defmodule NovelPersistence.ProseRepository do
   end
 
   defp prepare_prose_write(work_id, payload, "create") do
+    with {:ok, _} <- creation_base(work_id, payload),
+         {:ok, structural} <- apply_structure(work_id, payload["structure"]),
+         {:ok, actual} <- WorkStructureRepo.slot_snapshot(work_id),
+         :ok <- ProseCreation.verify_target(actual, payload) do
+      {:ok, structural}
+    end
+  end
+
+  defp prepare_prose_write(_, _, _mode), do: {:ok, nil}
+
+  defp creation_base(work_id, payload) do
     with {:ok, state} <- WorkStructureRepo.slot_snapshot(work_id),
          {:ok, prior} <- prior_prose(state, payload["chapter_id"]),
          :ok <-
@@ -226,15 +277,10 @@ defmodule NovelPersistence.ProseRepository do
              payload["scene_id"],
              payload["base_hash"],
              prior
-           ),
-         {:ok, structural} <- apply_structure(work_id, payload["structure"]),
-         {:ok, actual} <- WorkStructureRepo.slot_snapshot(work_id),
-         :ok <- ProseCreation.verify_target(actual, payload) do
-      {:ok, structural}
+           ) do
+      {:ok, state}
     end
   end
-
-  defp prepare_prose_write(_, _, _mode), do: {:ok, nil}
 
   defp prior_prose(state, chapter_id) do
     if Enum.any?(state.chapters, &(&1.id == chapter_id)),

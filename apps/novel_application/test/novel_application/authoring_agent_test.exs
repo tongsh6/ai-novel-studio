@@ -458,6 +458,158 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert WorkArchiveService.profile(work.id).planned_volumes == 3
   end
 
+  for timing <- [:before_question, :after_question] do
+    test "each isolates a changed actual rule dependency #{timing}", %{work: work} do
+      verify_independent_delivery_qualification(work, unquote(timing))
+    end
+  end
+
+  defp verify_independent_delivery_qualification(work, timing) do
+    alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkArchiveRepo}
+    original = "渡口每逢月末停船。"
+    base = %{"category" => "world_rule", "content" => original, "material_basis" => []}
+    assert {:ok, _} = adopt_fixture(work.id, %{artifact_type: "world_setting", payload: base})
+    [anchor] = WorkArchiveRepo.rules(work.id)
+
+    basis = %{
+      "kind" => "rules",
+      "ref" => "memory:" <> anchor.id,
+      "version" => CreativeMaterialRepo.version("memory", anchor)
+    }
+
+    replacement = %{"basis" => basis, "before" => original, "version" => anchor.version}
+
+    change_anchor = fn ->
+      revised = Map.merge(base, %{"content" => "渡口每逢月末照常开船。", "replacement" => replacement})
+
+      assert {:ok, _} =
+               adopt_fixture(work.id, %{artifact_type: "world_setting", payload: revised})
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "dependent-rule" in ids ->
+            refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
+            assert length(refs) == 2
+            if timing == :before_question, do: change_anchor.()
+
+            [
+              immediate(ask_call("verify-each", "分别确认人物和渡口规则"), "finish")
+              |> update_in(
+                [:arguments],
+                &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
+              )
+            ]
+
+          "read-anchor" in ids ->
+            spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
+            [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
+
+            [
+              %{
+                id: "independent-person",
+                name: "propose_character",
+                arguments: %{
+                  "profile_for" => "new",
+                  "name" => "陈九",
+                  "role" => "药商",
+                  "used_materials" => [],
+                  "request_confirmation" => false
+                }
+              },
+              %{
+                id: "dependent-rule",
+                name: "propose_world_setting",
+                arguments: %{
+                  "category" => "world_rule",
+                  "title" => "停船补充",
+                  "content" => "停船时行人走石桥。",
+                  "used_materials" => [key],
+                  "request_confirmation" => false
+                }
+              }
+            ]
+
+          true ->
+            [
+              %{
+                id: "read-anchor",
+                name: "read_archive",
+                arguments: %{"facet" => "rules"}
+              }
+            ]
+        end
+
+      {:ok, %{content: "", tool_calls: calls}}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               text: "拟一个独立人物，并根据已定的渡口规则补一条规则。分别给我确认。"
+             })
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => person}}, 5000
+
+    rule_q =
+      if timing == :after_question do
+        assert_receive {:turn_result, %{"author_question" => rule_q}}, 5000
+        rule_q
+      end
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
+
+    pending = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+    independent = Enum.find(pending, &(&1["artifact_type"] == "character_seed"))
+    dependent = Enum.find(pending, &(&1["artifact_type"] == "world_setting"))
+    assert person["material_refs"] == ["artifact:" <> independent["artifact_id"]]
+    assert [actual_basis] = dependent["payload"]["material_basis"]
+    assert actual_basis["ref"] == basis["ref"]
+    assert actual_basis["version"] == basis["version"]
+
+    answer = fn q, turn, index ->
+      option = Enum.at(q["options"], index)
+
+      AuthoringAgent.answer_question(
+        started.run_id,
+        Map.merge(reply_to(q, turn, option["label"]), %{
+          action_id: "choice:#{q["question_ref"]}:#{index + 1}",
+          candidate_ref: option["value"]
+        }),
+        scope
+      )
+    end
+
+    assert {:ok, _} = answer.(person, "independent-confirmed", 0)
+    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+
+    if timing == :after_question do
+      change_anchor.()
+      assert {:error, :creative_material_stale} = answer.(rule_q, "stale-dependent", 0)
+      assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+      assert {:ok, _} = answer.(rule_q, "discuss-dependent", 1)
+    end
+
+    await_idle(scope)
+    assert [%{content: "渡口每逢月末照常开船。"}] = WorkArchiveRepo.rules(work.id)
+    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+
+    assert [remaining] =
+             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+    assert remaining["artifact_id"] == dependent["artifact_id"]
+    assert remaining["payload"]["material_basis"] == dependent["payload"]["material_basis"]
+
+    if timing == :before_question do
+      assert SessionHistory.load_messages(work.id, started.session_id) |> Jason.encode!() =~
+               "creative_material_stale"
+    end
+  end
+
   test "choose_one binds actual alternatives and writes only the selected one", %{work: work} do
     Stub.set_handler(fn ir ->
       if "alternative-b" in NovelCommon.RequestIR.call_ids(ir.messages) do

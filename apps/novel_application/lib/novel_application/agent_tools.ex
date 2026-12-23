@@ -1171,7 +1171,7 @@ defmodule NovelApplication.AgentTools do
              (free or not is_nil(replacement)),
          %{artifact: %{}} = result <- deliver.(),
          %{question: %{}} = delivery <-
-           AuthorQuestionTool.confirm_delivery(result, mode, replacement) do
+           AuthorQuestionTool.confirm_delivery(result, context.work_id, mode, replacement) do
       delivery
     else
       %{observation: _} = error ->
