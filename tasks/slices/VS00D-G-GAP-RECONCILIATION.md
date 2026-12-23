@@ -2983,4 +2983,17 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 
 - 518项后端直接回归（64/41/55/319/39）、迁移格式、架构无环均通过；此轮只变更物理 schema，不重跑模型或前端验收。测试用唯一库结束前 `quick_check=ok`、FK=[]、checkpoint=[0,0,0]、lsof 无打开连接；库、附属文件、目录回收，4658/5769 idle，原 4657/5768/8000 PID 保持。常驻库只读复核49条 migration、七表仍存在且均为0；未执行实际迁移、未停止原服务、未建工作树、不 push。
 
-**当前状态**：迁移代码验证完成，等待作者对常驻库执行范围的独立授权，不将隔离测试成功冒称作者库已物理退役；其余非空历史追踪、旧章依据和字段待按真实职责反查。
+**当前状态**：迁移代码验证完成；作者 20:31 明确暂缓常驻库执行，继续核查其他遗留。不得启动会隐式执行该迁移的 release，不将隔离测试成功冒称作者库已物理退役。
+
+<a id="p1-retirement-storage-followup-20261223"></a>
+
+**20:33 续审：以实际职责而非数据量裁决。** 基线 `2c747cee`。Mac 常驻库 mode=ro/query_only，聚合计数、身份关联、现役源码/历史治理/日志元数据交叉核对，不修改作者内容，不建库、不跑模型。以下为核查建议，非删除授权。
+
+- `memory_reference_logs` 56 条，12-03 至12-06；旧 ID 存为16字节 UUID、现 memory ID 为36字符，直接 SQL 比对错误显示零；按真实 UUID 归一后56条均关联19个现存正式资料。现按实际材料引用和 canonical 观察供给，而非计数排序；旧引用流水和计数不再生产/消费，但非无源历史数据，先保留历史记录，不恢复旧召回机制。
+- `decision_traces` 1、`agent_runs` 4、`agent_run_steps` 13、`agent_events` 65、`provider_runs` 17、`provider_events` 1219、`provider_outputs` 17，最晚均到12-06，旧 App 生成与独立审计栈由 ADR-0037 移除，生产无直接表读取/写入、无入向 FK。当前 `AuthoringSessionLog` 的两个表和实际 Interaction 是会话历史与业务事实真源，Registry live owner 管实时运行，LLMLog/LogEmit 管传输观察。实际12-07后 canonical 2746条/219运行段，12-23 LLM 日志106个独立 call ref。旧四 run 均终态，2个失败/2个完成。现 canonical 仍引用2个旧 run（40条消息、2段）、5个旧 call ref 与5个 provider run 引用，Interaction 仍含一项旧决策追踪及2个旧 run 引用；这些是历史身份而非现役写入依据。历史日期的 JSONL 元数据没有匹配到17个旧 call ref 的完整替代证明（不宣称日志内容不存在、也不展开读取作者正文），故不能以已有日志直接销毁旧追踪。8张共1392行，保留历史证据与产品运行时退役是两件事；历史处置按完整会话归属另裁决，不制造第二套运行时/审计表，不复制整库。
+- `chapter_summaries` 50条（39 ACCEPTED、11 SUPERSEDED）。12-12 自动章摘要实现退役（a3ef06c5、VS-00C CP2），旧稿选材仍按原版本核对。实际13份未裁决的正文原件、2作品/4会话，46条旧章 version 依据，关联7个确实存在并有历史摘要的正式章；全部有观察引用。CreativeMaterialRepo:234–262 的旧64字符 digest 读是现役资格核定，不是单纯死代码。保留正文原件和旧材料来源；若作者仍希望采用，按当前正式原文来重新核查、必要时重交并明确作者决定；不换 hash、自动重授权、删除原稿或直接删摘要。故不按空表批次退役；正式章纲 `chapters.summary` 另有现实意义，保留。
+- 字段第一组：Character 的 `provisional_source/provisional_active` 28人均 nil/false；只有 Schema 和无当前调用的 adopt/discard changeset，旧工作假定独立生命周期已退役，保留人物档案与作者取舍。Interaction 的 `memory_class/retention_tier/freshness_score/importance_score/replayable/retrievable` 913条中仅3条 freshness=1，其余全默认；未进入现役历史查找/选窗/压缩与权限逻辑，仅 schema 默认/校验，旧 MemoryClass/RetentionTier 枚举绑定随之核退。实际历史内容、source_type、scope_ref、source_ref 及真实提交/作用域继续保留。
+- 字段第二组：MemoryItem `reference_count/last_referenced_at` 四条非默认/有值，旧56条流水与当前计数不是当前业务权威；`weight/confidence/source_confidence/locked/common_sense` 全默认，只复制旧属性，不参与真实产品决策；`volume_id/arc_id/chapter_id/source_id` 全空，31条 scope 均 WORK。候选由业务职责裁决，确切 rubric/来源不要用命名相似的其它模块替代。注意 `recallable` 默认 true 但 WorkArchiveRepo 实际用作现行可召回查询条件，`valid_from/valid_until/expire_condition` 均空但实际是全书无期限规则替换门禁。当前创作工具只生产全书规则，并无有效期/失效管理；不能把条件当完全无消费者。先核是否需要区分临时规则/长期约束及正式资料停用，再决定简化到已有权威 status/scope 或保留当前真实职责；不复活旧召回体系。版本、supersedes/superseded、tags、content/summary、status、type、scope、正式来源保留。
+- 另发现 `work_sessions.summary/source_session_ref/source_turn_ref` 21 会话均空，当前 UI 仅按 title 新建，旧“从这里继续”历史分支曾验收（AU-03），现在无前端入口，但 API 可传且 summary 参与搜索。属于未复核旧产品义务，不能据空值直接删；先决定是否还要真正的从历史派生会话，不因单独字段存在就恢复界面。
+
+**建议顺序**：审核并退役与当前产品无消费者的字段及专属枚举/复制代码，延后所有实际常驻库 DDL；另核召回/时效/历史分支这些尚有消费者或曾经有效的能力决策；13份旧章依据按作者原件处理；8张历史追踪如确需物理清除先核不可替代历史证据及完整会话边界。保留真实 WorkReview、FTS watermarks 和 canonical 事实源，不批量删历史。
