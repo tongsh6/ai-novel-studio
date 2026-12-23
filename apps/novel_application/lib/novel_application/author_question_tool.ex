@@ -268,13 +268,10 @@ defmodule NovelApplication.AuthorQuestionTool do
     questions
     |> Enum.with_index(1)
     |> Enum.map(fn {question, index} ->
-      question =
-        question
-        |> Map.delete("independent")
-        |> Map.put("confirmation_ref", group)
-        |> Map.update!("question", &("#{index}/#{length(refs)} · " <> &1))
-
-      if index == 1, do: Map.put(question, "confirmation_order", refs), else: question
+      question
+      |> Map.delete("independent")
+      |> Map.put("confirmation_ref", group)
+      |> Map.update!("question", &("#{index}/#{length(refs)} · " <> &1))
     end)
   end
 

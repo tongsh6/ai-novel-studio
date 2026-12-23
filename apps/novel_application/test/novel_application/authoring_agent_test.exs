@@ -65,7 +65,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     assert WorkArchiveService.characters(work.id) == []
     assert [_] = question["material_refs"]
-    refute Map.has_key?(question, "confirmation_order")
     refute Map.has_key?(question, "confirmation_ref")
     accept = hd(question["options"])
     original = accept["candidate_effect"]
@@ -422,7 +421,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert WorkArchiveService.characters(work.id) == []
     assert WorkArchiveService.profile(work.id).planned_volumes == nil
 
-    assert person["confirmation_order"] == person["material_refs"] ++ profile["material_refs"]
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+
+    assert AuthoringAgent.runtime_snapshot(owner).state["open_question_refs"] ==
+             [person["question_ref"]]
+
     assert person["confirmation_ref"] == profile["confirmation_ref"]
 
     answer = fn q, id, idx, fields ->
@@ -448,7 +451,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:error, :question_changed} =
              answer.(profile, "out-of-order", 0, %{"planned_volumes" => 3})
 
-    assert {:ok, _} = answer.(person, "confirm-person", 0, %{"name" => "陈时"})
+    assert {:ok, %{agent_run_state: next}} =
+             answer.(person, "confirm-person", 0, %{"name" => "陈时"})
+
+    assert next["open_question_refs"] == [profile["question_ref"]]
     assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
     assert WorkArchiveService.profile(work.id).planned_volumes == nil
 
@@ -5257,7 +5263,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   defp check_character_group(work, path, first, last) do
     {started, scope, a, b} = start_characters(work, path)
-    assert a["confirmation_order"] == a["material_refs"] ++ b["material_refs"]
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+
+    assert AuthoringAgent.runtime_snapshot(owner).state["open_question_refs"] ==
+             [a["question_ref"]]
+
     assert a["confirmation_ref"] == b["confirmation_ref"]
 
     answer = fn q, idx, turn, edit ->

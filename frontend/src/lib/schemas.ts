@@ -559,7 +559,6 @@ export const TurnResultSchema = z
         question: z.string().min(1),
         origin_ref: z.string().min(1).optional(),
         confirmation_ref: z.string().min(1).optional(),
-        confirmation_order: z.array(z.string().min(1)).optional(),
         later_ref: z.string().min(1).optional(),
         later_version: z.string().min(1).optional(),
         later_statement: z.string().min(1).optional(),

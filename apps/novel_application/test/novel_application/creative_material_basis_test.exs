@@ -59,7 +59,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     ref = "artifact:" <> result.artifact["artifact_id"]
     assert result.observation.status == "ok"
     assert result.question["material_refs"] == [ref]
-    refute Map.has_key?(result.question, "confirmation_order")
     refute Map.has_key?(result.question, "confirmation_ref")
     assert result.observation.content["confirmation"] == "registered"
     assert result.observation.content["production_write_performed"] == false
