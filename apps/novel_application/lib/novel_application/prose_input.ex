@@ -22,7 +22,8 @@ defmodule NovelApplication.ProseInput do
     {"replace_segments", ~w(chapter_id base_hash items), []},
     {"format_only", ~w(chapter_id base_hash line_break_changes), []},
     {"revise_candidate_segments", ~w(candidate_ref candidate_base_hash items), []},
-    {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []}
+    {"replace_candidate", ~w(candidate_ref candidate_base_hash body), []},
+    {"retitle_candidate", ~w(candidate_ref candidate_base_hash chapter_title), []}
   ]
 
   @reuse {"reuse_draft", ["draft_ref"], ["items"]}
@@ -199,9 +200,14 @@ defmodule NovelApplication.ProseInput do
 
       case tool do
         "read_delivery" ->
-          if full,
-            do: ~w(revise_candidate_segments replace_candidate),
-            else: ["revise_candidate_segments"]
+          modes =
+            if full,
+              do: ~w(revise_candidate_segments replace_candidate),
+              else: ["revise_candidate_segments"]
+
+          if Enum.any?(group, &is_binary(&1["editable_chapter_title"])),
+            do: ["retitle_candidate" | modes],
+            else: modes
 
         "read_chapter" ->
           ["replace_segments"] ++
@@ -253,6 +259,10 @@ defmodule NovelApplication.ProseInput do
   defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
   defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
 
+  defp help("retitle_candidate", _),
+    do:
+      "retitle_candidate 仅修改已读交付原件所拟建的新章章名，填 chapter_title、原件引用和版本；正文、章位、工作设计及取材原样保留，used_materials 填 []。不传 body 或 target，不用于已经存在的正式章。"
+
   defp help("reuse_draft", _),
     do:
       "沿内部稿修改或原样交付，用 reuse_draft + draft_ref。只改已读过的该稿段落时附 items，保留其余全文。沿用原取材，used_materials 只填新增来源，没有填 []。"
@@ -267,6 +277,7 @@ defmodule NovelApplication.ProseInput do
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
       "candidate_ref" => string("read_delivery 返回的实际 artifact:ref；不是拟建章场。"),
       "candidate_base_hash" => string("复制本轮 read_delivery 返回的 base_hash。"),
+      "chapter_title" => string("拟建新章的新章名，不是章序；仅改名时不传正文。"),
       "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、单正文场的整章或整份候选替换的正文。"),
       "scene_replacements" => %{
@@ -344,7 +355,12 @@ defmodule NovelApplication.ProseInput do
 
           object(
             Map.new(allowed, &{&1, %{}})
-            |> Map.put("mode", %{"type" => "string", "enum" => [mode]}),
+            |> Map.put("mode", %{"type" => "string", "enum" => [mode]})
+            |> then(fn properties ->
+              if mode == "retitle_candidate",
+                do: Map.put(properties, "used_materials", %{"maxItems" => 0}),
+                else: properties
+            end),
             req
           )
         end)
@@ -421,7 +437,7 @@ defmodule NovelApplication.ProseInput do
 
   @doc "只有原章写作缺底稿时才指向该章。未采纳稿和内部试稿有各自的读取入口。"
   def target_help(%{"mode" => mode}, _, _)
-      when mode in ~w(revise_candidate_segments replace_candidate reuse_draft) or
+      when mode in ~w(revise_candidate_segments replace_candidate retitle_candidate reuse_draft) or
              mode == @selection_mode,
       do: %{"summary" => @target_help}
 
@@ -650,7 +666,7 @@ defmodule NovelApplication.ProseInput do
       name: "read_delivery",
       schema_version: "read_delivery/v2",
       description:
-        "按需定位或只读实际交付原稿及内部试稿。未知原件编号时用非空 query 查本书历史交付，结果仅为定位线索，不证明已读原稿或作者选稿；再用实际 candidate_ref 读取。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。revision_source 是按真实原件身份核实的直接上一稿，不按同名、文字相同或时间推断版本关系；该来源不授写权，也不证明同一事项已解决。fulfilled_by 是应用核实后来真实提交已满足整份原稿的全部效果后记录的来源，不代表作者确认过该原稿，不得重复执行或要求再次确认。核对作品概况稿与当前正式作品资料的关系时，另用 read_archive(facet=profile) 读取当前值；历史原稿和版本号不能替代当前资料。正文修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
+        "按需定位或只读实际交付原稿及内部试稿。未知原件编号时用非空 query 查本书历史交付，结果仅为定位线索，不证明已读原稿或作者选稿；再用实际 candidate_ref 读取。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。revision_source 是按真实原件身份核实的直接上一稿，不按同名、文字相同或时间推断版本关系；该来源不授写权，也不证明同一事项已解决。fulfilled_by 是应用核实后来真实提交已满足整份原稿的全部效果后记录的来源，不代表作者确认过该原稿，不得重复执行或要求再次确认。核对作品概况稿与当前正式作品资料的关系时，另用 read_archive(facet=profile) 读取当前值；历史原稿和版本号不能替代当前资料。正文修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。本稿确实拟建新章时返回 editable_chapter_title；只改章名读取同一实际原件即可，不需要重传正文。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
       input_schema: schema
     }
   end

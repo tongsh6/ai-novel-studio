@@ -1071,6 +1071,85 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert pending["payload"]["body"] == body
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
+    original = pending
+    original_ref = "artifact:" <> original["artifact_id"]
+
+    Stub.set_handler(fn ir ->
+      last = List.last(NovelCommon.RequestIR.Observation.current_turn_observations(ir))
+      spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+
+      case last && last.call_id do
+        nil ->
+          refute spec && "retitle_candidate" in spec.input_schema["properties"]["mode"]["enum"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "retitle-read",
+                 name: "read_delivery",
+                 arguments: %{"candidate_ref" => original_ref}
+               }
+             ]
+           }}
+
+        "retitle-read" ->
+          assert last.content["editable_chapter_title"] == "夜路"
+          assert "retitle_candidate" in spec.input_schema["properties"]["mode"]["enum"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "retitle-draft",
+                 name: "propose_prose",
+                 arguments: %{
+                   "mode" => "retitle_candidate",
+                   "purpose" => "deliver",
+                   "request_confirmation" => false,
+                   "candidate_ref" => original_ref,
+                   "candidate_base_hash" => last.content["base_hash"],
+                   "chapter_title" => "留给她拆",
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+
+        "retitle-draft" ->
+          assert last.status == "ok", inspect(last.content)
+          {:ok, %{content: "已只改章名。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, _} =
+      run_turn(%{work_id: work.id, session_id: turn.session_id, text: "这章改叫《留给她拆》，正文别动。"})
+
+    deliveries = NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
+    pending = Enum.find(deliveries, &(&1["payload"]["chapter_title"] == "留给她拆"))
+    assert pending["pending"]
+    assert pending["payload"]["revision_of"]["artifact_ref"] == original_ref
+    assert pending["draft_origin"] == original_ref
+    assert pending["draft_number"] == 2
+    assert pending["revision_source"]["artifact_ref"] == original_ref
+    assert pending["payload"]["body"] == body
+    assert pending["payload"]["working_design"] == original["payload"]["working_design"]
+    assert pending["payload"]["material_basis"] == original["payload"]["material_basis"]
+    assert pending["payload"]["chapter_id"] == original["payload"]["chapter_id"]
+    assert pending["payload"]["target_path"] == original["payload"]["target_path"]
+
+    assert {:ok, historic} =
+             NovelPersistence.AdoptionRepository.delivery_original(
+               work.id,
+               original["artifact_id"]
+             )
+
+    assert historic["payload"]["chapter_title"] == "夜路"
+    assert historic["payload"]["body"] == body
+    assert ReadingProjectionService.chapter_directory(work.id) == []
+
     action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
     edited = String.replace(body, "北门", "南门")
 
@@ -1086,6 +1165,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     chapter_id = effect["chapter_id"]
     assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
     assert chapter.content == edited
+    assert chapter.title == "留给她拆"
     refute chapter.design_presence.has_chapter_plan
     refute chapter.design_presence.has_scene_plans
 

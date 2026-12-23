@@ -20,7 +20,7 @@ defmodule NovelApplication.ProseTool do
   }
 
   alias NovelCommon.RequestIR
-  alias NovelDomain.{ProseCandidate, ProseRevision, ProseText}
+  alias NovelDomain.{ProseCandidate, ProseCreation, ProseRevision, ProseText}
   alias NovelPersistence.{CreativeMaterialRepo, WorkDecisionRepo}
 
   def prepare(args, context, author_source \\ nil)
@@ -82,14 +82,14 @@ defmodule NovelApplication.ProseTool do
   end
 
   def prepare(%{"mode" => mode} = args, context, nil)
-      when mode in ["revise_candidate_segments", "replace_candidate"] do
+      when mode in ["revise_candidate_segments", "replace_candidate", "retitle_candidate"] do
     with {:ok, entry} <-
            DraftDiscussion.candidate(context, args["candidate_ref"], args["candidate_base_hash"]),
          do: prepare_bound(args, context, entry)
   end
 
   def prepare(%{"mode" => mode}, _context, _source)
-      when mode in ["revise_candidate_segments", "replace_candidate"],
+      when mode in ["revise_candidate_segments", "replace_candidate", "retitle_candidate"],
       do: {:error, :candidate_revision_unavailable}
 
   def prepare(args, context, _author_source) do
@@ -264,6 +264,8 @@ defmodule NovelApplication.ProseTool do
                ),
              "artifact_type" => entry["artifact_type"],
              "chapter_title" => entry["payload"]["chapter_title"],
+             "editable_chapter_title" =>
+               if(entry["pending"] == true, do: ProseCreation.new_chapter_title(entry["payload"])),
              "working_design" =>
                if(offset == 0, do: entry["payload"]["working_design"], else: nil),
              "edit_source" => entry["edit_source"],
@@ -352,12 +354,12 @@ defmodule NovelApplication.ProseTool do
          hash = ProseCandidate.version_hash(entry),
          true <- hash == args["candidate_base_hash"] || {:error, :stale_candidate_base},
          seen = supplied_candidate_refs(request, entry, hash),
-         {:ok, body, refs} <- candidate_replacement(args, original, seen),
-         true <- body != original || {:error, :candidate_revision_no_change} do
+         true <-
+           (args["mode"] != "retitle_candidate" or basis == []) || {:error, :invalid_prose_input},
+         {:ok, revised, refs} <- candidate_change(args, payload, original, seen) do
       plan =
-        payload
+        revised
         |> Map.drop(["origin", "author_source"])
-        |> Map.put("body", body)
         |> Map.put("revision_of", %{
           "artifact_ref" => args["candidate_ref"],
           "edit_source" => entry["edit_source"],
@@ -369,18 +371,44 @@ defmodule NovelApplication.ProseTool do
         })
 
       materials =
-        CreativeMaterialBasis.revision(
-          payload["material_basis"],
-          entry["source_session_id"],
-          basis,
-          WorkDecisionRepo.withdrawn_dependencies(entry["work_id"], payload)
-        )
+        if args["mode"] == "retitle_candidate" do
+          payload["material_basis"]
+        else
+          CreativeMaterialBasis.revision(
+            payload["material_basis"],
+            entry["source_session_id"],
+            basis,
+            WorkDecisionRepo.withdrawn_dependencies(entry["work_id"], payload)
+          )
+        end
 
       ProseCandidate.build(plan, materials)
     end
   end
 
   def prepare_candidate_revision(_, _, _, _), do: {:error, :candidate_read_required}
+
+  # 只改新章题名不要求逐字重读或重传正文。读取任一实际原件页提供精确身份与版本，
+  # 领域函数核定确实是本稿创建的章；其他字段与原始依据不变。
+  defp candidate_change(
+         %{"mode" => "retitle_candidate", "chapter_title" => title},
+         payload,
+         _original,
+         seen
+       ) do
+    with true <- map_size(seen) > 0 || {:error, :candidate_read_required},
+         true <- title != payload["chapter_title"] || {:error, :candidate_revision_no_change},
+         {:ok, revised} <- ProseCreation.retitle(payload, title) do
+      {:ok, revised, seen |> Map.values() |> Enum.uniq() |> Enum.sort()}
+    end
+  end
+
+  defp candidate_change(args, payload, original, seen) do
+    with {:ok, body, refs} <- candidate_replacement(args, original, seen),
+         true <- body != original || {:error, :candidate_revision_no_change} do
+      {:ok, Map.put(payload, "body", body), refs}
+    end
+  end
 
   defp candidate_replacement(
          %{"mode" => "revise_candidate_segments", "items" => items},
@@ -748,7 +776,12 @@ defmodule NovelApplication.ProseTool do
 
   # Only compare explicit destinations. A draft reference is resolved after the selection returns.
   def batch_target_conflict(%{"mode" => mode}, _)
-      when mode in ["revise_candidate_segments", "replace_candidate", "replace_selection"],
+      when mode in [
+             "revise_candidate_segments",
+             "replace_candidate",
+             "retitle_candidate",
+             "replace_selection"
+           ],
       do: nil
 
   def batch_target_conflict(args, refs) do

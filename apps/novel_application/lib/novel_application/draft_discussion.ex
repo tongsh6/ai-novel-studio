@@ -113,7 +113,7 @@ defmodule NovelApplication.DraftDiscussion do
 
   defp revision_scope(nil),
     do:
-      "仅在作者要求修改时用 propose_prose 修订这份候选，局部用 revise_candidate_segments。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
+      "仅在作者要求修改时用 propose_prose 修订这份原稿，局部用 revise_candidate_segments；只改本稿拟建章名用 retitle_candidate。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
 
   defp revision_scope(_selection),
     do:
@@ -165,7 +165,8 @@ defmodule NovelApplication.DraftDiscussion do
          %{"candidate_ref" => ref, "mode" => mode},
          _
        )
-       when mode in ["revise_candidate_segments", "replace_candidate"], do: :ok
+       when mode in ["revise_candidate_segments", "replace_candidate", "retitle_candidate"],
+       do: :ok
 
   # 同一作者输入已经正式采纳引用原件后，另建正文不再是原稿修订。
   # 仍由正文工具核对新位置及材料资格，引用不授予新增稿的采纳权。

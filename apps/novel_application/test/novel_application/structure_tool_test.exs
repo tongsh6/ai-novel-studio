@@ -896,7 +896,29 @@ defmodule NovelApplication.StructureToolTest do
     x = fixture()
     original = "前文。\r\n今日归来。\r\n结尾。"
     plan = prose_candidate(x.state, x.a, "归来", original)
-    assert {:ok, payload} = ProseCandidate.build(Map.put(plan, "observation_refs", []), [])
+
+    basis = [
+      %{
+        "kind" => "chapter",
+        "ref" => "chapter:prior",
+        "version" => "prior-v",
+        "observation_refs" => ["observation:prior"],
+        "source_session_id" => "session"
+      }
+    ]
+
+    design = %{
+      "ref" => "observation:working-design",
+      "version" => "design-v",
+      "design" => %{"chapter_role" => "归人进镇"},
+      "material_basis" => basis
+    }
+
+    assert {:ok, payload} =
+             ProseCandidate.build(
+               plan |> Map.put("observation_refs", []) |> Map.put("working_design", design),
+               basis
+             )
 
     entry = %{
       "artifact_id" => "pending",
@@ -955,6 +977,113 @@ defmodule NovelApplication.StructureToolTest do
     assert revised["revision_of"]["observation_refs"] == ["observation:candidate-read"]
     assert Map.drop(revised, ["body", "revision_of"]) == Map.delete(payload, "body")
     assert x.state.chapters == [] and x.state.scenes == []
+
+    # The exact same pending original can be retitled without changing a single body byte,
+    # the actual structure placement, source material or working design.
+    assert observation.content["editable_chapter_title"] == "归来"
+
+    title_input = %{
+      "mode" => "retitle_candidate",
+      "candidate_ref" => "artifact:pending",
+      "candidate_base_hash" => observation.content["base_hash"],
+      "chapter_title" => "留给她拆",
+      "used_materials" => []
+    }
+
+    assert [title_spec] = NovelApplication.ProseInput.supply(supplied, [])
+    assert "retitle_candidate" in title_spec.input_schema["properties"]["mode"]["enum"]
+
+    assert :ok =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{
+                 name: "propose_prose",
+                 arguments:
+                   Map.merge(title_input, %{
+                     "purpose" => "deliver",
+                     "request_confirmation" => false
+                   })
+               },
+               [title_spec]
+             )
+
+    assert {:ok, retitled} =
+             ProseTool.prepare_candidate_revision(title_input, entry, supplied, [])
+
+    assert retitled["chapter_title"] == "留给她拆"
+    assert retitled["body"] == original
+    assert retitled["chapter_id"] == payload["chapter_id"]
+    assert retitled["target_path"] == payload["target_path"]
+    assert retitled["material_basis"] == basis
+    assert retitled["working_design"] == design
+    assert retitled["revision_of"]["artifact_ref"] == "artifact:pending"
+    assert retitled["revision_of"]["observation_refs"] == ["observation:candidate-read"]
+    assert payload["chapter_title"] == "归来"
+
+    revised_entry =
+      Map.merge(entry, %{
+        "artifact_id" => "retitled",
+        "source_turn_ref" => "new-turn",
+        "source_tool_result_ref" => "retitle-call",
+        "source_delivered_at" => "2026-12-24T00:01:00Z",
+        "title" => "留给她拆",
+        "payload" => retitled
+      })
+
+    old_entry = Map.put(entry, "source_delivered_at", "2026-12-24T00:00:00Z")
+    versions = Enum.map([old_entry, revised_entry], &NovelDomain.CandidateVersion.from_entry/1)
+    lineage = NovelDomain.CandidateLineage.build(versions)
+
+    assert NovelDomain.CandidateLineage.draft_origin(lineage, "artifact:retitled") ==
+             "artifact:pending"
+
+    assert [first, second] =
+             NovelDomain.CandidateLineage.number_drafts([old_entry, revised_entry], lineage)
+
+    assert first["draft_number"] == 1
+    assert second["draft_number"] == 2
+    assert second["draft_origin"] == "artifact:pending"
+
+    forged = put_in(revised_entry, ["payload", "working_design"], %{"ref" => "unrelated"})
+
+    rejected =
+      NovelDomain.CandidateLineage.build(
+        Enum.map([old_entry, forged], &NovelDomain.CandidateVersion.from_entry/1)
+      )
+
+    assert NovelDomain.CandidateLineage.draft_origin(rejected, "artifact:retitled") ==
+             "artifact:retitled"
+
+    assert {:error, :candidate_revision_no_change} =
+             ProseTool.prepare_candidate_revision(
+               Map.put(title_input, "chapter_title", "归来"),
+               entry,
+               supplied,
+               []
+             )
+
+    assert {:error, :stale_candidate_base} =
+             ProseTool.prepare_candidate_revision(
+               Map.put(title_input, "candidate_base_hash", "stale"),
+               entry,
+               supplied,
+               []
+             )
+
+    assert {:error, :candidate_revision_unavailable} =
+             ProseTool.prepare_candidate_revision(
+               title_input,
+               Map.put(entry, "pending", false),
+               supplied,
+               []
+             )
+
+    assert {:ok, materialized} = StructureProposal.replay(x.state, retitled["structure"])
+    assert :ok = ProseCreation.verify_target(materialized.next, retitled)
+    assert Enum.any?(materialized.next.chapters, &(&1.title == "留给她拆"))
+    assert not Enum.any?(materialized.next.chapters, &(&1.title == "归来"))
+
+    # The unchanged original cannot be committed independently after the retitled alternative.
+    assert {:error, _} = StructureProposal.replay(materialized.next, payload["structure"])
 
     for {chosen, other} <- [{payload, revised}, {revised, payload}] do
       assert {:ok, committed} = StructureProposal.replay(x.state, chosen["structure"])

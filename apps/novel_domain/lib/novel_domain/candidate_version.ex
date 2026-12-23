@@ -128,11 +128,12 @@ defmodule NovelDomain.CandidateVersion do
          }
          when is_binary(text) <- versions[parent],
          ^hash <- ProseCandidate.body_hash(text),
-         {:ok, ^target} <-
+         {:ok, source_plan} <-
            if(is_nil(title),
              do: {:ok, previous},
              else: NovelDomain.ProseCreation.retitle(previous, title)
-           ) do
+           ),
+         true <- same_plan_or_retitle?(source_plan, target) do
       parent
     else
       _ -> nil
@@ -140,6 +141,19 @@ defmodule NovelDomain.CandidateVersion do
   end
 
   def revision_parent(_, _), do: nil
+
+  # Explicit source identity and source hash were already verified above. A title-only
+  # revision can differ from the source plan exactly by the existing domain retitle
+  # operation; no other target, working-design or structure changes are inferred.
+  defp same_plan_or_retitle?(plan, plan), do: true
+
+  defp same_plan_or_retitle?(previous, target) do
+    title = NovelDomain.ProseCreation.new_chapter_title(target)
+    old_title = NovelDomain.ProseCreation.new_chapter_title(previous)
+
+    is_binary(title) and is_binary(old_title) and title != old_title and
+      NovelDomain.ProseCreation.retitle(previous, title) == {:ok, target}
+  end
 
   def description(version) do
     %{
