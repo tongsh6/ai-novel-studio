@@ -137,7 +137,7 @@ export function WorkbenchScreen() {
   const facts = useInfiniteQuery(
     sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
   );
-  const { snapshot, messages, pendingAdoptions, adoptionsByInteraction, draftSources } = useMemo(
+  const { snapshot, messages, adoptionsByInteraction, draftSources } = useMemo(
     () => sessionFactsView(facts.data?.pages),
     [facts.data],
   );
@@ -819,7 +819,6 @@ export function WorkbenchScreen() {
 
         {drawerOpen && (
           <ArchiveDrawer
-            onReview={manuscripts.ready ? openDraft : undefined}
             key={workId}
             readOnlySession={readOnlySession}
             sessionId={sessionId}
@@ -843,8 +842,6 @@ export function WorkbenchScreen() {
             )}
             channel={channel}
             workId={activeWork?.id ?? null}
-            pendingAdoptions={pendingAdoptions}
-            draftSources={draftSources}
             adoptionReady={factsReady}
             structureActionsReady={factsReady && !readOnlySession}
             onCorrectChapter={(action) => void handleAuthorDecision(action)}

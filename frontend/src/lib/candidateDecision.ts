@@ -350,16 +350,3 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
 }
 
 export type MaterialView = NonNullable<ReturnType<typeof candidateDecision>["materials"]>;
-
-export function groupDecisions(entries: AdoptionInboxEntry[]) {
-  const current = new Map<string, AdoptionInboxEntry[]>();
-  const reference = new Map<string, AdoptionInboxEntry[]>();
-  for (const entry of entries) {
-    const focus = attentionView(entry);
-    const target = focus.historical ? reference : current;
-    const family = target.get(entry.decision_group_ref) ?? [];
-    family.push(entry);
-    target.set(entry.decision_group_ref, family);
-  }
-  return { current, reference };
-}

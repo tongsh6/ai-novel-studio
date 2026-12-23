@@ -1,6 +1,5 @@
 // Design: docs/design/ui/43-structure-panel.md §5.2，44-reading-mode.md §3
 import type {
-  AdoptionInboxEntry,
   Person,
   PersonSetting,
   ChapterContent,
@@ -8,8 +7,6 @@ import type {
   MentionHit,
   CharacterPassage,
 } from "./schemas";
-import { CharacterDraft } from "./candidateDecision";
-import { characterRef } from "./workDecisions";
 
 export type CharacterEntry = Person | PersonSetting;
 
@@ -17,34 +14,18 @@ export function hasProfile(entry: CharacterEntry): entry is Person {
   return "aliases" in entry;
 }
 
-// 人物编号贯穿设定和小传。未确认归属的稿件和原文仍只提供字面查找。
+// 人物编号贯穿正式设定和小传，原文只提供字面查找。
 export class CharacterIndex {
   readonly people: CharacterEntry[];
   private readonly discoveredNames: string[];
-  readonly clues: string[];
-  private readonly names = new Map<string, AdoptionInboxEntry[]>();
-  private readonly targeted = new Map<string, AdoptionInboxEntry[]>();
 
   private readonly excerpts = new Map<string, CharacterPassage[]>();
-  constructor(
-    people: Person[],
-    drafts: AdoptionInboxEntry[],
-    passages: CharacterPassage[] = [],
-    settings: PersonSetting[] = [],
-  ) {
+  constructor(people: Person[], passages: CharacterPassage[] = [], settings: PersonSetting[] = []) {
     const profiled = new Set(people.map((row) => row.id));
     for (const note of passages) this.collect(this.excerpts, note.name, note);
     this.people = [...people, ...settings.filter((entry) => !profiled.has(entry.id))];
     const names = new Set(this.people.map((row) => row.name));
     this.discoveredNames = [...this.excerpts.keys()].filter((name) => !names.has(name));
-    for (const draft of drafts) {
-      const target = CharacterDraft.from(draft)?.target;
-      if (target?.name) this.collect(this.names, target.name, draft);
-      if (target?.ref) this.collect(this.targeted, target.ref, draft);
-    }
-    this.clues = [...this.names.keys()].filter(
-      (name) => !names.has(name) && !this.excerpts.has(name),
-    );
   }
   private collect<T>(group: Map<string, T[]>, key: string, draft: T) {
     const existing = group.get(key);
@@ -70,12 +51,6 @@ export class CharacterIndex {
       (p) =>
         p.name.includes(term) || (hasProfile(p) && p.aliases.some((alias) => alias.includes(term))),
     );
-  }
-  forCharacter(id: string) {
-    return this.entries(this.targeted, characterRef(id));
-  }
-  forName(name: string) {
-    return this.entries(this.names, name);
   }
 }
 

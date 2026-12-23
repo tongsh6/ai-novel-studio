@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { CharacterIndex, TextLocation, MentionResults } from "../people";
-import { AdoptionInboxEntrySchema, PersonSchema, type MentionPage } from "../schemas";
+import { PersonSchema, type MentionPage } from "../schemas";
 
 const profile = (id: string, name: string, aliases: string[] = []) =>
   PersonSchema.parse({
@@ -11,106 +11,32 @@ const profile = (id: string, name: string, aliases: string[] = []) =>
     summary: "只写入已确认的内容。",
     narrative_role: "SUPPORTING",
   });
-function draft(id: string, name: string, target?: string) {
-  return AdoptionInboxEntrySchema.parse({
-    artifact_id: id,
-    artifact_type: "character_seed",
-    title: name,
-    pending: true,
-    outcome: null,
-    decision_group_ref: "artifact:" + id,
-    source_interaction_id: "row",
-    source_session_id: "session",
-    source_turn_ref: "turn",
-    source_delivered_at: "2026-12-13T10:00:00Z",
-    available_actions: [],
-    payload: target
-      ? {
-          mode: "revise",
-          summary: "后来的改稿",
-          revision: {
-            before: { name },
-            target_name: name,
-            basis: { kind: "character", ref: "character:" + target },
-          },
-        }
-      : { mode: "create", name, summary: "尚未采纳的构想" },
-  });
-}
-describe("人物页中的姓名、设定与稿件", () => {
+describe("人物档案中的真实设定与小传", () => {
   const author = { id: "a", name: "沈砚", preview: "他一直给父亲寄信。", count: 2 };
-  it("开写前就能按姓名找到对话设定，不需要先采纳小传", () => {
-    const index = new CharacterIndex([], [], [], [author]);
+  it("开写前就能按姓名找到实际对话设定，不需要先确认小传", () => {
+    const index = new CharacterIndex([], [], [author]);
     expect(index.find("沈")).toEqual([author]);
     expect(index.find("柳")).toEqual([]);
     expect(index.people).toEqual([author]);
     expect(index.size).toBe(1);
-    expect(index.clues).toEqual([]);
   });
-  it("小传前后按编号接续，两位同名人物只展示各自的稿件", () => {
+  it("小传前后按编号接续，不合并两个同名身份", () => {
     const other = { ...author, id: "b", preview: "他三十六岁回乡。" };
-    const entry = draft("bio", "沈二郎");
-    const bio = {
-      ...entry,
-      payload: {
-        ...entry.payload,
-        profile_for: { ref: "character:a", name: "沈砚", preview: author.preview },
-      },
-    };
-    const before = new CharacterIndex([], [bio], [], [author, other]);
+    const before = new CharacterIndex([], [], [author, other]);
     expect(before.find("沈砚")).toEqual([author, other]);
-    expect(before.forCharacter("a")).toEqual([bio]);
-    expect(before.forCharacter("b")).toEqual([]);
-    expect(before.forName("沈二郎")).toEqual([]);
     const renamed = profile("a", "沈二郎");
-    const after = new CharacterIndex([renamed], [bio], [], [author, other]);
+    const after = new CharacterIndex([renamed], [], [author, other]);
     expect(after.find("沈砚")).toEqual([other]);
     expect(after.find("沈二郎")).toEqual([renamed]);
     expect(after.size).toBe(2);
-    expect(after.forCharacter("a")).toEqual([bio]);
   });
-  it("设定、同名稿与同名人物独立，一项撤销后只保留仍有来源的入口", () => {
-    const proposal = draft("one", "沈砚");
-    const before = new CharacterIndex([], [proposal], [], [author]);
-    expect(before.clues).toEqual([]);
-    expect(before.forName("沈砚")).toEqual([proposal]);
-    const profiles = [profile("a", "沈砚"), profile("b", "沈砚")];
-    const shared = new CharacterIndex(profiles, [proposal], [], [author]);
-    expect(shared.find("沈砚")).toEqual(profiles);
-    expect(shared.size).toBe(2);
-    expect(shared.forCharacter("a")).toEqual([]);
-    expect(shared.discovered("")).toEqual([]);
-    const after = new CharacterIndex([], [proposal], [], []);
-    expect(after.size).toBe(0);
-    expect(after.clues).toEqual(["沈砚"]);
-  });
-  it("同一字样只给一个查找入口，四份未定稿仍能独立找到，不能成为小传", () => {
-    const drafts = ["a", "b", "c", "d"].map((id) => draft(id, "沈砚"));
-    const other = { ...drafts[0], artifact_id: "unrelated", artifact_type: "world_setting" };
-    const index = new CharacterIndex(
-      [profile("li", "柳三娘"), profile("chen", "陈树生")],
-      [...drafts, other],
-    );
-    expect(index.people).toHaveLength(2);
-    expect(index.people.map((p) => p.name)).toEqual(["柳三娘", "陈树生"]);
-    expect(index.clues).toEqual(["沈砚"]);
-    expect(index.forName("沈砚")).toEqual(drafts);
-    expect(index.forName("沈")).toEqual([]);
-    expect(index.find("沈砚")).toEqual([]);
-  });
-  it("按已确认身份关联修订；同名、已定别名与姓名线索不替代身份", () => {
+  it("同名及已定别名仅供查找，不代替身份", () => {
     const a = profile("a", "老陈", ["陈师傅"]),
       b = profile("b", "老陈");
-    const first = draft("one", "老陈", "a"),
-      unnamed = draft("two", "老陈");
-    const index = new CharacterIndex([a, b], [first, unnamed]);
+    const index = new CharacterIndex([a, b]);
     expect(index.find(" 老陈 ")).toEqual([a, b]);
     expect(index.find("陈师傅")).toEqual([a]);
     expect(index.find("")).toEqual([a, b]);
-    expect(index.forCharacter("a")).toEqual([first]);
-    expect(index.forCharacter("b")).toEqual([]);
-    expect(index.forName("老陈")).toEqual([unnamed]);
-    expect(index.clues).toEqual([]);
     expect(index.size).toBe(2);
   });
 });
@@ -134,13 +60,11 @@ describe("人物选段", () => {
       quote: "柳娘子！",
       ref: "passage:2",
     };
-    const stored = new CharacterIndex([], [draft("A", "沈砚")], [note, other]);
+    const stored = new CharacterIndex([], [note, other]);
     expect(stored.discovered("沈")).toEqual(["沈砚"]);
-    expect(stored.clues).toEqual([]);
     expect(stored.passages("沈砚")).toEqual([note]);
     expect(stored.passages("柳三娘")).toEqual([]);
     const both = new CharacterIndex(
-      [],
       [],
       [note],
       [{ id: "a", name: "沈砚", preview: "他从没拆信。", count: 1 }],
@@ -148,7 +72,7 @@ describe("人物选段", () => {
     expect(both.discovered("")).toEqual([]);
     expect(both.size).toBe(1);
     expect(both.passages("沈砚")).toEqual([note]);
-    const known = new CharacterIndex([profile("id", "沈砚")], [], [note, other]);
+    const known = new CharacterIndex([profile("id", "沈砚")], [note, other]);
     expect(known.discovered("")).toEqual(["柳娘子"]);
     expect(known.people).toHaveLength(1);
     expect(known.size).toBe(2);

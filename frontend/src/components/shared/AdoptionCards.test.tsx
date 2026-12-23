@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { AdoptionCards } from "./AdoptionCards";
-import { AdoptionDecisionInbox } from "./AdoptionDecisionInbox";
 import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/schemas";
 
 const candidate: AdoptionInboxEntry = {
@@ -107,14 +106,14 @@ describe("AdoptionCards", () => {
     expect(secondHtml).toContain("笔停在账簿边上。");
     expect(secondHtml).not.toContain("采纳</button>");
   });
-  it("单份正文无论是否发题，档案只展示原稿，不接管输入区的手改", () => {
+  it("交付原件只供查阅，不接管输入区的手改", () => {
     const entry = AdoptionInboxEntrySchema.parse({
       ...candidate,
       draft_number: 1,
       available_actions: [],
     });
     const html = renderToStaticMarkup(
-      createElement(AdoptionDecisionInbox, {
+      createElement(AdoptionCards, {
         entries: [entry],
         compact: true,
         onReview: vi.fn(),
@@ -212,45 +211,16 @@ describe("AdoptionCards", () => {
         },
       ],
     };
-    const html = renderToStaticMarkup(
-      createElement(AdoptionDecisionInbox, {
-        entries: [candidate, sibling, independent, historical],
-        compact: true,
-      }),
-    );
-    expect(html).toContain("第一章 寒夜（2 个版本）");
+    const html = markup([candidate, sibling, independent, historical]);
     expect(html).toContain("独立修订稿。");
     expect(html).toContain("同名独立创意。");
-    expect(html).toContain("历史参考（1 份）");
     expect(html).toContain("旧稿仍保留。");
-    const collapsed = [...html.matchAll(/<details(?![^>]*\bopen\b)[^>]*><summary>([^<]+)/g)];
-    expect(collapsed.map((match) => match[1])).toEqual([
-      "第一章 寒夜（2 个版本）",
-      "历史参考（1 份）",
-    ]);
-    expect(html).not.toContain("（1 个版本）");
-    expect(html).toMatch(/<details open=""><summary hidden=""><\/summary>[^]*?同名独立创意。/);
+    expect(html).not.toContain("历史参考（1 份）");
     const reference = markup([historical]);
     expect(reference).toContain("历史参考 · 尚未采纳");
     expect(reference).toContain("重新讨论");
     expect(reference).not.toContain("创建本章正文。");
     expect(reference).not.toContain("<button");
-  });
-
-  it("同名分组折叠时可以从各自的稿件开头分辨", () => {
-    const entries = ["她把铜钱递过去。", "她看见了一只纸船。"].flatMap((body, group) =>
-      [body, "另一版。"].map((text, version) => ({
-        ...candidate,
-        artifact_id: "art-" + group + "-" + version,
-        decision_group_ref: "artifact:art-" + group + "-0",
-        payload: { ...candidate.payload, body: text },
-      })),
-    );
-    const html = renderToStaticMarkup(createElement(AdoptionDecisionInbox, { entries }));
-    const summaries = [...html.matchAll(/<summary>(.*?)<\/summary>/g)];
-    expect(summaries).toHaveLength(2);
-    expect(summaries[0][1]).toContain("她把铜钱递过去。");
-    expect(summaries[1][1]).toContain("她看见了一只纸船。");
   });
 
   it("可以展开上一个版本，讨论中顺带出现的想法单列", () => {
@@ -279,12 +249,11 @@ describe("AdoptionCards", () => {
       discussion_source: source,
     };
     const html = renderToStaticMarkup(
-      createElement(AdoptionDecisionInbox, {
+      createElement(AdoptionCards, {
         entries: [...versions, related],
         draftSources: new Map([[source.artifact_ref, parent]]),
       }),
     );
-    expect(html).toContain("从同一稿改出的 2 种写法");
     expect(html).toContain("修订自《阿芦》");
     expect(html).toContain("她欠一笔旧债。");
     expect(html).toContain("讨论《阿芦》时提出，单独考虑");

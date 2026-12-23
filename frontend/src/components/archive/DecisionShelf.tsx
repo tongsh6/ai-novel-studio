@@ -1,5 +1,5 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.5、§4.1，docs/design/ui/43-structure-panel.md §5.2，48-design-system-and-tokens.md §4
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useDecisionView, type WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { DecisionLookup } from "../../lib/workDecisions";
 import { WORK_DECISIONS as copy } from "../../lib/copy";
@@ -73,45 +73,31 @@ function DecisionSearch({ controller }: Source) {
 
 export function DecisionShelf({
   controller,
-  hasProposals,
   currentQuestions,
-  focused,
-  children,
 }: {
   controller?: WorkDecisionsController;
-  hasProposals: boolean;
   currentQuestions?: string[];
-  focused: boolean;
-  children: ReactNode;
 }) {
   const [selected, setSelected] = useState("later");
-  if (!controller || focused) return <>{children}</>;
+  if (!controller) return null;
   return (
-    <>
-      <Tabs value={selected} onValueChange={setSelected}>
-        <TabsList className={styles.switcher}>
-          <TabsTrigger value="later">{copy.later}</TabsTrigger>
-          <TabsTrigger value="saved">{copy.title}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="later">
-          <DecisionResults
-            controller={controller}
-            lookup={DecisionLookup.later()}
-            currentQuestions={currentQuestions}
-            label={copy.later}
-            empty={currentQuestions?.length ? copy.currentQuestion : copy.laterEmpty}
-          />
-        </TabsContent>
-        <TabsContent value="saved">
-          <DecisionSearch controller={controller} />
-        </TabsContent>
-      </Tabs>
-      {hasProposals && (
-        <details className={styles.related}>
-          <summary>{copy.choices}</summary>
-          {children}
-        </details>
-      )}
-    </>
+    <Tabs value={selected} onValueChange={setSelected}>
+      <TabsList className={styles.switcher}>
+        <TabsTrigger value="later">{copy.later}</TabsTrigger>
+        <TabsTrigger value="saved">{copy.title}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="later">
+        <DecisionResults
+          controller={controller}
+          lookup={DecisionLookup.later()}
+          currentQuestions={currentQuestions}
+          label={copy.later}
+          empty={currentQuestions?.length ? copy.currentQuestion : copy.laterEmpty}
+        />
+      </TabsContent>
+      <TabsContent value="saved">
+        <DecisionSearch controller={controller} />
+      </TabsContent>
+    </Tabs>
   );
 }

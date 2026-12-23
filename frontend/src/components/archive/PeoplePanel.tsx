@@ -2,7 +2,7 @@
 // Prototype: novel-studio.pen → 43§5-archive-panels (wxnp9)
 import { useState, useRef, useLayoutEffect } from "react";
 import { ArrowLeft, ChevronRight, Search, Users, X } from "lucide-react";
-import type { DraftSelection, PeopleScope, PeopleView } from "../../hooks/usePeople";
+import type { PeopleScope, PeopleView } from "../../hooks/usePeople";
 import type { WorkDecisionsController } from "../../hooks/useWorkDecisions";
 import { ARCHIVE, COMMON, PEOPLE as copy, WORK_DECISIONS } from "../../lib/copy";
 import type { Person, CharacterPassage } from "../../lib/schemas";
@@ -19,7 +19,6 @@ type Props = PeopleScope & {
   prepareDiscussion?: (text: string) => void;
   hasDraft?: boolean;
   decisions?: WorkDecisionsController;
-  openDrafts: (focus: DraftSelection) => void;
 };
 
 function SearchNames({ view }: { view: PeopleView }) {
@@ -58,7 +57,6 @@ function rowSummary(person: CharacterEntry) {
 
 function ProfileRow({ person, view }: { person: CharacterEntry; view: PeopleView }) {
   const description = rowSummary(person);
-  const revisions = view.directory.forCharacter(person.id);
   return (
     <button
       type="button"
@@ -68,31 +66,10 @@ function ProfileRow({ person, view }: { person: CharacterEntry; view: PeopleView
       <div>
         <strong>{person.name}</strong>
         {!hasProfile(person) && <small>{copy.fromAuthor(person.count)}</small>}
-        {!!revisions.length && <small>{copy.edits(revisions.length)}</small>}
         {description && <span>{description}</span>}
       </div>
       <ChevronRight size={16} />
     </button>
-  );
-}
-
-function NameClues({ view }: { view: PeopleView }) {
-  const names = view.directory.clues.filter(
-    (name) => name.includes(view.term) && name !== view.term,
-  );
-  if (!names.length) return null;
-  return (
-    <section>
-      <h4>{copy.clues}</h4>
-      <div className={styles.clues}>
-        {names.map((name) => (
-          <Button size="sm" key={name} onClick={() => view.select({ name })}>
-            {name}
-          </Button>
-        ))}
-      </div>
-      <p className={styles.muted}>{copy.clueHint}</p>
-    </section>
   );
 }
 
@@ -125,7 +102,7 @@ function Directory({ view }: { view: PeopleView }) {
   const { query, directory, term } = view;
   const rows = directory.find(term);
   const discovered = directory.discovered(term).filter((name) => name !== term);
-  const empty = !rows.length && !discovered.length && !directory.clues.length;
+  const empty = !rows.length && !discovered.length;
   return (
     <>
       <SearchNames view={view} />
@@ -149,7 +126,6 @@ function Directory({ view }: { view: PeopleView }) {
         </div>
       )}
       {empty && <EmptyDirectory view={view} />}
-      <NameClues view={view} />
     </>
   );
 }
@@ -191,37 +167,11 @@ function Profile({ person }: { person: Person }) {
   );
 }
 
-function DraftLinks({ view, openDrafts }: Pick<Props, "view" | "openDrafts">) {
-  const { person, term, directory } = view;
-  const edits = person ? directory.forCharacter(person.id) : [];
-  const proposals = directory.forName(term);
-  if (!edits.length && !proposals.length) return null;
-  return (
-    <div className={styles.links}>
-      {person && !!edits.length && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => openDrafts({ characterId: person.id, name: person.name })}
-        >
-          {copy.edits(edits.length)} <ChevronRight size={14} />
-        </Button>
-      )}
-      {!!proposals.length && (
-        <Button variant="ghost" size="sm" onClick={() => openDrafts({ name: term })}>
-          {person ? copy.sameName(proposals.length) : copy.drafts(proposals.length)}{" "}
-          <ChevronRight size={14} />
-        </Button>
-      )}
-    </div>
-  );
-}
-
 function sourceHint({ selection, directory, term, person }: PeopleView) {
   if (person) return copy.settingsHint;
   if (selection?.characterId) return copy.noEntry;
   if (directory.passages(term).length) return copy.unbound;
-  return directory.forName(term).length ? copy.draftsOnly : copy.noEntry;
+  return copy.noEntry;
 }
 
 function Selected({ view }: { view: PeopleView }) {
@@ -320,14 +270,13 @@ function InBook({ view }: { view: PeopleView }) {
   );
 }
 
-function PeopleResources({ view, openDrafts, decisions, prepareDiscussion, hasDraft }: Props) {
+function PeopleResources({ view, decisions, prepareDiscussion, hasDraft }: Props) {
   const { term } = view;
   return (
     <>
       {decisions && view.person && (
         <PersonDecisions key={view.person.id} person={view.person} controller={decisions} />
       )}
-      <DraftLinks view={view} openDrafts={openDrafts} />
       <InBook key={term} view={view} />
       {prepareDiscussion && (
         <Button
@@ -365,29 +314,6 @@ export function PeoplePanel(props: Props) {
           <ProseMentions key={term} scope={{ channel, workId, term }} location={spot} move={move} />
         </>
       )}
-    </div>
-  );
-}
-
-export function FocusedDrafts({
-  focus,
-  back,
-  clear,
-}: {
-  focus: DraftSelection;
-  back: () => void;
-  clear: () => void;
-}) {
-  return (
-    <div className={styles.focus}>
-      <Button size="sm" variant="ghost" leadingIcon={<ArrowLeft size={14} />} onClick={back}>
-        {copy.backTo(focus.name)}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={clear}>
-        {copy.allDrafts}
-      </Button>
-      <strong>{copy.draftHeading(focus.name)}</strong>
-      {!focus.characterId && <span className={styles.muted}>{copy.draftsOnly}</span>}
     </div>
   );
 }

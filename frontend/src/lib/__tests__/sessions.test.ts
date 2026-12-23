@@ -210,7 +210,7 @@ describe("session facts: authoritative subscribed reads", () => {
       const view = sessionFactsView(observer.getCurrentResult().data?.pages);
       expect(view.messages.map((message) => message.interactionId)).toEqual(["1", "2"]);
       expect(view.messages[1].text).toBe("正式回复");
-      expect(view.pendingAdoptions).toEqual([]);
+      expect(view.draftSources.size).toBe(0);
     } finally {
       unsubscribe();
       client.clear();

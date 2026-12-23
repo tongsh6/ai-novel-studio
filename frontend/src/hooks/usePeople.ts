@@ -10,15 +10,10 @@ import {
   agentCommandErrorReason,
 } from "../lib/socket";
 import { CharacterIndex, MentionResults } from "../lib/people";
-import type { AdoptionInboxEntry, MentionPage } from "../lib/schemas";
+import type { MentionPage } from "../lib/schemas";
 
 export type PeopleScope = { channel: Channel | null; workId: string | null };
 export type DraftSelection = { name: string; characterId?: string };
-function focusedDrafts(focus: DraftSelection, directory: CharacterIndex) {
-  return focus.characterId
-    ? directory.forCharacter(focus.characterId)
-    : directory.forName(focus.name);
-}
 
 function currentTerm(
   person: { name: string } | undefined,
@@ -28,7 +23,7 @@ function currentTerm(
   return person?.name ?? selection?.name ?? text.trim();
 }
 
-export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
+export function usePeople(scope: PeopleScope) {
   const { channel, workId } = scope;
   const query = useQuery(workFactQuery(channel, workId, "characters", getCharacters));
   const notes = useQuery(
@@ -38,24 +33,15 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
     () =>
       new CharacterIndex(
         query.data?.profiles ?? [],
-        entries,
         notes.isError ? undefined : notes.data,
         query.data?.settings,
       ),
-    [query.data, entries, notes.data, notes.isError],
+    [query.data, notes.data, notes.isError],
   );
   const [text, setText] = useState("");
   const [selection, select] = useState<DraftSelection | null>(null);
-  const [focus, focusDrafts] = useState<DraftSelection | null>(null);
   const person = directory.people.find((row) => row.id === selection?.characterId);
   const term = currentTerm(person, selection, text);
-  const filtered = focus ? focusedDrafts(focus, directory) : entries;
-  function returnFromDrafts() {
-    focusDrafts(null);
-    if (!selection || selection.characterId) return;
-    setText(selection.name);
-    select(null);
-  }
   const count = query.isSuccess && notes.isSuccess ? directory.size : null;
   return {
     query,
@@ -68,10 +54,6 @@ export function usePeople(scope: PeopleScope, entries: AdoptionInboxEntry[]) {
     select,
     person,
     term,
-    filtered,
-    focus,
-    focusDrafts,
-    returnFromDrafts,
   };
 }
 export type PeopleView = ReturnType<typeof usePeople>;
