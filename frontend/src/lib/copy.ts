@@ -97,6 +97,7 @@ export const MATERIALS = {
   planScope: "只写入规划，不创建目录或正文",
   planTitle: "规划标题",
   planChapter: (n: number) => `第${n}章`,
+  chapterPosition: (n: number) => `章位：第${n}章`,
   planLatest: "本轮修改",
   planEarlier: "此前修改",
   planEdited: "查看手改大纲",

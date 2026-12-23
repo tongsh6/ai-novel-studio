@@ -11,9 +11,20 @@ import {
 export function label(entry: Entry, withDelivery = true, sources?: ReadonlyMap<string, Entry>) {
   const title = entry.title || candidateDecision(entry).header.typeLabel;
   const prose = entry.artifact_type === "prose_fragment";
-  const scene = prose && entry.payload?.scene_title;
+  // A draft that creates a chapter is delivered as a whole chapter; its internal
+  // carrying scene is not a second author-facing title.
+  const scene = prose && !entry.editable_chapter_title && entry.payload?.scene_title;
   const scope = prose && copy.proseOperation(entry.payload?.mode);
+  const seq = entry.payload?.chapter_seq;
+  const position =
+    prose &&
+    entry.payload?.chapter_seq_complete === true &&
+    typeof seq === "number" &&
+    Number.isSafeInteger(seq) &&
+    seq > 0 &&
+    copy.chapterPosition(seq);
   return [
+    position,
     title,
     typeof scene === "string" && scene !== title && scene,
     scope,

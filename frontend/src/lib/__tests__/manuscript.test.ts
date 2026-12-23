@@ -4,6 +4,7 @@ import {
   comparisonOrder,
   versions,
   manuscript,
+  label,
   canQuote,
   materialReference,
   availableMaterial,
@@ -29,6 +30,32 @@ function draft(id: string, group = "first") {
   });
 }
 describe("对话里的原稿", () => {
+  it("已知章序与稿件题名独立显示，不从题名推断真实位置", () => {
+    const draftEntry = {
+      ...draft("1"),
+      title: "第三章",
+      payload: { body: "秤。", chapter_seq: 1, chapter_seq_complete: true },
+    };
+    expect(label(draftEntry, false)).toContain("章位：第1章 · 第三章");
+    expect(
+      label(
+        {
+          ...draftEntry,
+          title: "新章名",
+          editable_chapter_title: "新章名",
+          payload: { ...draftEntry.payload, scene_title: "第三章" },
+        },
+        false,
+      ),
+    ).not.toContain("第三章");
+    expect(
+      label(
+        { ...draftEntry, payload: { ...draftEntry.payload, chapter_seq_complete: false } },
+        false,
+      ),
+    ).not.toContain("章位");
+  });
+
   it("从任一稿打开对照都按稿号展示，切换阅读对象不会颠倒改动", () => {
     const first = draft("1");
     const second = draft("2");
