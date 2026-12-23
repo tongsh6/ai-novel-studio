@@ -34,6 +34,7 @@ type AnswerProps = {
   profile?: { original: ProfileEdit; draft?: ProfileEdit; change: (draft: ProfileEdit) => void };
   prose?: {
     body: string;
+    label?: string;
     mode?: string;
     chapter?: { title: string; change: (title: string) => void };
     draft?: string;
@@ -432,7 +433,7 @@ export function AgentRunAnswerPrompt({
             (editing ? (
               <Textarea
                 rows={8}
-                aria-label={WORKBENCH.adoptionEditAriaLabel}
+                aria-label={prose.label ?? WORKBENCH.adoptionEditAriaLabel}
                 value={prose.draft}
                 ref={observeSelection}
                 onChange={(event) => {

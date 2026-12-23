@@ -90,6 +90,207 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
   end
 
+  test "setting hand edit follows the bound question and the original content only", %{work: work} do
+    Stub.set_handler(fn _ ->
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             name: "propose_world_setting",
+             id: "rule-edit",
+             arguments: %{
+               "title" => "渡口",
+               "category" => "world_rule",
+               "content" => "子夜后不得渡河。",
+               "used_materials" => [],
+               "request_confirmation" => true,
+               "after_answer" => "finish"
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "拟一条渡口规矩，让我修改确认。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
+    [ref] = q["material_refs"]
+    option = hd(q["options"])
+    turn = option["candidate_effect"]["source_turn_ref"]
+    edit = %{"artifact_ref" => ref, "source_turn_ref" => turn, "edited_content" => "钟响三下后不得渡河。"}
+
+    answer =
+      Map.merge(reply_to(q, "edit-setting", option["label"]), %{
+        action_id: option["value"],
+        candidate_ref: option["value"],
+        content_edit: edit
+      })
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               put_in(answer.content_edit["source_turn_ref"], "wrong"),
+               scope
+             )
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               put_in(answer.content_edit["edited_chapter_title"], "不允许改章名"),
+               scope
+             )
+
+    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
+    await_idle(scope)
+    assert {:ok, %{facts: [%{"data" => rule}]}} = WorkArchiveService.read(work.id, "rules")
+    assert rule["content"] == edit["edited_content"]
+    assert rule["type"] == "WORLD_RULE"
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
+    assert {:ok, %{facts: [%{"data" => ^rule}]}} = WorkArchiveService.read(work.id, "rules")
+  end
+
+  test "submitting unchanged text from the editor confirms the original, not an invented edit", %{
+    work: work
+  } do
+    body = "灯灭后不得开门。"
+
+    Stub.set_handler(fn _ ->
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             name: "propose_world_setting",
+             id: "unchanged-rule",
+             arguments: %{
+               "title" => "灯火",
+               "category" => "world_rule",
+               "content" => body,
+               "used_materials" => [],
+               "request_confirmation" => true,
+               "after_answer" => "finish"
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "拟一条灯火禁忌并问我。"})
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [ref] = q["material_refs"]
+    option = hd(q["options"])
+    source = option["candidate_effect"]["source_turn_ref"]
+
+    input =
+      Map.merge(reply_to(q, "unchanged", option["label"]), %{
+        action_id: option["value"],
+        candidate_ref: option["value"],
+        content_edit: %{
+          "artifact_ref" => ref,
+          "source_turn_ref" => source,
+          "edited_content" => body
+        }
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
+    await_idle(scope)
+
+    assert [%{"outcome" => "accepted"}] =
+             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+
+    assert {:ok, %{facts: [%{"data" => %{"content" => ^body}}]}} =
+             WorkArchiveService.read(work.id, "rules")
+  end
+
+  test "character revision hand edit preserves identity and untouched profile fields", %{
+    work: work
+  } do
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "character_seed",
+               title: "陈九",
+               payload: %{
+                 "mode" => "create",
+                 "name" => "陈九",
+                 "role" => "卖药人",
+                 "summary" => "行走江湖。",
+                 "material_basis" => []
+               }
+             })
+
+    assert [%{id: id, name: "陈九", role: "卖药人"}] = WorkArchiveService.characters(work.id)
+    ref = "character:" <> id
+    alias NovelCommon.RequestIR
+
+    Stub.set_handler(fn ir ->
+      calls =
+        case Enum.find(
+               RequestIR.Observation.visible_observations(ir),
+               &(&1.call_id == "read-existing")
+             ) do
+          nil ->
+            [%{name: "read_archive", id: "read-existing", arguments: %{"facet" => "characters"}}]
+
+          observation ->
+            [
+              %{
+                name: "propose_character",
+                id: "revise-existing",
+                arguments: %{
+                  "revision" => %{
+                    "source_ref" => ref,
+                    "observation_ref" => RequestIR.Observation.identity(observation)
+                  },
+                  "summary" => "走水路行医。",
+                  "used_materials" => [],
+                  "request_confirmation" => true,
+                  "after_answer" => "finish"
+                }
+              }
+            ]
+        end
+
+      {:ok, %{content: "", tool_calls: calls}}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, text: "修订陈九的小传，让我改后确认。"})
+
+    scope = {work.id, started.session_id}
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    [draft_ref] = q["material_refs"]
+    option = hd(q["options"])
+    source = option["candidate_effect"]["source_turn_ref"]
+    edited = "行走水路，救助受困的旅人。"
+
+    reply =
+      Map.merge(reply_to(q, "edit-summary", option["label"]), %{
+        action_id: option["value"],
+        candidate_ref: option["value"],
+        content_edit: %{
+          "artifact_ref" => draft_ref,
+          "source_turn_ref" => source,
+          "edited_content" => edited
+        }
+      })
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
+    await_idle(scope)
+
+    assert [%{id: ^id, name: "陈九", role: "卖药人", summary: ^edited}] =
+             WorkArchiveService.characters(work.id)
+  end
+
   test "each confirms independent mixed deliveries one at a time", %{work: work} do
     Stub.set_handler(fn ir ->
       if "deliver-profile" in NovelCommon.RequestIR.call_ids(ir.messages) do
@@ -3852,7 +4053,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:error, :question_changed} =
              AuthoringAgent.answer_question(
                run.run_id,
-               Map.put(choose(q, "mixed", accept["label"]), :prose_edit, mixed),
+               Map.put(choose(q, "mixed", accept["label"]), :content_edit, mixed),
                scope
              )
 
@@ -4372,7 +4573,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           Map.merge(reply_to(q, "handoff", discuss["label"]), %{
             action_id: "choice:" <> q["question_ref"] <> ":2",
             candidate_ref: discuss["value"],
-            prose_edit: Map.merge(edit, %{"artifact_ref" => ref, "source_turn_ref" => turn})
+            content_edit: Map.merge(edit, %{"artifact_ref" => ref, "source_turn_ref" => turn})
           })
 
         assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
@@ -5269,7 +5470,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 "edited_chapter_title" => "湿信"
               }
 
-              Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, edit)
+              Map.put(choose(q, "answer-draft", option["label"]), :content_edit, edit)
 
             :return ->
               edit = %{
@@ -5281,7 +5482,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               Map.merge(reply_to(q, "answer-draft", discuss["label"]), %{
                 action_id: "choice:" <> q["question_ref"] <> ":2",
                 candidate_ref: discuss["value"],
-                prose_edit: edit
+                content_edit: edit
               })
 
             :explicit_text ->
@@ -5297,7 +5498,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     if mode == :edited do
       invalid =
-        Map.put(choose(q, "invalid", option["label"]), :prose_edit, %{
+        Map.put(choose(q, "invalid", option["label"]), :content_edit, %{
           "artifact_ref" => "artifact:other",
           "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
           "edited_content" => "错误稿件"
@@ -5307,7 +5508,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                AuthoringAgent.answer_question(started.run_id, invalid, scope)
 
       blank =
-        Map.put(choose(q, "invalid-title", option["label"]), :prose_edit, %{
+        Map.put(choose(q, "invalid-title", option["label"]), :content_edit, %{
           "artifact_ref" => hd(q["material_refs"]),
           "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
           "edited_content" => "有效正文",
@@ -5361,7 +5562,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     if mode == :edited do
       other =
-        Map.put(choose(q, "answer-draft", option["label"]), :prose_edit, %{
+        Map.put(choose(q, "answer-draft", option["label"]), :content_edit, %{
           "artifact_ref" => hd(q["material_refs"]),
           "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
           "edited_content" => "后来编辑的内容。"
@@ -5371,7 +5572,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                AuthoringAgent.answer_question(started.run_id, other, scope)
 
       renamed =
-        Map.update!(other, :prose_edit, fn edit ->
+        Map.update!(other, :content_edit, fn edit ->
           Map.merge(edit, %{
             "edited_content" => "风停了。\n沈砚把信塞进袖口。",
             "edited_chapter_title" => "第二个标题"

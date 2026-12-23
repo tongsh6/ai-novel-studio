@@ -470,7 +470,7 @@ defmodule NovelWeb.WorkspaceChannel do
       turn_id: turn_id,
       text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
       candidate_ref: Map.get(action, "candidate_ref"),
-      prose_edit: Map.get(payload, "prose_edit"),
+      content_edit: Map.get(payload, "content_edit"),
       outline_edit: Map.get(payload, "outline_edit"),
       profile_edit: Map.get(payload, "profile_edit"),
       action_id: Map.get(action, "action_id"),

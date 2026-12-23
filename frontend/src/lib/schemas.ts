@@ -663,7 +663,7 @@ export const ComposerDraftsSchema = z.object({
 export type ComposerDrafts = z.infer<typeof ComposerDraftsSchema>;
 export type ReadingPage = z.infer<typeof ReadingPageSchema>;
 
-const ProseEditSchema = z
+const ContentEditSchema = z
   .object({
     artifact_ref: z.string().min(1),
     source_turn_ref: z.string().min(1),
@@ -671,7 +671,7 @@ const ProseEditSchema = z
     edited_chapter_title: z.string().min(1).optional(),
   })
   .strict();
-export type ProseEdit = z.infer<typeof ProseEditSchema>;
+export type ContentEdit = z.infer<typeof ContentEditSchema>;
 
 export const UserMessageSubmissionSchema = z
   .object({
@@ -699,7 +699,7 @@ export const UserMessageSubmissionSchema = z
         payload: z
           .object({
             submission_id: z.string().min(1),
-            prose_edit: ProseEditSchema.optional(),
+            content_edit: ContentEditSchema.optional(),
             outline_edit: OutlineEditSchema.optional(),
             profile_edit: CharacterProfileFieldsSchema.strict().optional(),
             question_ref: z.string().min(1),

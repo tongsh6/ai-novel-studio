@@ -9,7 +9,7 @@ import type {
   AgentRuntimeState,
   CreationTarget,
   QuestionWait,
-  ProseEdit,
+  ContentEdit,
   ProfileEdit,
   OutlineEdit,
   VolumePlan,
@@ -68,7 +68,7 @@ export interface ComposerDockProps {
       questionRef: string;
       actionId: string;
       candidateRef?: string | null;
-      proseEdit?: ProseEdit;
+      contentEdit?: ContentEdit;
       profileEdit?: ProfileEdit;
       outlineEdit?: OutlineEdit;
       text: string;
@@ -169,11 +169,30 @@ export function ComposerDock({
             controller.changePage(entry.artifact_id, { volumePlan }),
         }
       : undefined;
+  const textBody =
+    entry?.artifact_type === "prose_fragment"
+      ? entry.payload?.body
+      : entry?.artifact_type === "world_setting"
+        ? entry.payload?.content
+        : entry?.artifact_type === "character_seed" && entry.payload?.mode === "revise"
+          ? entry.payload?.summary
+          : undefined;
   const prose =
-    entry && controller && typeof entry.payload?.body === "string" && discussion
+    entry &&
+    controller &&
+    typeof textBody === "string" &&
+    discussion &&
+    !current?.result.author_question?.confirmation_ref
       ? {
-          body: entry.payload.body,
-          mode: typeof entry.payload.mode === "string" ? entry.payload.mode : undefined,
+          body: textBody,
+          label:
+            entry.artifact_type === "prose_fragment"
+              ? WORKBENCH.adoptionEditAriaLabel
+              : MATERIALS.editMaterial,
+          mode:
+            entry.artifact_type === "prose_fragment" && typeof entry.payload?.mode === "string"
+              ? entry.payload.mode
+              : undefined,
           chapter: originalTitle
             ? {
                 title: editedTitle ?? originalTitle,
@@ -183,9 +202,11 @@ export function ComposerDock({
             : undefined,
           draft: typeof draft === "string" ? draft : undefined,
           change: (edit: string) => controller.changePage(entry.artifact_id, { edit }),
-          quote: (range: [number, number], body: string) => {
-            controller.attach(materialReference(entry, range, body, editedTitle));
-          },
+          quote:
+            entry.artifact_type === "prose_fragment"
+              ? (range: [number, number], body: string) =>
+                  controller.attach(materialReference(entry, range, body, editedTitle))
+              : undefined,
         }
       : undefined;
   const profile =
@@ -202,6 +223,7 @@ export function ComposerDock({
   const material = controller?.material;
   const edit =
     !material &&
+    entry?.artifact_type === "prose_fragment" &&
     prose?.draft !== undefined &&
     (prose.draft !== prose.body || editedTitle !== undefined)
       ? prose.draft
@@ -371,7 +393,7 @@ export function ComposerDock({
                           volume_plan: edited,
                         }
                       : undefined,
-                  proseEdit:
+                  contentEdit:
                     typeof edited === "string" && entry
                       ? {
                           artifact_ref: questionRefs[0],

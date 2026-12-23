@@ -88,6 +88,7 @@ export const MATERIALS = {
   unchanged: "这两稿的正文相同。",
   unavailable: "引用的稿件已变更。请取消引用或重新选择，输入已保留。",
   editAndConfirm: "修改后确认",
+  editMaterial: "修改原稿内容",
   confirmChanges: "确认修改",
   proseOperation: (mode: unknown, editing = false) => {
     if (mode === "replace_scope") return editing ? "修改并替换整章" : "替换整章";

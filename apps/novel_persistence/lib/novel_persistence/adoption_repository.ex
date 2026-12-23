@@ -300,6 +300,24 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Read the current qualified text field for a question-bound author edit."
+  def pending_text_candidate(work, id) do
+    with {_, %{} = entry} <- candidate_record(work, id),
+         field when field in ["body", "content", "summary"] <-
+           AuthorActionInput.editable_field(entry),
+         true <- is_binary(entry["payload"][field]) and is_nil(entry["character_confirmation"]),
+         true <-
+           Enum.any?(
+             entry["eligible_effects"],
+             &(&1["action_type"] == "edit_then_accept" and &1["enabled"] == true and
+                 is_nil(&1["discussion_reason"]))
+           ) do
+      {:ok, entry}
+    else
+      _ -> {:error, :adoption_edit_unavailable}
+    end
+  end
+
   @doc "沿真实提交核版本。已有手改时，裸稿号不能再唯一标识正文。"
   def prose_version(
         work,
@@ -313,7 +331,7 @@ defmodule NovelPersistence.AdoptionRepository do
     original_hash = ProseCandidate.body_hash(original)
 
     edits =
-      InteractionRepo.prose_edits(work, session, ref, turn)
+      InteractionRepo.content_edits(work, session, ref, turn)
       |> Map.new(fn {input, edit} -> {ProseCandidate.edit_hash(edit), {input, edit}} end)
       |> Map.delete(original_hash)
 
@@ -519,7 +537,11 @@ defmodule NovelPersistence.AdoptionRepository do
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
            true <- current_question?(work_id, question, nil) do
         action =
-          question_action!(work_id, effect, submitted["prose_edit"] || submitted["outline_edit"])
+          question_action!(
+            work_id,
+            effect,
+            submitted["content_edit"] || submitted["outline_edit"]
+          )
 
         commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
       else
@@ -546,20 +568,35 @@ defmodule NovelPersistence.AdoptionRepository do
          %{"action_type" => "accept", "target_ref" => id, "source_turn_ref" => turn},
          %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => turn} = submitted
        ) do
-    {candidate, field} =
+    candidate =
       if Map.has_key?(submitted, "volume_plan"),
-        do: {pending_volume_plan(work, id), "volume_plan"},
-        else: {pending_prose_candidate(work, id), "body"}
+        do: pending_volume_plan(work, id),
+        else: pending_text_candidate(work, id)
 
     with {:ok, entry} <- candidate,
-         ^field <- AuthorActionInput.editable_field(entry),
          %{} = edit <-
            Enum.find(
              entry["eligible_effects"],
              &(&1["action_type"] == "edit_then_accept" and &1["source_turn_ref"] == turn and
                  &1["enabled"] == true and is_nil(&1["discussion_reason"]))
            ) do
-      Map.put(edit, "payload", Map.drop(submitted, ~w(artifact_ref source_turn_ref)))
+      input = Map.drop(submitted, ~w(artifact_ref source_turn_ref))
+      field = AuthorActionInput.editable_field(entry)
+
+      # Opening an editor is not itself a change to the material.
+      if map_size(input) == 1 and is_binary(input["edited_content"]) and
+           input["edited_content"] == entry["payload"][field] do
+        accept =
+          Enum.find(
+            entry["eligible_effects"],
+            &(&1["action_type"] == "accept" and &1["enabled"] == true and
+                is_nil(&1["discussion_reason"]))
+          )
+
+        accept || Repo.rollback(:question_changed)
+      else
+        Map.put(edit, "payload", input)
+      end
     else
       _ -> Repo.rollback(:question_changed)
     end

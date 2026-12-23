@@ -26,18 +26,19 @@ defmodule NovelPersistence.InteractionRepo do
   end
 
   @doc "本会话曾向这份交付提交的手改。未发送的编辑和其它稿件不在查询范围内。"
-  def prose_edits(work, session, ref, source) do
+  def content_edits(work, session, ref, source) do
     from(i in Interaction,
       where: i.workspace_id == ^work and i.session_id == ^session and i.role == "user",
       where:
-        fragment("json_extract(?, '$.submission.prose_edit.artifact_ref')", i.content) == ^ref or
+        fragment("json_extract(?, '$.submission.content_edit.artifact_ref')", i.content) == ^ref or
+          fragment("json_extract(?, '$.submission.prose_edit.artifact_ref')", i.content) == ^ref or
           fragment("json_extract(?, '$.submission.material.candidate_ref')", i.content) == ^ref,
       order_by: [asc: i.inserted_at],
       select: {i.turn_id, i.content}
     )
     |> Repo.all()
     |> Enum.flat_map(fn {turn, %{"submission" => submitted}} ->
-      case submitted["prose_edit"] || submitted["material"] do
+      case submitted["content_edit"] || submitted["prose_edit"] || submitted["material"] do
         %{"source_turn_ref" => ^source, "edited_content" => body} = edit when is_binary(body) ->
           [{turn, Map.take(edit, ~w(edited_content edited_chapter_title))}]
 

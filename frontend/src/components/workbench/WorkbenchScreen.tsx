@@ -45,7 +45,7 @@ import {
   QuestionResponseKind,
   type QuestionSkip,
   type AdoptionEdit,
-  type ProseEdit,
+  type ContentEdit,
   type ProfileEdit,
   type OutlineEdit,
   type MaterialReference,
@@ -328,7 +328,7 @@ export function WorkbenchScreen() {
       questionRef: string;
       actionId: string;
       candidateRef?: string | null;
-      proseEdit?: ProseEdit;
+      contentEdit?: ContentEdit;
       profileEdit?: ProfileEdit;
       outlineEdit?: OutlineEdit;
       text: string;
@@ -378,7 +378,7 @@ export function WorkbenchScreen() {
           ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
           payload: {
             submission_id: turnId,
-            prose_edit: answer.proseEdit,
+            content_edit: answer.contentEdit,
             profile_edit: answer.profileEdit,
             outline_edit: answer.outlineEdit,
             question_ref: q.question_ref,
@@ -388,9 +388,9 @@ export function WorkbenchScreen() {
           },
         });
         const discussing = action.candidate_ref?.startsWith("discuss:");
-        if (answer.proseEdit && !discussing && receipt.action_status === "answered") {
-          const source = draftSources.get(answer.proseEdit.artifact_ref);
-          if (source) manuscripts.clearEdit(source.artifact_id, answer.proseEdit.edited_content);
+        if (answer.contentEdit && !discussing && receipt.action_status === "answered") {
+          const source = draftSources.get(answer.contentEdit.artifact_ref);
+          if (source) manuscripts.clearEdit(source.artifact_id, answer.contentEdit.edited_content);
         }
         if (answer.outlineEdit && receipt.action_status === "answered") {
           const source = draftSources.get(answer.outlineEdit.artifact_ref);

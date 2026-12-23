@@ -116,7 +116,7 @@ describe("socket client", () => {
         text: "采用",
         run_id: "run",
         expected_goal_version: 1,
-        prose_edit: {
+        content_edit: {
           artifact_ref: "artifact:one",
           source_turn_ref: "source",
           edited_content: body,

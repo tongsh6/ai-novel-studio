@@ -283,6 +283,39 @@ describe("ComposerDock live questions", () => {
     expect(writing(undefined, undefined, "replace_scope")).toContain(">替换整章<");
     expect(writing("改稿。", undefined, "replace_scope")).toContain(">修改并替换整章<");
     expect(writing(undefined, undefined, "append")).toContain(">追加到章末<");
+    const setting = render(null, false, {
+      ...props,
+      openQuestions: [{ result: single, waiting: true, reply: "" }],
+      draftSources: new Map([
+        [
+          "artifact:draft",
+          {
+            ...sources.get("artifact:draft")!,
+            artifact_type: "world_setting",
+            payload: { content: "子夜不得渡河。" },
+          },
+        ],
+      ]),
+      manuscripts: {
+        channel: null,
+        workId: "w",
+        controller: {
+          ready: true,
+          error: undefined,
+          pages: { draft: { edit: "钟响三下后不得渡河。" } },
+          changePage: vi.fn(),
+          open: vi.fn(),
+          attach: vi.fn(),
+          reading: undefined,
+          material: undefined,
+        },
+      },
+    });
+    expect(setting).toContain('aria-label="修改原稿内容"');
+    expect(setting).toContain("钟响三下后不得渡河。");
+    expect(setting).toContain(">确认修改<");
+    expect(setting).not.toContain("修改章名");
+
     const original = writing();
     expect(original).toContain("沈砚站在渡口，望着江面。");
     expect(original).toContain("主对话草稿");

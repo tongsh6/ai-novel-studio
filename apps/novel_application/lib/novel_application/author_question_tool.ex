@@ -263,28 +263,25 @@ defmodule NovelApplication.AuthorQuestionTool do
              context.session_id,
              context.turn_id,
              refs
-           ) do
-      first = QuestionWait.new_ref()
+           ),
+         {:ok, questions} <- formal_questions("each", entries, nil, call_id) do
+      first = hd(questions)["question_ref"]
 
       questions =
-        for {entry, index} <- Enum.with_index(entries, 1) do
-          ref = if index == 1, do: first, else: QuestionWait.new_ref()
+        Enum.zip(questions, entries)
+        |> Enum.with_index(1)
+        |> Enum.map(fn {{question, entry}, index} ->
+          name = entry["payload"]["name"]
 
-          accept =
-            effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"})
-            |> Map.put("label", "确认并入档「#{entry["payload"]["name"]}」")
-
-          question = %{
-            "question_ref" => ref,
-            "source_tool_result_ref" => call_id,
-            "confirmation_ref" => first,
-            "material_refs" => ["artifact:" <> entry["artifact_id"]],
-            "question" => "人物 #{index}/#{length(refs)} · #{entry["payload"]["name"]}（确认即入档）",
-            "options" => single_choices(accept, entry, ref)
-          }
+          question =
+            question
+            |> Map.delete("independent")
+            |> Map.put("confirmation_ref", first)
+            |> Map.put("question", "人物 #{index}/#{length(refs)} · #{name}（确认即入档）")
+            |> update_in(["options", Access.at(0), "label"], fn _ -> "确认并入档「#{name}」" end)
 
           if index == 1, do: Map.put(question, "confirmation_order", refs), else: question
-        end
+        end)
 
       %{
         question: questions,
@@ -339,23 +336,8 @@ defmodule NovelApplication.AuthorQuestionTool do
   end
 
   def confirm_delivery(%{artifact: art} = result, mode, nil) do
-    ref = QuestionWait.new_ref()
-    material = "artifact:" <> art["artifact_id"]
-    entry = art
-
-    with %{} = accept <-
-           effect_option(entry, "accept", %{"kind" => "choice", "value" => "choice:#{ref}:1"}) do
-      options = single_choices(accept, entry, ref)
-
-      question = %{
-        "question_ref" => ref,
-        "source_tool_result_ref" => art["source_tool_result_ref"],
-        "independent" => true,
-        "material_refs" => [material],
-        "question" => question_text(options, accept["label"]),
-        "options" => options
-      }
-
+    with {:ok, [%{"question_ref" => ref, "material_refs" => [material]} = question]} <-
+           formal_questions("each", [art], nil, art["source_tool_result_ref"]) do
       # 新人物现有类型化手改和逐项事务同样覆盖一份资料；模型不需要指定分组。
       question =
         if art["artifact_type"] == "character_seed" and art["payload"]["mode"] == "create" do
