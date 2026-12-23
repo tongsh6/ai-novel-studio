@@ -41,7 +41,7 @@ defmodule NovelApplication.ReadingProjectionService do
               "\n本章尚未建立正文场景。首场用 propose_prose 的 mode=create，target.kind=empty_chapter，target.chapter_ref=chapter:#{ch.id}，携带 target.base_hash。整章写作无需指定存储场名称。保留原章，不追加或替换。"
 
           page.segments == [] ->
-            header <> "\n（本章暂无已采纳正文）"
+            header <> "\n（本章暂无正式正文）"
 
           true ->
             header
@@ -133,8 +133,8 @@ defmodule NovelApplication.ReadingProjectionService do
            "working_design" => historical,
            "summary" =>
              if(historical,
-               do: "这是与该章一份已采纳稿件关联的历史工作设计，并非当前正式大纲或实际正文事实。",
-               else: "该章已采纳稿件没有可回查的工作设计关联；不可推断当时没有在推理中规划。"
+               do: "这是与该章一份已入书稿件关联的历史工作设计，并非当前正式大纲或实际正文事实。",
+               else: "该章已入书稿件没有可回查的工作设计关联；不可推断当时没有在推理中规划。"
              )
          }
        }}

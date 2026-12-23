@@ -252,7 +252,7 @@ describe("AdoptionCards", () => {
       payload: { category: "foreshadowing", content: "城里的钟倒着走。" },
     };
     for (const compact of [false, true]) {
-      expect(markup([entry], false, compact)).toContain("采纳后记为伏笔");
+      expect(markup([entry], false, compact)).toContain("确认写入后记为伏笔");
       const accepted: AdoptionInboxEntry = {
         ...entry,
         pending: false,
@@ -262,7 +262,7 @@ describe("AdoptionCards", () => {
       };
       const html = markup([accepted], true, compact);
       expect(html).toContain("已记为剧情事实");
-      expect(html).not.toContain("采纳后记为伏笔");
+      expect(html).not.toContain("确认写入后记为伏笔");
     }
   });
 

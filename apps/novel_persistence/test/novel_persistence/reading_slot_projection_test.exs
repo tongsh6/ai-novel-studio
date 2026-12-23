@@ -297,7 +297,7 @@ defmodule NovelPersistence.ReadingSlotProjectionTest do
       })
 
     assert md =~ literal
-    assert md =~ "本章暂无已采纳正文"
+    assert md =~ "本章暂无正式正文"
     refute md =~ blank
   end
 

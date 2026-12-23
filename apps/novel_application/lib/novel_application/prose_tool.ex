@@ -813,7 +813,7 @@ defmodule NovelApplication.ProseTool do
     do: "请选择与真实创作意图及目标一致的正文操作 mode；沿既有交付稿使用原稿修订，不使用正式章场引用。"
 
   def error_message(:stale_prose_base),
-    do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
+    do: "目标章正文基线不匹配，或指定场已有正式正文。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
 
   def error_message({:prose_creation_required, ref}),
     do:

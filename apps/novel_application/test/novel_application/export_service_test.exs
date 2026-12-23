@@ -44,7 +44,7 @@ defmodule NovelApplication.ExportServiceTest do
     assert doc =~ "1. 第1章 底层灵气账单"
     assert doc =~ "2. 第3章 旧服务器里的残诀"
     assert doc =~ "夜色压在账单上。"
-    assert doc =~ "> （本章暂无已采纳正文）"
+    assert doc =~ "> （本章暂无正式正文）"
     refute doc =~ "未采纳的内容不能导出"
     refute doc =~ "第2章"
     refute doc =~ "空章位置"

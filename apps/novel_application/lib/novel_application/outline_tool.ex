@@ -169,7 +169,8 @@ defmodule NovelApplication.OutlineTool do
           %{
             "title" => string(),
             "chapters" => array(string()),
-            "target_ref" => Map.put(string(), "description", "只在重写已采纳的整卷规划时传入实际 volume_plan: 引用")
+            "target_ref" =>
+              Map.put(string(), "description", "只在重写已正式写入的整卷规划时传入实际 volume_plan: 引用")
           },
           ~w(title chapters)
         ),
@@ -281,7 +282,7 @@ defmodule NovelApplication.OutlineTool do
   end
 
   def node_help do
-    "新节点用 create，不传 target_ref，改稿时尚未采纳的新节点仍用 create。update、delete 只用已读正式节点的 target_ref"
+    "新节点用 create，不传 target_ref，改稿时尚未正式写入的新节点仍用 create。update、delete 只用已读正式节点的 target_ref"
   end
 
   defp node_operation(prefix, fields) do

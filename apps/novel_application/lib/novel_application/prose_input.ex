@@ -280,7 +280,7 @@ defmodule NovelApplication.ProseInput do
           )
       },
       "working_design_ref" =>
-        string("可选：本次实际可见的 prepare_chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不采纳为正式章纲。"),
+        string("可选：本次实际可见的 prepare_chapter_work 成功回执引用；绑定同一拟写章，随稿保留，不自动写入正式章纲。"),
       "mode" => %{"type" => "string", "enum" => Enum.map(operations, &elem(&1, 0))},
       "line_break_changes" => %{
         "type" => "array",

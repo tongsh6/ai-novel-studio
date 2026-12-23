@@ -70,11 +70,11 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     },
     "session_status" => %{"ACTIVE" => "进行中", "ARCHIVED" => "已归档", "EXITED" => "已退出"},
     "status" => %{
-      "ACCEPTED" => "已采纳",
+      "ACCEPTED" => "已写入",
       "ARCHIVED" => "已归档",
       "CANCELLED" => "已取消",
       "DISCARDED" => "已放弃",
-      "EDITED_ACCEPTED" => "已采纳（修订后）",
+      "EDITED_ACCEPTED" => "修订后已写入",
       "SUPERSEDED" => "已被新版本替代",
       "TENTATIVE" => "交付原件"
     },
@@ -96,7 +96,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "record_character_passage" => "整理人物经历",
       "identify_author_decisions" => "核对作者取舍",
       "register_author_content" => "登记作者原文",
-      "search_prose" => "检索已采纳正文"
+      "search_prose" => "检索正式正文"
     },
     "tool_status" => %{
       "cancelled" => "已取消",

@@ -138,7 +138,7 @@ defmodule NovelApplication.AuthorVisible.Presenter do
 
     effects =
       [
-        if(adopted > 0, do: "已正式采纳 #{adopted} 份交付"),
+        if(adopted > 0, do: "已正式写入 #{adopted} 份交付"),
         if(discarded > 0, do: "已舍弃 #{discarded} 份交付")
       ]
       |> Enum.reject(&is_nil/1)

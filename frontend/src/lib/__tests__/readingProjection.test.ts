@@ -202,11 +202,11 @@ describe("current reading projection", () => {
         }),
       );
     const empty = render(base);
-    expect(empty).toContain("本章尚无已采纳正文");
+    expect(empty).toContain("本章尚无正式正文");
     expect(empty).not.toContain("未写场名");
     const punctuation = render({ ...base, has_prose: true, content: "……" });
     expect(punctuation).toContain("……");
-    expect(punctuation).not.toContain("本章尚无已采纳正文");
+    expect(punctuation).not.toContain("本章尚无正式正文");
   });
 
   it("formats counts without fabricating the count itself", () => {

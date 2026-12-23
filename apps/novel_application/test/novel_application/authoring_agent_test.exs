@@ -3116,7 +3116,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert result.turn_result["status"] == "failed"
     assert get_in(result.turn_result, ["agent_run", "transition_reason", "code"]) == "no_progress"
-    assert result.turn_result["assistant_message"]["text"] =~ "已正式采纳 1 份交付"
+    assert result.turn_result["assistant_message"]["text"] =~ "已正式写入 1 份交付"
     assert result.turn_result["assistant_message"]["text"] =~ "无需重复操作"
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
     assert [_] = ReadingProjectionService.chapter_directory(work.id)
@@ -3135,7 +3135,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              run_turn(%{work_id: work.id, session_id: result.session_id, text: "再核对概况"})
 
     assert next.turn_result["status"] == "failed"
-    refute next.turn_result["assistant_message"]["text"] =~ "已正式采纳"
+    refute next.turn_result["assistant_message"]["text"] =~ "已正式写入"
   end
 
   test "正文底稿版本传错时如实拒绝，重读正确原件后才交局部修订", %{work: work} do

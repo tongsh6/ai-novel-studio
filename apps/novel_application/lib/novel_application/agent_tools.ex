@@ -116,7 +116,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v4",
         description:
-          "读取已有章的底稿和版本，正文只含已采纳内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。改未采纳稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取已有章的底稿和版本，正文只含正式写入内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。修改已交付但尚未入书的原稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -133,7 +133,7 @@ defmodule NovelApplication.AgentTools do
             "formatting" => %{"type" => "boolean", "description" => "仅排版时设 true，返回实际页可选换行边界。"},
             "working_design_only" => %{
               "type" => "boolean",
-              "description" => "按需回查本章已采纳稿件所关联的历史工作设计，不返回正式正文或扩大修订资格。"
+              "description" => "按需回查已入书稿件所关联的历史工作设计，不返回正式正文或扩大修订资格。"
             }
           },
           "anyOf" => [%{"required" => ["chapter_id"]}, %{"required" => ["chapter_seq"]}],
@@ -143,7 +143,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "search_prose",
         schema_version: "search_prose/v2",
-        description: "在当前作品已采纳正文中全文检索关键词，返回命中章节与上下文片段。",
+        description: "在当前作品正式正文中全文检索关键词，返回命中章节与上下文片段。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -190,7 +190,7 @@ defmodule NovelApplication.AgentTools do
         name: "propose_world_setting",
         schema_version: "propose_world_setting/v4",
         description:
-          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
+          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已写入作品的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或尚未入书的交付原稿当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
         input_schema:
           %{
             "type" => "object",
@@ -1067,7 +1067,7 @@ defmodule NovelApplication.AgentTools do
       }) do
     summary =
       if hits == [] do
-        "未在已采纳正文中检索到「#{query}」。"
+        "未在正式正文中检索到「#{query}」。"
       else
         "已在 #{length(hits)} 个章节中找到匹配材料；以下仅为实际命中片段，不是完整章节正文。"
       end
@@ -1632,7 +1632,7 @@ defmodule NovelApplication.AgentTools do
         if result.artifact do
           update_in(result, [:observation, :content], fn content ->
             content
-            |> Map.put("summary", "大纲已交付，尚未入书。拟建节点的编号只能核对本稿，采纳前不能用于更新或删除。")
+            |> Map.put("summary", "大纲已交付，尚未入书。拟建节点的编号只能核对本稿，正式写入前不能用于更新或删除。")
             |> Map.put("proposed_effects", RequestIR.json_value(OutlineProposal.effects(changes)))
             |> Map.put("structure_changes", payload["structure_changes"])
           end)

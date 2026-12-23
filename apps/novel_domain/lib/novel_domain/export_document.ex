@@ -15,7 +15,7 @@ defmodule NovelDomain.ExportDocument do
 
   alias NovelDomain.ProseText
 
-  @empty_chapter_placeholder "（本章暂无已采纳正文）"
+  @empty_chapter_placeholder "（本章暂无正式正文）"
 
   @type scene :: %{optional(:title) => String.t() | nil, content: String.t() | nil}
 

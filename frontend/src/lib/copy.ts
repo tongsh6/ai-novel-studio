@@ -346,7 +346,7 @@ export const WORKBENCH = {
       return name ? `已记为${name}。` : null;
     }
     const name = typeof category === "string" ? settingCategories.get(category) : undefined;
-    return name ? `采纳后记为${name}，收入作品档案。` : null;
+    return name ? `确认写入后记为${name}，收入作品档案。` : null;
   },
   settingReplacementEffect: "只替换这条全书世界规则的内容，沿用名称和标签，旧版保留为历史。",
   settingReplaced: "已替换全书世界规则的内容，旧版保留为历史。",
@@ -664,12 +664,12 @@ export const PEOPLE = {
   fromText: "书中提及",
   fromAuthor: (count: number) => "对话已定 " + count + " 项",
   settings: "对话中已定",
-  settingsHint: "已有对话设定，尚未采纳小传。",
+  settingsHint: "已有对话设定，尚未形成正式小传。",
   automatic: "AI 整理",
   sketchSource: (count: number) => "根据下方 " + count + " 项对话设定整理，可在原话处调整。",
   unbound: "按原文字样查阅，整理内容不会自动写入小传。",
   outlinePrompt: (name: string) =>
-    "请从已采纳正文中整理“" +
+    "请从正式正文中整理“" +
     name +
     "”的书中经历，选出能看出人物言行的原句，并告诉我依据在哪一章。分清同名和转述，未交代的动机留空。仅整理正文，不拟小传、不改稿。",
   search: "查人物或搜索正文",
@@ -677,7 +677,7 @@ export const PEOPLE = {
   back: "返回人物",
   backTo: (name: string) => "返回“" + name + "”",
   clues: "未定稿中的名字",
-  clueHint: "点名字查原文。未采纳的内容不会写进小传。",
+  clueHint: "点名字查原文。仅供阅读的交付内容不会自动写进小传。",
   drafts: (n: number) => n + " 份人物稿",
   edits: (n: number) => n + " 份相关稿",
   sameName: (n: number) => "同名新建稿 " + n + " 份",
@@ -696,7 +696,7 @@ export const PEOPLE = {
   hits: (count: number) => count + " 处",
   scope: (n: number) => "已查全部 " + n + " 章正文，按字面计数。",
   partial: (n: number, total: number) => "已查 " + n + " / " + total + " 章正文，仅统计已查部分。",
-  empty: "还没有已采纳的正文。",
+  empty: "还没有正式正文。",
   noHit: (text: string) => "没有找到“" + text + "”这个字样，可以换个称呼。",
   more: "继续查后面的章节",
   failed: "正文暂时无法读取，查找内容已保留。",
@@ -722,7 +722,7 @@ export const ARCHIVE = {
 
   tocLoading: "正在读取目录…",
   tocUnavailable: "暂时无法读取目录。",
-  tocNoAcceptedProse: "暂无已采纳正文",
+  tocNoAcceptedProse: "暂无正式正文",
   tocUnknownVolume: "尚未挂接卷对象，章位置数量未知",
   tocVolumeBlueprint: "卷纲",
   tocEmptyChapterPosition: "尚未挂接章节对象",
@@ -733,8 +733,8 @@ export const ARCHIVE = {
   removeEmptyChapterConfirm: "确认移出",
   removeEmptyChapterChanged: "所选章节的当前操作已变化，请关闭后重新选择。",
   tocWordsSuffix: (count: number) => `${count.toLocaleString()} 字`,
-  tocEmptyTitle: "暂无已采纳目录",
-  tocEmptyDesc: "在对话中规划大纲或撰写正文并采纳后，将显示在这里。",
+  tocEmptyTitle: "暂无正式目录",
+  tocEmptyDesc: "在对话中规划大纲或撰写正文，确认写入作品后，将显示在这里。",
 
   charactersLoading: "正在读取人物档案…",
   charactersUnavailable: "暂时无法读取人物档案。",
@@ -806,9 +806,9 @@ export const SETTINGS = {
 
 export const READING = {
   currentWorkTitle: "当前作品",
-  projectionUnavailable: "暂时无法读取已采纳的章节，请返回创作工作台或刷新后再试。",
-  noAcceptedChapters: "暂无已采纳的章节内容",
-  noAcceptedChaptersHint: "返回工作台，在对话中生成并采纳草稿后，即可在此阅读。",
+  projectionUnavailable: "暂时无法读取正式章节，请返回创作工作台或刷新后再试。",
+  noAcceptedChapters: "暂无正式章节内容",
+  noAcceptedChaptersHint: "返回工作台，在对话中写稿并确认入书后，即可在此阅读。",
   backToWorkbench: "返回工作台",
   backToWorkbenchTitle: "返回工作台 (Esc / ⌘⇧R)",
   tocHeading: "目录",
@@ -819,13 +819,13 @@ export const READING = {
   projectionRebuilding: "正在更新正文",
   projectionRebuildingDescription: "正在读取最新章节，请稍候。",
   projectionFailed: "暂时无法读取正文",
-  projectionFailedDescription: "未能完整读取最新章节，请重试。已采纳正文没有被改动。",
+  projectionFailedDescription: "未能完整读取最新章节，请重试。正式正文没有被改动。",
   retryProjection: "重试",
   totalWordsLabel: "全书有效字数",
   chapterWordsLabel: "本章有效字数",
   wordsUnit: "字",
   emptyChapterBadge: "待补足",
-  emptyChapterBody: "本章尚无已采纳正文，待补足。",
+  emptyChapterBody: "本章尚无正式正文，待补足。",
   exportLabel: "导出全书",
   exportButtonShort: "导出",
   exportInProgress: "导出中…",
