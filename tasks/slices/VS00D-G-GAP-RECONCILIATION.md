@@ -2780,3 +2780,20 @@ B 用同一库 inode/同一隔离 profile、实际新后端和新 Tauri 进程�
   - 前端 `AdoptionCards` 具有轻量 DeliveryRecord 与独立 AdoptionCard 两种实现；`ConversationTimeline` 消费前者；`MaterialReader` 消费内容；`AdoptionDecisionInbox` 与 `ArchiveDrawer`/ `DecisionShelf` 仍将稿件分组为「创作决策」中的候选集合，人物页未定稿也可进入卡片。此次实际 Tauri 显示林舟旧卡与“尚未采用”，无采纳按钮。07 页首已宣布独立候选库存退役但 §2.5、UI42 等仍保留候选查找/卡片表述，须依作者新决定统一责任层，不能仅换名称。现有普通问答、读稿、正式档案、真实作者主动维护仍是独立业务能力。
   - 下一步按作者设计裁决重新定稿：保持原话及现问答为唯一创作裁决，区分对话交付/原稿回查与独立库存；复查同一后端实际来源资格、工具 schema、成功/失败回执、历史事实/检索和前端实际消费者，迁移仍有价值的能力，退役旧结构及专属测试。不按字符串拦模型话术、不套固定确认流程、不新建状态机。CP2 实际依赖变化后确认题资格为同一裁决边界的独立复验，待设计明确后再推进。
   - 本轮唯一本机临时库、隔离 profile、构建目录和所属进程已回收，4658/5769 释放，原服务/作品库未改；无生产代码调整或 push。CP2 未签收，先核定重构边界。
+
+<a name="p1-cp2-vertical-author-decision-audit"></a>
+
+**2026-12-23 统一创作裁决纵向审查（基线 `1420910a`，作者要求从 Prompt、工具供给/说明到业务逻辑整体分析，设计待确认）。** 当前证据不支持只改文案，也不支持删除所有内部 candidate/版本记录：独立候选库存是已退役的产品交互，交付原件、作者裁决、当前作品事实仍是三个独立的业务概念。作者通过真实对话/问答决定，不应负责找到另一个卡片，再执行系统内部的采纳步骤。
+
+| 层级 | 现行有效机制 | 实际残留/问题及风险 |
+|---|---|---|
+| Prompt 与请求上下文 | `SystemIdentity` 保留作者唯一裁决；`SessionHistory` 明确交稿非定稿、作者明确决定则直接办理、按需发 author_question、不让作者安排内部操作。实际 RequestIR 按已供应消息、真实回执、正式变化核供给；不能删掉事实保真。 | 仍以“交候选/待采纳”表达写入变更，与旧库存的交互心智一致。真实日志没有提供独立手动采纳按钮的工具权限，不能单独归因自然语言；工具及失败路径须共同修正。 |
+| 工具供给与契约 | `AgentTools.specs` → `SessionHistory.supply_tools` → 实际 RequestIR 原生工具，`QuestionInput.supply` 使用真实 proposal_receipts 和已读 pending/later 限定 material_refs；`apply_author_answer` 核本次真实作者输入。 | `propose_prose` 已支持 `request_confirmation + after_answer` 随稿发题，整卷大纲有类似能力；人物、规则、概况、一般大纲、结构仍是交付后由 Agent 组合 ask_author/candidate_effect。组内人物 `confirm_separately` 需至少两人，单人有通用 ask_author + candidate_effect 路径，却未在拒绝信息说明。没有效果绑定的普通题本质是讨论题，即使模型题干承诺入档。实际17工具请求第32/41/42行均因单人调用组入口失败，第33行仅附稿、第34/35行因 question_effect_not_offered 未办；不应通过重交稿或请作者点卡补救。 |
+| 工具回执和历史供给 | 交稿回执代表实际物化，真实 question_ref/author_decisions 证明决定与写入。拒绝不写、旧回执非当前授权。 | `AgentTools.exec_propose` 通用待采纳回执仅说明查 pending，没有指出作决定的正确入口；format_only 特例“作者可采纳或舍弃”未指出问答。异常映射已存在“不要让作者点击只读交付卡”的纠偏提示，但单人分组拒绝没有可执行合法替代；不能重复增加泛化提示或编写字面输出过滤器。 |
+| 应用/业务与事务 | `AuthorQuestionTool` 为实际问答绑定原稿/效果；`AuthoringAgent` 记录答复并保持等待/接续；`AdoptionRepository.commit_question_effect!` / `apply_question_answer` / `apply_dialogue_decision` 与现真实事务复用。确定性目标、版本、依赖、作者来源和幂等保护保留。 | `WorkspaceChannel.author_action` 非 author_choice 转 `AdoptionService.handle_action` → `AdoptionRepository.decide(:standalone)`；`AuthorActionInput.standalone` 只拒绝连续正文和整卷可编辑方案的独立裁决，其他类型仍可能 direct accept/edit/discard。CP2 合成 fixture 已真实证明人物独立 decide 可写（非原生操作），因此不仅是模型幻觉或前端未删净。不能删通道全部功能，正式档案显式维护、目录纠错与问答事件有独立消费者。问答绑定使用 inbox.eligible_effects；源材料过期仍列可办，事务后置拒绝，须按同一权威资格机制处理问答出题和提交时的再次核定。不以全书 changed_scopes 阻断。 |
+| 读取/作品正式事实 | 现 `WorkArchiveService` 正式作品档案及明确后决事项查询、`session_message_read` 同会话历史、`read_prose_candidate` 正文原件回读有独立职责，跨会话可回查真实原件不能复活旧权限。 | `read_archive(pending)` 工作级遍历 inbox，再用 artifact:ref 定点读结构化未定原件；`pending_data` 已剥离 eligible_effects，仍包含 pending/outcome/group/来源。全量库存和原件查阅耦合；`pending_creative_candidate` 只读 still-pending，不能简单删掉 facet 而让历史结构化原稿消失。先从现真实交付/历史 owner 核能否以引用或按需检索承接，不增加平行存储或信息队列。 |
+| 界面及设计 | `ConversationTimeline` 展示轻量 DeliveryRecord 并进入 `MaterialReader`；底部统一问答承载当前决定；已定取舍及稍后决定来自真实 WorkDecisions，不是未定稿列表。 | `AdoptionCards` 同时承担旧 AdoptionCard 内容与 DeliveryRecord；`AdoptionDecisionInbox` → `ArchiveDrawer` → `DecisionShelf` 仍有候选库存，真实 Tauri 人物页未定稿可进入卡片。前端 `CandidateDecisionCommandSchema` 保留独立 accept/discuss/discard/edit_then_accept，`sendAuthorAction` 泛用旧路径；生产消费者逐个核定而非从名称断言。07 页首声明退役、§2.5 与 UI42 仍有旧表述。勿一刀删掉原稿、阅读或合法直接档案维护。 |
+
+**建议（不是已确认设计）：** 以作者的“讨论、交稿、决定、正式写入”四种用例区分业务语义，而非要求每个用例固定经过四步。沿已可用的正文交付随稿确认机制，抽取现有确定性交付/问答绑定公共职责，让不同类型交稿能明确仅交付或请求决定；组内逐项选择属于同一机制的展示选择，不强制模型组合单人/多人特殊路径。作者已经明确授权已交付材料时直接复用现 apply_author_answer 事务，不再追问；仅试写、比较、讨论可以不问。定点引用原件和历史回读与当下授权分离，保留必要的实际材料/手改；不要把“撤销独立候选库存”理解成删内部身份、版本或消灭草稿。不重造一个候选平台，不为规则而增加问答次数，不用关键词匹配推断作者决定。
+
+**分组交付建议：** ① 设计真源/工具职责对账，确定统一的交付及问答 API（先复用 `confirm_delivery`、`ask_author`、现权威裁决）。② 用当前合法路径统一动作权限，限制/退役独立候选写入和不再消费的 wire，保留真实直接档案维护；改确有实际语义的成功/失败回执及供给，不特判模型。③ 删除候选库存消费者，把原稿只读/对比/引用并入对话材料层；已定取舍/稍后决定按作者对档案职责的决策保留。④ 同步删除已失效测试和设计旧入口，以真实普通作者路径验证全部材料类型的自然交付、单人确认、多项独立取舍、明确原话无需重问、试读不写、失效原件不放出无效确认、拒绝旧客户端直接写、历史回读、真实作品直接管理和冷启动回执。每组可 review 提交，使用同一合法授权资源；不强行恢复 CP2 旧整组事务，不以候选数、工具命中率或模型措辞 KPI 代替应用验收。本次只读反查，无生产改动、无新库或模型调用。
