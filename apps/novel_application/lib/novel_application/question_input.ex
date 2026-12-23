@@ -123,11 +123,11 @@ defmodule NovelApplication.QuestionInput do
   def spec(refs, can_wait) do
     candidate_help =
       cond do
-        refs == [] ->
-          "需要引用已交付稿件时先核对真实原件。"
-
         not can_wait ->
-          "已有等待。本次只能登记尚需讨论的独立问题，不重新登记正式确认，不抢占当前问题。"
+          "本次只能登记尚需讨论的独立问题，不重新登记正式确认，不抢占当前问题。"
+
+        refs == [] ->
+          "本次只提供普通讨论问答。需要正式确认既有原稿时，先查阅真实原件，再使用后续实际提供的确认参数；新稿可按交付工具实际声明随稿确认。"
 
         true ->
           "确认已经交付的原稿时，ask_and_wait：独立事项用 confirmation_mode=each，按实际顺序逐项生效；只有明确需要从真正互斥的已交付写法中选一份才用 choose_one。两者都填 material_refs，省略 replies。已经随稿登记确认题时不重问。普通讨论可附原稿，不表示授权。"
@@ -137,8 +137,7 @@ defmodule NovelApplication.QuestionInput do
       "mode" => %{
         "type" => "string",
         "enum" => [@register, @immediate],
-        "description" =>
-          "register 仅登记普通讨论问题，需要一起准备的普通问题逐题登记后再统一等待。正式确认已交付原稿，无论一份或多份，都用 ask_and_wait 和 confirmation_mode，不用 register。"
+        "description" => "register 仅登记普通讨论问题；ask_and_wait 立即等待当前问题的答复。"
       },
       "after_answer" => QuestionWait.after_answer_schema(),
       "independent" => %{
@@ -171,7 +170,11 @@ defmodule NovelApplication.QuestionInput do
             "items" => %{"type" => "string", "enum" => refs},
             "uniqueItems" => true,
             "minItems" => 1,
-            "description" => "实际已交付原件的引用。带 confirmation_mode 时应用据此生成正式确认选项；普通讨论只附原件，不提供采用或舍弃操作。"
+            "description" =>
+              if(can_wait,
+                do: "实际已交付原件的引用。带 confirmation_mode 时应用据此生成正式确认选项；普通讨论只附原件，不提供采用或舍弃操作。",
+                else: "仅为独立普通讨论附上实际已交付原件，不赋予写入或舍弃权限。"
+              )
           })
 
     schema = %{
@@ -183,9 +186,9 @@ defmodule NovelApplication.QuestionInput do
 
     %{
       name: @name,
-      schema_version: "ask_author/v11",
+      schema_version: "ask_author/v12",
       description:
-        "确需作者决定时提问。正式确认既有原稿与普通讨论是两种契约：正式确认必须选 confirmation_mode，应用生成实际写入选项；普通讨论可以只问题目，不预设选项。重提原事项带已读 later_ref。" <>
+        "确需作者决定时提问。普通讨论可以只问题目，不预设选项。重提原事项带已读 later_ref。" <>
           mode_help(can_wait) <> candidate_help,
       input_schema: wait_schema(schema, can_wait)
     }
@@ -194,8 +197,7 @@ defmodule NovelApplication.QuestionInput do
   defp mode_help(false), do: "已在等答。能按作者补充直接修改时，继续改稿。只在确有新决定时登记独立问题。"
 
   defp mode_help(true),
-    do:
-      "多道普通讨论问题用 register 先备齐，再用 wait_for_author。正式确认原稿不走这条路径，需 ask_and_wait + confirmation_mode（本次已经交付）或 request_confirmation（随新稿发题）。"
+    do: "多道普通讨论问题用 register 先备齐，再用届时提供的 wait_for_author 统一等待。"
 
   defp wait_schema(schema, false) do
     schema

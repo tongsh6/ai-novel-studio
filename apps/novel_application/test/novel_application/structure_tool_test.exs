@@ -453,7 +453,7 @@ defmodule NovelApplication.StructureToolTest do
               "propose_structure",
               parent_args,
               "reserve-call",
-              "propose_structure/v3"
+              NovelApplication.StructureTool.spec().schema_version
             )
           ]),
           RequestIR.message(:tool, :tool_result, [receipt])

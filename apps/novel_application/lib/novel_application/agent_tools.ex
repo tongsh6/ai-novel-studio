@@ -188,9 +188,9 @@ defmodule NovelApplication.AgentTools do
       CharacterProposal.spec(can_confirm_new),
       %{
         name: "propose_world_setting",
-        schema_version: "propose_world_setting/v3",
+        schema_version: "propose_world_setting/v4",
         description:
-          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。需要作者明确决定时随稿发题，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
+          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已采纳的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或未采纳候选当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
         input_schema:
           %{
             "type" => "object",
@@ -209,9 +209,9 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "propose_work_profile",
-        schema_version: "propose_work_profile/v4",
+        schema_version: "propose_work_profile/v5",
         description:
-          "交付作品概况或全书规划的变更，只提交拟变更的字段；需要明确决定时随稿发题。synopsis 为给读者的作品简介，tags 为标签文本，style_summary 为整体文风，具体规则另用设定。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
+          "交付作品概况或全书规划的变更，只提交拟变更的字段；确认意图按本次实际 request_confirmation 参数声明填写。synopsis 为给读者的作品简介，tags 为标签文本，style_summary 为整体文风，具体规则另用设定。预计卷数 planned_volumes、连载形态 serial_form、目标篇幅 target_length（字）均可留待作者决定，不设默认值。叙事大纲另用 propose_outline。",
         input_schema:
           %{
             "type" => "object",
