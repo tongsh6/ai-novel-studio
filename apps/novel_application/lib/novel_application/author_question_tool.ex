@@ -30,14 +30,11 @@ defmodule NovelApplication.AuthorQuestionTool do
       not is_binary(question) or String.trim(question) == "" ->
         {:error, :empty_question, "请先说明当前要决定的一件事。"}
 
-      not QuestionInput.valid_delivery?(args["delivery"]) ->
-        {:error, :question_delivery_required, QuestionInput.delivery_help()}
-
       not current_goal?(context[:actual_request]) ->
         {:error, :question_goal_required, "本次未提供可提问的作者委托。"}
 
       not QuestionInput.allowed?(args, context.actual_request) ->
-        {:error, :invalid_question_input, "请核对本次提问参数。普通讨论省略 material_refs，选稿只传列出的待定稿件，不能用章节引用。"}
+        {:error, :invalid_question_input, "请核对本次提问参数。普通讨论可附实际已交付原件；正式确认只传本次提供的原稿引用，不能用章节引用。"}
 
       not QuestionInput.valid_wait?(args) ->
         {:error, :invalid_wait_mode,
@@ -45,7 +42,8 @@ defmodule NovelApplication.AuthorQuestionTool do
 
       args["after_answer"] != nil and
           (context[:wait_requested] || Map.get(context, :new_question_count, 1) != 1) ->
-        {:error, :question_group_required, "多题请逐条用 register 登记，省略 after_answer。收到各题回执后再指定等待范围。"}
+        {:error, :question_group_required,
+         "多道普通讨论题逐条用 register 登记，省略 after_answer；正式确认原稿用单次 ask_and_wait 与 confirmation_mode。"}
 
       not valid_replies?(replies) ->
         {:error, :invalid_question_replies, "replies 每项用 answer 提供一个能直接回答题干的选项。写法的影响另填 effect。"}
@@ -90,7 +88,6 @@ defmodule NovelApplication.AuthorQuestionTool do
               }
             },
             artifact: nil,
-            preview_only: QuestionInput.preview?(args),
             question: question
           }
           |> QuestionWait.attach(args["after_answer"], Map.get(context, :open_questions, []))
@@ -107,7 +104,6 @@ defmodule NovelApplication.AuthorQuestionTool do
     with [_ | _] <- refs,
          true <-
            Enum.uniq(refs) == refs and Map.get(context, :open_questions, []) == [] and
-             not QuestionInput.preview?(args) and
              context[:preview_only] != true and args["mode"] == "ask_and_wait" and
              args["after_answer"] in ["continue", "finish"] and args["replies"] in [nil, []],
          true <- mode == "each" or length(refs) >= 2,

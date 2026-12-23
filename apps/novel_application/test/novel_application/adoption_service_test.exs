@@ -589,7 +589,6 @@ defmodule NovelApplication.AdoptionServiceTest do
             arguments: %{
               "mode" => "ask_and_wait",
               "after_answer" => "finish",
-              "delivery" => "unchanged",
               "question" => "确认这一份人物资料",
               "replies" => [],
               "material_refs" => [ref],
@@ -963,16 +962,21 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     Stub.set_handler(fn ir ->
       spec = Enum.find(ir.tools, &(&1.name == "prepare_chapter_work"))
-      assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
 
-      assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
-               ~w(design target used_materials)
+      if spec do
+        assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
+
+        assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
+                 ~w(design target used_materials)
+      end
 
       outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
       refute Map.has_key?(outline.input_schema["properties"], "chapter_work")
 
       case Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end) do
         1 ->
+          refute spec
+
           {:ok,
            %{
              content: "",
@@ -986,6 +990,11 @@ defmodule NovelApplication.AdoptionServiceTest do
            }}
 
         2 ->
+          assert spec
+
+          assert [%{"properties" => %{"kind" => %{"enum" => ["opening"]}}}] =
+                   spec.input_schema["properties"]["target"]["oneOf"]
+
           {:ok,
            %{
              content: "",

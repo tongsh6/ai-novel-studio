@@ -3,23 +3,8 @@ defmodule NovelApplication.QuestionInput do
   alias NovelApplication.QuestionWait
   alias NovelCommon.RequestIR
   @name "ask_author"
-  @preview "preview"
-  @limits ["unchanged", @preview]
   @register "register"
   @immediate "ask_and_wait"
-
-  # 模型可把当前目标收窄到试读，不能替作者开启新的写入权限。
-  def delivery_help do
-    "delivery 决定答复的用途。作者要为作品定下方向、设定或今后沿用的写法，用 unchanged，暂不写正文也一样。交付未定稿也用 unchanged，只保留原权限。仅限当场讨论、比较或试读才用 preview，之后只能查阅和问答，答复不会记入作品取舍。"
-  end
-
-  defp delivery_schema,
-    do: %{"type" => "string", "enum" => @limits, "description" => delivery_help()}
-
-  def valid_delivery?(delivery), do: delivery in @limits
-
-  def preview?(%{"delivery" => @preview}), do: true
-  def preview?(_), do: false
 
   def valid_wait?(%{"mode" => @register} = args), do: not Map.has_key?(args, "after_answer")
 
@@ -155,7 +140,6 @@ defmodule NovelApplication.QuestionInput do
         "description" =>
           "register 仅登记普通讨论问题，需要一起准备的普通问题逐题登记后再统一等待。正式确认已交付原稿，无论一份或多份，都用 ask_and_wait 和 confirmation_mode，不用 register。"
       },
-      "delivery" => delivery_schema(),
       "after_answer" => QuestionWait.after_answer_schema(),
       "independent" => %{
         "type" => "boolean",
@@ -193,13 +177,13 @@ defmodule NovelApplication.QuestionInput do
     schema = %{
       "type" => "object",
       "properties" => properties,
-      "required" => ~w(mode delivery question),
+      "required" => ~w(mode question),
       "additionalProperties" => false
     }
 
     %{
       name: @name,
-      schema_version: "ask_author/v10",
+      schema_version: "ask_author/v11",
       description:
         "确需作者决定时提问。正式确认既有原稿与普通讨论是两种契约：正式确认必须选 confirmation_mode，应用生成实际写入选项；普通讨论可以只问题目，不预设选项。重提原事项带已读 later_ref。" <>
           mode_help(can_wait) <> candidate_help,
@@ -237,7 +221,6 @@ defmodule NovelApplication.QuestionInput do
     confirmation = %{
       "properties" => %{
         "mode" => %{"enum" => [@immediate]},
-        "delivery" => %{"enum" => ["unchanged"]},
         "replies" => %{"maxItems" => 0}
       },
       "required" => ["confirmation_mode", "material_refs", "after_answer"]

@@ -17,7 +17,7 @@ defmodule NovelApplication.OutlineTool do
       name: "propose_outline",
       schema_version: "propose_outline/v11",
       description:
-        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。所有大纲交付用顶层 request_confirmation 表达是否随稿确认；true 时填顶层 after_answer，只试读或讨论时填 false。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_delivery 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有明确要求结构变化时才组合 structure，其操作完全复用 propose_structure；同候选新建对象用 local:key 引用其设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
+        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。所有大纲交付用顶层 request_confirmation 表达是否随稿确认；true 时填顶层 after_answer，只试读或讨论时填 false。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_delivery 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有作者明确要求独立结构变化时才组合 structure，读完整结构后才提供该字段；写章正文不先组合目录操作。其操作复用 propose_structure；同稿新建对象用 local:key 引用设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
       input_schema: schema(scope) |> QuestionInput.with_confirmation(can_confirm)
     }
   end
@@ -210,8 +210,7 @@ defmodule NovelApplication.OutlineTool do
         context
       )
       when map_size(input) == 2 and is_list(changes) and changes != [] do
-    with {:ok, %{"source_session_id" => session, "payload" => payload} = entry}
-         when session == context.session_id <-
+    with {:ok, %{"source_session_id" => session, "payload" => payload} = entry} <-
            AdoptionRepository.pending_volume_plan(context.work_id, id),
          true <- AuthorQuestionTool.supplied_candidate?(context.actual_request, ref, entry),
          {:ok, base} <- volume_base(entry, context[:material_reference]),

@@ -129,7 +129,6 @@ defmodule NovelApplication.WorkDecisionsTest do
             id: "encore",
             arguments: %{
               "mode" => "ask_and_wait",
-              "delivery" => "unchanged",
               "later_ref" => ref,
               "after_answer" => "continue",
               "question" => "她还要返场吗？"
@@ -248,7 +247,6 @@ defmodule NovelApplication.WorkDecisionsTest do
     {a, b} = {prior[one], prior[two]}
     {:ok, session} = WorkSessionService.create(work)
     parent = self()
-    delivery = if preview, do: "preview", else: "unchanged"
 
     ask = fn id, ref, question, label ->
       %{
@@ -256,7 +254,6 @@ defmodule NovelApplication.WorkDecisionsTest do
         name: "ask_author",
         arguments: %{
           "mode" => "register",
-          "delivery" => delivery,
           "independent" => true,
           "later_ref" => ref,
           "question" => question,
@@ -307,8 +304,28 @@ defmodule NovelApplication.WorkDecisionsTest do
       {:ok, %{content: if(calls == [], do: "他独自上船，过河后把当票交给掌柜。", else: ""), tool_calls: calls}}
     end)
 
+    material =
+      if preview do
+        {row, action} =
+          NovelPersistence.DataCase.propose_fixture(
+            work,
+            NovelPersistence.DataCase.initial_prose_fixture(work, "渡口", "船到了。")
+          )
+
+        %{
+          "candidate_ref" => "artifact:" <> action["target_ref"],
+          "source_turn_ref" => row.turn_id,
+          "read_only" => true
+        }
+      end
+
     {:ok, run} =
-      AuthoringAgent.start_turn(%{work_id: work, session_id: session.id, text: "写清同行和交票。"})
+      AuthoringAgent.start_turn(%{
+        work_id: work,
+        session_id: session.id,
+        text: "写清同行和交票。",
+        material: material
+      })
 
     assert_receive {:turn_result, %{"author_question" => boat}}, 3000
     assert_receive {:turn_result, %{"author_question" => ticket}}, 3000
@@ -1242,7 +1259,6 @@ defmodule NovelApplication.WorkDecisionsTest do
                 name: "ask_author",
                 arguments: %{
                   "mode" => "ask_and_wait",
-                  "delivery" => "unchanged",
                   "after_answer" => "finish",
                   "question" => topic,
                   "replies" => [%{"answer" => unchosen}]

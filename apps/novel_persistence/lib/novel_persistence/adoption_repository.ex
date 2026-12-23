@@ -329,35 +329,6 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  # 只撤下同一规划上版的写入动作。原文、手改及来路保留在原对话。
-  def replace_volume_plan!(work, session, %{
-        "artifact_type" => "outline",
-        "payload" => %{
-          "revision_of" => %{
-            "artifact_ref" => "artifact:" <> id,
-            "source_turn_ref" => turn,
-            "source_tool_result_ref" => call
-          }
-        }
-      }) do
-    with {row,
-          %{
-            "source_session_id" => ^session,
-            "source_turn_ref" => ^turn,
-            "source_tool_result_ref" => ^call
-          } = entry} <- candidate_record(work, id),
-         true <- AuthorActionInput.pending_delivery?(entry),
-         "volume_plan" <- AuthorActionInput.editable_field(entry),
-         {:ok, _, _} <-
-           InteractionRepo.update_artifact_status(row, id, AdoptionStatus.invalidated()) do
-      :ok
-    else
-      _ -> Repo.rollback(:question_changed)
-    end
-  end
-
-  def replace_volume_plan!(_, _, _), do: :ok
-
   @doc "Find a prior accepted delivery's working design by its actual chapter identity; it is historical, not canon."
   def chapter_working_design(work_id, chapter_id) do
     Enum.find_value(delivery_records(work_id), fn

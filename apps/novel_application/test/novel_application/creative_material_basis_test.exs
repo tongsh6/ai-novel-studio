@@ -20,7 +20,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     valid = %{
       "mode" => "ask_and_wait",
-      "delivery" => "unchanged",
       "question" => "分别确认两份资料",
       "confirmation_mode" => "each",
       "material_refs" => refs,
@@ -32,8 +31,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:error, _} = ToolArgumentSchema.validate(call.(register), [wait])
     assert {:error, _} = ToolArgumentSchema.validate(call.(register), [busy])
 
-    assert {:error, _} =
-             ToolArgumentSchema.validate(call.(Map.put(valid, "delivery", "preview")), [wait])
+    refute Map.has_key?(wait.input_schema["properties"], "delivery")
 
     ordinary = Map.delete(register, "confirmation_mode")
     assert :ok = ToolArgumentSchema.validate(call.(ordinary), [busy])

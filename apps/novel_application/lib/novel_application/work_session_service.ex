@@ -59,7 +59,6 @@ defmodule NovelApplication.WorkSessionService do
   defp present_deliveries(inbox) do
     prior =
       inbox.deliveries
-      |> Enum.reject(&AuthorActionInput.pending_delivery?/1)
       |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
 
     Enum.map(inbox.deliveries, fn entry ->

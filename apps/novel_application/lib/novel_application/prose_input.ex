@@ -64,8 +64,36 @@ defmodule NovelApplication.ProseInput do
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
   def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil) do
-    visible = Observation.usable_observations(request)
     selected = selected_chapter(target)
+    {kinds, _} = position_basis(request, receipts, selected)
+    targets = Enum.filter(ProseCreation.target_fields(), fn {kind, _} -> kind in kinds end)
+    edits = revision_modes(Observation.current_turn_observations(request), selected)
+
+    modes =
+      Enum.filter(@mode_fields, fn
+        {"create", _, _} -> targets != []
+        {mode, _, _} -> mode in edits
+      end)
+
+    if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
+  end
+
+  @doc "工作设计和正文共用实际章位置依据，已有章还可单独准备工作设计。"
+  def supply_working(spec, request, receipts, target) do
+    {kinds, chapters} = position_basis(request, receipts, selected_chapter(target))
+    kinds = if chapters == [], do: kinds, else: ["chapter" | kinds]
+    path = [:input_schema, "properties", "target", "oneOf"]
+
+    targets =
+      Enum.filter(get_in(spec, path), fn target ->
+        Enum.any?(target["properties"]["kind"]["enum"], &(&1 in kinds))
+      end)
+
+    if targets == [], do: [], else: [put_in(spec, path, targets)]
+  end
+
+  defp position_basis(request, receipts, selected) do
+    visible = Observation.usable_observations(request)
 
     chapters = chapter_bases(visible, selected)
 
@@ -84,16 +112,7 @@ defmodule NovelApplication.ProseInput do
         end)
 
     kinds = if reserved, do: ["reserved_chapter" | positions], else: positions
-    targets = Enum.filter(ProseCreation.target_fields(), fn {kind, _} -> kind in kinds end)
-    edits = revision_modes(Observation.current_turn_observations(request), selected)
-
-    modes =
-      Enum.filter(@mode_fields, fn
-        {"create", _, _} -> targets != []
-        {mode, _, _} -> mode in edits
-      end)
-
-    if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
+    {kinds, chapters}
   end
 
   defp chapter_bases(visible, selected) do

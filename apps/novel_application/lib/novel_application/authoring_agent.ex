@@ -1323,9 +1323,6 @@ defmodule NovelApplication.AuthoringAgent do
           )
 
         acc_state =
-          if tool_out[:preview_only], do: %{acc_state | preview_only: true}, else: acc_state
-
-        acc_state =
           if tool_out[:author_effect_committed] && acc_state.supplement do
             # 当前原件已随回执在事务中办结，后续题各自等待授权。
             [_current | remaining] = acc_state.open_questions
@@ -1970,9 +1967,7 @@ defmodule NovelApplication.AuthoringAgent do
        )
        when map_size(submitted) == 3 do
     with true <- accepts_edit?(action, options, id, turn),
-         {:ok,
-          %{"source_session_id" => session, "source_turn_ref" => ^turn, "payload" => payload}}
-         when session == state.session_id <-
+         {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
            NovelPersistence.AdoptionRepository.pending_volume_plan(state.work_id, id),
          {:ok, _} <- NovelDomain.OutlineProposal.edit_volume(payload, edit) do
       true

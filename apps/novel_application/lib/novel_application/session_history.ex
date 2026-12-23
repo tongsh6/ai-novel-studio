@@ -200,11 +200,29 @@ defmodule NovelApplication.SessionHistory do
         %{name: "propose_prose"} = spec ->
           [offer_prose(spec, request)]
 
+        %{name: "prepare_chapter_work"} = spec ->
+          NovelApplication.ProseInput.supply_working(spec, request, receipts, target)
+
+        %{name: "propose_structure"} = spec ->
+          if structure_read?(request), do: [spec], else: []
+
+        %{name: "propose_outline"} = spec ->
+          if structure_read?(request),
+            do: [spec],
+            else: [update_in(spec, [:input_schema, "properties"], &Map.delete(&1, "structure"))]
+
         spec ->
           [spec]
       end)
 
     %{request | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request)}
+  end
+
+  defp structure_read?(request) do
+    request
+    |> RequestIR.Observation.usable_observations()
+    |> NovelApplication.ArchiveReadBasis.complete_pages("structure")
+    |> map_size() > 0
   end
 
   defp supply_resolution(spec, request) do

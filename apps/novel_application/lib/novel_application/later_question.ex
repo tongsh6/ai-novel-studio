@@ -64,9 +64,7 @@ defmodule NovelApplication.LaterQuestion do
   end
 
   defp discussion_call?(%{name: "ask_author", arguments: args}) when is_map(args),
-    do:
-      (is_binary(args["later_ref"]) and args["later_ref"] != @new) or
-        NovelApplication.QuestionInput.preview?(args)
+    do: is_binary(args["later_ref"]) and args["later_ref"] != @new
 
   defp discussion_call?(_), do: false
 
