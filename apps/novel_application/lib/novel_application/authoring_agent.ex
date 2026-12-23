@@ -32,7 +32,6 @@ defmodule NovelApplication.AuthoringAgent do
 
   @defer NovelDomain.WorkDecision.defer_operation()
   @inquire LaterQuestion.inquiry()
-  @decision_review NovelDomain.WorkDecision.review_reason()
   @awaiting_author_timeout_ms 30 * 60 * 1_000
 
   defstruct [
@@ -89,38 +88,12 @@ defmodule NovelApplication.AuthoringAgent do
         session_id,
         turn_id,
         text,
-        DraftDiscussion.submission(field(params, :material)),
-        nil
+        DraftDiscussion.submission(field(params, :material))
       )
     end
   end
 
-  @doc "Receive an actual validated author adoption action requiring a new dialogue, not another write."
-  def start_adoption_discussion(work_id, session_id, turn_id, %{"work_id" => work_id} = source) do
-    with true <-
-           (is_binary(turn_id) and Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, turn_id)) ||
-             {:error, :invalid_submission_id},
-         {:ok, session_id} <- resolve_session_id(work_id, session_id) do
-      # This is the visible action label, not a fabricated free-text instruction.
-      label =
-        cond do
-          is_map(source["author_edit"]) ->
-            "带着修改讨论"
-
-          source["action_type"] == "discuss_candidate" ->
-            "重新讨论"
-
-          true ->
-            "采纳"
-        end
-
-      text = "【候选操作】#{label}：" <> source["title"]
-      submission = %{"kind" => "adoption_reconsideration", "source" => source}
-      start_author_turn(work_id, session_id, turn_id, text, submission, source)
-    end
-  end
-
-  defp start_author_turn(work_id, session_id, turn_id, text, submission, action_context) do
+  defp start_author_turn(work_id, session_id, turn_id, text, submission) do
     submit_author({work_id, session_id}, turn_id, nil, text, submission, fn ->
       run_id = ID.unique("run")
 
@@ -130,8 +103,7 @@ defmodule NovelApplication.AuthoringAgent do
         session_id: session_id,
         turn_id: turn_id,
         text: text,
-        submission: submission,
-        action_context: action_context
+        submission: submission
       }
 
       with {:ok, review} <- DraftDiscussion.bind(work_id, submission),
@@ -927,7 +899,7 @@ defmodule NovelApplication.AuthoringAgent do
     messages =
       SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
         DraftDiscussion.scope(args.work_id, args.material_reference) ++
-        adoption_intent_messages(args) ++ [author_message(args.text, args.turn_id)]
+        [author_message(args.text, args.turn_id)]
 
     metadata = %{"submission" => args.submission}
 
@@ -997,59 +969,6 @@ defmodule NovelApplication.AuthoringAgent do
       end
     end
   end
-
-  defp adoption_intent_messages(%{action_context: nil}), do: []
-
-  defp adoption_intent_messages(%{action_context: source} = args) do
-    [
-      RequestIR.message(
-        :scope_update,
-        :application,
-        [
-          RequestIR.Scope.block(%{
-            "work_id" => args.work_id,
-            "turn_id" => args.turn_id,
-            "context" => %{
-              "author_adoption_intent" => source,
-              "current_effect" => adoption_discussion_effect(source["reason"])
-            }
-          })
-        ],
-        %{
-          source_refs: [%{ref: source["candidate_ref"]}, %{ref: source["source_interaction_ref"]}]
-        }
-      )
-    ]
-  end
-
-  defp adoption_discussion_effect("prose_creation_target_occupied"),
-    do: "所选候选拟创建的场已存在正式正文，原采纳未执行。按需读取原候选与当前正式章，协作处理采用意愿；不得重复创建或把待采纳稿当正式事实。"
-
-  defp adoption_discussion_effect("prose_base_changed"),
-    do:
-      "原稿所依据的正文版本与当前章不匹配，作者要求重新讨论。按需用 read_delivery 对照原稿、read_chapter 核对当前正式章。如要另拟可采纳方案，须基于当前正式章；修订原候选仍沿用旧版本。重议未授权写入。"
-
-  defp adoption_discussion_effect("character_revision_target_changed"),
-    do:
-      "作者要求重新讨论原句。提案对应的人物档案版本已不匹配，原句未写入。按 candidate_ref 查阅原件，按原目标身份核对当前人物档案。保留作者原话，旧对照不能作为当前档案，讨论不授权写入。"
-
-  defp adoption_discussion_effect(@decision_review),
-    do:
-      "这份稿件实际采用的取舍已调整或撤销。保留原稿，按 candidate_ref 查原稿和取材依据，通过 read_archive 的 decisions 对照当前有效项。结合作者意图讨论是否另拟，未执行采纳。"
-
-  defp adoption_discussion_effect("work_profile_review_required"),
-    do: "原作品概况或全书规划的版本已变化或无法核定，旧稿不能直接采纳。请用 read_delivery 读取原稿，对照 profile 当前概况讨论，未获得新的写入授权。"
-
-  defp adoption_discussion_effect("setting_revision_target_changed"),
-    do: "这份替换稿的目标已变化，未写入作品。按 candidate_ref 读取原件，核对当前有效规则，与作者讨论。旧稿保留，不能用旧目标覆盖新规则。"
-
-  defp adoption_discussion_effect("setting_category_required"),
-    do:
-      "旧设定的入档类别未明确，未写入作品。按 candidate_ref 用 read_delivery 读取原件，与作者厘清用途。保留原文和未定之处，只有明确提出新方案后才能由作者另行采纳。"
-
-  defp adoption_discussion_effect("candidate_execution_unqualified"),
-    do:
-      "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_delivery 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
 
   defp start_execution(state) do
     owner = self()

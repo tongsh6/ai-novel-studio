@@ -46,7 +46,6 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   @decision_actions AuthorActionInput.decision_types()
-  @discussion_actions ["discuss_candidate"]
   @occupied_reason "prose_creation_target_occupied"
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
@@ -569,10 +568,11 @@ defmodule NovelPersistence.AdoptionRepository do
       {fact["artifact_ref"], fact["source_session_id"], fact["source_turn_ref"],
        fact["source_tool_result_ref"]}
 
-  @doc "正式资产的作者直接操作或稿件讨论；稿件裁决只由已绑定的作者答复提交。"
+  @doc "正式资产的作者直接操作；稿件取舍或讨论只通过主对话及统一问答。"
   def decide(work_id, session_id, action)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
-    if field(action, :action_type) in @decision_actions do
+    if field(action, :action_type) in (@decision_actions ++
+                                         ["discuss_candidate", "close_candidate"]) do
       {:error, :adoption_action_unavailable}
     else
       Repo.transaction(
@@ -1112,93 +1112,25 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp decide_current(work_id, session_id, action, origin) do
     with {:ok, session} <- author_session(work_id, session_id) do
-      case replay_discussion(work_id, session_id, action) do
-        :new ->
-          type = field(action, :action_type)
+      type = field(action, :action_type)
 
-          cond do
-            type == NovelDomain.WorkProfileEdit.type() ->
-              NovelPersistence.WorkRepo.edit_profile(
-                session,
-                InteractionRepo.stringify_keys(action)
-              )
+      cond do
+        type == NovelDomain.WorkProfileEdit.type() ->
+          NovelPersistence.WorkRepo.edit_profile(session, InteractionRepo.stringify_keys(action))
 
-            NovelDomain.WorkDecisionAction.supports?(type) ->
-              WorkDecisionRepo.act(
-                session,
-                InteractionRepo.stringify_keys(action)
-              )
+        NovelDomain.WorkDecisionAction.supports?(type) ->
+          WorkDecisionRepo.act(session, InteractionRepo.stringify_keys(action))
 
-            type == AuthorActionInput.remove_empty_chapter_type() ->
-              correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
+        type == AuthorActionInput.remove_empty_chapter_type() ->
+          correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
 
-            true ->
-              decide_artifact(work_id, session_id, action, origin)
-          end
+        origin == :answer ->
+          decide_artifact(work_id, session_id, action)
 
-        receipt ->
-          receipt
+        true ->
+          {:error, :unsupported_action_type}
       end
     end
-  end
-
-  # The existing committed author input owns a transferred submission.
-  # Replaying it must never become a new canon mutation, even after resolution.
-  defp replay_discussion(work_id, session_id, action) do
-    case field(action, :discussion_submission_id) do
-      nil ->
-        :new
-
-      id when is_binary(id) ->
-        if Regex.match?(~r/^[A-Za-z0-9_-]{1,128}$/, id) and
-             field(action, :action_type) in @discussion_actions do
-          case InteractionRepo.author_submission({work_id, session_id}, id) do
-            nil ->
-              :new
-
-            %Interaction{
-              content: %{
-                "submission" => %{"kind" => "adoption_reconsideration", "source" => source},
-                "agent_run_id" => run_id
-              }
-            }
-            when is_binary(run_id) ->
-              if same_discussion_action?(source, action) do
-                {:ok,
-                 %{
-                   action_status: "discussion_started",
-                   duplicate: true,
-                   receipt_id: id,
-                   turn_id: id,
-                   run_id: run_id,
-                   source_turn_ref: source["source_turn_ref"],
-                   target_artifact_ref: field(action, :target_ref)
-                 }}
-              else
-                {:error, :submission_conflict}
-              end
-
-            _ ->
-              {:error, :submission_conflict}
-          end
-        else
-          {:error, :invalid_submission_id}
-        end
-
-      _ ->
-        {:error, :invalid_submission_id}
-    end
-  end
-
-  defp same_discussion_action?(source, action) do
-    target = field(action, :target_ref)
-
-    is_binary(target) and source["candidate_ref"] == "artifact:" <> target and
-      source["source_turn_ref"] == field(action, :source_turn_ref) and
-      source["action_id"] == field(action, :action_id) and
-      source["action_type"] == field(action, :action_type) and
-      (source["author_edit"] || %{}) ==
-        InteractionRepo.stringify_keys(field(action, :payload) || %{})
   end
 
   defp author_session(work_id, session_id) do
@@ -1266,14 +1198,14 @@ defmodule NovelPersistence.AdoptionRepository do
     }
   end
 
-  defp decide_artifact(work_id, session_id, action, origin) do
+  defp decide_artifact(work_id, session_id, action) do
     artifact_id = field(action, :target_ref)
     source_turn_ref = field(action, :source_turn_ref)
     action_id = field(action, :action_id)
     action_type = field(action, :action_type)
 
     with true <-
-           action_type in (@decision_actions ++ @discussion_actions) ||
+           action_type in @decision_actions ||
              {:error, :unsupported_action_type},
          true <-
            (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
@@ -1283,7 +1215,6 @@ defmodule NovelPersistence.AdoptionRepository do
          true <- row.turn_id == source_turn_ref || {:error, :adoption_source_changed} do
       receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
 
-      entry = current_candidate(work_id, entry, action_type)
       pending = AuthorActionInput.pending_delivery?(entry)
 
       offered =
@@ -1296,20 +1227,8 @@ defmodule NovelPersistence.AdoptionRepository do
         not pending ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
-        origin == :standalone and entry["question_bound"] == true ->
-          {:error, :adoption_action_unavailable}
-
         is_nil(offered) ->
           {:error, :adoption_action_unavailable}
-
-        action_type == "discuss_candidate" ->
-          reason =
-            offered["discussion_reason"] || entry["discussion_only_reason"] ||
-              "candidate_execution_unqualified"
-
-          with {:ok, details} <- discussion_details(reason, row, entry, field(action, :payload)) do
-            discussion_required(work_id, row, entry, action_id, action_type, reason, details)
-          end
 
         action_type == "discard" ->
           commit_decision(
@@ -1348,14 +1267,6 @@ defmodule NovelPersistence.AdoptionRepository do
       end
     else
       {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp current_candidate(work_id, entry, action_type) do
-    if action_type == "discuss_candidate" and occupied_reference?(entry, work_id) do
-      reference_projection(entry)
-    else
-      entry
     end
   end
 
@@ -1424,37 +1335,6 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp reconsideration_gate(_, _, _, _, _, _), do: :ok
-
-  # 写入资格已失效，仍按原交付的编辑范围核对作者手改。只传递实际输入。
-  defp discussion_details("prose_base_changed", row, entry, input) do
-    details = %{"chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"]}
-
-    if is_nil(input) do
-      {:ok, details}
-    else
-      original = base_eligible_effects(entry, row.turn_id)
-
-      with true <-
-             Enum.any?(original, &(&1["action_type"] == "edit_then_accept")) ||
-               {:error, :adoption_action_unavailable},
-           {:ok, _, edit} <- edited_input(entry, input) do
-        {:ok, Map.put(details, "author_edit", edit)}
-      end
-    end
-  end
-
-  defp discussion_details(_, _, _, input) when not is_nil(input),
-    do: {:error, :adoption_action_unavailable}
-
-  defp discussion_details(@occupied_reason, _, entry, nil) do
-    {:ok,
-     %{
-       "chapter_ref" => "chapter:" <> entry["payload"]["chapter_id"],
-       "scene_ref" => "scene:" <> entry["payload"]["scene_id"]
-     }}
-  end
-
-  defp discussion_details(_, _, _, nil), do: {:ok, %{}}
 
   defp discussion_required(work_id, row, entry, action_id, action_type, reason, details) do
     source = %{

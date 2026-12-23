@@ -1,10 +1,9 @@
 defmodule NovelApplication.AdoptionService do
   @moduledoc """
-  正式资产直接操作与稿件讨论入口。稿件确认、舍弃必须由共同问答或作者原话的
-  真实授权事务处理，本入口不授予独立稿件写入权限。
+  正式资产直接操作入口。稿件确认、舍弃与讨论由统一问答或作者原话处理。
   """
 
-  alias NovelApplication.{AuthoringAgent, CreativeMaterialBasis}
+  alias NovelApplication.CreativeMaterialBasis
   alias NovelFoundation.ID
   alias NovelPersistence.{AdoptionRepository, AuthoringSessionLog}
 
@@ -19,45 +18,8 @@ defmodule NovelApplication.AdoptionService do
 
         {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
 
-      {:error, {:adoption_discussion_required, source}} ->
-        reconsider(work_id, session_id, action, source)
-
       {:error, _} = error ->
         error
-    end
-  end
-
-  defp reconsider(work_id, session_id, action, source) do
-    receipt = %{
-      received: true,
-      duplicate: false,
-      receipt_id: ID.unique("rcpt"),
-      action_status: "discussion_required",
-      source_turn_ref: source["source_turn_ref"],
-      target_artifact_ref: String.replace_prefix(source["candidate_ref"], "artifact:", "")
-    }
-
-    case Map.get(action, "discussion_submission_id") || Map.get(action, :discussion_submission_id) do
-      nil ->
-        {:ok, receipt}
-
-      submission_id ->
-        case AuthoringAgent.start_adoption_discussion(work_id, session_id, submission_id, source) do
-          {:ok, accepted} ->
-            {:ok,
-             Map.merge(receipt, %{
-               action_status: "discussion_started",
-               receipt_id: accepted.turn_id,
-               turn_id: accepted.turn_id,
-               run_id: accepted.run_id
-             })}
-
-          {:error, reason} when reason in [:session_busy, :session_read_only] ->
-            {:ok, receipt}
-
-          {:error, _} = error ->
-            error
-        end
     end
   end
 

@@ -62,6 +62,18 @@ defmodule NovelApplication.AdoptionServiceTest do
     first_ref = "artifact:" <> first["target_ref"]
     second_ref = "artifact:" <> second["target_ref"]
 
+    assert {:ok, %{deliveries: []}} = WorkSessionService.show(work.id, current_session.id)
+
+    assert {:ok, %{deliveries: [first_delivery]}} =
+             WorkSessionService.show(work.id, source.session_id)
+
+    assert first_delivery["artifact_id"] == first["target_ref"]
+
+    assert {:ok, %{deliveries: [second_delivery]}} =
+             WorkSessionService.show(work.id, second_session.id)
+
+    assert second_delivery["artifact_id"] == second["target_ref"]
+
     assert %{observation: %{status: "ok"} = result} =
              AgentTools.execute("read_delivery", %{"query" => "雾灯"}, "search", context)
 
@@ -176,6 +188,12 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert Enum.sort(Enum.map(NovelPersistence.WorkArchiveRepo.rules(work.id), & &1.content)) ==
              Enum.sort(["雾灯照旧渡口。", "雾灯只在茶铺亮起。"])
+
+    assert {:ok, %{deliveries: [referenced]}} =
+             WorkSessionService.show(work.id, current_session.id)
+
+    assert referenced["artifact_id"] == second["target_ref"]
+    assert referenced["outcome"] == "accepted"
   end
 
   test "只交稿时档案只能查阅，作者在主对话明确采用后能立即回读且重放不重复写入",
@@ -509,8 +527,20 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     scope = {work.id, row.session_id}
     handle = &AdoptionService.handle_action(work.id, row.session_id, &1)
-    discuss = Map.put(action.(idea, "discuss_candidate"), "discussion_submission_id", "review-1")
-    assert {:ok, %{action_status: "discussion_started", run_id: run}} = handle.(discuss)
+
+    discuss =
+      Map.put(action.(idea, "discuss_candidate"), "discussion_submission_id", "retired-review")
+
+    assert {:error, :adoption_action_unavailable} = handle.(discuss)
+
+    assert {:ok, %{run_id: run}} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               session_id: row.session_id,
+               turn_id: "review-1",
+               text: "继续讨论刚才的送信人设定，拟一份新资料，不写入正式档案。"
+             })
+
     assert_receive {:waiting, 1, first, basis}, 5_000
 
     assert {:ok, %{"action_status" => "adopted"}} =
@@ -527,7 +557,8 @@ defmodule NovelApplication.AdoptionServiceTest do
     text = "雨里  灯亮了。\r\n她沿岸走了三十里。"
     edit = Map.put(action.(late, "edit_then_accept"), "payload", %{"edited_content" => text})
     assert {_, ^run} = owner = AuthoringAgent.runtime_owner(scope)
-    assert {:ok, %{duplicate: true, run_id: ^run}} = handle.(discuss)
+    assert {:error, :adoption_action_unavailable} = handle.(discuss)
+    assert InteractionRepo.author_submission(scope, "retired-review") == nil
     assert AuthoringAgent.runtime_owner(scope) == owner
     assert InteractionRepo.author_submission(scope, "review-2") == nil
     assert inbox.() == pending

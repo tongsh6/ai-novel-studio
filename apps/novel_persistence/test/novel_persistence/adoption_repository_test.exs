@@ -250,10 +250,12 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert Enum.all?(rest, &(&1["action_type"] == "discard"))
     command = Map.drop(discuss, ["enabled", "discussion_reason"])
 
-    assert {:error, {:adoption_discussion_required, source}} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, row.session_id, command)
 
-    assert source["reason"] == "setting_category_required"
+    assert {:ok, %{"payload" => ^payload}} =
+             AdoptionRepository.delivery_original(work.id, entry["artifact_id"])
+
     assert WorkArchiveRepo.rules(work.id) == []
     assert WorkArchiveRepo.foreshadowing(work.id) == []
   end
@@ -505,12 +507,12 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     command = Map.drop(discuss, ["enabled", "discussion_reason"])
 
-    assert {:error, {:adoption_discussion_required, source}} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionRepository.decide(work.id, session.id, command)
 
-    assert source["reason"] == "character_revision_target_changed"
-    assert source["candidate_ref"] == "artifact:" <> accept["target_ref"]
-    assert source["source_turn_ref"] == row.turn_id
+    assert {:ok, original} = AdoptionRepository.delivery_original(work.id, accept["target_ref"])
+    assert original["source_turn_ref"] == row.turn_id
+    assert original["payload"] == literal
     assert AdoptionRepository.inbox(work.id) == before
     assert [%{role: "送信人", summary: "他从不拆开退信。"}] = WorkArchiveRepo.characters(work.id, old.id)
   end
@@ -962,11 +964,9 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     discuss = Enum.find(old["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
     request = Map.put(discuss, "payload", hand_edit)
 
-    assert {:error, {:adoption_discussion_required, %{"author_edit" => ^hand_edit}}} =
-             decide.(request)
-
+    assert {:error, :adoption_action_unavailable} = decide.(request)
     wrong = put_in(request, ["payload", "edited_items", Access.at(0), "item_id"], "other")
-    assert {:error, :adoption_edit_unavailable} = decide.(wrong)
+    assert {:error, :adoption_action_unavailable} = decide.(wrong)
     assert AdoptionRepository.inbox(work.id) == current
     assert {:ok, ^revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
 
@@ -1042,26 +1042,25 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       assert {:error, :adoption_action_unavailable} =
                AdoptionRepository.decide(work.id, row.session_id, old_click)
 
-      assert {:error, {:adoption_discussion_required, source}} =
+      assert {:error, :adoption_action_unavailable} =
                AdoptionRepository.decide(
                  work.id,
                  row.session_id,
                  Map.drop(discuss, ["enabled", "discussion_reason"])
                )
 
-      assert source["chapter_ref"] == "chapter:" <> chapter_id
-      assert source["candidate_ref"] == "artifact:" <> old_click["target_ref"]
-      refute Map.has_key?(source, "author_edit")
-      edit = %{"edited_content" => "她把船票揣好。\r\n\r\n沿岸走了三里。 "}
-
-      assert {:error, {:adoption_discussion_required, edited}} =
+      assert {:error, :adoption_action_unavailable} =
                AdoptionRepository.decide(
                  work.id,
                  row.session_id,
-                 Map.put(discuss, "payload", edit)
+                 Map.put(discuss, "payload", %{"edited_content" => "保留原稿。"})
                )
 
-      assert edited == Map.put(source, "author_edit", edit)
+      assert {:ok, original} =
+               AdoptionRepository.delivery_original(work.id, old_click["target_ref"])
+
+      assert original["payload"] == payload
+      assert original["source_turn_ref"] == row.turn_id
     end
 
     appended = expected <> "\n\n后续。"

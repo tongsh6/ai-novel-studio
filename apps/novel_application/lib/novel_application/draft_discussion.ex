@@ -59,7 +59,7 @@ defmodule NovelApplication.DraftDiscussion do
 
   def bind(_, %{"material" => _}), do: @unavailable
 
-  def bind(_, %{"kind" => kind}) when kind in ["start", "steer", "adoption_reconsideration"],
+  def bind(_, %{"kind" => kind}) when kind in ["start", "steer"],
     do: {:ok, nil}
 
   def bind(_, _), do: @unavailable

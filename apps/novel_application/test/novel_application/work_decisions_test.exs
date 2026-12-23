@@ -2135,8 +2135,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     discuss = Enum.find(current["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
     assert discuss["discussion_reason"] == "work_decision_changed"
 
-    assert {:ok, %{action_status: "discussion_required"}} =
+    assert {:error, :adoption_action_unavailable} =
              AdoptionService.handle_action(work, session, discuss)
+
+    assert {:ok, original} =
+             NovelPersistence.AdoptionRepository.delivery_original(work, old["artifact_id"])
+
+    assert original["payload"] == old["payload"]
 
     assert WorkArchiveService.characters(work) == []
   end
