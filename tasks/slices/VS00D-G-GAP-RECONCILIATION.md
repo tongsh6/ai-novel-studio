@@ -2997,3 +2997,20 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - 另发现 `work_sessions.summary/source_session_ref/source_turn_ref` 21 会话均空，当前 UI 仅按 title 新建，旧“从这里继续”历史分支曾验收（AU-03），现在无前端入口，但 API 可传且 summary 参与搜索。属于未复核旧产品义务，不能据空值直接删；先决定是否还要真正的从历史派生会话，不因单独字段存在就恢复界面。
 
 **建议顺序**：审核并退役与当前产品无消费者的字段及专属枚举/复制代码，延后所有实际常驻库 DDL；另核召回/时效/历史分支这些尚有消费者或曾经有效的能力决策；13份旧章依据按作者原件处理；8张历史追踪如确需物理清除先核不可替代历史证据及完整会话边界。保留真实 WorkReview、FTS watermarks 和 canonical 事实源，不批量删历史。
+
+<a id="p1-retirement-runtime-20261223"></a>
+
+**2026-12-23 21:11 现役实现收敛（作者确认，代码提交 `a68396b4`）。** 作者20:48–20:53明确 Dev/Stage 仅研发、可重建，旧实现退役不等于以后不启用能力。先核真实现役职责并将未来能力设计保留在 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md#7-2026-12-23-前向裁决五本账及自动对账暂时退役) 和 [能力图谱](../../docs/design/00f-capability-atlas.md#4-2026-12-23-现役职责与暂退能力)，不长期保留空壳接口。实际常驻库与 Stage 本轮不动。
+
+- 从 Character 移除旧 AI 假定字段与无消费者状态变更函数；从 Interaction 移除冷热分层、重要性/新鲜度及回放/检索标签与旧枚举；保留作者真实原话、来源及会话事实。MemoryItem 移除评分/置信度/引用计数/悬空卷章/旧时效等15字段及复制逻辑，现正式规则由唯一 WORK 作用域、真实类型、CONFIRMED/SUPERSEDED 与来源版本查询，未启用时效/主动召回机制不再假装有生产能力；当前类型仅真实设定的五类，原作者偏好等旧数据在现用库不改，未来按实际需求由作者取舍或记忆机制承接。不以数据量证明退役；旧 history fields 保留物理列至统一基线。
+- 移除旧章摘要兼容读及 untagged digest 分支，旧原件保持、旧版本不能获得当前写权，真实重新取材后才可形成新的合格交付。现 `CreativeMaterialRepo.verify` 用真实现行版本；保留正式章纲和当前正文版本。
+- 现用库仅1条旧重议提交、无 author_edit、无实际 reconsideration_context；移除旧重议记录读取、按相同文本推导比较/讨论来源、历史 UI 投影等整条兼容链。真实版本关系只从直接原件、会话、轮次、工具调用及实际版本核定；原稿、实际手改、正式作者取舍和独立原稿对照保留。read_delivery/v2 同步实际工具合同。会话旧 summary/source refs 在21条会话均为空且无现役 UI 生产者，退役 API/schema/前端类型，当前按真实标题/历史查询，新会话独立且原历史只读；未来若需显式分支由真实作者意图重新设计。
+- 518项五 app 后端回归首测及最后清除两处冗余结构后同库再次通过（64/41/55/319/39），前端164项、TS/Lint、严格编译、format、arch无环、diff check通过。两条仅验证已退役重议手改/假讨论关系的前端测试随实现退出，真实原稿、直接修订、作者手改及回执判据继续存在。重写已落后模块 README 导航，不删真实历史设计或验收，原应用77、持久化23、Web23等失效本地链接全消除。
+- 真实 Mac Tauri + 本地 Splash（实际27次请求、26个HTTP 200及一次中断；模型名不单独签收）：默认新会话独立交付人物陆舟、世界规则雾中铃声引路，实际两题依次确认，正式 characters=1、memory_items=1、无章。新会话首屏为空，实际 read_archive characters/rules 后准备工作设计，内部试写、多次 read_delivery/v2 与 reuse_draft 修订。后续作者补充要求直接交当前稿时，旧试稿句柄失效（见 BUG-027），模型改用 create 直接交付《雾铃》第一稿 `art_my05fkxd_1ej` 3860字符/11092 bytes，SHA256 10181526eb08c6f4fac4a27ce5bcb658031bac44540c3ae696e6c70dbe6f6c1e；真实2项依据 character:606a394f-ec76-4fe3-bd15-3f9a5799532f 与 memory:7761768f-d60b-41b1-b422-80c3ff3d94fc、随稿工作设计均存在，正式 chapters/drafts=0；打开实际原稿，回旧会话两份已确认原件和只读输入正确，2个 Run 均完成。未证明回退重写的稿件与最后内部稿逐字一致，不签收文学质量、原样交稿或作者交付后第二版实窗；现行精确改稿直接回归已过。证据 `artifacts/slice-verify/retire-runtime-20261223-01/` verified.json、manuscript-opened-ax、reopened-old-history-ax、真实 llm/app 及 cleanup。
+- 唯一获批空库 inode137789719（`/tmp/ai-novel-retire-runtime-20261223/test.db`），native job wc_job_WLszqfTf7rOMTtxw 与后端回归 job wc_job_RHZtuXzq4Lde3WmU 均结束，86351/86399 消失，quick_check=ok、FK=[]、checkpoint=[0,0,0]，唯一库及附属文件、dist、隔离 profile 已回收；4658/5769 空闲，原4657/5768/8000 PID不变。开发库49条 migration 未动。未建新工作树、不 push。
+
+<a id="bug-027"></a>
+
+- [ ] **BUG-027** 同一运行内补充「直接把现在这版完整稿交给我看」使实际内部试稿引用退出工具供给。真实《雾铃》内部多次修订并通过 read_delivery/v2 可读取，作者补充后 propose_prose 只允许 create、read_delivery 无 draft_ref；实际 reuse_draft 请求被 schema 拒绝，随后 read_delivery 的 draft_ref 被拒，误用 candidate_ref 又返回 candidate_revision_unavailable。模型最终直接创建并交稿，未写入正式作品；原样交付未核实。源码 SessionHistory.prose_exchanges 只取最后 user 消息之后的调用，故 steer 切断真实原内部稿资格；这不是本轮 v2 版本关系改动造成的新行为，且不因用户补充就证明旧稿应取得写权。待按真实作者目标保留读原文/原样交付与当前正式权限的边界核定最小修复，不为了特定模型做关键词解析或无条件恢复旧授权。暂不阻塞本轮现行机制退役核查。
+
+**下一步：统一研发数据库基线。** 隔离实际 schema 中现役16个 Ecto 实体 + 正文 FTS 与水位两张 SQL 实体（18个业务逻辑表）；5张先前空表与剩余11张旧追踪/摘要/五账及对账表均无现役生产路径，当前 schema 已收敛26个旧列。物理 schema 在干净基线中只保留实际消费者，保留现有位置唯一性、同书复合外键、FTS、作品提交维护和历史原件持久化。另核 canonical 表重复 work_id/workspace_id 与 Interaction 旧 workspace 命名（现在确有真实消费者，不是可直接删除的空字段），在基线内统一作品身份，不维持旧格式。历史 migration 由 Git 保留证据，现项目只需新建当前基线，产出与验证前核现有实际表/索引/约束及启动路径。实际 Dev/Stage 重建及真实作品数据归属仍单独确认；不擅自动真实数据或隐式执行。

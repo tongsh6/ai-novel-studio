@@ -15,7 +15,7 @@
 
 | 视图 | 入口 | 说明 |
 |---|---|---|
-| 工作台 | `workbench/WorkbenchScreen`（workbench mode） | 唯一主工作区：`ConversationTimeline`、`ComposerDock`、`useAgentRuntime`/`useWorkspaceConnection`、待采纳候选卡、作者提问、会话管理、作品切换、模型设置、导出、`ArchiveDrawer` |
+| 工作台 | `workbench/WorkbenchScreen`（workbench mode） | 唯一主工作区：`ConversationTimeline`、`ComposerDock`、`useAgentRuntime`/`useWorkspaceConnection`、真实交付原件、统一作者问答、会话管理、作品切换、模型设置、导出、`ArchiveDrawer` |
 | 阅读模式 | `reading/ReadingScreen`（reading mode） | 作品阅读投影（仅已采纳目录与章节正文）与全书 Markdown 导出 |
 
 ### 1.2 WorkspaceChannel 真实消息（`apps/novel_web/lib/novel_web/channels/workspace_channel.ex`）
@@ -40,7 +40,7 @@
 | # | 功能域 | 后端核心实现 | 前端核心实现 | 当前验证状态 |
 |---|---|---|---|---|
 | 1 | 统一单主 Agent 原生循环 | `NovelApplication.AuthoringAgent`、`AgentTools`、`SessionHistory`、`NovelCommon.RequestIR`（含 3 wire 投影与显式压缩） | `WorkbenchScreen`、`ComposerDock`、`useAgentRuntime`、`AgentRunAnswerPrompt`、`TranscriptCompactionNotice` | M2；444/444后端、实际Tauri/Splash整理 6751→3313、唯一checkpoint、终态/再次整理no_change/合法历史原文导航/后继创作，物理生成期间重订阅同run、补充/停止及续行已证。B87应用范围限域结案；B91运行控制及独立未证义务不代签 |
-| 2 | 采纳门禁（Tentative-First）及精确正文修订 | `NovelApplication.AdoptionService`、`NovelPersistence.AdoptionRepository`、`InteractionRepo`、`NovelDomain.ProseRevision`、`ReadingProjectionRepo` | `shared/AdoptionCards`、`archive/ArchiveDrawer` 待采纳页签 | M2；真实SQLite单连接竞争、事务提交/回滚、原生采纳/舍弃、局部候选目标区间普通采纳与原稿保持、阅读消费已证；真实跨会话裁决、真实空人物简介作者填入后编辑采纳及舍弃/实际后继模型供给已证（444/444、4轮15请求+2轮6请求）。历史首次语义未完成及非空局部正文原生替换未观测不改签；B87应用范围限域结案 |
+| 2 | 采纳门禁（Tentative-First）及精确正文修订 | `NovelApplication.AdoptionService`、`NovelPersistence.AdoptionRepository`、`InteractionRepo`、`NovelDomain.ProseRevision`、`ReadingProjectionRepo` | `shared/AdoptionCards` 原件入口、`MaterialReader`、`AgentRunAnswerPrompt` | M2；真实SQLite单连接竞争、事务提交/回滚、原生采纳/舍弃、局部候选目标区间普通采纳与原稿保持、阅读消费已证；真实跨会话裁决、真实空人物简介作者填入后编辑采纳及舍弃/实际后继模型供给已证（444/444、4轮15请求+2轮6请求）。历史首次语义未完成及非空局部正文原生替换未观测不改签；B87应用范围限域结案 |
 | 3 | 按需只读探索与正文检索 | `AgentTools`（`read_archive`/`read_chapter`/`search_prose`/`session_message_read`）、`WorkArchiveService`、`ProseSearchRepo`、`SessionHistory`、`Compaction` | `archive/ArchiveDrawer`（目录/人物/设定与伏笔/概览） | M2；方案C历史原文导航真实闭环；ref实际来源资格、分页、复用、跨作品拒收获实际SQLite/7轮Tauri/Splash证据；后继真实采纳/编辑采纳后旧观察退出工作内容且保留原件，新事实准确供给；历史表达PARTIAL保留，B87核心应用能力限域结案 |
 | 4 | 创作后的维护 | `WorkReviewQueue` 随作品提交，`ReviewDispatch` 调度，`WorkReview` 核对实际效果与人物材料 | 人物档案、原对话与创作决策 | [作品变化任务队列](domain/25-maintenance-hooks.md#作品变化任务队列)已支持重开接续、前台优先及按需整理。跨稿逐项吸收待核 |
 | 5 | 阅读模式与导出 | `ReadingProjectionService`、`ReadingProjectionRepo`、`ExportService`、`NovelDomain.ExportDocument` | `reading/ReadingScreen`、`ReadingCanvas`、`readingProjection.ts`、`ExportBookDialog`/`useBookExport` | M2；B91 已定向证明档案第05章阅读定位；B96 后真实采纳《寒夜渡口》进入阅读正确显示，导出全链不代签 |
@@ -54,8 +54,22 @@
 
 **2026-12-12 补充。** `a3ef06c5` 移除了 `ChapterSummaryMaintenance`、`ChapterSummaryRepo` 及采纳后的自动触发。原 M2 记录中的整章消费、源哈希与迟到摘要校验属于旧实现。当前按[实际版本和原文回查](contracts/VS-00C-creative-context-assembly-contract-pack.md#cp2--自动章摘要方案退役2026-12-12)，不以旧证据签收新队列。
 
-按作者 2026-12-06 批准的代码必要性收敛原则，以下未证明当前产品必要性或属于历史多代叠层的机制已退役（现有 SQLite migration 文件保留，保障作者真实作品库兼容）：
+按作者 2026-12-06 批准的代码必要性收敛原则，以下未证明当前产品必要性或属于历史多代叠层的机制已退役（现有旧迁移暂存至统一基线收口；研发库可重建，不维持未发布历史协议兼容，真实作者内容独立保护）：
 
 - 静态契约快照与双语言 codegen 管线（`docs/design/contracts/model-interaction/`、`docs/design/schemas/`、Mix/Node codegen 与 `frontend/src/generated/`）。
 - Gen 1 / Gen 2 多层代理编排叠层（`DialogueFrame`/`MicroPlan`/`GateOrder`/`ExecutionOrchestrator`/`JudgmentProtocol`/`TurnExecutionService`/`DialoguePlanningService`/`AgentRunServer`/`CreativeProvider.Real`/`ProseQualityEvaluator`/`Toolbox`）。
 - 未证实产品价值的独立重型子系统：五本账/三态对账（`Ledger*`/`Reconciliation*`）、设定盘点/工作假定（`FactInventory*`/`Assumption*`）、写前使命/规划使命/场级执行简述/卷蓝图视图/独立正文质量评审与排版分析、重型治理记忆管理（`MemoriesController`/`MemoryManagement*`）、独立多轨审计与 Why/Replay 回放叠层（`DecisionTrace`/`TraceReplayController`/`ProviderActivityController`/`LongRunTask`）。
+
+## 4. 2026-12-23 现役职责与暂退能力
+
+依据作者裁决：退役当前实现不代表永久放弃产品能力。以下为当前应用能力边界，不能把旧表、旧代码或历史 PASS 当作现行实现；后续有实证需求再从当前架构核定设计。
+
+| 能力 | 当前 owner | 暂退与恢复条件 |
+|---|---|---|
+| Memory | 正式作品资料、人物、伏笔、规则、已定取舍、真实会话观察和正文按需读取/检索 | 无独立评分、冷热层级、自动遗忘、时效驱动或引用反馈循环；若长篇出现无法通过当前真实取材解决的持续记忆缺口，再评估提取、更新、失效与召回。现行正式规则由作品、类型、CONFIRMED/SUPERSEDED 和版本关系表达，不模拟尚无生产入口的时效/召回标志。 |
+| 决策与来源跟踪 | canonical 交互、实际作者决定、正式提交效果、实际模型工具请求与结果，日志诊断 | 不维护旧独立 Why/Replay/DecisionTrace，不把模型内部推理当可得事实；如需更强解释，针对真实作者理解或诊断缺口补足。 |
+| Agent 与 Provider 执行 | 统一主 Agent、实时活动、canonical run segment；Gateway/Adapter、LLMLog/LogEmit | 无独立 LongRunTask 或事件 SQL 流、无自动恢复退出的旧执行；按真实长任务恢复或观测需求审查，不保留空壳。 |
+| 长篇剧情进展 | 当前章级工作设计、档案、真实正文、作品审阅、作者取舍 | 五本账和自动对账暂退，75章真实反例及原设计依据保留；若再次出现漂移，优先修现有证据化创作能力，再核是否需重建。 |
+| 原稿、会话 | 真实交付原件、明确直接上一稿、会话历史、实际作者回复 | 旧章摘要 hash 兼容、旧重议比较、独立库存、旧会话分支元数据已退出现役实现；若未来需要历史分支/显式对照，从真实原件、作者操作和明确身份重新设计，不按名称、时间或相同文字推断。 |
+
+数据库：全部现役实现完成核查后按当前架构收敛唯一干净基线，Dev/Stage 实际重建另在明确边界内实施。此表是设计/实现边界，不代签隔离数据库及真实桌面验收。

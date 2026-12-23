@@ -37,7 +37,7 @@ pnpm test
 
 - [candidateDecision.ts](src/lib/candidateDecision.ts) 与 [manuscript.ts](src/lib/manuscript.ts)：从 [schemas.ts](src/lib/schemas.ts) 校验后的类型化动作与投影计算卡片视图、版本比较与稿件引用。
 - [authorDecision.ts](src/lib/authorDecision.ts)：发送真实作者决策动作并核验回执。
-- [AdoptionCards.tsx](src/components/shared/AdoptionCards.tsx)、[AdoptionEditor.tsx](src/components/shared/AdoptionEditor.tsx)、[AdoptionDecisionInbox.tsx](src/components/shared/AdoptionDecisionInbox.tsx)、[CandidateMaterialDisclosure.tsx](src/components/shared/CandidateMaterialDisclosure.tsx)、[WorkDecisions.tsx](src/components/shared/WorkDecisions.tsx)：决策卡片、手改编辑、按需材料依据与已定取舍展示。
+- [AdoptionCards.tsx](src/components/shared/AdoptionCards.tsx)、[AgentRunAnswerPrompt.tsx](src/components/workbench/AgentRunAnswerPrompt.tsx)、[CandidateMaterialDisclosure.tsx](src/components/shared/CandidateMaterialDisclosure.tsx)、[WorkDecisions.tsx](src/components/shared/WorkDecisions.tsx)：真实交付原件、统一作者问答、按需材料依据与已定取舍展示。无独立候选库存。
 - [MaterialReader.tsx](src/components/workbench/MaterialReader.tsx) 与 [useComposerDrafts.ts](src/hooks/useComposerDrafts.ts) / [composerDrafts.ts](src/lib/composerDrafts.ts)：工作台原稿阅读对照、引用与本机草稿持久化。
 
 ### 作品档案与人物检索
