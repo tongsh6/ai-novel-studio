@@ -1,6 +1,6 @@
 # v3 端到端对话主链
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 当前对话主链见 [统一 Agent](contracts/UA-01-unified-agent-run-loop-contract-pack.md) 与 [能力图谱](00f-capability-atlas.md)。
 >
 > 角色：v3 动态主链文档。本文回答“作者一次输入如何经过 Dialogue Planner、DialogueFrame、MicroPlan、Toolbox、Execution Orchestrator，最终变成 TurnResult 与可回放 trace”。
 >

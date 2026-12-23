@@ -1,6 +1,6 @@
 # DialogueFrame 与 MicroPlan 协议草案
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 旧 DialogueFrame / MicroPlan 已退役；使用 [统一 Agent 与 RequestIR](contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md)，不恢复双轨规划协议。
 >
 > 角色：定义 v3 中 DialogueFrame 与 MicroPlan 的协议边界、候选字段、生命周期、校验原则和不变量。本文是 ADR 前的 contract 草案，不直接冻结最终 schema。
 >

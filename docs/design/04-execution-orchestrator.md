@@ -1,6 +1,6 @@
 # Execution Orchestrator 协议草案
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 旧 Execution Orchestrator 已退役；业务权限和事务仍遵循当前 [统一作者问答](contracts/VS-04-adoption-boundary-contract-pack.md#p1-unified-delivery-20261223)，不恢复旧执行门序列。
 >
 > 角色：定义 v3 中 Execution Orchestrator 的职责边界、输入输出、裁决模型、门禁顺序、ToolRequest dispatch、状态推进、TurnResult 组装与 DecisionTrace 规则。本文是 ADR 前的 contract 草案，不直接冻结最终 schema。
 >

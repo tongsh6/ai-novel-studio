@@ -1,6 +1,6 @@
 # Memory、Context 与 Trace 草案
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02），含后续业务裁决。ADR-0037 退役旧 ContextPacket、独立记忆治理及 Trace/Replay 运行机制；保留真正创作所需的信息、真实来源与作者取舍。当前 Memory、决策跟踪和实际模型日志的责任见 [能力图谱 §4](00f-capability-atlas.md#4-2026-12-23-现役职责与暂退能力)；不得按旧字段与表恢复功能。
 >
 > 角色：定义 v3 中 memory、DialogueContext、ContextPacket、DecisionTrace、BehaviorTrace、ToolTrace 与 replay 的职责边界、候选结构和不变量。本文是 ADR 前的 contract 草案，不直接冻结最终 schema。
 >

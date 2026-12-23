@@ -1,6 +1,6 @@
 # v3 用户-LLM-工作台交互模型
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 保留对话式创作、作者与模型职责的设计价值；实际运行以 [最新愿景与元原则](00-vision-and-engineering-roadmap.md) 与 [ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 为准。
 >
 > 角色：v3 架构的第一份交互模型分析型设计备忘录。本文不继承 v2 文档编号，也不把 v2 `Router-first` 拓扑作为兼容约束。
 >

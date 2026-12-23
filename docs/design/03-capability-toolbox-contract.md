@@ -1,6 +1,6 @@
 # Capability Toolbox 协议草案
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 旧 Toolbox registry 与自建 ToolRequest/Result 运行机制已退役；实际工具供给使用 `NovelApplication.AgentTools`、真实原生参数契约及现役 RequestIR，不恢复旧注册器。
 >
 > 角色：定义 v3 中 Capability Toolbox 的职责边界、工具分层、registry entry 候选字段、ToolRequest / ToolResult 协议、权限与 trace 规则。本文是 ADR 前的 contract 草案，不直接冻结最终 schema。
 >

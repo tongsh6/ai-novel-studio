@@ -3,7 +3,7 @@
 - 状态：**Deferred / 暂缓评审（待项目愿景与元原则全面核对及作者研究）**
 - 日期：2026-11-01
 - 任务入口：[B77-goal-centric-runtime-architecture](../../tasks/slices/B77-goal-centric-runtime-architecture.md)
-- 当前实现基线：[00d-runtime-architecture](00d-runtime-architecture.md)、[UA-01](contracts/UA-01-unified-agent-run-loop-contract-pack.md)、[ADR-0021](adr/ADR-0021-agent-run-and-turn-boundary-v3.md)、[ADR-0033](adr/ADR-0033-authoring-run-transcript-request-ir-v3.md)
+- 2026-11-01 当时的历史实现基线：[00d-runtime-architecture](00d-runtime-architecture.md)、[UA-01](contracts/UA-01-unified-agent-run-loop-contract-pack.md)、[ADR-0021](adr/ADR-0021-agent-run-and-turn-boundary-v3.md)、[ADR-0033](adr/ADR-0033-authoring-run-transcript-request-ir-v3.md)。当前核实依据：[ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 和 [能力图谱](00f-capability-atlas.md)；Goal 机制仍未获实施裁决。
 - 影响范围：Goal / Event / AgentRun / LongRunTask / WorkSession / TurnResult / Context / Trace / UI / Desktop / Cloud / Umbrella
 - 评审成熟度：C1 架构与逻辑对象草案；不是 Accepted ADR、冻结 schema、implementation plan 或实施授权
 

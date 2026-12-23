@@ -1,6 +1,6 @@
 # Turn Behavior 与状态模型草案
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 旧 BehaviorState、NextAction 与多阶段编排已退役；当前运行状态、事件与持久会话事实以 [统一 Agent](contracts/UA-01-unified-agent-run-loop-contract-pack.md)、[UI现役消费契约](07-workbench-ui-contract.md) 为准。
 >
 > 角色：定义 v3 中 turn 可见状态、durable behavior、phase/status/next_action 候选模型，以及它们如何承接 DialogueFrame、MicroPlan、OrchestratorDecision、ToolResult 与 TurnResult。本文是 ADR 前的 contract 草案，不直接冻结最终 schema。
 >

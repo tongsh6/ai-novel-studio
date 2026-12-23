@@ -3030,3 +3030,7 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 1. 设计真源与契约权威；2. Prompt、工具契约与供给；3. Agent 运行生命周期；4. 创作上下文、历史、取材、记忆与原稿；5. 业务与领域实体/状态；6. Application API 和业务能力组合；7. 数据与事务；8. 前端与原生桌面；9. 工程设施、测试、资源所有权；10. 真实作者操作全链反向审计。各轮发现既有业务缺陷按原 bug/task 登记；相邻已验证义务不重复跑，必要时限域复验。Dev/Stage 实际重建时先将旧库另存为经一致性验证的离线存档，不迁移、不恢复旧架构；实际操作另核明确授权及资源。
 
 **第一轮 A：旧 Schema/codegen 引用与当前入口校准。** `6ca95232`（ADR-0037 Wave 1）删除旧静态目录36个文件及双端 codegen，仍存在 Ecto、工具 JSON Schema、RequestIR、前端 Zod。此前活跃 AGENTS、设计入口、后端/数据库/开发/风险技术栈仍把退役目录或生成链当作真源；阅读地图把旧 Frame/Planner/Orchestrator 当开工依据。已校准12份文档的明确冲突与入口，旧设计保留并标历史；同一业务语义跨端手写不自动证明一致，尚待第二步对照实际生产者和消费者、核重复/漂移，再判断是否需要同源生成。不得为“有 Schema”而恢复全集 codegen。此阶段仅文档，无代码、数据库或模型改动。第一轮仍进行中，后续核各域活跃设计中残留的旧实体及状态，并把真源与真实契约边界逐项收敛。
+
+**第一轮 B：根设计文档的旧机制标识及 Schema 生产者反查。** 第一轮 A 提交 `d43cb31e`。另校准11份根设计的适用状态；旧 DialogueFrame/MicroPlan/Toolbox/ExecutionOrchestrator/BehaviorState 与独立 Trace 不再作为实施入口，混合文档较新的真实业务裁决仍保留。当前现役契约不再依靠旧静态生成目录：AgentTools 声明本次实际 `input_schema`，ToolArgumentSchema 按该声明校验，不读固定旧快照；Ecto Schema 和实际初始化约束分担存储；后端实际协议生产者与前端 Zod 分别描述生产/消费。前端 `parseIncomingTurnResult` 校验失败仍告警透传（原 ADR-0024 意图，必须核当前适用性），`AgentRuntimeStateSchema` 则拒绝无效状态帧，两种判据不应混同。未取得真实现役消息不匹配证据，不因手写就宣布必须恢复 codegen。
+
+发现实际候选债务：`NovelCommon.Contracts.AgentEvent` 声明30类事件，逐项查 `apps/`、`frontend/src/` 共18类在该模块之外无生产引用，包括 goal_understood、judgment_decided、plan_drafted、mission_derived、gate_decided、quality_finding_created、budget_expanded 等。唯一实际生产入口为 AuthoringAgent.emit_event，需在第3轮全面核动态分支及真实状态事件、消费和直接验证后退役无来源枚举，不把名称/零引用单独当作业务判据。第一轮只进行文档和只读审查；未改运行时、未建库、不跑模型。后续重点按第2轮/第3轮继续实际契约治理，必要性复核不等于重建旧 codegen。

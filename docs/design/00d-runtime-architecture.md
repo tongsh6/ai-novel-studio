@@ -1,6 +1,6 @@
 # v3 Runtime 架构图
 
-> 状态：草案（2026-05-02）
+> 状态：历史设计草案（2026-05-02）；ADR-0037 已退役下述旧编排结构，历史语义与反例可供参考，不作为当前实现授权。 现役运行结构以 [ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [统一 Agent](contracts/UA-01-unified-agent-run-loop-contract-pack.md) 为准。
 >
 > 角色：把 v3 的运行时形态讲清楚。本文回答系统在外部边界、控制面、数据面、横切层、回放视角下分别长什么样，并把 `00b` 的动态对象落到运行时组件视图。
 >
