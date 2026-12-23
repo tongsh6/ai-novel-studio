@@ -9,35 +9,34 @@ defmodule NovelApplication.QuestionAnswers do
 
   def capture(question, action, turn, text, submitted, submission) do
     text =
-      case {question["confirmation_ref"],
-            submission["profile_edit"] || submission["content_edit"] || submission["outline_edit"],
+      case {submission["profile_edit"] || submission["content_edit"] || submission["outline_edit"],
             action["candidate_ref"]} do
-        {nil, %{"volume_plan" => %{"title" => title}}, "discuss:" <> _} ->
+        {%{"volume_plan" => %{"title" => title}}, "discuss:" <> _} ->
           "带着修改继续讨论「#{title}」整卷大纲"
 
-        {nil, %{"volume_plan" => %{"title" => title}}, _} ->
+        {%{"volume_plan" => %{"title" => title}}, _} ->
           "按修改确认「#{title}」整卷大纲"
 
-        {nil, %{"design_fields" => _}, "discuss:" <> _} ->
+        {%{"design_fields" => _}, "discuss:" <> _} ->
           "带着设计修改继续讨论"
 
-        {nil, %{"design_fields" => _}, _} ->
+        {%{"design_fields" => _}, _} ->
           "按修改确认设计"
 
-        {nil, %{"edited_chapter_title" => title}, "discuss:" <> _} ->
+        {%{"edited_chapter_title" => title}, "discuss:" <> _} ->
           "带着《#{title}》的修改继续讨论"
 
-        {nil, %{"edited_chapter_title" => title}, _} ->
+        {%{"edited_chapter_title" => title}, _} ->
           "按修改确认《#{title}》和正文"
 
-        {group, %{} = edit, "discuss:" <> _} when is_binary(group) ->
+        {%{} = edit, "discuss:" <> _} ->
           if(map_size(edit) > 0, do: "带着修改继续讨论", else: text)
 
-        {group, %{} = edit, _} when is_binary(group) ->
+        {%{"fields" => fields}, _} when is_map(fields) ->
           target =
-            if name = get_in(edit, ["fields", "name"]),
+            if name = fields["name"],
               do: "「#{String.trim(name)}」",
-              else: "这份人物资料"
+              else: "这份资料"
 
           "按修改确认并入档" <> target
 

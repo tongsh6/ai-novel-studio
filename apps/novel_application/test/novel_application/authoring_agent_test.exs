@@ -64,7 +64,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"author_question" => question}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     assert WorkArchiveService.characters(work.id) == []
-    assert question["confirmation_order"] == question["material_refs"]
+    assert [_] = question["material_refs"]
+    refute Map.has_key?(question, "confirmation_order")
+    refute Map.has_key?(question, "confirmation_ref")
     accept = hd(question["options"])
     original = accept["candidate_effect"]
 
@@ -420,26 +422,40 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert WorkArchiveService.characters(work.id) == []
     assert WorkArchiveService.profile(work.id).planned_volumes == nil
 
-    answer = fn q, id, idx ->
+    assert person["confirmation_order"] == person["material_refs"] ++ profile["material_refs"]
+    assert person["confirmation_ref"] == profile["confirmation_ref"]
+
+    answer = fn q, id, idx, fields ->
       option = Enum.at(q["options"], idx)
 
       input =
         Map.merge(reply_to(q, id, option["label"]), %{
           action_id: option["value"],
-          candidate_ref: option["value"]
+          candidate_ref: option["value"],
+          profile_edit:
+            if(fields,
+              do: %{
+                "artifact_ref" => hd(q["material_refs"]),
+                "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
+                "fields" => fields
+              }
+            )
         })
 
       AuthoringAgent.answer_question(started.run_id, input, scope)
     end
 
-    assert {:ok, _} = answer.(person, "confirm-person", 0)
-    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
+    assert {:error, :question_changed} =
+             answer.(profile, "out-of-order", 0, %{"planned_volumes" => 3})
+
+    assert {:ok, _} = answer.(person, "confirm-person", 0, %{"name" => "陈时"})
+    assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
     assert WorkArchiveService.profile(work.id).planned_volumes == nil
 
-    assert {:ok, _} = answer.(profile, "confirm-profile", 0)
+    assert {:ok, _} = answer.(profile, "confirm-profile", 0, %{"planned_volumes" => 3})
     await_idle(scope)
-    assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
-    assert WorkArchiveService.profile(work.id).planned_volumes == 2
+    assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
+    assert WorkArchiveService.profile(work.id).planned_volumes == 3
   end
 
   test "choose_one binds actual alternatives and writes only the selected one", %{work: work} do
@@ -5269,7 +5285,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{deliveries: deliveries} = AdoptionRepository.inbox(work.id)
     assert [remaining] = Enum.filter(deliveries, & &1["pending"])
     assert remaining["artifact_id"] == action["target_ref"]
-    assert remaining["character_confirmation"]["profile"]["summary"] == "只想找回父亲的怀表。"
+    assert remaining["edited_profile_fields"]["summary"] == "只想找回父亲的怀表。"
+    refute Map.has_key?(remaining, "character_confirmation")
 
     assert {:ok, %{"action_status" => "adopted", "duplicate" => false}} = submit.()
     assert {:ok, %{"duplicate" => true}} = submit.()

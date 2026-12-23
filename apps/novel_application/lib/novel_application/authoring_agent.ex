@@ -539,23 +539,27 @@ defmodule NovelApplication.AuthoringAgent do
     messages =
       Enum.flat_map(replies, fn reply ->
         case reply do
-          %{question: %{"confirmation_ref" => group, "material_refs" => [ref]}} ->
-            choice = get_in(reply.effect_option, ["candidate_effect", "action_type"])
-
-            [
-              RequestIR.Scope.question_progress(next.work_id, %{
-                "confirmation_ref" => group,
-                "artifact_ref" => ref,
-                "author_input_ref" => "author_input:" <> reply.turn,
-                "profile_edit" => reply.metadata["submission"]["profile_edit"],
-                "decision" => choice || "discuss",
-                "effect" => "每项独立生效。确认已按原件及手改入档，舍弃只结束本项。讨论保留手改待定。正式人物查 characters，未决原件查 pending。"
-              })
-            ]
-
           # 原题的裁决与实际业务回执已经供给后续请求。操作标签不能再次作为作者原话。
-          %{effect_option: %{}} ->
-            []
+          %{effect_option: %{} = option} ->
+            edits =
+              Map.take(reply.metadata["submission"], ~w(profile_edit content_edit outline_edit))
+
+            if map_size(edits) > 0 do
+              [
+                RequestIR.Scope.question_progress(
+                  next.work_id,
+                  Map.merge(edits, %{
+                    "reply_to" => reply.question["question_ref"],
+                    "material_refs" => reply.question["material_refs"],
+                    "author_input_ref" => "author_input:" <> reply.turn,
+                    "decision" => option["candidate_effect"]["action_type"],
+                    "effect" => "本次作者实际提交的手改与决定。是否写入以及具体结果以同次业务回执为准。"
+                  })
+                )
+              ]
+            else
+              []
+            end
 
           %{action: %{"candidate_ref" => "discuss:" <> _}} ->
             [
@@ -563,6 +567,7 @@ defmodule NovelApplication.AuthoringAgent do
                 "reply_to" => reply.question["question_ref"],
                 "material_refs" => reply.question["material_refs"],
                 "content_edit" => reply.metadata["submission"]["content_edit"],
+                "author_input_ref" => "author_input:" <> reply.turn,
                 "profile_edit" => reply.metadata["submission"]["profile_edit"],
                 "outline_edit" => reply.metadata["submission"]["outline_edit"],
                 "candidate_base_hash" =>
@@ -728,13 +733,13 @@ defmodule NovelApplication.AuthoringAgent do
     receipt_text =
       case chosen_effects do
         _ when is_binary(group) and discussing ->
-          "这份小传已保留，可以接着讨论。此前的决定保持生效。"
+          "这份稿件已保留，可以接着讨论。此前的决定保持生效。"
 
         [%{"candidate_effect" => %{"action_type" => "discard"}}] when is_binary(group) ->
-          "已舍弃这份小传。"
+          "已舍弃这份稿件。"
 
         [_] when is_binary(group) ->
-          "这份小传已入档。"
+          "这份稿件已按确认写入。"
 
         [] when discussing ->
           "可以接着讨论这份稿件。"
@@ -2093,7 +2098,7 @@ defmodule NovelApplication.AuthoringAgent do
 
   defp valid_content_edit?(
          work,
-         %{"material_refs" => ["artifact:" <> id], "options" => options} = question,
+         %{"material_refs" => ["artifact:" <> id], "options" => options},
          action,
          %{
            "artifact_ref" => "artifact:" <> id,
@@ -2102,7 +2107,7 @@ defmodule NovelApplication.AuthoringAgent do
          } = edit
        )
        when is_binary(text) do
-    with true <- is_nil(question["confirmation_ref"]) and String.trim(text) != "",
+    with true <- String.trim(text) != "",
          {:ok, %{"source_turn_ref" => ^source} = entry} <-
            NovelPersistence.AdoptionRepository.pending_text_candidate(work, id),
          true <- accepts_edit?(action, options, id, source) do

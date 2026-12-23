@@ -27,7 +27,6 @@ defmodule NovelPersistence.AdoptionRepository do
   }
 
   alias NovelPersistence.{
-    CharacterConfirmation,
     CreativeMaterialRepo,
     InteractionRepo,
     OutlineRepository,
@@ -60,7 +59,7 @@ defmodule NovelPersistence.AdoptionRepository do
         |> adoption_records()
         |> Enum.map(fn {_row, entry} -> entry end)
         |> project_creative_reviews(work_id)
-        |> with_design_edits(work_id)
+        |> with_structured_edits(work_id)
 
       occupied =
         if Enum.any?(entries, fn entry ->
@@ -91,21 +90,30 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp with_design_edits(entries, work) do
+  defp with_structured_edits(entries, work) do
     refs =
       for entry <- entries,
           AuthorActionInput.editable_field(entry) == "volume_plan" or
-            AuthorActionInput.design_fields(entry) != [],
+            AuthorActionInput.design_fields(entry) != [] or
+            AuthorActionInput.profile_editable?(entry),
           do: "artifact:" <> entry["artifact_id"]
 
-    edits = InteractionRepo.design_edits(work, refs)
+    edits = InteractionRepo.structured_edits(work, refs)
 
     Enum.map(entries, fn entry ->
       key =
         {entry["source_session_id"], entry["source_turn_ref"],
          "artifact:" <> entry["artifact_id"]}
 
-      if edit = edits[key], do: Map.merge(edit, entry), else: entry
+      if edit = edits[key] do
+        Map.merge(entry, edit, fn
+          "edited_profile_fields", historical, current -> Map.merge(historical, current)
+          "edit_author_input_refs", historical, current -> Enum.uniq(historical ++ current)
+          _, actual, _ -> actual
+        end)
+      else
+        entry
+      end
     end)
   end
 
@@ -188,7 +196,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref character_confirmation)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref edited_profile_fields edit_author_input_refs)
          )}
 
       _ ->
@@ -306,7 +314,7 @@ defmodule NovelPersistence.AdoptionRepository do
     with {_, %{} = entry} <- candidate_record(work, id),
          field when field in ["body", "content", "summary"] <-
            AuthorActionInput.editable_field(entry),
-         true <- is_binary(entry["payload"][field]) and is_nil(entry["character_confirmation"]),
+         true <- is_binary(entry["payload"][field]),
          true <-
            Enum.any?(
              entry["eligible_effects"],
@@ -498,54 +506,6 @@ defmodule NovelPersistence.AdoptionRepository do
     )
   end
 
-  @doc "仅以同次请求真实交付的独立人物成组，核对原件及原有授权动作。"
-  def character_group(work, session, turn, refs) do
-    records = adoption_records(work, [turn])
-    index = Map.new(records, fn {_, entry} -> {"artifact:" <> entry["artifact_id"], entry} end)
-    entries = Enum.map(refs, &index[&1])
-
-    if Enum.all?(
-         entries,
-         &(CharacterConfirmation.eligible?(&1) and &1["source_session_id"] == session and
-             is_nil(&1["character_confirmation"]))
-       ), do: {:ok, entries}, else: {:error, :question_changed}
-  end
-
-  def commit_question_effect!(
-        work,
-        session,
-        %{"confirmation_ref" => group} = question,
-        %{"status" => "answered", "candidate_ref" => choice, "submission_id" => turn} = resolution
-      ) do
-    with nil <- question["answer_scope"],
-         nil <- resolution["answer_scope"],
-         %Interaction{content: content} <-
-           InteractionRepo.author_submission({work, session}, turn),
-         true <-
-           content["author_question_ref"] == question["question_ref"] and
-             content["candidate_ref"] == choice and
-             content["action_id"] == resolution["action_id"],
-         %{} = option <- Enum.find(question["options"], &(&1["value"] == choice)),
-         ["artifact:" <> id] <- question["material_refs"],
-         {_, %{"character_confirmation" => %{"confirmation_ref" => ^group}} = entry} <-
-           candidate_record(work, id),
-         true <-
-           entry["source_session_id"] == session and AuthorActionInput.pending_delivery?(entry) do
-      case option["candidate_effect"] do
-        %{"target_ref" => ^id, "action_type" => type} ->
-          commit_member!(work, session, turn, entry, type, content["submission"]["profile_edit"])
-
-        nil ->
-          nil
-
-        _ ->
-          Repo.rollback(:question_changed)
-      end
-    else
-      _ -> Repo.rollback(:question_changed)
-    end
-  end
-
   def commit_question_effect!(work_id, session_id, question, resolution) do
     choice = resolution["candidate_ref"]
 
@@ -585,33 +545,6 @@ defmodule NovelPersistence.AdoptionRepository do
     else
       nil
     end
-  end
-
-  # 顺序只用于呈现。单项核准后与其他稿件共用正式写入和回执。
-  defp commit_member!(work, session, turn, entry, type, edit) do
-    unless entry["source_session_id"] == session and AuthorActionInput.pending_delivery?(entry),
-      do: Repo.rollback(:question_changed)
-
-    fields =
-      case edit do
-        nil ->
-          nil
-
-        %{"artifact_ref" => "artifact:" <> id, "source_turn_ref" => source, "fields" => fields}
-        when map_size(edit) == 3 ->
-          with true <- entry["artifact_id"] == id,
-               {:ok, _} <- pending_profile_edit(work, id, source, fields) do
-            fields
-          else
-            _ -> Repo.rollback(:question_changed)
-          end
-
-        _ ->
-          Repo.rollback(:question_changed)
-      end
-
-    action = CharacterConfirmation.action!(entry, type, fields)
-    commit_bound_answer!(work, session, action, turn, :member)
   end
 
   defp question_action!(
@@ -705,11 +638,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp question_action!(_, _, _), do: Repo.rollback(:question_changed)
 
-  defp commit_bound_answer!(work_id, session_id, effect, submission, origin \\ :answer) do
+  defp commit_bound_answer!(work_id, session_id, effect, submission) do
     expected =
       if effect["action_type"] in ["accept", "edit_then_accept"], do: "adopted", else: "discarded"
 
-    case decide_current(work_id, session_id, effect, origin) do
+    case decide_current(work_id, session_id, effect, :answer) do
       {:ok, %{action_status: ^expected} = receipt} ->
         Map.merge(effect, %{
           "receipt" => InteractionRepo.stringify_keys(receipt),
@@ -726,18 +659,6 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   # 自然语言决定只引用已收到的版本。工具不能提交替换内容，手改仍走题内修改后确认的动作。
-  defp commit_dialogue!(
-         work,
-         session,
-         action,
-         row,
-         nil,
-         %{"character_confirmation" => _} = entry
-       ),
-       do: commit_member!(work, session, row.turn_id, entry, action["action_type"], nil)
-
-  defp commit_dialogue!(_, _, _, _, _, %{"character_confirmation" => _}),
-    do: Repo.rollback(:adoption_action_unavailable)
 
   defp commit_dialogue!(work, session, action, row, hash, entry) do
     id = action["target_ref"]
@@ -755,6 +676,18 @@ defmodule NovelPersistence.AdoptionRepository do
               "artifact_ref" => "artifact:" <> id,
               "source_turn_ref" => entry["source_turn_ref"],
               "volume_plan" => plan
+            }
+          end
+
+        type == "accept" and AuthorActionInput.profile_editable?(entry) ->
+          if fields = entry["edited_profile_fields"] do
+            if session != entry["source_session_id"],
+              do: Repo.rollback(:adoption_action_unavailable)
+
+            %{
+              "artifact_ref" => "artifact:" <> id,
+              "source_turn_ref" => entry["source_turn_ref"],
+              "fields" => fields
             }
           end
 
@@ -1275,22 +1208,19 @@ defmodule NovelPersistence.AdoptionRepository do
       entry = if origin == :standalone, do: AuthorActionInput.standalone(entry), else: entry
 
       offered =
-        if origin == :answer do
-          action
-        else
-          Enum.find(entry["eligible_effects"], fn available ->
-            available["action_id"] == action_id and available["action_type"] == action_type
-          end)
-        end
+        Enum.find(entry["eligible_effects"], fn available ->
+          available["action_id"] == action_id and available["action_type"] == action_type and
+            available["source_turn_ref"] == source_turn_ref and available["enabled"] == true
+        end)
 
       cond do
         not pending ->
           {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
 
-        is_map(entry["character_confirmation"]) != (origin == :member) ->
+        origin == :standalone and entry["question_bound"] == true ->
           {:error, :adoption_action_unavailable}
 
-        origin not in [:answer, :member] and action_type == "edit_then_accept" and
+        origin != :answer and action_type == "edit_then_accept" and
           is_map(field(action, :payload)) and
             Enum.any?(~w(profile_edit design_fields), &Map.has_key?(field(action, :payload), &1)) ->
           {:error, :adoption_action_unavailable}
@@ -1325,7 +1255,8 @@ defmodule NovelPersistence.AdoptionRepository do
                {:ok, effective, status, extra} <- adoption_input(work_id, entry, action),
                :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type, extra),
                true <-
-                 is_nil(field(action, :discussion_reason)) ||
+                 (is_nil(field(action, :discussion_reason)) and
+                    is_nil(offered["discussion_reason"])) ||
                    {:error, :adoption_action_unavailable},
                {:ok, effect} <- adopt_effect(work_id, effective, status) do
             commit_decision(
@@ -1743,10 +1674,15 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
-    groups = CharacterConfirmation.members(rows)
+    bound =
+      for row <- rows,
+          option <-
+            get_in(row.content || %{}, ["turn_result", "author_question", "options"]) || [],
+          %{"target_ref" => id, "source_turn_ref" => source} <- [option["candidate_effect"]],
+          into: MapSet.new(),
+          do: {source, id}
 
-    discussions =
-      if groups == %{}, do: %{}, else: CharacterConfirmation.discussions(work_id, rows)
+    historical_edits = InteractionRepo.legacy_profile_edits(work_id, rows)
 
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
@@ -1772,12 +1708,25 @@ defmodule NovelPersistence.AdoptionRepository do
             |> expose_chapter_title()
             |> expose_design_fields()
 
-          if group =
-               kind == "pending" && groups[{row.session_id, row.turn_id, entry["artifact_id"]}] do
-            {row, CharacterConfirmation.project(group, projected, discussions)}
-          else
-            {row, projected}
-          end
+          projected =
+            Map.put(
+              projected,
+              "question_bound",
+              MapSet.member?(bound, {row.turn_id, entry["artifact_id"]})
+            )
+
+          legacy =
+            historical_edits[{row.session_id, row.turn_id, "artifact:" <> entry["artifact_id"]}] ||
+              %{}
+
+          projected = Map.merge(legacy, projected)
+          profile = projected["profile_edit"]
+
+          {row,
+           if(is_map(profile) and map_size(profile) > 0,
+             do: Map.put(projected, "edited_profile_fields", profile),
+             else: projected
+           )}
         end)
       end)
     end)

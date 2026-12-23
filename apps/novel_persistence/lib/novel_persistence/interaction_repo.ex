@@ -48,21 +48,43 @@ defmodule NovelPersistence.InteractionRepo do
     end)
   end
 
-  @doc "按原稿和实际投递查本组卷纲已发送的手改，未发送的编辑只留在本机。"
-  def design_edits(_work, []), do: %{}
+  @doc "按原稿和实际投递查已发送的结构化手改，未发送的编辑只留在本机。"
+  def structured_edits(_work, []), do: %{}
 
-  def design_edits(work, refs) do
+  def structured_edits(work, refs) do
     from(i in Interaction,
       where: i.workspace_id == ^work and i.role == "user",
       where:
         fragment("json_extract(?, '$.submission.outline_edit.artifact_ref')", i.content) in ^refs or
+          fragment("json_extract(?, '$.submission.profile_edit.artifact_ref')", i.content) in ^refs or
           fragment("json_extract(?, '$.submission.material.candidate_ref')", i.content) in ^refs,
       order_by: [asc: i.inserted_at],
-      select: {i.session_id, i.content}
+      select: {i.session_id, i.turn_id, i.content}
     )
     |> Repo.all()
-    |> Enum.reduce(%{}, fn {session, %{"submission" => submitted}}, acc ->
-      case submitted["outline_edit"] || submitted["material"] do
+    |> Enum.reduce(%{}, fn {session, input_turn, %{"submission" => submitted}}, acc ->
+      case submitted["profile_edit"] || submitted["outline_edit"] || submitted["material"] do
+        %{"source_turn_ref" => turn, "artifact_ref" => ref, "fields" => fields}
+        when is_map(fields) and map_size(fields) > 0 ->
+          key = {session, turn, ref}
+
+          source_ref = "author_input:" <> input_turn
+
+          Map.update(
+            acc,
+            key,
+            %{"edited_profile_fields" => fields, "edit_author_input_refs" => [source_ref]},
+            fn prior ->
+              prior
+              |> Map.update("edited_profile_fields", fields, &Map.merge(&1, fields))
+              |> Map.update(
+                "edit_author_input_refs",
+                [source_ref],
+                &Enum.uniq(&1 ++ [source_ref])
+              )
+            end
+          )
+
         %{"source_turn_ref" => turn, "volume_plan" => plan} = input ->
           Map.put(acc, {session, turn, input["artifact_ref"] || input["candidate_ref"]}, %{
             "edited_volume_plan" => plan
@@ -77,6 +99,59 @@ defmodule NovelPersistence.InteractionRepo do
           acc
       end
     end)
+  end
+
+  @doc "历史旧人物手改只从实际原题和原话读回；裸属性不是新的写入授权。"
+  def legacy_profile_edits(work, rows) do
+    bindings =
+      for row <- rows,
+          %{
+            "confirmation_ref" => group,
+            "status" => "answered",
+            "submission_id" => turn,
+            "question_ref" => question,
+            "material_refs" => ["artifact:" <> id]
+          } = q <-
+            [get_in(row.content, ["turn_result", "author_question"])],
+          is_binary(group) and is_binary(turn) and is_nil(q["committed_candidate_effect"]),
+          %{"target_ref" => ^id, "source_turn_ref" => source, "action_type" => "accept"} <-
+            Enum.map(q["options"] || [], & &1["candidate_effect"]),
+          into: %{},
+          do: {{row.session_id, turn}, {question, source, id}}
+
+    if map_size(bindings) == 0 do
+      %{}
+    else
+      turns = Enum.map(Map.keys(bindings), &elem(&1, 1))
+
+      from(i in Interaction,
+        where: i.workspace_id == ^work and i.role == "user" and i.turn_id in ^turns,
+        select: {i.session_id, i.turn_id, i.content}
+      )
+      |> Repo.all()
+      |> Enum.reduce(%{}, fn
+        {session, turn,
+         %{
+           "candidate_ref" => "discuss:" <> _,
+           "author_question_ref" => question,
+           "submission" => %{"profile_edit" => fields}
+         }},
+        acc
+        when is_map(fields) and not is_map_key(fields, "fields") ->
+          with {^question, source, id} <- bindings[{session, turn}],
+               {:ok, _} <- NovelPersistence.Schemas.Character.profile_patch(fields) do
+            Map.put(acc, {session, source, "artifact:" <> id}, %{
+              "edited_profile_fields" => fields,
+              "edit_author_input_refs" => ["author_input:" <> turn]
+            })
+          else
+            _ -> acc
+          end
+
+        _, acc ->
+          acc
+      end)
+    end
   end
 
   @doc "按已提交的答复回查同书同会话的原题。一条消息答了多题时，不能替其中某句猜题。"

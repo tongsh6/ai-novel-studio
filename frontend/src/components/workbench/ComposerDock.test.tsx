@@ -513,17 +513,22 @@ describe("ComposerDock live questions", () => {
         question: "人物 1/2 · 陈钟（确认即入档）",
       },
     };
-    const profile = (profileEdit?: { name: string }) =>
+    const profile = (
+      profileEdit?: { name: string },
+      submitted?: { name: string },
+      reading?: string,
+    ) =>
       render(null, false, {
         ...props,
         inputText: "主对话草稿",
-        openQuestions: [{ result: person, waiting: true, reply: "" }],
+        openQuestions: reading ? [] : [{ result: person, waiting: true, reply: "" }],
         draftSources: new Map([
           [
             "artifact:draft",
             {
               ...sources.get("artifact:draft")!,
               artifact_type: "character_seed",
+              edited_profile_fields: submitted,
               title: "陈钟",
               payload: {
                 mode: "create",
@@ -544,7 +549,7 @@ describe("ComposerDock live questions", () => {
             changePage: vi.fn(),
             open: vi.fn(),
             attach: vi.fn(),
-            reading: undefined,
+            reading,
             material: undefined,
           },
         },
@@ -559,6 +564,15 @@ describe("ComposerDock live questions", () => {
     expect(changing).toContain('value="钟匠"');
     expect(changing).toContain("确认修改");
     expect(changing).toContain("主对话草稿");
+    const retainedProfile = profile(undefined, { name: "陈时" });
+    expect(retainedProfile).toContain('value="陈时"');
+    expect(retainedProfile).toContain('value="钟匠"');
+    expect(retainedProfile).toContain("确认修改");
+    const pastProfile = profile(undefined, { name: "陈时" }, "artifact:draft");
+    expect(pastProfile).toContain("查看手改资料");
+    expect(pastProfile).toContain("陈钟");
+    expect(pastProfile).toContain("钟匠");
+
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
     expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");

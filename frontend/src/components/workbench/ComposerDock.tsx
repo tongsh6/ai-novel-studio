@@ -189,11 +189,7 @@ export function ComposerDock({
         ? entry.payload?.content
         : undefined;
   const prose =
-    entry &&
-    controller &&
-    typeof textBody === "string" &&
-    discussion &&
-    !current?.result.author_question?.confirmation_ref
+    entry && controller && typeof textBody === "string" && discussion
       ? {
           body: textBody,
           label:
@@ -230,7 +226,7 @@ export function ComposerDock({
           mode: entry.payload?.mode === "revise" ? ("revise" as const) : ("create" as const),
           original: CharacterProfileFieldsSchema.parse(entry.payload),
           draft: CharacterProfileFieldsSchema.strict().safeParse(
-            controller.pages[entry.artifact_id]?.profileEdit,
+            controller.pages[entry.artifact_id]?.profileEdit ?? entry.edited_profile_fields,
           ).data,
           change: (profileEdit: ProfileEdit) =>
             controller.changePage(entry.artifact_id, { profileEdit }),
@@ -245,7 +241,7 @@ export function ComposerDock({
       ? {
           original: workProfileSource,
           draft: WorkProfileDraftFieldsSchema.safeParse(
-            controller.pages[entry.artifact_id]?.profileEdit,
+            controller.pages[entry.artifact_id]?.profileEdit ?? entry.edited_profile_fields,
           ).data,
           change: (profileEdit: WorkProfileDraftFields) =>
             controller.changePage(entry.artifact_id, { profileEdit }),

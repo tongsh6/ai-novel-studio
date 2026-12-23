@@ -512,19 +512,6 @@ defmodule NovelApplication.WorkArchiveService do
           "mode" => payload["mode"]
         })
 
-      data =
-        case candidate["character_confirmation"] do
-          nil ->
-            data
-
-          progress ->
-            Map.put(
-              data,
-              "character_confirmation",
-              Map.take(progress, ~w(confirmation_ref status author_input_ref))
-            )
-        end
-
       fact(ref, data)
     end)
   end

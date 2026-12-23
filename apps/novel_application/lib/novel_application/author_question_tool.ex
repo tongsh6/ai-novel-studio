@@ -118,9 +118,6 @@ defmodule NovelApplication.AuthorQuestionTool do
          true <-
            Enum.all?(refs, fn ref ->
              case entries[ref] do
-               %{"character_confirmation" => _} ->
-                 false
-
                %{} = entry ->
                  link["material_refs"] == refs or
                    supplied_candidate?(context.actual_request, ref, entry)
@@ -130,47 +127,38 @@ defmodule NovelApplication.AuthorQuestionTool do
              end
            end) do
       selected = Enum.map(refs, &entries[&1])
-      current = SessionHistory.current_goal_proposals(context.actual_request)
 
-      typed_group? =
-        mode == "each" and is_nil(link["later_ref"]) and
-          Enum.all?(selected, fn entry ->
-            entry["artifact_type"] == "character_seed" and entry["payload"]["mode"] == "create"
-          end) and Enum.all?(refs, fn ref -> Enum.any?(current, &(&1.artifact_ref == ref)) end)
+      case formal_questions(mode, selected, args["question"], call_id) do
+        {:ok, questions} ->
+          questions =
+            questions |> Enum.map(&Map.merge(link, &1)) |> ordered_confirmation(mode, refs)
 
-      if typed_group? do
-        character_questions(args, call_id, link, context)
-      else
-        case formal_questions(mode, selected, args["question"], call_id) do
-          {:ok, questions} ->
-            questions = Enum.map(questions, &Map.merge(link, &1))
-            first = hd(questions)["question_ref"]
+          first = hd(questions)["question_ref"]
 
-            %{
-              question: if(mode == "choose_one", do: hd(questions), else: questions),
-              artifact: nil,
-              observation: %{
-                call_id: call_id,
-                status: "ok",
-                source_refs: Enum.map(questions, &%{ref: &1["question_ref"]}),
-                content: %{
-                  "tool" => @name,
-                  "question_ref" => first,
-                  "material_refs" => refs,
-                  "status" => "open",
-                  "summary" =>
-                    if(mode == "each",
-                      do: "原件已备齐，逐项确认，每项独立生效。",
-                      else: "原件可比较，选择的原件才执行；其余不自动舍弃。"
-                    )
-                }
+          %{
+            question: if(mode == "choose_one", do: hd(questions), else: questions),
+            artifact: nil,
+            observation: %{
+              call_id: call_id,
+              status: "ok",
+              source_refs: Enum.map(questions, &%{ref: &1["question_ref"]}),
+              content: %{
+                "tool" => @name,
+                "question_ref" => first,
+                "material_refs" => refs,
+                "status" => "open",
+                "summary" =>
+                  if(mode == "each",
+                    do: "原件已备齐，逐项确认，每项独立生效。",
+                    else: "原件可比较，选择的原件才执行；其余不自动舍弃。"
+                  )
               }
             }
-            |> QuestionWait.attach(args["after_answer"], [])
+          }
+          |> QuestionWait.attach(args["after_answer"], [])
 
-          _ ->
-            material_error()
-        end
+        _ ->
+          material_error()
       end
     else
       _ -> material_error()
@@ -245,67 +233,24 @@ defmodule NovelApplication.AuthorQuestionTool do
     |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
   end
 
-  # 完整范围由 Agent 明确指定，不能由等待题数、同名或同回合猜测。
-  defp character_questions(args, call_id, link, context) do
-    refs = args["material_refs"]
-    delivered = SessionHistory.current_goal_proposals(context.actual_request)
+  # 顺序是本次每项独立决定的完整实际范围，不依赖稿件种类或数量猜测。
+  defp ordered_confirmation([first, _ | _] = questions, "each", refs) do
+    group = first["question_ref"]
 
-    with [_ | _] <- refs,
-         true <-
-           Enum.uniq(refs) == refs and context.open_questions == [] and
-             is_nil(link["later_ref"]) and not QuestionInput.preview?(args) and
-             context[:preview_only] != true and args["after_answer"] in ["continue", "finish"] and
-             args["replies"] in [nil, []],
-         true <- Enum.all?(refs, fn ref -> Enum.any?(delivered, &(&1.artifact_ref == ref)) end),
-         {:ok, entries} <-
-           AdoptionRepository.character_group(
-             context.work_id,
-             context.session_id,
-             context.turn_id,
-             refs
-           ),
-         {:ok, questions} <- formal_questions("each", entries, nil, call_id) do
-      first = hd(questions)["question_ref"]
+    questions
+    |> Enum.with_index(1)
+    |> Enum.map(fn {question, index} ->
+      question =
+        question
+        |> Map.delete("independent")
+        |> Map.put("confirmation_ref", group)
+        |> Map.update!("question", &("#{index}/#{length(refs)} · " <> &1))
 
-      questions =
-        Enum.zip(questions, entries)
-        |> Enum.with_index(1)
-        |> Enum.map(fn {{question, entry}, index} ->
-          name = entry["payload"]["name"]
-
-          question =
-            question
-            |> Map.delete("independent")
-            |> Map.put("confirmation_ref", first)
-            |> Map.put("question", "人物 #{index}/#{length(refs)} · #{name}（确认即入档）")
-            |> update_in(["options", Access.at(0), "label"], fn _ -> "确认并入档「#{name}」" end)
-
-          if index == 1, do: Map.put(question, "confirmation_order", refs), else: question
-        end)
-
-      %{
-        question: questions,
-        artifact: nil,
-        observation: %{
-          call_id: call_id,
-          status: "ok",
-          source_refs: Enum.map(questions, &%{ref: &1["question_ref"]}),
-          content: %{
-            "tool" => @name,
-            "question_ref" => first,
-            "material_refs" => refs,
-            "status" => "open",
-            "summary" => "本组人物已备齐，逐人确认，每次确认立即入档。"
-          }
-        }
-      }
-      |> QuestionWait.attach(args["after_answer"], [])
-    else
-      _ ->
-        {:error, :question_material_unavailable,
-         "未登记确认题，已交付原件不受影响。请引用本次一份或多份实际新人物资料，用 ask_and_wait、confirmation_mode=each，省略 replies。试读用普通问答，互斥选稿用 choose_one，不要重交或要求作者点击原稿采纳。"}
-    end
+      if index == 1, do: Map.put(question, "confirmation_order", refs), else: question
+    end)
   end
+
+  defp ordered_confirmation(questions, _, _), do: questions
 
   # 只能以作者发送主消息时可见的同一稿件为起点换题或转入讨论。
   def visible_confirmation(%{
@@ -336,19 +281,8 @@ defmodule NovelApplication.AuthorQuestionTool do
   end
 
   def confirm_delivery(%{artifact: art} = result, mode, nil) do
-    with {:ok, [%{"question_ref" => ref, "material_refs" => [material]} = question]} <-
+    with {:ok, [%{"question_ref" => ref} = question]} <-
            formal_questions("each", [art], nil, art["source_tool_result_ref"]) do
-      # 新人物现有类型化手改和逐项事务同样覆盖一份资料；模型不需要指定分组。
-      question =
-        if art["artifact_type"] == "character_seed" and art["payload"]["mode"] == "create" do
-          Map.merge(question, %{
-            "confirmation_ref" => ref,
-            "confirmation_order" => [material]
-          })
-        else
-          question
-        end
-
       result
       |> Map.put(:question, question)
       |> QuestionWait.attach(mode, [])

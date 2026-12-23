@@ -81,6 +81,7 @@ export const MATERIALS = {
   excerpt: "引用选段",
   remove: "取消引用",
   readOnly: "仅查证",
+  profileEdited: "查看手改资料",
   designEdited: "查看手改设计",
   finalEdit: "查看手改正文",
   origin: "查看交付原文",

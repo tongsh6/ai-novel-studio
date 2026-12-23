@@ -255,9 +255,39 @@ const OutlineEditSchema = z.union([
   OutlineEditOriginSchema.extend({ design_fields: DesignFieldsSchema }).strict(),
 ]);
 export type OutlineEdit = z.infer<typeof OutlineEditSchema>;
+const EditableProfileSchema = z.object({
+  pen_name: z.string().nullable(),
+  synopsis: z.string().nullable(),
+  tags: z.string().nullable(),
+  style_summary: z.string().nullable(),
+  writing_status: z.string().nullable(),
+  title: z.string(),
+  genre: z.string().nullable(),
+  premise: z.string().nullable(),
+  theme: z.string().nullable(),
+  main_goal: z.string().nullable(),
+  core_selling_point: z.string().nullable(),
+  target_reader: z.string().nullable(),
+  tone_preference: z.string().nullable(),
+  planned_volumes: z.number().int().nullable(),
+  target_length: z.number().int().nullable(),
+  serial_form: z.string().nullable(),
+});
+export const WorkProfileDraftFieldsSchema = EditableProfileSchema.omit({
+  pen_name: true,
+  writing_status: true,
+})
+  .partial()
+  .strict();
+export type WorkProfileDraftFields = z.infer<typeof WorkProfileDraftFieldsSchema>;
+const ProfileDraftFieldsSchema = z.union([
+  CharacterProfileFieldsSchema.strict(),
+  WorkProfileDraftFieldsSchema,
+]);
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   pending: z.boolean(),
   outcome: OutcomeSchema.nullable(),
+  edited_profile_fields: ProfileDraftFieldsSchema.optional(),
   edited_design_fields: DesignFieldsSchema.optional(),
   editable_design_fields: z.array(EditableDesignFieldSchema).optional(),
   edited_volume_plan: VolumePlanSchema.optional(),
@@ -650,35 +680,6 @@ export const QuestionWaitSchema = z.object({
   changed: z.boolean(),
 });
 export type QuestionWait = z.infer<typeof QuestionWaitSchema>;
-const EditableProfileSchema = z.object({
-  pen_name: z.string().nullable(),
-  synopsis: z.string().nullable(),
-  tags: z.string().nullable(),
-  style_summary: z.string().nullable(),
-  writing_status: z.string().nullable(),
-  title: z.string(),
-  genre: z.string().nullable(),
-  premise: z.string().nullable(),
-  theme: z.string().nullable(),
-  main_goal: z.string().nullable(),
-  core_selling_point: z.string().nullable(),
-  target_reader: z.string().nullable(),
-  tone_preference: z.string().nullable(),
-  planned_volumes: z.number().int().nullable(),
-  target_length: z.number().int().nullable(),
-  serial_form: z.string().nullable(),
-});
-export const WorkProfileDraftFieldsSchema = EditableProfileSchema.omit({
-  pen_name: true,
-  writing_status: true,
-})
-  .partial()
-  .strict();
-export type WorkProfileDraftFields = z.infer<typeof WorkProfileDraftFieldsSchema>;
-const ProfileDraftFieldsSchema = z.union([
-  CharacterProfileFieldsSchema.strict(),
-  WorkProfileDraftFieldsSchema,
-]);
 const ProfileEditSubmissionSchema = z
   .object({
     artifact_ref: z.string().startsWith("artifact:"),

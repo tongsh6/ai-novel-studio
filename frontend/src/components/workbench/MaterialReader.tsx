@@ -3,7 +3,8 @@ import { useRef, useLayoutEffect, useState, type ReactNode } from "react";
 import type { Channel } from "phoenix";
 import type { ComposerDraftController } from "../../hooks/useComposerDrafts";
 import { MATERIALS as copy, WORKBENCH } from "../../lib/copy";
-import { candidateDecision } from "../../lib/candidateDecision";
+import { candidateDecision, characterFieldValue } from "../../lib/candidateDecision";
+import { ProfileSections } from "../../lib/workProfile";
 import {
   label,
   compareDrafts,
@@ -69,6 +70,38 @@ function DraftChanges({ current, other }: { current: Entry; other: Entry }) {
     : copy.unchanged;
 }
 
+function ReadProfile({ entry, edited }: { entry: Entry; edited: boolean }) {
+  const original = entry.payload ?? {};
+  const fields = edited ? { ...original, ...entry.edited_profile_fields } : original;
+  const person = entry.artifact_type === "character_seed";
+  const labels = person
+    ? WORKBENCH.characterProfileFields
+    : Object.values(ProfileSections).flatMap((section) =>
+        section.fields.map((field) => [field.key, field.label] as const),
+      );
+  return (
+    <>
+      {labels
+        .filter(([key]) => key in fields)
+        .map(([key, label]) => {
+          const value = fields[key];
+          return (
+            <div key={key}>
+              <strong>{label}</strong>
+              <p>
+                {person
+                  ? characterFieldValue(key, value)
+                  : typeof value === "number" || typeof value === "string"
+                    ? String(value)
+                    : WORKBENCH.characterFieldEmpty}
+              </p>
+            </div>
+          );
+        })}
+    </>
+  );
+}
+
 function Reading({
   entry,
   context,
@@ -114,7 +147,12 @@ function Reading({
     const start = prefix.toString().length;
     setSelection(range.toString().trim() ? [start, start + range.toString().length] : undefined);
   };
-  if (!prose && !volumePlan(entry) && !entry.editable_design_fields?.length)
+  if (
+    !prose &&
+    !volumePlan(entry) &&
+    !entry.editable_design_fields?.length &&
+    !entry.edited_profile_fields
+  )
     return (
       <>
         <div className={styles.tabs}>{heading}</div>
@@ -159,7 +197,10 @@ function Reading({
             ))}
           </Select>
         )}
-        {(entry.edited_content || entry.edited_volume_plan || entry.edited_design_fields) &&
+        {(entry.edited_content ||
+          entry.edited_volume_plan ||
+          entry.edited_design_fields ||
+          entry.edited_profile_fields) &&
           !compare && (
             <Button variant="ghost" size="sm" onClick={() => setEdited(!edited)}>
               {edited
@@ -168,7 +209,9 @@ function Reading({
                   ? copy.planEdited
                   : entry.edited_design_fields
                     ? copy.designEdited
-                    : copy.finalEdit}
+                    : entry.edited_profile_fields
+                      ? copy.profileEdited
+                      : copy.finalEdit}
             </Button>
           )}
         {showSource && (
@@ -216,6 +259,8 @@ function Reading({
         >
           {compare ? (
             <DraftChanges current={entry} other={compare} />
+          ) : entry.edited_profile_fields ? (
+            <ReadProfile entry={entry} edited={edited} />
           ) : edited ? (
             entry.edited_volume_plan ? (
               volumeText(entry.edited_volume_plan)
