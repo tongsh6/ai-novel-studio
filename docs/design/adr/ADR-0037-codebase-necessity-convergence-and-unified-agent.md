@@ -132,3 +132,7 @@
 ### enforcement_gaps（尚未验证，不以机制层代签）
 1. **真实 Tauri 桌面窗口与 UI 截图验收**：收敛后的 [WorkspaceChat.tsx](../../../frontend/src/components/WorkspaceChat.tsx)、[StructurePanel.tsx](../../../frontend/src/components/StructurePanel.tsx)、[UICards.tsx](../../../frontend/src/components/UICards.tsx) 与 sidecar 打包（`pnpm tauri build`）尚未在真实 Tauri 原生窗口中运行取证与截图交付。
 2. **真实模型（LLM）端到端行为验收**：收敛后的统一单主 Agent 原生工具循环、按需探索、采纳后章摘要维护与会话压缩尚未在真实模型（本地 Splash/LM Studio 或云端供应商）上重新定锚验证；原 B87/R19 等历史验收结论不代签收敛后架构。
+
+## 7. 2026-12-23 前向裁决：五本账及自动对账暂时退役
+
+作者确认：五本账与自动对账是暂时退役的能力，以后按实际创作需要决定是否启用。历史 ADR-0026、VS-00F 的设计依据及真实 75 章创作反例保留；不得把未启用等同于长篇连续性问题已解决，也不要求当前恢复旧表写入、旧自动维护或独立 Agent 编排。现行正文、人物、伏笔、作者取舍、章工作设计与作品审阅机制优先复用；需要恢复时从真实缺口与整体架构重新核定，旧实现仅作为参考，不构成兼容承诺。`ledger_entries`、`reconciliation_reports` 暂不纳入本次物理退役范围。
