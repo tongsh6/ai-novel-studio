@@ -1284,7 +1284,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
 
       if independent do
-        Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))
+        Repo.delete_all(from(i in Interaction, where: i.work_id == ^work_id))
 
         for schema <- [
               Draft,

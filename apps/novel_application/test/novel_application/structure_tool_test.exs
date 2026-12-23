@@ -428,7 +428,6 @@ defmodule NovelApplication.StructureToolTest do
     run =
       Map.merge(source.run, %{
         session_id: "session",
-        workspace_id: state.work_id,
         parent_turn_ref: "turn"
       })
 
@@ -929,7 +928,6 @@ defmodule NovelApplication.StructureToolTest do
     run =
       Map.merge(source.run, %{
         session_id: "session",
-        workspace_id: x.state.work_id,
         parent_turn_ref: "turn"
       })
 

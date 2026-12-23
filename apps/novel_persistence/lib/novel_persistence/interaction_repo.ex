@@ -13,7 +13,7 @@ defmodule NovelPersistence.InteractionRepo do
   @doc "本会话曾向这份交付提交的手改。未发送的编辑和其它稿件不在查询范围内。"
   def content_edits(work, session, ref, source) do
     from(i in Interaction,
-      where: i.workspace_id == ^work and i.session_id == ^session and i.role == "user",
+      where: i.work_id == ^work and i.session_id == ^session and i.role == "user",
       where:
         fragment("json_extract(?, '$.submission.content_edit.artifact_ref')", i.content) == ^ref or
           fragment("json_extract(?, '$.submission.prose_edit.artifact_ref')", i.content) == ^ref or
@@ -38,7 +38,7 @@ defmodule NovelPersistence.InteractionRepo do
 
   def structured_edits(work, refs) do
     from(i in Interaction,
-      where: i.workspace_id == ^work and i.role == "user",
+      where: i.work_id == ^work and i.role == "user",
       where:
         fragment("json_extract(?, '$.submission.outline_edit.artifact_ref')", i.content) in ^refs or
           fragment("json_extract(?, '$.submission.profile_edit.artifact_ref')", i.content) in ^refs or
@@ -110,7 +110,7 @@ defmodule NovelPersistence.InteractionRepo do
       turns = Enum.map(Map.keys(bindings), &elem(&1, 1))
 
       from(i in Interaction,
-        where: i.workspace_id == ^work and i.role == "user" and i.turn_id in ^turns,
+        where: i.work_id == ^work and i.role == "user" and i.turn_id in ^turns,
         select: {i.session_id, i.turn_id, i.content}
       )
       |> Repo.all()
@@ -146,10 +146,10 @@ defmodule NovelPersistence.InteractionRepo do
     from(a in Interaction,
       join: q in Interaction,
       on:
-        q.workspace_id == a.workspace_id and q.session_id == a.session_id and
+        q.work_id == a.work_id and q.session_id == a.session_id and
           fragment("json_extract(?, '$.turn_result.author_question.submission_id')", q.content) ==
             a.turn_id,
-      where: a.workspace_id == ^work and a.role == "user" and a.id in ^inputs,
+      where: a.work_id == ^work and a.role == "user" and a.id in ^inputs,
       where: fragment("json_extract(?, '$.submission.kind')", a.content) in ["answer", "steer"],
       where:
         q.role == "assistant" and
@@ -171,7 +171,7 @@ defmodule NovelPersistence.InteractionRepo do
       Interaction
       |> where(
         [i],
-        i.workspace_id == ^work_id and i.session_id == ^session_id and
+        i.work_id == ^work_id and i.session_id == ^session_id and
           i.turn_id == ^turn_id and i.role == "user"
       )
       |> limit(2)
@@ -195,7 +195,7 @@ defmodule NovelPersistence.InteractionRepo do
 
       %Interaction{}
       |> Interaction.changeset(%{
-        workspace_id: attrs.work_id,
+        work_id: attrs.work_id,
         session_id: attrs.session_id,
         turn_id: attrs.turn_id,
         role: "user",
@@ -214,7 +214,7 @@ defmodule NovelPersistence.InteractionRepo do
 
     %Interaction{}
     |> Interaction.changeset(%{
-      workspace_id: attrs.work_id,
+      work_id: attrs.work_id,
       session_id: attrs.session_id,
       turn_id: attrs.turn_id || Map.get(turn_result, "turn_id") || ID.unique("turn"),
       role: "assistant",
@@ -283,7 +283,7 @@ defmodule NovelPersistence.InteractionRepo do
   defp structure_corrections(work_id, session_id) do
     from(i in Interaction,
       where:
-        i.workspace_id == ^work_id and i.session_id == ^session_id and
+        i.work_id == ^work_id and i.session_id == ^session_id and
           i.role == "system" and i.source_type == "audit_event",
       where:
         fragment("json_extract(?, '$.author_decision.material_kind')", i.content) ==
@@ -307,7 +307,7 @@ defmodule NovelPersistence.InteractionRepo do
           Map.merge(fact, %{
             "decision_ref" => ref,
             "decision_id" => row.id,
-            "work_id" => row.workspace_id,
+            "work_id" => row.work_id,
             "session_id" => row.session_id,
             "occurred_at" => DateTime.to_iso8601(row.inserted_at)
           })
@@ -319,7 +319,7 @@ defmodule NovelPersistence.InteractionRepo do
   @doc "最近一次实际作者输入或作品操作。只打开书或回看对话不产生创作记录。"
   def last_creation(work) do
     from(i in Interaction,
-      where: i.workspace_id == ^work,
+      where: i.work_id == ^work,
       where:
         i.role == "user" or
           (i.role == "system" and i.source_type in ["audit_event", "artifact"] and
@@ -331,7 +331,7 @@ defmodule NovelPersistence.InteractionRepo do
 
   def profile_submission(work, session, key) do
     Repo.get_by(Interaction,
-      workspace_id: work,
+      work_id: work,
       session_id: session,
       role: "system",
       source_type: "audit_event",
@@ -355,7 +355,7 @@ defmodule NovelPersistence.InteractionRepo do
   defp record_author_decision(work_id, session_id, action_id, source_type, source_ref, fact) do
     %Interaction{}
     |> Interaction.changeset(%{
-      workspace_id: work_id,
+      work_id: work_id,
       session_id: session_id,
       turn_id: action_id,
       role: "system",
@@ -371,7 +371,7 @@ defmodule NovelPersistence.InteractionRepo do
   def adoption_resolution_fact(source, entry, outcome, extra) do
     %{
       "material_kind" => "recorded_resolution",
-      "work_id" => source.workspace_id,
+      "work_id" => source.work_id,
       "artifact_ref" => "artifact:#{entry["artifact_id"]}",
       "artifact_type" => entry["artifact_type"],
       "title" => entry["title"],
@@ -406,7 +406,7 @@ defmodule NovelPersistence.InteractionRepo do
 
   defp adoption_decisions(work_id) do
     from(i in Interaction,
-      where: i.workspace_id == ^work_id and i.role == "system" and i.source_type == "artifact"
+      where: i.work_id == ^work_id and i.role == "system" and i.source_type == "artifact"
     )
   end
 
@@ -421,7 +421,7 @@ defmodule NovelPersistence.InteractionRepo do
             Map.merge(fact, %{
               "decision_id" => row.id,
               "material_kind" => "committed_action",
-              "work_id" => row.workspace_id,
+              "work_id" => row.work_id,
               "session_id" => row.session_id,
               "occurred_at" => DateTime.to_iso8601(row.inserted_at)
             })

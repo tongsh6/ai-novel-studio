@@ -82,7 +82,7 @@ defmodule NovelApplication.ReviewAnalysis do
     scope = RequestIR.Scope.block(%{work_id: work, review: %{tool: name, arguments: args}})
 
     RequestIR.new(%{
-      run: %{run_id: id, work_id: work, workspace_id: work, operation_kind: "review"},
+      run: %{run_id: id, work_id: work, operation_kind: "review"},
       context_scope: :operation,
       system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: @instructions),
       messages: [RequestIR.message(:scope_update, :application, [scope])],

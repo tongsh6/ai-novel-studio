@@ -13,7 +13,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   defp records(work) do
     from(i in Interaction,
-      where: i.workspace_id == ^work and i.role == @system and i.source_type == @audit,
+      where: i.work_id == ^work and i.role == @system and i.source_type == @audit,
       where: fragment("json_extract(?, '$.author_decision.material_kind')", i.content) == @kind
     )
   end
@@ -365,7 +365,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
          %{"text" => original} <-
            Repo.one(
              from(i in Interaction,
-               where: i.workspace_id == ^work and i.role == "user" and i.id == ^ref,
+               where: i.work_id == ^work and i.role == "user" and i.id == ^ref,
                select: i.content
              )
            ) do
@@ -415,7 +415,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
   defp insert!(work, session, item) do
     %Interaction{id: item.version}
     |> Interaction.changeset(%{
-      workspace_id: work,
+      work_id: work,
       session_id: session,
       role: @system,
       source_type: @audit,

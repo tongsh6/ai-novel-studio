@@ -17,16 +17,16 @@ defmodule NovelPersistence.WorkReviewQueue do
   def record({:ok, row} = result) do
     for {kind, target} <- changes(row.content) do
       if kind in [:unread_chapter, :decision, :character],
-        do: NovelPersistence.ReviewFindings.clear(row.workspace_id, target)
+        do: NovelPersistence.ReviewFindings.clear(row.work_id, target)
 
       # 旧章已读、等重试或正在核对时，重写后都要等新章被读到。原提交出处继续保留。
       if kind == :unread_chapter do
-        Repo.update_all(chapter_jobs(row.workspace_id, target),
+        Repo.update_all(chapter_jobs(row.work_id, target),
           set: [kind: :unread_chapter, available_at: 0, attempts: 0, claim: nil]
         )
       end
 
-      job = %Job{work_id: row.workspace_id, source_id: row.id, kind: kind, target: target}
+      job = %Job{work_id: row.work_id, source_id: row.id, kind: kind, target: target}
 
       Repo.insert!(job,
         on_conflict: :nothing,
@@ -147,7 +147,7 @@ defmodule NovelPersistence.WorkReviewQueue do
     ids = for job <- batch.jobs, job.kind in kinds, do: job.source_id
 
     from(i in NovelPersistence.Schemas.Interaction,
-      where: i.workspace_id == ^batch.work_id and i.id in ^ids,
+      where: i.work_id == ^batch.work_id and i.id in ^ids,
       order_by: [desc: i.inserted_at]
     )
     |> Repo.all()

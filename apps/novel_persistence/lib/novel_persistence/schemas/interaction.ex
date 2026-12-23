@@ -13,7 +13,7 @@ defmodule NovelPersistence.Schemas.Interaction do
   @valid_roles ~w(user assistant system)
 
   schema "interactions" do
-    field(:workspace_id, :string)
+    field(:work_id, :string)
     field(:session_id, :binary_id)
     field(:turn_id, :string)
     field(:role, :string)
@@ -31,7 +31,7 @@ defmodule NovelPersistence.Schemas.Interaction do
   def changeset(interaction, attrs) do
     interaction
     |> cast(attrs, [
-      :workspace_id,
+      :work_id,
       :session_id,
       :turn_id,
       :role,
@@ -40,7 +40,7 @@ defmodule NovelPersistence.Schemas.Interaction do
       :source_ref,
       :scope_ref
     ])
-    |> validate_required([:workspace_id, :turn_id, :role, :content])
+    |> validate_required([:work_id, :turn_id, :role, :content])
     |> validate_inclusion(:role, @valid_roles)
     |> validate_inclusion(:source_type, SourceType.values())
   end

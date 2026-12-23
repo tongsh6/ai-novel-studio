@@ -436,14 +436,14 @@ defmodule NovelCommon.RequestIR.Scope do
   end
 
   defp same_owner?(message, run) do
-    keys = [:run_id, :work_id, :workspace_id, :session_id, :parent_turn_ref]
+    keys = [:run_id, :work_id, :session_id, :parent_turn_ref]
 
     not is_nil(MessageCoverage.identity(message)) and
       Map.take(message.canonical_ref, keys) == Map.take(run, keys)
   end
 
   defp active_scope_owner(message, run) do
-    session_keys = [:work_id, :workspace_id, :session_id]
+    session_keys = [:work_id, :session_id]
 
     with true <- active_scope?(message),
          %{} <- MessageCoverage.identity(message),

@@ -8,8 +8,8 @@ defmodule NovelPersistence.AuthoringSessionLog do
   alias NovelPersistence.{InteractionRepo, Repo}
   alias NovelPersistence.Schemas.{AuthoringRunSegment, AuthoringSessionMessage, WorkSession}
 
-  @message_format_version "authoring-session-message/v1"
-  @segment_format_version "authoring-run-segment/v1"
+  @message_format_version "authoring-session-message/v2"
+  @segment_format_version "authoring-run-segment/v2"
 
   @doc "真实消息、执行段状态及本次作者可见交互在同一短事务中提交。"
   @spec append_messages(map(), [map()], map(), term()) ::
@@ -56,7 +56,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
           |> Enum.map(fn {msg, offset} ->
             %AuthoringSessionMessage{}
             |> AuthoringSessionMessage.changeset(%{
-              workspace_id: work_id,
               work_id: work_id,
               session_id: session_id,
               run_id: run_id,
@@ -80,7 +79,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
             %AuthoringRunSegment{}
             |> AuthoringRunSegment.changeset(%{
               run_id: run_id,
-              workspace_id: work_id,
               work_id: work_id,
               session_id: session_id,
               parent_turn_ref: parent_turn_ref,
@@ -180,7 +178,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
     |> Repo.all()
     |> Enum.map(fn {row, %AuthoringRunSegment{} = segment} ->
       ref = %{
-        workspace_id: row.workspace_id,
         work_id: row.work_id,
         session_id: row.session_id,
         run_id: row.run_id,

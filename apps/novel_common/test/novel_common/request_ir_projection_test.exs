@@ -84,7 +84,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
 
     run =
       Map.merge(request.run, %{
-        workspace_id: "work-1",
         session_id: "session-1",
         parent_turn_ref: "turn-1"
       })

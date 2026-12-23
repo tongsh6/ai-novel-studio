@@ -25,7 +25,7 @@ defmodule NovelPersistence.AuthorQuestionResolution do
       Interaction
       |> where(
         [i],
-        i.workspace_id == ^work_id and i.session_id == ^session_id and
+        i.work_id == ^work_id and i.session_id == ^session_id and
           i.turn_id == ^turn_id and i.role == "assistant"
       )
       |> Repo.all()

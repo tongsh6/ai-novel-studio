@@ -11,11 +11,11 @@ defmodule NovelCommon.RequestIR do
   由 `RequestIR.Transcript.validate/1` 做数据边界校验；投影层不可见字段不进入 body。
   """
 
-  @ir_version "authoring-request-ir/v1"
+  @ir_version "authoring-request-ir/v2"
 
   alias NovelCommon.RequestIR.SystemEnvelope
 
-  @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
+  @run_fields ~w(run_id work_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
 
   @required_capabilities [
@@ -71,7 +71,7 @@ defmodule NovelCommon.RequestIR do
   @doc "Context ownership comes from the authoring constructor, not a model purpose or a run_id alone."
   def session_scope(run) do
     envelope = run_envelope(run)
-    keys = [:workspace_id, :work_id, :session_id, :run_id]
+    keys = [:work_id, :session_id, :run_id]
     parent = envelope[:parent_turn_ref]
 
     valid_trigger =

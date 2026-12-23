@@ -907,7 +907,7 @@ defmodule NovelApplication.SessionHistory do
              source_refs: [%{ref: ref}],
              blocks: blocks,
              canonical_ref:
-               Map.merge(Map.take(request.run, [:work_id, :workspace_id, :session_id]), %{
+               Map.merge(Map.take(request.run, [:work_id, :session_id]), %{
                  run_id: run_id,
                  run_sequence: sequence
                })

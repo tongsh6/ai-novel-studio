@@ -19,7 +19,6 @@ defmodule NovelPersistence.Schemas.AuthoringSessionMessage do
   @foreign_key_type :binary_id
 
   schema "authoring_session_messages" do
-    field(:workspace_id, :string)
     field(:work_id, :string)
     field(:session_id, :string)
     field(:run_id, :string)
@@ -35,7 +34,6 @@ defmodule NovelPersistence.Schemas.AuthoringSessionMessage do
   @type t :: %__MODULE__{}
 
   @required_fields [
-    :workspace_id,
     :work_id,
     :session_id,
     :run_id,
@@ -51,7 +49,6 @@ defmodule NovelPersistence.Schemas.AuthoringSessionMessage do
     row
     |> cast(attrs, @required_fields)
     |> validate_required(@required_fields)
-    |> validate_length(:workspace_id, min: 1)
     |> validate_length(:work_id, min: 1)
     |> validate_length(:session_id, min: 1)
     |> validate_length(:run_id, min: 1)

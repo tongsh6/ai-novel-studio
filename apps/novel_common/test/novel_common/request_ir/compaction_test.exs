@@ -801,7 +801,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   defp run do
     %{
       run_id: "current",
-      workspace_id: "ws",
       work_id: "work",
       session_id: "session",
       parent_turn_ref: "turn-current"
@@ -862,7 +861,6 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       run_id: id,
       run_sequence: sequence,
       work_id: "work",
-      workspace_id: "ws",
       session_id: "session",
       parent_turn_ref: "turn-" <> id,
       run_status: status

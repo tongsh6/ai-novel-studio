@@ -88,7 +88,6 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
   @run %{
     work_id: "work",
-    workspace_id: "work",
     session_id: "session",
     run_id: "run",
     parent_turn_ref: "turn"

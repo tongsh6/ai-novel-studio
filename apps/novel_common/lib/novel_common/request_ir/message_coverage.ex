@@ -19,7 +19,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   def event?(message), do: get_in(message, [:versions, "change_reason"]) in @events
 
   @selector_keys ~w(run_id run_sequence role source_refs versions)a
-  @identity_keys ~w(run_id workspace_id work_id session_id parent_turn_ref)a
+  @identity_keys ~w(run_id work_id session_id parent_turn_ref)a
   @execution_ref_keys ~w(provider_call_ref provider_run_ref)a
 
   def annotate(messages, run) do
@@ -93,7 +93,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   def author_source(_message, _run), do: nil
 
   defp same_author_session?(source, run) do
-    Enum.all?([:workspace_id, :work_id, :session_id], fn key ->
+    Enum.all?([:work_id, :session_id], fn key ->
       actual = field(source, key)
       is_binary(actual) and String.trim(actual) != "" and actual == field(run, key)
     end)

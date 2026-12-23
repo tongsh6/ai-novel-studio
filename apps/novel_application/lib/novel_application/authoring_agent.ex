@@ -1611,7 +1611,6 @@ defmodule NovelApplication.AuthoringAgent do
   defp run_scope(%{operation_kind: :compaction} = state) do
     %{
       work_id: state.work_id,
-      workspace_id: state.work_id,
       session_id: state.session_id,
       run_id: state.run_id,
       parent_turn_ref: nil,
@@ -1622,7 +1621,6 @@ defmodule NovelApplication.AuthoringAgent do
   defp run_scope(state) do
     %{
       work_id: state.work_id,
-      workspace_id: state.work_id,
       session_id: state.session_id,
       run_id: state.run_id,
       parent_turn_ref: state.turn_id,

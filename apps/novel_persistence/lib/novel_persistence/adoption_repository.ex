@@ -978,7 +978,7 @@ defmodule NovelPersistence.AdoptionRepository do
              [row] <-
                from(i in Interaction,
                  where:
-                   i.workspace_id == ^work_id and i.session_id == ^session_id and
+                   i.work_id == ^work_id and i.session_id == ^session_id and
                      i.role == "assistant",
                  where:
                    fragment(
@@ -1069,7 +1069,7 @@ defmodule NovelPersistence.AdoptionRepository do
       Repo.exists?(
         from(i in Interaction,
           where:
-            i.workspace_id == ^author.workspace_id and i.session_id == ^author.session_id and
+            i.work_id == ^author.work_id and i.session_id == ^author.session_id and
               i.role == "assistant" and i.turn_id != ^author.turn_id,
           where:
             fragment(
@@ -1571,7 +1571,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   # 先按实际交付去重，已裁决记录优先。定点读取只核所选原稿的当前目标。
   defp delivery_records(work_id, turn_refs \\ nil) do
-    query = from(i in Interaction, where: i.workspace_id == ^work_id and i.role == "assistant")
+    query = from(i in Interaction, where: i.work_id == ^work_id and i.role == "assistant")
 
     query =
       case turn_refs do

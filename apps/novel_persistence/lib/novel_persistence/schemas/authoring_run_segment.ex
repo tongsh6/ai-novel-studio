@@ -18,7 +18,6 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
   @foreign_key_type :binary_id
 
   schema "authoring_run_segments" do
-    field(:workspace_id, :string)
     field(:work_id, :string)
     field(:session_id, :string)
     field(:parent_turn_ref, :string)
@@ -35,7 +34,6 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
 
   @required_fields [
     :run_id,
-    :workspace_id,
     :work_id,
     :session_id,
     :header,
@@ -49,7 +47,6 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
     |> cast(attrs, @required_fields ++ [:parent_turn_ref, :first_sequence, :last_sequence])
     |> validate_required(@required_fields)
     |> validate_length(:run_id, min: 1)
-    |> validate_length(:workspace_id, min: 1)
     |> validate_length(:work_id, min: 1)
     |> validate_length(:session_id, min: 1)
     |> validate_number(:message_count, greater_than_or_equal_to: 0)

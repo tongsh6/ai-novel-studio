@@ -152,7 +152,6 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     run = %{
       run_id: "run",
       work_id: "work",
-      workspace_id: "work",
       session_id: "session",
       parent_turn_ref: "t",
       goal: goal
@@ -426,7 +425,6 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
 
     run = %{
       work_id: "work",
-      workspace_id: "work",
       session_id: "session",
       run_id: "run",
       parent_turn_ref: "turn"
@@ -619,7 +617,6 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     run = %{
       run_id: "new-run",
       work_id: "work",
-      workspace_id: "work",
       session_id: "new-session",
       parent_turn_ref: "new-turn",
       goal: %{text: "写到哪儿了？", source_ref: "author_input:new-turn", version: 1}

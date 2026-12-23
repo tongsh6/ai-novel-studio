@@ -132,7 +132,7 @@ defmodule NovelPersistence.WorkSessionRepo do
 
       rows =
         Interaction
-        |> where([i], i.workspace_id == ^work_id and i.role in ["user", "assistant"])
+        |> where([i], i.work_id == ^work_id and i.role in ["user", "assistant"])
         |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
         |> Repo.all()
 

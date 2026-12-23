@@ -47,7 +47,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     if independent do
       on_exit(fn ->
         Repo.query!("DROP TRIGGER IF EXISTS b93_reject_outline_decision")
-        Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work.id))
+        Repo.delete_all(from(i in Interaction, where: i.work_id == ^work.id))
 
         for schema <- [
               SceneSlot,
@@ -1062,7 +1062,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     run = %{
       work_id: work.id,
-      workspace_id: work.id,
       session_id: session.id,
       run_id: ID.unique("run"),
       parent_turn_ref: turn,
@@ -1233,7 +1232,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       run = %{
         work_id: work.id,
-        workspace_id: work.id,
         session_id: session.id,
         run_id: ID.unique("run"),
         parent_turn_ref: turn
@@ -1905,7 +1903,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     Repo.query!("""
     CREATE TEMP TRIGGER b93_reject_outline_decision
     BEFORE UPDATE OF content ON interactions
-    WHEN OLD.workspace_id = '#{work.id}' AND OLD.turn_id = '#{turn}'
+    WHEN OLD.work_id = '#{work.id}' AND OLD.turn_id = '#{turn}'
     BEGIN
       SELECT CASE
         WHEN EXISTS(SELECT 1 FROM works WHERE id = '#{work.id}'

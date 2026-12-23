@@ -157,7 +157,6 @@ defmodule NovelApplication.SessionHistoryTest do
 
     run = %{
       work_id: "work-1",
-      workspace_id: "work-1",
       session_id: "session-1",
       run_id: "run-1",
       parent_turn_ref: "turn-1"
@@ -366,7 +365,6 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-a",
       work_id: "work-1",
-      workspace_id: "work-1",
       session_id: "session-a",
       parent_turn_ref: "turn-a"
     }
@@ -497,7 +495,7 @@ defmodule NovelApplication.SessionHistoryTest do
       NovelPersistence.InteractionRepo.adoption_resolution_fact(
         %{
           id: "source-interaction",
-          workspace_id: "work-1",
+          work_id: "work-1",
           session_id: "session-a",
           turn_id: "turn-a"
         },
@@ -551,7 +549,6 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-1",
       work_id: "work-1",
-      workspace_id: "work-1",
       session_id: "session-1",
       parent_turn_ref: "turn-1"
     }
@@ -837,7 +834,6 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-prose-basis",
       work_id: "work-1",
-      workspace_id: "work-1",
       session_id: "session-1",
       parent_turn_ref: "turn-1"
     }
@@ -923,7 +919,6 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-repeat",
       work_id: "work-1",
-      workspace_id: "work-1",
       session_id: "session-1",
       parent_turn_ref: "turn-1",
       goal: %{text: "提出一个角色", version: 1, source_ref: "author_input:turn-1"}
