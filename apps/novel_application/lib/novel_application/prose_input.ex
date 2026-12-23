@@ -31,8 +31,8 @@ defmodule NovelApplication.ProseInput do
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
   @delivery_fields @delivery_required ++ ~w(after_answer)
-  @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否正式采用才填 true 并指定 after_answer，应用随稿等待，无需另行发题。已有正文确认题时，只有修订作者当前所指的这份稿件才可用新确认题替换原题。"
-  @revision_basis "used_materials 只引实际采用的有效文学材料。修订底稿由应用记录，未采纳稿和回执不能当正式材料。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
+  @delivery_help "交稿填 purpose=deliver。交给作者看或接着修改，填 request_confirmation=false，省略 after_answer。需要当场决定是否写入作品才填 true 并指定 after_answer，应用随稿等待，无需另行发题。已有正文确认题时，只有修订作者当前所指的这份稿件才可用新确认题替换原题。"
+  @revision_basis "used_materials 只引实际采用的有效文学材料。修订底稿由应用记录，交付稿和交付回执不能当正式材料。原稿取舍有变时，用 read_archive 的 decisions 核对当前决定，再引用本稿实际使用的依据，不沿用失效取舍。"
   defp delivery_help(true), do: @delivery_help
 
   defp delivery_help(false),
@@ -288,7 +288,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v16",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           "写一整章可以先用 prepare_chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>

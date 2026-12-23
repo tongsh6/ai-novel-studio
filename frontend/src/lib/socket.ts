@@ -1,15 +1,13 @@
 import type { DecisionSelection } from "./workDecisions";
-import { canStartDiscussion } from "./candidateDecision";
 import { Socket, Channel } from "phoenix";
 import { z } from "zod";
 import { isTauri, wsBaseUrl } from "./env";
 import {
   UserMessageSubmissionSchema,
-  AuthorActionResultSchema,
-  AuthorDecisionCommandSchema,
-  type AuthorDecisionAction,
+  StructureCorrectionReceiptSchema,
+  StructureCorrectionActionSchema,
+  type StructureCorrectionAction,
   type MaterialReference,
-  type AdoptionEdit,
   TocDataSchema,
   ChapterContentSchema,
   PeopleSchema,
@@ -35,13 +33,13 @@ import {
   type WorkDecisionAction,
   DecisionSourceSchema,
   MainOutlineSchema,
-  type AuthorActionResult,
+  type StructureCorrectionReceipt,
   type UserMessageSubmission,
 } from "./schemas";
 import type { AgentRuntimeFrame } from "./agentRunStateWire";
 
 export type {
-  AuthorActionResult,
+  StructureCorrectionReceipt,
   UserMessageSubmission,
   TocData,
   TocChapter,
@@ -419,27 +417,12 @@ export function sendAgentCommand(
   });
 }
 
-export function sendAuthorAction(
+export function sendStructureCorrection(
   channel: Channel,
-  action: AuthorDecisionAction,
-  editedContent?: AdoptionEdit,
+  action: StructureCorrectionAction,
   signal?: AbortSignal,
-  discussionSubmissionId?: string,
-): Promise<AuthorActionResult> {
-  const command = AuthorDecisionCommandSchema.safeParse({
-    ...action,
-    ...(canStartDiscussion(action) && discussionSubmissionId
-      ? { discussion_submission_id: discussionSubmissionId }
-      : {}),
-    ...(editedContent === undefined
-      ? {}
-      : {
-          payload:
-            typeof editedContent === "string"
-              ? { edited_content: editedContent }
-              : { edited_items: editedContent },
-        }),
-  });
+): Promise<StructureCorrectionReceipt> {
+  const command = StructureCorrectionActionSchema.safeParse(action);
   if (!command.success) return Promise.reject(command.error);
   if (signal?.aborted || channel.state !== "joined")
     return Promise.reject(new AgentCommandError("connection_lost"));
@@ -467,7 +450,7 @@ export function sendAuthorAction(
         .push("author_action", { action: command.data })
         .receive("ok", (response: unknown) => {
           settle(() => {
-            const result = AuthorActionResultSchema.safeParse(response);
+            const result = StructureCorrectionReceiptSchema.safeParse(response);
             if (result.success) resolve(result.data);
             else reject(result.error);
           });

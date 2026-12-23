@@ -19,7 +19,6 @@ const CandidateActionSchema = z.enum([
 export const Outcome = OutcomeSchema.enum;
 export type DeliveryOutcome = z.infer<typeof OutcomeSchema>;
 export const ReferenceReason = ReferenceReasonSchema.enum;
-export const CandidateAction = CandidateActionSchema.enum;
 
 export function fulfilledByWork(entry: AdoptionInboxEntry) {
   return entry.outcome === "accepted" && typeof entry.adopted_effect?.fulfilled_by === "string";
@@ -74,11 +73,7 @@ export const EditedProseItemSchema = z.object({
 });
 export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
 export type AdoptionEdit = string | EditedProseItem[];
-const AuthorEditSchema = z.union([
-  z.object({ edited_content: z.string() }),
-  z.object({ edited_items: z.array(EditedProseItemSchema).min(1) }),
-]);
-export type AuthorEdit = z.infer<typeof AuthorEditSchema>;
+export type AuthorEdit = { edited_content: string } | { edited_items: EditedProseItem[] };
 export const AdoptionPreviewSchema = z.object({ preview: z.string() });
 export const MaterialBasisSchema = z.array(
   z.object({
@@ -641,25 +636,16 @@ export const TurnResultSchema = z
   .catchall(z.any());
 export type TurnResult = z.infer<typeof TurnResultSchema>;
 
-export const AuthorActionResultSchema = z
+export const StructureCorrectionReceiptSchema = z
   .object({
     received: z.boolean(),
-    action_status: z.enum([
-      "adopted",
-      "discarded",
-      "already_resolved",
-      "corrected",
-      "discussion_required",
-      "discussion_started",
-    ]),
+    action_status: z.literal("corrected"),
     duplicate: z.boolean(),
     receipt_id: z.string().min(1),
     decision_ref: z.string().optional(),
-    source_turn_ref: z.string().min(1).optional(),
-    target_artifact_ref: z.string().optional(),
   })
   .catchall(z.unknown());
-export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
+export type StructureCorrectionReceipt = z.infer<typeof StructureCorrectionReceiptSchema>;
 
 export const MaterialReferenceSchema = z.object({
   volume_plan: VolumePlanSchema.optional(),
@@ -793,42 +779,6 @@ export const StructureCorrectionActionSchema = z.object({
   }),
 });
 export type StructureCorrectionAction = z.infer<typeof StructureCorrectionActionSchema>;
-
-// One outbound author-decision contract, with distinct actual source identities.
-const CandidateDecisionIdentitySchema = AdoptionActionSchema.omit({
-  enabled: true,
-  action_type: true,
-  discussion_reason: true,
-});
-const DiscussionSubmissionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const CandidateDecisionCommandSchema = z.discriminatedUnion("action_type", [
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.accept),
-    discussion_reason: z.never().optional(),
-    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
-    payload: z.undefined().optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.discuss_candidate),
-    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
-    payload: AuthorEditSchema.optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.discard),
-    payload: z.undefined().optional(),
-  }),
-  CandidateDecisionIdentitySchema.extend({
-    action_type: z.literal(CandidateAction.edit_then_accept),
-    discussion_reason: z.never().optional(),
-    discussion_submission_id: DiscussionSubmissionIdSchema.optional(),
-    payload: AuthorEditSchema,
-  }),
-]);
-export const AuthorDecisionCommandSchema = z.union([
-  CandidateDecisionCommandSchema,
-  StructureCorrectionActionSchema,
-]);
-export type AuthorDecisionAction = AdoptionAction | StructureCorrectionAction;
 
 const ChapterPositionSchema = StructurePositionSchema.extend({
   volume_ref: z.string().min(1),

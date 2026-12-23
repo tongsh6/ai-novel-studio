@@ -217,7 +217,7 @@ describe("AdoptionCards", () => {
     expect(html).toContain("旧稿仍保留。");
     expect(html).not.toContain("历史参考（1 份）");
     const reference = markup([historical]);
-    expect(reference).toContain("历史参考 · 尚未采纳");
+    expect(reference).toContain("历史参考 · 交付原件");
     expect(reference).toContain("重新讨论");
     expect(reference).not.toContain("创建本章正文。");
     expect(reference).not.toContain("<button");
@@ -522,7 +522,7 @@ describe("AdoptionCards", () => {
     for (const compact of [false, true]) {
       const html = markup([candidate], false, compact);
       expect(html).toContain("雪落无声。");
-      expect(html).toContain("尚未采用");
+      expect(html).toContain("交付原件");
       expect(html).not.toContain("<button");
       expect(html).not.toContain("修改后采纳");
       expect(html).not.toContain("舍弃");
@@ -761,8 +761,8 @@ describe("AdoptionCards", () => {
         payload: { ...candidate.payload, reservation_ref: "artifact:shared-private-id" },
       },
     ]);
-    expect(pending).toContain("采纳前须确认共同结构规划已采纳");
-    expect(pending).toContain("无需等待其他正文候选");
+    expect(pending).toContain("写入前须确认共同结构规划已生效");
+    expect(pending).toContain("无需等待其他稿件");
     expect(pending).toContain("雪落无声。");
     expect(pending).not.toContain("<button");
     expect(pending).not.toContain("shared-private-id");
@@ -812,7 +812,7 @@ describe("AdoptionCards", () => {
         payload: { ...local.payload, revision_scope: "whole_chapter" },
       },
     ]);
-    expect(complete).toContain("采纳后按原场分别替换整章正文，保留场及顺序。");
+    expect(complete).toContain("确认写入后按原场分别替换整章正文，保留场及顺序。");
     expect(complete).toContain("新句一。");
     expect(complete).toContain("新句二。");
     expect(complete).not.toContain("hidden-source");
@@ -845,7 +845,7 @@ describe("AdoptionCards", () => {
         available_actions: [],
       },
     ]);
-    expect(html).toContain("修改后已采纳");
+    expect(html).toContain("修改后确认写入");
     expect(html).toContain("作者亲笔定稿。");
     expect(html).not.toContain("雪落无声。");
     expect(html).not.toContain("<button");

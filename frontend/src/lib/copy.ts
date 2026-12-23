@@ -261,19 +261,7 @@ export const WORKBENCH = {
     ];
   },
 
-  // Adoption feedback & card labels
-  adoptionAdoptedNotice: "已采纳并写入作品档案。",
-  adoptionEditedNotice: "该候选已修改后采纳，实际内容见最新记录。",
-  adoptionDiscardedNotice: "已舍弃该候选。",
-  adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
-  adoptionDiscussionRequired:
-    "这份稿需要先讨论，尚未采纳。等当前对话空闲、处理好未发草稿后，可以再试。",
-  discussionBusy: "这轮创作结束后可以再讨论，不会自动发送。",
-  discussionWaiting: "助手在等你回答下方的问题。这轮结束后可以再讨论。",
-  discussionHasDraft: "输入框里还有未发的内容。处理好后再讨论。",
-  adoptionDiscussEdit: "带着修改讨论",
-  adoptionEditBeforeDiscussion: "先修改再讨论",
-  adoptionDiscussEditHint: "把下面的修改发给助手一起商量。不会直接改写作品。",
+  // 历史交付原件的阅读信息。
 
   submittedEdit: (edit: AuthorEdit) => {
     const body =
@@ -284,45 +272,32 @@ export const WORKBENCH = {
             .join("\n\n");
     return "【作者实际编辑内容】\n" + body;
   },
-  adoptionDiscussionStarted: "已将该候选及你的处理意愿带入对话，尚未采纳。",
-  adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
-  adoptionDefaultType: "创作候选",
+  adoptionDefaultType: "创作稿件",
   adoptionDeliveredAt: (value: string) => `交付于 ${deliveryTime(value)}`,
   adoptionRevisionSource: (title?: string, deliveredAt?: string) =>
     deliveredAt
-      ? `修订自${title ? `《${title}》` : "候选稿"}（${deliveryTime(deliveredAt)} 交付）`
-      : "修订自已有候选（来源交付记录不可回查）",
-  adoptionEditAriaLabel: "编辑候选内容",
-  adoptionCancelEdit: "取消编辑",
-  adoptionSaveAndAccept: "保存修改并采纳",
-  adoptionDiscussCandidate: "重新讨论",
-  adoptionOccupiedReference: "历史参考 · 尚未采纳",
+      ? `修订自${title ? `《${title}》` : "原稿"}（${deliveryTime(deliveredAt)} 交付）`
+      : "修订自已有原稿（来源交付记录不可回查）",
+  adoptionEditAriaLabel: "编辑本稿内容",
+  adoptionOccupiedReference: "历史参考 · 交付原件",
   fulfilled: "已随创作采纳",
   fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
   fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
-  adoptionClosedNotice: "选中的旧稿已收进历史，仍可查看和重新讨论。",
   discussionSource: (title: string) => `讨论《${title}》时提出，单独考虑`,
   comparisonSource: (title: string) => `可对照《${title}》的另一稿`,
-  joinedRevision: "已放到同一组比较。每一稿都还在，可以分别决定。",
-  separatedRevision: "这条写法已单独列出，原文和其他稿件都没有改动。",
-  branchCount: (count: number) => `从同一稿改出的 ${count} 种写法`,
   adoptionOccupiedEffect: "原创建场景已有正式正文，此稿仅保留参考，可重新讨论。",
-  adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
   adoptionFormattingPreview: "排版预览（应用生成）",
-  adoptionWholeChapterEffect: "采纳后按原场分别替换整章正文，保留场及顺序。",
+  adoptionWholeChapterEffect: "确认写入后按原场分别替换整章正文，保留场及顺序。",
   adoptionProseEffects: {
     create: "创建本章正文。",
     append: "追加到当前正文末尾，原正文保持不变。",
-    replace_scope: "采纳后替换整章正文，原稿保留在历史版本中。",
+    replace_scope: "确认写入后替换整章正文，原稿保留在历史版本中。",
     format_only: "只调整选定分隔处的换行，全部字句和其他位置保持原样。",
     replace_segments: "只替换下列原文区间，其他正文保持不变。",
   } as Record<string, string>,
-  adoptionInvalidProse: "该正文候选缺少有效修改范围，请舍弃后重新生成。",
+  adoptionInvalidProse: "该正文稿未包含有效修改范围，可在主对话重新讨论。",
   adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
-  adoptionNeedsDiscussion: "该候选暂无直接采纳资格，可保留原内容并重新讨论。",
-  adoptionPendingDiscussion: "待重新讨论",
-  adoptionUnsentEdit: "下方是你尚未提交的修改。",
   discussionReasons: {
     prose_base_changed:
       "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
@@ -372,20 +347,20 @@ export const WORKBENCH = {
     profile: "作品概况",
     outline: "大纲设计",
   } as Record<string, string>,
-  adoptionNoDisplayableContent: "暂无可展示的候选正文或预览。",
+  adoptionNoDisplayableContent: "暂无可展示的稿件正文或预览。",
   adoptionHistoricalPositionUnknown: "章号未确定",
   adoptionHistoricalChapterNumber: (seq: number) => `第${seq}章`,
   adoptionStructureChange: "结构变更",
-  adoptionSharedStructure: "采纳前须确认共同结构规划已采纳；无需等待其他正文候选。",
+  adoptionSharedStructure: "写入前须确认共同结构规划已生效；无需等待其他稿件。",
   adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
   adoptionRevisionText: "仅改文字，保留分隔",
   adoptionRevisionRange: "明确修改范围，可改变分隔",
   adoptionRevisionBefore: "修改前",
   adoptionRevisionAfter: "修改后",
-  characterCreateEffect: "此候选将新建人物，不修改已有档案。",
+  characterCreateEffect: "本稿拟新建人物，不修改已有档案。",
   characterFirstProfile: (name: string, preview: string) =>
-    "采纳后为" + name + "补上小传。作者原话 · " + preview,
-  characterRevisionEffect: "此候选修订现有人物，仅修改以下字段。",
+    "确认写入后为" + name + "补上小传。作者原话 · " + preview,
+  characterRevisionEffect: "本稿拟修订现有人物，仅修改以下字段。",
   characterProfileFields: [
     ["name", "姓名"],
     ["role", "身份"],
@@ -407,9 +382,6 @@ export const WORKBENCH = {
   settingAtProposal: (version: number) => `提案时的规则（第${version}版）`,
   settingProposedText: "当时的替换稿",
   settingReplacementBefore: (version: number) => `替代目标（第${version}版）`,
-  adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
-  adoptionStaleMaterial: "创作时采用的材料已变化，本次未采纳。请重新核对材料并生成候选。",
-  adoptionEditRejected: "无法核定修改内容，本次未采纳。请核对候选后重试。",
   structureCorrectionSucceeded: "已将所选空章移出当前目录，原章节资产与历史仍保留。",
   structureCorrectionUnavailable: "目录已更新，原操作已不可用，请查看最新目录。",
   structureCorrectionUnknown: "暂时无法确认目录操作是否已完成，请查看最新目录。",
@@ -427,45 +399,6 @@ export const WORKBENCH = {
         return undefined;
     }
   },
-  adoptionStalePosition: "实际创作位置或相关前后关系已变化，请重新读取并生成候选。",
-  adoptionReservationRequired: "请先采纳共同结构规划；若规划已舍弃，请重新提出正文候选。",
-  adoptionFailureNotice: (reason: string): string => {
-    switch (reason.replace(/^:/, "")) {
-      case "prose_position_stale":
-        return WORKBENCH.adoptionStalePosition;
-      case "creative_material_stale":
-        return WORKBENCH.adoptionStaleMaterial;
-      case "stale_prose_base":
-        return WORKBENCH.adoptionStaleProse;
-      case "stale_formatting_preview":
-        return "排版预览与当前正文不一致，本次未采纳。请重新生成排版方案。";
-      case "invalid_formatting_plan":
-        return "排版位置或换行数量不符合要求，本次未采纳。";
-      case "formatting_no_change":
-        return "排版方案未产生实际变化，本次没有生成新版本。";
-      case "structure_reservation_not_accepted":
-        return WORKBENCH.adoptionReservationRequired;
-      case "adoption_action_unavailable":
-      case "adoption_source_changed":
-      case "artifact_not_found":
-        return "该候选的原操作已不可用，本次未处理。请查看最新记录。";
-      case "setting_revision_unchanged":
-        return "设定内容未变化，本次没有产生新版本。";
-      case "setting_revision_source_required":
-        return "设定替代目标未核定，本次未采纳。请重新读取原设定。";
-      case "character_revision_unchanged":
-        return "人物档案内容未变化，本次未修改。";
-      case "character_revision_source_required":
-        return "人物修订目标未核定，本次未采纳。请重新读取原档案。";
-      case "invalid_character_fields":
-      case "character_name_required":
-        return "人物档案字段不符合要求，本次未采纳。";
-      case "adoption_edit_unavailable":
-        return WORKBENCH.adoptionEditRejected;
-      default:
-        return WORKBENCH.adoptionUnknownNotice;
-    }
-  },
   adoptionTypeLabels: {
     prose_fragment: "正文稿",
     outline: "大纲规划稿",
@@ -476,9 +409,9 @@ export const WORKBENCH = {
     work_profile: "作品概况稿",
   } as Record<string, string>,
   adoptionStatusLabels: {
-    TENTATIVE: "尚未采用",
-    ACCEPTED: "已采纳",
-    EDITED_ACCEPTED: "修改后已采纳",
+    TENTATIVE: "交付原件",
+    ACCEPTED: "已确认写入",
+    EDITED_ACCEPTED: "修改后确认写入",
     DISCARDED: "已舍弃",
     SUPERSEDED: "已替代",
     INVALIDATED: "已失效",

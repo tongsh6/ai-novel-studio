@@ -634,10 +634,10 @@ defmodule NovelApplication.AuthorQuestionTool do
             "追加到《#{title}》末尾"
 
           {"accept", _, _} ->
-            "正式采用「#{name}」"
+            "确认写入「#{name}」"
 
           _ ->
-            "不采用「#{name}」"
+            "舍弃「#{name}」"
         end
 
       option

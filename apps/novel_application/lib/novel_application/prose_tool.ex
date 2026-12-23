@@ -293,7 +293,7 @@ defmodule NovelApplication.ProseTool do
        %{
          "material_kind" => "pending_prose_changes",
          "facts" => page.entries,
-         "summary" => "待采纳局部试稿《#{title}》。before 为提案时的原文，body 为拟改文字。当前正文另查。"
+         "summary" => "已交付局部试稿《#{title}》。before 为交付时的原文，body 为拟改文字。当前正文另查。"
        }}
     end
   end
@@ -326,7 +326,7 @@ defmodule NovelApplication.ProseTool do
          "offset" => page.offset,
          "total_chars" => page.total_chars,
          "next_offset" => page.next_offset,
-         "summary" => "待采纳正文《#{title}》。"
+         "summary" => "交付正文原件《#{title}》。"
        }}
     end
   end
@@ -809,7 +809,7 @@ defmodule NovelApplication.ProseTool do
     do: "请先完整读取实际结构目标 #{target}，再组合正文候选的结构操作。"
 
   def error_message(:invalid_prose_mode),
-    do: "请选择与真实创作意图及目标一致的正文操作 mode；待采纳稿使用候选修订，不使用正式章场引用。"
+    do: "请选择与真实创作意图及目标一致的正文操作 mode；沿既有交付稿使用原稿修订，不使用正式章场引用。"
 
   def error_message(:stale_prose_base),
     do: "目标章正文基线不匹配，或指定场已有采纳稿。请读取目标章，核对实际 base_hash 和场状态；不要凭空改用修订模式。"
@@ -851,7 +851,7 @@ defmodule NovelApplication.ProseTool do
     do: "请按实际目录或 read_chapter 回执选择当前目标。要修改待确认稿，先 read_delivery。"
 
   def error_message(:candidate_revision_unavailable),
-    do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"
+    do: "未找到当前可修订的交付正文。已有正式结果时按当前正文或新方案处理；结构化替换项不属于普通正文稿。"
 
   def error_message(:stale_candidate_base),
     do: "未能核实所指候选正文版本。请重新读取 read_delivery，核对作者所指底稿及实际版本后再提交。"

@@ -1,6 +1,5 @@
 // Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-workbench-default (WBd01), 41§3-workbench-with-archive (aPNQT)
-import { canStartDiscussion } from "../../lib/candidateDecision";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -36,7 +35,7 @@ import {
 } from "../../lib/works";
 import { restoreModelProviderPreferences } from "../../lib/modelProvider";
 import { providerHealthQuery, refreshProviderHealth } from "../../lib/providerHealth";
-import { submitAuthorDecision } from "../../lib/authorDecision";
+import { submitStructureCorrection } from "../../lib/authorDecision";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
 import { availableMaterial, reference } from "../../lib/manuscript";
 import { useComposerDrafts } from "../../hooks/useComposerDrafts";
@@ -44,12 +43,11 @@ import {
   AuthorChoiceType,
   QuestionResponseKind,
   type QuestionSkip,
-  type AdoptionEdit,
   type ContentEdit,
   type ProfileEditSubmission,
   type OutlineEdit,
   type MaterialReference,
-  type AuthorDecisionAction,
+  type StructureCorrectionAction,
   type AdoptionInboxEntry,
 } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
@@ -104,7 +102,9 @@ export function WorkbenchScreen() {
 
   // Scoped drafts & submission state
   const [sendingScopes, setSendingScopes] = useState<string[]>([]);
-  const [pendingActions, setPendingActions] = useState<Record<string, AuthorDecisionAction>>({});
+  const [pendingActions, setPendingActions] = useState<Record<string, StructureCorrectionAction>>(
+    {},
+  );
   const decisionOwners = useRef(
     new Map<
       string,
@@ -192,13 +192,6 @@ export function WorkbenchScreen() {
   const waitingForAnswer = !!(
     runtime.agentRunState?.runtime_live && runtime.agentRunState.waiting_question_refs?.length
   );
-  const discussionBlock = waitingForAnswer
-    ? WORKBENCH.discussionWaiting
-    : runtime.runtimeState?.runtime_live || sending
-      ? WORKBENCH.discussionBusy
-      : inputText.trim()
-        ? WORKBENCH.discussionHasDraft
-        : null;
   const notice = statusNotice;
 
   // A directory correction must reconcile even if the drawer closes. This is
@@ -533,10 +526,7 @@ export function WorkbenchScreen() {
     }
   };
 
-  const handleAuthorDecision = async (
-    action: AuthorDecisionAction,
-    editedContent?: AdoptionEdit,
-  ) => {
+  const handleStructureCorrection = async (action: StructureCorrectionAction) => {
     if (
       !channel ||
       !connection?.socket.isConnected() ||
@@ -546,11 +536,7 @@ export function WorkbenchScreen() {
       decisionOwners.current.has(workId)
     )
       return;
-    if (
-      action.action_type === "remove_empty_chapter" &&
-      (readOnlySession || action.work_id !== workId)
-    )
-      return;
+    if (readOnlySession || action.work_id !== workId) return;
 
     const request = navigation.current;
     const owner = { controller: new AbortController(), sessionId, aroundTurnId };
@@ -558,34 +544,14 @@ export function WorkbenchScreen() {
     setPendingActions((prev) => ({ ...prev, [workId]: action }));
     setStatusNotice(null);
     try {
-      const discussionSubmissionId =
-        canStartDiscussion(action) && !readOnlySession && !discussionBlock
-          ? newUserMessageId()
-          : undefined;
-      const feedback = await submitAuthorDecision(
+      const feedback = await submitStructureCorrection(
         queryClient,
-        { channel, workId, sessionId, aroundTurnId },
+        { channel, workId },
         action,
-        editedContent,
         owner.controller.signal,
-        discussionSubmissionId,
       );
-      if (
-        feedback &&
-        editedContent !== undefined &&
-        (feedback.followDiscussion || feedback.resolved)
-      ) {
-        manuscripts.clearEdit(action.target_ref, editedContent);
-      }
       if (feedback && !owner.controller.signal.aborted && navigation.current === request) {
         setStatusNotice(feedback.notice);
-        if (feedback.resolved && manuscripts.reading === "artifact:" + action.target_ref)
-          manuscripts.open();
-        if (feedback.followDiscussion) {
-          manuscripts.open();
-          setDrawerOpen(false);
-          setFollowLatestRequest((value) => value + 1);
-        }
       }
     } finally {
       if (decisionOwners.current.get(workId) === owner) {
@@ -844,7 +810,7 @@ export function WorkbenchScreen() {
             workId={activeWork?.id ?? null}
             adoptionReady={factsReady}
             structureActionsReady={factsReady && !readOnlySession}
-            onCorrectChapter={(action) => void handleAuthorDecision(action)}
+            onCorrectChapter={(action) => void handleStructureCorrection(action)}
           />
         )}
       </div>

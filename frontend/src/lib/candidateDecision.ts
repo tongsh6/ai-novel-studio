@@ -2,7 +2,6 @@
 // 界面只解读服务端交付的稿件、裁决和操作；选择按钮不能授予新的权限。
 import { ARCHIVE, COMMON, WORKBENCH, WORK_DECISIONS, settingTypeName } from "./copy";
 import {
-  CandidateAction,
   ReferenceReason,
   fulfilledByWork,
   AdoptionPreviewSchema,
@@ -19,7 +18,6 @@ import {
   type AdoptionInboxEntry,
   type DeliveryOutcome,
   type AdoptionEdit,
-  type AuthorDecisionAction,
 } from "./schemas";
 
 const Kind = {
@@ -246,15 +244,6 @@ export class CharacterDraft {
       characterEffect: this.effect,
     };
   }
-}
-
-export function canStartDiscussion(action: AuthorDecisionAction) {
-  const kind = action.action_type;
-  return (
-    kind === CandidateAction.accept ||
-    kind === CandidateAction.edit_then_accept ||
-    kind === CandidateAction.discuss_candidate
-  );
 }
 
 // 档案只展示服务端提供的独立动作。可查阅的原稿在对话中决定去留。

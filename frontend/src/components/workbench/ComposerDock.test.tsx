@@ -128,7 +128,7 @@ describe("ComposerDock live questions", () => {
         question: "是否采用这段正文？",
         material_refs: ["artifact:draft"],
         options: [
-          { label: "正式采用「渡口」", value: "choice:q-material:1", candidate_effect: effect },
+          { label: "确认写入「渡口」", value: "choice:q-material:1", candidate_effect: effect },
         ],
         status: "open",
         provider_call_ref: "provider",
@@ -143,7 +143,7 @@ describe("ComposerDock live questions", () => {
           expected_goal_version: 1,
           enabled: true,
           response_kind: "choice",
-          label: "正式采用「渡口」",
+          label: "确认写入「渡口」",
           candidate_ref: "choice:q-material:1",
         },
         {
@@ -217,9 +217,9 @@ describe("ComposerDock live questions", () => {
     expect(opened).toContain(">引用<");
     expect(opened).toContain("取消引用");
     expect(opened.slice(opened.lastIndexOf("<button"))).not.toContain("disabled");
-    expect(opened).toContain("正式采用「渡口」");
+    expect(opened).toContain("确认写入「渡口」");
     expect(opened.match(/<textarea/g)).toHaveLength(2);
-    expect(html).toContain("正式采用「渡口」");
+    expect(html).toContain("确认写入「渡口」");
     expect(html.match(/<textarea/g)).toHaveLength(2);
     expect(html).not.toContain(">采纳<");
     const discussion = { label: "继续讨论", value: "discuss:q-material" };
@@ -577,7 +577,7 @@ describe("ComposerDock live questions", () => {
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");
     expect(missing).toContain("原稿尚未加载完整，暂时无法答复。");
     expect(missing).toMatch(
-      /<button(?=[^>]*disabled="")(?=[^>]*aria-label="正式采用「渡口」")[^>]*>/,
+      /<button(?=[^>]*disabled="")(?=[^>]*aria-label="确认写入「渡口」")[^>]*>/,
     );
   });
 

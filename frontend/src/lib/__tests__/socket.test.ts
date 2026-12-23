@@ -8,7 +8,7 @@ import {
   sendSteerMessage,
   checkSubmission,
   sendAgentCommand,
-  sendAuthorAction,
+  sendStructureCorrection,
   getToc,
   getCharacters,
   getChapterContent,
@@ -424,68 +424,24 @@ describe("socket client", () => {
     expect(res).toEqual({ received: true, operation_id: "compact-1" });
   });
 
-  it("sendAuthorAction wraps payload under action key", async () => {
+  it("rejects old standalone artifact commands before dispatch", async () => {
     const { channel, pushes } = mockChannel("ok", {
       received: true,
-      action_status: "adopted",
+      action_status: "corrected",
       duplicate: false,
-      receipt_id: "receipt:adopted",
+      receipt_id: "receipt:corrected",
     });
-
-    const res = await sendAuthorAction(channel, {
-      source_turn_ref: "turn-1",
-      action_id: "accept:art-1",
-      action_type: "accept",
-      target_ref: "art-1",
-      enabled: true,
-    });
-    expect(res.action_status).toBe("adopted");
-    expect(pushes).toEqual([
-      {
-        event: "author_action",
-        payload: {
-          action: {
-            source_turn_ref: "turn-1",
-            action_id: "accept:art-1",
-            action_type: "accept",
-            target_ref: "art-1",
-          },
-        },
-      },
-    ]);
-  });
-
-  it("submits author edits with the same delivered action identity and exact authored content", async () => {
-    const { channel, pushes } = mockChannel("ok", {
-      received: true,
-      action_status: "adopted",
-      duplicate: false,
-      receipt_id: "receipt:edited",
-    });
-    const action = {
-      source_turn_ref: "turn-1",
-      action_id: "edit_then_accept:art-1",
-      action_type: "edit_then_accept" as const,
-      target_ref: "art-1",
-      enabled: true as const,
-    };
-    await sendAuthorAction(channel, action, "原样\r\n保留。");
-    expect(pushes).toEqual([
-      {
-        event: "author_action",
-        payload: {
-          action: {
-            source_turn_ref: "turn-1",
-            action_id: "edit_then_accept:art-1",
-            action_type: "edit_then_accept",
-            target_ref: "art-1",
-            payload: { edited_content: "原样\r\n保留。" },
-          },
-        },
-      },
-    ]);
-    await expect(sendAuthorAction(channel, action)).rejects.toThrow();
-    expect(pushes).toHaveLength(1);
+    for (const type of ["accept", "edit_then_accept", "discard", "discuss_candidate"]) {
+      await expect(
+        sendStructureCorrection(channel, {
+          action_id: type + ":art-1",
+          action_type: type,
+          target_ref: "art-1",
+          source_turn_ref: "turn-1",
+        } as never),
+      ).rejects.toThrow();
+    }
+    expect(pushes).toEqual([]);
   });
 
   it("rejects missing directory facts and a different work or chapter rather than normalizing them into an empty view", async () => {
@@ -535,7 +491,7 @@ describe("socket client", () => {
       target_ref: "chapter:c1",
       payload: { slot_ref: "slot:chapter:p1", owner_ref: "volume:v1", binding_revision: 1 },
     };
-    expect((await sendAuthorAction(channel, action)).action_status).toBe("corrected");
+    expect((await sendStructureCorrection(channel, action)).action_status).toBe("corrected");
     expect(pushes).toEqual([{ event: "author_action", payload: { action } }]);
   });
 

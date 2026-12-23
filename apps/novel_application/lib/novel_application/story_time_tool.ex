@@ -51,7 +51,7 @@ defmodule NovelApplication.StoryTimeTool do
       name: "analyze_story_time",
       schema_version: "analyze_story_time/v2",
       description:
-        "只读比较局部故事事件的相对时间。先实际读取正式章或待采纳候选原文，逐事件、逐关系选择真实完整 text 段作证据。事件 id 仅本次分析，assertion 区分叙述、人物陈述、计划、假设；关系均是条件解释，计算结果不证明解释真实、不写作品。before 严格先后不等于至少一天；same_time 是同一时点而非同日；elapsed 仅确定的经过时长或有依据的界限，maximum 省略/空表示无已知上界，不能把次日或几天硬换成精确天数。week 仅明确 days_per_week 假设时换算。返回 to-from 有符号天数界限、未知或相关分量冲突及所用约束，conflicts 列出所有矛盾分量；不相连矛盾不阻断正常查询。候选只用于比较，不是正式事实；不提交自报原文、版本、摘要或目录。完整材料须适合单次供给，超出时缩小实际关系范围。",
+        "只读比较局部故事事件的相对时间。先实际读取正式章或交付稿原文，逐事件、逐关系选择真实完整 text 段作证据。事件 id 仅本次分析，assertion 区分叙述、人物陈述、计划、假设；关系均是条件解释，计算结果不证明解释真实、不写作品。before 严格先后不等于至少一天；same_time 是同一时点而非同日；elapsed 仅确定的经过时长或有依据的界限，maximum 省略/空表示无已知上界，不能把次日或几天硬换成精确天数。week 仅明确 days_per_week 假设时换算。返回 to-from 有符号天数界限、未知或相关分量冲突及所用约束，conflicts 列出所有矛盾分量；不相连矛盾不阻断正常查询。交付稿只用于参考或比较，不是正式事实；不提交自报原文、版本、摘要或目录。完整材料须适合单次供给，超出时缩小实际关系范围。",
       input_schema:
         object(
           %{
@@ -145,7 +145,7 @@ defmodule NovelApplication.StoryTimeTool do
   end
 
   def error_message(:story_time_source_required),
-    do: "时间关系分析须绑定当前作品实际已供应的完整正文文字段；请先读取正式章/待采纳正文候选，并选择实际 observation_ref 与 segment_refs。"
+    do: "时间关系分析须绑定当前作品实际已供应的完整正文文字段；请先读取正式章或交付正文原件，并选择实际 observation_ref 与 segment_refs。"
 
   def error_message(:story_time_source_stale),
     do: "时间分析的实际原文或候选版本已变化/不可用，请重新读取受影响材料，不使用旧推导。"

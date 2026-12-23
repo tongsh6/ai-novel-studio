@@ -64,7 +64,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，与交稿记录分开。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍保留，可在主对话重新讨论。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -911,7 +911,8 @@ defmodule NovelApplication.AgentTools do
   defp same_fact_source?(%{"tool" => "read_delivery", "candidate_ref" => ref}, %{
          facet: "delivery",
          target_ref: ref
-       }), do: true
+       }),
+       do: true
 
   defp same_fact_source?(
          %{"tool" => "read_archive", "facet" => facet} = content,
@@ -1381,10 +1382,10 @@ defmodule NovelApplication.AgentTools do
                     "「#{title}」的排版预览已交付，尚未写入正文。若需要作者正式决定，请通过统一问答或明确原话办理。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_delivery 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。确认目录结构不等于确认写入正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_delivery 读原件。确需作者决定是否写入时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
-                    "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要要求作者另行点击采纳。原件按需回读。"
+                    "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要让作者寻找其它按钮。原件按需回读。"
                 end
             }
           },
@@ -1537,7 +1538,7 @@ defmodule NovelApplication.AgentTools do
           _ ->
             error_result(
               call_id,
-              "设定替代未形成候选：请读取当前作品完整的有效全书世界规则，使用实际 observation_ref 和 memory:ref，提供不同的完整新内容；原标题、标签和适用范围保持不变。若目标已变化请重新核对。",
+              "设定替代未形成交付：请读取当前作品完整的有效全书世界规则，使用实际 observation_ref 和 memory:ref，提供不同的完整新内容；原标题、标签和适用范围保持不变。若目标已变化请重新核对。",
               :setting_revision_source_required
             )
         end
@@ -1545,7 +1546,7 @@ defmodule NovelApplication.AgentTools do
       is_nil(WorldSetting.memory_type(args)) ->
         error_result(
           call_id,
-          "未生成设定候选。新增设定须明确 category（#{Enum.join(WorldSetting.categories(), "、")}）。用途未定时保留原文，先与作者讨论。",
+          "未形成设定稿。新增设定须明确 category（#{Enum.join(WorldSetting.categories(), "、")}）。用途未定时保留原文，先与作者讨论。",
           :setting_category_required
         )
 
@@ -1630,7 +1631,7 @@ defmodule NovelApplication.AgentTools do
             content: %{
               "material_kind" => "proposal_receipt",
               "status" => "no_change",
-              "summary" => "当前规划已包含该设计，没有产生候选。"
+              "summary" => "当前规划已包含该设计，没有新交付。"
             }
           }
         }
@@ -1710,7 +1711,7 @@ defmodule NovelApplication.AgentTools do
               content: %{
                 "material_kind" => "proposal_receipt",
                 "status" => "no_change",
-                "summary" => "没有实际结构变化，未创建候选。"
+                "summary" => "没有实际结构变化，未产生新的交付。"
               }
             }
           }
@@ -1720,7 +1721,7 @@ defmodule NovelApplication.AgentTools do
           # The candidate receipt describes a prospective effect, not canon.
           update_in(result, [:observation, :content], fn content ->
             content
-            |> Map.put("summary", "已形成待采纳的结构候选；尚未建立或改变正式位置。")
+            |> Map.put("summary", "结构方案已交付；尚未建立或改变正式位置。交付不产生待办。")
             |> Map.put(
               "reserved_chapters",
               NovelApplication.ProseCreationTool.reserved_chapters(payload)
@@ -1755,7 +1756,7 @@ defmodule NovelApplication.AgentTools do
         exec_propose("work_profile", fields, call_id, context, source)
 
       {:error, reason} ->
-        error_result(call_id, "概况候选未生成。只填写要改的概况字段，预计卷数和目标字数用正整数，文字字段需有内容。未定字段请省略。", reason)
+        error_result(call_id, "概况稿未生成。只填写要改的概况字段，预计卷数和目标字数用正整数，文字字段需有内容。未定字段请省略。", reason)
     end
   end
 
@@ -1851,7 +1852,7 @@ defmodule NovelApplication.AgentTools do
           "artifact_id" => id,
           "pending" => entry["pending"] == true,
           "outcome" => entry["outcome"],
-          "summary" => "此原文与目标已经登记，保留现有候选及实际裁决，不重复生成。"
+          "summary" => "此原文与目标已经登记，保留实际原件及决定记录，不重复生成。"
         }
       }
     }

@@ -5,15 +5,15 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
 
   @domains %{
     "action" => %{
-      "accept" => "采纳",
-      "artifact.accept" => "采纳",
+      "accept" => "确认写入",
+      "artifact.accept" => "确认写入",
       "artifact.discard" => "放弃",
       "artifact.edit" => "修改",
       "author_question.option" => "选择",
       "author_question.reply" => "回复",
       "discard" => "放弃",
       "edit" => "修改",
-      "edit_then_accept" => "修改后采纳"
+      "edit_then_accept" => "修改后确认"
     },
     "artifact_type" => %{
       "chapter_plan" => "章节计划",
@@ -76,7 +76,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "DISCARDED" => "已放弃",
       "EDITED_ACCEPTED" => "已采纳（修订后）",
       "SUPERSEDED" => "已被新版本替代",
-      "TENTATIVE" => "待采纳"
+      "TENTATIVE" => "交付原件"
     },
     "tool" => %{
       "ask_author" => "向作者确认",

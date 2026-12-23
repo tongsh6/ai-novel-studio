@@ -9,7 +9,7 @@ defmodule NovelApplication.CharacterProposal do
       name: "propose_character",
       schema_version: "propose_character/v3",
       description:
-        "交付人物资料。单份需作者正式决定时 request_confirmation=true 随稿发统一确认题；仅阅读或改稿填 false。多份需逐项确认时先交付，再用 ask_author 引用真实交付。不要让作者另行采纳或查找确认按钮。给已有设定的人物首次拟小传时，读 decisions，profile_for 填所指的 subject.ref，在 used_materials 选对应决定。另创新人时 profile_for 填 new。首次小传和新人均提供 name。修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。依据正文提炼须读取实际原文，摘要、未采纳候选不授予正文依据。used_materials 只填本次实际采用的材料短引用。",
+        "交付人物资料。单份需作者正式决定时 request_confirmation=true 随稿发统一确认题；仅阅读或改稿填 false。多份需逐项确认时先交付，再用 ask_author 引用真实交付。作者仅在主对话表达明确决定或回答当前问题，不需要另行操作。给已有设定的人物首次拟小传时，读 decisions，profile_for 填所指的 subject.ref，在 used_materials 选对应决定。另创新人时 profile_for 填 new。首次小传和新人均提供 name。修改必须先 read_archive/characters 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 register_author_content。依据正文提炼须读取实际原文，摘要、未写入的交付稿不授予正式正文依据。used_materials 只填本次实际采用的材料短引用。",
       input_schema:
         %{
           "type" => "object",

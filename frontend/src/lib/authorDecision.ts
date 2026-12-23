@@ -1,66 +1,22 @@
-// Design: docs/design/07-workbench-ui-contract.md §2.6、VS-04。
-// 等待当前裁决的回执或已提交事实，断线后不重放指令。
-import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+// 目录直接操作只依据真实回执和重新读取的正式目录，断线不自动重放。
+import type { QueryClient } from "@tanstack/react-query";
 import type { Channel } from "phoenix";
 import { WORKBENCH } from "./copy";
 import { workTocQuery } from "./readingProjectionQuery";
-import { fulfilledByWork } from "./schemas";
-import type {
-  AdoptionAction,
-  AdoptionEdit,
-  AdoptionInboxEntry,
-  AuthorActionResult,
-  AuthorDecisionAction,
-  AuthorEdit,
-  TocData,
-} from "./schemas";
-import {
-  refreshSessionFacts,
-  sessionFactsQuery,
-  type WorkspaceSessionSnapshot,
-  type WorkspaceSessionTranscriptPage,
-} from "./sessions";
-import { agentCommandErrorReason, sendAuthorAction } from "./socket";
+import type { StructureCorrectionReceipt, StructureCorrectionAction, TocData } from "./schemas";
+import { refreshSessionFacts } from "./sessions";
+import { agentCommandErrorReason, sendStructureCorrection } from "./socket";
 import { refreshWorkFacts } from "./works";
 
 type DecisionScope = {
   channel: Channel;
   workId: string;
-  sessionId: string;
-  aroundTurnId: string | null;
 };
-type TransportResult = { receipt: AuthorActionResult } | { reason: string };
-type SessionPages = InfiniteData<WorkspaceSessionSnapshot | WorkspaceSessionTranscriptPage>;
-
-type DecisionFeedback = {
-  notice: string;
-  followDiscussion: boolean;
-  resolved?: "adopted" | "discarded" | "already_resolved";
-};
+type TransportResult = { receipt: StructureCorrectionReceipt } | { reason: string };
+type DecisionFeedback = { notice: string };
 
 function noticeOnly(notice: string): DecisionFeedback {
-  return { notice, followDiscussion: false };
-}
-
-function adoptionFeedback(status: AuthorActionResult["action_status"]): DecisionFeedback {
-  if (status === "discussion_started") {
-    return { notice: WORKBENCH.adoptionDiscussionStarted, followDiscussion: true };
-  }
-  const notices = {
-    adopted: WORKBENCH.adoptionAdoptedNotice,
-    discarded: WORKBENCH.adoptionDiscardedNotice,
-    closed: WORKBENCH.adoptionClosedNotice,
-    joined: WORKBENCH.joinedRevision,
-    separated: WORKBENCH.separatedRevision,
-    discussion_required: WORKBENCH.adoptionDiscussionRequired,
-    already_resolved: WORKBENCH.adoptionAlreadyResolvedNotice,
-    corrected: WORKBENCH.adoptionUnknownNotice,
-  };
-  const feedback = noticeOnly(notices[status]);
-  if (status === "adopted" || status === "already_resolved" || status === "discarded") {
-    feedback.resolved = status;
-  }
-  return feedback;
+  return { notice };
 }
 
 // 目录里原动作消失，只证明不能再操作。只有本次成功回执能说明是谁改了目录。
@@ -78,86 +34,15 @@ function correctionFeedback(
   return noticeOnly(corrected ? WORKBENCH.structureCorrectionSucceeded : fallback);
 }
 
-function receiptFeedback(result: TransportResult, correction: boolean): DecisionFeedback {
-  if (correction) return correctionFeedback(result, false);
-  if ("reason" in result) return noticeOnly(WORKBENCH.adoptionFailureNotice(result.reason));
-  return result.receipt.received
-    ? adoptionFeedback(result.receipt.action_status)
-    : noticeOnly(WORKBENCH.adoptionUnknownNotice);
-}
-
-function sameAuthorEdit(sent?: AdoptionEdit, received?: AuthorEdit): boolean {
-  if (sent === undefined || !received) return sent === undefined && received === undefined;
-  if (typeof sent === "string")
-    return "edited_content" in received && received.edited_content === sent;
-  return (
-    "edited_items" in received &&
-    sent.length === received.edited_items.length &&
-    sent.every((item, index) => {
-      const saved = received.edited_items[index];
-      return saved.item_id === item.item_id && saved.body === item.body;
-    })
-  );
-}
-
-function recoveredAdoption(
-  snapshot: WorkspaceSessionSnapshot,
-  action: AdoptionAction,
-  editedContent: AdoptionEdit | undefined,
-  discussionSubmissionId?: string,
-): DecisionFeedback | null {
-  // 转入对话保留原候选。核对实际提交与作者手改内容，不能只看对话里出现的提示。
-  if (
-    discussionSubmissionId &&
-    snapshot.transcript.some((entry) => {
-      const intent = entry.author_adoption_intent;
-      return (
-        entry.role === "user" &&
-        entry.turn_id === discussionSubmissionId &&
-        entry.submission_id === discussionSubmissionId &&
-        Boolean(entry.agent_run_id) &&
-        intent?.candidate_ref === "artifact:" + action.target_ref &&
-        intent.source_turn_ref === action.source_turn_ref &&
-        intent.action_id === action.action_id &&
-        intent.action_type === action.action_type &&
-        sameAuthorEdit(editedContent, intent.author_edit)
-      );
-    })
-  ) {
-    return adoptionFeedback("discussion_started");
-  }
-
-  const matches = (entry: AdoptionInboxEntry) =>
-    entry.artifact_id === action.target_ref && entry.source_turn_ref === action.source_turn_ref;
-  const resolved = snapshot.deliveries.find((entry) => !entry.pending && matches(entry));
-  if (!resolved) return null;
-  if (fulfilledByWork(resolved)) return adoptionFeedback("already_resolved");
-  switch (resolved.outcome) {
-    case "accepted":
-      return adoptionFeedback("adopted");
-    case "edited_accepted":
-      return { ...noticeOnly(WORKBENCH.adoptionEditedNotice), resolved: "adopted" };
-    case "discarded":
-      return adoptionFeedback("discarded");
-    default:
-      return adoptionFeedback("already_resolved");
-  }
-}
-
-export function submitAuthorDecision(
+export function submitStructureCorrection(
   client: QueryClient,
   scope: DecisionScope,
-  action: AuthorDecisionAction,
-  editedContent: AdoptionEdit | undefined,
+  action: StructureCorrectionAction,
   signal: AbortSignal,
-  discussionSubmissionId?: string,
 ): Promise<DecisionFeedback | null> {
   if (signal.aborted) return Promise.resolve(null);
-  const { channel, workId, sessionId, aroundTurnId } = scope;
-  const correction = action.action_type === "remove_empty_chapter";
-  const sessionKey = sessionFactsQuery(workId, sessionId, aroundTurnId, true).queryKey;
-  const tocKey = workTocQuery(channel, workId).queryKey;
-  const factKey = correction ? tocKey : sessionKey;
+  const { channel, workId } = scope;
+  const factKey = workTocQuery(channel, workId).queryKey;
   const initialVersion = client.getQueryState(factKey)?.dataUpdateCount ?? 0;
 
   return new Promise((resolve) => {
@@ -186,47 +71,31 @@ export function submitAuthorDecision(
       const fresh =
         state?.status === "success" && state.fetchStatus === "idle" && !state.isInvalidated;
       if (fresh && state.dataUpdateCount > initialVersion) {
-        if (correction) {
-          const toc = client.getQueryData<TocData>(tocKey);
-          if (
-            toc?.work_id === workId &&
-            !toc.volumes.some((volume) =>
-              volume.chapters.some((chapter) =>
-                chapter.available_actions.some(
-                  (available) => available.action_id === action.action_id,
-                ),
+        const toc = client.getQueryData<TocData>(factKey);
+        if (
+          toc?.work_id === workId &&
+          !toc.volumes.some((volume) =>
+            volume.chapters.some((chapter) =>
+              chapter.available_actions.some(
+                (available) => available.action_id === action.action_id,
               ),
-            )
-          ) {
-            finish(correctionFeedback(result, true));
-            return;
-          }
-        } else {
-          const head = client.getQueryData<SessionPages>(sessionKey)?.pages[0];
-          if (
-            head &&
-            "deliveries" in head &&
-            head.work_id === workId &&
-            head.session.id === sessionId
-          ) {
-            const feedback = recoveredAdoption(head, action, editedContent, discussionSubmissionId);
-            if (feedback) {
-              finish(feedback);
-              return;
-            }
-          }
+            ),
+          )
+        ) {
+          finish(correctionFeedback(result, true));
+          return;
         }
       }
       if (!result || !readInvalidated) return;
       // A new successful read or a real read failure ends reconciliation.
-      // A still-pending candidate never proves that an interrupted action failed.
+      // 不因未收到回执或目录动作消失推定本次操作成功。
       if (
         (fresh && state.dataUpdateCount > readVersion) ||
         (state?.status === "error" &&
           state.fetchStatus === "idle" &&
           state.errorUpdateCount > errorVersion)
       ) {
-        finish(receiptFeedback(result, correction));
+        finish(correctionFeedback(result, false));
       }
     };
 
@@ -249,13 +118,7 @@ export function submitAuthorDecision(
 
     unsubscribe = client.getQueryCache().subscribe(inspect);
     signal.addEventListener("abort", abandon, { once: true });
-    void sendAuthorAction(
-      channel,
-      action,
-      editedContent,
-      transport.signal,
-      discussionSubmissionId,
-    ).then(
+    void sendStructureCorrection(channel, action, transport.signal).then(
       (receipt) => settleTransport({ receipt }),
       (error: unknown) => settleTransport({ reason: agentCommandErrorReason(error) }),
     );
