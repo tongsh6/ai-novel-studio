@@ -825,6 +825,34 @@ defmodule NovelApplication.OutlineIntegrationTest do
         &(&1["scene_seq"] == second.seq and &1["text"] == "重复。")
       )
 
+    # A structured revision card is not an editable single-body manuscript.
+    # The current main chat accepts it by its delivered identity and plain author input.
+    approve_changes = fn result ->
+      action = persist(work, session, result.artifact)
+      input = ID.unique("turn")
+      quote = "采用刚才这份修改稿。"
+
+      assert {:ok, _} =
+               InteractionRepo.record_user_message(%{
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: input,
+                 text: quote,
+                 metadata: %{"submission" => %{"kind" => "start"}}
+               })
+
+      AdoptionRepository.apply_dialogue_decision(
+        work.id,
+        session.id,
+        input,
+        action["target_ref"],
+        {action["source_turn_ref"], nil},
+        "accept",
+        quote,
+        nil
+      )
+    end
+
     common = %{
       "chapter_id" => chapter.id,
       "base_hash" => original.base_hash,
@@ -849,8 +877,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert result.observation.status == "ok"
     assert {:ok, ^original} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
-    assert {:ok, %{"action_status" => "adopted"}} =
-             approve_prose(work, session, persist(work, session, result.artifact))
+    assert {:ok, %{"action_status" => "adopted"}} = approve_changes.(result)
 
     assert {:ok, local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert Enum.map(local_after.scenes, & &1.id) == ids
@@ -904,8 +931,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert Enum.map(result.artifact["payload"]["items"], & &1["body"]) == [new_first, new_second]
     assert {:ok, ^local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
-    assert {:ok, %{"action_status" => "adopted"}} =
-             approve_prose(work, session, persist(work, session, result.artifact))
+    assert {:ok, %{"action_status" => "adopted"}} = approve_changes.(result)
 
     assert {:ok, final} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert Enum.map(final.scenes, & &1.id) == ids
