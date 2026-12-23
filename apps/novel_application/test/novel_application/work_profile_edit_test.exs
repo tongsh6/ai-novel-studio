@@ -210,7 +210,23 @@ defmodule NovelApplication.WorkProfileEditTest do
     batch = Queue.claim()
     assert [%{kind: :profile}] = batch.jobs
     assert {:ok, _} = WorkReview.run(batch)
-    assert {:ok, _} = WorkSessionService.show(w, s)
+    assert {:ok, %{deliveries: [partial]}} = WorkSessionService.show(w, s)
+    assert partial["pending"]
+    refute get_in(partial, ["adopted_effect", "fulfilled_by"])
+    assert partial["payload"]["synopsis"] == "雨落南岸。"
+    ref = "artifact:" <> partial["artifact_id"]
+    context = %{work_id: w, session_id: s, turn_id: "fulfillment-read"}
+
+    assert %{observation: %{status: "ok", content: %{"decision_state" => "pending"} = pending}} =
+             NovelApplication.AgentTools.execute(
+               "read_delivery",
+               %{"candidate_ref" => ref},
+               "partial",
+               context
+             )
+
+    refute Map.has_key?(pending, "fulfilled_by")
+
     {:ok, %{receipt_id: receipt}} = save(env, edit(env, %{"synopsis" => "雨落南岸。"}, "title"))
     before = WorkArchiveService.overview(w, s)
     assert {:ok, _} = WorkReview.run(Queue.claim())
@@ -224,6 +240,36 @@ defmodule NovelApplication.WorkProfileEditTest do
              }
            ] = Enum.filter(view.deliveries, &(not &1["pending"]))
 
+    assert [%{"artifact_id" => id, "payload" => payload}] = view.deliveries
+    assert id == partial["artifact_id"] and payload == partial["payload"]
+
+    assert %{observation: %{status: "ok"} = read} =
+             NovelApplication.AgentTools.execute(
+               "read_delivery",
+               %{"candidate_ref" => ref},
+               "fulfilled",
+               context
+             )
+
+    assert read.content["decision_state"] == "accepted"
+    assert read.content["fulfilled_by"] == receipt
+
+    assert %{
+             observation: %{
+               status: "ok",
+               content: %{
+                 "facts" => [%{"data" => %{"planned_volumes" => 2, "synopsis" => "雨落南岸。"}}]
+               }
+             }
+           } =
+             NovelApplication.AgentTools.execute(
+               "read_archive",
+               %{"facet" => "profile"},
+               "current-profile",
+               context
+             )
+
+    assert NovelApplication.MaterialSource.key(read) == nil
     assert WorkArchiveService.overview(w, s) == before
     refute Queue.claim()
   end

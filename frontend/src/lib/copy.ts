@@ -280,7 +280,7 @@ export const WORKBENCH = {
       : "修订自已有原稿（来源交付记录不可回查）",
   adoptionEditAriaLabel: "编辑本稿内容",
   adoptionOccupiedReference: "历史参考 · 交付原件",
-  fulfilled: "已随创作采纳",
+  fulfilled: "已有此结果",
   fulfilledProfile: "已保存的作品资料包含这份方案的全部内容，无需再次保存。",
   fulfilledCharacter: "人物档案已包含这份方案的全部改动，未覆盖其他内容。",
   discussionSource: (title: string) => `讨论《${title}》时提出，单独考虑`,

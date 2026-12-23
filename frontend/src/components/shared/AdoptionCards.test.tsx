@@ -137,7 +137,8 @@ describe("AdoptionCards", () => {
       available_actions: [],
     });
     const html = markup([entry]);
-    expect(html).toContain("已随创作采纳");
+    expect(html).toContain("已有此结果");
+    expect(html).not.toContain("已确认写入");
     expect(html).toContain("已保存的作品资料");
     expect(html).not.toContain("saved-record");
     expect(html).not.toMatch(/<button[^>]*>采纳/);
