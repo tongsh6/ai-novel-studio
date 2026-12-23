@@ -130,6 +130,115 @@ defmodule NovelDomain.OutlineTest do
     OutlineProposal.prepare(s, %{"structure" => %{"operations" => ops}, "designs" => designs})
   end
 
+  defp qualify(payload) do
+    payload =
+      update_in(
+        payload,
+        ["basis"],
+        &Enum.map(&1, fn item ->
+          Map.put(item, "observation_refs", ["observation:fixture"])
+        end)
+      )
+
+    if Map.has_key?(payload, "structure"),
+      do: update_in(payload, ["structure"], &qualify/1),
+      else: payload
+  end
+
+  test "editing delivered outline fields never redirects a numbered plan to a real chapter" do
+    {:ok, fixture} = create_twelve(empty())
+    state = fixture.next
+    chapters = Enum.map(1..12, &"提纲#{&1}")
+
+    {:ok, plan} =
+      OutlineProposal.prepare(
+        state,
+        main(state, %{
+          "synopsis" => "找药",
+          "volume_plans" => [%{"mode" => "create", "title" => "计划卷", "chapters" => chapters}]
+        })
+      )
+
+    payload = qualify(plan.payload)
+    path = "main_outline/volume_plans/0/chapters/11"
+    assert Enum.any?(OutlineProposal.editable_fields(payload), &(&1["id"] == path))
+    assert {:ok, edited} = OutlineProposal.edit_fields(state, payload, %{path => "改第十二条计划"})
+    assert edited["basis"] == payload["basis"]
+    [old_node] = payload["main_outline"]["volume_plans"]
+    [new_node] = edited["main_outline"]["volume_plans"]
+    assert old_node["target_ref"] == new_node["target_ref"]
+    assert {:ok, result} = OutlineProposal.replay(state, edited)
+    assert result.next.chapters == state.chapters
+    assert result.next.slots == state.slots
+    assert Enum.at(new_node["chapters"], 11) == "改第十二条计划"
+
+    for forbidden <- [
+          "basis/0/source_version",
+          "main_outline/volume_plans/0/target_ref",
+          "preview"
+        ] do
+      assert {:error, :invalid_design_edit} =
+               OutlineProposal.edit_fields(state, payload, %{forbidden => "伪造"})
+    end
+
+    assert {:error, :outline_basis_stale} =
+             OutlineProposal.edit_fields(result.next, payload, %{path => "过期"})
+  end
+
+  test "editing an offered structure title preserves its allocation and refreshes its evidence" do
+    state = empty()
+
+    {:ok, plan} =
+      StructureProposal.prepare(state, %{
+        "operations" => create_ops("volume", "work:" <> state.work_id, "v", "旧卷名")
+      })
+
+    payload = qualify(plan.payload)
+    path = "operations/1/object/title"
+    assert {:ok, edited} = StructureProposal.edit_fields(state, payload, %{path => "新卷名"})
+    assert edited["basis"] == payload["basis"]
+    [reserve, old_create] = payload["operations"]
+
+    assert [^reserve, %{"object_ref" => object_ref, "object" => %{"title" => "新卷名"}}] =
+             edited["operations"]
+
+    assert object_ref == old_create["object_ref"]
+    assert edited["preview"] =~ "新卷名"
+    assert {:ok, result} = StructureProposal.replay(state, edited)
+    assert [%{title: "新卷名"}] = result.next.volumes
+
+    for forbidden <- ["operations/0/owner_ref", "operations/1/object_ref", "preview"] do
+      assert {:error, :invalid_design_edit} =
+               StructureProposal.edit_fields(state, payload, %{forbidden => "任意"})
+    end
+
+    assert {:error, :invalid_design_edit} =
+             StructureProposal.edit_fields(state, payload, %{
+               "operations/0/position/kind" => "before"
+             })
+  end
+
+  test "combined edit uses the same structure and design replay without dropping original evidence" do
+    state = empty()
+    {:ok, plan} = create_twelve(state)
+    payload = qualify(plan.payload) |> Map.put("origin", "fixture")
+
+    assert {:ok, edited} =
+             OutlineProposal.edit_fields(state, payload, %{
+               "structure/operations/1/object/title" => "修改卷名",
+               "designs/1/summary" => "修改章纲"
+             })
+
+    assert edited["origin"] == "fixture"
+    assert edited["basis"] == payload["basis"]
+    assert edited["structure"]["basis"] == payload["structure"]["basis"]
+    assert {:ok, replay} = OutlineProposal.replay(state, edited)
+    assert [%{title: "修改卷名"}] = replay.next.volumes
+    assert Enum.find(replay.next.chapters, &(&1.title == "章1")).summary == "修改章纲"
+    assert Enum.map(replay.next.chapters, & &1.id) == Enum.map(plan.next.chapters, & &1.id)
+    assert replay.next.slots == plan.next.slots
+  end
+
   test "explicit twelve chapter proposal composes one structure mechanism and durable design owners" do
     s = empty()
     assert {:ok, p} = create_twelve(s)

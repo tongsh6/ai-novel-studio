@@ -3,7 +3,7 @@ defmodule NovelDomain.OutlineProposal do
   组合创作设计和明确结构提案。设计只修改实际内容对象；
   所有位置、创建、挂接和改名都由同一 StructureProposal 承担。
   """
-  alias NovelDomain.{Outline, StructureProposal, WorkStructure}
+  alias NovelDomain.{DeliveredFieldEdit, Outline, StructureProposal, WorkStructure}
   alias NovelFoundation.ID
   import NovelDomain.OutlineInput
 
@@ -93,6 +93,124 @@ defmodule NovelDomain.OutlineProposal do
       {:error, _} = error -> error
       _ -> {:error, :invalid_outline_candidate}
     end
+  end
+
+  @doc "Actual delivered design values, using the existing outline field vocabulary."
+  def editable_fields(payload) do
+    if qualified_candidate?(payload) do
+      main = design_fields(payload, ["main_outline"], :main, "全书大纲")
+
+      designs =
+        payload
+        |> Map.get("designs", [])
+        |> Enum.with_index()
+        |> Enum.flat_map(fn {design, index} ->
+          path = ["designs", index]
+          label = "设计 #{index + 1}"
+
+          cond do
+            Map.has_key?(design, "blueprint") ->
+              design_fields(payload, path ++ ["blueprint"], :volume, label <> " · 卷")
+
+            true ->
+              scalar_fields(payload, path, ["summary"], label, []) ++
+                design_fields(payload, path ++ ["plan_direction"], :chapter, label <> " · 章")
+          end
+        end)
+
+      structure =
+        if is_map(payload["structure"]),
+          do:
+            Enum.map(
+              StructureProposal.editable_fields(payload["structure"]),
+              &Map.update!(&1, "id", fn id -> "structure/" <> id end)
+            ),
+          else: []
+
+      main ++ designs ++ structure
+    else
+      []
+    end
+  end
+
+  def edit_fields(state, payload, edits) do
+    with true <- qualified_candidate?(payload) || {:error, :invalid_outline_candidate},
+         {:ok, _} <- replay(state, payload),
+         {:ok, edited} <- DeliveredFieldEdit.apply(payload, editable_fields(payload), edits),
+         {:ok, edited} <- refresh_structure(state, edited),
+         {:ok, %{payload: normalized}} <- replay(state, edited) do
+      {:ok, Map.merge(edited, Map.take(normalized, ~w(preview structure_changes)))}
+    end
+  end
+
+  defp refresh_structure(state, %{"structure" => structure} = payload) do
+    with {:ok, refreshed} <- StructureProposal.refresh_edited(state, structure) do
+      {:ok, %{payload | "structure" => refreshed}}
+    end
+  end
+
+  defp refresh_structure(_, payload), do: {:ok, payload}
+
+  defp design_fields(payload, path, type, label) do
+    case value_at(payload, path) do
+      design when is_map(design) ->
+        scalar_fields(payload, path, Outline.fields(type), label, []) ++
+          Enum.flat_map(Outline.node_specs(type), fn {key, {prefix, fields}} ->
+            node_path = path ++ [key]
+
+            design
+            |> Map.get(key, [])
+            |> Enum.with_index()
+            |> Enum.flat_map(fn {node, index} ->
+              if node["mode"] == "delete" do
+                []
+              else
+                path = node_path ++ [index]
+                label = label <> " · " <> Outline.label(key) <> " #{index + 1}"
+
+                scalar_fields(
+                  payload,
+                  path,
+                  List.delete(fields, "chapters"),
+                  label,
+                  [Outline.required_node_field(prefix)]
+                ) ++
+                  chapter_fields(payload, path, node, label)
+              end
+            end)
+          end)
+
+      _ ->
+        []
+    end
+  end
+
+  defp scalar_fields(payload, path, keys, label, required) do
+    parent = value_at(payload, path) || %{}
+
+    for key <- keys, Map.has_key?(parent, key) do
+      DeliveredFieldEdit.field(payload, path ++ [key], label <> " · " <> Outline.label(key),
+        nullable: key not in required
+      )
+    end
+  end
+
+  defp chapter_fields(payload, path, node, label) do
+    for {_, index} <- Enum.with_index(Map.get(node, "chapters", [])) do
+      DeliveredFieldEdit.field(
+        payload,
+        path ++ ["chapters", index],
+        label <> " · 第 #{index + 1} 章"
+      )
+    end
+  end
+
+  defp value_at(payload, path) do
+    Enum.reduce(path, payload, fn
+      index, list when is_list(list) and is_integer(index) -> Enum.at(list, index)
+      key, map when is_map(map) -> Map.get(map, key)
+      _, _ -> nil
+    end)
   end
 
   @doc "一卷分章规划在整书设计内占一个节点。每一章是该版的有序文字，不是正式章或位置。"

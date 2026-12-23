@@ -4,7 +4,7 @@ defmodule NovelDomain.StructureProposal do
   现 WorkStructure 承担全部实际结构不变量；本模块只拥有提案身份与必要基线。
   """
 
-  alias NovelDomain.WorkStructure
+  alias NovelDomain.{DeliveredFieldEdit, WorkStructure}
   alias NovelFoundation.ID
 
   @version "structure-candidate/v1"
@@ -99,6 +99,72 @@ defmodule NovelDomain.StructureProposal do
     else
       false -> {:error, :invalid_structure_candidate}
       {:error, _} = error -> error
+    end
+  end
+
+  @doc "Only the offered titles and positions; object and slot identities are not editable."
+  def editable_fields(payload) do
+    if qualified_candidate?(payload) do
+      payload["operations"]
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {operation, index} ->
+        path = ["operations", index]
+        label = "目录变更 #{index + 1}"
+
+        case operation do
+          %{"op" => "create_attach", "object" => %{"title" => _}} ->
+            [DeliveredFieldEdit.field(payload, path ++ ["object", "title"], label <> " · 标题")]
+
+          %{"op" => "rename_object", "title" => _} ->
+            [DeliveredFieldEdit.field(payload, path ++ ["title"], label <> " · 新标题")]
+
+          %{"position" => %{"kind" => kind}} when kind in ["first", "last", "before", "after"] ->
+            choices =
+              if kind in ["first", "last"],
+                do: [
+                  %{"value" => "first", "label" => "最前"},
+                  %{"value" => "last", "label" => "最后"}
+                ],
+                else: [
+                  %{"value" => "before", "label" => "该位置之前"},
+                  %{"value" => "after", "label" => "该位置之后"}
+                ]
+
+            [
+              DeliveredFieldEdit.field(payload, path ++ ["position", "kind"], label <> " · 位置",
+                choices: choices
+              )
+            ]
+
+          _ ->
+            []
+        end
+      end)
+    else
+      []
+    end
+  end
+
+  def edit_fields(state, payload, edits) do
+    with true <- qualified_candidate?(payload) || {:error, :invalid_structure_candidate},
+         {:ok, _} <- replay(state, payload),
+         {:ok, edited} <- DeliveredFieldEdit.apply(payload, editable_fields(payload), edits) do
+      refresh_edited(state, edited)
+    end
+  end
+
+  @doc false
+  def refresh_edited(state, payload) do
+    with {:ok, plan} <- replay(state, payload) do
+      effect = effect(state, plan)
+
+      {:ok,
+       Map.merge(payload, %{
+         "preview" => effect.preview,
+         "structure_changes" => effect.structure_changes,
+         "created_objects" => effect.created_objects,
+         "updated_objects" => effect.updated_objects
+       })}
     end
   end
 
