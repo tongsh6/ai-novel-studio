@@ -2872,3 +2872,11 @@ B 用同一库 inode/同一隔离 profile、实际新后端和新 Tauri 进程�
 145项直接后端/Channel（15 persistence、124 application、6 web）通过，含两条新增实际材料反例：发题前旧规则被替换，独立人物仍可确认、旧规则稿保留且不发正式确认题；发题后独立人物已确认、再替换实际来源时第二题提交返回 creative_material_stale，已有确认不回滚，继续讨论保留原稿。严格编译、架构/依赖环、格式与 diff check 通过。初次新增测试失败是 fixture 使用 rules 不支持的 target_ref 和将 discuss ref 误作 action_id，改为实际接口契约而非弱化断言。
 
 真实 Tauri + Splash local/Q5-PLE8 使用隔离合成作品，模型登记「渡口每逢月末停船」；作者要求两份稿件，模型先语义询问冲突，按作者选择继续后逐项出稿。第一项确认后原规则 SUPERSEDED v1、新规则 CONFIRMED v2，双向关系正确；第二项随后生成且 material_basis 为空，作者点击继续讨论，未写入正式规则；两次 Run completed，无等待。该实窗未覆盖两份原稿预先绑定同一失效材料，不以其代替上述直接反例，不将模型不声明取材的文学判断作为应用已核实的依赖。题面仍有旧「正式采用」措辞，随组4收口。证据 `artifacts/slice-verify/unified-delivery-eligibility-20261223-01/`（native-retry/final-facts.json、真实日志、resource-cleanup.json）。唯一获批库 inode137755518，完整性/外键通过，DB及WAL/SHM、临时构建与 profile 已回收；本轮四个所有者 PID 退出，4658/5769空闲，原4657/5768/Splash8000保持。没有新工作树、不 push。下一步组2b清退剩余无统一问答授权的独立稿件写入口，保留合法正式资产直接操作，组3/4及CP2、BUG-022仍未结。
+
+<a id="p1-unified-delivery-write-retirement"></a>
+
+**2026-12-23 组2b 独立稿件写入口退役（代码 `37cf7c9f`）。** AdoptionRepository.decide 只承担正式资产直接操作及真实讨论；accept、edit_then_accept、discard 在公开入口拒绝，不查找/解释旧原件执行权限；去除 AuthorActionInput.standalone 的类型特例及旧写入来源兼容判断，当前正式裁决只由已绑定的实际题内选择或实际作者原话进入同一事务。保留 WorkProfileEdit、WorkDecisionAction、remove_empty_chapter；现存讨论读路径及库存视图尚待组3/4清退。自然原话采用局部改稿和纯排版稿时复用真实基线校验，不要求这些稿件具有整章 body；不会将编辑正文输入附加给不支持正文覆盖的稿件。无新实体、无新存储协议。
+
+测试构造迁至实际原件、作者输入和正式回执（delivery_decision_fixture）；大纲/目录、设定、人物、概况、正文事务及重试、失效选择、跨会话来源、回滚和已完成旧写入口拒绝保留直接验证。实际数据库触发器仍验证回滚；局部改稿与排版使用真实原稿办理。第一次广泛回归发现此前无工作概况来源的合成输入仍期望正式询问；修正为无资格拒绝，并保留真实工作概况端到端确认测试。最终 452 项通过（41 domain、55 persistence、317 application、39 web）；严格 dev/test 编译、格式、架构、diff check、前端实际构建通过。没有将旧入口的错误回执冒充正式裁决成功。
+
+真实 Mac Tauri + Splash local/Q5-PLE8：从空合成作品自然请拟「陈禾」小传，只交稿不问确认、不入档；原生「查看原稿」中无单独确认或写入按钮，人物0。随后作者自然明确「就按现在这版原样写入正式人物档案」，实际同一 `art_mxzw4o89_u` 只执行一次，唯一实际作者输入 `author_input:message_e4936ba7-ca79-42b5-9dfa-aeafb2fa9c55` 与原稿及回执绑定；正式人物1，原稿 payload 和正式摘要逐字一致，只有一份原件、一次回执，无确认题和新稿，两次 Run 均 completed。旧「尚未采用/已采纳/候选」仍可见，组4按已定契约退役，不把本组写入通过当成 BUG-022 完成。实际证据 `artifacts/slice-verify/unified-delivery-retirement-20261223-01/`：before-confirm、before-reader-ax、after-confirm、after-confirm-ax、真实请求日志、resource-cleanup。唯一获批库 inode137758334，完整性/外键正常、DB/WAL/SHM、构建/profile 已回收，两个本轮所有者 PID退出，4658/5769空闲、原4657/5768/Splash8000不变。无新工作树、不 push。组2本实施边界收口；下一步组3真实原件与材料回查、全局旧库存退出，随后组4统一界面与语言及整体验收；组2a实窗仍欠预交双稿失效样本，CP2/BUG-022未签收。
