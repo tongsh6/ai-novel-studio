@@ -1,6 +1,6 @@
 # B67：章节修订后的派生账面一致性
 
-- 状态：**todo（2026-12-09，恢复修订后跨章事实有效性的产品任务）**。作者改了旧章，新正文应决定哪些推断仍然成立，保留其他独立出处和作者裁决。当前入口见[修订后的有效依据](#修订后的有效依据)。旧账种的重算器与独立回放栈按 ADR-0037 退役。
+- 状态：**doing（2026-12-23，正文与独立来源真实纵切通过，独立冲突裁决与派生审读判据保留）**。作者改了旧章，新正文应决定哪些推断仍然成立，保留其他独立出处和作者裁决。当前入口见[修订后的有效依据](#修订后的有效依据)。旧账种的重算器与独立回放栈按 ADR-0037 退役。
 - 来源：修订后必须重新对齐连续性；现有增量记账以本次处理章更新最近出场/推进，缺少旧章修订和旧贡献失效的完整矩阵。本轮已有弧光账纯函数反例，尚未进行数据库或真实页面复现。
 - 上游：[VS-00F 原任务](VS-00F-five-ledgers-three-state.md)、[VS-00F 契约](../../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md)、[ADR-0026](../../docs/design/adr/ADR-0026-five-ledgers-three-state-reconciliation-v3.md)、[B28](B28-whole-chapter-revision.md)、[B30](B30-chapter-structure-maintenance.md)。本项负责派生值与有效来源的正确性；VS00F-TRACE 负责权威变更留痕，不能互相代签。
 
@@ -11,6 +11,8 @@
 首例在同一作品改一处有下游影响的正文。修订尚待采纳时沿用正式旧稿。采纳后，在第 3 章和第 10 章分别追问并继续写，核对模型后继请求中实际有效的来源及它写出的内容。旧版原文仍可作为历史查到，不能继续证明当前第 3 章的事。已有独立作者裁决如与新正文冲突，应让作者复核，保留决定及当时的依据。该判据既适用于按需重读，也适用于预先保存的摘要等派生材料。后者还须防止迟到的旧结果覆盖新版本。[愿景 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板) · [维护与裁决留痕](VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)
 
 2026-12-12 作者确认撤掉自动章摘要，以下摘要核查作为历史证据保留。后继请求复核实际选用的材料，旧页仅供回查。保持作者独立裁决，核对改稿后的有效依据与下游判断。旧候选的原版本核定见 [VS-00C §5](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md)。
+
+**2026-12-23 CP5 实窗专项通过（正文/独立出处范围）。** [原始验证及终态回执](VS00D-G-GAP-RECONCILIATION.md#p1-cp5-b67-c2f)：第一章旧稿删除暗门告知后，第二章独立告知和作者船票取舍保持；旧观察实际被标记历史，新旧稿哈希不同，独立第二章哈希不变。模型先按正式旧稿回答，采纳后回读两章改判第二章首知，第三章交付声明现行两章和原作者决定，旧版原文另经历史工具回读且不改变正式作品。现役 MaterialSource 与会话取材资格已满足本范围，无需恢复账本或增加新机制。其他实际冲突作者裁决、派生审读迟到结果的单独义务不凭该样本代签。
 
 **2026-12-11 P1 实际摘要版本核查（基线 `50561b2c`，仅取证）**：同一《雾渡》第一章真实多次修订与追加后，三份旧章摘要均为 SUPERSEDED，对应正文哈希 `4fbfc627…` / `228ca546…` / `39f9f7e6…`；当前章摘要 `392cff2d-6656-44e0-862d-ce5a47ecc5c9` ACCEPTED，`revision_base=617bce15fec104b0446cdbe70f8a32db57d0db1ddec561c7a4d011338c8f457b`，与实际当前已采纳第一章全文 SHA256 完全一致。第二章真实采纳后也生成当前 ACCEPTED 摘要，`revision_base=81fca3d3c7324f9816878a548923d629a901ddcb158379926103c4838cdad26f` 与该章实际正文一致。现 `ChapterSummaryMaintenance` 按当前 source_hash 读取整章、`ChapterSummaryRepo.replace_if_current` 条件落库、`ReadingProjectionRepo.chapter_projection` 按 source_hash 选现行摘要，当前样本的版本维护正确；此前「去世八日后抵达」旧摘要已非当前摘要，但当前自动摘要「父亲沈怀舟已下葬逾时」仍有语义偏差，后继模型回复还误称旧摘要未更新。本次第二章正文保持父亲尚待安葬，不能将模型表达直接认定为应用版本故障，也不能用哈希一致替代文学事实正确性。该 Run 仅实际读取结构，未直接重读第一章，未证明后继模型实际取得/使用当前摘要或跨章独立依据；B67 其余原义务不代签，按作者当前阶段裁决优先实际应用能力。证据见 P1 `artifacts/slice-verify/p1-scenes-20261210/chapter-two-created-adopted.json`（SHA256 `5ca169ad89c3e3a1fcacf7aa5031ea6753685bb80bd3cbd27dbf3e2dd93ffb2e`）。未修改生产代码、未专项优化模型或 Token。
 
