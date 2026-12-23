@@ -1,6 +1,6 @@
 # D6 按用途分模型：purpose→model 路由表与 route_hint 细化通道
 
-- 状态：done（2026-08-25）
+- 状态：历史完成（2026-08-25）；2026-12-24 随 ADR-0037 现役治理暂退役按旧角色分模型路由（见 [第14轮](VS00D-G-GAP-RECONCILIATION.md#p1-governance-round14)）。CP2 reasoning_effort 能力现役，不退役。
 - 类型：M5 狗粮产品债 D6 收口（`docs/design/notes/2026-08-25-m5-dogfood-observations.md` §3，新刀）
 - 启动日期：2026-08-25
 - 拍板（2026-08-25 用户「直接开①+③，目前的实现目标还是全局一个模型」）：落地路由机制
