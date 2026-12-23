@@ -3014,3 +3014,11 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - [ ] **BUG-027** 同一运行内补充「直接把现在这版完整稿交给我看」使实际内部试稿引用退出工具供给。真实《雾铃》内部多次修订并通过 read_delivery/v2 可读取，作者补充后 propose_prose 只允许 create、read_delivery 无 draft_ref；实际 reuse_draft 请求被 schema 拒绝，随后 read_delivery 的 draft_ref 被拒，误用 candidate_ref 又返回 candidate_revision_unavailable。模型最终直接创建并交稿，未写入正式作品；原样交付未核实。源码 SessionHistory.prose_exchanges 只取最后 user 消息之后的调用，故 steer 切断真实原内部稿资格；这不是本轮 v2 版本关系改动造成的新行为，且不因用户补充就证明旧稿应取得写权。待按真实作者目标保留读原文/原样交付与当前正式权限的边界核定最小修复，不为了特定模型做关键词解析或无条件恢复旧授权。暂不阻塞本轮现行机制退役核查。
 
 **下一步：统一研发数据库基线。** 隔离实际 schema 中现役16个 Ecto 实体 + 正文 FTS 与水位两张 SQL 实体（18个业务逻辑表）；5张先前空表与剩余11张旧追踪/摘要/五账及对账表均无现役生产路径，当前 schema 已收敛26个旧列。物理 schema 在干净基线中只保留实际消费者，保留现有位置唯一性、同书复合外键、FTS、作品提交维护和历史原件持久化。另核 canonical 表重复 work_id/workspace_id 与 Interaction 旧 workspace 命名（现在确有真实消费者，不是可直接删除的空字段），在基线内统一作品身份，不维持旧格式。历史 migration 由 Git 保留证据，现项目只需新建当前基线，产出与验证前核现有实际表/索引/约束及启动路径。实际 Dev/Stage 重建及真实作品数据归属仍单独确认；不擅自动真实数据或隐式执行。
+
+<a id="p1-clean-schema-20261223"></a>
+
+**2026-12-23 21:26 干净数据库基线与唯一作品身份（作者确认，限域完成）。** 基线 `3441ea26`；代码 `c340e346`（schema/identity）、`0d8b3935`（日志归属）。50条旧 migration 由 Git 保留，现役只保留一个空库初始化迁移；删去仅验证旧 ordinal 转换的两项旧迁移测试，保留实际位置/事务/同书约束的直接回归。16个 Ecto 实体 + 正文 FTS 与水位=18业务逻辑表（不计 Ecto、FTS内部表）。旧16表和此前明确退役字段不进入新库；canonical 两表、Interaction、RequestIR 与 scope 统一 work_id。诊断使用真实 work/session/turn/run/provider call 归属，非旧 Frame 或 Decision Trace。历史设计和未来能力恢复条件仍见 ADR-0037，不保留空表占位。
+
+- 作者授权本轮唯一隔离空库，实际 Ecto 初始迁移成功；非空同库再次执行同一初始化迁移明确拒绝，表结构及迁移记录不变。8个 app 共691项后端测试（14/64/27/134/41/53/319/39）通过，严格编译、格式及架构检查通过；隔离桌面前端构建成功。
+- Mac Tauri 实际本地 Splash：空书自然登记林舟，真实问答确认后正式人物1条；交第一章《雨夜送信》，实际确认后1卷1章1场1份正式正文；模型自主提出另一份局部纠字稿，真实舍弃后原正式稿保持，阅读模式显示第1章及239个有效字。这是产品链路与数据身份验证，不代签文学质量或其他CP。两轮19条交互、2个canonical run、36条canonical消息，匹配归属异常0；实际 Provider Gateway 和 LLM 日志具 work/session/turn/run/call 归属，无 workspace_id。证据保存在本轮隔离运行记录。
+- 已停止本轮原生及后端进程，唯一库 quick_check=ok、外键检查空、WAL checkpoint=[0,0,0]、无连接；临时库、WAL/SHM、构建目录及独立桌面 profile 全部回收。4658/5769释放；原4657/5768/8000的常驻 PID 保持。实际Dev/Stage未改、不迁移、不重启、不push。新基线不可直接用于已有库；实际重建需先确认真实作者数据的归属和保留方式。BUG-027仍按原记录跟踪。

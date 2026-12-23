@@ -54,7 +54,7 @@
 
 **2026-12-12 补充。** `a3ef06c5` 移除了 `ChapterSummaryMaintenance`、`ChapterSummaryRepo` 及采纳后的自动触发。原 M2 记录中的整章消费、源哈希与迟到摘要校验属于旧实现。当前按[实际版本和原文回查](contracts/VS-00C-creative-context-assembly-contract-pack.md#cp2--自动章摘要方案退役2026-12-12)，不以旧证据签收新队列。
 
-按作者 2026-12-06 批准的代码必要性收敛原则，以下未证明当前产品必要性或属于历史多代叠层的机制已退役（现有旧迁移暂存至统一基线收口；研发库可重建，不维持未发布历史协议兼容，真实作者内容独立保护）：
+按作者 2026-12-06 批准的代码必要性收敛原则，以下未证明当前产品必要性或属于历史多代叠层的机制已退役（旧迁移已由当前唯一空库基线替代，Git 保留历史；研发库可重建，不维持未发布历史协议兼容，真实作者内容独立保护）：
 
 - 静态契约快照与双语言 codegen 管线（`docs/design/contracts/model-interaction/`、`docs/design/schemas/`、Mix/Node codegen 与 `frontend/src/generated/`）。
 - Gen 1 / Gen 2 多层代理编排叠层（`DialogueFrame`/`MicroPlan`/`GateOrder`/`ExecutionOrchestrator`/`JudgmentProtocol`/`TurnExecutionService`/`DialoguePlanningService`/`AgentRunServer`/`CreativeProvider.Real`/`ProseQualityEvaluator`/`Toolbox`）。
@@ -72,4 +72,4 @@
 | 长篇剧情进展 | 当前章级工作设计、档案、真实正文、作品审阅、作者取舍 | 五本账和自动对账暂退，75章真实反例及原设计依据保留；若再次出现漂移，优先修现有证据化创作能力，再核是否需重建。 |
 | 原稿、会话 | 真实交付原件、明确直接上一稿、会话历史、实际作者回复 | 旧章摘要 hash 兼容、旧重议比较、独立库存、旧会话分支元数据已退出现役实现；若未来需要历史分支/显式对照，从真实原件、作者操作和明确身份重新设计，不按名称、时间或相同文字推断。 |
 
-数据库：全部现役实现完成核查后按当前架构收敛唯一干净基线，Dev/Stage 实际重建另在明确边界内实施。此表是设计/实现边界，不代签隔离数据库及真实桌面验收。
+数据库：当前唯一空库基线包含18张业务逻辑表（16个 Ecto 实体、正文 FTS/水位），旧16表不再创建；统一 `work_id`。新基线隔离实测、691项回归及真实桌面人物与章稿采纳、阅读通过，Dev/Stage 未迁移或重建，旧库不得隐式应用新基线。具体限域证据见[干净基线](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#p1-clean-schema-20261223)。

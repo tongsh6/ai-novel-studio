@@ -12,6 +12,6 @@ SQLite/Ecto 持久化层。只负责真实作品事实、作者交付及会话�
 - [WorkDecisionRepo](lib/novel_persistence/work_decision_repo.ex) / [WorkDecisionTranscript](lib/novel_persistence/work_decision_transcript.ex)：真实作者取舍；[WorkReviewQueue](lib/novel_persistence/work_review_queue.ex)、[ReviewFindings](lib/novel_persistence/review_findings.ex)：实际提交变化维护。
 - [WorkRepo](lib/novel_persistence/work_repo.ex) / [WorkSessionRepo](lib/novel_persistence/work_session_repo.ex)：作品、会话及历史读回。
 
-当前物理结构与旧机制的退出以 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 和 [任务治理记录](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md) 为准。早期迁移尚待统一整理为当前未发布基线；不维持旧运行时兼容，不能误删真实作者数据。旧决策/Provider/Agent 追踪表不再供现行执行使用。
+当前物理结构与旧机制的退出以 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 和 [任务治理记录](../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md) 为准。当前唯一建库基线 [20261223000002](priv/repo/migrations/20261223000002_initialize_current_schema.exs) 只初始化空库，含16个现役 Ecto 实体及正文 FTS/水位；作品身份统一 `work_id`。旧迁移留 Git 历史，不兼容旧物理库；非空库明确拒绝，Dev/Stage 数据归属与实际重建另行授权。旧决策/Provider/Agent 追踪表不再供现行执行使用。
 
 直接集成回归：[adoption_repository_test.exs](test/novel_persistence/adoption_repository_test.exs)、[prose_search_repo_test.exs](test/novel_persistence/prose_search_repo_test.exs)、[reading_slot_projection_test.exs](test/novel_persistence/reading_slot_projection_test.exs)、[structure_slot_store_test.exs](test/novel_persistence/structure_slot_store_test.exs)、[work_repo_test.exs](test/novel_persistence/work_repo_test.exs)。
