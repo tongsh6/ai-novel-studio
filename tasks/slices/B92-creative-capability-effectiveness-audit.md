@@ -1042,3 +1042,15 @@ Mac 主线 `0f6b744e`，已只读核对《神仙》的 1 个真实会话、29 �
 与原 CP5 的关系：本项根据作者最新真实创作反馈优先做设计及具体实现核定，CP5 原 B67/C2F 未验事项继续由原任务承接，不降门槛、不标已完。**2026-12-23 作者确认工作设计随稿保留并可跨轮回读，不自动入正式章纲。** 已进入首个实现：Application.ChapterWork 组织目标、现有 Outline 设计值、真实材料与工作设计回执；原 OutlineTool/ProseTool/AgentTools 适配不另建运行流程，ProseCreation 使用同源章目标，AdoptionRepository 复用实际交付记录回查已采纳稿件，ReadingProjectionService 独立历史读面不作为正式材料。下一步验证首稿未采纳、实际采纳及历史设计回读、跨轮续写和真实原生作者协作；尚不得标真实验收通过。
 
 **本轮局部验证（2026-12-23）**：Mac 严格编译、全仓 Elixir 格式检查、compile-connected 循环检查、现架构检查均通过；使用 mix run --no-start 执行完整 Domain 与结构/取材相关直接产品测试，共 73 项通过，未启动 Repo 或应用。新增加的 AdoptionService 集成反例（真实工具链准备 → 交稿 → 采纳 → 历史设计回读、正式章纲不被自动写入）已经编写，尚未运行。正式产品验收按原 Tauri 入口，以普通作者口吻验证一次整章创作和跨轮设计回查，不使用真实作者作品作为写入样本。须获本轮独立 1 个空白 SQLite 测试资源授权，禁止自动复制或改写常驻 dev 库，结束回收数据库及同源附属文件；本轮未新建数据库/工作树或启动模型。仅现主工作树。
+
+### 25.3 首个纵切真实 Mac 验收（2026-12-23）
+
+**结果：新章工作设计 → 整章交稿 → 作者采纳 → 新会话历史设计与正式正文回读，真实桌面已跑通。** 作者明确授权一份空白 SQLite（只含合成作品），未复制/打开常驻 dev 作品库作写入测试。实际 Tauri 原生窗口，隔离端口 4658/5769 与 profile；首次 Vite dev 窗口空白，改用真实前端静态构建的 preview 供同一原生 WebView 使用，不以浏览器或后端脚本代签。实际模型 Splash local/Q5-PLE8，tool_choice=auto；不做模型横评或强制指定工具。
+
+- 初版 12f31db9 的真实委托首轮共 4 次 propose_outline 工作设计尝试被拒绝（2 次 invalid_outline_structure、2 次 invalid_tool_arguments），实际参数混入正式候选 title、缺 used_materials，工具投影却将这些字段平放且 required=[]，显示“已完成”不等于实际成功；主动停止未形成稿、零正式章。应用缺口是同一接口表达了不同业务效果且声明与接受条件不一致，不推论模型能力不足。
+- 修复 5b45e06d：独立 prepare_chapter_work 只暴露 target、design、used_materials，均实际声明 required；propose_outline 仅承担正式大纲提案。两者复用现役 Application.ChapterWork、Outline 领域值和已供给材料资格，未增加数据库实体、固定流程或兼容分支。严格编译、架构、TypeScript 与前端构建通过；相关持久/应用 104 项测试通过，另复验真实作者改稿反例：设计/候选北门、手改采纳南门，正常读正文与历史设计分别返回对应内容，历史不形成正式正文读写凭据。随后针对实际 schema 的必填/互斥字段断言通过。
+- 同书尚无正式章、空新会话中输入与失败首轮相同自然委托：read_archive(structure) 后模型自主一次 prepare_chapter_work 成功（四场设计），下一次 propose_prose 引用真实 working_design_ref 并交付 artifact:art_mxzjbg5x_1n。候选正文 7,276 字符；未采用时正式章/稿均为 0。作者自然文字明确原样采用，apply_author_answer 真实 adopted，UI 显示已采纳。正式章《夜路》一条结构 Scene、一份 Draft.document，正文与候选逐字一致（SHA-256 cb337a0ec43ea46d598eba31879a656bf0f0bb7c4052f6a0b97b409d9f746d27）；summary 为 null、plan_direction 为 JSON null，工作设计随真实交付保留而不写正式章纲。文学四场不是四个数据库 Scene。
+- 再开独立新会话，自然询问该稿的原工作设计及正式正文出城方向。模型自主 read_chapter(chapter_seq=1,working_design_only=true)，返回真实同稿 artifact、原工作设计快照逐字段相等、4 场、source_refs=[] 且无 base_hash；随后按常规 read_chapter 分页 offset=0/6000，同一 base_hash、两页正文完整拼接与正式稿逐字一致（7,276）。实际回复区分历史工作设计与已采用正文，正确核对北门；未写新章或正式规划。此次桌面设计与正文在出城事实一致，不能代签不同来源冲突；北/南门差异由上述直接持久化集成测试证明。
+- 有效证据：artifacts/slice-verify/b92-chapter-work-20261223-01/llm-calls.jsonl、app-events.jsonl、canonical-messages.jsonl、evidence.json、resource-cleanup.json（仅合成验收原件，不含数据库副本）。本轮唯一主库已实际回收，WAL/SHM/journal 不存在；独立 profile、临时静态构建与日志目录均移除，4658/5769 无监听；作者原 4657/5768 进程仍原 PID。仅主工作树，未动真实作品、未推送。
+
+**后续边界：** 该首个闭环通过，不等于全部 B92/CP5 完成，也不以篇幅或场数声称文学质量提高。仍需核实已有多条物理 Scene 的整章替换/局部改稿时实际结构保留、显式合并与跨章连续创作。未执行这些实际场景，不作推断、不补造场或自动迁移。真实桌面中失败工具曾显示为“已完成”，其他工具通用反馈是否误导需独立核因，沿现有运行反馈职责跟踪，不在本批扩建新流程。
