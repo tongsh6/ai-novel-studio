@@ -416,26 +416,29 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
   end
 
-  describe "purpose model routing (D6)" do
-    test "用途路由必须同时决定真实 HTTP model 与运行记录" do
-      capture_strata_wire(model: "global-model", purpose_models: %{writer: "writer-model"})
+  describe "current model routing" do
+    test "主会话与内部工具消费同一全局模型且运行记录匹配真实 HTTP model" do
+      capture_strata_wire(model: "global-model")
 
-      assert {:ok, %{provider_run: run}} =
-               Gateway.execute(
-                 TestRequestIR.selected(routing_tool_ir()),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :strata,
-                 purpose: :writer
-               )
+      for purpose <- [:conversation, :tool] do
+        assert {:ok, %{provider_run: run}} =
+                 Gateway.execute(
+                   TestRequestIR.selected(routing_tool_ir()),
+                   nil,
+                   InferenceParams.new(),
+                   provider: :strata,
+                   purpose: purpose
+                 )
 
-      assert_receive {:routing_wire_body, body}
-      assert body.model == "writer-model"
-      assert run.model == body.model
+        assert_receive {:routing_wire_body, body}
+        assert body.model == "global-model"
+        assert run.model == body.model
+        assert run.purpose == purpose
+      end
     end
 
-    test "显式 model 优先于用途路由并进入真实 HTTP body" do
-      capture_strata_wire(model: "global-model", purpose_models: %{writer: "writer-model"})
+    test "显式 model 覆盖默认模型并进入真实 HTTP body" do
+      capture_strata_wire(model: "global-model")
 
       assert {:ok, %{provider_run: run}} =
                Gateway.execute(
@@ -443,32 +446,11 @@ defmodule NovelAgent.Provider.GatewayTest do
                  "explicit-model",
                  InferenceParams.new(),
                  provider: :strata,
-                 purpose: :writer
+                 purpose: :conversation
                )
 
       assert_receive {:routing_wire_body, body}
       assert body.model == "explicit-model"
-      assert run.model == body.model
-    end
-
-    test "route_hint 优先于粗粒度 purpose 且与真实请求一致" do
-      capture_strata_wire(
-        model: "global-model",
-        purpose_models: %{writer: "writer-model", fact_inventory: "inventory-model"}
-      )
-
-      assert {:ok, %{provider_run: run}} =
-               Gateway.execute(
-                 TestRequestIR.selected(routing_tool_ir()),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :strata,
-                 purpose: :writer,
-                 route_hint: :fact_inventory
-               )
-
-      assert_receive {:routing_wire_body, body}
-      assert body.model == "inventory-model"
       assert run.model == body.model
     end
 
@@ -481,104 +463,20 @@ defmodule NovelAgent.Provider.GatewayTest do
                  nil,
                  InferenceParams.new(),
                  provider: :strata,
-                 purpose: :writer
+                 purpose: :conversation
                )
 
       assert_receive {:routing_wire_body, body}
       refute Map.has_key?(body, :model)
     end
 
-    test "purpose hit routes to the configured model while others follow the global default" do
-      RuntimeConfig.put_provider_config(:stub, purpose_models: %{writer: "m-d6-writer"})
-
-      assert {:ok, %{provider_run: %{model: "m-d6-writer"}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :writer
-               )
-
-      assert {:ok, %{provider_run: %{model: model}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :conversation
-               )
-
-      refute model == "m-d6-writer"
-    end
-
-    test "route_hint takes precedence over the coarse purpose key" do
-      RuntimeConfig.put_provider_config(:stub,
-        purpose_models: %{writer: "m-d6-writer", fact_inventory: "m-d6-inventory"}
-      )
-
-      assert {:ok, %{provider_run: %{model: "m-d6-inventory"}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :tool,
-                 route_hint: :fact_inventory
-               )
-    end
-
-    test "explicit model argument still wins over the routing table" do
-      RuntimeConfig.put_provider_config(:stub, purpose_models: %{writer: "m-d6-writer"})
-
-      assert {:ok, %{provider_run: %{model: "m-explicit"}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 "m-explicit",
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :writer
-               )
-    end
-
-    test "empty table and unrouted purposes follow the global default untouched" do
-      assert {:ok, %{provider_run: %{model: unrouted}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :writer
-               )
-
-      RuntimeConfig.put_provider_config(:stub, purpose_models: %{evaluator: "m-d6-eval"})
-
-      assert {:ok, %{provider_run: %{model: ^unrouted}}} =
-               Gateway.execute(
-                 TestRequestIR.selected(op_ir("d6 route")),
-                 nil,
-                 InferenceParams.new(),
-                 provider: :stub,
-                 purpose: :writer
-               )
-    end
-
-    test "configure_provider normalizes purpose_models with whitelist and trims" do
+    test "现役配置不再接受旧角色模型表" do
       assert {:ok, %{provider: :stub}} =
                Gateway.configure_provider(%{
                  "provider" => "stub",
-                 "purpose_models" => %{
-                   "writer" => " m-d6-writer ",
-                   "planner" => "",
-                   "bogus" => "m-x"
-                 }
+                 "purpose_models" => %{"writer" => "old-model"}
                })
 
-      assert RuntimeConfig.provider_config(:stub)[:purpose_models] == %{writer: "m-d6-writer"}
-    end
-
-    test "configure_provider without purpose_models keeps the config free of the key" do
-      assert {:ok, %{provider: :stub}} = Gateway.configure_provider(%{"provider" => "stub"})
       refute Keyword.has_key?(RuntimeConfig.provider_config(:stub), :purpose_models)
     end
   end

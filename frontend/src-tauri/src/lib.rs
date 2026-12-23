@@ -43,8 +43,6 @@ struct ModelProviderPreference {
     thinking: Option<String>,
     #[serde(default)]
     reasoning_effort: Option<String>,
-    #[serde(default)]
-    purpose_models: HashMap<String, String>,
 }
 
 /// Provider API keys，存放在与 preferences.json 同目录、但独立的受限文件里。
@@ -83,7 +81,6 @@ struct ModelProviderPreferenceStatus {
     endpoint: Option<String>,
     thinking: Option<String>,
     reasoning_effort: Option<String>,
-    purpose_models: HashMap<String, String>,
     api_key_configured: bool,
 }
 
@@ -738,7 +735,6 @@ fn settings_with_key_state(
                 endpoint: stored.endpoint,
                 thinking: stored.thinking,
                 reasoning_effort: stored.reasoning_effort,
-                purpose_models: stored.purpose_models,
                 api_key_configured: provider_secret_present(secrets, provider),
             },
         );
@@ -1602,10 +1598,19 @@ mod tests {
             value["model_provider"]["providers"]["splash"]["reasoning_effort"],
             "high"
         );
+        // Unknown settings are preserved by the generic atomic patch, but
+        // retired role overrides no longer enter the typed runtime settings.
         assert_eq!(
             value["model_provider"]["providers"]["splash"]["purpose_models"],
             original["model_provider"]["providers"]["splash"]["purpose_models"]
         );
+        let preferences = read_preferences_at(&path).unwrap();
+        let settings =
+            settings_with_key_state(&preferences.model_provider, &ProviderSecrets::default());
+        let runtime = serde_json::to_value(settings).unwrap();
+        assert!(runtime["providers"]["splash"]
+            .get("purpose_models")
+            .is_none());
         assert_eq!(
             value["model_provider"]["providers"]["splash"]["model"],
             "new-model"

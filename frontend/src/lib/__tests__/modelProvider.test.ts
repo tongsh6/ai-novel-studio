@@ -253,7 +253,6 @@ describe("model provider API client", () => {
         deepseek: {
           thinking: "enabled",
           reasoning_effort: "high",
-          purpose_models: { writer: "writer-model" },
         },
       },
     };
@@ -271,7 +270,6 @@ describe("model provider API client", () => {
             api_key: "synthetic-key",
             thinking: "enabled",
             reasoning_effort: "high",
-            purpose_models: { writer: "writer-model" },
           });
           return Promise.resolve({
             ok: true,
@@ -350,7 +348,6 @@ describe("model provider API client", () => {
           model: "deepseek-v4-pro",
           endpoint: "https://api.deepseek.com",
           thinking: "enabled",
-          purpose_models: { writer: " m-writer ", bogus: "x", evaluator: "  " },
           api_key_configured: true,
         },
       },
@@ -383,7 +380,6 @@ describe("model provider API client", () => {
         endpoint: "https://api.deepseek.com",
         api_key: "fixture-key",
         thinking: "enabled",
-        purpose_models: { writer: "m-writer" },
       }),
     ]);
   });
@@ -464,12 +460,11 @@ describe("model provider API client", () => {
         clear_api_key: false,
         thinking: "enabled",
         reasoning_effort: "medium",
-        purpose_models: null,
       },
     ]);
   });
 
-  it("sends whitelisted per-purpose model overrides and drops unknown or empty entries", async () => {
+  it("sends only current provider settings, without a role-model table", async () => {
     const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
@@ -481,18 +476,9 @@ describe("model provider API client", () => {
         });
       }),
     );
-
-    await configureProvider({
-      provider: "lmstudio",
-      model: "m-global",
-      purposeModels: {
-        writer: " m-writer ",
-        planner: "",
-        bogus: "m-x",
-      },
-    });
-
-    expect(bodies[0].purpose_models).toEqual({ writer: "m-writer" });
+    await configureProvider({ provider: "lmstudio", model: "m-global" });
+    expect(bodies[0]).not.toHaveProperty("purpose_models");
+    expect(bodies[0].model).toBe("m-global");
   });
 
   it("tests provider config without requiring a save first", async () => {
