@@ -122,4 +122,22 @@ defmodule NovelApplication.AuthorVisible.Presenter do
 
   def error_message(_reason),
     do: "本轮创作未能完成。你可以在当前会话继续讨论。"
+
+  @doc "终态与已办结的作者决定分开表达；失败不撤销实际回执。"
+  def stopped_message(reason, receipts) do
+    adopted = Enum.count(receipts, &(&1["action_status"] == "adopted"))
+    discarded = Enum.count(receipts, &(&1["action_status"] == "discarded"))
+
+    effects =
+      [
+        if(adopted > 0, do: "已正式采纳 #{adopted} 份交付"),
+        if(discarded > 0, do: "已舍弃 #{discarded} 份交付")
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    case effects do
+      [] -> error_message(reason)
+      _ -> Enum.join(effects, "，") <> "。这些决定已生效，无需重复操作。\n\n" <> error_message(reason)
+    end
+  end
 end

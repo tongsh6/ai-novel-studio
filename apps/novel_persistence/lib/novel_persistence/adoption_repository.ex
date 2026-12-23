@@ -667,6 +667,17 @@ defmodule NovelPersistence.AdoptionRepository do
   defp dialogue_committed_effects(content),
     do: Map.get(content, "committed_candidate_effects", %{})
 
+  @doc "读取指定作者输入已办理的交付回执，不从模型自述或候选状态推断。"
+  def dialogue_receipts(work, session, submission) do
+    case InteractionRepo.author_submission({work, session}, submission) do
+      %Interaction{content: content} ->
+        content |> dialogue_committed_effects() |> Map.values() |> Enum.map(& &1["receipt"])
+
+      _ ->
+        []
+    end
+  end
+
   @doc "核实当前作者输入是否已经实际采纳指定交付，不从候选状态或旧会话推断。"
   def dialogue_adopted?(work, session, submission, id, source_turn) do
     with %Interaction{content: content} <-

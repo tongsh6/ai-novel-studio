@@ -2395,6 +2395,77 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert next["payload"]["body"] == continuation
   end
 
+  test "同轮采纳已生效后遇到无进展停止，终态如实保留采纳效果", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.AdoptionRepository
+
+    body = "沈砚收好了旧信。"
+    text = "我引用的第一章可以正式采纳。接下来核对书稿概况。"
+
+    {row, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(initial_prose_fixture(work.id, "旧信", body), :source_tool_result_ref, "call:prose")
+      )
+
+    id = action["target_ref"]
+    ref = "artifact:" <> id
+    material = %{"candidate_ref" => ref, "source_turn_ref" => row.turn_id, "read_only" => false}
+    {:ok, steps} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      step = Agent.get_and_update(steps, fn n -> {n + 1, n + 1} end)
+
+      call =
+        if step == 1 do
+          %{
+            id: "accept-before-stop",
+            name: "apply_author_answer",
+            arguments: %{
+              "author_input_ref" => ir.run.goal["source_ref"],
+              "artifact_ref" => ref,
+              "action_type" => "accept",
+              "decision_quote" => text
+            }
+          }
+        else
+          if step == 2 do
+            last = List.last(RequestIR.Observation.visible_observations(ir))
+            assert last.content["action_status"] == "adopted"
+            assert last.content["target_artifact_ref"] == id
+          end
+
+          %{id: "read-repeat-#{step}", name: "read_archive", arguments: %{"facet" => "profile"}}
+        end
+
+      assert step <= 5
+      {:ok, %{content: "", tool_calls: [call]}}
+    end)
+
+    assert {:ok, result} = run_turn(%{work_id: work.id, text: text, material: material})
+    Agent.stop(steps)
+
+    assert result.turn_result["status"] == "failed"
+    assert get_in(result.turn_result, ["agent_run", "transition_reason", "code"]) == "no_progress"
+    assert result.turn_result["assistant_message"]["text"] =~ "已正式采纳 1 份交付"
+    assert result.turn_result["assistant_message"]["text"] =~ "无需重复操作"
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
+    assert [_] = ReadingProjectionService.chapter_directory(work.id)
+
+    assert Enum.find(AdoptionRepository.inbox(work.id).deliveries, &(&1["artifact_id"] == id))[
+             "outcome"
+           ] == "accepted"
+
+    await_idle({work.id, result.session_id})
+    Stub.set_handler(fn _ -> {:error, %{type: :provider_internal}} end)
+
+    assert {:ok, next} =
+             run_turn(%{work_id: work.id, session_id: result.session_id, text: "再核对概况"})
+
+    assert next.turn_result["status"] == "failed"
+    refute next.turn_result["assistant_message"]["text"] =~ "已正式采纳"
+  end
+
   test "正文底稿版本传错时如实拒绝，重读正确原件后才交局部修订", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.AdoptionRepository

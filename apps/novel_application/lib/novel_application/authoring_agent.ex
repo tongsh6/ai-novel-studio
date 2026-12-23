@@ -1614,7 +1614,7 @@ defmodule NovelApplication.AuthoringAgent do
     do: finish_compaction(state, "cancelled", "cancelled")
 
   defp finalize_cancelled(state, reason) do
-    text = Presenter.error_message(reason)
+    text = stopped_message(state, reason)
 
     turn_result =
       build_turn_result(state, %{
@@ -1645,7 +1645,7 @@ defmodule NovelApplication.AuthoringAgent do
       reason: inspect(reason)
     })
 
-    text = Presenter.error_message(reason)
+    text = stopped_message(state, reason)
 
     turn_result =
       build_turn_result(state, %{
@@ -1655,6 +1655,23 @@ defmodule NovelApplication.AuthoringAgent do
       })
 
     persist_transition(state, turn_result, messages, :run_failed, text, reason, preceding)
+  end
+
+  defp stopped_message(state, reason) do
+    receipts =
+      case state.goal_source_ref do
+        "author_input:" <> submission ->
+          NovelPersistence.AdoptionRepository.dialogue_receipts(
+            state.work_id,
+            state.session_id,
+            submission
+          )
+
+        _ ->
+          []
+      end
+
+    Presenter.stopped_message(reason, receipts)
   end
 
   # ── Helpers ───────────────────────────────────────────────────
