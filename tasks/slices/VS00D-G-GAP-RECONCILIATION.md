@@ -2880,3 +2880,11 @@ B 用同一库 inode/同一隔离 profile、实际新后端和新 Tauri 进程�
 测试构造迁至实际原件、作者输入和正式回执（delivery_decision_fixture）；大纲/目录、设定、人物、概况、正文事务及重试、失效选择、跨会话来源、回滚和已完成旧写入口拒绝保留直接验证。实际数据库触发器仍验证回滚；局部改稿与排版使用真实原稿办理。第一次广泛回归发现此前无工作概况来源的合成输入仍期望正式询问；修正为无资格拒绝，并保留真实工作概况端到端确认测试。最终 452 项通过（41 domain、55 persistence、317 application、39 web）；严格 dev/test 编译、格式、架构、diff check、前端实际构建通过。没有将旧入口的错误回执冒充正式裁决成功。
 
 真实 Mac Tauri + Splash local/Q5-PLE8：从空合成作品自然请拟「陈禾」小传，只交稿不问确认、不入档；原生「查看原稿」中无单独确认或写入按钮，人物0。随后作者自然明确「就按现在这版原样写入正式人物档案」，实际同一 `art_mxzw4o89_u` 只执行一次，唯一实际作者输入 `author_input:message_e4936ba7-ca79-42b5-9dfa-aeafb2fa9c55` 与原稿及回执绑定；正式人物1，原稿 payload 和正式摘要逐字一致，只有一份原件、一次回执，无确认题和新稿，两次 Run 均 completed。旧「尚未采用/已采纳/候选」仍可见，组4按已定契约退役，不把本组写入通过当成 BUG-022 完成。实际证据 `artifacts/slice-verify/unified-delivery-retirement-20261223-01/`：before-confirm、before-reader-ax、after-confirm、after-confirm-ax、真实请求日志、resource-cleanup。唯一获批库 inode137758334，完整性/外键正常、DB/WAL/SHM、构建/profile 已回收，两个本轮所有者 PID退出，4658/5769空闲、原4657/5768/Splash8000不变。无新工作树、不 push。组2本实施边界收口；下一步组3真实原件与材料回查、全局旧库存退出，随后组4统一界面与语言及整体验收；组2a实窗仍欠预交双稿失效样本，CP2/BUG-022未签收。
+
+<a id="p1-unified-delivery-history"></a>
+
+**2026-12-23 组3 统一交付原件查阅与历史检索（代码 `bb3cb95e`）。** 统一 read_delivery/v1 按需查找历史交付、定点读取六类原件及本轮内部草稿；旧 read_archive(pending) 和 read_prose_candidate 不再作为活跃入口，不留兼容别名。复用 WorkSessionService.search_hits、实际交付身份与分页，检索仅定位、不产生原件读取或写入授权；旧全书候选库存不再供应给模型。已定原件仍可按原始身份、内容、来源与真实处置回查，不获得当前写入资格；明确读取未定原件后须以实际作者输入或题项授权，并在共同事务复核资格。真实修改及结构化手改来源继续沿既有材料和版本。会话整理识别新只读工具、保留作者原话和已经提交的决定。
+
+517项后端回归通过（64 common、41 domain、55 persistence、318 application、39 web）；首次两项失败分别为旧全书库存测试遗留、现有只读整理白名单未包含新工具，改成逐份真实读取、纳入现有整理契约后均通过。实际跨作品隔离、检索不能直接授权、原件读回后真实作者事务、暂缓重提与整理回读均保留断言。严格编译、架构、格式、前端实际构建、diff check 通过。
+
+真实 Mac Tauri + Splash local/Q5-PLE8：合成作品默认会话交付月出雾灯原稿，作者自然确认后正式入档；新会话另拟日落、灭灯后可走石桥的雾灯设定，实际标题为「世界观与设定稿」，不入档。第三新会话自然请求比较，实际 read_delivery(query=雾灯) 命中两项且 source_refs=[]，分别按真实 artifact:art_mxzxv1ut_f 与 artifact:art_mxzxw5uy_p0 定点读取，两份实际 payload、来源会话和交付回合逐一与存储原件匹配，状态 accepted/pending 正确；三次工具均成功，最终答复原文及区分一致，无新交付或写入，正式规则仍只有第一份。实际证据 `artifacts/slice-verify/unified-delivery-history-20261223-01/`（actual-history-facts、final-ax、实际请求响应、resource-cleanup）。唯一获批库 inode137763356，完整性/外键/日志检查点正常，DB/WAL/SHM、临时构建与 profile 回收，73115/73162 退出、4658/5769 空闲、原4657/5768/Splash8000保持。无新工作树、不 push。组3限域收口；第四组清退旧候选库存界面、死动作及文案，实窗仍出现「尚未采用」「已采纳」和模型称「待决定」等遗留词，需连同提示、工具描述核查。CP2/BUG-022 未签收、组2a预交双稿失效桌面差额仍保留。
