@@ -48,6 +48,7 @@ defmodule NovelPersistence.Schemas.WorkSession do
     |> validate_required([:work_id, :title, :status, :last_opened_at])
     |> validate_length(:title, min: 1, max: 200)
     |> validate_inclusion(:status, @statuses)
+    |> unique_constraint(:work_id, name: :work_sessions_one_active_per_work_uq)
   end
 
   defp put_default_last_opened_at(changeset) do

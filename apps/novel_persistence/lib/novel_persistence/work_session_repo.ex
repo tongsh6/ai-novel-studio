@@ -25,63 +25,82 @@ defmodule NovelPersistence.WorkSessionRepo do
 
   @spec create_active(map()) :: {:ok, WorkSession.t()} | {:error, term()}
   def create_active(attrs) when is_map(attrs) do
+    Repo.transaction(fn -> create_active_in_transaction(attrs) end, mode: :immediate)
+  end
+
+  defp create_active_in_transaction(attrs) do
     work_id = attrs[:work_id] || attrs["work_id"]
     now = DateTime.utc_now()
+    exit_active(work_id, now)
 
-    Repo.transaction(fn ->
-      from(s in WorkSession, where: s.work_id == ^work_id and s.status == "ACTIVE")
-      |> Repo.update_all(set: [status: "EXITED", updated_at: now])
+    merged =
+      attrs
+      |> Map.put(:status, "ACTIVE")
+      |> Map.put(:last_opened_at, now)
 
-      merged =
-        attrs
-        |> Map.put(:status, "ACTIVE")
-        |> Map.put(:last_opened_at, now)
-
-      case create(merged) do
-        {:ok, session} -> session
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+    case create(merged) do
+      {:ok, session} -> session
+      {:error, reason} -> Repo.rollback(reason)
+    end
   end
 
   @spec ensure_active_for_work(String.t()) :: {:ok, WorkSession.t()} | {:error, term()}
   def ensure_active_for_work(work_id) when is_binary(work_id) do
-    case WorkSession
-         |> where([s], s.work_id == ^work_id and s.status == "ACTIVE")
-         |> order_by([s], desc: s.last_opened_at, desc: s.updated_at, desc: s.inserted_at)
-         |> limit(1)
-         |> Repo.one() do
-      %WorkSession{} = session -> {:ok, session}
-      nil -> create_active(%{work_id: work_id, title: "默认会话"})
-    end
+    Repo.transaction(
+      fn ->
+        case Repo.one(
+               from(s in WorkSession, where: s.work_id == ^work_id and s.status == "ACTIVE")
+             ) do
+          %WorkSession{} = session -> session
+          nil -> create_active_in_transaction(%{work_id: work_id, title: "默认会话"})
+        end
+      end,
+      mode: :immediate
+    )
   end
 
   @spec activate(String.t(), String.t()) ::
           {:ok, WorkSession.t()}
           | {:error, :session_not_found | :cannot_activate_archived_session | term()}
   def activate(work_id, session_id) when is_binary(work_id) and is_binary(session_id) do
-    case get_by_work(work_id, session_id) do
-      nil ->
-        {:error, :session_not_found}
+    Repo.transaction(
+      fn ->
+        case get_by_work(work_id, session_id) do
+          nil ->
+            Repo.rollback(:session_not_found)
 
-      %WorkSession{status: @archived_status} ->
-        {:error, :cannot_activate_archived_session}
+          %WorkSession{status: @archived_status} ->
+            Repo.rollback(:cannot_activate_archived_session)
 
-      %WorkSession{} = session ->
-        now = DateTime.utc_now()
+          %WorkSession{status: "ACTIVE"} = session ->
+            now = DateTime.utc_now()
 
-        Repo.transaction(fn ->
-          from(s in WorkSession, where: s.work_id == ^work_id and s.status == "ACTIVE")
-          |> Repo.update_all(set: [status: "EXITED", updated_at: now])
+            case session
+                 |> Ecto.Changeset.change(last_opened_at: now, updated_at: now)
+                 |> Repo.update() do
+              {:ok, updated} -> updated
+              {:error, reason} -> Repo.rollback(reason)
+            end
 
-          {:ok, updated} =
-            session
-            |> Ecto.Changeset.change(status: "ACTIVE", last_opened_at: now, updated_at: now)
-            |> Repo.update()
+          %WorkSession{} = session ->
+            now = DateTime.utc_now()
+            exit_active(work_id, now)
 
-          updated
-        end)
-    end
+            case session
+                 |> Ecto.Changeset.change(status: "ACTIVE", last_opened_at: now, updated_at: now)
+                 |> Repo.update() do
+              {:ok, updated} -> updated
+              {:error, reason} -> Repo.rollback(reason)
+            end
+        end
+      end,
+      mode: :immediate
+    )
+  end
+
+  defp exit_active(work_id, now) do
+    from(s in WorkSession, where: s.work_id == ^work_id and s.status == "ACTIVE")
+    |> Repo.update_all(set: [status: "EXITED", updated_at: now])
   end
 
   @spec list_by_work(String.t(), keyword()) :: [WorkSession.t()]

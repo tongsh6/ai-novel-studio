@@ -23,13 +23,29 @@ defmodule NovelPersistence.AuthoringSessionLog do
 
     Repo.transaction(
       fn ->
-        # The session may have been exited while the owner was measuring.
-        # Recheck only at the actual write boundary, in the same transaction.
-        if manual? do
-          case Repo.get(WorkSession, session_id) do
-            %WorkSession{status: "ACTIVE"} -> :ok
-            _ -> Repo.rollback(:session_read_only)
-          end
+        # Recheck the real owner inside the same write transaction.
+        session = Repo.one(WorkSession.scoped(work_id, session_id))
+        if is_nil(session), do: Repo.rollback(:session_scope_mismatch)
+
+        # Manual compaction of an exited session is not admitted; an in-flight
+        # authoring run may still close its own history when the author switches.
+        if manual? and session.status != "ACTIVE", do: Repo.rollback(:session_read_only)
+
+        segment = Repo.get(AuthoringRunSegment, run_id)
+
+        case segment do
+          nil ->
+            :ok
+
+          %AuthoringRunSegment{
+            work_id: ^work_id,
+            session_id: ^session_id,
+            parent_turn_ref: ^parent_turn_ref
+          } ->
+            :ok
+
+          _ ->
+            Repo.rollback(:run_scope_mismatch)
         end
 
         existing_max =
@@ -74,7 +90,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
         first_seq = if inserted != [], do: hd(inserted).sequence, else: nil
         last_seq = if inserted != [], do: List.last(inserted).sequence, else: nil
 
-        case Repo.get(AuthoringRunSegment, run_id) do
+        case segment do
           nil ->
             %AuthoringRunSegment{}
             |> AuthoringRunSegment.changeset(%{

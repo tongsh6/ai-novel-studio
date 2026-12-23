@@ -37,6 +37,7 @@ defmodule NovelPersistence.Schemas.Draft do
     end)
     |> validate_inclusion(:status, formal_or_superseded())
     |> validate_formal_status()
+    |> unique_constraint([:work_id, :scene_id], name: :drafts_one_current_per_scene_uq)
     |> optimistic_lock(:revision)
   end
 

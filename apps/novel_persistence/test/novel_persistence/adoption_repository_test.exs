@@ -1017,7 +1017,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
   test "authoring session log appends canonical messages in session order" do
     {:ok, work} = WorkRepo.create(%{title: "历史测试"})
-    session_id = Ecto.UUID.generate()
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    session_id = session.id
 
     assert {:ok, 2} =
              AuthoringSessionLog.append_messages(
@@ -1049,7 +1050,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
   test "material records retain the original tool time within the selected work and sessions" do
     {:ok, work} = WorkRepo.create(%{title: "取材"})
-    session = Ecto.UUID.generate()
+    {:ok, active} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    session = active.id
     run = Ecto.UUID.generate()
     scope = %{work_id: work.id, session_id: session, run_id: run, parent_turn_ref: "turn"}
 

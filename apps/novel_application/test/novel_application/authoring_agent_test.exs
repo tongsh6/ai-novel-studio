@@ -7923,24 +7923,31 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, chapter} = ReadingProjectionService.chapter_content(id, work.id)
     [scene] = chapter.scenes
 
-    %NovelPersistence.Schemas.Draft{}
-    |> NovelPersistence.Schemas.Draft.changeset(%{
-      work_id: work.id,
-      scene_id: scene.id,
-      revision: 2,
-      status: "EDITED_ACCEPTED",
-      document: NovelDomain.ProseDocument.from_text("夜潮渐退。\n天色暗了。\n沈砚把旧信收进口袋。")
-    })
-    |> Repo.insert!()
+    Repo.get!(NovelPersistence.Schemas.Draft, scene.draft_id)
+    |> NovelPersistence.Schemas.Draft.supersede_changeset()
+    |> Repo.update!()
+
+    replacement =
+      %NovelPersistence.Schemas.Draft{}
+      |> NovelPersistence.Schemas.Draft.changeset(%{
+        work_id: work.id,
+        scene_id: scene.id,
+        revision: 3,
+        status: "EDITED_ACCEPTED",
+        document: NovelDomain.ProseDocument.from_text("夜潮渐退。\n天色暗了。\n沈砚把旧信收进口袋。")
+      })
+      |> Repo.insert!()
 
     assert {:ok, [retained]} = WorkArchiveService.character_passages(work.id)
     assert retained["quote"] == row["quote"] and retained["source_hash"] != row["source_hash"]
 
+    replacement |> NovelPersistence.Schemas.Draft.supersede_changeset() |> Repo.update!()
+
     %NovelPersistence.Schemas.Draft{}
     |> NovelPersistence.Schemas.Draft.changeset(%{
       work_id: work.id,
       scene_id: scene.id,
-      revision: 3,
+      revision: 5,
       status: "EDITED_ACCEPTED",
       document: NovelDomain.ProseDocument.from_text("夜潮渐退。\n沈砚没接那封信。")
     })

@@ -269,7 +269,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert fresh.chapter_id == chapter.id
     end
 
-    test "同 scene 多 revision 只索引最高 accepted revision" do
+    test "同 scene 正式稿换版只索引当前正文，已替代版本不参与" do
       %{id: work_id, volume_id: volume_id} = seed_work()
       %{scene: scene} = seed_chapter(work_id, volume_id, "第01章", @prose_01)
       insert_draft(work_id, scene.id, "重写后的正文：他把账单折成了纸船。", AdoptionStatus.accepted(), 2)
@@ -441,6 +441,26 @@ defmodule NovelPersistence.ProseSearchRepoTest do
   end
 
   defp insert_draft(work_id, scene_id, content, status, revision) do
+    # 测试使用与正式版本替换相同的状态边界，不能靠制造多个现役稿测试查询回读。
+    import Ecto.Query
+
+    current =
+      Repo.one(
+        from(d in Draft,
+          where:
+            d.work_id == ^work_id and d.scene_id == ^scene_id and
+              d.status in ["ACCEPTED", "EDITED_ACCEPTED"]
+        )
+      )
+
+    revision =
+      if current do
+        replaced = current |> Draft.supersede_changeset() |> Repo.update!()
+        max(revision, replaced.revision + 1)
+      else
+        revision
+      end
+
     %Draft{}
     |> Draft.changeset(%{
       work_id: work_id,
