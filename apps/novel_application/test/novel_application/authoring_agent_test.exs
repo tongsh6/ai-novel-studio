@@ -923,6 +923,24 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, _} = run_turn(%{work_id: work.id, text: "先问我风停没停。"})
+
+    for _ <- 1..3 do
+      assert_receive {:agent_event,
+                      %{
+                        event_type: "tool_completed",
+                        summary: "本次未完成：向作者确认",
+                        payload: %{tool: "ask_author", observation_status: "unavailable"}
+                      }}
+    end
+
+    assert_receive {:agent_event,
+                    %{
+                      event_type: "tool_completed",
+                      summary: "已取得结果：向作者确认",
+                      payload: %{tool: "ask_author", observation_status: "ok"}
+                    }}
+
+    refute_receive {:agent_event, %{event_type: "tool_completed", summary: "已完成：向作者确认"}}, 10
     assert_receive {:before_correction, ir}
     assert Enum.any?(ir.messages, fn m -> Enum.any?(m.blocks, &(&1[:raw_arguments] == raw)) end)
 

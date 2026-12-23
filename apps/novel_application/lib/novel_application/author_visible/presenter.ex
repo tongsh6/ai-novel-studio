@@ -42,6 +42,14 @@ defmodule NovelApplication.AuthorVisible.Presenter do
 
   def tool_label(_code), do: Display.fallback(:tool)
 
+  @doc "工具已返回不等于执行成功或正式写入。只依据实际观察状态呈现。"
+  def tool_result_message(label, "ok"), do: "已取得结果：#{label}"
+  def tool_result_message(label, "partial"), do: "已取得部分结果：#{label}"
+  def tool_result_message(label, "truncated"), do: "结果有省略：#{label}"
+  def tool_result_message(label, "unavailable"), do: "本次未完成：#{label}"
+  def tool_result_message(label, "stale"), do: "结果已失效，需重新核对：#{label}"
+  def tool_result_message(label, _), do: "结果尚未确认：#{label}"
+
   # System notices describe the actual interruption or known service error.
   # Provider message/details remain diagnostic data, never author-facing copy.
   @spec error_message(term()) :: String.t()

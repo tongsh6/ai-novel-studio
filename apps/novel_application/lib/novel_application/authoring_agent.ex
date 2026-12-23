@@ -1309,7 +1309,18 @@ defmodule NovelApplication.AuthoringAgent do
           broadcast(state.work_id, {:work_decisions_changed, state.work_id})
         end
 
-        acc_state = emit_event(acc_state, :tool_completed, "已完成：#{label}", %{tool: tc.name})
+        block = RequestIR.Observation.block(tc.call_id, tool_out.observation)
+
+        acc_state =
+          emit_event(
+            acc_state,
+            :tool_completed,
+            Presenter.tool_result_message(label, block.status),
+            %{
+              tool: tc.name,
+              observation_status: block.status
+            }
+          )
 
         acc_state =
           if tool_out[:preview_only], do: %{acc_state | preview_only: true}, else: acc_state
@@ -1328,7 +1339,6 @@ defmodule NovelApplication.AuthoringAgent do
             acc_state
           end
 
-        block = RequestIR.Observation.block(tc.call_id, tool_out.observation)
         next_arts = arts ++ List.wrap(tool_out.artifact)
         next_qs = qs ++ List.wrap(tool_out.question)
         settled = Map.get(tool_out, :resolutions, [])

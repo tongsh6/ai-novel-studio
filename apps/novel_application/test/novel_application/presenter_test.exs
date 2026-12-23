@@ -3,6 +3,16 @@ defmodule NovelApplication.AuthorVisible.PresenterTest do
 
   alias NovelApplication.AuthorVisible.Presenter
 
+  test "工具返回只按实际观察状态呈现，不将拒绝、部分或失效结果当作完成" do
+    label = "交付作品结构"
+    assert Presenter.tool_result_message(label, "ok") == "已取得结果：交付作品结构"
+    assert Presenter.tool_result_message(label, "unavailable") == "本次未完成：交付作品结构"
+    assert Presenter.tool_result_message(label, "partial") == "已取得部分结果：交付作品结构"
+    assert Presenter.tool_result_message(label, "truncated") == "结果有省略：交付作品结构"
+    assert Presenter.tool_result_message(label, "stale") == "结果已失效，需重新核对：交付作品结构"
+    assert Presenter.tool_result_message(label, nil) == "结果尚未确认：交付作品结构"
+  end
+
   test "实际执行退出不冒充模型连接故障，也不推断作者关窗" do
     assert Presenter.error_message({:execution_exit, :shutdown}) ==
              "本轮创作已中断，尚未完成。你可以在当前会话继续讨论。"

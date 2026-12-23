@@ -92,6 +92,18 @@ function render(
 const count = (html: string) => (html.match(/唯一来源回复/g) ?? []).length;
 
 describe("ConversationTimeline source handoff", () => {
+  it("展示真实工具返回的未完成反馈，不替换成成功或本轮创作失败", () => {
+    const latestActivity = {
+      ...event(1, "tool_completed", {
+        tool: "propose_structure",
+        observation_status: "unavailable",
+      }),
+      summary: "本次未完成：交付作品结构",
+    };
+    const html = render([], [latestActivity], { latestActivity });
+    expect(html).toContain("本次未完成：交付作品结构");
+    expect(html).not.toContain("已完成：交付作品结构");
+  });
   it("当前问答区已接管的问题不在对话里重复铺开，历史记录仍能回查", () => {
     const item = row("provider", "船家是否改期？");
     Object.assign(item.turnResult!, {
