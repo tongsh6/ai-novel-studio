@@ -16,7 +16,7 @@ defmodule NovelApplication.StoryTimeTool do
       array(
         object(
           %{
-            "observation_ref" => string("真实 read_chapter/read_prose_candidate 观察身份"),
+            "observation_ref" => string("真实 read_chapter/read_delivery 观察身份"),
             "segment_refs" => array(string("本观察实际完整 text 段 ref"), 1)
           },
           ~w(observation_ref segment_refs)
@@ -260,7 +260,7 @@ defmodule NovelApplication.StoryTimeTool do
           if(content["reachable"] == false, do: "detached_prose", else: "formal_prose")}
 
   defp prose_source(%{
-         "tool" => "read_prose_candidate",
+         "tool" => "read_delivery",
          "candidate_ref" => "artifact:" <> id = ref
        })
        when id != "",

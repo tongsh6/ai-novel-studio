@@ -87,21 +87,30 @@ defmodule NovelApplication.QuestionInput do
     from_reads =
       for %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}} <-
             RequestIR.Observation.usable_observations(request),
-          facet in ["pending", "later"],
+          facet == "later",
           is_list(facts),
           fact <- facts,
           "artifact:" <> _ = ref <- materials(facet, fact),
           ref not in resolved,
           do: ref
 
-    spec(Enum.uniq(from_receipts ++ from_reads), can_wait)
-  end
+    from_originals =
+      for %{
+            content: %{
+              "tool" => "read_delivery",
+              "candidate_ref" => "artifact:" <> _ = ref,
+              "decision_state" => "pending",
+              "source_session_id" => session,
+              "source_turn_ref" => turn
+            }
+          } <-
+            RequestIR.Observation.usable_observations(request),
+          is_binary(session) and is_binary(turn),
+          ref not in resolved,
+          do: ref
 
-  defp materials("pending", %{
-         "ref" => ref,
-         "data" => %{"source_session_id" => _, "source_turn_ref" => _}
-       }),
-       do: [ref]
+    spec(Enum.uniq(from_receipts ++ from_reads ++ from_originals), can_wait)
+  end
 
   defp materials("later", %{"data" => %{"material_refs" => refs}}) when is_list(refs), do: refs
   defp materials(_, _), do: []

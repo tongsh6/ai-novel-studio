@@ -52,7 +52,7 @@ defmodule NovelApplication.StoryTimeToolTest do
       )
 
     b =
-      read("read_prose_candidate", "second", "artifact:two", "v2", %{
+      read("read_delivery", "second", "artifact:two", "v2", %{
         "candidate_ref" => "artifact:two",
         "material_kind" => "pending_prose",
         "segments" => [%{"kind" => "text", "ref" => "t1", "text" => "又过两周，拟将布包送出。"}]

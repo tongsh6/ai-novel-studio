@@ -938,10 +938,10 @@ defmodule NovelApplication.StructureToolTest do
         [
           RequestIR.message(:assistant, :model, [
             RequestIR.tool_call_block(
-              "read_prose_candidate",
+              "read_delivery",
               %{"candidate_ref" => "artifact:pending"},
               "candidate-read",
-              "read_prose_candidate/v3"
+              "read_delivery/v1"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [

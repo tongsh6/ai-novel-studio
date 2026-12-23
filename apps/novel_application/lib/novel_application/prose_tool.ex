@@ -149,7 +149,7 @@ defmodule NovelApplication.ProseTool do
            "material_kind" => "internal_prose",
            "draft_ref" => ref,
            "summary" =>
-             "已内部试写，尚未交稿。可用 read_prose_candidate 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
+             "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
          }
        }}
     end
@@ -223,7 +223,7 @@ defmodule NovelApplication.ProseTool do
          versions: RequestIR.Observation.version_binding(call_id, hash),
          content:
            Map.merge(content, %{
-             "tool" => "read_prose_candidate",
+             "tool" => "read_delivery",
              "material_kind" => "internal_prose_page",
              "draft_ref" => ref,
              "summary" => "本次内部稿，尚未交付。只用 reuse_draft 沿这份稿子修改或交付。"
@@ -232,13 +232,8 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def read_candidate(args, call_id, context) do
-    with true <-
-           Map.keys(args) -- ["candidate_ref", "candidate_base_hash", "offset"] == [] ||
-             {:error, :invalid_prose_input},
-         {:ok, entry} <-
-           DraftDiscussion.candidate(context, args["candidate_ref"], args["candidate_base_hash"]),
-         {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
+  def read_original(entry, args, call_id, context) do
+    with {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
       {:ok, DraftDiscussion.annotate(observation, context[:material_reference], entry)}
     end
   end
@@ -256,8 +251,14 @@ defmodule NovelApplication.ProseTool do
          versions: RequestIR.Observation.version_binding(call_id, version),
          content:
            Map.merge(content, %{
-             "tool" => "read_prose_candidate",
+             "tool" => "read_delivery",
              "candidate_ref" => ref,
+             "decision_state" =>
+               if(entry["pending"] == false,
+                 do: entry["outcome"] || "historical",
+                 else: "pending"
+               ),
+             "artifact_type" => entry["artifact_type"],
              "chapter_title" => entry["payload"]["chapter_title"],
              "working_design" =>
                if(offset == 0, do: entry["payload"]["working_design"], else: nil),
@@ -408,7 +409,7 @@ defmodule NovelApplication.ProseTool do
       %{
         status: status,
         content: %{
-          "tool" => "read_prose_candidate",
+          "tool" => "read_delivery",
           "candidate_ref" => ^ref,
           "base_hash" => ^hash,
           "source_session_id" => session,
@@ -778,7 +779,7 @@ defmodule NovelApplication.ProseTool do
   def error_message(:trial_unavailable), do: "本次没有可复核的这份内部稿。按当前委托、底稿和材料重新准备。"
 
   def error_message(:trial_read_required),
-    do: "先用 read_prose_candidate 的 draft_ref 读取这份内部稿的对应段落，再用 reuse_draft 修改。"
+    do: "先用 read_delivery 的 draft_ref 读取这份内部稿的对应段落，再用 reuse_draft 修改。"
 
   def error_message(:wrong_review_base), do: "修改须使用作者选定的 candidate_ref，先读对应原稿，再修订候选。"
 
@@ -847,16 +848,16 @@ defmodule NovelApplication.ProseTool do
   def error_message(:chapter_not_empty), do: "该章已有场位置，请重读章节，核对实际场和正文。"
 
   def error_message(:invalid_prose_target),
-    do: "请按实际目录或 read_chapter 回执选择当前目标。要修改待确认稿，先 read_prose_candidate。"
+    do: "请按实际目录或 read_chapter 回执选择当前目标。要修改待确认稿，先 read_delivery。"
 
   def error_message(:candidate_revision_unavailable),
     do: "未找到当前可修订的普通待采纳正文。已裁决稿按正式正文或新方案处理；结构化替换项不是普通正文候选。"
 
   def error_message(:stale_candidate_base),
-    do: "未能核实所指候选正文版本。请重新读取 read_prose_candidate，核对作者所指底稿及实际版本后再提交。"
+    do: "未能核实所指候选正文版本。请重新读取 read_delivery，核对作者所指底稿及实际版本后再提交。"
 
   def error_message(:candidate_read_required),
-    do: "请先在本轮 read_prose_candidate 读取确切候选和实际选段；整稿替换须读全同一版本。"
+    do: "请先在本轮 read_delivery 读取确切候选和实际选段；整稿替换须读全同一版本。"
 
   def error_message(:candidate_revision_no_change), do: "此次修订没有改变候选正文。"
 

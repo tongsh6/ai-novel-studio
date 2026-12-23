@@ -1027,7 +1027,7 @@ defmodule NovelApplication.AuthoringAgent do
 
   defp adoption_discussion_effect("prose_base_changed"),
     do:
-      "原稿所依据的正文版本与当前章不匹配，作者要求重新讨论。按需用 read_prose_candidate 对照原稿、read_chapter 核对当前正式章。如要另拟可采纳方案，须基于当前正式章；修订原候选仍沿用旧版本。重议未授权写入。"
+      "原稿所依据的正文版本与当前章不匹配，作者要求重新讨论。按需用 read_delivery 对照原稿、read_chapter 核对当前正式章。如要另拟可采纳方案，须基于当前正式章；修订原候选仍沿用旧版本。重议未授权写入。"
 
   defp adoption_discussion_effect("character_revision_target_changed"),
     do:
@@ -1038,18 +1038,18 @@ defmodule NovelApplication.AuthoringAgent do
       "这份稿件实际采用的取舍已调整或撤销。保留原稿，按 candidate_ref 查原稿和取材依据，通过 read_archive 的 decisions 对照当前有效项。结合作者意图讨论是否另拟，未执行采纳。"
 
   defp adoption_discussion_effect("work_profile_review_required"),
-    do:
-      "原作品概况或全书规划的版本已变化或无法核定，旧稿不能直接采纳。请从 read_archive 的 pending 读取原稿，对照 profile 当前概况讨论，未获得新的写入授权。"
+    do: "原作品概况或全书规划的版本已变化或无法核定，旧稿不能直接采纳。请用 read_delivery 读取原稿，对照 profile 当前概况讨论，未获得新的写入授权。"
 
   defp adoption_discussion_effect("setting_revision_target_changed"),
     do: "这份替换稿的目标已变化，未写入作品。按 candidate_ref 读取原件，核对当前有效规则，与作者讨论。旧稿保留，不能用旧目标覆盖新规则。"
 
   defp adoption_discussion_effect("setting_category_required"),
-    do: "旧设定的入档类别未明确，未写入作品。按 candidate_ref 从 pending 读取原件，与作者厘清用途。保留原文和未定之处，只有明确提出新方案后才能由作者另行采纳。"
+    do:
+      "旧设定的入档类别未明确，未写入作品。按 candidate_ref 用 read_delivery 读取原件，与作者厘清用途。保留原文和未定之处，只有明确提出新方案后才能由作者另行采纳。"
 
   defp adoption_discussion_effect("candidate_execution_unqualified"),
     do:
-      "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_archive 的 pending 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
+      "该人物或设定候选没有当前直接执行资格，作者要求重新讨论。用 read_delivery 和实际 candidate_ref 定点读取原件，按需求证当前正式事实；原候选不是正式文学依据，不自动采纳或舍弃，不把已成立事实重复物化为新决策。"
 
   defp start_execution(state) do
     owner = self()

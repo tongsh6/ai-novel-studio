@@ -24,7 +24,7 @@ defmodule NovelApplication.WorkArchiveService do
     @later,
     @passages,
     @decisions
-    | ~w(profile structure chapters characters foreshadowing rules stats outline pending)
+    | ~w(profile structure chapters characters foreshadowing rules stats outline)
   ]
   @asset_facets ~w(characters rules foreshadowing)
 
@@ -133,11 +133,6 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
-  defp pending_candidates(work_id) do
-    AdoptionRepository.inbox(work_id).deliveries
-    |> Enum.filter(& &1["pending"])
-  end
-
   @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
   def read(work_id, facet, offset \\ 0)
@@ -183,13 +178,6 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, items} <- WorkDecisionRepo.selected(work_id, target),
          {:ok, page} <- fact_page(Enum.map(items, &WorkDecision.material/1), offset) do
       {:ok, Map.merge(page, %{facet: @decisions, work_id: work_id, target_ref: target})}
-    end
-  end
-
-  def read(work_id, "pending", offset, "artifact:" <> id = target_ref) when id != "" do
-    with {:ok, candidate} <- AdoptionRepository.pending_creative_candidate(work_id, id),
-         {:ok, page} <- pending_detail_page(candidate, offset) do
-      {:ok, Map.merge(page, %{facet: "pending", work_id: work_id, target_ref: target_ref})}
     end
   end
 
@@ -277,10 +265,6 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, page} <- read(work_id, @decisions, 0, target), do: {:ok, page.source_version}
   end
 
-  def source_version(work_id, "pending", "artifact:" <> _ = target_ref) do
-    with {:ok, page} <- read(work_id, "pending", 0, target_ref), do: {:ok, page.source_version}
-  end
-
   def source_version(work_id, facet, nil), do: source_version(work_id, facet)
 
   @doc "只读当前档案快照的确定性版本，与实际读取使用同一来源。"
@@ -339,11 +323,6 @@ defmodule NovelApplication.WorkArchiveService do
         else
           {:error, :work_not_found}
         end
-
-      "pending" ->
-        if match?(%{id: ^work_id}, profile(work_id)),
-          do: {:ok, pending_entries(pending_candidates(work_id))},
-          else: {:error, :work_not_found}
 
       other ->
         {:error, {:unknown_facet, other, @facets}}
@@ -471,9 +450,21 @@ defmodule NovelApplication.WorkArchiveService do
     }
   end
 
-  @doc "Page the original pending structured idea, explicitly not a canon material."
-  def pending_detail_page(candidate, offset) do
-    fact_page([fact("artifact:" <> candidate["artifact_id"], pending_data(candidate))], offset)
+  @doc "Read one structured delivery, including its exact historical disposition and actual edits."
+  def delivery_detail(work_id, "artifact:" <> id, offset) when id != "" do
+    with {:ok, entry} <- AdoptionRepository.delivery_original(work_id, id),
+         do: delivery_detail_page(entry, offset)
+  end
+
+  def delivery_detail_page(entry, offset) do
+    data =
+      entry
+      |> Map.take(
+        ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields edited_profile_fields edit_author_input_refs edited_content formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source)
+      )
+      |> pending_data()
+
+    fact_page([fact("artifact:" <> entry["artifact_id"], data)], offset)
   end
 
   # 与采纳事务共用收件箱核定的重议事实，动作及操作身份留在服务端。
@@ -487,32 +478,5 @@ defmodule NovelApplication.WorkArchiveService do
       nil -> data
       review -> Map.put(data, "discussion_reason", review["discussion_reason"])
     end
-  end
-
-  @doc "The work-wide pending directory in inbox delivery order; preserve actual candidate identity, not full payload."
-  def pending_entries(entries) do
-    entries
-    |> Enum.sort_by(&if(is_binary(&1["discussion_only_reason"]), do: 1, else: 0))
-    |> Enum.map(fn candidate ->
-      payload = candidate["payload"] || %{}
-      ref = "artifact:" <> candidate["artifact_id"]
-
-      data =
-        candidate
-        |> pending_data()
-        |> Map.take(
-          ~w(artifact_type pending outcome title draft_number source_session_id source_turn_ref source_delivered_at discussion_reason changed_scopes discussion_only_reason revision_source discussion_source comparison_source)
-        )
-        |> Map.merge(%{
-          "decision_group_ref" => candidate["decision_group_ref"] || ref,
-          "chapter_seq_at_proposal" =>
-            if(payload["chapter_seq_complete"] == true, do: payload["chapter_seq"]),
-          "chapter_title" => payload["chapter_title"],
-          "scene_title" => payload["scene_title"],
-          "mode" => payload["mode"]
-        })
-
-      fact(ref, data)
-    end)
   end
 end

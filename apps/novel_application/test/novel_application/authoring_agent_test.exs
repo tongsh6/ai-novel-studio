@@ -2441,7 +2441,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "retry" ->
           assert last.status == "ok", inspect(last.content)
-          assert last.content["summary"] =~ "read_prose_candidate"
+          assert last.content["summary"] =~ "read_delivery"
           assert [%{content: %{"artifact_id" => _}}] = SessionHistory.proposal_receipts(ir)
           {:ok, %{content: "请读这一稿。", tool_calls: []}}
       end
@@ -3156,7 +3156,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       case last && last.call_id do
         nil ->
-          call.("read", "read_prose_candidate", %{"candidate_ref" => ref})
+          call.("read", "read_delivery", %{"candidate_ref" => ref})
 
         "read" ->
           assert last.content["base_hash"] == hash
@@ -3167,7 +3167,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert last.content["error_code"] == "stale_candidate_base"
 
           assert last.content["summary"] ==
-                   "未能核实所指候选正文版本。请重新读取 read_prose_candidate，核对作者所指底稿及实际版本后再提交。"
+                   "未能核实所指候选正文版本。请重新读取 read_delivery，核对作者所指底稿及实际版本后再提交。"
 
           assert [] == SessionHistory.proposal_receipts(ir)
 
@@ -3175,7 +3175,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
 
           assert first["payload"]["body"] == original
-          call.("reread", "read_prose_candidate", %{"candidate_ref" => ref})
+          call.("reread", "read_delivery", %{"candidate_ref" => ref})
 
         "reread" ->
           assert last.content["base_hash"] == hash
@@ -3231,7 +3231,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       case last && last.call_id do
         nil ->
-          call.("original", "read_prose_candidate", %{"candidate_ref" => ref})
+          call.("original", "read_delivery", %{"candidate_ref" => ref})
 
         "original" ->
           call.("first", "propose_prose", %{
@@ -3255,7 +3255,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    )
 
           assert before["payload"]["body"] == original
-          call.("reread", "read_prose_candidate", %{"draft_ref" => draft})
+          call.("reread", "read_delivery", %{"draft_ref" => draft})
 
         "reread" ->
           assert last.status == "ok", inspect(last.content)
@@ -3386,7 +3386,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "body", name: "read_prose_candidate", arguments: %{"candidate_ref" => ref}}
+               %{id: "body", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
              ]
            }}
       end
@@ -3441,35 +3441,43 @@ defmodule NovelApplication.AuthoringAgentTest do
     goal = "问我采用哪一稿。"
     question = "秤这一章，采用哪一稿？"
 
-    ask = fn facet, link ->
+    ask = fn mode, link ->
       Stub.set_handler(fn ir ->
-        if "inspect" in RequestIR.call_ids(ir.messages) do
-          ask_spec = Enum.find(ir.tools, &(&1.name == "ask_author"))
+        call_ids = RequestIR.call_ids(ir.messages)
 
-          expected =
-            if facet == "pending", do: ["artifact:" <> separate["target_ref"] | refs], else: refs
+        reads =
+          if mode == "delivery" do
+            Enum.with_index(refs, fn ref, i ->
+              %{id: "inspect-#{i}", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
+            end)
+          else
+            [%{id: "inspect", name: "read_archive", arguments: %{"facet" => mode}}]
+          end
 
-          assert Enum.sort(ask_spec.input_schema["properties"]["material_refs"]["items"]["enum"]) ==
-                   Enum.sort(expected)
+        case Enum.find(reads, &(&1.id not in call_ids)) do
+          nil ->
+            ask_spec = Enum.find(ir.tools, &(&1.name == "ask_author"))
 
-          ask =
-            ask_call("choose", question)
-            |> update_in([:arguments], &Map.merge(&1, link))
-            |> put_in([:arguments, "material_refs"], refs)
-            |> put_in([:arguments, "confirmation_mode"], "choose_one")
+            assert Enum.sort(
+                     ask_spec.input_schema["properties"]["material_refs"]["items"]["enum"]
+                   ) ==
+                     Enum.sort(refs)
 
-          {:ok, %{content: "", tool_calls: [immediate(ask, "finish")]}}
-        else
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [%{id: "inspect", name: "read_archive", arguments: %{"facet" => facet}}]
-           }}
+            ask =
+              ask_call("choose", question)
+              |> update_in([:arguments], &Map.merge(&1, link))
+              |> put_in([:arguments, "material_refs"], refs)
+              |> put_in([:arguments, "confirmation_mode"], "choose_one")
+
+            {:ok, %{content: "", tool_calls: [immediate(ask, "finish")]}}
+
+          read ->
+            {:ok, %{content: "", tool_calls: [read]}}
         end
       end)
     end
 
-    ask.("pending", %{"material_refs" => refs})
+    ask.("delivery", %{"material_refs" => refs})
     assert {:ok, first_run} = AuthoringAgent.start_turn(%{work_id: work.id, text: goal})
     scope = {work.id, first_run.session_id}
 
@@ -3605,7 +3613,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "check", name: "read_archive", arguments: %{"facet" => "pending"}}
+               %{id: "check", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
              ]
            }}
 
@@ -4056,7 +4064,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       :material_only ->
         assert result.content["error_code"] == "question_effect_not_offered"
         assert snapshot.main_outline == %{}
-        assert {:ok, _} = WorkArchiveService.read(work.id, "pending", 0, ref)
+        assert {:ok, _} = WorkArchiveService.delivery_detail(work.id, ref, 0)
 
       :offer ->
         assert result.content["action_status"] == "adopted"
@@ -4621,7 +4629,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           )
 
         "first-draft" in ids ->
-          call.("read-edited", "read_prose_candidate", %{"candidate_ref" => ref})
+          call.("read-edited", "read_delivery", %{"candidate_ref" => ref})
 
         "locate" in ids ->
           call.(
@@ -4809,7 +4817,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert ReadingProjectionService.chapter_directory(work.id) == []
             assert Jason.encode!(ir.messages) =~ "candidate_version_required"
             selection = if from_main, do: %{}, else: %{"candidate_base_hash" => hash}
-            call.("read", "read_prose_candidate", Map.put(selection, "candidate_ref", ref))
+            call.("read", "read_delivery", Map.put(selection, "candidate_ref", ref))
 
           target == :follow_up and "delivery" in ids and
               ir.run.goal["source_ref"] != "author_input:decision" ->
@@ -5383,7 +5391,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   defp occupied_profile(work, b) do
     [ref] = b["material_refs"]
-    assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work.id, "pending", 0, ref)
+    assert {:ok, %{facts: [fact]}} = WorkArchiveService.delivery_detail(work.id, ref, 0)
     payload = fact["data"]["payload"]
     assert %{"ref" => "character:" <> _} = payload["profile_for"]
 
@@ -5456,8 +5464,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       else
         call = %{
           id: "earlier-profile",
-          name: "read_archive",
-          arguments: %{"facet" => "pending", "target_ref" => ref}
+          name: "read_delivery",
+          arguments: %{"candidate_ref" => ref}
         }
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -5496,8 +5504,8 @@ defmodule NovelApplication.AuthoringAgentTest do
             [
               %{
                 id: "reread",
-                name: "read_archive",
-                arguments: %{"facet" => "pending", "target_ref" => second}
+                name: "read_delivery",
+                arguments: %{"candidate_ref" => second}
               }
             ]
 
@@ -5600,9 +5608,9 @@ defmodule NovelApplication.AuthoringAgentTest do
                        do: ref
                      )
 
-            reader = Enum.find(ir.tools, &(&1.name == "read_prose_candidate"))
+            reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
 
-            refute reader.input_schema["properties"]["candidate_ref"]["description"] =~
+            assert reader.input_schema["properties"]["candidate_ref"]["description"] =~
                      receipt.artifact_ref
 
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
@@ -5648,7 +5656,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           3 when mode in [:excerpt, :read_only] ->
             assert ir.run.goal["text"] == goal
             [draft] = SessionHistory.proposal_receipts(ir)
-            reader = Enum.find(ir.tools, &(&1.name == "read_prose_candidate"))
+            reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
 
             assert reader.input_schema["properties"]["candidate_ref"]["description"] =~
                      draft.artifact_ref
@@ -5659,7 +5667,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             [
               %{
                 id: "read-excerpt",
-                name: "read_prose_candidate",
+                name: "read_delivery",
                 arguments: %{"candidate_ref" => draft.artifact_ref}
               }
             ]
@@ -7281,7 +7289,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     accepted = Enum.find(pending, &(&1["payload"] == plan))
     other = Enum.find(pending, &(&1["payload"]["planned_volumes"] == 2))
     ref = "artifact:" <> other["artifact_id"]
-    assert {:ok, before} = WorkArchiveService.read(work.id, "pending", 0, ref)
+    assert {:ok, before} = WorkArchiveService.delivery_detail(work.id, ref, 0)
     [%{"data" => initial}] = before.facts
 
     refute Map.has_key?(initial, "available_actions")
@@ -7328,7 +7336,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
 
-    assert {:ok, current} = WorkArchiveService.read(work.id, "pending", 0, ref)
+    assert {:ok, current} = WorkArchiveService.delivery_detail(work.id, ref, 0)
 
     assert [%{"data" => %{"payload" => %{"planned_volumes" => 2}} = data}] = current.facts
 
@@ -7336,7 +7344,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert data["discussion_reason"] == "work_profile_review_required"
     refute current.source_version == before.source_version
 
-    assert {:ok, %{facts: [%{"data" => data}]}} = WorkArchiveService.read(work.id, "pending")
+    assert {:ok, %{facts: [%{"data" => data}]}} =
+             WorkArchiveService.delivery_detail(work.id, ref, 0)
+
     refute Map.has_key?(data, "available_actions")
   end
 
@@ -7769,7 +7779,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert other.id != res.session_id
 
     assert %{observation: %{status: "ok"} = page} =
-             AgentTools.execute("read_prose_candidate", args, "compare", context)
+             AgentTools.execute("read_delivery", args, "compare", context)
 
     assert page.content["source_session_id"] == res.session_id
     assert page.content["material_kind"] == "pending_prose_changes"
@@ -7784,7 +7794,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, ^version} = NovelApplication.MaterialSource.version(work.id, source)
 
     assert %{observation: %{status: "unavailable"}} =
-             AgentTools.execute("read_prose_candidate", args, "foreign", %{
+             AgentTools.execute("read_delivery", args, "foreign", %{
                work_id: Ecto.UUID.generate()
              })
 
@@ -7795,8 +7805,12 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:error, _} = NovelApplication.MaterialSource.version(work.id, source)
 
-    assert %{observation: %{status: "unavailable"}} =
-             AgentTools.execute("read_prose_candidate", args, "after-decision", context)
+    assert %{observation: %{status: "ok"} = historical} =
+             AgentTools.execute("read_delivery", args, "after-decision", context)
+
+    assert historical.content["decision_state"] == "discarded"
+    assert historical.content["facts"] == page.content["facts"]
+    assert NovelApplication.MaterialSource.key(historical) == nil
 
     assert {:ok, %{content: ^original}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)

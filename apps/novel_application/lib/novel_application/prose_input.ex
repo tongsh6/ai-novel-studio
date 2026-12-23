@@ -116,10 +116,11 @@ defmodule NovelApplication.ProseInput do
             content: %{"tool" => tool, "base_hash" => hash, "segments" => [_ | _]} = c
           } = obs <- observations,
           status in ["ok", "partial"] and is_binary(hash),
-          tool in ["read_chapter", "read_prose_candidate"],
+          tool in ["read_chapter", "read_delivery"],
           tool != "read_chapter" or is_nil(selected) or c["chapter_id"] == selected,
           c["mode"] != "format_only" and is_nil(c["draft_ref"]),
-          tool == "read_chapter" or Observation.source_version(obs) == hash,
+          tool == "read_chapter" or
+            (c["decision_state"] == "pending" and Observation.source_version(obs) == hash),
           do: c
 
     pages
@@ -130,7 +131,7 @@ defmodule NovelApplication.ProseInput do
       full = complete?(group, total)
 
       case tool do
-        "read_prose_candidate" ->
+        "read_delivery" ->
           if full,
             do: ~w(revise_candidate_segments replace_candidate),
             else: ["revise_candidate_segments"]
@@ -197,8 +198,8 @@ defmodule NovelApplication.ProseInput do
       "chapter_id" => string("仅用于修改已有正文，复制 read_chapter 返回的 chapter_id。"),
       "target" => creation_target_schema(targets),
       "base_hash" => string("已有章必须复制本次 read_chapter 的 base_hash；同候选新建章时省略。"),
-      "candidate_ref" => string("read_prose_candidate 返回的实际 artifact:ref；不是拟建章场。"),
-      "candidate_base_hash" => string("复制本轮 read_prose_candidate 返回的 base_hash。"),
+      "candidate_ref" => string("read_delivery 返回的实际 artifact:ref；不是拟建章场。"),
+      "candidate_base_hash" => string("复制本轮 read_delivery 返回的 base_hash。"),
       "used_materials" => CreativeMaterialBasis.selection_schema(),
       "body" => string("创建、追加、单正文场的整章或整份候选替换的正文。"),
       "scene_replacements" => %{
@@ -287,7 +288,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v16",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_prose_candidate。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供已采纳版本，不能代替草稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           "写一整章可以先用 prepare_chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>
@@ -349,7 +350,7 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
-  @target_help "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_prose_candidate 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+  @target_help "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_delivery 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
 
   @doc "只有原章写作缺底稿时才指向该章。未采纳稿和内部试稿有各自的读取入口。"
   def target_help(%{"mode" => mode}, _, _)
@@ -535,45 +536,63 @@ defmodule NovelApplication.ProseInput do
   end
 
   # 只列实际窗口中的交付。历史关系用于找稿，不能当作作者已指定某稿。
-  defp candidate_hint([]), do: "实际 artifact:ref。其他稿件查 pending。"
+  defp candidate_hint([]), do: "实际 artifact:ref，从对话交付或历史记录定位。"
 
   defp candidate_hint(receipts) do
     entries =
       Enum.map_join(receipts, "、", fn %{artifact_ref: ref, content: content} ->
         chapter = if seq = content["chapter_seq"], do: "第#{seq}章 ", else: ""
         origin = get_in(content, ["revision_of", "artifact_ref"])
-        chapter <> ref <> if(origin, do: "（修自#{origin}）", else: "")
+        subject = content["title"] || content["artifact_type"] || ""
+        chapter <> subject <> " " <> ref <> if(origin, do: "（修自#{origin}）", else: "")
       end)
 
-    "本会话的正文交稿记录（仅定位，非选定）：" <> entries <> "。其他稿件查 pending。"
+    "本会话的交稿记录（仅定位，非选定）：" <> entries <> "。可按实际历史交付身份查阅。"
   end
 
   def candidate_read_spec(receipts \\ [], drafts \\ []) do
     properties = %{
       "candidate_ref" => string(candidate_hint(receipts)),
       "candidate_base_hash" => string("有手改时按作者所指版本取原文或手改，使用该版本的哈希。"),
-      "offset" => %{"type" => "integer", "minimum" => 0}
+      "offset" => %{"type" => "integer", "minimum" => 0},
+      "query" => %{
+        "type" => "string",
+        "minLength" => 1,
+        "maxLength" => 160,
+        "description" => "只按已知名称或文本查找本书实际历史交付；结果仅定位，须再定点读取。"
+      }
     }
 
-    schema =
+    properties =
       if drafts == [] do
-        object(properties, ["candidate_ref"])
-      else
         properties
-        |> Map.put("draft_ref", %{
+      else
+        Map.put(properties, "draft_ref", %{
           "type" => "string",
           "enum" => drafts,
-          "description" => "读本次内部试稿的合成正文。与已交稿的 candidate_ref 二选一。"
+          "description" => "读本次内部试稿的合成正文。"
         })
-        |> object([])
-        |> Map.put("oneOf", [%{"required" => ["candidate_ref"]}, %{"required" => ["draft_ref"]}])
       end
 
+    selectors =
+      [
+        {"candidate_ref", ~w(candidate_ref candidate_base_hash offset)},
+        {"query", ~w(query offset)}
+      ] ++
+        if(drafts == [], do: [], else: [{"draft_ref", ~w(draft_ref offset)}])
+
+    choices =
+      Enum.map(selectors, fn {selector, fields} ->
+        object(Map.take(properties, fields), [selector])
+      end)
+
+    schema = object(properties, []) |> Map.put("oneOf", choices)
+
     %{
-      name: "read_prose_candidate",
-      schema_version: "read_prose_candidate/v5",
+      name: "read_delivery",
+      schema_version: "read_delivery/v1",
       description:
-        "只读正文稿。用交稿回执或 pending 的正文 artifact:ref 读原件。大纲等非正文原件用 read_archive 的 pending 定点读取。修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读，候选均未写入正式稿。",
+        "按需定位或只读实际交付原稿及内部试稿。未知原件编号时用非空 query 查本书历史交付，结果仅为定位线索，不证明已读原稿或作者选稿；再用实际 candidate_ref 读取。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。正文修订时在作者最新发言后读底稿，局部修改读到所改部分，整稿替换读全同一版。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
       input_schema: schema
     }
   end

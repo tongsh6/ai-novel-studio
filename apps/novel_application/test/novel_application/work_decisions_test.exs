@@ -1947,7 +1947,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
       case result && List.last(result.blocks) do
         nil ->
-          base = %{id: "base", name: "read_prose_candidate", arguments: %{"candidate_ref" => ref}}
+          base = %{id: "base", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
           {:ok, %{content: "", tool_calls: [read, base]}}
 
         %{call_id: "base"} ->
@@ -2026,7 +2026,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     ref = "artifact:" <> first["artifact_id"]
 
     reader = %{
-      name: "read_prose_candidate",
+      name: "read_delivery",
       id: "review-retracted",
       arguments: %{"candidate_ref" => ref}
     }

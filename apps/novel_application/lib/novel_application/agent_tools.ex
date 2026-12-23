@@ -64,7 +64,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。pending 逐稿列出，draft_number 是作者看见的稿号，稍后决定在 later 按原题查，material_refs 指向该题的原稿。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。decision_group_ref 相同表示放在一起比较，revision_source 指向上一稿，discussion_source 只表示讨论起点，comparison_source 可供作者对照，当前分别处理。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。读待定全书大纲、整卷大纲、人物、设定或作品概况的原件，用 pending 和对应的 artifact:ref 作 target_ref。正文稿另用 read_prose_candidate。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。交付新正文前先读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按姓名原文定位的 AI 整理，仅供查找，不证明身份相同。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，独立于候选。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示历史参考或已选择后继方案结束原事项；原件仍未采纳，可重新讨论。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、候选、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -76,7 +76,7 @@ defmodule NovelApplication.AgentTools do
             "target_ref" => %{
               "type" => "string",
               "description" =>
-                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref；pending 定点读取使用全书大纲、整卷大纲、人物、设定或作品概况的候选 artifact:ref。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
             },
             "offset" => %{
               "type" => "integer",
@@ -116,7 +116,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v4",
         description:
-          "读取已有章的底稿和版本，正文只含已采纳内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。改未采纳稿请用 read_prose_candidate。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取已有章的底稿和版本，正文只含已采纳内容。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。改未采纳稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -481,8 +481,8 @@ defmodule NovelApplication.AgentTools do
       "read_chapter" ->
         exec_read_chapter(work_id, args, call_id)
 
-      "read_prose_candidate" ->
-        exec_read_prose_candidate(args, call_id, context)
+      "read_delivery" ->
+        exec_read_delivery(args, call_id, context)
 
       "search_prose" ->
         exec_search_prose(work_id, args, call_id)
@@ -572,7 +572,7 @@ defmodule NovelApplication.AgentTools do
 
             error_result(
               call_id,
-              "这份原稿须重议，未写入。用 read_archive 的 facet=pending、target_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
+              "这份原稿须重议，未写入。用 read_delivery 的 candidate_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
               :adoption_action_unavailable
             )
             |> update_in([:observation, :content], fn content ->
@@ -582,21 +582,21 @@ defmodule NovelApplication.AgentTools do
           {:error, :question_effect_not_offered} ->
             error_result(
               call_id,
-              "未写入。原题没有提供对该稿的这项操作，查 pending 不能补授权。核对原题的稿件和效果，不要原样重试。若当时只附稿讨论，向作者说明实际状态。",
+              "未写入。原题没有提供对该稿的这项操作，读取原件不能补授权。核对原题的稿件和效果，不要原样重试。若当时只附稿讨论，向作者说明实际状态。",
               :question_effect_not_offered
             )
 
           {:error, :adoption_action_unavailable} ->
             error_result(
               call_id,
-              "该稿当前不能执行这项操作，本次未写入。核对当前 pending 的原件与重议原因，必要时查现行档案。不要原样重试，也不要让作者点击只读交付卡。",
+              "该稿当前不能执行这项操作，本次未写入。用 read_delivery 核对实际原件与重议原因，必要时查现行档案。不要原样重试，也不要让作者点击只读交付卡。",
               :adoption_action_unavailable
             )
 
           {:error, reason} ->
             error_result(
               call_id,
-              "未执行正式效果。核对当前作者原话、实际稿件和当下资格。普通对话如缺交付依据先查 pending，保留原 author_input: 引用及完整原话再试。原题答复仅对应已展示的效果。工具参数错误不应让作者再确认。",
+              "未执行正式效果。核对当前作者原话、实际稿件和当下资格。普通对话如缺交付依据先用 read_delivery 查实际原件，保留原 author_input: 引用及完整原话再试。原题答复仅对应已展示的效果。工具参数错误不应让作者再确认。",
               reason
             )
         end
@@ -619,8 +619,92 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_read_prose_candidate(args, call_id, context) do
-    prose_observation(ProseTool.read_candidate(args, call_id, context), call_id)
+  defp exec_read_delivery(%{"query" => query} = args, call_id, context) do
+    offset = Map.get(args, "offset", 0)
+
+    if Map.keys(args) -- ~w(query offset) == [] and is_binary(query) and
+         String.trim(query) != "" and String.length(query) <= 160 and is_integer(offset) and
+         offset >= 0 do
+      hits =
+        NovelApplication.WorkSessionService.search_hits(context.work_id, query,
+          kind: :delivery,
+          offset: offset,
+          limit: 21
+        )
+
+      page = Enum.take(hits, 20)
+      next_offset = if length(hits) > 20, do: offset + 20
+
+      %{
+        artifact: nil,
+        question: nil,
+        observation: %{
+          call_id: call_id,
+          status: if(next_offset, do: "partial", else: "ok"),
+          source_refs: [],
+          next_offset: next_offset,
+          content: %{
+            "tool" => "read_delivery",
+            "material_kind" => "delivery_search",
+            "query" => query,
+            "matches" => RequestIR.json_value(page),
+            "summary" => "仅定位命中的历史交付，非原件阅读或作者授权。按实际 artifact_ref 再读原件。"
+          }
+        }
+      }
+    else
+      error_result(call_id, "查找历史交付须提供非空文本，不能列出全书未确认稿件。", :invalid_delivery_search)
+    end
+  end
+
+  defp exec_read_delivery(%{"draft_ref" => _} = args, call_id, context),
+    do: prose_observation(ProseTool.read_candidate(args, call_id, context), call_id)
+
+  defp exec_read_delivery(args, call_id, context) do
+    result =
+      with true <-
+             Map.keys(args) -- ~w(candidate_ref candidate_base_hash offset) == [] ||
+               {:error, :invalid_prose_input},
+           {:ok, entry} <-
+             NovelApplication.DraftDiscussion.original(
+               context,
+               args["candidate_ref"],
+               args["candidate_base_hash"]
+             ) do
+        if entry["artifact_type"] == "prose_fragment" do
+          ProseTool.read_original(entry, args, call_id, context)
+        else
+          structured_delivery_observation(entry, args, context[:actual_request], call_id)
+        end
+      end
+
+    prose_observation(result, call_id)
+  end
+
+  @doc "Project the selected structured original without author action controls."
+  def structured_delivery_observation(entry, args, request, call_id) do
+    offset = Map.get(args, "offset", 0)
+    ref = "artifact:" <> entry["artifact_id"]
+
+    with {:ok, page} <- WorkArchiveService.delivery_detail_page(entry, offset),
+         page = Map.merge(page, %{facet: "delivery", work_id: entry["work_id"], target_ref: ref}),
+         :ok <- fact_continuation(page, request) do
+      content = %{
+        "tool" => "read_delivery",
+        "candidate_ref" => ref,
+        "artifact_type" => entry["artifact_type"],
+        "material_kind" => "delivery_original",
+        "decision_state" =>
+          if(entry["pending"] == true, do: "pending", else: entry["outcome"] || "historical"),
+        "source_session_id" => entry["source_session_id"],
+        "source_turn_ref" => entry["source_turn_ref"],
+        "source_tool_result_ref" => entry["source_tool_result_ref"],
+        "facts" => page.facts,
+        "changed_scopes" => entry["changed_scopes"]
+      }
+
+      {:ok, fact_observation(page, content, call_id)}
+    end
   end
 
   defp prose_observation(result, call_id) do
@@ -737,6 +821,9 @@ defmodule NovelApplication.AgentTools do
     extra = Map.keys(args) -- ~w(facet target_ref offset)
 
     cond do
+      facet == "pending" ->
+        {:error, :invalid_archive_target}
+
       extra -- ~w(for_operation expected_chapter_seq) != [] ->
         {:error, :invalid_archive_target}
 
@@ -768,22 +855,25 @@ defmodule NovelApplication.AgentTools do
       content = if target, do: Map.put(content, "creation_target", target), else: content
       content = if facts == [], do: Map.put(content, "summary", "当前范围没有对象或位置。"), else: content
 
-      {:ok,
-       %{
-         call_id: call_id,
-         status: page.status,
-         source_refs: page.refs,
-         versions: RequestIR.Observation.version_binding(call_id, page.source_version),
-         coverage: %{
-           "kind" => "archive_fact_range",
-           "offset" => page.offset,
-           "returned" => page.returned,
-           "total" => page.total
-         },
-         next_offset: page.next_offset,
-         content: content
-       }}
+      {:ok, fact_observation(page, content, call_id)}
     end
+  end
+
+  defp fact_observation(page, content, call_id) do
+    %{
+      call_id: call_id,
+      status: page.status,
+      source_refs: page.refs,
+      versions: RequestIR.Observation.version_binding(call_id, page.source_version),
+      coverage: %{
+        "kind" => "archive_fact_range",
+        "offset" => page.offset,
+        "returned" => page.returned,
+        "total" => page.total
+      },
+      next_offset: page.next_offset,
+      content: content
+    }
   end
 
   defp with_chapter_source(
@@ -806,8 +896,7 @@ defmodule NovelApplication.AgentTools do
   defp fact_continuation(page, %RequestIR{supply: %{}} = request) do
     if request.run[:work_id] == page.work_id and
          Enum.any?(RequestIR.Observation.usable_observations(request), fn obs ->
-           obs.content["tool"] == "read_archive" and obs.content["facet"] == page.facet and
-             obs.content["target_ref"] == page[:target_ref] and
+           same_fact_source?(obs.content, page) and
              obs.coverage["kind"] == "archive_fact_range" and obs[:next_offset] == page.offset and
              Observation.source_version(obs) == page.source_version
          end) do
@@ -818,6 +907,19 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp fact_continuation(_, _), do: {:error, :archive_continuation_unavailable}
+
+  defp same_fact_source?(%{"tool" => "read_delivery", "candidate_ref" => ref}, %{
+         facet: "delivery",
+         target_ref: ref
+       }), do: true
+
+  defp same_fact_source?(
+         %{"tool" => "read_archive", "facet" => facet} = content,
+         %{facet: facet} = page
+       ),
+       do: content["target_ref"] == page[:target_ref]
+
+  defp same_fact_source?(_, _), do: false
 
   defp creation_target(_page, %{"for_operation" => nil}, _request, _call_id), do: {:ok, nil}
 
@@ -865,13 +967,6 @@ defmodule NovelApplication.AgentTools do
     do: %{
       "target_ref" => page[:target_ref],
       "material_kind" => if(facet == "structure", do: "structure", else: "position_progress")
-    }
-
-  defp archive_material_metadata(%{facet: "pending"} = page),
-    do: %{
-      "target_ref" => page[:target_ref],
-      "material_kind" =>
-        if(page[:target_ref], do: "candidate_detail", else: "candidate_directory")
     }
 
   defp archive_material_metadata(%{facet: @decision_facet} = page),
@@ -1286,7 +1381,7 @@ defmodule NovelApplication.AgentTools do
                     "「#{title}」的排版预览已交付，尚未写入正文。若需要作者正式决定，请通过统一问答或明确原话办理。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_prose_candidate 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
+                    "正文「#{title}」已交付，尚未写入。采纳目录结构不会采纳正文。此稿为 artifact:#{artifact_id}。作者可在这条交付记录点「查看原稿」直接读这一版，通常无需在聊天重抄。回执仅证明已交稿。核对实际内容和改动用 read_delivery 读原件。确需补问是否采纳时，用 ask_author 引用此稿，无需重交。"
 
                   true ->
                     "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要要求作者另行点击采纳。原件按需回读。"
@@ -1557,7 +1652,7 @@ defmodule NovelApplication.AgentTools do
       {:error, :invalid_volume_revision} ->
         error_result(
           call_id,
-          "未修订。用 read_archive 的 pending 查当前整卷候选，按原稿序号各交一次改动，不能改动其他稿件或越界。",
+          "未修订。用 read_delivery 查当前整卷原稿，按原稿序号各交一次改动，不能改动其他稿件或越界。",
           :invalid_volume_revision
         )
 
@@ -1583,7 +1678,7 @@ defmodule NovelApplication.AgentTools do
         detail =
           case code do
             :outline_target_unavailable ->
-              "请用 read_archive 的 outline 核对正式目标。若在改待定全书稿，用 pending 按 artifact:ref 读原件，保留其余内容重交 main_outline。" <>
+              "请用 read_archive 的 outline 核对正式目标。若在改待定全书稿，用 read_delivery 按 artifact:ref 读原件，保留其余内容重交 main_outline。" <>
                 OutlineTool.node_help()
 
             :invalid_outline_position ->

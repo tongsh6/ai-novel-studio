@@ -24,15 +24,6 @@ defmodule NovelApplication.MaterialSource do
       when facet in ["outline", "structure", "chapters", @decision_facet],
       do: {:archive, facet, content["target_ref"]}
 
-  def key(%{
-        content: %{
-          "tool" => "read_archive",
-          "facet" => "pending",
-          "target_ref" => "artifact:" <> _ = ref
-        }
-      }),
-      do: {:archive, "pending", ref}
-
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
     do: {:archive, facet}
 
@@ -40,9 +31,22 @@ defmodule NovelApplication.MaterialSource do
       when tool in ["read_chapter", @passage_tool],
       do: {:chapter, id}
 
+  def key(%{content: %{"tool" => "read_delivery", "decision_state" => state}})
+      when state != "pending",
+      do: nil
+
   def key(%{
         content: %{
-          "tool" => "read_prose_candidate",
+          "tool" => "read_delivery",
+          "material_kind" => "delivery_original",
+          "candidate_ref" => ref
+        }
+      }),
+      do: {:delivery, ref}
+
+  def key(%{
+        content: %{
+          "tool" => "read_delivery",
           "candidate_ref" => ref,
           "edit_source" => %{"session_id" => session},
           "base_hash" => hash
@@ -50,7 +54,7 @@ defmodule NovelApplication.MaterialSource do
       }),
       do: {:prose_edit, ref, session, hash}
 
-  def key(%{content: %{"tool" => "read_prose_candidate", "candidate_ref" => ref}}),
+  def key(%{content: %{"tool" => "read_delivery", "candidate_ref" => ref}}),
     do: {:prose_candidate, ref}
 
   def key(%{
@@ -75,15 +79,21 @@ defmodule NovelApplication.MaterialSource do
       when facet in ["outline", "structure", "chapters", @decision_facet],
       do: WorkArchiveService.source_version(work_id, facet, target_ref)
 
-  def version(work_id, {:archive, "pending", "artifact:" <> _ = ref}),
-    do: WorkArchiveService.source_version(work_id, "pending", ref)
-
   def version(work_id, {:archive, facet}),
     do: WorkArchiveService.source_version(work_id, facet)
 
   def version(work_id, {:chapter, id}) do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
          do: {:ok, ReadingProjectionService.material_version(chapter)}
+  end
+
+  def version(work_id, {:delivery, "artifact:" <> id}) do
+    with {:ok, %{"pending" => true} = entry} <- AdoptionRepository.delivery_original(work_id, id),
+         {:ok, page} <- WorkArchiveService.delivery_detail_page(entry, 0) do
+      {:ok, page.source_version}
+    else
+      _ -> {:error, :candidate_detail_unavailable}
+    end
   end
 
   def version(work_id, {:prose_edit, ref, session, hash}) do
@@ -204,11 +214,14 @@ defmodule NovelApplication.MaterialSource do
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
   defp reread({:chapter, id}, _), do: [chapter_path(id)]
 
+  defp reread({:delivery, ref}, _),
+    do: [path("read_delivery", %{"candidate_ref" => ref})]
+
   defp reread({:prose_edit, ref, _, hash}, _),
-    do: [path("read_prose_candidate", %{"candidate_ref" => ref, "candidate_base_hash" => hash})]
+    do: [path("read_delivery", %{"candidate_ref" => ref, "candidate_base_hash" => hash})]
 
   defp reread({:prose_candidate, ref}, _),
-    do: [path("read_prose_candidate", %{"candidate_ref" => ref})]
+    do: [path("read_delivery", %{"candidate_ref" => ref})]
 
   defp reread(:prose_search, %{"query" => query}), do: [path("search_prose", %{"query" => query})]
   defp reread({:story_time, deps}, _), do: Enum.flat_map(deps, &dependency/1)

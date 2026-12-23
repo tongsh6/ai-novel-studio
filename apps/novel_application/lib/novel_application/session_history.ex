@@ -177,15 +177,11 @@ defmodule NovelApplication.SessionHistory do
 
     tools =
       Enum.flat_map(request.tools, fn
-        %{name: "read_prose_candidate"} ->
-          drafts =
-            for r <- receipts,
-                r.source_session_id == request.run[:session_id],
-                r.content["artifact_type"] == "prose_fragment",
-                r.artifact_ref not in resolved,
-                do: r
+        %{name: "read_delivery"} ->
+          deliveries =
+            for r <- receipts, r.source_session_id == request.run[:session_id], do: r
 
-          [NovelApplication.ProseInput.candidate_read_spec(drafts, internal)]
+          [NovelApplication.ProseInput.candidate_read_spec(deliveries, internal)]
 
         %{name: "ask_author"} = spec ->
           [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]

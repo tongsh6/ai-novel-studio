@@ -1701,7 +1701,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     request =
       read_request(work, session, [
-        {"read_archive", %{"facet" => "pending", "target_ref" => older}}
+        {"read_delivery", %{"candidate_ref" => older}}
       ])
 
     assert [%{content: %{"facts" => [%{"ref" => ^older, "data" => %{"payload" => payload}}]}}] =

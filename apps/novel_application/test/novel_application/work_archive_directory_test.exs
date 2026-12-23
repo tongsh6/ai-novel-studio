@@ -682,22 +682,24 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       "payload" => %{"title" => "未定谜底", "content" => "旧稿原文。\r\n未确认。"}
     }
 
-    assert {:ok, page} = WorkArchiveService.pending_detail_page(candidate, 0)
+    assert {:ok, page} = WorkArchiveService.delivery_detail_page(candidate, 0)
     assert [%{"ref" => "artifact:old-setting", "data" => ^candidate} = fact] = page.facts
     assert page.refs == [%{"ref" => "artifact:old-setting"}]
     refute Map.has_key?(fact, "material_version")
     refute Map.has_key?(page, :text)
 
-    page =
-      Map.merge(page, %{facet: "pending", work_id: "work", target_ref: "artifact:old-setting"})
+    entry = Map.put(candidate, "work_id", "work")
+    args = %{"candidate_ref" => "artifact:old-setting"}
 
-    args = %{"facet" => "pending", "target_ref" => "artifact:old-setting"}
-    assert {:ok, observation} = AgentTools.archive_observation(page, args, nil, "old-read")
-    assert observation.content["material_kind"] == "candidate_detail"
-    assert observation.content["target_ref"] == "artifact:old-setting"
+    assert {:ok, observation} =
+             AgentTools.structured_delivery_observation(entry, args, nil, "old-read")
+
+    assert observation.content["material_kind"] == "delivery_original"
+    assert observation.content["candidate_ref"] == "artifact:old-setting"
+    assert observation.content["decision_state"] == "pending"
 
     assert NovelApplication.MaterialSource.key(observation) ==
-             {:archive, "pending", "artifact:old-setting"}
+             {:delivery, "artifact:old-setting"}
 
     effect = %{
       "action_type" => "discuss_candidate",
@@ -706,7 +708,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     }
 
     unknown = Map.put(candidate, "eligible_effects", [effect])
-    assert {:ok, reviewed} = WorkArchiveService.pending_detail_page(unknown, 0)
+    assert {:ok, reviewed} = WorkArchiveService.delivery_detail_page(unknown, 0)
     assert reviewed.source_version != page.source_version
     [%{"data" => detail}] = reviewed.facts
     assert detail == Map.merge(candidate, Map.take(effect, ~w(discussion_reason)))
@@ -714,7 +716,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     ordinary =
       Map.put(candidate, "eligible_effects", [Map.take(effect, ~w(action_type action_id))])
 
-    assert {:ok, unchanged} = WorkArchiveService.pending_detail_page(ordinary, 0)
+    assert {:ok, unchanged} = WorkArchiveService.delivery_detail_page(ordinary, 0)
     assert unchanged.facts == page.facts
     assert unchanged.source_version == page.source_version
   end
@@ -739,7 +741,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
           nil
 
         offset ->
-          assert {:ok, page} = WorkArchiveService.pending_detail_page(candidate, offset)
+          assert {:ok, page} = WorkArchiveService.delivery_detail_page(candidate, offset)
           {page, page.next_offset}
       end)
       |> Enum.to_list()
@@ -843,11 +845,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
            )
   end
 
-  test "pending directory discovers distinct same-title candidates from multiple sessions without losing entries at page boundaries" do
-    alias NovelApplication.{AgentTools, CreativeMaterialBasis}
-    alias NovelCommon.RequestIR
-    alias NovelCommon.RequestIR.MessageCoverage
-
+  test "actual historical lineage distinguishes same-title originals from different sessions" do
     records =
       for i <- 1..45 do
         %{
@@ -915,93 +913,9 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
              "source_delivered_at" => original["source_delivered_at"]
            }
 
-    entries = WorkArchiveService.pending_entries(Enum.filter(inbox.deliveries, & &1["pending"]))
-
-    pages =
-      Stream.unfold(0, fn
-        nil ->
-          nil
-
-        offset ->
-          assert {:ok, page} = WorkArchiveService.fact_page(entries, offset)
-          {page, page.next_offset}
-      end)
-      |> Enum.to_list()
-
-    assert length(pages) > 1
-
-    assert Enum.flat_map(pages, & &1.facts) == entries
-
-    assert Enum.flat_map(pages, &Enum.map(&1.refs, fn ref -> ref["ref"] end)) ==
-             Enum.map(1..45, &"artifact:candidate-#{&1}")
-
-    assert Enum.uniq(Enum.map(pages, & &1.source_version)) |> length() == 1
-    assert Enum.at(entries, 0)["data"]["source_delivered_at"] == "2026-12-11T04:32:01Z"
-    assert Enum.at(entries, 1)["data"]["source_delivered_at"] == "2026-12-11T04:32:02Z"
-    assert Enum.at(entries, 1)["data"]["revision_source"] == second["revision_source"]
-    assert Enum.count(entries, &is_map(&1["data"]["revision_source"])) == 1
-
-    for page <- pages do
-      refute Map.has_key?(page, :text)
-
-      for fact <- page.facts do
-        assert fact["data"]["pending"] == true
-        assert fact["data"]["chapter_seq_at_proposal"] == 5
-        assert is_binary(fact["data"]["source_delivered_at"])
-        refute Map.has_key?(fact["data"], "payload")
-        refute Map.has_key?(fact, "material_version")
-        refute Jason.encode!(fact) =~ "不得供应的正文"
-        refute Jason.encode!(fact) =~ "unmaterialized"
-      end
-    end
-
-    assert {:ok, empty} = WorkArchiveService.fact_page(WorkArchiveService.pending_entries([]), 0)
-    assert empty.facts == [] and empty.refs == []
-    assert empty.total == 0 and empty.status == "ok"
-
-    first = hd(pages) |> Map.merge(%{facet: "pending", work_id: "work"})
-    args = %{"facet" => "pending"}
-    assert {:ok, observation} = AgentTools.archive_observation(first, args, nil, "pending-read")
-    assert observation.content["material_kind"] == "candidate_directory"
-
-    run = %{
-      run_id: "run-pending",
-      work_id: "work",
-      workspace_id: "work",
-      session_id: "new-session",
-      parent_turn_ref: "turn",
-      goal: %{text: "之前有没有草稿？", source_ref: "author_input:turn", version: 1}
-    }
-
-    messages = [
-      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
-      RequestIR.message(:user, :author, [RequestIR.text_block("之前有没有草稿？")], %{
-        source_refs: [%{ref: "author_input:turn"}]
-      }),
-      RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("read_archive", args, "pending-read", "read_archive/v12")
-      ]),
-      RequestIR.message(:tool, :tool_result, [
-        RequestIR.Observation.block("pending-read", observation)
-      ])
-    ]
-
-    request =
-      RequestIR.new(%{
-        run: run,
-        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
-        messages: MessageCoverage.annotate(messages, run),
-        tools: AgentTools.specs()
-      })
-
-    assert {:ok, supplied} = RequestIR.Transcript.select_supply(request)
-
-    assert {:error, {:creative_material_required, _}} =
-             CreativeMaterialBasis.bind("work", supplied, [
-               %{
-                 "observation_ref" => "observation:pending-read",
-                 "source_ref" => "artifact:candidate-1"
-               }
-             ])
+    assert first["artifact_id"] == "candidate-1"
+    assert second["artifact_id"] == "candidate-2"
+    assert first["source_session_id"] != second["source_session_id"]
+    refute "pending" in WorkArchiveService.facets()
   end
 end

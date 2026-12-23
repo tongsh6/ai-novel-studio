@@ -131,34 +131,87 @@ defmodule NovelPersistence.WorkSessionRepo do
     else
       sessions = work_id |> list_by_work(include_archived: true) |> Map.new(&{&1.id, &1.title})
 
-      Interaction
-      |> where([i], i.workspace_id == ^work_id and i.role in ["user", "assistant"])
-      |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
-      |> Repo.all()
-      |> Enum.flat_map(fn row ->
-        text = interaction_text(row)
+      rows =
+        Interaction
+        |> where([i], i.workspace_id == ^work_id and i.role in ["user", "assistant"])
+        |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
+        |> Repo.all()
 
-        case :binary.match(String.downcase(text), needle) do
-          {offset, _len} ->
-            start = max(offset - 40, 0)
-
-            [
-              %{
-                session_id: row.session_id,
-                session_title: Map.get(sessions, row.session_id, ""),
-                turn_id: row.turn_id,
-                role: row.role,
-                snippet: text |> String.slice(start, 120) |> String.trim(),
-                inserted_at: row.inserted_at
-              }
-            ]
-
-          :nomatch ->
+      if Keyword.get(opts, :kind) == :delivery do
+        rows
+        |> Stream.flat_map(&delivery_hits(&1, sessions, needle))
+        |> Stream.uniq_by(& &1.artifact_ref)
+        |> Stream.drop(max(0, Keyword.get(opts, :offset, 0)))
+        |> Enum.take(limit)
+      else
+        rows
+        |> Stream.flat_map(fn row ->
+          if snippet = matching_snippet(interaction_text(row), needle) do
+            [Map.put(hit_source(row, sessions), :snippet, snippet)]
+          else
             []
-        end
-      end)
-      |> Enum.take(limit)
+          end
+        end)
+        |> Enum.take(limit)
+      end
     end
+  end
+
+  # 检索只定位历史原件，不公开整份库存、当前执行资格或完整原文。
+  defp delivery_hits(%Interaction{role: "assistant"} = row, sessions, needle) do
+    state = get_in(row.content, ["turn_result", "adoption_state"]) || %{}
+
+    for entry <- (state["resolved"] || []) ++ (state["pending"] || []),
+        id when is_binary(id) <- [entry["artifact_id"]],
+        snippet <- [delivery_snippet(entry, needle)],
+        is_binary(snippet) do
+      Map.merge(hit_source(row, sessions), %{
+        artifact_ref: "artifact:" <> id,
+        artifact_type: entry["artifact_type"],
+        title: entry["title"],
+        snippet: snippet
+      })
+    end
+  end
+
+  defp delivery_hits(_, _, _), do: []
+
+  defp delivery_snippet(entry, needle) do
+    [entry["title"] | searchable_strings(entry["payload"])]
+    |> Enum.find_value(&matching_snippet(&1, needle))
+  end
+
+  defp searchable_strings(value) when is_binary(value), do: [value]
+
+  defp searchable_strings(value) when is_list(value),
+    do: Enum.flat_map(value, &searchable_strings/1)
+
+  defp searchable_strings(value) when is_map(value),
+    do: value |> Map.values() |> Enum.flat_map(&searchable_strings/1)
+
+  defp searchable_strings(_), do: []
+
+  defp matching_snippet(text, needle) when is_binary(text) do
+    case :binary.match(String.downcase(text), needle) do
+      {offset, _len} ->
+        start = max(String.length(binary_part(String.downcase(text), 0, offset)) - 40, 0)
+        text |> String.slice(start, 120) |> String.trim()
+
+      :nomatch ->
+        nil
+    end
+  end
+
+  defp matching_snippet(_, _), do: nil
+
+  defp hit_source(row, sessions) do
+    %{
+      session_id: row.session_id,
+      session_title: Map.get(sessions, row.session_id, ""),
+      turn_id: row.turn_id,
+      role: row.role,
+      inserted_at: row.inserted_at
+    }
   end
 
   @spec transcript(String.t()) :: [Interaction.t()]

@@ -352,7 +352,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       name: "apply_author_answer",
       schema_version: "apply_author_answer/v5",
       description:
-        "按本次明确授权采用或舍弃一份已交付原稿，每项即时生效。作者明确要求多份时对每份原件分别调用，逐项核对真实回执，不重做已办项。涉及时序依赖需按顺序办理。已入档人物回改先读 characters 查当前版本，按人物修订处理。作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。讨论当前稿不属于取舍，按 resolve_author_question 的适用范围处理。无关补充保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先读 read_archive 的 pending 核对。不要用最新稿猜指代。作者对原稿的授权不能沿用到后来重交或改写的稿件。带 discussion_reason 的稿件须先讨论，不能直接采用。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
+        "按本次明确授权采用或舍弃一份已交付原稿，每项即时生效。作者明确要求多份时对每份原件分别调用，逐项核对真实回执，不重做已办项。涉及时序依赖需按顺序办理。已入档人物回改先读 characters 查当前版本，按人物修订处理。作者明确要求把原话登记成作品内容时，register_author_content 生成、内容逐字取自作者输入的 author_verbatim 候选可凭这次明确授权的完整原话直接采用。自由答复只可对应原题已展示的效果。讨论当前稿不属于取舍，按 resolve_author_question 的适用范围处理。无关补充保留原题。普通对话须用 decision_quote 逐字引用本次明确决定，所指须有作者附带的原稿引用、本次实际可见的同会话交付回执，或先用 read_delivery 核对实际原件。不要用最新稿猜指代。作者对原稿的授权不能沿用到后来重交或改写的稿件。带 discussion_reason 的稿件须先讨论，不能直接采用。核对原话全文、对象、版本、效果；有条件、否定、改稿、仅评价或含糊时不要调用。不得再要求点一次确认，不得把模型意见当作者授权。",
       input_schema: %{
         "type" => "object",
         "properties" => %{
@@ -497,13 +497,13 @@ defmodule NovelApplication.AuthorQuestionTool do
     if receipt do
       {:ok, {receipt.source_turn_ref, receipt.source_tool_result_ref}}
     else
-      from_pending(request, source, ref)
+      from_original(request, source, ref)
     end
   end
 
   defp supplied_target(_, _, _), do: nil
 
-  defp from_pending(request, source, ref) do
+  defp from_original(request, source, ref) do
     messages =
       RequestIR.supplied_messages(request)
       |> Enum.drop_while(fn message ->
@@ -512,39 +512,22 @@ defmodule NovelApplication.AuthorQuestionTool do
 
     scoped = %{request | messages: messages}
 
-    current =
-      Enum.find_value(RequestIR.Observation.usable_observations(scoped), fn
-        %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
-          Enum.find_value(facts, fn
-            %{"ref" => ^ref, "data" => %{"source_turn_ref" => turn}} -> {:ok, {turn, nil}}
-            _ -> nil
-          end)
+    Enum.find_value(RequestIR.Observation.usable_observations(scoped), fn
+      %{
+        content: %{
+          "tool" => "read_delivery",
+          "candidate_ref" => ^ref,
+          "decision_state" => "pending",
+          "source_turn_ref" => turn,
+          "source_tool_result_ref" => call
+        }
+      }
+      when is_binary(turn) ->
+        {:ok, {turn, call}}
 
-        _ ->
-          nil
-      end)
-
-    current || previously_listed(scoped, ref)
-  end
-
-  # 首项入档会使整页目录过期。只沿本次输入后实际读过的原件编号定位，
-  # 不恢复旧页内容、材料资格或写入权限。
-  defp previously_listed(request, ref) do
-    reads =
-      for %{role: "assistant", provenance: "model", blocks: blocks} <- request.messages,
-          %{
-            type: "tool_call",
-            name: "read_archive",
-            arguments: %{"facet" => "pending"},
-            call_id: id
-          } <- blocks,
-          do: id
-
-    if Enum.any?(RequestIR.Observation.visible_observations(request), fn
-         %{status: "stale", call_id: id, source_refs: refs} -> id in reads and ref in refs
-         _ -> false
-       end),
-       do: {:ok, :previously_listed}
+      _ ->
+        nil
+    end)
   end
 
   defp valid_replies?(items), do: is_list(items) and Enum.all?(items, &valid_reply?/1)
@@ -603,7 +586,7 @@ defmodule NovelApplication.AuthorQuestionTool do
   defp material_error,
     do:
       {:error, :question_material_unavailable,
-       "请引用实际交付或读过的本书候选及当前可用效果。先查 pending，试读和重提不授予新的正式写入权。"}
+       "请引用实际交付或读过的本书候选及当前可用效果。先按真实原件身份用 read_delivery 查阅，试读和重提不授予新的正式写入权。"}
 
   def supplied_candidate?(request, ref, entry) do
     session = entry["source_session_id"]
@@ -615,17 +598,17 @@ defmodule NovelApplication.AuthorQuestionTool do
         receipt.source_turn_ref == turn and receipt.source_tool_result_ref == call
     end) or
       Enum.any?(RequestIR.Observation.usable_observations(request), fn
-        %{content: %{"tool" => "read_archive", "facet" => "pending", "facts" => facts}} ->
-          Enum.any?(facts, fn
-            %{
-              "ref" => ^ref,
-              "data" => %{"source_session_id" => ^session, "source_turn_ref" => ^turn}
-            } ->
-              true
-
-            _ ->
-              false
-          end)
+        %{
+          content: %{
+            "tool" => "read_delivery",
+            "candidate_ref" => ^ref,
+            "decision_state" => "pending",
+            "source_session_id" => ^session,
+            "source_turn_ref" => ^turn,
+            "source_tool_result_ref" => ^call
+          }
+        } ->
+          true
 
         _ ->
           false

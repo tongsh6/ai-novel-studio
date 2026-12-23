@@ -1593,8 +1593,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     {_, supplied} =
       request([
-        {"read_prose_candidate", %{"candidate_ref" => "artifact:edit"}, "read_prose_candidate/v3",
-         first}
+        {"read_delivery", %{"candidate_ref" => "artifact:edit"}, "read_delivery/v1", first}
       ])
 
     attempt = %{
@@ -1648,8 +1647,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
 
     read =
-      {"read_prose_candidate", %{"candidate_ref" => "artifact:pending-a"},
-       "read_prose_candidate/v3", obs}
+      {"read_delivery", %{"candidate_ref" => "artifact:pending-a"}, "read_delivery/v1", obs}
 
     {unsupplied, supplied} = request([read])
 
@@ -1801,9 +1799,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, last} = ProseTool.candidate_observation(entry, "last", first.next_offset)
 
     read = fn o ->
-      {"read_prose_candidate",
-       %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
-       "read_prose_candidate/v3", o}
+      {"read_delivery", %{"candidate_ref" => "artifact:long", "offset" => o.content["offset"]},
+       "read_delivery/v1", o}
     end
 
     {_, partial} = request([read.(last)])
@@ -1902,8 +1899,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert {:ok, obs} = ProseTool.candidate_observation(entry, "candidate-read", 0)
 
     reads = [
-      {"read_prose_candidate", %{"candidate_ref" => "artifact:old-candidate"},
-       "read_prose_candidate/v3", obs},
+      {"read_delivery", %{"candidate_ref" => "artifact:old-candidate"}, "read_delivery/v1", obs},
       {"search_prose", %{"query" => "灯"}, "tools/v1", new_observation}
     ]
 
@@ -1982,8 +1978,8 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     {_, actual2} =
       request(
         [
-          {"read_prose_candidate", %{"candidate_ref" => "artifact:new-candidate"},
-           "read_prose_candidate/v3", obs2}
+          {"read_delivery", %{"candidate_ref" => "artifact:new-candidate"}, "read_delivery/v1",
+           obs2}
         ],
         [],
         third_run

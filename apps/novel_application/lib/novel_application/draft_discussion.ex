@@ -104,10 +104,10 @@ defmodule NovelApplication.DraftDiscussion do
   end
 
   defp effect(%{"read_only" => true}),
-    do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_prose_candidate 查这份未定稿，不交付新稿。"
+    do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_delivery 查这份未定稿，不交付新稿。"
 
   defp effect(review) do
-    "作者引用了这份底稿，引用本身不授权采用或修订。按原话判断是在讨论、查证、改稿还是明确要求定稿。需要原文时用 read_prose_candidate。改稿遵循当前有效取舍，保留其他版本。" <>
+    "作者引用了这份底稿，引用本身不授权采用或修订。按原话判断是在讨论、查证、改稿还是明确要求定稿。需要原文时用 read_delivery。改稿遵循当前有效取舍，保留其他版本。" <>
       revision_scope(review["selection"])
   end
 
@@ -121,6 +121,30 @@ defmodule NovelApplication.DraftDiscussion do
 
   def consulting?(%{"read_only" => true}), do: true
   def consulting?(_), do: false
+
+  # 原件查阅允许已决定的历史材料；修订仍单独核对当前可写底稿。
+  def original(context, "artifact:" <> id = ref, hash) when id != "" do
+    review = context[:material_reference]
+    bound = if review && review["candidate_ref"] == ref, do: review["version"]
+
+    with true <- (is_nil(bound) or is_nil(hash) or hash == bound) || {:error, :wrong_review_base},
+         {:ok, entry} <- AdoptionRepository.delivery_original(context.work_id, id) do
+      # 回查原会话的实际版本；只在有明确哈希时优先核对当前会话手改。
+      version = bound || hash
+      source_session = entry["source_session_id"]
+      session = if is_nil(version), do: source_session, else: context.session_id
+
+      case AdoptionRepository.prose_version(context.work_id, session, entry, version) do
+        {:error, :stale_candidate_base} when session != source_session ->
+          AdoptionRepository.prose_version(context.work_id, source_session, entry, version)
+
+        result ->
+          result
+      end
+    end
+  end
+
+  def original(_, _, _), do: @unavailable
 
   def candidate(context, ref, hash) do
     review = context[:material_reference]

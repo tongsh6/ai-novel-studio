@@ -242,6 +242,25 @@ defmodule NovelPersistence.AdoptionRepository do
   defp qualification_reason({reason, _}) when is_atom(reason), do: Atom.to_string(reason)
   defp qualification_reason(_), do: "candidate_execution_unqualified"
 
+  @doc "Read the actual delivered original, regardless of its later disposition. This is not a write grant."
+  def delivery_original(work_id, artifact_id) do
+    case candidate_record(work_id, artifact_id) do
+      {_, %{"payload" => payload} = entry} when is_map(payload) ->
+        [entry] =
+          [entry]
+          |> project_creative_reviews(work_id)
+          |> with_structured_edits(work_id)
+
+        entry =
+          if occupied_reference?(entry, work_id), do: reference_projection(entry), else: entry
+
+        {:ok, Map.put(entry, "work_id", work_id)}
+
+      _ ->
+        {:error, :candidate_detail_unavailable}
+    end
+  end
+
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
     # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。
@@ -846,9 +865,6 @@ defmodule NovelPersistence.AdoptionRepository do
   defp matches_source?({turn, call}, entry, _) do
     entry["source_turn_ref"] == turn and (is_nil(call) or entry["source_tool_result_ref"] == call)
   end
-
-  # 同一作者输入已有实办回执才可按旧目录编号接续。当前原件和可执行动作仍在事务内重读。
-  defp matches_source?(:previously_listed, _, committed), do: map_size(committed) > 0
 
   @doc "普通对话按作者输入与交付身份核对回执。首次办理时复核交付时间和当前资格。"
   def apply_dialogue_decision(

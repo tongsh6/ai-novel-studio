@@ -30,6 +30,154 @@ defmodule NovelApplication.AdoptionServiceTest do
     %{work: work}
   end
 
+  test "按历史内容定位跨会话同名原稿，读取已决定稿不授予再次写入权限", %{work: work} do
+    alias NovelApplication.{AgentTools, MaterialSource, WorkArchiveService, WorkSessionService}
+    alias NovelPersistence.{AdoptionRepository, DataCase}
+
+    artifact = fn content ->
+      %{
+        artifact_type: "world_setting",
+        title: "雾灯",
+        payload: %{
+          "title" => "雾灯",
+          "category" => "world_rule",
+          "content" => content,
+          "material_basis" => []
+        }
+      }
+    end
+
+    {source, first} = DataCase.propose_fixture(work.id, artifact.("雾灯照旧渡口。"))
+    agree = DataCase.delivery_decision_fixture(work.id, source.session_id, first)
+    assert {:ok, %{"action_status" => "adopted"}} = agree.()
+    {:ok, second_session} = WorkSessionService.create(work.id)
+    {second_row, second} = DataCase.propose_fixture(work.id, artifact.("雾灯只在茶铺亮起。"))
+    assert second_session.id == second_row.session_id
+
+    {:ok, other} = WorkService.create(%{title: "别书"})
+    DataCase.propose_fixture(other.id, artifact.("雾灯，另一部作品。"))
+
+    {:ok, current_session} = WorkSessionService.create(work.id)
+    context = %{work_id: work.id, session_id: current_session.id, turn_id: "history-read"}
+    first_ref = "artifact:" <> first["target_ref"]
+    second_ref = "artifact:" <> second["target_ref"]
+
+    assert %{observation: %{status: "ok"} = result} =
+             AgentTools.execute("read_delivery", %{"query" => "雾灯"}, "search", context)
+
+    assert result.source_refs == []
+
+    assert MapSet.new(Enum.map(result.content["matches"], & &1["artifact_ref"])) ==
+             MapSet.new([first_ref, second_ref])
+
+    assert Enum.all?(result.content["matches"], &(not Map.has_key?(&1, "payload")))
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_delivery", %{"query" => " "}, "no-inventory", context)
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_archive", %{"facet" => "pending"}, "old-inventory", context)
+
+    assert %{observation: %{status: "ok"} = old} =
+             AgentTools.execute("read_delivery", %{"candidate_ref" => first_ref}, "old", context)
+
+    assert old.content["decision_state"] == "accepted"
+    assert old.content["source_session_id"] == source.session_id
+    assert [%{"data" => %{"payload" => %{"content" => "雾灯照旧渡口。"}}}] = old.content["facts"]
+    assert MaterialSource.key(old) == nil
+
+    assert %{observation: %{status: "ok"} = current} =
+             AgentTools.execute(
+               "read_delivery",
+               %{"candidate_ref" => second_ref},
+               "current",
+               context
+             )
+
+    assert current.content["decision_state"] == "pending"
+    assert current.content["source_session_id"] == second_session.id
+    assert [%{"data" => %{"payload" => %{"content" => "雾灯只在茶铺亮起。"}}}] = current.content["facts"]
+    assert {:delivery, ^second_ref} = MaterialSource.key(current)
+    assert [%{content: "雾灯照旧渡口。"}] = NovelPersistence.WorkArchiveRepo.rules(work.id)
+
+    assert [still_pending] =
+             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+    assert still_pending["artifact_id"] == second["target_ref"]
+
+    assert WorkArchiveService.read(work.id, "pending") ==
+             {:error, {:unknown_facet, "pending", WorkArchiveService.facets()}}
+
+    text = "茶铺那份雾灯规则原样入档。"
+    test = self()
+
+    decision = fn id ->
+      %{
+        id: id,
+        name: "apply_author_answer",
+        arguments: %{
+          "author_input_ref" => "author_input:use-old-rule",
+          "artifact_ref" => second_ref,
+          "action_type" => "accept",
+          "decision_quote" => text
+        }
+      }
+    end
+
+    Stub.set_handler(fn request ->
+      ids = NovelCommon.RequestIR.call_ids(request.messages)
+
+      calls =
+        cond do
+          "after-read" in ids ->
+            send(
+              test,
+              {:receipt, NovelCommon.RequestIR.Observation.visible_observations(request)}
+            )
+
+            []
+
+          "actual-original" in ids ->
+            [decision.("after-read")]
+
+          "before-read" in ids ->
+            [
+              %{
+                id: "actual-original",
+                name: "read_delivery",
+                arguments: %{"candidate_ref" => second_ref}
+              }
+            ]
+
+          "find-rule" in ids ->
+            [decision.("before-read")]
+
+          true ->
+            [%{id: "find-rule", name: "read_delivery", arguments: %{"query" => "雾灯"}}]
+        end
+
+      {:ok, %{content: if(calls == [], do: "已办理。", else: ""), tool_calls: calls}}
+    end)
+
+    run_turn(%{
+      work_id: work.id,
+      session_id: current_session.id,
+      turn_id: "use-old-rule",
+      text: text
+    })
+
+    assert_receive {:receipt, observations}, 5_000
+
+    assert Enum.find(observations, &(&1.call_id == "before-read")).content["error_code"] ==
+             "author_source_required"
+
+    assert Enum.find(observations, &(&1.call_id == "after-read")).content["action_status"] ==
+             "adopted"
+
+    assert Enum.sort(Enum.map(NovelPersistence.WorkArchiveRepo.rules(work.id), & &1.content)) ==
+             Enum.sort(["雾灯照旧渡口。", "雾灯只在茶铺亮起。"])
+  end
+
   test "只交稿时档案只能查阅，作者在主对话明确采用后能立即回读且重放不重复写入",
        %{
          work: work
@@ -228,7 +376,7 @@ defmodule NovelApplication.AdoptionServiceTest do
           send(author, {:between, WorkArchiveService.characters(work.id)})
           {:ok, %{content: "", tool_calls: [b]}}
 
-        "pending" in ids ->
+        "rule-original" in ids ->
           calls =
             case mode do
               :together -> [a, b]
@@ -240,8 +388,20 @@ defmodule NovelApplication.AdoptionServiceTest do
           {:ok, %{content: "", tool_calls: calls}}
 
         true ->
-          call = %{id: "pending", name: "read_archive", arguments: %{"facet" => "pending"}}
-          {:ok, %{content: "", tool_calls: [call]}}
+          calls = [
+            %{
+              id: "person-original",
+              name: "read_delivery",
+              arguments: %{"candidate_ref" => "artifact:" <> person["target_ref"]}
+            },
+            %{
+              id: "rule-original",
+              name: "read_delivery",
+              arguments: %{"candidate_ref" => "artifact:" <> action["target_ref"]}
+            }
+          ]
+
+          {:ok, %{content: "", tool_calls: calls}}
       end
     end)
 
@@ -261,13 +421,23 @@ defmodule NovelApplication.AdoptionServiceTest do
         do: assert(result.("against")["error_code"] == "submission_conflict")
 
       assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
-      assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "pending")
+
+      assert [_] =
+               Enum.filter(
+                 NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                 & &1["pending"]
+               )
     else
       assert %{"action_status" => "adopted"} = result.("rule")
       assert result.("rule")["target_artifact_ref"] == action["target_ref"]
       refute result.("rule")["decision_ref"] == result.("person")["decision_ref"]
       assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "rules")
-      assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "pending")
+
+      assert [] =
+               Enum.filter(
+                 NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                 & &1["pending"]
+               )
     end
   end
 
@@ -367,14 +537,14 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     ref = "artifact:" <> late["artifact_id"]
 
-    for target <- [nil, ref] do
-      assert {:ok, page} = WorkArchiveService.read(work.id, "pending", 0, target)
-      %{"data" => data} = Enum.find(page.facts, &(&1["ref"] == ref))
-      refute Map.has_key?(data, "discussion_reason")
-      assert data["changed_scopes"] == ["profile"]
-      refute Map.has_key?(data, "eligible_effects")
-      refute Map.has_key?(data, "available_actions")
-    end
+    assert {:ok, page} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+    assert [%{"ref" => ^ref, "data" => data}] = page.facts
+    refute Map.has_key?(data, "discussion_reason")
+    refute Map.has_key?(data, "eligible_effects")
+    refute Map.has_key?(data, "available_actions")
+
+    assert {:ok, %{"changed_scopes" => ["profile"]}} =
+             AdoptionRepository.delivery_original(work.id, late["artifact_id"])
 
     assert {:error, :adoption_action_unavailable} = handle.(edit)
     assert WorkArchiveService.characters(work.id) == []
@@ -398,8 +568,8 @@ defmodule NovelApplication.AdoptionServiceTest do
         else
           %{
             id: "read-late-profile",
-            name: "read_archive",
-            arguments: %{"facet" => "pending", "target_ref" => ref}
+            name: "read_delivery",
+            arguments: %{"candidate_ref" => ref}
           }
         end
 
