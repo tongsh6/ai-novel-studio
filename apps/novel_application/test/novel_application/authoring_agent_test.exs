@@ -3228,119 +3228,176 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.chapter_directory(work.id) == []
   end
 
-  test "先读合成的内部稿，再改另一段，作者只收到保留两处改动的一稿", %{work: work} do
-    alias NovelCommon.RequestIR
-    alias NovelPersistence.AdoptionRepository
+  for steered <- [false, true] do
+    @tag steered: steered
+    test "先读合成的内部稿，再改另一段，原样交付最后一稿（补充：#{steered}）", %{work: work, steered: steered} do
+      parent = self()
+      alias NovelCommon.RequestIR
+      alias NovelPersistence.AdoptionRepository
 
-    original = "风停了。\r\n他举着伞。\r\n她去关窗。"
+      original = "风停了。\r\n他举着伞。\r\n她去关窗。"
 
-    {_, action} =
-      NovelPersistence.DataCase.propose_fixture(
-        work.id,
-        Map.put(
-          initial_prose_fixture(work.id, "窗", original),
-          :source_tool_result_ref,
-          "call:prose"
+      {_, action} =
+        NovelPersistence.DataCase.propose_fixture(
+          work.id,
+          Map.put(
+            initial_prose_fixture(work.id, "窗", original),
+            :source_tool_result_ref,
+            "call:prose"
+          )
         )
-      )
 
-    ref = "artifact:" <> action["target_ref"]
+      ref = "artifact:" <> action["target_ref"]
 
-    patch = fn part, body ->
-      [%{"operation" => "replace_text", "target_segment_refs" => [part], "body" => body}]
-    end
-
-    call = fn id, name, args ->
-      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
-    end
-
-    Stub.set_handler(fn ir ->
-      obs = RequestIR.Observation.visible_observations(ir)
-      last = List.last(obs)
-
-      case last && last.call_id do
-        nil ->
-          call.("original", "read_delivery", %{"candidate_ref" => ref})
-
-        "original" ->
-          call.("first", "propose_prose", %{
-            "purpose" => "draft",
-            "mode" => "revise_candidate_segments",
-            "candidate_ref" => ref,
-            "candidate_base_hash" => last.content["base_hash"],
-            "items" => patch.("t1", "雨停了。"),
-            "used_materials" => []
-          })
-
-        "first" ->
-          assert last.status == "ok", inspect(last.content)
-          assert %{"draft_ref" => draft} = last.content
-          refute Map.has_key?(last.content, "artifact_id")
-
-          assert [before] =
-                   Enum.filter(
-                     AdoptionRepository.delivery_history(work.id).deliveries,
-                     & &1["pending"]
-                   )
-
-          assert before["payload"]["body"] == original
-          call.("reread", "read_delivery", %{"draft_ref" => draft})
-
-        "reread" ->
-          assert last.status == "ok", inspect(last.content)
-          assert Enum.map_join(last.content["segments"], & &1["text"]) == "雨停了。\r\n他举着伞。\r\n她去关窗。"
-
-          call.("revised", "propose_prose", %{
-            "purpose" => "draft",
-            "mode" => "reuse_draft",
-            "draft_ref" => last.content["draft_ref"],
-            "items" => patch.("t2", "他收了伞。"),
-            "used_materials" => []
-          })
-
-        "revised" ->
-          assert last.status == "ok", inspect(last.content)
-
-          assert [before] =
-                   Enum.filter(
-                     AdoptionRepository.delivery_history(work.id).deliveries,
-                     & &1["pending"]
-                   )
-
-          assert before["payload"]["body"] == original
-          assert [] == SessionHistory.proposal_receipts(ir)
-          assert map_size(SessionHistory.prose_drafts(ir)) == 2
-
-          call.("deliver", "propose_prose", %{
-            "purpose" => "deliver",
-            "mode" => "reuse_draft",
-            "draft_ref" => last.content["draft_ref"],
-            "used_materials" => [],
-            "request_confirmation" => false
-          })
-
-        "deliver" ->
-          assert last.status == "ok", inspect(last.content)
-
-          assert [%{content: %{"revision_of" => %{"artifact_ref" => ^ref}}}] =
-                   SessionHistory.proposal_receipts(ir)
-
-          {:ok, %{content: "改好了。", tool_calls: []}}
+      patch = fn part, body ->
+        [%{"operation" => "replace_text", "target_segment_refs" => [part], "body" => body}]
       end
-    end)
 
-    assert {:ok, res} = run_turn(%{work_id: work.id, text: "替我顺一下，只给我看最后的稿子。"})
-    assert res.turn_result["status"] == "completed"
+      call = fn id, name, args ->
+        {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+      end
 
-    assert [final, first] =
-             Enum.filter(
-               AdoptionRepository.delivery_history(work.id).deliveries,
-               & &1["pending"]
-             )
+      Stub.set_handler(fn ir ->
+        obs = RequestIR.Observation.visible_observations(ir)
+        last = List.last(obs)
 
-    assert final["payload"]["body"] == "雨停了。\r\n他收了伞。\r\n她去关窗。"
-    assert final["revision_source"]["artifact_ref"] == ref
-    assert first["payload"]["body"] == original
+        case last && last.call_id do
+          nil ->
+            call.("original", "read_delivery", %{"candidate_ref" => ref})
+
+          "original" ->
+            call.("first", "propose_prose", %{
+              "purpose" => "draft",
+              "mode" => "revise_candidate_segments",
+              "candidate_ref" => ref,
+              "candidate_base_hash" => last.content["base_hash"],
+              "items" => patch.("t1", "雨停了。"),
+              "used_materials" => []
+            })
+
+          "first" ->
+            assert last.status == "ok", inspect(last.content)
+            assert %{"draft_ref" => draft} = last.content
+            refute Map.has_key?(last.content, "artifact_id")
+
+            assert [before] =
+                     Enum.filter(
+                       AdoptionRepository.delivery_history(work.id).deliveries,
+                       & &1["pending"]
+                     )
+
+            assert before["payload"]["body"] == original
+            call.("reread", "read_delivery", %{"draft_ref" => draft})
+
+          "reread" ->
+            assert last.status == "ok", inspect(last.content)
+
+            assert Enum.map_join(last.content["segments"], & &1["text"]) ==
+                     "雨停了。\r\n他举着伞。\r\n她去关窗。"
+
+            call.("revised", "propose_prose", %{
+              "purpose" => "draft",
+              "mode" => "reuse_draft",
+              "draft_ref" => last.content["draft_ref"],
+              "items" => patch.("t2", "他收了伞。"),
+              "used_materials" => []
+            })
+
+          "revised" ->
+            assert last.status == "ok", inspect(last.content)
+
+            assert [before] =
+                     Enum.filter(
+                       AdoptionRepository.delivery_history(work.id).deliveries,
+                       & &1["pending"]
+                     )
+
+            assert before["payload"]["body"] == original
+            assert [] == SessionHistory.proposal_receipts(ir)
+            assert map_size(SessionHistory.prose_drafts(ir)) == 2
+
+            if steered and ir.run.goal["version"] == 1 do
+              send(parent, {:internal_draft_ready, self(), last.content["draft_ref"]})
+
+              receive do
+                :release_draft_execution -> {:ok, %{content: "旧执行结束。", tool_calls: []}}
+              end
+            else
+              if steered do
+                call.("read-after-steer", "read_delivery", %{
+                  "draft_ref" => last.content["draft_ref"]
+                })
+              else
+                call.("deliver", "propose_prose", %{
+                  "purpose" => "deliver",
+                  "mode" => "reuse_draft",
+                  "draft_ref" => last.content["draft_ref"],
+                  "used_materials" => [],
+                  "request_confirmation" => false
+                })
+              end
+            end
+
+          "read-after-steer" ->
+            assert last.status == "ok", inspect(last.content)
+
+            assert Enum.map_join(last.content["segments"], & &1["text"]) ==
+                     "雨停了。\r\n他收了伞。\r\n她去关窗。"
+
+            call.("deliver", "propose_prose", %{
+              "purpose" => "deliver",
+              "mode" => "reuse_draft",
+              "draft_ref" => last.content["draft_ref"],
+              "used_materials" => [],
+              "request_confirmation" => false
+            })
+
+          "deliver" ->
+            assert last.status == "ok", inspect(last.content)
+
+            assert [%{content: %{"revision_of" => %{"artifact_ref" => ^ref}}}] =
+                     SessionHistory.proposal_receipts(ir)
+
+            {:ok, %{content: "改好了。", tool_calls: []}}
+        end
+      end)
+
+      if steered do
+        assert {:ok, started} =
+                 AuthoringAgent.start_turn(%{work_id: work.id, text: "替我顺一下，只给我看最后的稿子。"})
+
+        scope = {work.id, started.session_id}
+        assert_receive {:internal_draft_ready, worker, _draft}, 3000
+        ref = Process.monitor(worker)
+
+        assert {:ok, %{run_id: run_id, goal_version: 2}} =
+                 AuthoringAgent.steer(
+                   started.run_id,
+                   "直接把现在这版完整稿原样交给我看。",
+                   %{expected_goal_version: 1, turn_id: "deliver-existing-draft"},
+                   scope
+                 )
+
+        assert run_id == started.run_id
+        send(worker, :release_draft_execution)
+        assert_receive {:DOWN, ^ref, :process, ^worker, :normal}, 3000
+        assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+        await_idle(scope)
+      else
+        assert {:ok, res} = run_turn(%{work_id: work.id, text: "替我顺一下，只给我看最后的稿子。"})
+        assert res.turn_result["status"] == "completed"
+      end
+
+      assert [final, first] =
+               Enum.filter(
+                 AdoptionRepository.delivery_history(work.id).deliveries,
+                 & &1["pending"]
+               )
+
+      assert final["payload"]["body"] == "雨停了。\r\n他收了伞。\r\n她去关窗。"
+      assert final["revision_source"]["artifact_ref"] == ref
+      assert first["payload"]["body"] == original
+    end
   end
 
   test "作者划定范围时由应用绑定段落和字节，模型只交选段的新写法", %{work: work} do

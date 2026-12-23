@@ -75,7 +75,7 @@ defmodule NovelApplication.ProseInput do
         {mode, _, _} -> mode in edits
       end)
 
-    if modes == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
+    if modes == [] and drafts == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
   end
 
   @doc "工作设计和正文共用实际章位置依据，已有章还可单独准备工作设计。"

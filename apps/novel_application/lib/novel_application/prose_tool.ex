@@ -67,6 +67,8 @@ defmodule NovelApplication.ProseTool do
 
     with :ok <- ProseInput.validate_input(args),
          {:ok, payload} <- restore_trial(args["draft_ref"], context),
+         {:ok, payload} <- bind_prose_position(payload, request),
+         :ok <- verify_position_context(context.work_id, payload, request, nil),
          {:ok, body} <- ProseCandidate.revision_body(payload),
          {:ok, body} <- revise_trial(args, body, request),
          {:ok, extra} <-
@@ -138,6 +140,7 @@ defmodule NovelApplication.ProseTool do
     with {:ok, payload} <- prepare(args, context),
          {:ok, _body} <- ProseCandidate.revision_body(payload) do
       ref = RequestIR.Observation.identity(%{type: "observation", call_id: call_id})
+      goal = Map.take(context.actual_request.run.goal, ~w(source_ref version))
 
       {:ok,
        %{
@@ -148,6 +151,7 @@ defmodule NovelApplication.ProseTool do
          content: %{
            "material_kind" => "internal_prose",
            "draft_ref" => ref,
+           "draft_goal" => goal,
            "summary" =>
              "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
          }
@@ -168,8 +172,8 @@ defmodule NovelApplication.ProseTool do
 
   defp restore_trial(ref, %{work_id: work, actual_request: request} = context) do
     with true <- request.run.work_id == work,
-         {input, version} <- Map.get(SessionHistory.prose_drafts(request), ref),
-         {:ok, payload} <- prepare(input, context),
+         {:ok, input, version, historical} <- SessionHistory.prose_trial(request, ref),
+         {:ok, payload} <- prepare(input, %{context | actual_request: historical}),
          true <- trial_version(payload) == version do
       {:ok, payload}
     else

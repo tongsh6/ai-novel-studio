@@ -339,34 +339,73 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  @doc "只从本次创作请求实际可见的闭合调用取得试稿，绝不从提案、作者文字或历史摘要推测。"
+  @doc "同一运行内实际供应的闭合试稿调用可跨作者补充保留，各轮正式写入资格仍独立核对。"
   def prose_drafts(request) do
-    for {_, %{"purpose" => "draft"} = args,
-         %{status: "ok", content: %{"material_kind" => "internal_prose", "draft_ref" => ref}} =
-           obs} <- prose_exchanges(request),
+    for {sequence, %{"purpose" => "draft"} = args,
+         %{
+           status: "ok",
+           content: %{
+             "material_kind" => "internal_prose",
+             "draft_ref" => ref,
+             "draft_goal" => %{"source_ref" => source, "version" => version} = goal
+           }
+         } = obs} <- prose_exchanges(request, :run),
         ref == RequestIR.Observation.identity(obs),
+        is_binary(source) and is_integer(version) and version > 0,
         into: %{},
-        do: {ref, {Map.delete(args, "purpose"), RequestIR.Observation.source_version(obs)}}
+        do:
+          {ref,
+           {Map.delete(args, "purpose"), RequestIR.Observation.source_version(obs), sequence,
+            goal}}
+  end
+
+  @doc "复原实际试稿发生前的已供应证据，不把补充后的读取或作者输入倒灌给历史调用。"
+  def prose_trial(request, ref) do
+    with {input, version, sequence, goal} <- Map.get(prose_drafts(request), ref),
+         owner = request.run.run_id,
+         index when is_integer(index) <-
+           Enum.find_index(request.messages, fn message ->
+             match?(%{canonical_ref: %{run_id: ^owner, run_sequence: ^sequence}}, message)
+           end),
+         prefix = Enum.take(request.messages, index),
+         source_ref = goal["source_ref"],
+         %{text: text} <-
+           Enum.find_value(prefix, fn message ->
+             case RequestIR.MessageCoverage.author_source(message, request.run) do
+               %{ref: ^source_ref} = source -> source
+               _ -> nil
+             end
+           end) do
+      historical = %{
+        request
+        | messages: prefix,
+          run: Map.put(request.run, :goal, Map.put(goal, "text", text))
+      }
+
+      {:ok, input, version, historical}
+    else
+      _ -> {:error, :trial_unavailable}
+    end
   end
 
   def prose_corrections(request) do
     NovelApplication.ProseCorrection.pending(
-      prose_exchanges(request),
+      prose_exchanges(request, :turn),
       supplied_formal_context_basis(request)
     )
   end
 
-  defp prose_exchanges(%RequestIR{supply: %{}, run: run} = request) do
+  defp prose_exchanges(%RequestIR{supply: %{}, run: run} = request, boundary) do
     keys = [:work_id, :session_id, :run_id, :parent_turn_ref]
     scope = Map.take(run, keys)
+    messages = RequestIR.supplied_messages(request)
 
-    exchanges =
-      request
-      |> RequestIR.supplied_messages()
-      |> Enum.reverse()
-      |> Enum.take_while(&(&1.role != "user"))
-      |> Enum.reverse()
-      |> Enum.chunk_every(2, 1, :discard)
+    messages =
+      if boundary == :turn,
+        do: messages |> Enum.reverse() |> Enum.take_while(&(&1.role != "user")) |> Enum.reverse(),
+        else: messages
+
+    exchanges = Enum.chunk_every(messages, 2, 1, :discard)
 
     for [
           %{role: "assistant", provenance: "model", canonical_ref: a, blocks: calls},
