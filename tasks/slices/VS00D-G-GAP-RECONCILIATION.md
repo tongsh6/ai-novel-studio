@@ -3031,6 +3031,8 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 
 **2026-12-23 22:27 作者补充验收要求：** 模型的真实回复内容反映作者实际感受到的应用能力。每轮实窗除了工具、事务和数据库，还须对照作者原话/当前委托、实际模型请求（Prompt、可用工具、工具回执及材料）、模型答复/承诺、作者可见内容与真实效果。核查是否完成委托、是否误导、是否把内部步骤推给作者、是否无端追问或重复确认、是否出现答复与实际交付/写入不一致；区分模型理解偏差与应用供给/契约/反馈缺口，不以单次模型输出证明必然改善或以关键词拦截替代语义。真实测试涉及文字创作时也从作者的委托与文本证据判断内容，不以模型能力横评代替应用验收。
 
+**2026-12-23 22:54 作者补充实窗原则：** 对话输入站在普通作者而非了解底层实现的研发人员视角。应自然表达故事构思、取舍、修改和阅读意图，避免要求作者说出“取消确认、原样登记、正式写入”、内部场次、工具名、参数、动作顺序或准确答案。真实作者可以多轮自然改口；直接测试仍可构造精确契约反例，但实窗不能用契约细节暗示模型正确执行路径。区分技术闭环与普通作者体验，后一项必须以自然输入及实际回复、原文和正式效果验证。
+
 **第一轮 A：旧 Schema/codegen 引用与当前入口校准。** `6ca95232`（ADR-0037 Wave 1）删除旧静态目录36个文件及双端 codegen，仍存在 Ecto、工具 JSON Schema、RequestIR、前端 Zod。此前活跃 AGENTS、设计入口、后端/数据库/开发/风险技术栈仍把退役目录或生成链当作真源；阅读地图把旧 Frame/Planner/Orchestrator 当开工依据。已校准12份文档的明确冲突与入口，旧设计保留并标历史；同一业务语义跨端手写不自动证明一致，尚待第二步对照实际生产者和消费者、核重复/漂移，再判断是否需要同源生成。不得为“有 Schema”而恢复全集 codegen。此阶段仅文档，无代码、数据库或模型改动。第一轮仍进行中，后续核各域活跃设计中残留的旧实体及状态，并把真源与真实契约边界逐项收敛。
 
 **第一轮 B：根设计文档的旧机制标识及 Schema 生产者反查。** 第一轮 A 提交 `d43cb31e`。另校准11份根设计的适用状态；旧 DialogueFrame/MicroPlan/Toolbox/ExecutionOrchestrator/BehaviorState 与独立 Trace 不再作为实施入口，混合文档较新的真实业务裁决仍保留。当前现役契约不再依靠旧静态生成目录：AgentTools 声明本次实际 `input_schema`，ToolArgumentSchema 按该声明校验，不读固定旧快照；Ecto Schema 和实际初始化约束分担存储；后端实际协议生产者与前端 Zod 分别描述生产/消费。前端 `parseIncomingTurnResult` 校验失败仍告警透传（原 ADR-0024 意图，必须核当前适用性），`AgentRuntimeStateSchema` 则拒绝无效状态帧，两种判据不应混同。未取得真实现役消息不匹配证据，不因手写就宣布必须恢复 codegen。
@@ -3088,3 +3090,11 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 
 <a id="bug-030"></a>
 - [ ] **BUG-030** 原文登记真实工具声明与应用业务契约不完整：register_author_content/v9 的 payload 仅描述 setting_metadata(category/replacement)，未按 artifact_type 表达明确允许的 metadata，且 additionalProperties 未关闭；真实模型以 character_seed 提交正确姓名/身份/简介 quote 片段却添加 mode=create，AuthorLiteral 对该类型只允许 revision/narrative_role，因此 invalid_author_selection，错误又指向原文选择而非 metadata。模型改用错误选择参数并重试，最终走普通提案又要求确认。第6轮先复用 AuthorLiteral 现有每类型契约、NarrativeRole 与 AuthorInput 选择器，核准 schema/描述/执行校验的同源边界和可行动错误反馈；不引入关键词匹配、不放宽字节及授权校验；须以真实主输入和真实登记回执复验。第一处失败可由源码校验解释，其他重试分别核实际参数；不把所有错误归于应用。
+
+<a id="p1-governance-round6-a"></a>
+
+**第六轮 A：Application 问答与原话登记契约收敛。** 基线 `8d0ef999`，代码 `4ca329e7`、`2a622f8e`。BUG-029 复用已有 resolve_author_question/obsolete 关闭旧正式确认题，区别纯讨论 discuss（只读）及对原稿的采用/舍弃；原稿保持未决定，独立替代委托成为当前作者目标版本2，下一实际请求才取得当前任务的合法供给。同批次不借旧请求扩大执行资格；被撤销的旧题原稿不能由同一替代补充重新取得采用权。首轮专项旧题关闭后正式写入仍按原先已取消问题路由失败，修正为当前目标的真实原话登记路径，同时加反例旧稿仍不得写入。避免新的并行工作流、词表或机械授权扩张。第一次架构检查发现 LaterQuestion→AuthorQuestionTool 反向依赖，改由 AuthoringAgent 用已有 owner 的准确确认身份作为参数编排调用边界，不重复确认判据，不搬迁或放松架构门禁，最终无环。
+- BUG-030 register_author_content/v10 的四类 source_fields 与 routing payload 由现有 AuthorLiteral 字段契约构造互斥声明；人物不允许 mode，实际叙事角色 enum 复用 NarrativeRole，revision 复用 CreativeMaterialBasis。保留原文 UTF-8 精确选择与实参/实际授权核对，不添加同义词猜测。新增直接测试证明错误新增 mode 的具体字段拒绝、允许实际四项登记与字节保全。旧字节不自动成为正式事实。两项完整8 App **696项**通过，严格编译/架构无环，格式/diff检查通过。
+- 实际 Mac Tauri/Splash 单一Run 8次HTTP200：先生成扩写小传 art_my094ds0_1h，初次普通工具参数误用被拒，纠正后显示确认题、正式人物0。测试主输入明确撤销旧确认并另行登记四项；真实调用 resolve_author_question obsolete 成功（旧题 covered、无写入），下一请求实际显示 v10 四类型声明，模型首次 register_author_content 选正确三段作者精确字节和叙事角色 PROTAGONIST、无多余 mode，再 apply_author_answer，真实新原件 art_my0952oy_2c accepted，唯一正式人物阿禾/卖药人/主角/父亲三年前入山失踪。，旧扩写保持 pending 原件且没有重新确认。原作者来源、三个区间和请求范围均保真（sha256 17aa159a509d791810642569b2d79308f66a5a261cdd11ac2c6c1a0ad99177ff）。回复确切报告旧题已取消/原稿仍可参考、仅四项实际保存、旧山洪/书生/药箱/怕雨等未写入；最后额外评价“留白很好”，非实际业务承诺；回复“现在正式成立的只有一条”在情节背景的上下文合理但勿误读为四项身份均未保存。真实证据 artifacts/slice-verify/governance-r6-20261223-01/result.json、llm/app。**作者22:54指出输入过于研发视角，本证据只签收实际契约执行路径，不代签无提示普通作者自然交互**。下一实窗用普通表达复验。
+- 唯一空库 quick_check=ok、FK空、checkpoint=[0,0,0]、无连接，隔离服务、桌面、库及侧文件、构建目录和 profile 全部回收，4658/5769释放，原4657/5768运行前后均未监听、未重启，Splash8000 PID5327不变，实际Dev/Stage未动、未push。
+- 继续第六轮 B：本次实际登记工具的 prose_fragment 仍暴露 chapter_ref/scene_ref/structure/reservation_ref 等低层旧路由（ProseInput.validate_proposal author_source 专属旧分支、ProseCreationTool 兼有低层入口），与当前整章目标 API 的语义抽象不一致。先对照正式原文登记和当前章级组合是否可统一；不因旧实现可执行便保留平行能力，不以删名代替验证。
