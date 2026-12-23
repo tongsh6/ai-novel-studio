@@ -340,13 +340,10 @@ export async function sendQuestionReply(
 export interface AgentEventData {
   event_id: string;
   run_ref: string;
-  step_ref?: string | null;
   sequence: number;
   event_type: string;
   visibility: string;
   summary: string;
-  reason_codes?: string[];
-  refs?: string[];
   payload?: Record<string, unknown>;
   emitted_at?: string | null;
 }
