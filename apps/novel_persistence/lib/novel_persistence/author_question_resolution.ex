@@ -119,7 +119,7 @@ defmodule NovelPersistence.AuthorQuestionResolution do
       when is_binary(ref) and
              (kind != "choice" or is_map_key(question, "answer_scope") or
                 is_map_key(answer, "answer_scope")) ->
-        unless AdoptionRepository.current_question?(work, question, nil),
+        unless AdoptionRepository.current_question?(work, question),
           do: Repo.rollback(:question_changed)
 
       {_, ref} when is_binary(ref) ->

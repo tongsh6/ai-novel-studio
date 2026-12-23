@@ -27,7 +27,7 @@ defmodule NovelApplication.WorkSessionService do
           %{
             session: session,
             page: page,
-            inbox: inbox,
+            deliveries: deliveries,
             work_overview: overview,
             question_wait: wait,
             open_question_results: questions
@@ -50,18 +50,18 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: questions,
-         deliveries: present_deliveries(inbox)
+         deliveries: present_deliveries(deliveries)
        }}
     end
   end
 
   # 在实际交付的卷稿上对照上一版（含已提交手改）和最初交付。只给界面变化处，不改原件。
-  defp present_deliveries(inbox) do
+  defp present_deliveries(deliveries) do
     prior =
-      inbox.deliveries
+      deliveries
       |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
 
-    Enum.map(inbox.deliveries, fn entry ->
+    Enum.map(deliveries, fn entry ->
       presented =
         if AuthorActionInput.pending_delivery?(entry) do
           present_pending_entry(entry, prior)

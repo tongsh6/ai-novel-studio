@@ -270,7 +270,7 @@ defmodule NovelPersistence.WorkSessionRepo do
       with %WorkSession{status: "ACTIVE"} <- get_by_work(work, session),
            %{run_id: ^run_id} = segment <-
              AuthoringSessionLog.last_creative_segment(work, session),
-           %{} = wait <- waiting(work, segment, transcript(session), nil) do
+           %{} = wait <- waiting(work, segment, transcript(session)) do
         wait
       else
         _ -> Repo.rollback(:question_changed)
@@ -278,7 +278,7 @@ defmodule NovelPersistence.WorkSessionRepo do
     end)
   end
 
-  defp waiting(work, segment, rows, inbox) do
+  defp waiting(work, segment, rows) do
     with %{
            header: %{
              "question_wait" => %{"goal_source_ref" => "author_input:" <> goal_id} = checkpoint
@@ -302,7 +302,7 @@ defmodule NovelPersistence.WorkSessionRepo do
         changed =
           Enum.any?(
             questions,
-            &(!AdoptionRepository.current_question?(work, &1, inbox))
+            &(!AdoptionRepository.current_question?(work, &1))
           )
 
         %{
@@ -339,8 +339,13 @@ defmodule NovelPersistence.WorkSessionRepo do
                 [row.content["turn_result"]],
               do: result
 
-        inbox = AdoptionRepository.inbox(work_id)
-        wait = waiting(work_id, segment, all, inbox)
+        history =
+          AdoptionRepository.delivery_history(
+            work_id,
+            {:session, session.id, session_material_refs(all)}
+          )
+
+        wait = waiting(work_id, segment, all)
 
         %{
           session: session,
@@ -348,7 +353,7 @@ defmodule NovelPersistence.WorkSessionRepo do
           question_wait: wait,
           open_question_results: questions,
           work_overview: overview,
-          inbox: %{deliveries: session_deliveries(inbox.deliveries, session.id, all)}
+          deliveries: history.deliveries
         }
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -357,53 +362,22 @@ defmodule NovelPersistence.WorkSessionRepo do
   end
 
   # 只供应本会话的真实交付及实际引用的原件，不返回全书未处置稿件库存。
-  defp session_deliveries(entries, session_id, rows) do
-    refs =
-      rows
-      |> Enum.flat_map(fn row ->
-        content = row.content
-        question = get_in(content, ["turn_result", "author_question"]) || %{}
-        submission = content["submission"] || %{}
-        decisions = content["committed_candidate_effects"] || %{}
+  defp session_material_refs(rows) do
+    rows
+    |> Enum.flat_map(fn row ->
+      content = row.content
+      question = get_in(content, ["turn_result", "author_question"]) || %{}
+      submission = content["submission"] || %{}
+      decisions = content["committed_candidate_effects"] || %{}
 
-        (question["material_refs"] || []) ++
-          [
-            get_in(submission, ["material", "candidate_ref"]),
-            get_in(submission, ["source", "candidate_ref"])
-          ] ++ Enum.map(Map.keys(decisions), &("artifact:" <> &1))
-      end)
-      |> Enum.filter(&is_binary/1)
-      |> MapSet.new()
-
-    selected =
-      Enum.reduce(entries, refs, fn entry, acc ->
-        if entry["source_session_id"] == session_id,
-          do: MapSet.put(acc, "artifact:" <> entry["artifact_id"]),
-          else: acc
-      end)
-
-    # 阅读原件的实际版本来路也要可读；只沿已记录的来源关系扩展。
-    selected = delivery_sources(entries, selected)
-    Enum.filter(entries, &MapSet.member?(selected, "artifact:" <> &1["artifact_id"]))
-  end
-
-  defp delivery_sources(entries, refs) do
-    expanded =
-      Enum.reduce(entries, refs, fn entry, acc ->
-        if MapSet.member?(refs, "artifact:" <> entry["artifact_id"]) do
-          links =
-            [entry["draft_origin"]] ++
-              Enum.map(~w(revision_source discussion_source comparison_source), fn kind ->
-                get_in(entry, [kind, "artifact_ref"])
-              end)
-
-          Enum.reduce(Enum.filter(links, &is_binary/1), acc, &MapSet.put(&2, &1))
-        else
-          acc
-        end
-      end)
-
-    if MapSet.equal?(refs, expanded), do: refs, else: delivery_sources(entries, expanded)
+      (question["material_refs"] || []) ++
+        [
+          get_in(submission, ["material", "candidate_ref"]),
+          get_in(submission, ["source", "candidate_ref"])
+        ] ++ Enum.map(Map.keys(decisions), &("artifact:" <> &1))
+    end)
+    |> Enum.filter(&is_binary/1)
+    |> MapSet.new()
   end
 
   @spec touch(WorkSession.t()) :: {:ok, WorkSession.t()} | {:error, Ecto.Changeset.t()}

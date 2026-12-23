@@ -3,7 +3,7 @@ defmodule NovelDomain.CandidateVersion do
   一次真实交付的稿件。版本只负责核对身份、写入目标、修改内容和采纳凭据。
   持久记录在这里转成值，比较过程不根据书名、时间接近或内容相似度猜测。
   """
-  alias NovelDomain.{AuthorActionInput, ProseCandidate}
+  alias NovelDomain.ProseCandidate
 
   defmodule Source do
     @moduledoc "原件的交付身份，同时用于核对作者选择和持久回执。"
@@ -31,7 +31,6 @@ defmodule NovelDomain.CandidateVersion do
   @enforce_keys [
     :source,
     :kind,
-    :pending,
     :call,
     :title,
     :delivered,
@@ -44,7 +43,6 @@ defmodule NovelDomain.CandidateVersion do
 
   def reference(id), do: @artifact_prefix <> id
   def ref(%__MODULE__{source: source}), do: source.ref
-  def pending?(%__MODULE__{pending: pending}), do: pending
 
   def source(entry) do
     %Source{
@@ -62,7 +60,6 @@ defmodule NovelDomain.CandidateVersion do
     %__MODULE__{
       source: source,
       kind: kind,
-      pending: AuthorActionInput.pending_delivery?(entry),
       call: entry["source_tool_result_ref"],
       title: entry["title"],
       delivered: entry["source_delivered_at"],
@@ -233,12 +230,6 @@ defmodule NovelDomain.CandidateVersion do
       when kind in [:character, :setting] and is_binary(text), do: text != prior
 
   def carries?(_, _, _), do: false
-
-  def can_close?(%__MODULE__{kind: kind}, %__MODULE__{kind: kind} = original)
-      when kind != :unreadable,
-      do: pending?(original)
-
-  def can_close?(_, _), do: false
 
   def description(version) do
     %{

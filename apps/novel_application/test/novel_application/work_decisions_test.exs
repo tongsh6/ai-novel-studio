@@ -677,7 +677,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       entry =
         Enum.find(
           Enum.filter(
-            AdoptionRepository.inbox(work).deliveries,
+            AdoptionRepository.delivery_history(work).deliveries,
             & &1["pending"]
           ),
           &(&1["source_turn_ref"] == id)
@@ -700,7 +700,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     saved = draft.(one, %{}, "saved")
     action.(saved, "accept")
     assert {:ok, _} = WorkReview.run(WorkReviewQueue.claim())
-    inbox = AdoptionRepository.inbox(work)
+    inbox = AdoptionRepository.delivery_history(work)
 
     assert Enum.sort(
              Enum.map(
@@ -1076,7 +1076,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     drafts = fn ->
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work).deliveries,
         & &1["pending"]
       )
     end
@@ -1107,7 +1107,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert [pending] = drafts.()
     refute accept.(pending)
-    assert Enum.any?(pending["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
+    assert pending["discussion_reason"] == "character_revision_target_changed"
     assert [%{id: ^id}] = WorkArchiveService.characters(work)
   end
 
@@ -1910,7 +1910,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     [first] =
       Enum.filter(
-        AdoptionRepository.inbox(work).deliveries,
+        AdoptionRepository.delivery_history(work).deliveries,
         & &1["pending"]
       )
 
@@ -1999,7 +1999,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     [revised, original] =
       Enum.filter(
-        AdoptionRepository.inbox(work).deliveries,
+        AdoptionRepository.delivery_history(work).deliveries,
         & &1["pending"]
       )
 
@@ -2007,10 +2007,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert original["artifact_id"] == first["artifact_id"]
     refute Enum.any?(original["eligible_effects"], &(&1["action_type"] == "accept"))
 
-    assert Enum.any?(
-             original["eligible_effects"],
-             &(&1["discussion_reason"] == "work_decision_changed")
-           )
+    assert original["discussion_reason"] == "work_decision_changed"
 
     assert revised["revision_source"]["artifact_ref"] == ref
     assert revised["payload"]["body"] == start <> replacement <> tail
@@ -2076,7 +2073,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     [revised, original] =
       Enum.filter(
-        AdoptionRepository.inbox(work).deliveries,
+        AdoptionRepository.delivery_history(work).deliveries,
         & &1["pending"]
       )
 
@@ -2132,7 +2129,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     pending = fn name ->
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work).deliveries,
         & &1["pending"]
       )
       |> Enum.find(&(get_in(&1, ["payload", "name"]) == name))
@@ -2159,11 +2156,8 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:error, :adoption_action_unavailable} =
              AdoptionService.handle_action(work, session, accept)
 
-    discuss = Enum.find(current["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
-    assert discuss["discussion_reason"] == "work_decision_changed"
-
-    assert {:error, :adoption_action_unavailable} =
-             AdoptionService.handle_action(work, session, discuss)
+    assert current["discussion_reason"] == "work_decision_changed"
+    assert Enum.map(current["eligible_effects"], & &1["action_type"]) == ["discard"]
 
     assert {:ok, original} =
              NovelPersistence.AdoptionRepository.delivery_original(work, old["artifact_id"])

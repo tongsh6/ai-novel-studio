@@ -109,7 +109,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
           {:check_questions, questions} ->
             unless Enum.all?(
                      questions,
-                     &NovelPersistence.AdoptionRepository.current_question?(work_id, &1, nil)
+                     &NovelPersistence.AdoptionRepository.current_question?(work_id, &1)
                    ),
                    do: Repo.rollback(:question_changed)
 

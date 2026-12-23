@@ -132,7 +132,7 @@ defmodule NovelApplication.WorkProfileEditTest do
     actions = fn ->
       [pending] =
         Enum.filter(
-          AdoptionRepository.inbox(w).deliveries,
+          AdoptionRepository.delivery_history(w).deliveries,
           & &1["pending"]
         )
 
@@ -144,7 +144,11 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert {:ok, _} = save(env, edit(env, %{"pen_name" => "南岸"}, "author"))
     assert accept in actions.()
     assert {:ok, _} = save(env, edit(env, %{"planned_volumes" => 3}, "plan"))
-    assert Enum.any?(actions.(), &(&1["discussion_reason"] == "work_profile_review_required"))
+
+    assert [%{"discussion_reason" => "work_profile_review_required"}] =
+             Enum.filter(AdoptionRepository.delivery_history(w).deliveries, & &1["pending"])
+
+    assert Enum.map(actions.(), & &1["action_type"]) == ["discard"]
     assert {:error, :adoption_action_unavailable} = AdoptionService.handle_action(w, s, accept)
     assert %{planned_volumes: 3, synopsis: nil} = WorkArchiveService.profile(w)
   end

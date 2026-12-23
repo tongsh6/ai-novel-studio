@@ -460,23 +460,9 @@ defmodule NovelApplication.WorkArchiveService do
     data =
       entry
       |> Map.take(
-        ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields edited_profile_fields edit_author_input_refs edited_content formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source)
+        ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields edited_profile_fields edit_author_input_refs edited_content formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at discussion_reason discussion_only_reason revision_source discussion_source comparison_source)
       )
-      |> pending_data()
 
     fact_page([fact("artifact:" <> entry["artifact_id"], data)], offset)
-  end
-
-  # 与采纳事务共用收件箱核定的重议事实，动作及操作身份留在服务端。
-  defp pending_data(candidate) do
-    {effects, data} = Map.pop(candidate, "eligible_effects", [])
-
-    case Enum.find(
-           effects,
-           &(&1["action_type"] == "discuss_candidate" and is_binary(&1["discussion_reason"]))
-         ) do
-      nil -> data
-      review -> Map.put(data, "discussion_reason", review["discussion_reason"])
-    end
   end
 end

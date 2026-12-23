@@ -88,7 +88,7 @@ defmodule NovelDomain.AuthorActionInput do
   def outcome_for("ARCHIVED"), do: "archived"
   def outcome_for(_), do: nil
 
-  @doc "读取时派生：条目是否仍需作者决定。以已核定可办效果是否非空为准。"
+  @doc "读取时派生：真实交付是否仍有可办效果。不是待答义务或写入授权。"
   def pending_delivery?(%{"eligible_effects" => effects}) when is_list(effects), do: effects != []
   def pending_delivery?(_), do: false
 

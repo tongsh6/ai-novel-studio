@@ -55,7 +55,18 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert second_session.id == second_row.session_id
 
     {:ok, other} = WorkService.create(%{title: "别书"})
-    DataCase.propose_fixture(other.id, artifact.("雾灯，另一部作品。"))
+    {_, foreign} = DataCase.propose_fixture(other.id, artifact.("雾灯，另一部作品。"))
+
+    assert {:error, :candidate_detail_unavailable} =
+             AdoptionRepository.delivery_for_decision(work.id, foreign["target_ref"])
+
+    assert {:ok, %{"outcome" => "accepted", "eligible_effects" => []}} =
+             AdoptionRepository.delivery_for_decision(work.id, first["target_ref"])
+
+    assert {:ok, %{"source_turn_ref" => source_turn, "pending" => true}} =
+             AdoptionRepository.delivery_for_decision(work.id, second["target_ref"])
+
+    assert source_turn == second_row.turn_id
 
     {:ok, current_session} = WorkSessionService.create(work.id)
     context = %{work_id: work.id, session_id: current_session.id, turn_id: "history-read"}
@@ -113,7 +124,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert [%{content: "雾灯照旧渡口。"}] = NovelPersistence.WorkArchiveRepo.rules(work.id)
 
     assert [still_pending] =
-             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+             Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
 
     assert still_pending["artifact_id"] == second["target_ref"]
 
@@ -238,7 +249,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert [pending] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -442,7 +453,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
       assert [_] =
                Enum.filter(
-                 NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                 NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                  & &1["pending"]
                )
     else
@@ -453,7 +464,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
       assert [] =
                Enum.filter(
-                 NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                 NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                  & &1["pending"]
                )
     end
@@ -474,7 +485,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     inbox = fn ->
       Enum.filter(
-        AdoptionRepository.inbox(work.id).deliveries,
+        AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
     end
@@ -528,8 +539,15 @@ defmodule NovelApplication.AdoptionServiceTest do
     scope = {work.id, row.session_id}
     handle = &AdoptionService.handle_action(work.id, row.session_id, &1)
 
-    discuss =
-      Map.put(action.(idea, "discuss_candidate"), "discussion_submission_id", "retired-review")
+    assert Enum.map(idea["eligible_effects"], & &1["action_type"]) == ["discard"]
+
+    discuss = %{
+      "action_type" => "discuss_candidate",
+      "action_id" => "discuss_candidate:" <> idea["artifact_id"],
+      "source_turn_ref" => idea["source_turn_ref"],
+      "target_ref" => idea["artifact_id"],
+      "discussion_submission_id" => "retired-review"
+    }
 
     assert {:error, :adoption_action_unavailable} = handle.(discuss)
 
@@ -690,7 +708,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert [prose_art, char_art] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -872,7 +890,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert [offered_a] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -901,7 +919,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert [offered_b] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -926,7 +944,9 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert Agent.get(steps, & &1) == 4
 
-    assert %{deliveries: deliveries} = NovelPersistence.AdoptionRepository.inbox(work.id)
+    assert %{deliveries: deliveries} =
+             NovelPersistence.AdoptionRepository.delivery_history(work.id)
+
     refute Enum.any?(deliveries, & &1["pending"])
     resolved = Enum.filter(deliveries, &(not &1["pending"]))
 
@@ -1041,7 +1061,7 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert [pending] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 

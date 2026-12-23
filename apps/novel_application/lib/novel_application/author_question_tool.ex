@@ -110,7 +110,7 @@ defmodule NovelApplication.AuthorQuestionTool do
          true <-
            is_nil(link["later_ref"]) or
              (link["material_refs"] == refs and (mode == "choose_one" or length(refs) == 1)),
-         entries <- delivery_entries(context),
+         entries <- delivery_entries(context, refs),
          true <-
            Enum.all?(refs, fn ref ->
              case entries[ref] do
@@ -185,11 +185,11 @@ defmodule NovelApplication.AuthorQuestionTool do
       )
 
   defp unavailable_delivery(entry) do
-    reason = Enum.find_value(entry["eligible_effects"] || [], & &1["discussion_reason"])
-
     %{
       "artifact_ref" => "artifact:" <> entry["artifact_id"],
-      "reason" => reason || entry["discussion_only_reason"] || "candidate_execution_unqualified"
+      "reason" =>
+        entry["discussion_reason"] || entry["discussion_only_reason"] ||
+          "candidate_execution_unqualified"
     }
   end
 
@@ -254,11 +254,11 @@ defmodule NovelApplication.AuthorQuestionTool do
     end
   end
 
-  defp delivery_entries(context) do
-    context.work_id
-    |> AdoptionRepository.inbox()
-    |> Map.fetch!(:deliveries)
-    |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
+  defp delivery_entries(context, refs) do
+    for "artifact:" <> id = ref <- refs,
+        {:ok, entry} <- [AdoptionRepository.delivery_for_decision(context.work_id, id)],
+        into: %{},
+        do: {ref, entry}
   end
 
   # 顺序是本次每项独立决定的完整实际范围，不依赖稿件种类或数量猜测。
@@ -552,7 +552,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         {:ok, options(replies, ref), []}
 
       true ->
-        entries = delivery_entries(context)
+        entries = delivery_entries(context, materials)
 
         if Enum.all?(materials, fn material ->
              case entries[material] do

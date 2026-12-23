@@ -1331,7 +1331,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert Enum.any?(
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              ),
              &(&1["artifact_id"] == second)
@@ -1787,7 +1787,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert [%{"artifact_id" => unresolved}] =
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -1852,7 +1852,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert [%{"artifact_id" => ^aid, "pending" => true, "outcome" => nil}] =
                Enum.filter(
-                 AdoptionRepository.inbox(work.id).deliveries,
+                 AdoptionRepository.delivery_history(work.id).deliveries,
                  & &1["pending"]
                )
 
@@ -1929,12 +1929,12 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
       assert [%{"artifact_id" => ^aid, "pending" => true, "outcome" => nil}] =
                Enum.filter(
-                 AdoptionRepository.inbox(work.id).deliveries,
+                 AdoptionRepository.delivery_history(work.id).deliveries,
                  & &1["pending"]
                )
 
       assert Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                &(not &1["pending"])
              ) == []
 
@@ -1970,7 +1970,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     assert [entry] =
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 

@@ -50,42 +50,87 @@ defmodule NovelPersistence.AdoptionRepository do
   @structured_creative_types ["character_seed", "world_setting"]
   @pending_archive_types ["outline", "work_profile" | @structured_creative_types]
 
-  @doc "Work-wide decisions and current attention, in one authoritative read snapshot."
-  def inbox(work_id) do
+  @doc "读取实际交付历史。会话只核其所需原件；版本编号仍以全书真实来路为准。"
+  def delivery_history(work_id, selector \\ :all) do
     read = fn ->
-      entries =
-        work_id
-        |> adoption_records()
-        |> Enum.map(fn {_row, entry} -> entry end)
+      records = delivery_records(work_id)
+      entries = Enum.map(records, &elem(&1, 1))
+      lineage = lineage_projection(entries, InteractionRepo.reconsideration_submissions(work_id))
+      selected = select_deliveries(lineage, selector)
+      refs = MapSet.new(selected, & &1["artifact_id"])
+      sources = Map.new(selected, &{&1["artifact_id"], &1})
+
+      projected =
+        records
+        |> Enum.filter(fn {_, entry} -> MapSet.member?(refs, entry["artifact_id"]) end)
+        |> Enum.map(fn {row, entry} -> {row, Map.fetch!(sources, entry["artifact_id"])} end)
+        |> project_revision_targets(work_id)
+        |> Enum.map(&elem(&1, 1))
         |> project_creative_reviews(work_id)
         |> with_structured_edits(work_id)
 
-      occupied =
-        if Enum.any?(entries, fn entry ->
-             AuthorActionInput.pending_delivery?(entry) and
-               entry["artifact_type"] == "prose_fragment" and
-               get_in(entry, ["payload", "mode"]) == "create"
-           end) do
-          case ReadingProjectionRepo.position_snapshot(work_id) do
-            {:ok, positions} -> ProseRepository.occupied_creation_targets(positions)
-            _ -> MapSet.new()
-          end
-        else
-          MapSet.new()
-        end
-
-      inbox_projection(
-        entries,
-        occupied,
-        InteractionRepo.reconsideration_submissions(work_id)
-      )
+      occupied = occupied_targets(projected, work_id)
+      %{deliveries: Enum.map(projected, &project_reference(&1, occupied))}
     end
 
     if Repo.in_transaction?() do
       read.()
     else
-      {:ok, inbox} = Repo.transaction(read)
-      inbox
+      {:ok, history} = Repo.transaction(read)
+      history
+    end
+  end
+
+  defp select_deliveries(entries, :all), do: entries
+
+  defp select_deliveries(entries, {:refs, refs}) do
+    ids = MapSet.new(refs)
+    Enum.filter(entries, &MapSet.member?(ids, "artifact:" <> &1["artifact_id"]))
+  end
+
+  # 会话实际拥有或引用的原件，外加真实版本来路。这里不作写入资格计算。
+  defp select_deliveries(entries, {:session, session, refs}) do
+    selected =
+      Enum.reduce(entries, MapSet.new(refs), fn entry, acc ->
+        if entry["source_session_id"] == session,
+          do: MapSet.put(acc, "artifact:" <> entry["artifact_id"]),
+          else: acc
+      end)
+
+    select_deliveries(entries, {:refs, delivery_sources(entries, selected)})
+  end
+
+  defp delivery_sources(entries, refs) do
+    expanded =
+      Enum.reduce(entries, refs, fn entry, acc ->
+        if MapSet.member?(refs, "artifact:" <> entry["artifact_id"]) do
+          links =
+            [entry["draft_origin"]] ++
+              Enum.map(~w(revision_source discussion_source comparison_source), fn kind ->
+                get_in(entry, [kind, "artifact_ref"])
+              end)
+
+          Enum.reduce(Enum.filter(links, &is_binary/1), acc, &MapSet.put(&2, &1))
+        else
+          acc
+        end
+      end)
+
+    if MapSet.equal?(refs, expanded), do: refs, else: delivery_sources(entries, expanded)
+  end
+
+  defp occupied_targets(entries, work_id) do
+    if Enum.any?(entries, fn entry ->
+         AuthorActionInput.pending_delivery?(entry) and
+           entry["artifact_type"] == "prose_fragment" and
+           get_in(entry, ["payload", "mode"]) == "create"
+       end) do
+      case ReadingProjectionRepo.position_snapshot(work_id) do
+        {:ok, positions} -> ProseRepository.occupied_creation_targets(positions)
+        _ -> MapSet.new()
+      end
+    else
+      MapSet.new()
     end
   end
 
@@ -116,30 +161,21 @@ defmodule NovelPersistence.AdoptionRepository do
     end)
   end
 
-  @doc "共享实际来源和裁决，版本归组不改变原件或采纳状态。"
-  def inbox_projection(entries, occupied \\ MapSet.new(), submissions \\ %{}) do
+  @doc "在真实交付历史上投影来源及稿号，不依赖独立候选归组。"
+  def lineage_projection(entries, submissions \\ %{}) do
     {versions, lineage} = delivery_lineage(entries, submissions)
 
-    {pending, resolved} =
-      Enum.zip_with(versions, entries, fn version, entry ->
-        entry = CandidateLineage.describe(lineage, version, entry)
-
-        if CandidateVersion.pending?(version) do
-          if occupied_reference?(entry, occupied), do: reference_projection(entry), else: entry
-        else
-          entry
-        end
-      end)
-      |> CandidateLineage.number_drafts(lineage)
-      |> Enum.split_with(&AuthorActionInput.pending_delivery?/1)
-
-    %{deliveries: pending ++ resolved}
+    Enum.zip_with(versions, entries, &CandidateLineage.describe(lineage, &1, &2))
+    |> CandidateLineage.number_drafts(lineage)
   end
 
   defp delivery_lineage(entries, submissions) do
     versions = Enum.map(entries, &CandidateVersion.from_entry/1)
-    focus = Map.new(versions, &{CandidateVersion.ref(&1), %{comparison: nil}})
-    {versions, CandidateLineage.build(versions, submissions, focus)}
+    {versions, CandidateLineage.build(versions, submissions)}
+  end
+
+  defp project_reference(entry, occupied) do
+    if occupied_reference?(entry, occupied), do: reference_projection(entry), else: entry
   end
 
   defp occupied_reference?(entry, targets_or_work) do
@@ -148,27 +184,20 @@ defmodule NovelPersistence.AdoptionRepository do
       ProseRepository.creation_target_occupied?(targets_or_work, entry["payload"])
   end
 
-  defp discussion_action(entry, turn_id) do
-    %{
-      "action_id" => "discuss_candidate:" <> entry["artifact_id"],
-      "action_type" => "discuss_candidate",
-      "source_turn_ref" => turn_id,
-      "target_ref" => entry["artifact_id"],
-      "enabled" => true
-    }
-  end
-
-  # The historical card must offer a discussion action, not a renamed write
-  # command. If the target changes before the click, it must never write canon.
+  # 原件可读，只有真实效果保留资格；不存在独立讨论动作。
   defp reference_projection(entry, reason \\ @occupied_reason) do
     entry
     |> Map.put("discussion_only_reason", reason)
-    |> offer_discussion(discussion_action(entry, entry["source_turn_ref"]))
+    |> keep_discard()
   end
 
-  defp offer_discussion(entry, action) do
-    actions = Enum.filter(entry["eligible_effects"] || [], &(&1["action_type"] == "discard"))
-    Map.put(entry, "eligible_effects", [action | actions])
+  defp keep_discard(entry) do
+    Map.update(
+      entry,
+      "eligible_effects",
+      [],
+      &Enum.filter(&1, fn action -> action["action_type"] == "discard" end)
+    )
   end
 
   @doc "Reuse an actual current literal registration for the same source selection and target."
@@ -242,27 +271,8 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "Read the actual delivered original, regardless of its later disposition. This is not a write grant."
   def delivery_original(work_id, artifact_id) do
-    records = delivery_records(work_id)
-
-    case candidate_record(work_id, artifact_id, records) do
-      {_, %{"payload" => payload} = entry} when is_map(payload) ->
-        {_versions, lineage} =
-          delivery_lineage(
-            Enum.map(records, &elem(&1, 1)),
-            InteractionRepo.reconsideration_submissions(work_id)
-          )
-
-        # 复用历史展示的已核实来路；只核选中原件的现行写入资格。
-        entry = CandidateLineage.describe(lineage, CandidateVersion.from_entry(entry), entry)
-
-        [entry] =
-          [entry]
-          |> project_creative_reviews(work_id)
-          |> with_structured_edits(work_id)
-
-        entry =
-          if occupied_reference?(entry, work_id), do: reference_projection(entry), else: entry
-
+    case delivery_history(work_id, {:refs, ["artifact:" <> artifact_id]}).deliveries do
+      [%{"payload" => payload} = entry] when is_map(payload) ->
         {:ok, Map.put(entry, "work_id", work_id)}
 
       _ ->
@@ -272,17 +282,13 @@ defmodule NovelPersistence.AdoptionRepository do
 
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
-    # 详情与目录同读当前收件箱，保留原件和作者后来作出的暂缓、结束等决定。
-    case Enum.find(
-           inbox(work_id).deliveries,
-           &(&1["artifact_id"] == artifact_id and AuthorActionInput.pending_delivery?(&1))
-         ) do
-      %{"artifact_type" => type, "payload" => payload} = entry
+    case delivery_original(work_id, artifact_id) do
+      {:ok, %{"artifact_type" => type, "payload" => payload, "pending" => true} = entry}
       when type in @pending_archive_types and is_map(payload) ->
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_only_reason revision_source discussion_source comparison_source decision_group_ref edited_profile_fields edit_author_input_refs)
+           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_reason discussion_only_reason revision_source discussion_source comparison_source edited_profile_fields edit_author_input_refs)
          )}
 
       _ ->
@@ -487,8 +493,8 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp candidate_record(work_id, artifact_id, records \\ nil) do
-    (records || delivery_records(work_id))
+  defp candidate_record(work_id, artifact_id) do
+    delivery_records(work_id, {:artifact, artifact_id})
     |> Enum.filter(fn {_row, entry} -> entry["artifact_id"] == artifact_id end)
     |> project_revision_targets(work_id)
     |> List.first()
@@ -591,7 +597,7 @@ defmodule NovelPersistence.AdoptionRepository do
              }
            } <-
              InteractionRepo.author_submission({work_id, session_id}, resolution["submission_id"]),
-           true <- current_question?(work_id, question, nil) do
+           true <- current_question?(work_id, question) do
         action =
           question_action!(
             work_id,
@@ -846,6 +852,29 @@ defmodule NovelPersistence.AdoptionRepository do
     entry["source_turn_ref"] == turn and (is_nil(call) or entry["source_tool_result_ref"] == call)
   end
 
+  @doc "只读取指定真实交付的当前资格，不构造整个作品的稿件库存。"
+  def delivery_for_decision(work, id) do
+    case candidate_record(work, id) do
+      {_, entry} ->
+        [qualified] =
+          [entry]
+          |> project_creative_reviews(work)
+          |> with_structured_edits(work)
+
+        {:ok, project_reference(qualified, work)}
+
+      _ ->
+        {:error, :candidate_detail_unavailable}
+    end
+  end
+
+  defp pending_delivery(work, id) do
+    case delivery_for_decision(work, id) do
+      {:ok, %{"pending" => true} = entry} -> entry
+      _ -> nil
+    end
+  end
+
   @doc "普通对话按作者输入与交付身份核对回执。首次办理时复核交付时间和当前资格。"
   def apply_dialogue_decision(
         work,
@@ -877,10 +906,7 @@ defmodule NovelPersistence.AdoptionRepository do
                      "source_delivered_at" => time,
                      "eligible_effects" => actions
                    } = offered <-
-                     Enum.find(
-                       inbox(work).deliveries,
-                       &(&1["artifact_id"] == id and AuthorActionInput.pending_delivery?(&1))
-                     ),
+                     pending_delivery(work, id),
                    true <- matches_source?(origin, offered, committed_effects),
                    {:ok, delivered, _} <- DateTime.from_iso8601(time),
                    true <-
@@ -889,12 +915,7 @@ defmodule NovelPersistence.AdoptionRepository do
                 effect =
                   Enum.find(actions, &(&1["action_type"] == type and &1["enabled"] == true))
 
-                reason =
-                  offered["discussion_only_reason"] ||
-                    Enum.find_value(actions, fn action ->
-                      if action["action_type"] == "discuss_candidate",
-                        do: action["discussion_reason"]
-                    end)
+                reason = offered["discussion_only_reason"] || offered["discussion_reason"]
 
                 if type == "accept" and is_binary(reason),
                   do:
@@ -986,16 +1007,10 @@ defmodule NovelPersistence.AdoptionRepository do
               replay_decision!(committed, type, hash)
 
             nil ->
-              current = inbox(work_id)
-
-              unless current_question?(work_id, question, current),
+              unless current_question?(work_id, question),
                 do: Repo.rollback(:question_changed)
 
-              entry =
-                Enum.find(
-                  current.deliveries,
-                  &(&1["artifact_id"] == artifact_id and AuthorActionInput.pending_delivery?(&1))
-                )
+              entry = pending_delivery(work_id, artifact_id)
 
               if is_nil(entry), do: Repo.rollback(:adoption_action_unavailable)
               committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
@@ -1086,7 +1101,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp continues_confirmation?(_, _), do: false
 
   @doc "恢复和提交按同一份待决版本和实际可用动作核验。"
-  def current_question?(work_id, question, _inbox) do
+  def current_question?(work_id, question) do
     WorkDecisionRepo.current_version?(work_id, question)
   end
 
@@ -1226,7 +1241,7 @@ defmodule NovelPersistence.AdoptionRepository do
         true ->
           with :ok <- verify_author_source(work_id, entry),
                {:ok, effective, status, extra} <- adoption_input(work_id, entry, action),
-               :ok <- reconsideration_gate(work_id, row, effective, action_id, action_type, extra),
+               :ok <- creation_target_available(work_id, effective),
                true <-
                  (is_nil(field(action, :discussion_reason)) and
                     is_nil(offered["discussion_reason"])) ||
@@ -1282,57 +1297,16 @@ defmodule NovelPersistence.AdoptionRepository do
       )
   end
 
-  defp reconsideration_gate(
-         work_id,
-         row,
-         %{"artifact_type" => "prose_fragment", "payload" => payload} = entry,
-         action_id,
-         action_type,
-         author_edit
-       )
-       when action_type in ["accept", "edit_then_accept"] do
-    if ProseRepository.creation_target_occupied?(work_id, payload) do
-      details = %{
-        "chapter_ref" => "chapter:" <> payload["chapter_id"],
-        "scene_ref" => "scene:" <> payload["scene_id"]
-      }
-
-      details =
-        if author_edit == %{}, do: details, else: Map.put(details, "author_edit", author_edit)
-
-      discussion_required(
-        work_id,
-        row,
-        entry,
-        action_id,
-        action_type,
-        @occupied_reason,
-        details
-      )
-    else
-      :ok
-    end
+  defp creation_target_available(work, %{
+         "artifact_type" => "prose_fragment",
+         "payload" => payload
+       }) do
+    if ProseRepository.creation_target_occupied?(work, payload),
+      do: {:error, {:adoption_action_unavailable, %{"discussion_reason" => @occupied_reason}}},
+      else: :ok
   end
 
-  defp reconsideration_gate(_, _, _, _, _, _), do: :ok
-
-  defp discussion_required(work_id, row, entry, action_id, action_type, reason, details) do
-    source = %{
-      "work_id" => work_id,
-      "candidate_ref" => "artifact:" <> entry["artifact_id"],
-      "artifact_type" => entry["artifact_type"],
-      "source_interaction_ref" => "interaction:" <> row.id,
-      "source_session_id" => row.session_id,
-      "source_turn_ref" => row.turn_id,
-      "action_id" => action_id,
-      "action_type" => action_type,
-      "title" => entry["title"] || "创作候选",
-      "pending" => true,
-      "reason" => reason
-    }
-
-    {:error, {:adoption_discussion_required, Map.merge(source, details)}}
-  end
+  defp creation_target_available(_, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
   # receipt insert rolls back the candidate resolution and the canon effect.
@@ -1601,20 +1575,33 @@ defmodule NovelPersistence.AdoptionRepository do
   # 先按实际交付去重，已裁决记录优先。定点读取只核所选原稿的当前目标。
   defp delivery_records(work_id, turn_refs \\ nil) do
     query = from(i in Interaction, where: i.workspace_id == ^work_id and i.role == "assistant")
-    query = if is_nil(turn_refs), do: query, else: where(query, [i], i.turn_id in ^turn_refs)
+
+    query =
+      case turn_refs do
+        nil ->
+          query
+
+        {:artifact, id} ->
+          where(
+            query,
+            [i],
+            fragment(
+              "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.adoption_state.pending') WHERE json_extract(value, '$.artifact_id') = ?) OR EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.adoption_state.resolved') WHERE json_extract(value, '$.artifact_id') = ?)",
+              i.content,
+              ^id,
+              i.content,
+              ^id
+            )
+          )
+
+        turns ->
+          where(query, [i], i.turn_id in ^turns)
+      end
 
     rows =
       query
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
-
-    bound =
-      for row <- rows,
-          option <-
-            get_in(row.content || %{}, ["turn_result", "author_question", "options"]) || [],
-          %{"target_ref" => id, "source_turn_ref" => source} <- [option["candidate_effect"]],
-          into: MapSet.new(),
-          do: {source, id}
 
     historical_edits = InteractionRepo.legacy_profile_edits(work_id, rows)
 
@@ -1635,19 +1622,13 @@ defmodule NovelPersistence.AdoptionRepository do
             |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
             |> Map.put(
               "eligible_effects",
-              if(kind == "pending", do: base_eligible_effects(entry, row.turn_id), else: [])
+              if(kind == "pending", do: AuthorActionInput.content_actions(entry), else: [])
             )
             |> Map.put("pending", kind == "pending")
             |> Map.put_new("outcome", nil)
+            |> unqualified_setting()
             |> expose_chapter_title()
             |> expose_design_fields()
-
-          projected =
-            Map.put(
-              projected,
-              "question_bound",
-              MapSet.member?(bound, {row.turn_id, entry["artifact_id"]})
-            )
 
           legacy =
             historical_edits[{row.session_id, row.turn_id, "artifact:" <> entry["artifact_id"]}] ||
@@ -1790,8 +1771,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp compare_revision(entry, _, _, reason), do: require_review(entry, reason)
 
   defp require_review(entry, reason) do
-    action = discussion_action(entry, entry["source_turn_ref"])
-    offer_discussion(entry, Map.put(action, "discussion_reason", reason))
+    entry |> Map.put("discussion_reason", reason) |> keep_discard()
   end
 
   defp expose_chapter_title(%{"artifact_type" => "prose_fragment", "payload" => payload} = entry) do
@@ -1810,23 +1790,11 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp base_eligible_effects(entry, turn_id) do
-    actions = AuthorActionInput.content_actions(entry)
-
-    if entry["artifact_type"] in @structured_creative_types and is_map(entry["payload"]) and
-         is_binary(entry["artifact_id"]) and
-         not Enum.any?(actions, &(&1["action_type"] in ["accept", "edit_then_accept"])) do
-      discuss = discussion_action(entry, turn_id)
-
-      if entry["artifact_type"] == "world_setting" and
-           is_nil(WorldSetting.memory_type(entry["payload"])) do
-        [Map.put(discuss, "discussion_reason", "setting_category_required") | actions]
-      else
-        [discuss | actions]
-      end
-    else
-      actions
-    end
+  defp unqualified_setting(entry) do
+    if entry["pending"] and entry["artifact_type"] == "world_setting" and
+         is_nil(WorldSetting.memory_type(entry["payload"])),
+       do: Map.put(entry, "discussion_reason", "setting_category_required"),
+       else: entry
   end
 
   defp adopt_effect(work_id, artifact, status) do

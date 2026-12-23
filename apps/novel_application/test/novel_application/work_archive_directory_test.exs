@@ -701,20 +701,13 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert NovelApplication.MaterialSource.key(observation) ==
              {:delivery, "artifact:old-setting"}
 
-    effect = %{
-      "action_type" => "discuss_candidate",
-      "action_id" => "private",
-      "discussion_reason" => "setting_revision_target_changed"
-    }
-
-    unknown = Map.put(candidate, "eligible_effects", [effect])
+    unknown = Map.put(candidate, "discussion_reason", "setting_revision_target_changed")
     assert {:ok, reviewed} = WorkArchiveService.delivery_detail_page(unknown, 0)
     assert reviewed.source_version != page.source_version
     [%{"data" => detail}] = reviewed.facts
-    assert detail == Map.merge(candidate, Map.take(effect, ~w(discussion_reason)))
+    assert detail == unknown
 
-    ordinary =
-      Map.put(candidate, "eligible_effects", [Map.take(effect, ~w(action_type action_id))])
+    ordinary = Map.put(candidate, "eligible_effects", [%{"action_type" => "discard"}])
 
     assert {:ok, unchanged} = WorkArchiveService.delivery_detail_page(ordinary, 0)
     assert unchanged.facts == page.facts
@@ -821,17 +814,13 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       |> Map.put("artifact_id", "independent")
       |> put_in(["payload", "chapter_id"], "chapter-b")
 
-    inbox = AdoptionRepository.inbox_projection([root, a, b, wrong_source, independent])
-    assert length(Enum.filter(inbox.deliveries, & &1["pending"])) == 5
-    assert Enum.filter(inbox.deliveries, &(not &1["pending"])) == []
+    deliveries = AdoptionRepository.lineage_projection([root, a, b, wrong_source, independent])
+    assert length(Enum.filter(deliveries, & &1["pending"])) == 5
+    assert Enum.filter(deliveries, &(not &1["pending"])) == []
 
-    groups =
-      Map.new(
-        Enum.filter(inbox.deliveries, & &1["pending"]),
-        &{&1["artifact_id"], &1["decision_group_ref"]}
-      )
+    origins = Map.new(deliveries, &{&1["artifact_id"], &1["draft_origin"]})
 
-    assert groups == %{
+    assert origins == %{
              "root" => "artifact:root",
              "a" => "artifact:root",
              "b" => "artifact:root",
@@ -840,7 +829,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
            }
 
     assert Enum.all?(
-             Enum.filter(inbox.deliveries, & &1["pending"]),
+             Enum.filter(deliveries, & &1["pending"]),
              & &1["pending"]
            )
   end
@@ -900,9 +889,9 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       })
 
     records = [original, revised | Enum.drop(records, 2)]
-    inbox = NovelPersistence.AdoptionRepository.inbox_projection(records)
+    deliveries = NovelPersistence.AdoptionRepository.lineage_projection(records)
 
-    [first, second, third | _] = Enum.filter(inbox.deliveries, & &1["pending"])
+    [first, second, third | _] = Enum.filter(deliveries, & &1["pending"])
 
     refute Map.has_key?(first, "revision_source")
     refute Map.has_key?(third, "revision_source")

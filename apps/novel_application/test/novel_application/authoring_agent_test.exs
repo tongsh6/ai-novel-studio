@@ -211,7 +211,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
 
     assert [%{"outcome" => "accepted"}] =
-             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
 
     assert {:ok, %{facts: [%{"data" => %{"content" => ^body}}]}} =
              WorkArchiveService.read(work.id, "rules")
@@ -353,7 +353,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
-    [draft] = NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+    [draft] = NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
     action = Enum.find(draft["eligible_effects"], &(&1["action_type"] == "edit_then_accept"))
 
     assert {:error, :adoption_action_unavailable} =
@@ -563,7 +563,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
 
-    pending = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+    pending =
+      Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
+
     independent = Enum.find(pending, &(&1["artifact_type"] == "character_seed"))
     dependent = Enum.find(pending, &(&1["artifact_type"] == "world_setting"))
     assert person["material_refs"] == ["artifact:" <> independent["artifact_id"]]
@@ -599,7 +601,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [%{name: "陈九"}] = WorkArchiveService.characters(work.id)
 
     assert [remaining] =
-             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+             Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
 
     assert remaining["artifact_id"] == dependent["artifact_id"]
     assert remaining["payload"]["material_basis"] == dependent["payload"]["material_basis"]
@@ -854,7 +856,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [pending] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -1059,7 +1061,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, run.session_id})
 
     assert [%{"payload" => %{"main_outline" => main}}] =
-             AdoptionRepository.inbox(work.id).deliveries
+             AdoptionRepository.delivery_history(work.id).deliveries
 
     assert %{
              "target_ref" => ^ref,
@@ -1122,7 +1124,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, run.session_id})
 
     assert [%{"artifact_type" => "prose_fragment"}] =
-             AdoptionRepository.inbox(work.id).deliveries
+             AdoptionRepository.delivery_history(work.id).deliveries
 
     assert ReadingProjectionService.chapter_directory(work.id) == []
   end
@@ -1491,7 +1493,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
 
     assert Enum.filter(
-             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
              & &1["pending"]
            ) == []
   end
@@ -1635,7 +1637,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            ] = RequestIR.Observation.visible_observations(ir)
 
     assert Enum.filter(
-             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
              & &1["pending"]
            ) == []
 
@@ -1652,7 +1654,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     [entry] =
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -1680,7 +1682,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         "verbatim-register" in ids ->
           [entry] =
             Enum.filter(
-              NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+              NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
               & &1["pending"]
             )
 
@@ -1734,7 +1736,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            )
 
     assert Enum.filter(
-             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
              & &1["pending"]
            ) == []
 
@@ -1761,7 +1763,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         "plain-propose" in ids ->
           [entry] =
             Enum.filter(
-              NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+              NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
               & &1["pending"]
             )
 
@@ -1816,7 +1818,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [_entry] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -1886,7 +1888,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     [entry] =
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -2467,7 +2469,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [draft] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -2545,7 +2547,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, res} = run_turn(%{work_id: work.id, text: "按学徒设定写开篇和铺规，只看稿。"})
     assert res.turn_result["status"] == "completed"
-    drafts = NovelPersistence.AdoptionRepository.inbox(work.id).deliveries
+    drafts = NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
     assert [prose, rule] = Enum.sort_by(drafts, & &1["artifact_type"])
     assert prose["artifact_type"] == "prose_fragment"
     assert rule["artifact_type"] == "world_setting"
@@ -2632,7 +2634,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [draft] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -2701,7 +2703,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [draft] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -2798,7 +2800,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [draft_entry] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -2838,7 +2840,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         "other" in ids ->
           assert [] ==
                    Enum.filter(
-                     AdoptionRepository.inbox(work.id).deliveries,
+                     AdoptionRepository.delivery_history(work.id).deliveries,
                      & &1["pending"]
                    )
 
@@ -2911,7 +2913,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [delivered] =
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -2934,7 +2936,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [^delivered] =
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -3048,7 +3050,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == original
     assert [_] = ReadingProjectionService.chapter_directory(work.id)
 
-    deliveries = AdoptionRepository.inbox(work.id).deliveries
+    deliveries = AdoptionRepository.delivery_history(work.id).deliveries
     assert Enum.find(deliveries, &(&1["artifact_id"] == id))["outcome"] == "accepted"
     assert [next] = Enum.filter(deliveries, & &1["pending"])
     assert next["payload"]["mode"] == "create"
@@ -3113,7 +3115,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
     assert [_] = ReadingProjectionService.chapter_directory(work.id)
 
-    assert Enum.find(AdoptionRepository.inbox(work.id).deliveries, &(&1["artifact_id"] == id))[
+    assert Enum.find(
+             AdoptionRepository.delivery_history(work.id).deliveries,
+             &(&1["artifact_id"] == id)
+           )[
              "outcome"
            ] == "accepted"
 
@@ -3187,7 +3192,10 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert [] == SessionHistory.proposal_receipts(ir)
 
           assert [first] =
-                   Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+                   Enum.filter(
+                     AdoptionRepository.delivery_history(work.id).deliveries,
+                     & &1["pending"]
+                   )
 
           assert first["payload"]["body"] == original
           call.("reread", "read_delivery", %{"candidate_ref" => ref})
@@ -3206,7 +3214,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert res.turn_result["status"] == "completed"
 
     assert [final, first] =
-             Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+             Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
 
     assert first["payload"]["body"] == original
     assert final["payload"]["body"] == "风停了。\n他收了伞。\n她去关窗。"
@@ -3265,7 +3273,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert [before] =
                    Enum.filter(
-                     AdoptionRepository.inbox(work.id).deliveries,
+                     AdoptionRepository.delivery_history(work.id).deliveries,
                      & &1["pending"]
                    )
 
@@ -3289,7 +3297,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert [before] =
                    Enum.filter(
-                     AdoptionRepository.inbox(work.id).deliveries,
+                     AdoptionRepository.delivery_history(work.id).deliveries,
                      & &1["pending"]
                    )
 
@@ -3320,7 +3328,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [final, first] =
              Enum.filter(
-               AdoptionRepository.inbox(work.id).deliveries,
+               AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -3411,7 +3419,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [revised, first] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -3517,7 +3525,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     drafts =
       Enum.filter(
-        AdoptionRepository.inbox(work.id).deliveries,
+        AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -3657,7 +3665,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, started} = run_turn(params)
     await_idle({work.id, started.session_id})
     assert started.turn_result["status"] == "completed"
-    inbox = AdoptionRepository.inbox(work.id)
+    inbox = AdoptionRepository.delivery_history(work.id)
 
     if mode == :attached do
       # 已经采用的原件退出待选后，重传仍应取回原回执，不重新绑定或启动创作。
@@ -3671,7 +3679,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                AuthoringAgent.start_turn(Map.delete(resend, :material))
 
       assert SessionHistory.load_messages(work.id, started.session_id) == history
-      assert AdoptionRepository.inbox(work.id) == inbox
+      assert AdoptionRepository.delivery_history(work.id) == inbox
     end
 
     if mode in [:attached, :directory, :discard] do
@@ -4168,7 +4176,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         [original] =
           Enum.filter(
-            NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+            NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
             & &1["pending"]
           )
 
@@ -4198,7 +4206,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     [draft] =
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -4308,7 +4316,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"author_question" => q}}, 5000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
     [ref] = q["material_refs"]
-    [entry] = Enum.filter(AdoptionRepository.inbox(work.id).deliveries, & &1["pending"])
+
+    [entry] =
+      Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
 
     field =
       Enum.find(
@@ -4364,7 +4374,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                }
              ] =
                Enum.filter(
-                 AdoptionRepository.inbox(work.id).deliveries,
+                 AdoptionRepository.delivery_history(work.id).deliveries,
                  &(&1["artifact_id"] == entry["artifact_id"])
                )
     else
@@ -4428,7 +4438,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       assert [entry] =
                Enum.filter(
-                 AdoptionRepository.inbox(work.id).deliveries,
+                 AdoptionRepository.delivery_history(work.id).deliveries,
                  &(&1["pending"] and "artifact:" <> &1["artifact_id"] == ref)
                )
 
@@ -4495,7 +4505,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       })
 
     expected = List.replace_at(hand["chapters"], 11, line)
-    assert revised["decision_group_ref"] == ref
+    assert revised["draft_origin"] == ref
 
     assert next.session_id != run.session_id
     next_scope = {work.id, next.session_id}
@@ -4553,7 +4563,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert Map.take(saved, ~w(title chapters)) == final
     assert WorkArchiveRepo.profile(work.id, :full).main_outline_text =~ "第12章　" <> line
 
-    assert Enum.any?(AdoptionRepository.inbox(work.id).deliveries, fn item ->
+    assert Enum.any?(AdoptionRepository.delivery_history(work.id).deliveries, fn item ->
              item["artifact_id"] == revised["artifact_id"] and
                item["outcome"] == "edited_accepted"
            end)
@@ -4695,7 +4705,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     # 档案只能查原稿。即使旧客户端重放独立动作，也不能绕过正在等待的确认题。
     [draft] =
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -4748,7 +4758,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [latest, old] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -5291,7 +5301,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert state["open_question_refs"] == [b["question_ref"]]
     assert state["waiting_question_refs"] == [b["question_ref"]]
     [ref] = a["material_refs"]
-    assert %{deliveries: items} = NovelPersistence.AdoptionRepository.inbox(work.id)
+    assert %{deliveries: items} = NovelPersistence.AdoptionRepository.delivery_history(work.id)
     original = Enum.find(items, &("artifact:" <> &1["artifact_id"] == ref))
     refute original["pending"]
     assert original["payload"]["name"] == "陈钟"
@@ -5484,7 +5494,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
 
     assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
-    assert %{deliveries: deliveries} = AdoptionRepository.inbox(work.id)
+    assert %{deliveries: deliveries} = AdoptionRepository.delivery_history(work.id)
     assert [remaining] = Enum.filter(deliveries, & &1["pending"])
     assert remaining["artifact_id"] == action["target_ref"]
     assert remaining["edited_profile_fields"]["summary"] == "只想找回父亲的怀表。"
@@ -5839,7 +5849,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [pending] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -6014,7 +6024,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         assert [] ==
                  Enum.filter(
-                   NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                   NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                    & &1["pending"]
                  )
 
@@ -6031,7 +6041,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert [resolved] =
                    Enum.filter(
-                     NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+                     NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                      &(not &1["pending"])
                    )
 
@@ -6723,7 +6733,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [pending] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -7316,7 +7326,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     pending =
       Enum.filter(
-        AdoptionRepository.inbox(work.id).deliveries,
+        AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -7365,11 +7375,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     [old] =
       Enum.filter(
-        AdoptionRepository.inbox(work.id).deliveries,
+        AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
-    assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discuss_candidate"))
+    assert old["discussion_reason"] == "work_profile_review_required"
 
     assert {:ok, current} = WorkArchiveService.delivery_detail(work.id, ref, 0)
 
@@ -7598,7 +7608,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert WorkArchiveService.characters(work.id) == []
 
     assert Enum.filter(
-             NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
              & &1["pending"]
            ) == []
 
@@ -7795,7 +7805,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              }
            ] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
@@ -8004,7 +8014,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     [pending] =
       Enum.filter(
-        NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
         & &1["pending"]
       )
 
@@ -8052,7 +8062,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert [still] =
              Enum.filter(
-               NovelPersistence.AdoptionRepository.inbox(work.id).deliveries,
+               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                & &1["pending"]
              )
 
