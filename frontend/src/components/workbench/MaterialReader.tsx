@@ -109,7 +109,7 @@ function Reading({
   allowQuote,
   heading,
 }: Pick<ReaderProps, "context" | "sources" | "allowQuote"> & { entry: Entry; heading: ReactNode }) {
-  const { body, materials, notice } = candidateDecision(entry, false);
+  const { body, materials } = candidateDecision(entry);
   const controller = context?.controller;
   const [comparison, setComparison] = useState<string>();
   const [edited, setEdited] = useState(false);
@@ -238,7 +238,6 @@ function Reading({
       {edited && entry.edited_chapter_title && (
         <strong>{copy.committedChapter(entry.edited_chapter_title)}</strong>
       )}
-      {notice && <span role="status">{notice}</span>}
       <div
         ref={scroller}
         className={styles.body}

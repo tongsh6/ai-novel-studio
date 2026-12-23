@@ -6,7 +6,6 @@ import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "../../lib/sch
 
 const candidate: AdoptionInboxEntry = {
   artifact_id: "art-1",
-  decision_group_ref: "artifact:art-1",
   artifact_type: "prose_fragment",
   title: "第一章 寒夜",
   pending: true,
@@ -176,7 +175,7 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain("修改后采纳");
   });
 
-  it("groups actual revision siblings without hiding independent decisions and keeps occupied references discussion-only", () => {
+  it("retains independent originals and occupied references without grouping or actions", () => {
     const sibling: AdoptionInboxEntry = {
       ...candidate,
       artifact_id: "art-sibling",
@@ -192,25 +191,14 @@ describe("AdoptionCards", () => {
     const independent: AdoptionInboxEntry = {
       ...candidate,
       artifact_id: "art-independent",
-      decision_group_ref: "artifact:art-independent",
       payload: { ...candidate.payload, body: "同名独立创意。" },
     };
     const historical: AdoptionInboxEntry = {
       ...candidate,
       artifact_id: "art-old",
-      decision_group_ref: "artifact:art-old",
       title: "旧稿参考",
       discussion_only_reason: "prose_creation_target_occupied",
       payload: { ...candidate.payload, body: "旧稿仍保留。" },
-      available_actions: [
-        {
-          action_id: "discuss_candidate:art-old",
-          action_type: "discuss_candidate",
-          source_turn_ref: "turn-1",
-          target_ref: "art-old",
-          enabled: true,
-        },
-      ],
     };
     const html = markup([candidate, sibling, independent, historical]);
     expect(html).toContain("独立修订稿。");
@@ -245,7 +233,6 @@ describe("AdoptionCards", () => {
     const related = {
       ...parent,
       artifact_id: "other",
-      decision_group_ref: "artifact:other",
       payload: { summary: "她会吹骨笛。", mode: "create" },
       discussion_source: source,
     };
@@ -284,13 +271,7 @@ describe("AdoptionCards", () => {
     const older = AdoptionInboxEntrySchema.parse({
       ...candidate,
       payload: { ...candidate.payload, mode: "append" },
-      available_actions: [
-        {
-          action_type: "discuss_candidate",
-          action_id: "discuss_candidate:art-1",
-          discussion_reason: "prose_base_changed",
-        },
-      ],
+      discussion_reason: "prose_base_changed",
     });
     const html = markup([older]);
     expect(html).toContain("雪落无声。");
@@ -321,22 +302,13 @@ describe("AdoptionCards", () => {
     }
   });
 
-  it("shows a real discussion action for an unqualified idea without inventing adoption", () => {
+  it("keeps an unqualified original readable without inventing an action", () => {
     const idea: AdoptionInboxEntry = {
       ...candidate,
       artifact_type: "world_setting",
       title: "未定谜底",
       payload: { content: "原始创意保留。" },
-      available_actions: [
-        {
-          action_id: "discuss_candidate:art-1",
-          action_type: "discuss_candidate",
-          discussion_reason: "setting_category_required",
-          enabled: true,
-          source_turn_ref: "turn-1",
-          target_ref: "art-1",
-        },
-      ],
+      discussion_reason: "setting_category_required",
     };
     for (const compact of [false, true]) {
       const html = markup([idea], false, compact);
@@ -373,16 +345,7 @@ describe("AdoptionCards", () => {
       artifact_type: "character_seed",
       title: "沈怀舟",
       payload: { mode: "create", name: "沈怀舟", summary: "渡口的旧事，他从不辩白。" },
-      available_actions: [
-        {
-          action_id: "discuss_candidate:art-1",
-          action_type: "discuss_candidate",
-          source_turn_ref: "turn-1",
-          target_ref: "art-1",
-          enabled: true,
-          discussion_reason: "work_decision_changed",
-        },
-      ],
+      discussion_reason: "work_decision_changed",
     });
     for (const compact of [false, true]) {
       const html = markup([prior], false, compact);
@@ -402,16 +365,7 @@ describe("AdoptionCards", () => {
         role: "渡口最后一名邮差",
         revision: { target_name: "周苇", before: { role: "送信人" } },
       },
-      available_actions: [
-        {
-          action_id: "discuss_candidate:art-1",
-          action_type: "discuss_candidate",
-          source_turn_ref: "turn-1",
-          target_ref: "art-1",
-          enabled: true,
-          discussion_reason: "character_revision_target_changed",
-        },
-      ],
+      discussion_reason: "character_revision_target_changed",
     });
     for (const compact of [false, true]) {
       const html = markup([original], false, compact);
@@ -559,13 +513,7 @@ describe("AdoptionCards", () => {
         [
           {
             ...entry,
-            available_actions: [
-              {
-                action_id: "discuss_candidate:art-1",
-                action_type: "discuss_candidate",
-                discussion_reason: "setting_revision_target_changed",
-              },
-            ],
+            discussion_reason: "setting_revision_target_changed",
           },
         ],
         false,

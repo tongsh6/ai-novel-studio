@@ -24,7 +24,6 @@ function draft(id: string, group = "first") {
     source_turn_ref: id,
     source_interaction_id: id,
     source_delivered_at: "2026-12-14T00:00:00Z",
-    decision_group_ref: group,
     payload: { body: "秤。\r\n布。" },
     available_actions: [],
   });

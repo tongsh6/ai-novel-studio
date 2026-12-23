@@ -297,19 +297,6 @@ export const WORKBENCH = {
     replace_segments: "只替换下列原文区间，其他正文保持不变。",
   } as Record<string, string>,
   adoptionInvalidProse: "该正文稿未包含有效修改范围，可在主对话重新讨论。",
-  adoptionNotExecutable: "该候选暂无可用的采纳操作，请重新提出或舍弃。",
-  discussionReasons: {
-    prose_base_changed:
-      "原稿所依据的正文版本与当前章不符，无法直接采纳。可以对照最新正文重新讨论。",
-    work_decision_changed: "这份稿采用的取舍已变。原稿已保留，可以对照现在的想法重新讨论。",
-    work_profile_review_required:
-      "无法确认这份提案仍适用于当前作品概况。原稿已保留，可以对照最新概况重新讨论。",
-    setting_category_required: "设定类别未明确，原稿已保留。可以重新讨论它在作品中的用途。",
-    setting_revision_target_changed:
-      "原规则已变化，这份旧稿不能直接采纳。可以对照当时的版本重新讨论。",
-    character_revision_target_changed:
-      "人物档案已变，不能直接采纳这份旧稿。你的原句已保留，可以重新讨论。",
-  },
   characterAtProposal: "提案时的档案",
   characterOriginalWords: "你的原句",
   emptyList: "（空列表）",

@@ -55,7 +55,7 @@ function DeliveryRecord({
     <div className={styles.record}>
       <div className={styles.recordText}>
         <span>
-          {name} · {candidateDecision(entry, false).header.statusLabel}
+          {name} · {candidateDecision(entry).header.statusLabel}
         </span>
         {entry.artifact_type === "prose_fragment" && (
           <DraftOrigin entry={entry} sources={draftSources} compact />
@@ -131,9 +131,7 @@ function AdoptionCard({
   const {
     header: { statusLabel, typeLabel, tone },
     fulfillment,
-    notice,
     proseNotice,
-    executionUnavailable,
     structurePreview,
     settingEffect,
     characterFields,
@@ -149,7 +147,7 @@ function AdoptionCard({
     hasReservation,
     replaced,
     preview,
-  } = candidateDecision(entry, false);
+  } = candidateDecision(entry);
 
   return (
     <div className={styles.card} data-tone={tone}>
@@ -178,7 +176,6 @@ function AdoptionCard({
       <DraftOrigin entry={entry} sources={draftSources} />
       {proseNotice && <div className={styles.effect}>{proseNotice}</div>}
       {hasReservation && <div className={styles.effect}>{WORKBENCH.adoptionSharedStructure}</div>}
-      {notice && <div className={styles.effect}>{notice}</div>}
       {isProse && structurePreview && (
         <div className={styles.body}>
           <div className={styles.revisionLabel}>{WORKBENCH.adoptionStructureChange}</div>
@@ -191,11 +188,9 @@ function AdoptionCard({
       )}
       {replacement && (
         <div className={styles.body}>
-          {!executionUnavailable && (
-            <div className={styles.effect}>
-              {replaced ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
-            </div>
-          )}
+          <div className={styles.effect}>
+            {replaced ? WORKBENCH.settingReplaced : WORKBENCH.settingReplacementEffect}
+          </div>
           <div className={styles.revisionLabel}>
             {WORKBENCH.settingReplacementBefore(replacement.version)}
           </div>
@@ -205,9 +200,7 @@ function AdoptionCard({
       )}
       {characterFields && (
         <div className={styles.body}>
-          {!executionUnavailable && !fulfillment && (
-            <div className={styles.effect}>{characterEffect}</div>
-          )}
+          {!fulfillment && <div className={styles.effect}>{characterEffect}</div>}
           {WORKBENCH.characterProfileFields.map(([key, label]) => {
             if (!(key in characterFields)) return null;
             return (

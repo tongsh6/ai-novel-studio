@@ -10,12 +10,7 @@ const OutcomeSchema = z.enum([
   "archived",
 ]);
 const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);
-const CandidateActionSchema = z.enum([
-  "accept",
-  "edit_then_accept",
-  "discard",
-  "discuss_candidate",
-]);
+const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard"]);
 export const Outcome = OutcomeSchema.enum;
 export type DeliveryOutcome = z.infer<typeof OutcomeSchema>;
 export const ReferenceReason = ReferenceReasonSchema.enum;
@@ -45,16 +40,6 @@ const DraftSourceSchema = z.object({
   title: z.string().optional(),
   source_delivered_at: z.iso.datetime().optional(),
 });
-const DiscussionReasonSchema = z.enum([
-  "character_revision_target_changed",
-  "prose_base_changed",
-  "setting_category_required",
-  "setting_revision_target_changed",
-  "work_profile_review_required",
-  "work_decision_changed",
-]);
-export const DiscussionReason = DiscussionReasonSchema.enum;
-
 export const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
   action_type: CandidateActionSchema,
@@ -62,8 +47,6 @@ export const AdoptionActionSchema = z.object({
   target_ref: z.string().min(1),
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
-
-  discussion_reason: DiscussionReasonSchema.optional(),
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 
@@ -293,10 +276,10 @@ export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),
   source_delivered_at: z.iso.datetime(),
-  decision_group_ref: z.string().min(1),
   draft_number: z.number().int().positive().optional(),
   draft_origin: z.string().min(1).optional(),
   discussion_only_reason: ReferenceReasonSchema.optional(),
+  discussion_reason: z.string().optional(),
   revision_source: DraftSourceSchema.optional(),
   discussion_source: DraftSourceSchema.optional(),
   comparison_source: DraftSourceSchema.optional(),

@@ -9,7 +9,7 @@ import {
 } from "./schemas";
 
 export function label(entry: Entry, withDelivery = true, sources?: ReadonlyMap<string, Entry>) {
-  const title = entry.title || candidateDecision(entry, false).header.typeLabel;
+  const title = entry.title || candidateDecision(entry).header.typeLabel;
   const prose = entry.artifact_type === "prose_fragment";
   const scene = prose && entry.payload?.scene_title;
   const scope = prose && copy.proseOperation(entry.payload?.mode);

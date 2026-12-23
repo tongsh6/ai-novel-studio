@@ -253,14 +253,12 @@ export function attentionView(entry: AdoptionInboxEntry) {
   return { occupiedReference, historical: occupiedReference };
 }
 
-export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean) {
+export function candidateDecision(entry: AdoptionInboxEntry) {
   const { characterFields, characterBefore, characterEffect } = CharacterDraft.from(
     entry,
   )?.view() ?? { characterFields: null, characterBefore: null, characterEffect: null };
   const { items, effect, formatting } = proseView(entry);
-  void actionable;
   const { occupiedReference, historical } = attentionView(entry);
-  const executionUnavailable = false;
   const body = candidateBody(entry);
   const parsedReplacement = WorldSettingReplacementSchema.safeParse(entry.payload?.replacement);
   const replacement =
@@ -283,7 +281,7 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
     entry.artifact_type === Kind.world_setting &&
     !replacement &&
     !historical &&
-    ((entry.pending && !executionUnavailable) || entry.adopted_effect)
+    (entry.pending || entry.adopted_effect)
       ? WORKBENCH.settingEffect(entry.payload?.category, entry.adopted_effect)
       : null;
   const tone = historical ? "muted" : cardTone(entry.pending, entry.outcome);
@@ -310,14 +308,12 @@ export function candidateDecision(entry: AdoptionInboxEntry, actionable: boolean
         ? WORKBENCH.fulfilledProfile
         : WORKBENCH.fulfilledCharacter
       : null,
-    notice: !historical && executionUnavailable ? WORKBENCH.adoptionNotExecutable : null,
     proseNotice: isProse
       ? occupiedReference
         ? WORKBENCH.adoptionOccupiedEffect
         : (effect ?? WORKBENCH.adoptionInvalidProse)
       : null,
     pending,
-    executionUnavailable,
     structurePreview,
     settingEffect,
     characterFields,
