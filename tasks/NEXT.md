@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-> [有限收口策略：全局盘点 → 集中处置 → 一次整体验证](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-strategy-20261224) 本次三步周期完成，候选代码0f952599及真实桌面短验收通过，剩余事项已分别承接。等待作者明确是否结束 Clean 专项；尚不切换研发任务。
+> [有限收口策略](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-strategy-20261224)：第一周期已闭合，作者18:16明确继续；[第二完整周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 已冻结反向盘点范围，优先活跃日志资源泄露与跨层重复职责，之后一次整体验证；不切换研发任务。
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|

@@ -3480,3 +3480,21 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 - 证据：author-flow-evidence.json、session-1-final.json、session-2-final.json、实际 llm/app/backend/desktop 日志。唯一临时库 inode137958142、owned pgid58617/58640已退出，quick_check=ok/FK无/ checkpoint=[0,0,0]；临时库/附属文件/构建目录/本次 profile 全部回收；无 owned 进程、4657/4658/5768/5769 释放，独立 Splash PID5327 保留，Dev inode/SHA与旧归档 SHA 均未变；native-resource-cleanup.json。唯一主工作树，不push。
 
 **反向复核与结论**：本次冻结范围三项 B 全关闭，未发现新的 A；无尚未处理的本轮架构/现役退役残余证据。已复用既有交付、取舍、跨会话、角色经历、物理 schema、启动和退出证据；未证明所有可能问题消失，不声称零Bug/文学完美/历史待办完成。B94/SU03/SU04/B84历史资源与 B103/B104 等有各自 owner，保留必要历史证据与未来产品价值。新发现模型语言偏差不违反实际应用传递或执行契约，不扩大本次 Clean。**一次三步骤治理周期已完成，基于当前证据建议结束 Clean 专项并回归研发主线；等待作者明确决定。未获明确结束不切换 NEXT，不临时开启下一零散轮。**
+
+<a id="clean-closure-cycle2-20261224"></a>
+
+## 第二个完整三步治理周期（2026-12-24 18:16 作者明确继续）
+
+冻结基线 1e06e6e7，上一周期证据仍成立但不能代替本次反向审查。挑战“真实应用无旧权威/无重复责任/资源有明确 owner”的结论，不从行数或旧名命中推断问题；逐条看实际生产者、消费者及失败后果。仍是 Clean，不进入 B103/B104 新研发。
+
+### 第一步：反向盘点并锁定处置
+
+- **A1 活跃资源泄露**：实际 Mac 项目 log/llm-calls/2026-12-24.jsonl 在前次完整回归期间增长到600374字节、128行，provider strata/splash，模型 global-model/explicit-model/writer-model/inventory-model/count-model 等测试配置。不是前次实模隔离证据（实模已显式配本轮 artifacts/llm 并回收库）；现 test 未配置 llm_log_dir，LLMLog 落入源码编译时根目录 fallback。LogEmit 也重复存在隐式根目录回落（dev/prod/打包真实路径均由 config/runtime 定义）。修复根因：test 显式关闭默认 LLM 文件记录，只有专属目录 owner 的测试和真实应用显式日志路径可以创建；未知/非法配置报告而非回落到共享目录。保留已存在日志原件，不清旧作者数据。以本次完整回归前后旧文件 hash/字节不变、专属日志测试与实际 provider 记录不受损为判据。
+- **B1 写入效果唯一 owner**：三处 OutlineRepository/ProseRepository/AdoptionRepository 私有 apply_structure 均把 WorkStructureRepo 已提交真实结果再交给 ReadingProjectionRepo.structure_effect（仅转调 StructureProposal.effect）。这让读模型承担写入效果投影。实际两种写入入口 adopt_structure 与 apply_slots 可在已验证的同一 commit_slots 返回真实效果，现役调用者均消费该效果或无意见返回，测试实际使用的是写入后的快照/业务结果。复用 domain effect、既有 WorkStructureRepo owner，移除三份转调中的重复及 ReadingProjectionRepo 误放的写入投影；保留必需独立事务、可选结构与强制结构的不同入参资格，不增加新事务/新实体。
+- **B2 分页事实唯一来源**：WorkSessionRepo 和 WorkSessionService 各维护默认30、最大200及相同整数/字符串解析。Repo 实际截取范围应成为 response.limit 的事实源，服务不再复算。保持实际 cursor/around 语义，不做 B103 全书分页/规模重构。核 malformed/default/over-max 与实际返回。
+- **B3 Provider 规范化边界**：DeepSeek/LMStudio/OpenAICompatible 三份 OpenAI models list 对真实 id、重复过滤及 owner 完全同义，其中 OpenAICompatible 的 meta.label 与另两者 id 标签为已存在有意差异。复用既有 Provider 共同类型/纯 wire 解析边界，保持该差异与供应商错误/认证处理。DeepSeek、OpenAICompatible、SSEStream.Result 的 HTTP 错误分类完全一致，已有 NovelFoundation.UpstreamError 为同一分类所有者，复用其公共函数；Anthropic 模型目录当前 402 分类、LM Studio 本地探活等不同契约不擅自改变。实际 adapter transport fixtures 比对结果，非模型能力测试。Responses vs Chat 投影虽有小段文本相同，但具名工具 choice 和 message wire 不同，已复用 RequestIR.Tools 语义，不为形式一致强行合并。
+- **B4 作者来源资格**：WorkDecisionTool 与 CharacterPassageCorrection 均用真实 AuthorInput.committed 加同一当前 goal decision 判据，且均从已确认原话生成相同作品/输入/会话/跨度/hash；前者额外需要 question_ref，后者自由纠正和原文替换分属不同业务。复用现有 AuthorInput 共同资格及来源构造，保留两调用方的真实业务、不同拒收和 question_ref；不改变实际 author registration、作者答复特例或交付权限。
+
+**资源历史范围（不擅自处置）**：本次对 artifacts 元数据只读计量，du约61G/693998文件。三个大历史目录 allocated：model-contracts/b87-r03 7.854GiB（target约886MiB），slice-verify/b87-r05-reception-20261120 6.042GiB（target约2040MiB、node_modules约226MiB、Caches约150MiB），slice-verify/b87-r05-20261118 3.735GiB（node_modules约453MiB、Caches约358MiB）。其中构建缓存/依赖目录明显不是都属于唯一验收文档；但旧产物可能关联历史可重建依据，须按具体目录所有权、实际引用/运行依赖以及作者授权制定回收，不把容量假设等同实际可回收量。登记到 B84 既有资源责任，禁止本次批量删除历史 artifacts/真实数据；当前专项优先断开仍发生的测试泄露。上一轮留置 SU03/SU04、B94、B103/B104，不重复研发。
+
+本周期集中清单 A1 + B1–B4。处理后统一复验关联事务、工具/模型请求、分页、日志所有权。无依据新增问题不扩大，明确再核作者是否结束。

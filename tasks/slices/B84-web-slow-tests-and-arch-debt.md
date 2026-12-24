@@ -1195,3 +1195,7 @@ Tauri surface：
 ### 2026-12-24 历史桌面验收 profile 残留（只读登记）
 
 由 [P1 第31轮](VS00D-G-GAP-RECONCILIATION.md#p1-governance-round31) 反查实际 Tauri outbox 协议发现：Mac 应用配置 profiles 下仍有787个历史 b26-native profile（854文件，逻辑125635字节，已分配3497984字节，69份未核销 outbox）；dev profile 有41份旧待投递，均带已退役 run_mode；另有少量旧 probe/stage/r03 profile。默认 outbox 无文件，现役 Dev 无作品/会话、未发现运行中的项目原生进程。仅核名称/文件计量及旧字段存在，不读取或记录作者正文。不是容量阻塞，但属于历史隔离资源所有权及待投递证据问题；在确认各 owner、是否有待保留原件/偏好以及明确回收授权前不删或改动。重启不恢复旧数据库或旧自动化验收；R23 以后新隔离 profile 已按轮回收。B84 当前延期状态及其余责任不改。
+
+### 2026-12-24 第二个 Clean 周期：明确历史证据与生成资源体积
+
+只读统计 artifacts 约61GiB、693998文件，前三组分配体积分别约7.854、6.042、3.735GiB。两个 R03/R05-reception 的历史 target 内约886/2040MiB；R05 两组旧 node_modules 合约679MiB、Caches约508MiB。仅目录类别观察，不等于已核可删除或实际可释放空间（APFS、hard link 等可能影响统计）。确需收口时用现有 owner/真实依赖、Git 历史基线及证据保留规则逐个核定，按作者具体授权才回收；不能以删除历史验收原件换 Clean。现役默认测试 LLM 日志落错归属的实际问题独立由 [Clean 第二周期 A1](VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 处理。
