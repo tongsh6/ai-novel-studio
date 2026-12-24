@@ -13,11 +13,11 @@ defmodule NovelTelemetry.LogEmit do
   ## Example
 
       require LogEmit
-      LogEmit.emit(:planner, :form_frame, :start, %{})
+      LogEmit.emit(:provider_gateway, :execute, :start, %{})
       # ... work ...
-      LogEmit.emit(:planner, :form_frame, :done, %{duration_ms: 482})
+      LogEmit.emit(:provider_gateway, :execute, :done, %{duration_ms: 482})
 
-  `module` + `step` together form the event name: `"planner.form_frame.start"`.
+  `module` + `step` together form the event name: `"provider_gateway.execute.start"`.
 
   ## File output
 
@@ -31,7 +31,7 @@ defmodule NovelTelemetry.LogEmit do
 
   @doc """
   Emit a structured business log event.  Module + step + phase are fused into
-  the `event` atom (`:planner.form_frame.done`).  `fields` is an optional map
+  the `event` atom (`:provider_gateway.execute.done`).  `fields` is an optional map
   of extra dimensions (e.g. `%{duration_ms: 250, reason_code: :timeout}`).
 
   **Phase** is validated at compile-time: only `:start`, `:done`, `:error`
@@ -97,8 +97,7 @@ defmodule NovelTelemetry.LogEmit do
 
     # Merge caller-supplied business fields last so they can override inferred
     # fields.  `event`/`level`/`timestamp` 由相位推导，不可覆盖；`outcome` 是业务
-    # 结果字段，允许调用方显式指定（plan_draft/judgment 的 output_validation 用
-    # rejected/retry 表达 done 相位的业务结果），未指定时按 phase 推导。
+    # 结果字段，允许调用方显式指定，未指定时按 phase 推导。
     enriched = Map.merge(enriched, strip_reserved(fields))
     enriched = Map.put(enriched, :msg, build_msg(module, step, phase, enriched))
 
@@ -109,17 +108,11 @@ defmodule NovelTelemetry.LogEmit do
   # ── Human-readable message builder ───────────────
 
   @msg_keys [
-    :frame_type,
-    :decision_type,
     :tool_name,
     :tool_outcome,
     :reason_code,
-    :candidate_count,
-    :has_snapshot,
-    :context_refs_count,
     :text_len,
     :task_type,
-    :has_behavior,
     :outcome_detail
   ]
 
@@ -153,17 +146,11 @@ defmodule NovelTelemetry.LogEmit do
   defp format_duration(ms), do: "#{Float.round(ms / 1000, 1)}s"
 
   # Key name translation — only translate commonly-seen keys
-  defp translate_key(:frame_type), do: "frame"
-  defp translate_key(:decision_type), do: "决策"
   defp translate_key(:tool_name), do: "工具"
   defp translate_key(:tool_outcome), do: "工具结果"
   defp translate_key(:reason_code), do: "原因"
-  defp translate_key(:candidate_count), do: "候选方向"
-  defp translate_key(:has_snapshot), do: "有上下文"
-  defp translate_key(:context_refs_count), do: "上下文条目"
   defp translate_key(:text_len), do: "输入长度"
   defp translate_key(:task_type), do: "任务类型"
-  defp translate_key(:has_behavior), do: "打开行为"
   defp translate_key(:outcome), do: "结果"
   defp translate_key(:outcome_detail), do: "详情"
   defp translate_key(k), do: k
@@ -175,22 +162,9 @@ defmodule NovelTelemetry.LogEmit do
   defp translate_val(:outcome, "error"), do: "异常"
   defp translate_val(_key, true), do: "是"
   defp translate_val(_key, false), do: "否"
-  defp translate_val(:frame_type, :casual_reply), do: "闲聊回复"
-  defp translate_val(:frame_type, :creative_exploration), do: "创意探索"
-  defp translate_val(:frame_type, :execution_candidate), do: "执行候选"
-  defp translate_val(:frame_type, :question_answer), do: "问答"
-  defp translate_val(:frame_type, :meta_discussion), do: "元讨论"
-  defp translate_val(:decision_type, :allow_tool), do: "允许工具调用"
-  defp translate_val(:decision_type, :downgrade_to_dialogue), do: "降级为对话"
-  defp translate_val(:decision_type, :require_confirmation), do: "需用户确认"
-  defp translate_val(:decision_type, :block), do: "阻止执行"
-  defp translate_val(:decision_type, :fail_with_recovery), do: "失败已恢复"
-  defp translate_val(:decision_type, :adopt_tentative), do: "暂存采纳"
-  defp translate_val(:decision_type, :reject), do: "拒绝"
   defp translate_val(:tool_outcome, :succeeded), do: "成功"
   defp translate_val(:tool_outcome, :failed), do: "失败"
   defp translate_val(:reason_code, :provider_error), do: "模型调用失败"
-  defp translate_val(:reason_code, :frame_validation_failed), do: "frame校验失败"
   defp translate_val(:reason_code, :empty_text), do: "输入为空"
   defp translate_val(:reason_code, :not_found), do: "未找到"
   defp translate_val(:reason_code, :persistence_error), do: "持久化失败"

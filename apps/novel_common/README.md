@@ -68,8 +68,6 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
 - [author_visible/display.ex](lib/novel_common/author_visible/display.ex)：作者可见展示名唯一
   查询入口（读者：Web/Application 的作者面投影）。
 - [display_names.ex](lib/novel_common/author_visible/display_names.ex) 保存展示名，调用方通过 `Display` 查询。
-- [author_visible/text.ex](lib/novel_common/author_visible/text.ex)：作者可见文本唯一数据形状
-  （禁止原样返回内部 code）。
 
 ### 请求与执行契约
 
