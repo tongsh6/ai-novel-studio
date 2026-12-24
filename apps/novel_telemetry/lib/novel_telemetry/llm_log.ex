@@ -21,14 +21,13 @@ defmodule NovelTelemetry.LLMLog do
                       raise("Cannot find umbrella project root (mix.exs + apps/) from #{__DIR__}")
 
   @doc """
-  记录一次 LLM 调用。各 adapter 在 complete/4 返回前调用。
+  记录一次实际 LLM HTTP 调用。各 adapter 在请求结束后同步记录请求与响应。
   """
   @spec record(String.t(), String.t(), map(), term(), integer()) :: :ok
   def record(provider, url, req_body, result, start_time) do
     {status, usage, duration, resp_body} = extract_attrs(result, start_time)
 
     append(%{
-      step: current_step(),
       provider: provider,
       request: %{method: "POST", url: url, body: req_body},
       response: %{
@@ -72,19 +71,13 @@ defmodule NovelTelemetry.LLMLog do
 
     ts = DateTime.utc_now() |> DateTime.to_iso8601()
 
-    turn_id =
-      case Keyword.fetch(Logger.metadata(), :turn_id) do
-        {:ok, val} -> val
-        :error -> Process.get(:current_turn_id) || "unknown"
-      end
-
     metadata = Logger.metadata()
+    turn_id = metadata[:turn_id] || "unknown"
 
     record =
       %{
         ts: ts,
         turn_id: turn_id,
-        step: Map.get(entry, :step, "unknown"),
         provider: Map.get(entry, :provider, "unknown"),
         request:
           sanitize_request(entry.request, NovelTelemetry.LogContext.provider_request_refs()),
@@ -142,15 +135,6 @@ defmodule NovelTelemetry.LLMLog do
       reason_code: reason_code,
       outcome_detail: inspect(reason)
     })
-  end
-
-  # step 与 turn_id 同样优先读 Logger.metadata（随 Task 继承 / snapshot 传递），
-  # 进程字典仅作兼容回退。读不到则 "unknown"。
-  defp current_step do
-    case Keyword.fetch(Logger.metadata(), :current_step) do
-      {:ok, val} when is_binary(val) -> val
-      _ -> Process.get(:current_step) || "unknown"
-    end
   end
 
   defp default_log_dir, do: Path.join(@project_root_dir, "log/llm-calls")

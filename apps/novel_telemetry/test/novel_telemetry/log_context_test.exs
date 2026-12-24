@@ -181,7 +181,7 @@ defmodule NovelTelemetry.LogContextTest do
         "prun-outer",
         %{base_refs: ["work:outer"], observation_refs: []},
         fn ->
-          LogContext.put_step("outer-step")
+          Logger.metadata(work_id: "outer-work")
 
           LogContext.with_provider_call(
             "pcall-inner",
@@ -192,7 +192,7 @@ defmodule NovelTelemetry.LogContextTest do
               assert Keyword.fetch!(meta, :provider_call_ref) == "pcall-inner"
               assert Keyword.fetch!(meta, :provider_run_ref) == "prun-inner"
               assert LogContext.provider_request_refs().base_refs == ["work:inner"]
-              assert Keyword.fetch!(meta, :current_step) == "outer-step"
+              assert Keyword.fetch!(meta, :work_id) == "outer-work"
             end
           )
 
@@ -200,7 +200,7 @@ defmodule NovelTelemetry.LogContextTest do
           assert Keyword.fetch!(meta, :provider_call_ref) == "pcall-outer"
           assert Keyword.fetch!(meta, :provider_run_ref) == "prun-outer"
           assert LogContext.provider_request_refs().base_refs == ["work:outer"]
-          assert Keyword.fetch!(meta, :current_step) == "outer-step"
+          assert Keyword.fetch!(meta, :work_id) == "outer-work"
         end
       )
     end

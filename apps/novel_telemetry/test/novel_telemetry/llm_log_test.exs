@@ -36,7 +36,6 @@ defmodule NovelTelemetry.LLMLogTest do
 
     :ok =
       LLMLog.append(%{
-        step: "provider_gateway.complete",
         provider: "test-provider",
         request: %{
           method: "POST",
@@ -67,7 +66,6 @@ defmodule NovelTelemetry.LLMLogTest do
   test "serializes a struct-typed usage instead of silently dropping the line", %{dir: dir} do
     :ok =
       LLMLog.append(%{
-        step: "provider_gateway.complete",
         provider: "deepseek",
         request: %{
           method: "POST",
@@ -93,30 +91,44 @@ defmodule NovelTelemetry.LLMLogTest do
     assert record["response"]["usage"]["output_tokens"] == 182
   end
 
-  test "records current_step from LogContext metadata (Task-safe correlation)", %{dir: dir} do
-    LogContext.put_step("tool.plot_outline")
+  test "records an actual adapter call with its owner, request and response", %{dir: dir} do
+    owner = %{
+      work_id: "work-record",
+      session_id: "session-record",
+      parent_turn_ref: "turn-record",
+      run_id: "run-record"
+    }
 
-    :ok =
-      LLMLog.record(
-        "deepseek",
-        "http://llm.test/v1/chat",
-        %{"messages" => [%{"content" => "一段足够长的真实创作输入，用于跳过健康检查"}]},
-        {:ok, %{content: "正文"}, %{status: 200, usage: %{}, duration: 12, resp_body: "{}"}},
-        System.monotonic_time(:millisecond)
-      )
+    LogContext.with_request_owner(owner, fn ->
+      LogContext.with_provider_call("pcall-record", "prun-record", nil, fn ->
+        LLMLog.record(
+          "test-provider",
+          "http://llm.test/v1/chat",
+          %{"messages" => [%{"content" => "一段足够长的真实创作输入，用于跳过健康检查"}]},
+          {:ok, %{content: "正文"}, %{status: 200, usage: %{}, duration: 12, resp_body: "{}"}},
+          System.monotonic_time(:millisecond)
+        )
+      end)
+    end)
 
-    path = Path.join(dir, "#{NovelTelemetry.LogFileDate.today_iso8601()}.jsonl")
-    [_prefix, json] = path |> File.read!() |> String.trim() |> String.split("] ", parts: 2)
-    record = Jason.decode!(json)
+    [record] = read_records(dir)
 
-    assert record["step"] == "tool.plot_outline"
+    assert record["work_id"] == "work-record"
+    assert record["session_id"] == "session-record"
+    assert record["turn_id"] == "turn-record"
+    assert record["agent_run_id"] == "run-record"
+    assert record["provider_call_ref"] == "pcall-record"
+    assert record["provider_run_ref"] == "prun-record"
+    assert record["provider"] == "test-provider"
+    assert record["response"]["status"] == 200
+    assert record["response"]["duration_ms"] == 12
+    refute Map.has_key?(record, "step")
   end
 
   test "captures provider execution refs from the active call scope", %{dir: dir} do
     :ok =
       LogContext.with_provider_call("pcall-llm", "prun-llm", nil, fn ->
         LLMLog.append(%{
-          step: "provider_gateway.complete",
           provider: "test-provider",
           request: %{
             method: "POST",
@@ -143,7 +155,6 @@ defmodule NovelTelemetry.LLMLogTest do
   test "leaves provider execution refs unbound without an execution boundary", %{dir: dir} do
     :ok =
       LLMLog.append(%{
-        step: "provider_gateway.complete",
         provider: "test-provider",
         request: %{
           method: "POST",
@@ -164,7 +175,6 @@ defmodule NovelTelemetry.LLMLogTest do
     :ok =
       LogContext.with_provider_call("pcall-fallback", "prun-fallback", nil, fn ->
         LLMLog.append(%{
-          step: "provider_gateway.complete",
           provider: "test-provider",
           request: %{
             method: "POST",
