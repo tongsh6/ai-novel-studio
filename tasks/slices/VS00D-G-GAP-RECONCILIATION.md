@@ -3667,3 +3667,11 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 | 14 | propose_work_profile(request_confirmation=true, after_answer=continue)，完整主要概况，但自行填四个“暂未决定”字符串（serial_form/style_summary/synopsis/tone_preference） | 真正通过随稿确认产生第4稿 art_my1prbc4_52、原生显示确认/修改后确认/舍弃/继续讨论，未写正式作品。这时由本轮操作者主动停止（非应用异常退出），题和运行按真实 cancelled 收口。 |
 
 **结果边界：** 5次工具拒绝（2次原话来源、2次原普通题未绑定效果、1次参数形状）、4份交付、2道题（普通题 answered、正式确认题 cancelled）、0次正式写入。Dev 作品仍为未命名 revision1，0人物/世界规则/卷章/正式draft；没有模型最终自然语言宣称已经写入，最终停止提示属于应用真实运行状态。检查 AgentTools 路由、AuthorContentTool.prepare/原文字节提取、WorkProfile 字符串领域值、AuthorQuestionTool.apply_answer、AdoptionRepository.apply_question_answer 的实际提交路径，与收到的原始回执一致。应用不做文学/语义字段映射判断，原消息中平台与形式是两种概念；无独立平台字段如将来有实际产品需求应另核承接，不因一例新增字段/词表/模型补丁。当前实际交互符合作者23:32裁决：安全拒绝、普通问答接续、真正正式确认均正确，模型错误选择与复制造成返工。未发现数据丢失、工具投影遗漏、错误正式写入或运行异常的证据。本次不改变应用、不新建库、不实跑模型、不再重复原流程；正常作者纠正或另以简洁委托继续。作者要求先核查，已暂停原计划的自动续接，等待核查结论后再继续当前同一作品。
+
+<a id="p1-tianlong-background-authoring-20261224"></a>
+
+### 2026-12-24 23:47–23:49 作者要求不抢 Mac 窗口，后台真实产品续创
+
+作者询问可否在其使用 Mac 的同时正常推进。真实小说创作的产品主链与 UI 验收不是同一义务；不操作作者前台、仍以现役后端的产品入口和真实模型创作，不将此冒称新的 Tauri UI 验收。只启动现役 Dev Phoenix 后端，固定 loopback 4657；不启 Vite/Tauri、不启动浏览器、不增加工作树/库/构建，不触碰原有 Splash 8000。实际 health200、provider/health connected=true Splash local/Q5-PLE8，原唯一作品与原会话成功读取，原4份交付及取消历史保持。通过现役前端已安装 Phoenix client，按 WorkspaceChannel 实际 work/session scope 加入原会话。
+
+**作者资料已准确落定。** 使用桌面“编辑资料/编辑方向”已有的 get_work_profile → 当前 revision 的 edit_work_profile action → author_action → 实际 profile_saved 回执 → get_work_profile 逐字段回读，两个作者已确认的资料段分别保存（回执 c1c64fdb…、82940a7c…）。真实工作身份保持 130b2374…，revision 1→2→3，title/genre/target_reader/core_selling_point/premise/theme/main_goal 七项逐字与12-03原作者 fixture 的 work 相等；serial_form/style_summary/synopsis 仍 null，不写假占位符。此为授权范围内的正式作者直接操作，未假装由模型自动完成，不使用 SQL 或仓储注入。随后真实 Channel user_message 提交原作者的世界观、力量体系两条原文（592字符），实际 receipt received=true、turn_id message-c9561955…、run_my1qm2o2_3，模型执行尚须核验。后续仍在同一作品按实际交付和回执办理，正式入档与文学选择按作者授权，不以HTTP200/消息接收代替结果。
