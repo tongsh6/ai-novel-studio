@@ -130,10 +130,6 @@ defmodule NovelWeb.WorkspaceChannel do
   def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_in("ping", payload, socket) do
-    {:reply, {:ok, %{event: "pong", echo: payload}}, socket}
-  end
-
   def handle_in("get_submission_receipt", input, socket) when is_map(input) do
     action = input["author_action"]
 

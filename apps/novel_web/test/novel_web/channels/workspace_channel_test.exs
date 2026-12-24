@@ -160,12 +160,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
              WorkSessionService.show(work.id, sid)
   end
 
-  test "ping echoes payload", %{socket: socket} do
-    assert_push("agent_runtime", %{kind: "snapshot", state: nil, events: []})
-    ref = push(socket, "ping", %{"hello" => "world"})
-    assert_reply(ref, :ok, %{event: "pong", echo: %{"hello" => "world"}})
-  end
-
   test "empty manual compaction is a real owner operation, not an author turn or success receipt",
        %{
          socket: socket,

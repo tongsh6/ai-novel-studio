@@ -46,5 +46,3 @@ config :novel_application, :auto_maintenance, enabled: false, keep_recent_turns:
 
 # 测试必须指定由本用例持有并回收的导出目录，不写公共 tmp 或用户 Documents。
 config :novel_application, :export_dir, :disabled
-
-config :novel_web, :system_shutdown_enabled, false

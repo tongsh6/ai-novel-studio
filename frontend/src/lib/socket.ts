@@ -70,21 +70,6 @@ export function joinWorkspace(
   return socket.channel(topic, params);
 }
 
-export interface PingResult {
-  event: "pong";
-  echo: Record<string, unknown>;
-}
-
-export function ping(channel: Channel, payload: Record<string, unknown>): Promise<PingResult> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("ping", payload)
-      .receive("ok", (response) => resolve(response as PingResult))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("ping timeout")));
-  });
-}
-
 export interface SendMessageResult {
   action_status?: string;
   received: boolean;

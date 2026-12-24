@@ -19,7 +19,6 @@ defmodule NovelWeb.Router do
     post("/provider/models", ProviderController, :models)
     put("/provider/config", ProviderController, :configure)
     post("/provider/test", ProviderController, :test)
-    post("/system/shutdown", SystemController, :shutdown)
 
     get("/works", WorksController, :index)
     post("/works", WorksController, :create)
