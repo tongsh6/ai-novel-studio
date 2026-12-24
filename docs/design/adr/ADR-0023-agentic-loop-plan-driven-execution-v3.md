@@ -7,7 +7,7 @@
 > 探索），N-PLAN 表述由 ADR-0025 改写；本 ADR 的机制（模型起草/修订计划、机械
 > 游标推进、D 系偏离信号、协议重试、预算 backstop）全部保留并被 ADR-0025 复用。
 
-- 状态：Accepted（CP0/CP1/CP2/CP3/CP4 均已闭合；适用域被 ADR-0025 收窄，机制沿用）
+- 状态：历史 Accepted（原 CP0–CP4 已闭合）；已由 [ADR-0037](ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 取代，旧执行规划机制不再是现役要求。保留模型自拟/修订计划、进度可见和可打断的设计价值，未来按统一 Agent 重新评审，不恢复双轨编排。
 - 日期：2026-07-04
 - 来源文档：
   - `../notes/2026-07-04-agentic-loop-plan-driven-execution.md`

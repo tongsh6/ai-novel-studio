@@ -1,6 +1,8 @@
 # 46 State and Feedback
 
-> 状态：草案
+> 状态：现役反馈原则与历史 UI 设计合订（2026-12-24 复核）。
+> 现役运行协议以 [ADR-0037](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[07 工作台 UI 契约](../07-workbench-ui-contract.md) 与 [VS-00L](../contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 中的最新作者裁决为准。本文保留历史交互取舍，绝不据历史字段重建已退役流程。
+> 现役状态源为同一 Channel 内按 owner/序号投影的 Agent runtime state/event/snapshot；交付、作者问题和正式作品分别来自实际交互及持久化事实。旧独立候选卡、库存、TurnResultViewModel/Projection Hint、Planner/MicroPlan/AgentPlan 及多阶段判断循环的协议已退役。保留透明进展、真实来源、可中断和主动/被动多轮交互等产品目标，而非其旧载体。
 >
 > 角色：定义工作台和长跑任务的各级反馈状态来源及表现要求。
 
@@ -8,7 +10,7 @@
 
 ## 1. 语义来源
 
-本文所处理的状态及反馈信息投影自：
+现役以文首定稿为准；以下为早期设计来源（历史引用，不是运行契约清单）：
 
 - `../05-turn-behavior-and-state-model.md`：核心交互轮次、等待作者状态与恢复路径。
 - `../07-workbench-ui-contract.md`：TurnResultViewModel、`ui_cards`、`available_actions`、projection hints。
@@ -146,6 +148,8 @@ assistant 工作态 turn：
 
 ## 7. 状态来源矩阵
 
+> **历史矩阵（协议已退役）**：其中 TurnResultViewModel、candidate_set、独立确认/采纳和旧 action 字段不再作为 UI 接入依据。现役运行与问答直接参见 07 §2.5–2.6、统一交付契约及下方 U3 的单一来源原则；author_question 问答不等于独立候选卡。后端实际有效的问答动作与运行控制不因旧同名概念而删除。
+
 | UI 状态 | canonical 来源字段 | 允许 action | 禁止误用 |
 | --- | --- | --- | --- |
 | Loading / Thinking | turn phase / status in TurnResultViewModel | none | 不得伪造 running task |
@@ -176,7 +180,7 @@ Clarification 等待态还必须解释“为什么需要这一步”，并在作
 
 ## 9. Agentic Loop 推理流（46§9）
 
-> 状态：按 ADR-0022 / ADR-0023 Accepted 与 `notes/2026-07-01-agentic-loop-reasoning-stream-ui.md` 冻结当前 UI 契约。ADR-0023 CP2/CP3/CP4 evidence 已闭合：计划面板消费 `plan_drafted` / `plan_revised` / 结构事件，AgentPlan draft/revision 结构来自 native tool-call arguments；UI 只展示模型作者叙事与 author-safe 结构/telemetry，不展示 tool arguments。
+> 历史证据边界（2026-12-24）：ADR-0022/0023/0025 曾 Accepted，但已由 ADR-0037 取代。§9.1–9.6 中的 AgentPlan、plan_drafted/plan_revised、计划游标推进、强制规划叙事和旧正文独立流事件属于旧架构，不是当前实现或验收要求。2026-12-24 核对 apps 与 frontend/src 无上述计划类型/事件生产消费；现役可见进展由真实运行状态及事件提供。保留「不虚构模型思想、无计划不估算进度、可响应作者补充」等原则；未来可见动态计划需在当前统一 Agent 架构下独立审查，尚未授权新实现。§9.7–9.10 的具体交互按最新作者裁决及现役契约核对，不能被旧协议覆盖。
 
 ### 9.1 根原则
 
