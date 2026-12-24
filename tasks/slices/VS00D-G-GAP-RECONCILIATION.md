@@ -3328,3 +3328,16 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - **实际日志链退役**：`LLMLog.record/5` 仍为实际 Provider adapter 记录 HTTP 请求响应，但旧 `current_step` / `current_turn_id` 进程字典回退、LogContext.put/clear/with_step及 JSONL step 字段没有现役生产者/消费者；R22/23/24 实际14+12+14次调用 step 全为 unknown。旧单步/多 planner 语义已退役，不能将无意义字段视为执行追踪。删除旧字段、回退及专用写入 API、仅测旧 step 的断言；保留实际 owner/turn/session/run/call ref、请求/响应、usage、耗时、encode_failed 标记、真实引用隔离以及独立 metadata 保持。用真实 adapter record 的归属/结果回归替代旧 step 专属测试，嵌套调用仍验证实际 work_id 不被覆盖。代码 `cf15d445`。
 - **验证及资源**：NovelTelemetry 27/27、NovelAgent 128/128、根严格编译、受影响格式、架构/循环与 diff 检查通过；直接测试真实记录接口、Provider 请求生命周期，不新增数据库、不调用实模，不声称新版本已实窗验收。既有 Dev 与归档 DB SHA256 前后一致，R25临时库未创建；未执行的规模基准准备文件已回收，不作为证据保留。仅主工作树，不push。
 - **目标复核**：本轮明确区分历史设计价值与现役执行能力，消除过期验收入口及无效模型日志步骤状态。整体 Clean 未签收；下一轮仍按愿景、统一交付/问答、真实来源及工程职责继续反查 Prompt/工具/应用/域/界面和 active 设计文档，不转入 B103 或新功能研发。
+
+
+<a id="p1-governance-round26"></a>
+
+**第二十六轮：大纲设计的历史与现役实现比较、退役旧交付格式（2026-12-24，限域收口）。** 治理目标仍是整体 Clean 而非推进 B103、研发新能力或测试模型。作者17:24明确要求比较哪个大纲设计实现更合理；不以新旧判定，先核实际设计和源码。
+
+- **区分三代实现**：`e16f0584a^` 的 ChapterPlanParser（486行）把自然文本「标题:摘要」及 E18–22 标签、分隔符、卷蓝图、章引用解析写入旧结构；实际显式丢弃无法解析的行/续行，需防假章。旧正式物化已经支持 ref-first、跨作品拒绝，缺/非法 ref 仍回退 (work,title)，已有章方向仅补缺；采纳计划同时物化正式卷章。ChapterPlanDirection 已拥有9个章设计字段及带因果、信息差、对白、感官的场设计；ChapterMission（WR01）明确 statement/must_advance/must_avoid 与来源核对，有文学价值，但固定推理步、降级状态及独立使命生命周期随旧运行退役。`afee6abb8^` 的过渡简化 `adopt_outline` 把 outline/chapter_plan 同路处理，payload.chapters 或单 payload、缺 seq 默认下一章、title 默认第N章、summary/body/plan 回退，默认找首卷，按 work+seq upsert，明显不足以保护稳定非线性目录；随后 B93 用槽位和对象身份重构退役。不能将这个过渡实现当作此前完整设计的全部能力。
+- **现役较合理的边界**：Outline 仍包含9项 E18–22章字段、13项含标题的场设计字段、卷蓝图及整书主线/冲突/结局、稳定剧情及信息揭示节点；`OutlineProposal` 直接结构化目标（outline-candidate/v4）、实际 source/version/observations、局部设计和明确结构操作分离，preview 是计算结果，非再解析的业务真源；结构的创建/改名/位置变化与文学设计不同。ChapterWork 复用同一 Outline 值，通过 prepare/bind 核实实际章目标及来源、将工作设计随稿，正文确认不默认写入正式章纲（B92 作者已裁决）。B92 real 7276字符/四场工作设计但仅一持久场的案例证明应用可将文学场与存储解耦；不证明每次模型都选择工具或长篇文学质量。旧版真实75章/101421有效字 Dogfood 是历史能力证据，现役无同规模纵向实证，更不能用结构优势代签文学质量。
+- **保留旧设计价值、退出旧实现**：现行大纲及结构/工作设计分责更符合普通作者创作和跨章修订。保留“本章推进哪些事/哪些不提前揭露”文学判断及真实出处的思想，旧五账与自动对账仅暂时退役、不等同新机制已完整替代；需要时与真实长期创作缺口重新评审，不复活文本标签 parser、按标题/序号兜底、强制独立使命及旧角色流程。B103 性能/派生数据规模、B53真实长篇规模、B95窗口供给仍各自延期，不借比较启动。
+- **确证退役边界**：现役 `chapter_plan` 字面交付类型已无生产者，仅 AgentTools 原文登记错误分支、Common 展示名及前端旧 fallback/标签；现役章纲仍通过 outline、prepare_chapter_work 和 has_chapter_plan 真实能力存在。旧 payload.chapters 及 HistoricalOutlineChapterSchema 专供旧标签/编号回退，无当前 producer；OutlineProposal 始终生成正式 preview，保留当前已确认 preview、原件、structured edit、稳定 draft source。删掉仅旧格式的展示/专属测试，旧 revision_base/supersedes_artifact_id 无源 wire 声明及无消费者导出一并退出，未动领域章设计、真实作者裁决或当前手改回读。代码 `e836143f`。
+- **不盲删未接通能力**：assistantDisplayName.ts / Rust昵称偏好入口与 desktopSidecar.ts / Rust打包启动状态仍无现役React消费者；已分别由 SU03「助手昵称的现役产品必要性」P2 作者取舍、SU04 真实打包/启动失败恢复任务明确承接，不能把当前零消费者当废功能，也不因清理旧大纲重建这些 UI。保留现有状态、数据与任务，不另登记重复项。
+- **验证及资源**：根 `mix test` 使用 AGENTS 允许的已有空白 Dev SQL Sandbox 回滚（非独立提交），8 app合计702/702；前端18文件170/170、typecheck/lint、Vite build、严格编译、架构/无环、格式/diff通过。测试中的预期 provider_worker_failed 场景未导致测试失败；Vite 既有 chunk 大小和静态/动态 import 提醒非本轮错误。真实模型及原生窗口未重跑：仅退役无现役 producer 的格式与守护现有渲染/事务，不能宣称实窗签收。测试前后 Dev inode137943539、schema、所有表行数、migration、空作品、quick_check/FK一致且无句柄，归档 SHA 不变、Temp Vite构建回收。本轮无新增数据库、无实模调用、仅主工作树、不push。
+- **目标复核**：退出旧章交付壳，不损害现有大纲设计及未来作者价值；仍未宣布整体 Clean。下一轮继续按现役生产者/消费者、数据权威、工具契约与设计真源核查，不启动容量压测或旧 Dogfood/自动化框架。
