@@ -222,7 +222,8 @@ defmodule NovelApplication.ProseCreationTool do
             content["base_hash"] == chapter.base_hash and
             content["owner_path"] == Map.get(chapter, :owner_path) and
             (not Map.has_key?(chapter, :owner_path) or content["scene_positions"] == []) and
-            Observation.source_version(obs) == ReadingProjectionService.material_version(chapter)
+            ReadingProjectionService.prose_version(obs) ==
+              ReadingProjectionService.material_version(chapter)
         end)
         |> Enum.map(&Observation.identity/1)
         |> Enum.filter(&is_binary/1)

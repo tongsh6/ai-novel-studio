@@ -34,6 +34,9 @@ defmodule NovelApplication.MaterialSource do
       {:character_passage, id,
        Map.take(note, ~w(name event quote chapter_id source_hash segment_ref context_basis))}
 
+  def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id, "prose_version" => _}}),
+    do: {:chapter_context, id}
+
   def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}), do: {:chapter, id}
 
   def key(%{content: %{"tool" => "read_delivery", "decision_state" => state}})
@@ -86,6 +89,9 @@ defmodule NovelApplication.MaterialSource do
 
   def version(work_id, {:archive, facet}),
     do: WorkArchiveService.source_version(work_id, facet)
+
+  def version(work_id, {:chapter_context, id}),
+    do: ReadingProjectionService.authoring_material_version(work_id, id)
 
   def version(work_id, {:chapter, id}) do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
@@ -233,6 +239,7 @@ defmodule NovelApplication.MaterialSource do
 
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
   defp reread({:chapter, id}, _), do: [chapter_path(id)]
+  defp reread({:chapter_context, id}, _), do: [chapter_path(id)]
 
   defp reread({:character_passage, id, _}, _),
     do: [archive(CharacterPassage.facet()), chapter_path(id)]

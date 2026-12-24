@@ -49,7 +49,7 @@ defmodule NovelApplication.ChapterWork do
          true <-
            Enum.any?(Observation.usable_observations(request), fn obs ->
              obs.content["tool"] == "read_chapter" and obs.content["chapter_id"] == id and
-               Observation.source_version(obs) ==
+               ReadingProjectionService.prose_version(obs) ==
                  ReadingProjectionService.material_version(chapter)
            end) do
       :ok

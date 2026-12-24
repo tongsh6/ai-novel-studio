@@ -24,11 +24,17 @@ defmodule NovelApplication.ReadingProjectionService do
 
   @doc "主会话与后台核对共用正文观察。另返回同一快照的设计可用范围，由调用方提供可执行入口。"
   def chapter_observation(work_id, args, call_id) do
-    offset = Map.get(args, "offset", 0)
     chapter_id = resolve_chapter_id(work_id, args)
 
-    with {:ok, ch} <- (chapter_id && chapter_content(chapter_id, work_id)) || {:error, :not_found},
-         :ok <- validate_read_chapter_selector(ch, args),
+    with {:ok, chapter} <-
+           (chapter_id && chapter_content(chapter_id, work_id)) || {:error, :not_found},
+         do: build_chapter_observation(chapter, args, call_id)
+  end
+
+  defp build_chapter_observation(ch, args, call_id) do
+    offset = Map.get(args, "offset", 0)
+
+    with :ok <- validate_read_chapter_selector(ch, args),
          {:ok, page} <- ProseRevision.page(ch, offset) do
       header =
         "《#{ch.position_label} #{ch.title}》" <>
@@ -111,6 +117,68 @@ defmodule NovelApplication.ReadingProjectionService do
            end)
        }, ch.design_presence}
     end
+  end
+
+  @doc "主创读章同时提供该页作者明确的归属纠正，原文和背景只读整理契约保持独立。"
+  def authoring_chapter_observation(work, args, call_id) do
+    chapter_id = resolve_chapter_id(work, args)
+
+    with {:ok, {chapter, records}} <-
+           (chapter_id && ReadingProjectionRepo.chapter_with_passages(chapter_id, work)) ||
+             {:error, :not_found},
+         {:ok, observation, presence} <- build_chapter_observation(chapter, args, call_id) do
+      corrections = chapter_attributions(records)
+      prose_version = material_version(chapter)
+      supplied = MapSet.new(observation.content["segments"], & &1["ref"])
+      current = Enum.filter(corrections, &MapSet.member?(supplied, &1["segment_ref"]))
+
+      content =
+        observation.content
+        |> Map.put("prose_version", prose_version)
+        |> Map.put("author_attributions", current)
+
+      version = NovelApplication.MaterialPage.version({prose_version, corrections})
+
+      {:ok,
+       %{
+         observation
+         | content: content,
+           versions: RequestIR.Observation.version_binding(call_id, version)
+       }, presence}
+    end
+  end
+
+  @doc "真实正文版本；主创组合读口和后台原文读口均使用相同正文依据。"
+  def prose_version(%{content: %{"tool" => "read_chapter", "prose_version" => version}}),
+    do: version
+
+  def prose_version(observation), do: RequestIR.Observation.source_version(observation)
+
+  def authoring_material_version(work, chapter_id) do
+    with {:ok, {chapter, records}} <-
+           ReadingProjectionRepo.chapter_with_passages(chapter_id, work) do
+      {:ok,
+       NovelApplication.MaterialPage.version(
+         {material_version(chapter), chapter_attributions(records)}
+       )}
+    end
+  end
+
+  defp chapter_attributions(records) do
+    rows =
+      for %{basis: %{"author_source" => _}, state: state, passage: passage, location: location} =
+            record <- records do
+        passage
+        |> Map.take(~w(ref name quote quote_ordinal anchor_quote source_name))
+        |> Map.merge(%{
+          "state" => Atom.to_string(state),
+          "segment_ref" => location.segment_ref,
+          "author_statement" => record.basis["correction"]
+        })
+      end
+
+    # 只提供实际作者纠正，不把自动整理的普通经历全部塞进正文。
+    Enum.sort_by(rows, &{&1["ref"], &1["state"]})
   end
 
   @doc "Read the past working design linked to an adopted manuscript, never as current outline or prose basis."

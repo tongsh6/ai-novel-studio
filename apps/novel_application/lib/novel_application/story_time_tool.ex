@@ -223,7 +223,7 @@ defmodule NovelApplication.StoryTimeTool do
          {:ok, source, source_kind} <- prose_source(content),
          base when is_binary(base) and base != "" <- content["base_hash"],
          version when is_binary(version) and version != "" <-
-           Observation.source_version(observation),
+           NovelApplication.ReadingProjectionService.prose_version(observation),
          true <-
            Enum.any?(
              RequestIR.json_value(observation.source_refs),

@@ -12,7 +12,7 @@ defmodule NovelApplication.CharacterPassageTool do
       name: @tool,
       schema_version: @tool <> "/v1",
       description:
-        "按需整理已写正文里的人物经历。选 read_chapter 的真实言行段；若人物以代词或承接对白出现，可再选同一观察中已有姓名或称呼的依据段。由你结合中间语境判断实际所指；不能仅凭同名、邻近或猜测。语境不足不提交确定归属。应用保存真实原段和版本，不新建小传、不认定身份或别名、不能猜动机。已有同一处无需重复。",
+        "按需整理已写正文里的人物经历。选 read_chapter 的真实言行段；若人物以代词或承接对白出现，可再选同一观察中已有姓名或称呼的依据段。由你结合中间语境判断实际所指；不能仅凭同名、邻近或猜测。语境不足不提交确定归属。应用保存真实原段和版本，不新建小传、不认定身份或别名、不能猜动机。已有同一处无需重复。已整理的归属如需纠正，用 correct_character_passage，不用新增选段。",
       input_schema: %{
         "type" => "object",
         "additionalProperties" => false,
@@ -59,7 +59,7 @@ defmodule NovelApplication.CharacterPassageTool do
            Enum.find(segments, &(&1["ref"] == Map.get(args, "name_ref", ref))),
          {:ok, chapter} <- ReadingProjectionService.chapter_content(chapter_id, work),
          version = ReadingProjectionService.material_version(chapter),
-         true <- Observation.source_version(reading) == version,
+         true <- ReadingProjectionService.prose_version(reading) == version,
          {:ok, note} <- CharacterPassage.select(chapter, segment, anchor, name, event, origin),
          :ok <- check_rejected(context, work, chapter, note) do
       receipt =

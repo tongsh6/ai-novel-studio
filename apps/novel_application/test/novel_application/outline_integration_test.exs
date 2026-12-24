@@ -223,7 +223,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
              "has_scene_plans" => true
            } = observed.content["chapter_design_source"]
 
-    assert Map.delete(observed.content, "chapter_design_source") == before.content
+    assert Map.drop(observed.content, ~w(chapter_design_source prose_version)) ==
+             Map.delete(before.content, "prose_version")
+
+    assert observed.content["author_attributions"] == []
+    refute observed.content["prose_version"] == before.content["prose_version"]
     assert observed.source_refs == before.source_refs
     refute Observation.source_version(observed) == Observation.source_version(before)
     assert [%{selection: only}] = Map.values(CreativeMaterialBasis.choices(request))

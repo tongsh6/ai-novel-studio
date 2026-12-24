@@ -56,7 +56,8 @@ defmodule NovelDomain.CharacterPassage do
     by_text = Enum.group_by(indexed, fn {part, _} -> part.text end)
 
     located =
-      for note <- notes,
+      for receipt <- notes,
+          note <- attribution_effects(receipt),
           {part, anchor} <- [locate(chapter, note, parts, by_ref, by_text)] do
         {present(chapter, note, part, anchor), note,
          %{segment_ref: part.ref, name_ref: anchor.ref}}
@@ -80,6 +81,18 @@ defmodule NovelDomain.CharacterPassage do
   end
 
   def adjudicate(_, _), do: []
+
+  # 一次替换只有一个真实回执；读取时投影旧归属的否定和作者确认的新归属。
+  # 两端都沿用原段和原语境，而非用新名字伪造正文中的名称出处。
+  defp attribution_effects(
+         %{"operation" => "replace", "replacement_name" => replacement} = receipt
+       ) do
+    old = receipt |> Map.delete("replacement_name") |> Map.put("operation", "retract")
+    new = old |> Map.put("operation", "restore") |> Map.put("attributed_name", replacement)
+    [old, new]
+  end
+
+  defp attribution_effects(note), do: [note]
 
   defp locate(
          chapter,
@@ -139,14 +152,18 @@ defmodule NovelDomain.CharacterPassage do
   end
 
   defp present(chapter, note, part, anchor) do
-    name = note["name"]
+    name = Map.get(note, "attributed_name", note["name"])
     prior = binary_part(chapter.content, 0, part.start)
     id = AuthorLiteral.hash(:erlang.term_to_binary({chapter.id, part.ref, name, part.text}))
 
     result = %{
       "ref" => "character_passage:" <> id,
       "name" => name,
-      "event" => note["event"],
+      "event" =>
+        if(name != note["name"] and note["author_source"],
+          do: note["correction"],
+          else: note["event"]
+        ),
       "quote" => part.text,
       "chapter_id" => chapter.id,
       "title" => chapter.title,
@@ -154,6 +171,14 @@ defmodule NovelDomain.CharacterPassage do
       "source_hash" => chapter.source_hash,
       "quote_ordinal" => length(:binary.matches(prior, part.text))
     }
+
+    result =
+      if name != note["name"], do: Map.put(result, "source_name", note["name"]), else: result
+
+    result =
+      if note["author_source"] && note["operation"] != "retract",
+        do: Map.put(result, "author_correction", note["correction"]),
+        else: result
 
     if part.ref == anchor.ref, do: result, else: Map.put(result, "anchor_quote", anchor.text)
   end

@@ -333,8 +333,11 @@ defmodule NovelApplication.WorkArchiveService do
   # 明确区分目前有效的经历和已经纠正的归属；禁止把否定项当成当前人物事实。
   defp passage_source([first | _] = records) do
     passage = first.passage
-    fields = ~w(ref name event quote anchor_quote quote_ordinal)
-    active = for %{state: :active, passage: row} <- records, do: Map.take(row, fields)
+    fields = ~w(ref name event quote anchor_quote quote_ordinal source_name)
+
+    active =
+      for %{state: :active, passage: row} <- records,
+          do: Map.take(row, fields ++ ["author_correction"])
 
     rejected =
       for %{state: :rejected, passage: row, basis: basis} <- records do

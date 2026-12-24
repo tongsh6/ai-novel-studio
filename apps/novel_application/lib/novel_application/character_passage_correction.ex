@@ -3,42 +3,54 @@ defmodule NovelApplication.CharacterPassageCorrection do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   alias NovelDomain.{AuthorLiteral, AuthorSelection, CharacterPassage}
-  alias NovelApplication.{AuthorInput, CharacterPassageTool, WorkArchiveService}
+  alias NovelApplication.{AuthorInput, WorkArchiveService}
   alias NovelPersistence.ReadingProjectionRepo
-  @tool CharacterPassage.tool()
+  @tool "correct_character_passage"
+  def tool, do: @tool
 
   def spec do
     %{
       name: @tool,
-      schema_version: @tool <> "/v2",
+      schema_version: @tool <> "/v1",
       description:
-        CharacterPassageTool.spec().description <>
-          "发现局部归属错误，先读 character_passages 档案定位具体 ref，再用 retract 撤下这一处（不是改正文、合并人物或推断替代人物）。作者明确否定时必须引用其本轮原话；不得用 AI 自己的判断覆盖作者已确认或否定的归属。作者明确撤回原纠正时用 restore，引用实际原话。仅从 AI 自己的明确证据纠错时不填作者来源。",
+        "纠正已经整理的人物经历，而不是新增选段或登记独立设定。先 read_archive(character_passages)，选择具体归属 target_ref。作者明确说这是另一个人物时，直接 replace：原话 statement 与新人物称呼 replacement_name 分别提供；原文没有新名字也允许，正文不改。只否定时 retract，不推断新人物；明确撤回原否定时 restore。若已有替代人物，改口需 replace 当前有效归属。不创建正式人物、长期别名或独立创作取舍。AI 只能基于已读原文撤下自己的错误整理，不能覆盖作者决定。",
       input_schema: %{
         "type" => "object",
         "additionalProperties" => false,
-        "required" => ["observation_ref"],
+        "required" => ~w(operation target_ref observation_ref),
         "anyOf" => [
-          %{"required" => ~w(name event segment_ref)},
-          %{"required" => ~w(operation target_ref author_content_source_ref statement)},
-          %{"required" => ~w(operation target_ref chapter_observation_ref correction)}
+          %{
+            "required" => ~w(author_content_source_ref statement),
+            "properties" => %{"operation" => %{"enum" => ["retract", "restore"]}}
+          },
+          %{
+            "required" => ~w(author_content_source_ref statement replacement_name),
+            "properties" => %{"operation" => %{"const" => "replace"}}
+          },
+          %{
+            "required" => ~w(chapter_observation_ref correction),
+            "properties" => %{"operation" => %{"const" => "retract"}}
+          }
         ],
-        "properties" =>
-          Map.merge(CharacterPassageTool.spec().input_schema["properties"], %{
-            "observation_ref" =>
-              field("新增时为 read_chapter，纠正时为 read_archive(character_passages) 的当前观察引用"),
-            "operation" => %{
-              "enum" => ["retract", "restore"],
-              "description" => "仅纠正已读档案中的一处归属；restore 只在作者明确撤回纠正时使用"
-            },
-            "chapter_observation_ref" =>
-              field("AI 自己纠错时必填，同一章当前 read_chapter 的实际观察引用。作者原话纠正不需要额外读取正文。"),
-            "target_ref" =>
-              field("从已读 character_passages 的 passages 或 rejected_attributions 选择具体 ref"),
-            "correction" => field("AI 自己纠错时陈述实际上下文证据；作者纠正时用 statement 选择作者原话"),
-            "author_content_source_ref" => field("作者明确纠正或恢复时引用当前实际作者输入"),
-            "statement" => AuthorInput.excerpt_schema()
-          })
+        "properties" => %{
+          "observation_ref" => field("当前实际 read_archive(character_passages) 观察引用"),
+          "operation" => %{
+            "enum" => ["retract", "restore", "replace"],
+            "description" => "replace=指明另一人；retract=只否定；restore=明确撤回否定"
+          },
+          "target_ref" => field("该处原有归属的具体 ref，不是章节或人物身份编号"),
+          "author_content_source_ref" => field("作者本轮纠正原话引用"),
+          "statement" =>
+            Map.put(AuthorInput.excerpt_schema(), "description", "完整的局部纠正原话，保留否定与适用范围"),
+          "replacement_name" => field("仅 replace：从 statement 中逐字填新人物姓名或称呼本身，不填整句、动作或说明，不创建人物身份"),
+          "replacement_occurrence" => %{
+            "type" => "integer",
+            "minimum" => 1,
+            "description" => "新称呼在 statement 重复时，选择第几次出现"
+          },
+          "chapter_observation_ref" => field("仅 AI 自纠：当前 read_chapter 对应实际观察引用"),
+          "correction" => field("仅 AI 自纠：陈述实际上下文证据")
+        }
       }
     }
   end
@@ -55,10 +67,10 @@ defmodule NovelApplication.CharacterPassageCorrection do
         %{work_id: work, actual_request: %RequestIR{run: %{work_id: work}} = request} = context,
         call_id
       )
-      when operation in ["retract", "restore"] and is_binary(target) do
+      when operation in ["retract", "restore", "replace"] and is_binary(target) do
     with true <-
            Map.keys(args) --
-             ~w(operation target_ref observation_ref correction author_content_source_ref statement chapter_observation_ref) ==
+             ~w(operation target_ref observation_ref correction author_content_source_ref statement chapter_observation_ref replacement_name replacement_occurrence) ==
              [],
          %{
            content: %{"tool" => "read_archive", "facet" => "character_passages", "facts" => facts}
@@ -83,20 +95,21 @@ defmodule NovelApplication.CharacterPassageCorrection do
            Enum.find(records, &(&1.passage["ref"] == target)),
          {:ok, source, explanation} <- correction_source(args, context, args["correction"]),
          true <- allowed_change?(operation, state, basis, source),
+         {:ok, replacement} <- replacement(args, record, explanation, source, records),
          true <-
            source != nil or
              read_current_chapter?(request, work, record, args["chapter_observation_ref"]) do
       receipt =
         basis
         |> Map.take(
-          ~w(tool name event quote chapter_id source_hash segment_ref source_observation context_basis)
+          ~w(tool name event quote chapter_id source_hash segment_ref source_observation context_basis attributed_name)
         )
         |> Map.merge(%{"operation" => operation, "correction" => explanation})
         |> then(fn note -> if source, do: Map.put(note, "author_source", source), else: note end)
-        |> Map.put(
-          "summary",
-          if(operation == "retract", do: "已撤下这一处归属，未改正文或确认其他人物。", else: "已按作者原话恢复这一处归属，未改正文。")
-        )
+        |> then(fn note ->
+          if replacement, do: Map.put(note, "replacement_name", replacement), else: note
+        end)
+        |> Map.put("summary", summary(operation, record.passage["name"], replacement))
 
       {:ok,
        %{
@@ -147,6 +160,58 @@ defmodule NovelApplication.CharacterPassageCorrection do
 
   defp correction_source(_, _, _), do: :invalid
 
+  defp replacement(
+         %{"operation" => "replace", "replacement_name" => name} = args,
+         record,
+         statement,
+         source,
+         records
+       )
+       when is_map(source) and is_binary(name) do
+    selector = %{"quote" => name}
+
+    selector =
+      if args["replacement_occurrence"],
+        do: Map.put(selector, "occurrence", args["replacement_occurrence"]),
+        else: selector
+
+    with {:ok, ^name, _} <- AuthorSelection.excerpt(statement, selector),
+         true <- name != statement and name != record.passage["name"],
+         true <- record.state == :active or not related_active?(record, records) do
+      {:ok, name}
+    else
+      _ -> :invalid
+    end
+  end
+
+  defp replacement(%{"operation" => "restore"} = args, record, _, _, records)
+       when not is_map_key(args, "replacement_name") and
+              not is_map_key(args, "replacement_occurrence") do
+    if related_active?(record, records), do: :invalid, else: {:ok, nil}
+  end
+
+  defp replacement(%{"operation" => "retract"} = args, _, _, _, _)
+       when not is_map_key(args, "replacement_name") and
+              not is_map_key(args, "replacement_occurrence"),
+       do: {:ok, nil}
+
+  defp replacement(_, _, _, _, _), do: :invalid
+
+  # 不能从已否定的一端另起替换而使同一条纠正链出现两份现行归属。
+  # 只比较共享原始言行与名称依据的记录；同一段独立人物不受影响。
+  defp related_active?(record, records) do
+    Enum.any?(records, fn other ->
+      other.state == :active and other.location == record.location and
+        other.passage["chapter_id"] == record.passage["chapter_id"] and
+        other.basis["name"] == record.basis["name"] and
+        other.passage["ref"] != record.passage["ref"]
+    end)
+  end
+
+  defp summary("retract", _, _), do: "已撤下这一处归属，未改正文或确认其他人物。"
+  defp summary("restore", name, _), do: "已按作者原话恢复这一处归属为#{name}，未改正文。"
+  defp summary("replace", old, new), do: "已按作者原话将此处归属从#{old}替换为#{new}，旧归属撤下，没有改正文、正式人物或其他原段。"
+
   defp read_current_chapter?(request, work, %{basis: basis, location: location}, ref) do
     with %{content: %{"tool" => "read_chapter", "chapter_id" => id, "segments" => segments}} =
            reading <-
@@ -154,7 +219,7 @@ defmodule NovelApplication.CharacterPassageCorrection do
          true <- id == basis["chapter_id"],
          {:ok, chapter} <- NovelApplication.ReadingProjectionService.chapter_content(id, work),
          true <-
-           Observation.source_version(reading) ==
+           NovelApplication.ReadingProjectionService.prose_version(reading) ==
              NovelApplication.ReadingProjectionService.material_version(chapter) do
       # The actual action and its name anchor both have to be present in the supplied page.
       Enum.any?(segments, &(&1["ref"] == location.segment_ref)) and
@@ -171,5 +236,6 @@ defmodule NovelApplication.CharacterPassageCorrection do
     do: is_nil(basis["author_source"]) and not is_nil(source)
 
   defp allowed_change?("restore", :rejected, _, source), do: not is_nil(source)
+  defp allowed_change?("replace", _, _, source), do: not is_nil(source)
   defp allowed_change?(_, _, _, _), do: false
 end

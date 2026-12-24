@@ -94,6 +94,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "read_chapter" => "阅读章节正文",
       "read_delivery" => "阅读交付原件",
       "record_character_passage" => "整理人物经历",
+      "correct_character_passage" => "纠正人物经历归属",
       "identify_author_decisions" => "核对作者取舍",
       "register_author_content" => "登记作者原文",
       "search_prose" => "检索正式正文"

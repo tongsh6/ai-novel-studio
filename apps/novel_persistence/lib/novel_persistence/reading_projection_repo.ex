@@ -105,15 +105,34 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   def character_passage_records(work_id) do
     read_transaction(fn ->
       notes =
-        recorded_passages(work_id) ++
-          NovelPersistence.ReviewFindings.passages(work_id)
+        recorded_passages(work_id, nil) ++
+          background_passages(work_id, nil)
 
       current_passages(work_id, Enum.group_by(notes, & &1["chapter_id"]))
     end)
   end
 
+  @doc "同一只读快照读取一章正文及该章人物归属；供主创作材料使用。"
+  def chapter_with_passages(chapter_id, work_id) do
+    read_transaction(fn ->
+      with {:ok, chapter} <- chapter_content(chapter_id, work_id) do
+        notes = recorded_passages(work_id, chapter_id) ++ background_passages(work_id, chapter_id)
+        {:ok, {chapter, NovelDomain.CharacterPassage.adjudicate(chapter, notes)}}
+      end
+    end)
+  end
+
   # 仅投影已提交的选段工具结果，候选与讨论不作为整理记录。
-  defp recorded_passages(work_id) do
+  defp background_passages(work_id, nil), do: NovelPersistence.ReviewFindings.passages(work_id)
+
+  defp background_passages(work_id, chapter_id) do
+    case NovelPersistence.ReviewFindings.for_target(work_id, "chapter:" <> chapter_id) do
+      %{result: %{"passages" => passages}} -> passages
+      _ -> []
+    end
+  end
+
+  defp recorded_passages(work_id, chapter_id) do
     rows =
       Repo.query!(
         """
@@ -124,9 +143,10 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           AND json_extract(b.value,'$.type') = 'observation'
           AND json_extract(b.value,'$.status') = 'ok'
           AND json_extract(b.value,'$.content.tool') = ?
+          AND (? IS NULL OR json_extract(b.value,'$.content.chapter_id') = ?)
         ORDER BY m.inserted_at DESC, m.sequence DESC, b.key DESC
         """,
-        [work_id, NovelDomain.CharacterPassage.tool()]
+        [work_id, NovelDomain.CharacterPassage.tool(), chapter_id, chapter_id]
       ).rows
 
     Enum.map(rows, fn [data] -> Jason.decode!(data) end)

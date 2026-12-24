@@ -8157,6 +8157,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert old
     assert {:ok, old_version} = MaterialSource.version(work.id, MaterialSource.key(old))
     assert old_version == Observation.source_version(old)
+    prior_chapter = Enum.find(manual_observations, &(&1.content["tool"] == "read_chapter"))
+
+    assert {:ok, old_context_version} =
+             MaterialSource.version(work.id, MaterialSource.key(prior_chapter))
+
+    assert old_context_version == Observation.source_version(prior_chapter)
     assert {:ok, rows} = WorkArchiveService.character_passages(work.id)
     assert length(rows) == 2
     first = Enum.find(rows, &(&1["quote_ordinal"] == 0))
@@ -8192,7 +8198,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              content: "",
              tool_calls: [
                %{
-                 name: "record_character_passage",
+                 name: "correct_character_passage",
                  id: "r18-correct",
                  arguments: %{
                    "operation" => "retract",
@@ -8268,6 +8274,122 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert next.session_id == fresh.id
     await_idle({work.id, next.session_id})
     assert next.turn_result["status"] == "completed"
+
+    # 已否定但还没有替代人物时，作者可明确补足这一处归属；不能要求正文里有新称呼。
+    replace_text = "后院锁门的是柳娘，不是阿禾，正文先别动。"
+    after_read = %{archive | id: "r19-after"}
+    replace_read = %{archive | id: "r19-before"}
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "r19-after" in ids ->
+          observed = Enum.find(Observation.usable_observations(ir), &(&1.call_id == "r19-after"))
+
+          assert [
+                   %{
+                     "data" => %{
+                       "passages" => active,
+                       "rejected_attributions" => [%{"name" => "阿禾", "quote_ordinal" => 0}]
+                     }
+                   }
+                 ] = observed.content["facts"]
+
+          assert Enum.any?(
+                   active,
+                   &(&1["name"] == "柳娘" and &1["source_name"] == "阿禾" and
+                       &1["author_correction"] == replace_text and &1["quote_ordinal"] == 0)
+                 )
+
+          assert Enum.any?(active, &(&1["name"] == "阿禾" and &1["quote_ordinal"] == 1))
+          {:ok, %{content: "后院归柳娘，前院仍归阿禾。", tool_calls: []}}
+
+        "r19-replace" in ids ->
+          assert Enum.any?(
+                   Observation.usable_observations(ir),
+                   &(&1.content["operation"] == "replace" and
+                       &1.content["replacement_name"] == "柳娘")
+                 )
+
+          {:ok, %{content: "", tool_calls: [after_read]}}
+
+        "r19-before" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 name: "correct_character_passage",
+                 id: "r19-replace",
+                 arguments: %{
+                   "operation" => "replace",
+                   "target_ref" => first["ref"],
+                   "observation_ref" => "observation:r19-before",
+                   "author_content_source_ref" => ir.run.goal["source_ref"],
+                   "statement" => %{"quote" => replace_text},
+                   "replacement_name" => "柳娘"
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [replace_read]}}
+      end
+    end)
+
+    {:ok, replaced} = run_turn(%{work_id: work.id, session_id: fresh.id, text: replace_text})
+    await_idle({work.id, replaced.session_id})
+    assert replaced.turn_result["status"] == "completed"
+    assert {:ok, active} = WorkArchiveService.character_passages(work.id)
+
+    assert Enum.sort(Enum.map(active, &{&1["name"], &1["quote_ordinal"]})) == [
+             {"柳娘", 0},
+             {"阿禾", 1}
+           ]
+
+    assert {:ok, %{content: ^original}} = ReadingProjectionService.chapter_content(id, work.id)
+    assert [] = WorkArchiveService.characters(work.id)
+
+    assert {:ok, changed_context_version} =
+             MaterialSource.version(work.id, MaterialSource.key(prior_chapter))
+
+    refute changed_context_version == old_context_version
+    chapter_read = %{read | id: "r19-fresh-chapter"}
+
+    Stub.set_handler(fn ir ->
+      if "r19-fresh-chapter" in RequestIR.call_ids(ir.messages) do
+        observed =
+          Enum.find(Observation.usable_observations(ir), &(&1.call_id == "r19-fresh-chapter"))
+
+        assert Enum.map_join(observed.content["segments"], "", & &1["text"]) == original
+        assert observed.content["prose_version"] == old_version
+        assert Observation.source_version(observed) == changed_context_version
+        rows = observed.content["author_attributions"]
+
+        assert Enum.sort(Enum.map(rows, &{&1["name"], &1["state"], &1["segment_ref"]})) ==
+                 [{"柳娘", "active", "t2"}, {"阿禾", "rejected", "t2"}]
+
+        assert Enum.any?(
+                 rows,
+                 &(&1["name"] == "柳娘" and &1["author_statement"] == replace_text and
+                     &1["source_name"] == "阿禾")
+               )
+
+        {:ok, %{content: "作者确认柳娘，正文并未写出柳娘这个名字。", tool_calls: []}}
+      else
+        {:ok, %{content: "", tool_calls: [chapter_read]}}
+      end
+    end)
+
+    {:ok, reader} = NovelApplication.WorkSessionService.create(work.id)
+
+    {:ok, queried} =
+      run_turn(%{work_id: work.id, session_id: reader.id, text: "后院锁门的是谁？正文已经说是她了吗？"})
+
+    await_idle({work.id, queried.session_id})
+    assert queried.turn_result["status"] == "completed"
   end
 
   test "讨论时读过原文，下一轮改稿仍须读取实际底稿并用本轮坐标", %{work: work} do
