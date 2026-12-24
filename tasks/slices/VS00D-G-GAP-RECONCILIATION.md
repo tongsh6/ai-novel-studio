@@ -3450,3 +3450,17 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 冻结本次集中治理的候选版本，执行全后端/前端、架构/严格编译/格式/lint/build，以及实际资源退出对账；仅对受影响且既有证据不足的主链进行普通作者真实 Tauri 集成复验（确需隔离库另按一次授权回收，既有证据无须重跑）。用一次反向核对挑战结论：是否还存在未处理的 A/B、旧当前契约、重复权威/无主资源、或未闭合主链；如有，仅处理确证范围，不为“找更多问题”开启下一轮。通过后输出覆盖、证据、处理结果、明确延期和风险，提交作者决定是否结束；作者未明确结束之前不推进其他研发。验收不要求模型单轮完美，也不将未来 B103/B104 或文学质量误作 Clean 退出阻断。
 
 当前状态：阶段一。停止零散 R34 作为独立实施轮；其只读发现纳入上述清单。未修改生产代码、未新增数据库或资源。
+
+### 本次三步治理：第一步盘点结果与集中处置范围（18:02–18:04）
+
+作者18:01确认：即使再来多轮，每一轮也指此三步完整闭环。本次盘点冻结范围，不以任意新增小问题拆轮。
+
+- **模型/工具/运行**：现役生产代码中 DialogueFrame、MicroPlan、ExecutionOrchestrator、PlannerAuthority、DecisionTrace、LongRunTask、ReconciliationReport、LedgerEntry、FactInventory、candidate_set、chapter_summary、plan_drafted/plan_revised、author_content_delta、author_reasoning、run_mode、legacy_profile_edits 等确切旧机制名无运行引用；ProviderRunLog 只剩明确说明退役的注释。Prompt 中两处“点击采纳”均是明示不存在该操作，未见肯定指示/候选卡/手动采纳/候选库存。真实公开增量从 AdapterExecution.author_narrative_delta 经 AuthoringAgent 输出 provider_progress.payload.delta，由前端 narrativePreviews 以同 run/物理调用身份接管正式消息，现役有效，保留。finite_mode 有既定实际路由能力门，R27 已裁决保留设计/声明及安全核查，不重复裁撤。
+- **后端/数据**：以 R7/R23/R30 的18逻辑表、单一初始化 schema、实际事务和归属验收为准；本次 Dev 空作品、quick_check=ok/FK空，唯一工作树；235个生产/配置文件的模块外短名引用粗筛未发现整个 Elixir lib 模块孤立（粗筛不是死代码证明）。现役 available_actions 中问答、正式章结构、概况及作品取舍有实际消费；adoption_state 在持久交付/来源查验中有真实消费者，不能按词删除，不恢复独立候选入口。
+- **前端/公开边界**：逐项对照 WorkspaceChannel 20 个入站消息，均有实际前端调用（含 get_candidate_materials 为真实交付原件材料）；HTTP 通信对照桌面前端 fetch、Rust 请求与直接测试。仅 GET /api/works/:id 没有实际桌面请求者，当前仅丢弃回归的辅助读口，内部 WorkService.get 仍正式复用；当前能力图谱列为已实现，非独立的作者操作需求。前端静态 import 链粗筛只发现两份没有现役引用的生产模块 assistantDisplayName.ts/desktopSidecar.ts，逐项追到真实 Rust 命令与对应 SU03/SU04 既有作者选择，保留待产品决策/打包验证，不重复新建问题。整理回查入口缺失已经归 B94；其未来设计保护，不把假 locator 变成已完成。
+- **工程与资源**：当前工程脚本为开发启动与回收、native 构建、实际层依赖检查；无旧元验收脚本入口。真实 Dev 无句柄、4657/4658/5768/5769 未监听，独立 Splash 8000 PID5327 保持；旧归档/历史 profile 按 B84 保留原件及所有权证据，对历史待投递文件不擅自删除，非当前应用活动资源。明确观察到生产 text_chunk_events 是 Stub/测试独用的合成分片，实际 providers 均走 SSE；其专属测试验证的是为测试服务的合成逻辑，不是当前真实流式生产链，集中处置。现役真实流式、错误/取消、隐私红线及同源接管回归保留。
+- **设计**：根设计入口已明确历史与现役读源，R23/R33 现役愿景、工程护栏、旧计划标记一致。UI46 历史矩阵与现役契约边界已修正；只更新此次实际裁撤的现役接口记录，不重写旧验收、历史任务或未来设计承诺。
+
+**本次集中清单（锁定范围）**：未发现本次新证 A 类故障；B1 移除生产测试专用合成分片，调整真实执行验证/Stub 自身输入，不弱化实际 SSE 安全与字节正确性；B2 退役只有辅助测试消费者的单作品 GET HTTP 入口，保留真正 WorkService.get 及丢弃后数据事实验证；B3 移除整理视图无任何生产消费者的 latestSequence 重复派生字段，不删除 B94 真实回查设计或装作已有按钮能力。C/条件项：B94 原文回查、SU03 昵称、SU04 启动异常可见反馈、B84 历史 profile 所有权/回收、B103 规模、B104 动态 Plan、历史有限模式与长期记忆设计，均由既有 owner 与作者裁决承接。后续集中处置若发现 A/B 同源反例应归同一批，不无限拓展到新产品需求。
+
+这份盘点覆盖当前可见的责任链入口、既有真实证据及新增明确候选，不声称静态粗筛证明所有可能运行状态。进入第二步集中治理，再做统一验证与退出复核。
