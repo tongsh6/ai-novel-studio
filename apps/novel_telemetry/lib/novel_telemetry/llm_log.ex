@@ -2,25 +2,13 @@ defmodule NovelTelemetry.LLMLog do
   @moduledoc """
   LLM HTTP 调用日志 — JSONL 按天记录，行首带时间戳。
 
-  每次 Provider 调用追加一行 `[ts] {...}` 到 `log/llm-calls/YYYY-MM-DD.jsonl`。
+  已配置的真实 Provider 调用追加一行 `[ts] {...}` 到 `log/llm-calls/YYYY-MM-DD.jsonl`。
   Provider 身份与模型名不得互相代替：请求模型保留实际 request.body，响应模型
   只保留原始 response.body 和规范化 usage 中确有的记录，不另造 model 字段。
   """
 
   require Logger
   require NovelTelemetry.LogEmit, as: LogEmit
-
-  # 从源文件向上查找 mix.exs 定位项目根。有停止条件，不会无限循环
-  # umbrella 根：同级存在 mix.exs 与 apps/ 的目录（不能停在 apps/<app>/mix.exs，
-  # 否则默认日志目录会落到 app 子目录；2026-11-08 迁入独立 telemetry app 时修正）。
-  @project_root_dir __DIR__
-                    |> Stream.iterate(&Path.dirname/1)
-                    |> Stream.take_while(&(&1 != "/"))
-                    |> Enum.find(fn dir ->
-                      File.exists?(Path.join(dir, "mix.exs")) and
-                        File.dir?(Path.join(dir, "apps"))
-                    end) ||
-                      raise("Cannot find umbrella project root (mix.exs + apps/) from #{__DIR__}")
 
   @doc """
   记录一次实际 LLM HTTP 调用。各 adapter 在请求结束后同步记录请求与响应。
@@ -61,12 +49,21 @@ defmodule NovelTelemetry.LLMLog do
     if health_check?(entry) do
       :ok
     else
-      do_append(entry)
+      case Application.get_env(:novel_telemetry, :llm_log_dir) do
+        :disabled ->
+          :ok
+
+        dir when is_binary(dir) and dir != "" ->
+          do_append(entry, dir)
+
+        _ ->
+          Logger.warning("LLM JSONL log directory is not configured; no file written")
+          :ok
+      end
     end
   end
 
-  defp do_append(entry) do
-    dir = Application.get_env(:novel_telemetry, :llm_log_dir) || default_log_dir()
+  defp do_append(entry, dir) do
     date = NovelTelemetry.LogFileDate.today_iso8601()
     path = Path.join(dir, "#{date}.jsonl")
 
@@ -137,8 +134,6 @@ defmodule NovelTelemetry.LLMLog do
       outcome_detail: inspect(reason)
     })
   end
-
-  defp default_log_dir, do: Path.join(@project_root_dir, "log/llm-calls")
 
   defp health_check?(entry) do
     body = Map.get(entry.request, :body, %{})

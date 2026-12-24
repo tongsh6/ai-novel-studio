@@ -101,6 +101,20 @@ defmodule NovelTelemetry.LogEmitTest do
     refute File.exists?(dir)
   end
 
+  test "enabled business log without an owned directory reports the missing configuration", %{
+    dir: dir
+  } do
+    Application.put_env(:novel_telemetry, :log_jsonl_enabled, true)
+    Application.delete_env(:novel_telemetry, :log_jsonl_dir)
+
+    assert capture_log(fn ->
+             assert :ok = LogEmit.__emit__(:probe, :missing_owner, :done, %{})
+           end) =~
+             "Business JSONL log directory is not configured"
+
+    refute File.exists?(dir)
+  end
+
   test "a real IO failure is diagnosed while the caller still returns :ok", %{dir: dir} do
     # 目录位置被普通文件占用：mkdir_p 与 append 都会失败。
     File.write!(dir, "not a directory")

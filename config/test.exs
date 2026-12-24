@@ -29,6 +29,10 @@ config :novel_web, NovelWeb.Endpoint,
 
 config :logger, level: :warning
 
+# Synthetic requests are not evidence in the shared development log.
+# Tests that verify real log output must own an explicit temporary directory.
+config :novel_telemetry, :llm_log_dir, :disabled
+
 # Provider Gateway — 测试环境默认 stub，单测可手动注入 adapter。
 # Stub 只存在于 novel_agent/test/support，生产 registry 不再内置；测试环境显式注册。
 config :novel_agent, :provider, default: :stub

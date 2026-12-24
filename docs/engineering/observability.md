@@ -16,6 +16,8 @@ v3 的可观测性由三个独立来源组成，三者用 `turn_id` 交叉引用
 | **LLM 调用日志** | `log/llm-calls/dev/YYYY-MM-DD.jsonl` (dev) 或 `log/llm-calls/stage/YYYY-MM-DD.jsonl` (prod) | JSONL | LLM HTTP 请求/响应完整体、token 用量 | 已有（VS-018），`dev.exs` 设置 `llm_log_dir` |
 | **决策 trace** | SQLite `decision_traces` 表 | SQL | 每 turn 的决策事实链（gate order、reason、replay policy） | 已有（VS-06），persistence 层默认写入 |
 
+> 2026-12-24 Clean：日志目录由 dev/prod/runtime 显式提供。test 默认禁用 LLM 文件记录，有日志验证义务的测试单独拥有并回收临时目录。缺少实际目录时报告配置问题，不再回落到仓库公共日志路径；保留既有日志原件。
+
 **测试环境**：业务日志 JSONL 自动关闭 (`log_jsonl_enabled: false`)，LLMLog 不写测试态，决策 trace 由 Sandbox 回滚。
 
 ---

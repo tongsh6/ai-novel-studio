@@ -26,6 +26,25 @@ defmodule NovelTelemetry.LLMLogTest do
     %{dir: dir}
   end
 
+  test "explicitly disabled or missing LLM log owner does not write a fallback file", %{dir: dir} do
+    entry = %{
+      provider: "test-provider",
+      request: %{body: %{}},
+      response: %{status: 200}
+    }
+
+    Application.put_env(:novel_telemetry, :llm_log_dir, :disabled)
+    assert :ok = LLMLog.append(entry)
+    refute File.exists?(dir)
+
+    Application.delete_env(:novel_telemetry, :llm_log_dir)
+
+    assert ExUnit.CaptureLog.capture_log(fn -> assert :ok = LLMLog.append(entry) end) =~
+             "LLM JSONL log directory is not configured"
+
+    refute File.exists?(dir)
+  end
+
   test "writes shared turn correlation keys into LLM JSONL", %{dir: dir} do
     LogContext.restore(
       work_id: "work-llm",
