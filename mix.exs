@@ -3,6 +3,10 @@ defmodule AiNovelStudio.MixProject do
 
   def project do
     # Native Mix commands must not allocate an alternate environment by override.
+    if Mix.env() not in [:dev, :test, :prod] do
+      Mix.raise("Unsupported build environment; use dev, test or prod")
+    end
+
     for name <- ["MIX_BUILD_PATH", "MIX_DEPS_PATH"],
         System.get_env(name) not in [nil, ""] do
       Mix.raise("#{name} must be unset; use the existing project build paths")

@@ -34,6 +34,35 @@ def check_build_paths():
             reject(f"{name} must be unset; use the existing project build paths")
 
 
+def check_build_layout():
+    # The root target belonged to the retired mutation runner, not Cargo.
+    # Only the actual Umbrella envs and desktop's native target are in use.
+    build = ROOT / "_build"
+    if build.exists() or build.is_symlink():
+        assert_directory(build)
+        for path in build.iterdir():
+            if path.name == ".DS_Store" and path.is_file() and not path.is_symlink():
+                continue
+            if path.name not in {"dev", "test", "prod"}:
+                reject(f"noncanonical Mix build environment: {path}")
+            assert_directory(path)
+    desktop_target = ROOT / "frontend" / "src-tauri" / "target"
+    if desktop_target.exists() or desktop_target.is_symlink():
+        assert_directory(desktop_target)
+    obsolete = [
+        ROOT / "target",
+        ROOT / "spikes" / "fts_chinese_search",
+        ROOT / "frontend" / "src-tauri" / "target" / "process-owner",
+        ROOT / "frontend" / "src-tauri" / "target" / "debug" / "sidecar",
+        ROOT / "frontend" / "src-tauri" / "target" / "debug" / "sidecar.tar.gz",
+    ]
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        obsolete.append(ROOT / "frontend" / "src-tauri" / "target" / "release")
+    for path in obsolete:
+        if path.exists() or path.is_symlink():
+            reject(f"retired or unauthorized local build output: {path}")
+
+
 def tracked_tasks():
     raw = subprocess.check_output(
         ["git", "-C", str(ROOT), "ls-files", "-z", "--", "tasks"],
@@ -151,6 +180,7 @@ def main():
     args = parser.parse_args()
     if args.command == "check":
         check_build_paths()
+        check_build_layout()
         check_artifacts()
     elif args.command == "open":
         open_task(args.task)

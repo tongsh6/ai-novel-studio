@@ -14,4 +14,4 @@
 
 ## 任务证据
 
-按需要执行 `python3 scripts/resources.py open tasks/slices/<task>.md`，返回同一任务目录；不要每轮新建。退出时先把实际结论及需要继续保留的独立原件理由写入原任务，再执行 `python3 scripts/resources.py finish tasks/slices/<task>.md [--keep 相对文件名 ...]`。仅处理该任务范围；无保留项则自动移除空任务目录，根目录为空则回收。入口和提交前的 `check` 拒绝未经允许的构建路径覆盖、无 owner 或混入可重建环境的证据目录；不会替执行者判定证据业务价值，不拦截任意外部 shell 指令。
+按需要执行 `python3 scripts/resources.py open tasks/slices/<task>.md`，返回同一任务目录；不要每轮新建。退出时先把实际结论及需要继续保留的独立原件理由写入原任务，再执行 `python3 scripts/resources.py finish tasks/slices/<task>.md [--keep 相对文件名 ...]`。仅处理该任务范围；无保留项则自动移除空任务目录，根目录为空则回收。入口和提交前的 `check` 拒绝未经允许的构建路径覆盖、非现役 Mix 环境、退役根 target / spike 副本、旧 debug sidecar 与非 CI release 产物、无 owner 或混入可重建环境的证据目录；不会替执行者判定证据业务价值，不拦截任意外部 shell 指令。
