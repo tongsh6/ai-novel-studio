@@ -39,7 +39,7 @@
 - 已保存的作品资料或正式人物修订，直接核对同书在先提案的全部要求。没有符合条件的提交就不自动采纳。新交付的首份小传若明确指向已有对话人物，可以补查那个人的设定。其余新稿仅沿原流程交付。
 - 对话中的人物设定生效、改口或撤销时，旧归纳立即失效。符合 [VS-00G](../contracts/VS-00G-fact-completeness-and-provisioning-contract-pack.md#人物小传随创作形成) 首批范围才重新归纳。正文提交后仅登记未读章节。前台实际读到该章时激活补查，当场已经选取原句则复用。修订再次将该章置为未读。选段只证明实际选取的范围。
 - [ReviewDispatch](../../../apps/novel_application/lib/novel_application/review_dispatch.ex) 使用现有任务监督树，前台需要模型时让路。按作品领取、按对象合并，领取有效期内按原任务编号和本次领取凭证确认。单个对象无有效结果时独立退避，其他对象可以完成。重新配置本机模型可唤醒等待资源的任务，重启可接续已提交工作。
-- [WorkReview](../../../apps/novel_application/lib/novel_application/work_review.ex) 先核对象和来源。[ReviewAnalysis](../../../apps/novel_application/lib/novel_application/review_analysis.ex) 只在有需要时用独立请求读取该人物的设定或当页正文，再凭已供给的观察提交整理。应用复查版本，按同一事务保存结果和确认范围。结果只进入派生档案。现阶段仅使用已选的本机模型回环地址，未开放云端自动调用。
+- [WorkReview](../../../apps/novel_application/lib/novel_application/work_review.ex) 先核对象和来源。[ReviewAnalysis](../../../apps/novel_application/lib/novel_application/review_analysis.ex) 由应用确定读取该人物的设定或当页正文，复用现有原文分页与版本读口，通过 Scope.operation_materials.review 供给本页实际材料；独立模型请求仅提供 submit_review，不参与读取、页码推进或合并。选段仍按实际供给页、真实原段和当前版本校验。应用复查版本，按同一事务保存结果和确认范围。结果只进入派生档案。现阶段仅使用已选的本机模型回环地址，未开放云端自动调用。
 - 以上是 `240eb481` 实现基线。已有的自动人物归纳和读章后补查仍在运行。它们的职责迁回与跨稿判断见 [P1](../../../tasks/slices/VS00D-G-GAP-RECONCILIATION.md#统一创作决策交互与生命周期重构)，本次未改运行逻辑。
 
 ### 从业务提交到入队
