@@ -9,7 +9,7 @@ defmodule NovelApplication.ExportService do
 
   导出目录：
   - 优先使用调用方通过 `:export_dir` 指定的目录（Tauri 桌面端由用户通过文件对话框选择）；
-  - 未指定时回退到 `config :novel_application, :export_dir`（test 环境指向项目 tmp），
+  - 未指定时回退到 `config :novel_application, :export_dir`（test 环境禁用默认目录，要求显式 owner），
     默认 `~/Documents/AI Novel Studio`。
 
   进度回调：调用方可传入 `:on_progress`（`fn progress, step -> ... end`），在读取结构、
@@ -38,13 +38,13 @@ defmodule NovelApplication.ExportService do
       if materials == [] do
         {:error, :nothing_to_export}
       else
-        {:ok, do_export(toc, materials, opts)}
+        with {:ok, dir} <- export_directory(opts),
+             do: {:ok, do_export(toc, materials, opts, dir)}
       end
     end
   end
 
-  defp do_export(toc, chapters, opts) do
-    export_dir = Keyword.get(opts, :export_dir)
+  defp do_export(toc, chapters, opts, export_dir) do
     on_progress = Keyword.get(opts, :on_progress, fn _progress, _step -> :ok end)
 
     work_title = toc.work_title
@@ -75,15 +75,18 @@ defmodule NovelApplication.ExportService do
   end
 
   defp write_export!(work_title, markdown, export_dir) do
-    dir = export_dir || export_dir_default()
-    File.mkdir_p!(dir)
-    path = Path.join(dir, ExportDocument.filename(work_title) <> ".md")
+    File.mkdir_p!(export_dir)
+    path = Path.join(export_dir, ExportDocument.filename(work_title) <> ".md")
     File.write!(path, markdown)
     Path.expand(path)
   end
 
-  defp export_dir_default do
-    Application.get_env(:novel_application, :export_dir) ||
-      Path.join(System.user_home!(), "Documents/AI Novel Studio")
+  defp export_directory(opts) do
+    case Keyword.get(opts, :export_dir) || Application.get_env(:novel_application, :export_dir) do
+      :disabled -> {:error, :export_directory_required}
+      nil -> {:ok, Path.join(System.user_home!(), "Documents/AI Novel Studio")}
+      dir when is_binary(dir) and dir != "" -> {:ok, dir}
+      _ -> {:error, :export_directory_required}
+    end
   end
 end

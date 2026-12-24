@@ -44,7 +44,7 @@ config :novel_application, :review_dispatch, :manual
 # 请求前自动维护在 test 默认关闭；直接维护测试局部开启（prepared_maintenance_test.exs）。
 config :novel_application, :auto_maintenance, enabled: false, keep_recent_turns: 4
 
-# 测试环境导出落到项目 tmp（不污染用户 Documents）；dev/prod 走默认导出目录。
-config :novel_application, :export_dir, "tmp/exports"
+# 测试必须指定由本用例持有并回收的导出目录，不写公共 tmp 或用户 Documents。
+config :novel_application, :export_dir, :disabled
 
 config :novel_web, :system_shutdown_enabled, false

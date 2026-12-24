@@ -33,7 +33,15 @@ defmodule NovelApplication.ExportServiceTest do
     draft(work.id, scene, "夜色压在账单上。", AdoptionStatus.accepted())
     legacy_draft(work.id, tentative_scene, "未采纳的内容不能导出", AdoptionStatus.tentative())
 
-    assert {:ok, result} = ExportService.export(work.id)
+    assert {:error, :export_directory_required} = ExportService.export(work.id)
+
+    dir =
+      Path.join(System.tmp_dir!(), "export_service_order_#{System.unique_integer([:positive])}")
+
+    refute File.exists?(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    assert {:ok, result} = ExportService.export(work.id, export_dir: dir)
     assert result.format == "markdown"
     assert result.chapter_count == 2
     assert result.work_title == "导出测试作品"
