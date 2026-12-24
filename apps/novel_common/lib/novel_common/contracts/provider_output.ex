@@ -2,9 +2,8 @@ defmodule NovelCommon.Contracts.ProviderOutput do
   @moduledoc """
   Final materialized output from one provider execution stream.
 
-  This contract is the bridge for compatibility callers that still need a final
-  value. It does not define a second provider execution path; it is only the
-  terminal fact produced by ProviderEvent.
+  This is the terminal fact of the same provider event stream, consumed by
+  callers together with the run identity and actual transport events.
   """
 
   @type status :: :ok | :error | :cancelled

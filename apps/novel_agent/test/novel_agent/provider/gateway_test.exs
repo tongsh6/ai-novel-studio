@@ -823,7 +823,6 @@ defmodule NovelAgent.Provider.GatewayTest do
                  owner_refs: %{"run_ref" => "run_gateway_test", "step_ref" => "step_gateway_test"}
                )
 
-      assert provider_run.execution_mode == :event_stream
       assert provider_run.status == :completed
       assert provider_run.purpose == :conversation
       assert provider_run.provider_call_ref == "pcall_gateway_test"
@@ -874,7 +873,6 @@ defmodule NovelAgent.Provider.GatewayTest do
                  provider_call_ref: "pcall_gateway_error"
                )
 
-      assert provider_run.execution_mode == :event_stream
       assert provider_run.status == :failed
       started_event = Enum.find(events, &(&1.event_type == :started))
       error_event = Enum.find(events, &(&1.event_type == :error))
@@ -910,7 +908,7 @@ defmodule NovelAgent.Provider.GatewayTest do
                )
 
       assert result.content == "adapter execute: adapter boundary"
-      assert provider_run.execution_mode == :event_stream
+
       assert provider_run.status == :completed
       assert provider_run.provider_id == "execute_only"
       assert provider_run.purpose == :tool

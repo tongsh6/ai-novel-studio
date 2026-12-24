@@ -2,10 +2,8 @@ defmodule NovelCommon.Contracts.ProviderRun do
   @moduledoc """
   Pure contract for one provider execution.
 
-  ProviderRun is the runtime fact that replaces ad-hoc complete-vs-stream
-  branching at application boundaries. The only accepted execution mode is the
-  unified event stream; compatibility callers may still consume the final
-  output, but they must not define a second provider execution mode.
+  ProviderRun identifies one execution in the unified provider event stream.
+  There is no alternative execution mode; terminal output is a fact of this run.
   """
 
   @type purpose :: :conversation | :tool
@@ -18,13 +16,10 @@ defmodule NovelCommon.Contracts.ProviderRun do
           | :cancel_requested
           | :cancelled
 
-  @type execution_mode :: :event_stream
-
   @type t :: %__MODULE__{
           provider_run_id: String.t(),
           provider_call_ref: String.t(),
           purpose: purpose(),
-          execution_mode: execution_mode(),
           status: status(),
           provider_id: String.t() | nil,
           model: String.t() | nil,
@@ -36,14 +31,12 @@ defmodule NovelCommon.Contracts.ProviderRun do
 
   @purposes [:conversation, :tool]
   @statuses [:initialized, :running, :completed, :failed, :cancel_requested, :cancelled]
-  @execution_modes [:event_stream]
 
-  @enforce_keys [:provider_run_id, :provider_call_ref, :purpose, :execution_mode]
+  @enforce_keys [:provider_run_id, :provider_call_ref, :purpose]
   defstruct [
     :provider_run_id,
     :provider_call_ref,
     :purpose,
-    :execution_mode,
     provider_id: nil,
     model: nil,
     status: :initialized,
@@ -63,10 +56,6 @@ defmodule NovelCommon.Contracts.ProviderRun do
     end
   end
 
-  @spec event_stream?(t()) :: boolean()
-  def event_stream?(%__MODULE__{execution_mode: :event_stream}), do: true
-  def event_stream?(_run), do: false
-
   @spec validate(t()) :: [String.t()]
   def validate(%__MODULE__{} = run) do
     []
@@ -74,7 +63,6 @@ defmodule NovelCommon.Contracts.ProviderRun do
     |> require_present(:provider_call_ref, run.provider_call_ref)
     |> validate_purpose(run.purpose)
     |> validate_status(run.status)
-    |> validate_execution_mode(run.execution_mode)
   end
 
   @doc "Only positive transport facts can prove safe replay; response evidence always wins."
@@ -132,7 +120,6 @@ defmodule NovelCommon.Contracts.ProviderRun do
     |> atomize_known()
     |> Map.update(:purpose, nil, &normalize_purpose/1)
     |> Map.update(:status, :initialized, &normalize_status/1)
-    |> Map.update(:execution_mode, nil, &normalize_execution_mode/1)
     |> Map.update(:owner_refs, %{}, &normalize_map/1)
     |> Map.update(:metadata, %{}, &normalize_map/1)
   end
@@ -144,7 +131,6 @@ defmodule NovelCommon.Contracts.ProviderRun do
   defp known_key("provider_run_id"), do: :provider_run_id
   defp known_key("provider_call_ref"), do: :provider_call_ref
   defp known_key("purpose"), do: :purpose
-  defp known_key("execution_mode"), do: :execution_mode
   defp known_key("provider_id"), do: :provider_id
   defp known_key("model"), do: :model
   defp known_key("status"), do: :status
@@ -168,13 +154,6 @@ defmodule NovelCommon.Contracts.ProviderRun do
 
   defp normalize_status(_), do: nil
 
-  defp normalize_execution_mode(value) when value in @execution_modes, do: value
-
-  defp normalize_execution_mode(value) when is_binary(value),
-    do: Enum.find(@execution_modes, &(Atom.to_string(&1) == value))
-
-  defp normalize_execution_mode(_), do: nil
-
   defp normalize_map(value) when is_map(value), do: value
   defp normalize_map(_), do: %{}
 
@@ -186,7 +165,4 @@ defmodule NovelCommon.Contracts.ProviderRun do
 
   defp validate_status(errors, status) when status in @statuses, do: errors
   defp validate_status(errors, _status), do: ["status is invalid" | errors]
-
-  defp validate_execution_mode(errors, mode) when mode in @execution_modes, do: errors
-  defp validate_execution_mode(errors, _mode), do: ["execution_mode is invalid" | errors]
 end

@@ -362,7 +362,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
         provider_run_id: ctx.provider_run_id,
         provider_call_ref: ctx.provider_call_ref,
         purpose: ctx.purpose,
-        execution_mode: :event_stream,
         provider_id: to_string(ctx.provider_name),
         model: ctx.model_name,
         status: status,

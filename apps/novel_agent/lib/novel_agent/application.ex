@@ -1,7 +1,6 @@
 defmodule NovelAgent.Application do
   @moduledoc """
-  Agent 层 OTP application。v3 VS-00 阶段只保留遥测。
-  监督树在后续 slice（VS-02 Toolbox）中重建。
+  模型供应商执行层 OTP application，启动运行配置与遥测。
   """
 
   use Application
@@ -19,7 +18,7 @@ defmodule NovelAgent.Application do
     opts = [strategy: :one_for_one, name: NovelAgent.Supervisor]
 
     with {:ok, pid} <- Supervisor.start_link(children, opts) do
-      Logger.info("[NovelAgent] v3 application started (minimal)")
+      Logger.info("[NovelAgent] Application started")
       {:ok, pid}
     end
   end

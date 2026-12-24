@@ -45,7 +45,6 @@ defmodule NovelAgent.Provider.ExecutionTest do
                provider_call_ref: "pcall_execution_stream_test"
              )
 
-    assert run.execution_mode == :event_stream
     assert run.provider_call_ref == "pcall_execution_stream_test"
     assert output.provider_call_ref == "pcall_execution_stream_test"
     assert output.provider_run_ref == run.provider_run_id
@@ -106,8 +105,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
   test "ProviderRun accepts current purposes, not retired fixed roles" do
     attrs = %{
       provider_run_id: "prun_purpose_contract",
-      provider_call_ref: "pcall_purpose_contract",
-      execution_mode: :event_stream
+      provider_call_ref: "pcall_purpose_contract"
     }
 
     for purpose <- [:conversation, :tool] do

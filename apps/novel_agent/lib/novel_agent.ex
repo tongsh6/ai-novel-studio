@@ -1,6 +1,5 @@
 defmodule NovelAgent do
   @moduledoc """
-  Agent 层公开 API。v3 阶段保留 Provider Gateway 和遥测基础设施。
-  运行时监督树将在后续 slice（VS-02 Toolbox）中重建。
+  模型供应商执行层：Provider Gateway、统一事件流及遥测；创作 Agent 编排属于 Application。
   """
 end
