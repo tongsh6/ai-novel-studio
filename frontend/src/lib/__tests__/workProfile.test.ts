@@ -23,7 +23,7 @@ const book = WorkProfileSchema.parse({
   target_reader: null,
   has_main_outline: false,
   has_cover: false,
-  status: "TENTATIVE",
+  status: "ACCEPTED",
   updated_at: "2026-12-13T01:00:00Z",
   last_created_at: null,
   available_actions: [{ action_type: "edit_work_profile", action_id: "given", revision: 2 }],

@@ -6,7 +6,6 @@ const OutcomeSchema = z.enum([
   "edited_accepted",
   "discarded",
   "superseded",
-  "invalidated",
   "archived",
 ]);
 const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);

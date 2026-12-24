@@ -31,7 +31,7 @@ defmodule NovelApplication.ExportServiceTest do
     tentative_scene = attach(work.id, :scene, {:chapter, written}, "未采纳段落")
 
     draft(work.id, scene, "夜色压在账单上。", AdoptionStatus.accepted())
-    legacy_draft(work.id, tentative_scene, "未采纳的内容不能导出", AdoptionStatus.tentative())
+    legacy_draft(work.id, tentative_scene, "未采纳的内容不能导出", "TENTATIVE")
 
     assert {:error, :export_directory_required} = ExportService.export(work.id)
 

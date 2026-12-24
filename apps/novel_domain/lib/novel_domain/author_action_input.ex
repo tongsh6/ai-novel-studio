@@ -84,7 +84,6 @@ defmodule NovelDomain.AuthorActionInput do
   def outcome_for("EDITED_ACCEPTED"), do: "edited_accepted"
   def outcome_for("DISCARDED"), do: "discarded"
   def outcome_for("SUPERSEDED"), do: "superseded"
-  def outcome_for("INVALIDATED"), do: "invalidated"
   def outcome_for("ARCHIVED"), do: "archived"
   def outcome_for(_), do: nil
 

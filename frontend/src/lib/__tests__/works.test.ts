@@ -17,7 +17,7 @@ const work = (id: string): WorkDto => ({
   id,
   title: id,
   genre: null,
-  status: "TENTATIVE",
+  status: "ACCEPTED",
   revision: 1,
   updated_at: null,
   inserted_at: null,

@@ -116,7 +116,7 @@ describe("ArchiveDrawer", () => {
     const profile = {
       id: "w1",
       title: "渡口",
-      status: "TENTATIVE",
+      status: "ACCEPTED",
       revision: 1,
       updated_at: "2026-12-13T09:00:00Z",
       genre: null,

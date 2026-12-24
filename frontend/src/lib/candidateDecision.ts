@@ -230,7 +230,7 @@ export function candidateDecision(entry: AdoptionInboxEntry) {
     : occupiedReference
       ? WORKBENCH.adoptionOccupiedReference
       : (WORKBENCH.adoptionStatusLabels[
-          entry.pending ? "TENTATIVE" : (entry.outcome?.toUpperCase() ?? "")
+          entry.pending ? "DELIVERED" : (entry.outcome?.toUpperCase() ?? "")
         ] ?? WORKBENCH.adoptionDefaultType);
   const structurePreview =
     previewText(entry.adopted_effect?.structure_effect) ?? previewText(entry.payload?.structure);

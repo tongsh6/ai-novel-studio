@@ -378,12 +378,11 @@ export const WORKBENCH = {
     work_profile: "作品概况稿",
   } as Record<string, string>,
   adoptionStatusLabels: {
-    TENTATIVE: "交付原件",
+    DELIVERED: "交付原件",
     ACCEPTED: "已确认写入",
     EDITED_ACCEPTED: "修改后确认写入",
     DISCARDED: "已舍弃",
     SUPERSEDED: "已替代",
-    INVALIDATED: "已失效",
     ARCHIVED: "已归档",
   } as Record<string, string>,
   workProfileFields: [

@@ -11,10 +11,11 @@ defmodule NovelFoundation.EnumsTest do
 
   test "persisted adoption and structure status contracts" do
     assert AdoptionStatus.values() ==
-             ~w(TENTATIVE ACCEPTED EDITED_ACCEPTED DISCARDED SUPERSEDED INVALIDATED ARCHIVED)
+             ~w(ACCEPTED EDITED_ACCEPTED DISCARDED SUPERSEDED ARCHIVED)
 
     assert StructureStatus.values() == ~w(PLANNED DRAFTING COMPLETED ARCHIVED)
-    assert AdoptionStatus.valid?("TENTATIVE")
+    refute AdoptionStatus.valid?("TENTATIVE")
+    refute AdoptionStatus.valid?("INVALIDATED")
     refute AdoptionStatus.valid?("tentative")
   end
 end

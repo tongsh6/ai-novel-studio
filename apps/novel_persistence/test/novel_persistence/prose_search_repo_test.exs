@@ -43,7 +43,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     test "tentative 草稿绝不进索引；跨作品隔离" do
       %{id: work_id, volume_id: volume_id} = seed_work()
       %{id: other_work, volume_id: other_volume} = seed_work()
-      seed_chapter(work_id, volume_id, "第01章", @prose_01, AdoptionStatus.tentative())
+      seed_chapter(work_id, volume_id, "第01章", @prose_01, "TENTATIVE")
       seed_chapter(other_work, other_volume, "串线章", @prose_01)
 
       assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
@@ -316,7 +316,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
         seed_chapter(work, volume, title, "夜里🕯，" <> String.duplicate("沈砚走进门。", n))
       end
 
-      seed_chapter(work, volume, "未定稿", "沈砚未曾离开。", AdoptionStatus.tentative())
+      seed_chapter(work, volume, "未定稿", "沈砚未曾离开。", "TENTATIVE")
       other = seed_work()
       seed_chapter(other.id, other.volume_id, "另一部书", "沈砚。")
       assert {:ok, page} = ProseSearchRepo.mentions(work, " 沈砚 ")
@@ -376,7 +376,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       revision: 1
     }
 
-    refute Draft.changeset(%Draft{}, Map.put(attrs, :status, AdoptionStatus.tentative())).valid?
+    refute Draft.changeset(%Draft{}, Map.put(attrs, :status, "TENTATIVE")).valid?
 
     for status <- [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()] do
       assert Draft.changeset(%Draft{}, Map.put(attrs, :status, status)).valid?
@@ -399,7 +399,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
     {scene, _slot} = attach(work_id, :scene, {:chapter, chapter.id}, "场1")
 
     draft =
-      if status == AdoptionStatus.tentative() do
+      if status == "TENTATIVE" do
         insert_legacy_draft(work_id, scene.id, content, status, 1)
       else
         insert_draft(work_id, scene.id, content, status, 1)

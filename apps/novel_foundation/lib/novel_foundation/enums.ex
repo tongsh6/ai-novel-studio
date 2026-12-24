@@ -1,6 +1,6 @@
 for {mod, values} <- [
       {NovelFoundation.Enums.AdoptionStatus,
-       ~w(TENTATIVE ACCEPTED EDITED_ACCEPTED DISCARDED SUPERSEDED INVALIDATED ARCHIVED)},
+       ~w(ACCEPTED EDITED_ACCEPTED DISCARDED SUPERSEDED ARCHIVED)},
       {NovelFoundation.Enums.MemoryScope, ~w(WORK)},
       {NovelFoundation.Enums.MemorySourceType, ~w(AUTHOR_CONFIRMED)},
       {NovelFoundation.Enums.MemoryStatus, ~w(CONFIRMED SUPERSEDED)},
