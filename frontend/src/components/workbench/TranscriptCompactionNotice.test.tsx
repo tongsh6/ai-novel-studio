@@ -26,7 +26,6 @@ function view(overrides: Partial<TranscriptCompactionView> = {}): TranscriptComp
     historyTarget: { session_id: "session-original", turn_id: "turn-original" },
     records: 1,
     sources: [],
-    latestSequence: 9,
     ...overrides,
   };
 }

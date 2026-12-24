@@ -16,7 +16,6 @@ export interface TranscriptCompactionView {
   /** 有效整理记录条数；同一持久事件重复送达只计算一次。 */
   records: number;
   sources: string[];
-  latestSequence: number;
   /** 只作历史导航，不渲染内部身份。 */
   historyTarget: Pick<SessionSearchHit, "session_id" | "turn_id"> | null;
 }
@@ -83,7 +82,6 @@ export function transcriptCompactionView(
     counts,
     records: valid.length,
     sources: Array.from(new Set(valid.flatMap((entry) => entry.sources))),
-    latestSequence: valid[valid.length - 1].sequence,
     historyTarget: valid.find((entry) => entry.historyTarget !== null)?.historyTarget ?? null,
   };
 }
