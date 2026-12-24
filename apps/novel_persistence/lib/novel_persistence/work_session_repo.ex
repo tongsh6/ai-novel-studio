@@ -177,9 +177,9 @@ defmodule NovelPersistence.WorkSessionRepo do
 
   # 检索只定位历史原件，不公开整份库存、当前执行资格或完整原文。
   defp delivery_hits(%Interaction{role: "assistant"} = row, sessions, needle) do
-    state = get_in(row.content, ["turn_result", "adoption_state"]) || %{}
+    deliveries = get_in(row.content, ["turn_result", "deliveries"]) || []
 
-    for entry <- (state["resolved"] || []) ++ (state["pending"] || []),
+    for entry <- deliveries,
         id when is_binary(id) <- [entry["artifact_id"]],
         snippet <- [delivery_snippet(entry, needle)],
         is_binary(snippet) do

@@ -1893,10 +1893,7 @@ defmodule NovelApplication.AuthoringAgent do
         |> put_assistant_field("provider_call_ref", Map.get(opts, :provider_call_ref))
         |> put_assistant_field("presentation", Map.get(opts, :presentation)),
       "available_actions" => Map.get(opts, :available_actions, []),
-      "adoption_state" => %{
-        "pending" => artifacts,
-        "resolved" => []
-      },
+      "deliveries" => artifacts,
       "agent_run" => %{
         "run_id" => state.run_id,
         "status" => opts.status,

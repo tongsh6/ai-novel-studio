@@ -43,7 +43,7 @@ defmodule NovelPersistence.WorkDecisionTranscript do
 
   # 同一次交付还可能带助手的说明或待选稿。
   defp project(
-         %{"assistant_message" => %{"text" => ""}, "adoption_state" => %{"pending" => []}},
+         %{"assistant_message" => %{"text" => ""}, "deliveries" => []},
          []
        ),
        do: nil

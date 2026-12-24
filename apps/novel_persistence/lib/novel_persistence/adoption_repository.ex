@@ -1305,7 +1305,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp creation_target_available(_, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
-  # receipt insert rolls back the candidate resolution and the canon effect.
+  # receipt insert rolls back the canon effect; the original delivery is immutable.
   defp commit_decision(
          work_id,
          session_id,
@@ -1317,9 +1317,7 @@ defmodule NovelPersistence.AdoptionRepository do
          extra,
          receipt
        ) do
-    with {:ok, _, _} <-
-           InteractionRepo.update_artifact_status(row, entry["artifact_id"], status, extra),
-         {:ok, decision} <-
+    with {:ok, decision} <-
            InteractionRepo.record_adoption_decision(
              work_id,
              session_id,
@@ -1369,16 +1367,7 @@ defmodule NovelPersistence.AdoptionRepository do
         :ok == verify_author_source(work, entry),
         :ok ==
           CreativeMaterialRepo.verify(work, get_in(entry, ["payload", "material_basis"]) || []) do
-      # 同一轮可能交付多稿，逐笔读取已去掉上一份的最新原件。
-      source = Repo.get!(Interaction, row.id)
-
-      {:ok, _, _} =
-        InteractionRepo.update_artifact_status(
-          source,
-          entry["artifact_id"],
-          AdoptionStatus.accepted(),
-          %{"adopted_effect" => effect}
-        )
+      {:ok, _} = InteractionRepo.record_fulfilled_delivery(row, entry, effect)
 
       entry["artifact_id"]
     end
@@ -1582,9 +1571,7 @@ defmodule NovelPersistence.AdoptionRepository do
             query,
             [i],
             fragment(
-              "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.adoption_state.pending') WHERE json_extract(value, '$.artifact_id') = ?) OR EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.adoption_state.resolved') WHERE json_extract(value, '$.artifact_id') = ?)",
-              i.content,
-              ^id,
+              "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.deliveries') WHERE json_extract(value, '$.artifact_id') = ?)",
               i.content,
               ^id
             )
@@ -1599,41 +1586,49 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
-    ["resolved", "pending"]
-    |> Enum.flat_map(fn kind ->
-      Enum.flat_map(rows, fn row ->
-        result = get_in(row.content || %{}, ["turn_result"]) || %{}
+    originals =
+      for row <- rows,
+          entry <- get_in(row.content, ["turn_result", "deliveries"]) || [],
+          do: {row, entry}
 
-        result
-        |> get_in(["adoption_state", kind])
-        |> List.wrap()
-        |> Enum.map(fn entry ->
-          projected =
-            entry
-            |> Map.put("source_interaction_id", row.id)
-            |> Map.put("source_session_id", row.session_id)
-            |> Map.put("source_turn_ref", row.turn_id)
-            |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
-            |> Map.put(
-              "eligible_effects",
-              if(kind == "pending", do: AuthorActionInput.content_actions(entry), else: [])
-            )
-            |> Map.put("pending", kind == "pending")
-            |> Map.put_new("outcome", nil)
-            |> unqualified_setting()
-            |> expose_chapter_title()
-            |> expose_design_fields()
+    refs = Enum.map(originals, fn {_, entry} -> "artifact:#{entry["artifact_id"]}" end)
+    effects = InteractionRepo.delivery_resolutions(work_id, Enum.uniq(refs))
 
-          profile = projected["profile_edit"]
+    originals
+    |> Enum.map(fn {row, entry} ->
+      binding =
+        {row.id, "artifact:#{entry["artifact_id"]}", row.session_id, row.turn_id,
+         entry["source_tool_result_ref"]}
 
-          {row,
-           if(is_map(profile) and map_size(profile) > 0,
-             do: Map.put(projected, "edited_profile_fields", profile),
-             else: projected
-           )}
-        end)
-      end)
+      fact = effects[binding]
+      effect = if fact, do: InteractionRepo.delivery_effect(fact), else: %{}
+
+      projected =
+        entry
+        |> Map.merge(effect)
+        |> Map.put("source_interaction_id", row.id)
+        |> Map.put("source_session_id", row.session_id)
+        |> Map.put("source_turn_ref", row.turn_id)
+        |> Map.put("source_delivered_at", DateTime.to_iso8601(row.inserted_at))
+        |> Map.put(
+          "eligible_effects",
+          if(fact, do: [], else: AuthorActionInput.content_actions(entry))
+        )
+        |> Map.put("pending", is_nil(fact))
+        |> Map.put_new("outcome", nil)
+        |> unqualified_setting()
+        |> expose_chapter_title()
+        |> expose_design_fields()
+
+      profile = projected["profile_edit"]
+
+      {row,
+       if(is_map(profile) and map_size(profile) > 0,
+         do: Map.put(projected, "edited_profile_fields", profile),
+         else: projected
+       )}
     end)
+    |> Enum.sort_by(fn {_, entry} -> entry["pending"] end)
     |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
   end
 

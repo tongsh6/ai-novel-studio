@@ -313,6 +313,8 @@ defmodule NovelPersistence.InteractionRepo do
     |> NovelPersistence.WorkReviewQueue.record()
   end
 
+  @resolution_fields ~w(edited_content edited_chapter_title edited_design_fields edited_volume_plan edited_items profile_edit adopted_effect confirmation_ref author_input_ref)
+
   @doc "The actual stored resolution; absent action metadata must remain unknown."
   def adoption_resolution_fact(source, entry, outcome, extra) do
     %{
@@ -327,19 +329,52 @@ defmodule NovelPersistence.InteractionRepo do
       "source_tool_result_ref" => entry["source_tool_result_ref"],
       "outcome" => outcome
     }
-    |> Map.merge(
-      Map.take(stringify_keys(extra), [
-        "edited_content",
-        "edited_chapter_title",
-        "edited_design_fields",
-        "edited_volume_plan",
-        "edited_items",
-        "adopted_effect",
-        "confirmation_ref",
-        "author_input_ref"
-      ])
-    )
-    |> Map.update("adopted_effect", nil, &Map.drop(&1, ["prose_text"]))
+    |> Map.merge(Map.take(stringify_keys(extra), @resolution_fields))
+    |> Map.update("adopted_effect", nil, fn
+      effect when is_map(effect) -> Map.drop(effect, ["prose_text"])
+      effect -> effect
+    end)
+  end
+
+  def delivery_effect(fact), do: Map.take(fact, ["outcome" | @resolution_fields])
+
+  def record_fulfilled_delivery(source, entry, effect) do
+    fact = adoption_resolution_fact(source, entry, "accepted", %{"adopted_effect" => effect})
+
+    %Interaction{}
+    |> Interaction.changeset(%{
+      work_id: source.work_id,
+      session_id: source.session_id,
+      turn_id: "fulfilled:" <> entry["artifact_id"],
+      role: "system",
+      source_type: "artifact",
+      source_ref: fact["artifact_ref"],
+      content: %{"delivery_resolution" => fact}
+    })
+    |> Repo.insert()
+  end
+
+  def delivery_resolutions(_work, []), do: %{}
+
+  def delivery_resolutions(work, artifact_refs) do
+    adoption_decisions(work)
+    |> where([i], i.source_ref in ^artifact_refs)
+    |> order_by([i], asc: i.inserted_at, asc: i.id)
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn row, acc ->
+      fact = row.content["author_decision"] || row.content["delivery_resolution"]
+
+      if is_map(fact) and fact["artifact_ref"] == row.source_ref and
+           fact["outcome"] in ["accepted", "edited_accepted", "discarded"] do
+        binding =
+          {fact["source_interaction_id"], fact["artifact_ref"], fact["source_session_id"],
+           fact["source_turn_ref"], fact["source_tool_result_ref"]}
+
+        Map.put_new(acc, binding, fact)
+      else
+        acc
+      end
+    end)
   end
 
   @doc "Committed actions in this session, plus actions affecting actually supplied proposals."
@@ -377,45 +412,6 @@ defmodule NovelPersistence.InteractionRepo do
           []
       end
     end)
-  end
-
-  @spec update_artifact_status(Interaction.t(), String.t(), String.t(), map()) ::
-          {:ok, Interaction.t(), map()}
-          | {:already_resolved, Interaction.t(), map()}
-          | {:error, term()}
-  def update_artifact_status(%Interaction{} = interaction, artifact_id, new_status, extra \\ %{}) do
-    content = interaction.content || %{}
-    tr = Map.get(content, "turn_result") || %{}
-    adoption = Map.get(tr, "adoption_state") || %{"pending" => [], "resolved" => []}
-    pending = Map.get(adoption, "pending", [])
-    resolved = Map.get(adoption, "resolved", [])
-
-    case Enum.split_with(pending, &(Map.get(&1, "artifact_id") == artifact_id)) do
-      {[entry | _], rest_pending} ->
-        updated_entry =
-          entry
-          |> Map.put("outcome", NovelDomain.AuthorActionInput.outcome_for(new_status))
-          |> Map.merge(stringify_keys(extra))
-
-        updated_tr =
-          Map.put(tr, "adoption_state", %{
-            "pending" => rest_pending,
-            "resolved" => resolved ++ [updated_entry]
-          })
-
-        updated_content = Map.put(content, "turn_result", updated_tr)
-
-        case interaction |> Ecto.Changeset.change(content: updated_content) |> Repo.update() do
-          {:ok, saved} -> {:ok, saved, updated_tr}
-          error -> error
-        end
-
-      {[], _} ->
-        case Enum.find(resolved, &(Map.get(&1, "artifact_id") == artifact_id)) do
-          %{} -> {:already_resolved, interaction, tr}
-          nil -> {:error, :artifact_not_found}
-        end
-    end
   end
 
   @spec stringify_keys(term()) :: term()

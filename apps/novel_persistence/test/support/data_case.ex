@@ -118,7 +118,7 @@ defmodule NovelPersistence.DataCase do
           "status" => "completed",
           "phase" => "completed",
           "assistant_message" => %{"text" => "候选已生成"},
-          "adoption_state" => %{"pending" => [entry], "resolved" => []},
+          "deliveries" => [entry],
           "available_actions" => []
         }
       })

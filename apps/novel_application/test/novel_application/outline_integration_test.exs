@@ -961,7 +961,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
   defp assert_prose_receipt(result, chapter_id, mode) do
     assert result.observation.status == "ok"
     receipt = result.observation.content
-    assert receipt["status"] == "tentative_created"
+    assert receipt["status"] == "delivered"
     assert receipt["artifact_id"] == result.artifact["artifact_id"]
 
     for {key, expected} <- [{"chapter_id", chapter_id}, {"mode", mode}] do
@@ -1034,7 +1034,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
           "phase" => "completed",
           "status" => "completed",
           "assistant_message" => %{"text" => "候选已生成"},
-          "adoption_state" => %{"pending" => [artifact], "resolved" => []},
+          "deliveries" => [artifact],
           "available_actions" => []
         }
       })
@@ -1905,8 +1905,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     Repo.query!("""
     CREATE TEMP TRIGGER b93_reject_outline_decision
-    BEFORE UPDATE OF content ON interactions
-    WHEN OLD.work_id = '#{work.id}' AND OLD.turn_id = '#{turn}'
+    BEFORE INSERT ON interactions
+    WHEN NEW.work_id = '#{work.id}' AND NEW.source_type = 'artifact' AND json_extract(NEW.content, '$.author_decision.source_turn_ref') = '#{turn}'
     BEGIN
       SELECT CASE
         WHEN EXISTS(SELECT 1 FROM works WHERE id = '#{work.id}'

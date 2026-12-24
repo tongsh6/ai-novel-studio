@@ -1395,7 +1395,7 @@ defmodule NovelApplication.AgentTools do
               "material_kind" => "proposal_receipt",
               "artifact_type" => artifact_type,
               "artifact_id" => artifact_id,
-              "status" => "tentative_created",
+              "status" => "delivered",
               "summary" =>
                 cond do
                   args["mode"] == "format_only" ->

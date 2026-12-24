@@ -688,7 +688,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert res.turn_result["status"] == "completed"
     assert res.turn_result["assistant_message"]["text"] == "我们可以先定下主角的处境。"
-    assert res.turn_result["adoption_state"]["pending"] == []
+    assert res.turn_result["deliveries"] == []
 
     history = SessionHistory.load_messages(work.id, res.session_id)
     assert Enum.map(history, & &1.canonical_ref.run_sequence) == Enum.to_list(1..length(history))
@@ -826,8 +826,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先给出人物候选，再核对概况"})
     scope = {work.id, started.session_id}
 
-    assert_receive {:turn_result,
-                    %{"status" => "running", "adoption_state" => %{"pending" => [candidate]}}},
+    assert_receive {:turn_result, %{"status" => "running", "deliveries" => [candidate]}},
                    2_000
 
     assert_receive {:turn_result,
@@ -1315,7 +1314,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     Agent.stop(step_counter)
 
     assert res.turn_result["status"] == "completed"
-    assert res.turn_result["adoption_state"]["pending"] == []
+    assert res.turn_result["deliveries"] == []
     assert res.turn_result["available_actions"] == []
 
     turn_id = res.turn_id
@@ -1324,7 +1323,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                     %{
                       "turn_id" => ^turn_id,
                       "status" => "running",
-                      "adoption_state" => %{"pending" => [pending]},
+                      "deliveries" => [pending],
                       "available_actions" => actions
                     }}
 
@@ -7061,8 +7060,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                scope
              )
 
-    assert_receive {:turn_result,
-                    %{"status" => "completed", "adoption_state" => %{"pending" => []}}},
+    assert_receive {:turn_result, %{"status" => "completed", "deliveries" => []}},
                    2_000
 
     await_idle(scope)
@@ -7103,7 +7101,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     Agent.stop(step_counter)
     assert first.turn_result["status"] == "failed"
-    assert first.turn_result["adoption_state"]["pending"] == []
+    assert first.turn_result["deliveries"] == []
 
     assert [pending] =
              Enum.filter(
@@ -7274,8 +7272,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     send(worker, :release_provider)
     assert_receive {:DOWN, ^worker_ref, :process, ^worker, :normal}, 2_000
 
-    assert_receive {:turn_result,
-                    %{"status" => "cancelled", "adoption_state" => %{"pending" => []}}},
+    assert_receive {:turn_result, %{"status" => "cancelled", "deliveries" => []}},
                    2_000
 
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "cancelled"
@@ -7370,7 +7367,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                     %{
                       "status" => "completed",
                       "assistant_message" => %{"text" => "以对话解决冲突。"},
-                      "adoption_state" => %{"pending" => []}
+                      "deliveries" => []
                     }},
                    2_000
 
@@ -8914,7 +8911,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, res} =
              run_turn(%{work_id: work.id, session_id: discussion.session_id, text: "只修订第二行，不保存。"})
 
-    assert res.turn_result["adoption_state"]["pending"] == []
+    assert res.turn_result["deliveries"] == []
 
     assert [
              %{
@@ -9012,7 +9009,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                       "turn_id" => ^turn_id,
                       "status" => "running",
                       "assistant_message" => %{"text" => ^text, "provider_call_ref" => first},
-                      "adoption_state" => %{"pending" => []},
+                      "deliveries" => [],
                       "available_actions" => []
                     }},
                    5_000

@@ -65,9 +65,6 @@ defmodule NovelApplication.SessionHistory do
 
   defp review_source?({:work_decisions, [_ | _]}), do: true
 
-  defp review_source?({:result, %{turn_result: %{"adoption_state" => %{"pending" => [_ | _]}}}}),
-    do: true
-
   defp review_source?(_), do: false
 
   @doc "最小可信底座：当前作品身份、实际导航概况，文学材料按需读取。"
@@ -441,7 +438,7 @@ defmodule NovelApplication.SessionHistory do
           content:
             %{
               "material_kind" => "proposal_receipt",
-              "status" => "tentative_created",
+              "status" => "delivered",
               "artifact_id" => id
             } = content
         } = observation <- blocks,

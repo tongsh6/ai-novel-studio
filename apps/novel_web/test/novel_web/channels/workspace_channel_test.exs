@@ -533,7 +533,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
              }
            ] = snapshot.transcript
 
-    refute Map.has_key?(public_result, "adoption_state")
+    refute Map.has_key?(public_result, "deliveries")
     refute Map.has_key?(public_result, "truthfulness")
 
     assert [%{"artifact_id" => art_id} = art] =
@@ -604,7 +604,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert %{turn_result: %{"status" => "completed"} = finished_result} =
              List.last(finished.transcript)
 
-    refute Map.has_key?(finished_result, "adoption_state")
+    refute Map.has_key?(finished_result, "deliveries")
     refute Map.has_key?(finished_result, "truthfulness")
 
     # 同一真实作者输入可查回执；废弃的独立稿件裁决即使原稿已处理也不得重新执行。

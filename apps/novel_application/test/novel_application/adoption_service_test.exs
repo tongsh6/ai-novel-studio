@@ -245,7 +245,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     end)
 
     {:ok, turn} = run_turn(%{work_id: work.id, text: "写第一章"})
-    assert turn.turn_result["adoption_state"]["pending"] == []
+    assert turn.turn_result["deliveries"] == []
 
     assert [pending] =
              Enum.filter(
@@ -705,7 +705,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     end)
 
     {:ok, turn} = run_turn(%{work_id: work.id, text: "起草并建人物"})
-    assert turn.turn_result["adoption_state"]["pending"] == []
+    assert turn.turn_result["deliveries"] == []
 
     assert [prose_art, char_art] =
              Enum.filter(
@@ -880,7 +880,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                       "turn_id" => ^turn_id,
                       "status" => "running",
                       "assistant_message" => %{"text" => ""} = message,
-                      "adoption_state" => %{"pending" => [a]}
+                      "deliveries" => [a]
                     }},
                    5_000
 
@@ -910,7 +910,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                       "turn_id" => ^turn_id,
                       "status" => "running",
                       "assistant_message" => %{"text" => "另一种人物设定。"},
-                      "adoption_state" => %{"pending" => [b]}
+                      "deliveries" => [b]
                     }},
                    5_000
 
@@ -938,7 +938,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                     %{
                       "turn_id" => ^turn_id,
                       "status" => "completed",
-                      "adoption_state" => %{"pending" => [], "resolved" => []},
+                      "deliveries" => [],
                       "available_actions" => []
                     }},
                    5_000
@@ -960,8 +960,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     # Count actual stored candidate occurrences, not a deduplicated inbox projection.
     delivered =
       for row <- NovelPersistence.WorkSessionRepo.transcript(session_id),
-          kind <- ["pending", "resolved"],
-          entry <- get_in(row.content, ["turn_result", "adoption_state", kind]) || [],
+          entry <- get_in(row.content, ["turn_result", "deliveries"]) || [],
           do: entry["artifact_id"]
 
     assert Enum.sort(delivered) == Enum.sort([a["artifact_id"], b["artifact_id"]])

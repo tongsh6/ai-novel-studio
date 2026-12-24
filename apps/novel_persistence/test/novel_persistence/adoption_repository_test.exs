@@ -654,10 +654,14 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
         payload: %{"mode" => "create", "name" => "沈砚", "summary" => "35岁", "material_basis" => []}
       })
 
-    # This represents an already stored actual discard, whose original
-    # schema did not record the operation session or time.
-    assert {:ok, _, _} =
-             InteractionRepo.update_artifact_status(row, action["target_ref"], "DISCARDED")
+    # A factual fulfillment is stored independently of the original delivery.
+    entry = hd(row.content["turn_result"]["deliveries"])
+
+    assert {:ok, _} =
+             InteractionRepo.record_fulfilled_delivery(row, entry, %{"fulfilled_by" => row.id})
+
+    assert NovelPersistence.Repo.get!(NovelPersistence.Schemas.Interaction, row.id).content ==
+             row.content
 
     ref = "artifact:#{action["target_ref"]}"
 
@@ -671,7 +675,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert {:ok, [fact]} =
              AdoptionRepository.decision_materials(work.id, row.session_id, [binding], [])
 
-    assert fact["outcome"] == "discarded"
+    assert fact["outcome"] == "accepted"
     assert fact["material_kind"] == "recorded_resolution"
     assert fact["source_interaction_id"] == row.id
     assert fact["artifact_ref"] == ref
@@ -1191,13 +1195,13 @@ defmodule NovelPersistence.AdoptionTransactionTest do
 
       approve = delivery_decision_fixture(work_id, row.session_id, action)
 
-      # Real SQLite rejects the interaction update only after verifying the
+      # Real SQLite rejects the decision receipt insert only after verifying the
       # draft is present in that very transaction. No replacement Repo or
       # mocked transaction/receipt is involved.
       Repo.query!("""
       CREATE TEMP TRIGGER reject_candidate_decision
-      BEFORE UPDATE OF content ON interactions
-      WHEN OLD.id = '#{row.id}'
+      BEFORE INSERT ON interactions
+      WHEN NEW.source_type = 'artifact' AND json_extract(NEW.content, '$.author_decision.source_interaction_id') = '#{row.id}'
       BEGIN
         SELECT CASE
           WHEN EXISTS(SELECT 1 FROM drafts WHERE work_id = '#{work_id}' AND json_array_length(document, '$.blocks') = 1 AND json_extract(document, '$.blocks[0].kind') = 'text' AND json_extract(document, '$.blocks[0].text') = '#{body}')
@@ -1210,6 +1214,8 @@ defmodule NovelPersistence.AdoptionTransactionTest do
       assert_raise Exqlite.Error, ~r/candidate_decision_rejected_after_effect/, fn ->
         approve.()
       end
+
+      assert Repo.get!(Interaction, row.id).content == row.content
 
       # Read after the business transaction failed, before any fixture cleanup.
       for schema <- [Draft, SceneSlot, ChapterSlot, VolumeSlot, Scene, Chapter, Volume] do
@@ -1251,6 +1257,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
 
       Enum.each(tasks, &send(&1.pid, :decide))
       receipts = Task.await_many(tasks, 5_000)
+      assert Repo.get!(Interaction, row.id).content == row.content
 
       assert Enum.sort(
                for {:ok, %{"action_status" => "adopted", "duplicate" => duplicate}} <- receipts,

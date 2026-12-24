@@ -439,7 +439,7 @@ defmodule NovelApplication.StructureToolTest do
           "material_kind" => "proposal_receipt",
           "artifact_type" => "structure",
           "artifact_id" => "reservation",
-          "status" => "tentative_created",
+          "status" => "delivered",
           "reserved_chapters" =>
             NovelApplication.ProseCreationTool.reserved_chapters(parent.payload)
         }

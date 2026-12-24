@@ -326,7 +326,7 @@ defmodule NovelApplication.SessionHistoryTest do
     assert result.observation.content["artifact_id"] == id
     assert result.observation.content["artifact_type"] == "character_seed"
     assert result.observation.content["material_kind"] == "proposal_receipt"
-    assert result.observation.content["status"] == "tentative_created"
+    assert result.observation.content["status"] == "delivered"
     refute Map.has_key?(result.observation.content, "tool")
     refute result.observation.content["summary"] =~ id
     assert NovelApplication.MaterialSource.key(result.observation) == nil
@@ -961,7 +961,7 @@ defmodule NovelApplication.SessionHistoryTest do
     }
 
     first = AgentTools.execute("propose_character", args, "first-proposal", context)
-    assert first.observation.content["status"] == "tentative_created"
+    assert first.observation.content["status"] == "delivered"
     id = first.artifact["artifact_id"]
 
     repeated_context = Map.put(context, :new_artifacts, [first.artifact])

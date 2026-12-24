@@ -187,7 +187,7 @@ defmodule NovelApplication.WorkSessionService do
   # 创作交付原件有唯一 session deliveries 出口。会话文字与问答只投影自己的状态，
   # 不重复携带内部持久化的交付事务数据；后端仍以真实回执为权威。
   defp present_turn_result(nil), do: nil
-  defp present_turn_result(result), do: Map.delete(result, "adoption_state")
+  defp present_turn_result(result), do: Map.delete(result, "deliveries")
 
   defp page_dto(page, around_turn_id) do
     after_id =
