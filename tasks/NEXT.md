@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-> [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；历史 artifacts 已按作者裁决整体清空（累计实际释放59.84GiB），防复发规则与现役入口已修复。作者要求继续追踪生成根因；[B84 资源根因与现役断链](slices/B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链) 已完成，旧 runner/归档路径、现行文档再生成指令及现役 sidecar 失败 staging 修正，Rust 26/26 连续两次且无临时资源净增长。仍在 Clean 主线，等待作者明确是否结束。
+> [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；历史 artifacts 已按作者裁决整体清空（累计实际释放59.84GiB），防复发规则与现役入口已修复。作者要求继续追踪生成根因；[B84 资源根因与现役断链](slices/B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链) 已完成，旧 runner/归档路径、现行文档再生成指令及现役 sidecar 失败 staging 修正，Rust 26/26 连续两次且无临时资源净增长。作者追问机制保障；[构建入口与产物新鲜度缺口](slices/B84-web-slow-tests-and-arch-debt.md#1900-现役构建机制保障核定待实施) 已核定，仍在 Clean 主线，下一步收拢现有构建机制，不宣布结束。
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
