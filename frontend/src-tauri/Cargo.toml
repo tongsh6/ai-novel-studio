@@ -25,3 +25,13 @@ log = "0.4"
 tauri = { version = "2.10.3", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
+
+# Desktop development: Cargo still reuses unchanged compiled crates.
+# Keep app stack-trace line tables, omit dependency debug symbols and
+# do not retain rustc's per-compilation incremental object cache.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

@@ -198,6 +198,7 @@ novel_agent/test/support → novel_common；application/web 仅测试环境借�
 - **Tauri API 必须使用**：文件系统访问、系统通知、窗口管理必须使用 `@tauri-apps/api`，不允许使用浏览器 API 替代。
 - **禁止浏览器专用 API**：不允许直接使用 `window.location.*`、`document.title`、`navigator.*`（除非通过 `env.ts` 的平台抽象层）。
 - **Tauri 配置必须与 spec 一致**：`tauri.conf.json` 的窗口大小（1280×800）、identifier（`com.ai-novel-studio.app`）、CSP、sidecar 配置必须与 `docs/design/tech-stack/05-desktop.md` 一致。
+- **正常构建产物与缓存允许保留（作者 2026-12-24 明确）**：按现役构建真实用途和重复运行的净增长判定，不给 target 设武断大小上限，不为减少空间而牺牲开发或将每轮清理 target 变为常规动作。Rust 常规 profile 保留应用行表调试、关闭依赖完整调试信息及历史增量对象缓存，继续复用 Cargo 未变化依赖。仅明确异常历史污染且作者批准时一次性原路径清理重建。
 - **本地构建目录准入**：根 `_build` 仅 dev/test/prod，Rust 目标仅现有 `frontend/src-tauri/target`；未授权不得另建根 target、废弃 spike、旧 sidecar 复制或本地 release cache。现有 `scripts/resources.py check` 在开发启动和提交前检查；不得把异常目录自动改名归档。
 - **正式打包仅 CI 正式版本 Tag**：普通本地研发、测试、真实桌面验收走 `scripts/dev.sh`；不在本地运行正式打包。仅安装/打包专项下载 CI 正式 Tag 产物，核验发布校验和，任务结束回收；当前 Tauri beforeBuildCommand 调用现有 sidecar 构建准入，无手动 CI 打包。
 - **正式界面验收以当前产品形态为准（作者 2026-11-29 明确）**：当前桌面阶段以真实 Tauri 应用窗口/WebView、实际桌面 bridge（含 Rust/Outbox、文件、窗口与进程生命周期）及真实后端为主。启动了 Tauri 但实际操作独立 Chromium/Vite 页面，不是桌面原生验收；以实际 surface/driver/运行事实判断，不以命令名、manifest 标签或构建成功代替。浏览器/组件/离线验证仅承担确有独立价值的快速反馈或机制证明，不设重复的全量浏览器产品验收，不以浏览器 PASS 代签桌面义务。随 B87 逐项复用现原生入口和证据机制，清理已替代或无独立职责的浏览器驱动、过时原生流程及其登记/断言；不另建验收框架，不删有效业务判据或历史真实证据。原生执行受阻应如实标记，不静默降级。
