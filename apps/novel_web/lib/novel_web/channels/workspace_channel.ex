@@ -450,6 +450,10 @@ defmodule NovelWeb.WorkspaceChannel do
 
           {:reply, {:ok, result}, socket}
 
+        {:error, {:export_write_failed, reason}} ->
+          {:reply, {:error, %{reason: "export_write_failed", detail: format_reason(reason)}},
+           socket}
+
         {:error, reason} ->
           {:reply, {:error, %{reason: format_reason(reason)}}, socket}
       end

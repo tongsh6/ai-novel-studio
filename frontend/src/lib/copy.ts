@@ -832,6 +832,7 @@ export const READING = {
   exportSuccessSummary: (title: string, chapterCount: number, path: string) =>
     `已导出《${title}》（${chapterCount} 章）至 ${path}`,
   exportFailurePrefix: "导出失败：",
+  exportWriteFailed: "无法写入导出文件，请检查目录、磁盘空间和权限后重试。",
   exportDialogTitle: "导出全书",
   exportSelectDirectoryLabel: "选择导出目录",
   exportProgressLabel: "导出进度",

@@ -90,4 +90,6 @@
 
 <a id="bug-032"></a>
 
-- [ ] **BUG-032** 导出文件或目录写入失败可能中断 Channel 而不是返回失败。2026-12-24 第五周期发现，经作者21:05明确 Clean 只退役旧架构、21:08要求研发缺陷登记后留本任务正常研发阶段处理。源码核定：ExportService.export 的 File.mkdir_p!/File.write! 在 do_export 内抛异常，WorkspaceChannel.export_work 仅匹配 {:ok,...}/{:error,...}，真实目录冲突或权限/空间错误没有正常业务失败边界。后续复用现有 export_result、Channel 回执及进度反馈，使用本次独占临时目录的真实文件/目录冲突核验返回失败、正常连接继续、既有正式正文及已有文件不受异常影响；未执行真实故障，不宣称已修。按 AU10 现有导出完整性及失败恢复承接。
+- [x] **BUG-032** 导出文件或目录写入失败可能中断 Channel 而不是返回失败。2026-12-24 第五周期发现，经作者21:05明确 Clean 只退役旧架构、21:08要求研发缺陷登记后留本任务正常研发阶段处理。源码核定：ExportService.export 的 File.mkdir_p!/File.write! 在 do_export 内抛异常，WorkspaceChannel.export_work 仅匹配 {:ok,...}/{:error,...}，真实目录冲突或权限/空间错误没有正常业务失败边界。后续复用现有 export_result、Channel 回执及进度反馈，使用本次独占临时目录的真实文件/目录冲突核验返回失败、正常连接继续、既有正式正文及已有文件不受异常影响；未执行真实故障，不宣称已修。按 AU10 现有导出完整性及失败恢复承接。
+
+2026-12-24 22:13 研发主线恢复：ExportService 以同目录唯一独占临时文件完整写出/关闭后才发布最终文件；创建目录、写入或发布失败由既有 Channel error reply 返回稳定原因，前端显示可重试的作者文案并解除等待，正常文件名/重复导出行为保持。真实同一 Channel 中依次复现普通文件占用目录、目标路径为目录、成功读取原章和再次导出：两次失败均明确返回 export_write_failed，不崩连接，不破坏既有文件和冲突目录，失败暂存文件已回收，成功重试保持原文件名及正文。定向 ExportService 3/3、WorkspaceChannel 5/5、socket 26/26与 TypeScript 通过。使用现有空 Dev Sandbox 未新增库；本机未另启桌面应用、未实测磁盘写满或 Windows 发布，不替 AU10 完整验收签收。本缺陷限域修复完成。

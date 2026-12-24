@@ -16,7 +16,7 @@ defmodule NovelApplication.ExportService do
   读取章节、渲染文档、写入文件等阶段收到增量进度，用于前端进度弹窗展示。
   """
 
-  require NovelTelemetry.LogEmit, as: LogEmit
+  alias NovelFoundation.ID
 
   alias NovelApplication.ReadingProjectionService
   alias NovelDomain.ExportDocument
@@ -39,7 +39,7 @@ defmodule NovelApplication.ExportService do
         {:error, :nothing_to_export}
       else
         with {:ok, dir} <- export_directory(opts),
-             do: {:ok, do_export(toc, materials, opts, dir)}
+             do: do_export(toc, materials, opts, dir)
       end
     end
   end
@@ -62,23 +62,45 @@ defmodule NovelApplication.ExportService do
       })
 
     on_progress.(80, "正在写入文件")
-    path = write_export!(work_title, markdown, export_dir)
 
-    %{
-      path: path,
-      format: "markdown",
-      work_title: work_title,
-      chapter_count: length(chapters),
-      total_word_count: toc.total_word_count,
-      exported_at: exported_at
-    }
+    with {:ok, path} <- write_export(work_title, markdown, export_dir) do
+      {:ok,
+       %{
+         path: path,
+         format: "markdown",
+         work_title: work_title,
+         chapter_count: length(chapters),
+         total_word_count: toc.total_word_count,
+         exported_at: exported_at
+       }}
+    end
   end
 
-  defp write_export!(work_title, markdown, export_dir) do
-    File.mkdir_p!(export_dir)
+  # Publish only after the complete file has been written and closed. A full
+  # disk or rename failure must not truncate a previous successful export.
+  defp write_export(work_title, markdown, export_dir) do
     path = Path.join(export_dir, ExportDocument.filename(work_title) <> ".md")
-    File.write!(path, markdown)
-    Path.expand(path)
+    staging = Path.join(export_dir, ".novel-export-#{ID.uuid()}.tmp")
+
+    with :ok <- File.mkdir_p(export_dir),
+         {:ok, io} <- File.open(staging, [:write, :binary, :exclusive]) do
+      try do
+        written = IO.binwrite(io, markdown)
+        closed = File.close(io)
+
+        with :ok <- written,
+             :ok <- closed,
+             :ok <- File.rename(staging, path) do
+          {:ok, Path.expand(path)}
+        else
+          {:error, reason} -> {:error, {:export_write_failed, reason}}
+        end
+      after
+        File.rm(staging)
+      end
+    else
+      {:error, reason} -> {:error, {:export_write_failed, reason}}
+    end
   end
 
   defp export_directory(opts) do

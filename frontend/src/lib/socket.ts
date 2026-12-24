@@ -1,3 +1,4 @@
+import { READING } from "./copy";
 import type { DecisionSelection } from "./workDecisions";
 import { Socket, Channel } from "phoenix";
 import { z } from "zod";
@@ -555,7 +556,12 @@ export function exportWork(
       })
       .receive("error", (error) => {
         cleanup();
-        reject(new Error(String((error as { reason?: string })?.reason ?? error)));
+        const reason = (error as { reason?: string })?.reason;
+        reject(
+          new Error(
+            reason === "export_write_failed" ? READING.exportWriteFailed : String(reason ?? error),
+          ),
+        );
       })
       .receive("timeout", () => {
         cleanup();

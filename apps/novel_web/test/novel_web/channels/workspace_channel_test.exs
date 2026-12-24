@@ -637,6 +637,35 @@ defmodule NovelWeb.WorkspaceChannelTest do
     exp_ref = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => export_dir})
     assert_reply(exp_ref, :ok, %{chapter_count: 1, path: export_path})
     assert File.exists?(export_path)
+    original_export = File.read!(export_path)
+
+    # A real occupied directory/filename fails without killing the author channel.
+    blocked = Path.join(export_dir, "occupied")
+    File.write!(blocked, "keep")
+    failed = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => blocked})
+    assert_reply(failed, :error, %{reason: "export_write_failed"})
+    assert File.read!(blocked) == "keep"
+    assert File.read!(export_path) == original_export
+
+    # The final target is a directory. Staging must be reclaimed after rename failure.
+    other_dir = Path.join(export_dir, "other")
+    collision = Path.join(other_dir, Path.basename(export_path))
+    File.mkdir_p!(collision)
+    File.write!(Path.join(collision, "keep"), "keep")
+    failed = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => other_dir})
+    assert_reply(failed, :error, %{reason: "export_write_failed"})
+    assert File.ls!(other_dir) == [Path.basename(collision)]
+    assert File.read!(Path.join(collision, "keep")) == "keep"
+
+    check = push(socket, "get_chapter_content", %{"work_id" => work.id, "chapter_id" => ch_id})
+    assert_reply(check, :ok, %{content: "雪幕压低，哨塔上的铜铃发出一声闷响。"})
+    retry = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => export_dir})
+    assert_reply(retry, :ok, %{path: ^export_path, chapter_count: 1})
+    assert File.read!(export_path) =~ "雪幕压低，哨塔上的铜铃发出一声闷响。"
+
+    assert Enum.sort(File.ls!(export_dir)) ==
+             Enum.sort([Path.basename(export_path), "other", "occupied"])
+
     Agent.stop(step_counter)
   end
 end

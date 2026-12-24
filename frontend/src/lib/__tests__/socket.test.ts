@@ -495,6 +495,14 @@ describe("socket client", () => {
     expect(pushes).toEqual([{ event: "author_action", payload: { action } }]);
   });
 
+  it("导出写入失败及时结束等待并给作者可操作的反馈", async () => {
+    const { channel } = mockChannel("error", { reason: "export_write_failed", detail: "eacces" });
+    await expect(exportWork(channel, "w1")).rejects.toThrow(
+      "无法写入导出文件，请检查目录、磁盘空间和权限后重试。",
+    );
+    expect(channel.off).toHaveBeenCalledWith("task_state", 1);
+  });
+
   it("getToc, getWorkStats, and exportWork resolve channel replies", async () => {
     const tocMock = mockChannel("ok", {
       work_id: "w1",
