@@ -54,6 +54,7 @@
 - [B102 通用能力消费实验](slices/B102-application-capability-consumption.md)暂停。其他领域也出现可复现的共性应用缺口时再评估。
 - [B95 长历史合法退出与有界工作上下文](slices/B95-long-history-bounded-supply.md#当前阶段核查与启动条件2026-12-11)：作者明确独立 Token/规模优化延期至持续稳定产出合格小说；已有容量、安全、整理和合法回查边界保留。若实际供给破坏作品正确性、作者意图或持续创作，则按原 owner 核处理。
 - [B103 超长篇容量与派生数据治理](slices/B103-long-work-scale-and-storage.md)：作者明确仅登记；Clean 治理结束后再核启动条件，不建库、不转移当前主线。
+- [B104 主创 Agent 动态执行计划与进度反馈](slices/B104-agent-dynamic-plan-feedback.md)：作者明确仅登记，Clean 治理结束后重新核查启动条件；不恢复旧 Planner、不启动实现。
 - [R19 公开叙事流与正式消息接管专项](slices/B87-model-interaction-request-projection/R19.md#2026-12-09-既有能力回归同源流式接管专项修复尚未闭环)：已有机制修复，原生与实际事务补证需具体资源授权；与 B71/B82 共享符合范围的真实证据，不重开 B87 整批。
 - [SU01 模型配置保存与恢复](slices/SU01-file-level-closure.md#剩余验收阻塞2026-12-10)：非法端点及合成 key 原生验收待空闲 Mac 与合法输入/人工辅助，不阻塞无 key 本机模型路径。B85 仅负责窗口设置独有义务。
 - [B55 风格与偏好](slices/B55-style-objects-and-consumption.md)、[B56 质量提醒](slices/B56-quality-maintenance-gates.md)按 VS-00F/B67/P1 真实场景核各自独立机制。B56 CP3 仍待 B54 的实际时间与时点状态能力。
