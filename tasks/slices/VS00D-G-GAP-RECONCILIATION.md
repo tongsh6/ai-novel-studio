@@ -3540,3 +3540,26 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 3. **整体复验与资源核实**：实际 shell --check exit65，普通本地 MIX_ENV=prod mix release sidecar 明确拒绝 exit1，未生成 prod/rel/sidecar、tar、release target 或 artifacts；不模拟 CI 正例。Mix format、严格编译、架构及独立 xref 无环、8app 706/706、前端 format/typecheck/lint/170/170/Vite build、Cargo fmt 与 27/27 Rust、diff-check 全通过。Vite 原有 chunk 大小、重复动态导入提示保留，非本轮运行契约失败，不以调高告警阈值消除。既有空开发库通过 Sandbox 使用，Dev inode137943539/SHA221bb561…、六份旧归档内容逐字不变，quick_check=ok、FK空、4657/4658/5768/5769空；无新库/工作树/模型调用/正式安装包，项目正常体量约1.4GiB。未做真实发布或新故事验收，不替 SU03/SU04 签收。单一主工作树，本地分组提交，不push。
 
 **结论**：本轮已确认的工程入口与现役契约残留闭环；历史日志按作者要求继续延期长期治理。Clean 尚未明确结束，需作者作退出决定；后续如继续按三步完整周期，不以已登记研发需求替代 Clean。
+
+
+<a id="clean-closure-cycle4-20261224"></a>
+
+## 第四完整 Clean 周期（20:44–20:55；作者纠正盘点粒度）
+
+**目标及执行调整（作者20:45–20:55）**：继续 Clean，可做十轮以上但不凑次数。每轮必须先从外到里、从大到小、从消费者到提供者，以产品愿景及实际能力为入口**完成全量盘点、冻结问题清单，再集中修、统一验**，不得边找边修逐个小轮。此次最初提前改了 system 链，作者20:49纠正；保留改动，补齐工作台、阅读/档案、模型配置、正式交付及后台整理、导出、持久化的生产消费核对后冻结四项。作者20:54指出本批太简单，不应把零碎接口收尾当完整架构治理；下一周期应覆盖整张能力地图并跟踪架构错配、平行机制、权威事实与旧机制退役，按严重度分组，不只统计孤立符号；20:55强调查实的问题必须修，不只登记。
+
+### 盘点（后补完整并冻结的范围）
+- 实际 system 生产者仅 SessionHistory 主创和 ReviewAnalysis 后台整理，均明确给 instructions；旧 run_role 与三个协议/宪法版本字段无生产供给，缺指令默认旧 tentative/no-canon 提示矛盾。三个 wire 仍接受历史 system role，仅测试夹具制造，该 role 非 interactions 的内部 system 审计身份；Dev 原本作品/会话/消息均空。
+- 对工作台、阅读两实际 App screen、19+ Channel 读写/事件及 HTTP 路由生产消费关系反查：ping 只测试 echo，Phoenix 自带 transport 心跳；旧 HTTP shutdown 由测试配置禁实际退出，其真实生命周期已由 Tauri/开发启动器持有。GET /health 是 dev.sh 实际就绪消费者，保持。交付取材详情为历史原件的只读功能，不等于旧候选卡；作者动作、实时运行、提交刷新、导出 task_state 和正式数据读取均有实际消费者。
+- LLMLog 将首消息字符串 ping 推断为健康探测，实际 Provider health/test 通过配置检查或模型列表而不发生成请求；该分类无现役生产者且可能隐去真实调用证据。继续遵作者要求不提前设计日志轮转/保留。
+- 核正式写入在 Persistence 的 AdoptionRepository/WorkDecisionRepo/结构及正文 repo 事务等实际入口，作者决定/正式正文/原件材料等各守已有职责；这次未全面识别所有业务架构问题，不能据此宣告整体 Clean。ProviderRun/Event 实际运行事实、future finite_mode 契约、历史 SU03/SU04 及其他既有任务不盲删，不以空表/零局部引用断言功能不必要。
+
+### 集中修复
+- ffd49883：仅显式 system 信封，缺指令拒绝，退出历史 system role 及旧 fallback；三个协议共享同一前缀，实际主创/后台指令的 wire 原字节不变；保留 author 原文与工具交换，迁移实际协议测试。
+- d66c3fc6：删除无消费者 ping 命令、前端 wrapper 和 echo 测试、旧 shutdown Controller/route/只测 ACK 的测试与 test 专属开关，正常健康/退出链不改。
+- 4a8e098b：所有实际记录调用不以文本本身分辨健康探测；直接 record("ping") 证据回归通过；无轮转/压缩或日志职责扩大。
+
+### 统一验收与资源退出
+严格 Mix format/compile/arch/xref、707/707后端（新增3项直接边界测试，删除2项退役专属测试）、170/170前端、27/27 Rust、前端 build 及全部 diff 门禁通过。第一次只做 system 预验不是整体验收；合并四项后统一重复所有门禁。真实 dev launcher 起 Phoenix4657、Vite5768 和 native PID72965（实际 argv target/debug/app）。原验收辅助程序错误地用绝对路径匹配该 argv，导致其自动 ready 断言失败；另外实际进程/端口、GET /health=200、POST 已退役 shutdown=404 均独立实证，原 launcher TERM143 及端口/临时 overlay/进程全收口。未签收整套真实作者创作；无实模、新库、工作树、正式安装包、artifacts。实际空Dev启动按产品现有 ensure_initial 自动创建一个未命名作品及默认会话，本轮确认唯一生成身份、全部互动/正文/档案为空且无其他用户数据；停止进程后仅回收本轮两个精确行，WAL checkpoint=0 并回收本轮附属，逻辑恢复为空、inode137943539、quick_check=ok/FK空，物理SHA变化为2edab2a4…（不冒称字节相同）；旧归档全未改。真实应用本次正常日志602字节，按作者运行日志归属保留，不当任务产物清理。所有本地提交未push。
+
+**下一周期**：完整能力地图先冻结，无碎片化即时修；按结构性冲突/真实缺陷/已退役冗余归类并集中实施。依作者裁决，查实问题应修复，未来产品愿景/不可替代能力保留独立责任、需资源授权如实说明。Clean 未由作者明确结束，不转研发主线。

@@ -4,6 +4,8 @@
 
 ## 当前任务
 
+> [第四完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle4-20261224) 四项已集中修复：system 单一权限入口、退役 ping/HTTP shutdown、真实日志不按输入字面过滤；707/170/27全通过，真实桌面进程启动、health200/旧shutdown404、退出与空库逻辑恢复均已核实。作者要求下一轮强化整张能力地图、从外到里从大到小从消费者到提供者的全局盘点，先统一清单再修验、查实必须修；不以小问题或轮数签收。
+
 > [第三完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle3-20261224) 经作者20:37回归后完成集中盘点及修复：Rust 现役12供应商、退役日志字段/脚本注释、根 Mix 与 Tauri 共用正式 Tag CI 打包准入。实际两入口本地拒绝、706后端/170前端/27 Rust、格式/架构/无环/构建通过；无新库/包/工作树，项目约1.4GiB。SU03/SU04既有缺口按原owner/启动条件保留；Clean 未明确结束。
 
 > [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；历史 artifacts 已按作者裁决整体清空（累计实际释放59.84GiB），防复发规则与现役入口已修复。作者要求继续追踪生成根因；[B84 资源根因与现役断链](slices/B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链) 已完成，旧 runner/归档路径、现行文档再生成指令及现役 sidecar 失败 staging 修正，Rust 26/26 连续两次且无临时资源净增长。[构建与任务证据执行机制](slices/B84-web-slow-tests-and-arch-debt.md#2026-12-24-构建准入任务证据与正式发布收口) 按作者裁决实施并本地验证完成：正式 Tag CI 专用打包、任务证据生命周期、唯一构建路径、sidecar 内容身份与 OS 锁；706后端/170前端/27 Rust、真实 dev 启停及重复拒绝通过，无新库/包/工作树，历史本地打包产物157.9MiB回收。正式 Tag CI 收口留实际发布条件，不代签。[目录反查与集中治理](slices/B84-web-slow-tests-and-arch-debt.md#2026-12-24-项目目录反查隐藏资源及现役增长点只读核定) 已按作者确认完成旧根回收与仅 rlib 机制，实际增加1.57GiB可用空间；706/27及真实开发启动/退出通过、无旧产物再生。[Rust 正常构建基线](slices/B84-web-slow-tests-and-arch-debt.md#2009-作者批准原路径清理重建及正常产物判据) 经作者批准原路径一次性清理，正常 target 0.91GiB、项目1.75GiB，实际增可用空间3.91GiB；27/27、真实 dev 两次与 dev/test 切换重复观察无增长，保留正常缓存。作者20:29明确应用日志与任务无关、长期日志治理延至研发尾声；[现有历史运行日志](slices/B84-web-slow-tests-and-arch-debt.md#2029-作者裁决历史应用日志直接清理长期策略延期) 已核删除177文件，实际释放360.4MiB，项目约1.40GiB，正常构建保留。仍在 Clean 主线，等待作者明确是否结束。
