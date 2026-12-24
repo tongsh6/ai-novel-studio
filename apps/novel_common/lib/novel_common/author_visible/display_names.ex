@@ -16,7 +16,6 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "edit_then_accept" => "修改后确认"
     },
     "artifact_type" => %{
-      "chapter_plan" => "章节计划",
       "character_seed" => "角色设定",
       "outline" => "大纲",
       "prose_fragment" => "正文草稿",

@@ -9,7 +9,6 @@ import {
   CharacterProfileFieldsSchema,
   CharacterDraftSchema,
   type CharacterDraftData,
-  HistoricalOutlineChapterSchema,
   ProseRevisionItemsSchema,
   WorldSettingReplacementSchema,
   MaterialBasisSchema,
@@ -25,7 +24,6 @@ const Kind = {
   world_setting: "world_setting",
   work_profile: "work_profile",
   outline: "outline",
-  chapter_plan: "chapter_plan",
 } as const;
 const Mode = {
   replace_segments: "replace_segments",
@@ -35,7 +33,6 @@ const Mode = {
 } as const;
 const AUTHOR_WORDS = "author_verbatim";
 const CHARACTER_ROLE = "narrative_role";
-export const CHARACTER_BIOGRAPHY = "summary";
 const WORK_SCOPE = "WORK";
 const ASSET_SCOPE = "scope";
 const ASSET_TYPE = "type";
@@ -74,29 +71,6 @@ function previewText(value: unknown): string | null {
   return parsed.success ? parsed.data.preview : null;
 }
 
-function historicalOutlineText(chapters: unknown): string {
-  if (!Array.isArray(chapters)) return "";
-  return chapters
-    .flatMap((item) => {
-      const parsed = HistoricalOutlineChapterSchema.safeParse(item);
-      if (!parsed.success) return [];
-      const chapter = parsed.data;
-      if (typeof chapter === "string") return [chapter];
-      return [
-        [
-          chapter.seq === undefined
-            ? WORKBENCH.adoptionHistoricalPositionUnknown
-            : WORKBENCH.adoptionHistoricalChapterNumber(chapter.seq),
-          chapter.title,
-          chapter.summary,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      ];
-    })
-    .join("\n");
-}
-
 export function candidateBody(entry: AdoptionInboxEntry): string {
   if (entry.outcome === "edited_accepted" && entry.edited_content !== undefined)
     return entry.edited_content;
@@ -119,9 +93,6 @@ export function candidateBody(entry: AdoptionInboxEntry): string {
   if (entry.artifact_type === Kind.prose_fragment) return "";
   if (typeof payload.content === "string") return payload.content;
   if (typeof payload.summary === "string") return payload.summary;
-  if (entry.artifact_type === Kind.outline || entry.artifact_type === Kind.chapter_plan) {
-    return historicalOutlineText(payload.chapters) || WORKBENCH.adoptionNoDisplayableContent;
-  }
   return WORKBENCH.adoptionNoDisplayableContent;
 }
 

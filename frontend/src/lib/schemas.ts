@@ -11,7 +11,6 @@ const OutcomeSchema = z.enum([
 ]);
 const ReferenceReasonSchema = z.enum(["prose_creation_target_occupied"]);
 const CandidateActionSchema = z.enum(["accept", "edit_then_accept", "discard"]);
-export const Outcome = OutcomeSchema.enum;
 export type DeliveryOutcome = z.infer<typeof OutcomeSchema>;
 export const ReferenceReason = ReferenceReasonSchema.enum;
 
@@ -19,20 +18,17 @@ export function fulfilledByWork(entry: AdoptionInboxEntry) {
   return entry.outcome === "accepted" && typeof entry.adopted_effect?.fulfilled_by === "string";
 }
 
-export const ArtifactAdoptionEntrySchema = z
+const ArtifactAdoptionEntrySchema = z
   .object({
     artifact_id: z.string(),
     artifact_type: z.string(),
     title: z.string().optional(),
-    revision_base: z.string().nullable().optional(),
-    supersedes_artifact_id: z.string().nullable().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),
     adopted_effect: z.record(z.string(), z.unknown()).nullable().optional(),
     source_turn_ref: z.string().nullable().optional(),
     source_tool_result_ref: z.string().nullable().optional(),
   })
   .catchall(z.any());
-export type ArtifactAdoptionEntry = z.infer<typeof ArtifactAdoptionEntrySchema>;
 
 // Work-wide projection of actual author decisions, not historical card state.
 const DraftSourceSchema = z.object({
@@ -40,7 +36,7 @@ const DraftSourceSchema = z.object({
   title: z.string().optional(),
   source_delivered_at: z.iso.datetime().optional(),
 });
-export const AdoptionActionSchema = z.object({
+const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
   action_type: CandidateActionSchema,
   source_turn_ref: z.string().min(1),
@@ -48,7 +44,6 @@ export const AdoptionActionSchema = z.object({
   enabled: z.literal(true),
   idempotency_key: z.string().optional(),
 });
-export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 
 export const EditedProseItemSchema = z.object({
   item_id: z.string().min(1),
@@ -193,14 +188,6 @@ export const CharacterChangesSchema = z.object({
   before: CharacterProfileFieldsSchema,
   after: CharacterProfileFieldsSchema,
 });
-export const HistoricalOutlineChapterSchema = z.union([
-  z.string(),
-  z.object({
-    seq: z.number().int().positive().optional(),
-    title: z.string().optional(),
-    summary: z.string().optional(),
-  }),
-]);
 export const ProseRevisionItemsSchema = z
   .array(
     EditedProseItemSchema.extend({

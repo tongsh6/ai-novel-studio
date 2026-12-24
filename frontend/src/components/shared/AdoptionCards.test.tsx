@@ -579,18 +579,6 @@ describe("AdoptionCards", () => {
     ]);
     expect(history).toContain("原采纳大纲预览");
     expect(history).not.toContain("请重新提出或舍弃");
-    const legacy = markup([
-      {
-        ...outline,
-        title: "历史大纲",
-        available_actions: [],
-        payload: { chapters: [{ title: "旧章" }] },
-      },
-    ]);
-    expect(legacy).toContain("章号未确定");
-    expect(legacy).not.toContain("请重新提出或舍弃");
-    expect(legacy).not.toContain("第1章");
-    expect(legacy).not.toContain("<button");
   });
 
   it("shows structure proposal preview and actual accepted effect without machine coordinates", () => {

@@ -1785,7 +1785,7 @@ defmodule NovelApplication.AgentTools do
       type == "structure" ->
         error_result(call_id, "结构变更不能登记为作者原文，请使用明确结构提案。", :structure_source_required)
 
-      type in ["outline", "chapter_plan"] ->
+      type == "outline" ->
         error_result(call_id, "大纲的结构化提炼请使用 propose_outline，并保留原作者消息。", :outline_source_required)
 
       true ->
