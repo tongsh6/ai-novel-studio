@@ -1,6 +1,7 @@
 # Desktop Shell 桌面壳
 
 > **现行校准（B51/SU04，2026-10-31）**：本文 2026-04 草案中的 `:4000`、`externalBin`/Tauri sidecar manager、webview 加载 `http://localhost:4000`、SIGTERM 30s 等**不是当前实现**。当前 as-built：Tauri 内嵌前端静态资源；release sidecar 以 `sidecar.tar.gz` 资源只解包到 `<data_dir>/runtime/sidecar/`（marker 存储实际 archive SHA-256；同内容复用，不同内容用固定 staging 原子激活，失败即时回收；应用数据根 OS 独占锁覆盖副作用与 sidecar 进程生命周期），spawn `bin/sidecar start`，端口 **4658**（`PHOENIX_PORT`），启动后 TCP 就绪探测 15s；退出对独立进程组 TERM→2s→KILL 并 wait。数据目录为 `<app_data_dir>/profiles/<profile>`（或 `NOVEL_DATA_DIR`），secret key 落 `<data_dir>/secret.key`，provider secrets 落 config 目录。细节见 [SU04 slice](../../../tasks/slices/SU04-desktop-sidecar-packaging.md)。
+> 现役桌面入口 `src/main.rs` 调用 `app_lib::run()`；Cargo lib 只产出 rlib，不保留当前无移动端消费者的 staticlib、cdylib 与移动入口注解。
 > 2026-12-24 作者明确：仅正式版本 Tag 触发 CI 打包，普通本地开发和功能验收使用开发模式；安装专项下载正式 CI Release 文件并核对 SHA256SUMS，任务结束回收获准的专项资源。不提供本地打包或手动 CI 打包。
 
 > **B84 CP3 所有权实现校准（2026-12-06，尚待完整跨平台验收）**：sidecar 启动时先登记 owner 再等待端口就绪；Unix 由父生命周期管道驱动 supervisor 清理独立进程组，Windows 以不可继承 Job Object 先分配再启动 payload、整树退出确认及 kill-on-close 管理异常退出。与工程 helper 复用同一原生所有权模块；正式应用不依赖验收专用 env。Mac 无库进程测试已通过，Windows/Linux 实机验证待完成，不能据此签收 release 端到端。

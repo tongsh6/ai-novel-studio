@@ -2058,7 +2058,6 @@ async fn pick_work_cover(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
