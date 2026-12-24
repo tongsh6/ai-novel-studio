@@ -49,7 +49,7 @@ defmodule NovelApplication.WorkSessionService do
            ),
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
-         open_author_question_turn_results: questions,
+         open_author_question_turn_results: Enum.map(questions, &present_turn_result/1),
          deliveries: present_deliveries(deliveries)
        }}
     end
@@ -187,10 +187,15 @@ defmodule NovelApplication.WorkSessionService do
       text: text,
       agent_run_id: Map.get(content, "agent_run_id"),
       submission_id: Map.get(content, "submission_id"),
-      turn_result: content["turn_result"],
+      turn_result: present_turn_result(content["turn_result"]),
       inserted_at: row.inserted_at
     }
   end
+
+  # 创作交付原件有唯一 session deliveries 出口。会话文字与问答只投影自己的状态，
+  # 不重复携带内部持久化的交付事务数据；后端仍以真实回执为权威。
+  defp present_turn_result(nil), do: nil
+  defp present_turn_result(result), do: Map.delete(result, "adoption_state")
 
   defp page_dto(page, limit, around_turn_id) do
     after_id =

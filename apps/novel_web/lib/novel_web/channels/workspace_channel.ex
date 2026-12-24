@@ -101,8 +101,8 @@ defmodule NovelWeb.WorkspaceChannel do
     {:noreply, socket |> assign(:runtime_cursor, nil) |> attach_runtime(nil, live == false)}
   end
 
-  # The committed row is the authority, not its realtime delivery. The work-wide
-  # inbox may change even when the author is browsing a different session.
+  # The committed row is authoritative. A delivery or author question referenced
+  # by another session may change, so the client reloads scoped session facts.
   def handle_info({:turn_result, %{"agent_run" => %{"session_id" => sid}}}, socket) do
     push(socket, "session_facts_changed", %{kind: "result", session_id: sid})
     {:noreply, socket}

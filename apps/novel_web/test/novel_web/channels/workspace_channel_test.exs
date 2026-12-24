@@ -518,14 +518,16 @@ defmodule NovelWeb.WorkspaceChannelTest do
              %{text: "写第一章开篇"},
              %{
                text: "",
-               turn_result: %{"status" => "running", "adoption_state" => %{"pending" => [art]}}
+               turn_result: %{"status" => "running"} = public_result
              }
            ] = snapshot.transcript
 
-    assert [%{"artifact_id" => art_id}] =
+    refute Map.has_key?(public_result, "adoption_state")
+    refute Map.has_key?(public_result, "truthfulness")
+
+    assert [%{"artifact_id" => art_id} = art] =
              Enum.filter(snapshot.deliveries, & &1["pending"])
 
-    assert art["artifact_id"] == art_id
     assert art["payload"]["schema_version"] == "prose-candidate/v3"
 
     assert %{"chapter_id" => proposed_chapter_id, "scene_id" => proposed_scene_id} =
@@ -588,8 +590,11 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert Agent.get(step_counter, & &1) == 5
 
-    assert %{turn_result: %{"status" => "completed", "adoption_state" => %{"pending" => []}}} =
+    assert %{turn_result: %{"status" => "completed"} = finished_result} =
              List.last(finished.transcript)
+
+    refute Map.has_key?(finished_result, "adoption_state")
+    refute Map.has_key?(finished_result, "truthfulness")
 
     # 同一真实作者输入可查回执；废弃的独立稿件裁决即使原稿已处理也不得重新执行。
     replay =

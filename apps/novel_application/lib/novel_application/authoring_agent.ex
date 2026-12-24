@@ -59,7 +59,6 @@ defmodule NovelApplication.AuthoringAgent do
     open_questions: [],
     status: "running",
     phase: "thinking",
-    tool_called: false,
     event_seq: 0,
     state_sequence: 0,
     events: []
@@ -925,8 +924,7 @@ defmodule NovelApplication.AuthoringAgent do
       preview_only: saved["preview_only"],
       answer_refs: saved["answer_refs"],
       saved_answers: Map.get(saved, "saved_answers", []),
-      skipped_questions: saved["skipped"],
-      tool_called: true
+      skipped_questions: saved["skipped"]
     }
   end
 
@@ -1377,8 +1375,7 @@ defmodule NovelApplication.AuthoringAgent do
 
     next = %{
       state
-      | tool_called: true,
-        open_questions: state.open_questions ++ new_questions
+      | open_questions: state.open_questions ++ new_questions
     }
 
     messages = [assistant_msg, tool_msg] ++ question_resolution_messages(next, resolutions)
@@ -1906,11 +1903,6 @@ defmodule NovelApplication.AuthoringAgent do
         "phase" => opts.phase,
         "parent_turn_ref" => state.turn_id,
         "session_id" => state.session_id
-      },
-      "truthfulness" => %{
-        "tool_called" => state.tool_called,
-        "artifact_adopted" => false,
-        "production_write_performed" => false
       },
       "produced_at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
     }

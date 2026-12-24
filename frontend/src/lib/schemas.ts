@@ -474,10 +474,6 @@ export type WorkDecisionAction = z.infer<typeof WorkDecisionActionSchema>;
 export type WorkDecision = z.infer<typeof WorkDecisionSchema>;
 export type WorkDecisionReceipt = z.infer<typeof WorkDecisionReceiptSchema>;
 
-const TurnAdoptionEntrySchema = ArtifactAdoptionEntrySchema.extend({
-  payload: z.record(z.string(), z.unknown()),
-});
-
 export const TurnResultSchema = z
   .object({
     schema_version: z.string().optional(),
@@ -509,12 +505,6 @@ export const TurnResultSchema = z
         }),
       )
       .optional(),
-    adoption_state: z
-      .object({
-        pending: z.array(TurnAdoptionEntrySchema),
-        resolved: z.array(TurnAdoptionEntrySchema.extend({ outcome: OutcomeSchema })),
-      })
-      .optional(),
     agent_run: z
       .object({
         run_id: z.string().optional(),
@@ -543,14 +533,6 @@ export const TurnResultSchema = z
           })
           .optional(),
       })
-      .optional(),
-    truthfulness: z
-      .object({
-        tool_called: z.boolean().optional(),
-        artifact_adopted: z.boolean().optional(),
-        production_write_performed: z.boolean().optional(),
-      })
-      .catchall(z.any())
       .optional(),
     produced_at: z.string().optional(),
     author_question: z
