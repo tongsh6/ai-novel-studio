@@ -65,7 +65,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。交付新正文前先完整读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，与交稿记录分开。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。交付新正文前先完整读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，与交稿记录分开。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -77,7 +77,7 @@ defmodule NovelApplication.AgentTools do
             "target_ref" => %{
               "type" => "string",
               "description" =>
-                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；character_passages 使用实际 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。decisions 使用实际决定引用，或用 character、memory、chapter 引用核对已关联的取舍。称呼未绑定时查全书取舍，不凭关联为空断定没有。"
             },
             "offset" => %{
               "type" => "integer",
@@ -836,6 +836,9 @@ defmodule NovelApplication.AgentTools do
       {:error, :decision_inactive} ->
         error_result(call_id, "本书没有这项仍有效的决定。旧版不能继续作为依据，可重新查阅本书取舍。", :decision_inactive)
 
+      {:error, :not_found} when facet == "character_passages" ->
+        error_result(call_id, "没有找到本书中可读取的这章。先查 chapters 确认真实 chapter ref。", :not_found)
+
       {:error, :invalid_archive_target} ->
         error_result(call_id, "该档案类别不支持这个目标引用。可省略 target_ref 分页核对实际对象。", :invalid_archive_target)
 
@@ -1000,6 +1003,9 @@ defmodule NovelApplication.AgentTools do
 
   defp archive_material_metadata(%{facet: @decision_facet} = page),
     do: %{"target_ref" => page[:target_ref], "material_kind" => NovelDomain.WorkDecision.kind()}
+
+  defp archive_material_metadata(%{facet: "character_passages"} = page),
+    do: %{"target_ref" => page[:target_ref]}
 
   defp archive_material_metadata(_), do: %{}
 

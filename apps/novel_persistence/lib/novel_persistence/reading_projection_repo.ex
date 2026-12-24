@@ -112,6 +112,16 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     end)
   end
 
+  @doc "指定正式章的当前经历，不扫描其他章的归属。"
+  def character_passage_records(work_id, chapter_id) do
+    with {:ok, {%{reachable: true}, records}} <- chapter_with_passages(chapter_id, work_id) do
+      {:ok, records}
+    else
+      {:ok, _} -> {:error, :not_found}
+      {:error, _} = error -> error
+    end
+  end
+
   @doc "同一只读快照读取一章正文及该章人物归属；供主创作材料使用。"
   def chapter_with_passages(chapter_id, work_id) do
     read_transaction(fn ->

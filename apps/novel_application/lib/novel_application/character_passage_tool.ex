@@ -109,7 +109,7 @@ defmodule NovelApplication.CharacterPassageTool do
 
   defp check_rejected(%{session_id: _}, work, chapter, note) do
     with [passage] <- CharacterPassage.project(chapter, [note]),
-         {:ok, records} <- ReadingProjectionRepo.character_passage_records(work) do
+         {:ok, records} <- ReadingProjectionRepo.character_passage_records(work, chapter.id) do
       if Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == passage["ref"])),
         do: :rejected,
         else: :ok

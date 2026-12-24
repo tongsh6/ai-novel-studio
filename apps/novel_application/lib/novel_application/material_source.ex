@@ -13,6 +13,7 @@ defmodule NovelApplication.MaterialSource do
   @decision_tool WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @decision_facet WorkDecision.facet()
+  @passage_facet CharacterPassage.facet()
   @kind WorkDecision.kind()
   @adjust WorkDecision.adjust_operation()
 
@@ -21,7 +22,7 @@ defmodule NovelApplication.MaterialSource do
     do: {:work_decisions, Enum.map(refs, & &1["ref"])}
 
   def key(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
-      when facet in ["outline", "structure", "chapters", @decision_facet],
+      when facet in ["outline", "structure", "chapters", @decision_facet, @passage_facet],
       do: {:archive, facet, content["target_ref"]}
 
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
@@ -84,7 +85,7 @@ defmodule NovelApplication.MaterialSource do
   end
 
   def version(work_id, {:archive, facet, target_ref})
-      when facet in ["outline", "structure", "chapters", @decision_facet],
+      when facet in ["outline", "structure", "chapters", @decision_facet, @passage_facet],
       do: WorkArchiveService.source_version(work_id, facet, target_ref)
 
   def version(work_id, {:archive, facet}),
@@ -102,7 +103,7 @@ defmodule NovelApplication.MaterialSource do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
          [passage] <- CharacterPassage.project(chapter, [note]),
          {:ok, records} <-
-           NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id) do
+           NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id, id) do
       version = ReadingProjectionService.material_version(chapter)
 
       if Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == passage["ref"])),

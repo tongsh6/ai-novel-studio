@@ -12,6 +12,7 @@ defmodule NovelApplication.WorkArchiveService do
     AdoptionRepository,
     CreativeMaterialRepo,
     WorkArchiveRepo,
+    ReadingProjectionRepo,
     WorkStructureRepo
   }
 
@@ -181,6 +182,13 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
+  def read(work_id, @passages, offset, "chapter:" <> _ = target) do
+    with {:ok, {_, entries}} <- passage_snapshot(work_id, target),
+         {:ok, page} <- fact_page(entries, offset) do
+      {:ok, Map.merge(page, %{facet: @passages, work_id: work_id, target_ref: target})}
+    end
+  end
+
   def read(work_id, facet, offset, nil), do: read(work_id, facet, offset)
   def read(_, facet, _, _) when facet in @facets, do: {:error, :invalid_archive_target}
   def read(_, facet, _, _), do: {:error, {:unknown_facet, facet, @facets}}
@@ -265,6 +273,10 @@ defmodule NovelApplication.WorkArchiveService do
     with {:ok, page} <- read(work_id, @decisions, 0, target), do: {:ok, page.source_version}
   end
 
+  def source_version(work_id, @passages, target) when is_binary(target) do
+    with {:ok, {_, entries}} <- passage_snapshot(work_id, target), do: {:ok, version(entries)}
+  end
+
   def source_version(work_id, facet, nil), do: source_version(work_id, facet)
 
   @doc "只读当前档案快照的确定性版本，与实际读取使用同一来源。"
@@ -283,10 +295,7 @@ defmodule NovelApplication.WorkArchiveService do
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
       @passages ->
-        with {:ok, notes} <-
-               NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id) do
-          {:ok, notes |> Enum.chunk_by(& &1.passage["chapter_id"]) |> Enum.map(&passage_source/1)}
-        end
+        with {:ok, {_, entries}} <- passage_snapshot(work_id, nil), do: {:ok, entries}
 
       @later ->
         {:ok, later_entries(work_id)}
@@ -329,6 +338,24 @@ defmodule NovelApplication.WorkArchiveService do
         {:error, {:unknown_facet, other, @facets}}
     end
   end
+
+  @doc "读取与局部纠正共用同一选择范围的记录及档案事实。"
+  def passage_snapshot(work_id, nil) do
+    with {:ok, records} <- ReadingProjectionRepo.character_passage_records(work_id) do
+      {:ok,
+       {records,
+        records |> Enum.chunk_by(& &1.passage["chapter_id"]) |> Enum.map(&passage_source/1)}}
+    end
+  end
+
+  def passage_snapshot(work_id, "chapter:" <> id) do
+    with {:ok, records} <- ReadingProjectionRepo.character_passage_records(work_id, id) do
+      entries = if records == [], do: [], else: [passage_source(records)]
+      {:ok, {records, entries}}
+    end
+  end
+
+  def passage_snapshot(_, _), do: {:error, :invalid_archive_target}
 
   # 明确区分目前有效的经历和已经纠正的归属；禁止把否定项当成当前人物事实。
   defp passage_source([first | _] = records) do

@@ -3,8 +3,7 @@ defmodule NovelApplication.CharacterPassageCorrection do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   alias NovelDomain.{AuthorLiteral, AuthorSelection, CharacterPassage}
-  alias NovelApplication.{AuthorInput, WorkArchiveService}
-  alias NovelPersistence.ReadingProjectionRepo
+  alias NovelApplication.{ArchiveReadBasis, AuthorInput, MaterialPage, WorkArchiveService}
   @tool "correct_character_passage"
   def tool, do: @tool
 
@@ -13,7 +12,7 @@ defmodule NovelApplication.CharacterPassageCorrection do
       name: @tool,
       schema_version: @tool <> "/v1",
       description:
-        "纠正已经整理的人物经历，而不是新增选段或登记独立设定。先 read_archive(character_passages)，选择具体归属 target_ref。作者明确说这是另一个人物时，直接 replace：原话 statement 与新人物称呼 replacement_name 分别提供；原文没有新名字也允许，正文不改。只否定时 retract，不推断新人物；明确撤回原否定时 restore。若已有替代人物，改口需 replace 当前有效归属。不创建正式人物、长期别名或独立创作取舍。AI 只能基于已读原文撤下自己的错误整理，不能覆盖作者决定。",
+        "纠正已经整理的人物经历，而不是新增选段或登记独立设定。先 read_archive(character_passages)，已知章节时按章定点读全相关材料，选择具体归属 target_ref。作者明确说这是另一个人物时，直接 replace：原话 statement 与新人物称呼 replacement_name 分别提供；原文没有新名字也允许，正文不改。只否定时 retract，不推断新人物；明确撤回原否定时 restore。若已有替代人物，改口需 replace 当前有效归属。不创建正式人物、长期别名或独立创作取舍。AI 只能基于已读原文撤下自己的错误整理，不能覆盖作者决定。",
       input_schema: %{
         "type" => "object",
         "additionalProperties" => false,
@@ -79,18 +78,11 @@ defmodule NovelApplication.CharacterPassageCorrection do
              Observation.usable_observations(request),
              &(Observation.identity(&1) == origin)
            ),
-         true <-
-           Enum.any?(facts, fn fact ->
-             data = fact["data"] || %{}
-
-             Enum.any?(
-               (data["passages"] || []) ++ (data["rejected_attributions"] || []),
-               &(&1["ref"] == target)
-             )
-           end),
-         {:ok, version} <- WorkArchiveService.source_version(work, CharacterPassage.facet()),
+         true <- Enum.any?(facts, &passage_supplied?(&1, target, request, reading, work)),
+         {:ok, {records, entries}} <-
+           WorkArchiveService.passage_snapshot(work, reading.content["target_ref"]),
+         version = MaterialPage.version(entries),
          true <- Observation.source_version(reading) == version,
-         {:ok, records} <- ReadingProjectionRepo.character_passage_records(work),
          %{state: state, basis: basis} = record <-
            Enum.find(records, &(&1.passage["ref"] == target)),
          {:ok, source, explanation} <- correction_source(args, context, args["correction"]),
@@ -125,6 +117,34 @@ defmodule NovelApplication.CharacterPassageCorrection do
   end
 
   def correct(_, _, _), do: :invalid
+
+  defp passage_supplied?(%{"data" => data}, target, _, _, _) do
+    Enum.any?(
+      (data["passages"] || []) ++ (data["rejected_attributions"] || []),
+      &(&1["ref"] == target)
+    )
+  end
+
+  # 长章在事实分页中拆成字段：只有选中的原始引用确实已供给，
+  # 且同章、同版全部分页已读全时才授权局部纠正。
+  defp passage_supplied?(
+         %{"path" => [kind, index, "ref"], "value" => target},
+         target,
+         request,
+         %{content: %{"target_ref" => "chapter:" <> _ = selector}, coverage: %{"total" => total}} =
+           reading,
+         work
+       )
+       when kind in ["passages", "rejected_attributions"] and is_integer(index) do
+    is_list(
+      ArchiveReadBasis.refs(request, work, CharacterPassage.facet(), selector, %{
+        total: total,
+        source_version: Observation.source_version(reading)
+      })
+    )
+  end
+
+  defp passage_supplied?(_, _, _, _, _), do: false
 
   defp correction_source(
          %{"author_content_source_ref" => ref, "statement" => selector},
