@@ -1,0 +1,71 @@
+defmodule NovelDomain.CharacterPassageTest do
+  use ExUnit.Case, async: true
+  alias NovelDomain.{AuthorLiteral, CharacterPassage, ProseDocument, ProseRevision}
+
+  defp chapter(body) do
+    %{
+      id: "chapter",
+      title: "归",
+      position_label: "第1章",
+      reachable: true,
+      content: body,
+      source_hash: AuthorLiteral.hash(body),
+      scenes: [
+        %{
+          id: "scene",
+          seq: 1,
+          draft_id: "draft",
+          content: body,
+          document: ProseDocument.from_text(body)
+        }
+      ]
+    }
+  end
+
+  defp segments(source) do
+    {:ok, page} = ProseRevision.page(source, 0)
+
+    for %{kind: "text"} = segment <- page.segments,
+        do: %{"ref" => segment.ref, "text" => segment.text}
+  end
+
+  test "体验与姓名字样定位分离，原段相同而语境变化时独立收起" do
+    source = chapter("阿禾走到门口。\n她回头看了一眼。\n她锁上门。\n老周在街上等着。")
+    [name, _, action, other] = segments(source)
+    assert {:ok, note} = CharacterPassage.select(source, action, name, "阿禾", "锁门。", "read")
+    assert {:ok, independent} = CharacterPassage.select(source, other, other, "老周", "等待。", "read")
+
+    assert [%{"quote" => "她锁上门。", "anchor_quote" => "阿禾走到门口。", "quote_ordinal" => 0}] =
+             CharacterPassage.project(source, [note])
+
+    assert {:error, :invalid_passage} =
+             CharacterPassage.select(source, action, action, "阿禾", "锁门。", "read")
+
+    assert {:error, :invalid_passage} =
+             CharacterPassage.select(source, action, name, "老周", "锁门。", "read")
+
+    moved = chapter("她锁上门。\n阿禾走到门口。\n她回头看了一眼。\n她锁上门。\n老周在街上等着。")
+    assert [%{"quote_ordinal" => 1, "quote" => "她锁上门。"}] = CharacterPassage.project(moved, [note])
+    changed = chapter("阿禾走到门口。\n阿禾离开，另一个女人进来。\n她锁上门。\n老周在街上等着。")
+    assert [%{"name" => "老周"}] = CharacterPassage.project(changed, [note, independent])
+    twin = chapter(source.content <> "\n柳娘进了自家院子。\n她锁上门。")
+    [_, _, _, _, second_name, second_action] = segments(twin)
+
+    assert {:ok, second} =
+             CharacterPassage.select(twin, second_action, second_name, "柳娘", "锁门。", "read")
+
+    assert [
+             %{"name" => "阿禾", "quote" => "她锁上门。", "quote_ordinal" => 0},
+             %{"name" => "柳娘", "quote" => "她锁上门。", "quote_ordinal" => 1}
+           ] = CharacterPassage.project(twin, [note, second])
+
+    twin_changed = chapter(changed.content <> "\n柳娘进了自家院子。\n她锁上门。")
+
+    assert [
+             %{"name" => "柳娘", "quote" => "她锁上门。", "quote_ordinal" => 1}
+           ] = CharacterPassage.project(twin_changed, [note, second])
+
+    repeated = chapter(source.content <> "\n" <> source.content)
+    assert [] = CharacterPassage.project(repeated, [note])
+  end
+end

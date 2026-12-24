@@ -230,7 +230,7 @@ function PersonDecisions({
 
 function PassageSource({ note }: { note: CharacterPassage }) {
   const read = useAppStore((s) => s.openReading);
-  const location = new TextLocation(note.chapter_id, note.source_hash, note.name, note.ordinal);
+  const location = TextLocation.passage(note);
   return (
     <div className={styles.entry}>
       <div className={styles.muted}>{COMMON.positionedTitle(note.position_label, note.title)}</div>
@@ -238,6 +238,12 @@ function PassageSource({ note }: { note: CharacterPassage }) {
       <details>
         <summary>{copy.source}</summary>
         <blockquote>{note.quote}</blockquote>
+        {note.anchor_quote && (
+          <>
+            <div className={styles.muted}>{copy.nameSource}</div>
+            <blockquote>{note.anchor_quote}</blockquote>
+          </>
+        )}
         <Button size="sm" onClick={() => read(note.chapter_id, location)}>
           {copy.read}
         </Button>

@@ -163,7 +163,8 @@ export const CharacterPassageSchema = z.object({
   quote: z.string().min(1),
   chapter_id: z.string().min(1),
   source_hash: z.string().min(1),
-  ordinal: z.number().int().nonnegative(),
+  quote_ordinal: z.number().int().nonnegative(),
+  anchor_quote: z.string().min(1).optional(),
   title: z.string(),
   position_label: z.string(),
 });

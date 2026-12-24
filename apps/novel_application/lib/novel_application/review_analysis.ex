@@ -25,16 +25,17 @@ defmodule NovelApplication.ReviewAnalysis do
   defp output(:chapter) do
     properties =
       CharacterPassageTool.spec().input_schema["properties"]
-      |> Map.take(~w(name event segment_ref))
+      |> Map.take(~w(name event segment_ref name_ref))
 
     %{
       "passages" => %{
         "type" => "array",
-        "description" => "从刚读到的正文挑选有助于以后创作的人物言行。每条须有段落原字，找不到则返回空数组。",
+        "description" =>
+          "从刚读到的正文挑选有助于以后创作的人物言行。按上下文辨明所指，名称不在言行段时给同页实际名称依据段。不能凭同名或邻近推断，缺乏依据不提交确定归属。无可整理内容返回空数组。",
         "items" => %{
           "type" => "object",
           "properties" => properties,
-          "required" => Map.keys(properties),
+          "required" => ~w(name event segment_ref),
           "additionalProperties" => false
         }
       }
@@ -196,7 +197,7 @@ defmodule NovelApplication.ReviewAnalysis do
 
     verified =
       for note <- notes,
-          is_map(note) and map_size(note) == 3,
+          is_map(note) and map_size(note) in [3, 4],
           {:ok, result} <- [
             CharacterPassageTool.select(
               Map.put(note, "observation_ref", Observation.identity(read)),

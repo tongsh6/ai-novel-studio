@@ -51,7 +51,7 @@ describe("人物选段", () => {
       title: "潮线",
       position_label: "第1章",
       ref: "passage:1",
-      ordinal: 2,
+      quote_ordinal: 2,
     };
     const other = {
       ...note,
@@ -128,6 +128,41 @@ describe("从原文命中定位", () => {
     expect(
       new TextLocation("a", "h", "沈砚", 1).resolve({ ...body, content: "沈砚沈砚" }),
     ).toMatchObject({ before: "沈砚", match: "沈砚", after: "" });
+  });
+  it("语义归属的言行段不含姓名时，仍定位同版本的准确原句", () => {
+    const chapter = { ...body, content: "柳娘走进院子。\n她锁了门。\n阿禾望向远处。\n她锁了门。" };
+    const note = {
+      ref: "passage:1",
+      name: "阿禾",
+      event: "阿禾锁门。",
+      quote: "她锁了门。",
+      anchor_quote: "阿禾望向远处。",
+      chapter_id: "a",
+      source_hash: "h",
+      quote_ordinal: 1,
+      title: "归",
+      position_label: "第一章",
+    };
+    const other = {
+      ...note,
+      ref: "passage:2",
+      name: "柳娘",
+      anchor_quote: "柳娘走进院子。",
+      quote_ordinal: 0,
+    };
+    expect(TextLocation.passage(other).resolve(chapter)).toMatchObject({
+      line: 1,
+      before: "",
+      match: "她锁了门。",
+      after: "",
+    });
+    expect(TextLocation.passage(note).resolve(chapter)).toMatchObject({
+      line: 3,
+      before: "",
+      match: "她锁了门。",
+      after: "",
+    });
+    expect(TextLocation.passage(note).resolve({ ...chapter, source_hash: "new" })).toBeNull();
   });
   it("按已查范围解释零命中，后页到达前不能当全书已查完", () => {
     const page: MentionPage = {

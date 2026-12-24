@@ -334,7 +334,7 @@ defmodule NovelApplication.WorkArchiveService do
     data =
       first
       |> Map.take(~w(title position_label))
-      |> Map.put("passages", Enum.map(notes, &Map.take(&1, ~w(name event quote))))
+      |> Map.put("passages", Enum.map(notes, &Map.take(&1, ~w(name event quote anchor_quote))))
 
     fact("chapter:" <> first["chapter_id"], data)
   end

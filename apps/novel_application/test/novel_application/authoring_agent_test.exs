@@ -7870,7 +7870,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelApplication.WorkReview
 
     assert {:ok, %{"chapter_id" => id}} =
-             adopt_fixture(work.id, initial_prose_fixture(work.id, "岸", "沈砚走了。"))
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "岸", "沈砚走了。\n他把旧信收进口袋。"))
 
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
     Queue.resume()
@@ -7894,7 +7894,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             id: "save",
             arguments: %{
               "passages" => [
-                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t2"}
+                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"}
               ]
             }
           }
@@ -7921,7 +7921,19 @@ defmodule NovelApplication.AuthoringAgentTest do
             arguments: %{
               "passages" => [
                 %{"name" => "沈砚", "event" => "沈砚走了。", "segment_ref" => "t1"},
-                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t2"},
+                %{
+                  "name" => "沈砚",
+                  "event" => "他把旧信收进口袋。",
+                  "segment_ref" => "t2",
+                  "name_ref" => "t1"
+                },
+                %{
+                  "name" => "沈砚",
+                  "event" => "未读姓名依据。",
+                  "segment_ref" => "t2",
+                  "name_ref" => "t3"
+                },
+                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"},
                 %{"name" => "阿禾", "event" => "她离开了。", "segment_ref" => "t1"}
               ]
             }
@@ -7936,8 +7948,16 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, [:updated]} =
              WorkReview.run(retry, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
 
-    assert {:ok, [%{"name" => "沈砚", "quote" => "沈砚走了。", "event" => "沈砚走了。"}]} =
-             WorkArchiveService.character_passages(work.id)
+    assert {:ok, notes} = WorkArchiveService.character_passages(work.id)
+    assert length(notes) == 2
+    assert Enum.any?(notes, &(&1["name"] == "沈砚" and &1["quote"] == "沈砚走了。"))
+
+    assert Enum.any?(
+             notes,
+             &(&1["name"] == "沈砚" and &1["quote"] == "他把旧信收进口袋。" and &1["anchor_quote"] == "沈砚走了。")
+           )
+
+    assert WorkArchiveService.characters(work.id) == []
 
     refute Queue.next_time()
     refute Queue.claim()

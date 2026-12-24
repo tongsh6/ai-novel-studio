@@ -84,6 +84,9 @@ export class TextLocation {
     this.term = term;
     this.ordinal = ordinal;
   }
+  static passage(note: CharacterPassage) {
+    return new TextLocation(note.chapter_id, note.source_hash, note.quote, note.quote_ordinal);
+  }
   static first(hit: MentionHit, term: string) {
     return new TextLocation(hit.chapter_id, hit.source_hash, term, 0);
   }
