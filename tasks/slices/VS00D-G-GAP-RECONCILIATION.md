@@ -3648,3 +3648,22 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 **续接点：** 初始作品仍未命名、revision 1、人物/规则/章节/正式稿均0；当前独立交付不等于正式作品。保留真实会话历史（39条 canonical，11条 interactions，最后一轮 cancelled）。下一次复用这一本作品，先通过正常作品资料/明确确认途径完成准确初始设定，按作者可理解的自然语言分小段输入世界规则、人物和势力设定，严格保留原始素材，不填未确认剧情；接续第一章创作。不要照搬旧稿，也不为临时试写引入冗余实体。后续需实际可交互的 Mac 桌面。本轮 Mac 切到其他应用/显示空间，WebCodex 已不能列出小说窗口（未推测原因），不干扰其他应用。停止本轮已知 owner 14488；4657/5768释放、原 Splash8000/PID5327 保留，唯一 Dev quick_check=ok/FK空、无WAL/SHM/journal。未建临时库/工作树/包，未修改生产代码，未生成第一章。
 
 **23:32 作者裁决：** 当前交互没有问题；把“连载平台”误解为“连载形态”属于本地模型语义理解错误。应用按实际来源、授权和题目绑定拒绝非法写入，随后以自然问答继续，符合 Agent 应用多轮协作原则。本次观察不登记应用缺陷，不改 Prompt/工具/权限机制、不针对 Splash 做特判，也不把正常追问当成错误。保留原始失败与后续作者纠正的真实记录，继续原始设定登记和第一章创作；只有发现独立的实际应用问题才按原责任处理。
+
+<a id="p1-tianlong-request-chain-20261224"></a>
+
+### 2026-12-24 23:36 请求—模型—应用处理逐次只读复核
+
+依据实际 Dev 正常运行日志 `log/llm-calls/dev/2026-12-24.jsonl`、`log/app/dev/2026-12-24.jsonl` 和原作品/会话 canonical 记录，按 run_my1pp7pl_3、provider_call_ref、tool_call_id 逐一对照。第一条实际作者输入478字符，第二条71字符；**14次请求全部 HTTP200、Splash local/Q5-PLE8、tool_calls 完整结束，14个原始响应参数与 canonical 解析参数相等，前13个实际工具回执均在下一真实请求中供应一次。** 两条作者原话分别在应当出现的全部真实请求中逐字完整；模型累计请求耗时77,847ms（非完整作者墙钟时长）。39条 canonical、14工具调用/14回执；两次真实作者输入均已持久化。
+
+| 实际请求 | 模型选择与参数 | 应用真实处理 |
+|---|---|---|
+| 1 | register_author_content，正确引用原消息及主要字段，但 serial_form=起点中文网、title带书名号 | 按模型指定的字段选原消息字节，合法交付原件 art_my1ppmf4_h，未写正式作品。serial_form 实际工具声明为连载形态，string；并无 platform 字段，不是请求映射过程把平台改成形态。 |
+| 2 | apply_author_answer(accept)，同一原消息478字符，但主题里的中文弯双引号被模型改成英文双引号（精确差异仅两字符） | author_source_required；AuthorQuestionTool.apply_answer 的 start/steer 路径在入事务前核 decision_quote 与真实作者原话完全相同，拒绝不合格来源。 |
+| 3–4 | 读回同一原件后再次 apply_author_answer，原话仅69字符、遗漏后409字符 | 原件读回成功；仍 author_source_required。没有原文丢失，重读不能使截断原话满足授权。 |
+| 5–6 | ask_author(mode=register) 附原稿并问现在确认还是稍后，随后 wait_for_author | 第5次请求已真实提供 confirmation_mode=each/choose_one 及对应说明，但模型选择普通问题。原题实际 options=[]，只是讨论/答复，不绑定正式写入效果；真实等待。 |
+| 7–8 | 作者答71字符纠正题名/平台后，模型 propose_work_profile 仅交题名及 serial_form=暂未决定；再对新稿 apply_author_answer，此次原话逐字一致 | 新稿 art_my1pqhsw_2m 成功交付；正式执行 question_effect_not_offered。不是原话不匹配，而是原普通题没有给该新稿合法正式效果。AdoptionRepository.apply_question_answer 核原题 options 对应 target_ref/action_type，缺失回滚。 |
+| 9–10 | 读新稿、读正式 profile | 实际回读成功，作品仍未命名。没有把交付冒充正式写入。 |
+| 11–13 | 尝试跨两条原话逐字段登记，参数 source_fields 内附不允许的 source_ref；纠正后只登记题名及“暂未决定”形成第三稿，再以原普通题答复直接采用 | 首次 invalid_tool_arguments 精确返回两个 additionalProperties 路径；第三稿 art_my1pr0a5_4c 交付成功，随后的原题写入仍 question_effect_not_offered。 |
+| 14 | propose_work_profile(request_confirmation=true, after_answer=continue)，完整主要概况，但自行填四个“暂未决定”字符串（serial_form/style_summary/synopsis/tone_preference） | 真正通过随稿确认产生第4稿 art_my1prbc4_52、原生显示确认/修改后确认/舍弃/继续讨论，未写正式作品。这时由本轮操作者主动停止（非应用异常退出），题和运行按真实 cancelled 收口。 |
+
+**结果边界：** 5次工具拒绝（2次原话来源、2次原普通题未绑定效果、1次参数形状）、4份交付、2道题（普通题 answered、正式确认题 cancelled）、0次正式写入。Dev 作品仍为未命名 revision1，0人物/世界规则/卷章/正式draft；没有模型最终自然语言宣称已经写入，最终停止提示属于应用真实运行状态。检查 AgentTools 路由、AuthorContentTool.prepare/原文字节提取、WorkProfile 字符串领域值、AuthorQuestionTool.apply_answer、AdoptionRepository.apply_question_answer 的实际提交路径，与收到的原始回执一致。应用不做文学/语义字段映射判断，原消息中平台与形式是两种概念；无独立平台字段如将来有实际产品需求应另核承接，不因一例新增字段/词表/模型补丁。当前实际交互符合作者23:32裁决：安全拒绝、普通问答接续、真正正式确认均正确，模型错误选择与复制造成返工。未发现数据丢失、工具投影遗漏、错误正式写入或运行异常的证据。本次不改变应用、不新建库、不实跑模型、不再重复原流程；正常作者纠正或另以简洁委托继续。作者要求先核查，已暂停原计划的自动续接，等待核查结论后再继续当前同一作品。
