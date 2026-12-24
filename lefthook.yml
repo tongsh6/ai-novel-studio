@@ -2,3 +2,5 @@ pre-commit:
   commands:
     staged-diff:
       run: git diff --cached --check
+    resource-admission:
+      run: bash -c 'if command -v python3 >/dev/null 2>&1; then python3 scripts/resources.py check; else python scripts/resources.py check; fi'

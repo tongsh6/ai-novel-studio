@@ -2,6 +2,12 @@ defmodule AiNovelStudio.MixProject do
   use Mix.Project
 
   def project do
+    # Native Mix commands must not allocate an alternate environment by override.
+    for name <- ["MIX_BUILD_PATH", "MIX_DEPS_PATH"],
+        System.get_env(name) not in [nil, ""] do
+      Mix.raise("#{name} must be unset; use the existing project build paths")
+    end
+
     [
       apps_path: "apps",
       elixir: "~> 1.19",

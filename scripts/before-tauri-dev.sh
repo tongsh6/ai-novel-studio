@@ -24,6 +24,13 @@ set -a
 source "$PROJECT_ROOT/frontend/.env" 2>/dev/null || true
 set +a
 
+# Refuse split build paths and invalid evidence before launching services.
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$PROJECT_ROOT/scripts/resources.py" check
+else
+  python "$PROJECT_ROOT/scripts/resources.py" check
+fi
+
 if [[ -n "$REQUESTED_VITE_DEV_PORT_SET" ]]; then
   export VITE_DEV_PORT="$REQUESTED_VITE_DEV_PORT"
 else
