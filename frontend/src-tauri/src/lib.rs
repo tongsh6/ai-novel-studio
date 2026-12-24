@@ -824,7 +824,28 @@ const SIDECAR_PORT: &str = "4658";
 
 struct SidecarChild {
     closing: AtomicBool,
-    owner: Mutex<Option<OwnedProcess>>,
+    owner: Mutex<Option<SidecarRuntime>>,
+}
+
+struct SidecarRuntime {
+    process: OwnedProcess,
+    // Same application data root and fixed port: lock is held through child exit.
+    _lock: std::fs::File,
+}
+
+fn acquire_sidecar_lock(data_root: &Path) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(data_root)
+        .map_err(|error| format!("failed to create application data directory: {error}"))?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_root.join("sidecar.lock"))
+        .map_err(|error| format!("failed to open sidecar owner lock: {error}"))?;
+    file.try_lock()
+        .map_err(|error| format!("sidecar owner lock unavailable: {error}"))?;
+    Ok(file)
 }
 
 // 桌面启动状态：author-visible 失败分类只暴露有限状态词，不把原始错误/路径塞进 UI。
@@ -869,14 +890,31 @@ fn sidecar_bin_path(install_dir: &Path) -> PathBuf {
     }
 }
 
-// 首启把 release tarball 从只读 resource 目录解包到可写数据目录（按版本隔离，
-// 升级自动重解），返回安装目录；已安装则直接复用。tar 保留权限与可执行位。
-//
-// CP1（SU04 生命周期）：安装完成以 `.install-complete` marker 为准，且 bin 必须同时
-// 存在才复用；失败即时回收 staging，成功后才原子替换正式目录，避免半解包
-// 被下一次启动误判为已安装或无 owner 残留。
-fn sidecar_install_complete(install_dir: &Path) -> bool {
-    install_dir.join(".install-complete").is_file() && sidecar_bin_path(install_dir).exists()
+// Only an installed copy matching the actual bundled archive may be reused.
+// Use one install directory per profile, not one directory per version/hash.
+fn sidecar_archive_digest(archive: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(archive)
+        .map_err(|error| format!("failed to open sidecar archive: {error}"))?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("failed to hash sidecar archive: {error}"))?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn sidecar_install_complete(install_dir: &Path, digest: &str) -> bool {
+    sidecar_bin_path(install_dir).is_file()
+        && std::fs::read_to_string(install_dir.join(".install-complete"))
+            .is_ok_and(|marker| marker == digest)
 }
 
 fn ensure_sidecar_installed(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -885,13 +923,7 @@ fn ensure_sidecar_installed(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .resource_dir()
         .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
 
-    let install_dir = profiled_data_dir(app)?
-        .join("runtime")
-        .join(format!("sidecar-{}", env!("CARGO_PKG_VERSION")));
-
-    if sidecar_install_complete(&install_dir) {
-        return Ok(install_dir);
-    }
+    let install_dir = profiled_data_dir(app)?.join("runtime").join("sidecar");
 
     // Tauri 资源放置位置随映射写法不同（Resources/ 或 Resources/resources/），两处都探。
     let archive = ["sidecar.tar.gz", "resources/sidecar.tar.gz"]
@@ -910,8 +942,8 @@ fn ensure_sidecar_installed(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn install_sidecar_archive(archive: &Path, install_dir: &Path) -> Result<(), String> {
-    let staging_dir =
-        install_dir.with_file_name(format!("sidecar-{}.staging", env!("CARGO_PKG_VERSION")));
+    let digest = sidecar_archive_digest(archive)?;
+    let staging_dir = install_dir.with_file_name("sidecar.staging");
 
     let remove_owned_dir = |dir: &Path| match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
@@ -919,8 +951,11 @@ fn install_sidecar_archive(archive: &Path, install_dir: &Path) -> Result<(), Str
         Err(error) => Err(format!("failed to remove {}: {error}", dir.display())),
     };
 
-    // 同版本 staging 是唯一安装临时资源；重启可回收上次硬退出残留。
+    // The caller holds the runtime lock. Reclaim abandoned staging even on reuse.
     remove_owned_dir(&staging_dir)?;
+    if sidecar_install_complete(install_dir, &digest) {
+        return Ok(());
+    }
     let result = (|| {
         std::fs::create_dir_all(&staging_dir)
             .map_err(|error| format!("failed to create {}: {error}", staging_dir.display()))?;
@@ -940,11 +975,8 @@ fn install_sidecar_archive(archive: &Path, install_dir: &Path) -> Result<(), Str
         }
 
         // 在临时目录完成 marker 后才替换正式目录；失败不会留下可被复用的半成品。
-        std::fs::write(
-            staging_dir.join(".install-complete"),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .map_err(|error| format!("failed to write sidecar install marker: {error}"))?;
+        std::fs::write(staging_dir.join(".install-complete"), &digest)
+            .map_err(|error| format!("failed to write sidecar install marker: {error}"))?;
         remove_owned_dir(install_dir)?;
         std::fs::rename(&staging_dir, install_dir).map_err(|error| {
             format!(
@@ -1029,6 +1061,17 @@ fn ensure_user_database(app: &tauri::AppHandle, data_dir: &Path) -> Result<(), S
 }
 
 fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
+    // Reject a duplicate before creating data, truncating logs or replacing runtime files.
+    let port: u16 = SIDECAR_PORT.parse().expect("valid sidecar port");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok() {
+        return Err(format!("sidecar port {port} is already occupied"));
+    }
+    let data_root = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("failed to resolve application data directory: {error}"))?;
+    let runtime_lock = acquire_sidecar_lock(&data_root)?;
     let data_dir = profiled_data_dir(app)?;
     ensure_user_database(app, &data_dir)?;
     let install_dir = ensure_sidecar_installed(app)?;
@@ -1056,12 +1099,6 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
     // 本机单实例 sidecar，不需要 Erlang 分布式 / epmd。
     // cwd 设为可写数据目录：GUI（LaunchServices）启动时 cwd 是只读的 "/"，
     // 任何 cwd 相对路径写入都会 erofs 崩溃。
-    let port: u16 = SIDECAR_PORT.parse().expect("valid sidecar port");
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok() {
-        return Err(format!("sidecar port {port} is already occupied"));
-    }
-
     // Register the owned process before waiting for readiness. A window closed
     // during startup must not leave the just-spawned backend outside ownership.
     let state = app.state::<SidecarChild>();
@@ -1098,7 +1135,10 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
                 }
             })
             .map_err(|error| format!("failed to spawn owned sidecar: {error}"))?;
-        *slot = Some(child);
+        *slot = Some(SidecarRuntime {
+            process: child,
+            _lock: runtime_lock,
+        });
     }
 
     let ready = wait_for_sidecar_port(port, std::time::Duration::from_secs(15));
@@ -1110,6 +1150,7 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         .as_mut()
         .ok_or_else(|| "sidecar owner disappeared".to_string())?;
     let exited = child
+        .process
         .try_wait()
         .map_err(|error| error.to_string())?
         .is_some();
@@ -1121,7 +1162,7 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
     } else {
         ready.unwrap_err()
     };
-    match child.stop() {
+    match child.process.stop() {
         Ok(()) => {
             slot.take();
             Err(failure)
@@ -1159,7 +1200,7 @@ fn shutdown_sidecar(app: &tauri::AppHandle) {
         state.closing.store(true, Ordering::Release);
         if let Ok(mut guard) = state.owner.lock() {
             if let Some(child) = guard.as_mut() {
-                match child.stop() {
+                match child.process.stop() {
                     Ok(()) => {
                         guard.take();
                     }
@@ -1532,21 +1573,21 @@ mod tests {
         let guard = TempDir::new("sidecar-install-test");
         let dir = guard.path();
         std::fs::create_dir_all(dir.join("bin")).expect("mkdir");
-        assert!(!super::sidecar_install_complete(dir));
+        assert!(!super::sidecar_install_complete(dir, "test"));
 
         std::fs::write(super::sidecar_bin_path(dir), b"#!/bin/sh\n").expect("write bin");
-        assert!(!super::sidecar_install_complete(dir));
+        assert!(!super::sidecar_install_complete(dir, "test"));
 
         std::fs::write(dir.join(".install-complete"), "test").expect("write marker");
-        assert!(super::sidecar_install_complete(dir));
+        assert!(super::sidecar_install_complete(dir, "test"));
     }
 
     #[test]
     fn sidecar_install_reclaims_failed_stage_and_activates_complete_archive() {
         let guard = TempDir::new("sidecar-install-lifecycle");
         let dir = guard.path();
-        let install = dir.join(format!("sidecar-{}", env!("CARGO_PKG_VERSION")));
-        let stage = dir.join(format!("sidecar-{}.staging", env!("CARGO_PKG_VERSION")));
+        let install = dir.join("sidecar");
+        let stage = dir.join("sidecar.staging");
         let archive = dir.join("sidecar.tar.gz");
         let source = dir.join("source");
         std::fs::create_dir_all(&source).unwrap();
@@ -1579,8 +1620,43 @@ mod tests {
         std::fs::write(super::sidecar_bin_path(&source), "sidecar").unwrap();
         pack();
         super::install_sidecar_archive(&archive, &install).unwrap();
-        assert!(super::sidecar_install_complete(&install));
+        let first_digest = super::sidecar_archive_digest(&archive).unwrap();
+        assert!(super::sidecar_install_complete(&install, &first_digest));
         assert!(!stage.exists());
+
+        // Same archive is not extracted again; a changed archive with the same
+        // application version replaces the one fixed installation directory.
+        std::fs::write(install.join("reuse-sentinel"), "do not re-extract").unwrap();
+        super::install_sidecar_archive(&archive, &install).unwrap();
+        assert!(install.join("reuse-sentinel").is_file());
+        std::fs::write(super::sidecar_bin_path(&source), "new sidecar").unwrap();
+        pack();
+        let second_digest = super::sidecar_archive_digest(&archive).unwrap();
+        assert_ne!(first_digest, second_digest);
+        super::install_sidecar_archive(&archive, &install).unwrap();
+        assert!(super::sidecar_install_complete(&install, &second_digest));
+        assert!(!install.join("reuse-sentinel").exists());
+        assert_eq!(
+            std::fs::read_to_string(super::sidecar_bin_path(&install)).unwrap(),
+            "new sidecar"
+        );
+        assert!(!stage.exists());
+
+        std::fs::write(&archive, "broken update").unwrap();
+        assert!(super::install_sidecar_archive(&archive, &install).is_err());
+        assert!(super::sidecar_install_complete(&install, &second_digest));
+        assert!(!stage.exists());
+    }
+
+    #[test]
+    fn sidecar_runtime_has_one_os_lock_owner() {
+        let guard = TempDir::new("sidecar-owner-lock");
+        let root = guard.path();
+        let owner = super::acquire_sidecar_lock(root).unwrap();
+        assert!(super::acquire_sidecar_lock(root).is_err());
+        drop(owner);
+        super::acquire_sidecar_lock(root).unwrap();
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
     }
 
     #[test]
