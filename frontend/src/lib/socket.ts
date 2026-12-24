@@ -26,7 +26,6 @@ import {
   type ChapterContent,
   type WorkProfile,
   type WorkStats,
-  type AgentRunState,
   type QuestionSkip,
   WorkDecisionsReplySchema,
   WorkDecisionMutationSchema,
@@ -89,7 +88,6 @@ export function ping(channel: Channel, payload: Record<string, unknown>): Promis
 export interface SendMessageResult {
   action_status?: string;
   received: boolean;
-  agent_run_state?: AgentRunState | null;
   turn_id?: string;
   run_id?: string;
   goal_version?: number;
@@ -282,7 +280,6 @@ export async function sendMessage(
     session_id: sessionId,
     turn_id: turnId,
     created_at: new Date().toISOString(),
-    run_mode: "bounded",
   });
   return submitMessage(channel, message, draft);
 }

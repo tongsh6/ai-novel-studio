@@ -660,7 +660,6 @@ export const UserMessageSubmissionSchema = z
     session_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
     text: z.string().min(1),
     created_at: z.string(),
-    run_mode: z.literal("bounded").optional(),
     material: MaterialReferenceSchema.optional(),
     command: z.enum(["steer", "author_choice"]).optional(),
     run_id: z.string().min(1).optional(),

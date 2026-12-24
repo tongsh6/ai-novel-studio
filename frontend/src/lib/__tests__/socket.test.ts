@@ -185,7 +185,6 @@ describe("socket client", () => {
       turn_id: "first",
       created_at: "then",
       text: "车票呢？",
-      run_mode: "bounded",
     };
     const invoke = vi.fn((cmd: string) => (cmd === "list_user_messages" ? [pending] : undefined));
     vi.resetModules();

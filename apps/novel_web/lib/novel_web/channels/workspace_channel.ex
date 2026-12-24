@@ -171,8 +171,7 @@ defmodule NovelWeb.WorkspaceChannel do
         %{
           received: true,
           turn_id: res.turn_id,
-          run_id: res.run_id,
-          agent_run_state: res.agent_run_state
+          run_id: res.run_id
         }}, socket}
     else
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
@@ -260,8 +259,7 @@ defmodule NovelWeb.WorkspaceChannel do
                   received: true,
                   turn_id: Map.get(payload, "turn_id"),
                   run_id: res.run_id,
-                  goal_version: res.goal_version,
-                  agent_run_state: res.agent_run_state
+                  goal_version: res.goal_version
                 }}, socket}
 
             {:error, reason} ->
@@ -494,8 +492,7 @@ defmodule NovelWeb.WorkspaceChannel do
           received: true,
           action_status: Map.get(res, :action_status, "answered"),
           turn_id: turn_id,
-          run_id: res.run_id,
-          agent_run_state: res.agent_run_state
+          run_id: res.run_id
         }}, socket}
     else
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}

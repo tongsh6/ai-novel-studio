@@ -323,23 +323,31 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_reply(
       ref,
       :ok,
-      %{received: true, agent_run_state: %{"runtime_live" => true} = live} = ack
+      %{received: true, run_id: acknowledged_run} = ack
     )
 
     refute Map.has_key?(ack, :runtime_live)
     refute Map.has_key?(ack, :run_mode)
-    refute Map.has_key?(live, "workspace_id")
-    refute Map.has_key?(live, "run_mode")
+    refute Map.has_key?(ack, :agent_run_state)
     assert_receive {:actual_target, 1, first_target, old_worker}, 5_000
 
     assert_push(
       "agent_runtime",
       %{
         kind: "state",
-        state: %{"run_id" => run_id, "goal" => %{"version" => 1, "target" => ^first_target}}
+        state:
+          %{
+            "run_id" => run_id,
+            "runtime_live" => true,
+            "goal" => %{"version" => 1, "target" => ^first_target}
+          } = live
       },
       2_000
     )
+
+    assert acknowledged_run == run_id
+    refute Map.has_key?(live, "workspace_id")
+    refute Map.has_key?(live, "run_mode")
 
     {:ok, _, restored} =
       subscribe_and_join(
@@ -372,12 +380,21 @@ defmodule NovelWeb.WorkspaceChannelTest do
       :ok,
       %{
         run_id: ^run_id,
-        goal_version: 2,
-        agent_run_state: %{"goal" => %{"version" => 2, "target" => nil}}
+        goal_version: 2
       } = steered
     )
 
     refute Map.has_key?(steered, :resolved_run_id)
+    refute Map.has_key?(steered, :agent_run_state)
+
+    assert_push(
+      "agent_runtime",
+      %{
+        kind: "state",
+        state: %{"run_id" => ^run_id, "goal" => %{"version" => 2, "target" => nil}}
+      },
+      2_000
+    )
 
     send(old_worker, :proceed)
 
