@@ -40,6 +40,5 @@ defmodule NovelWeb.Router do
     )
 
     get("/works/:work_id/sessions/:id", WorkSessionsController, :show)
-    get("/works/:id", WorksController, :show)
   end
 end

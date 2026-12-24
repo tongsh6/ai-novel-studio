@@ -82,8 +82,7 @@ defmodule NovelWeb.WorksControllerTest do
     conn = get(build_conn(), "/api/works")
     assert json_response(conn, 200)["works"] |> Enum.map(& &1["id"]) == before_ids
 
-    conn = get(build_conn(), "/api/works/#{work.id}")
-    assert json_response(conn, 200)["work"]["status"] == "DISCARDED"
+    assert WorkService.get(work.id).status == "DISCARDED"
   end
 
   test "POST /api/works/:id/discard reports not found and revision conflict", %{conn: conn} do

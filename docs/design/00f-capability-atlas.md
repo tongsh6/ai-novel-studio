@@ -29,7 +29,7 @@
 |---|---|
 | 健康 | `GET /health` |
 | Provider | `GET /api/provider/health`、`/options`；`POST /models`、`/test`；`PUT /config` |
-| 作品 | `GET/POST /api/works`、`POST /api/works/ensure-initial`、`PATCH /api/works/:id`、`POST /api/works/:id/discard`、`GET /api/works/:id` |
+| 作品 | `GET/POST /api/works`、`POST /api/works/ensure-initial`、`PATCH /api/works/:id`、`POST /api/works/:id/discard` |
 | 会话 | `GET /api/works/:work_id/sessions/resume`、`GET /api/works/:work_id/sessions`、`GET /api/works/:work_id/sessions/search_hits`、`POST /api/works/:work_id/sessions`、`POST /api/works/:work_id/sessions/:id/archive`、`GET /api/works/:work_id/sessions/:session_id/transcript`、`GET /api/works/:work_id/sessions/:id` |
 | 系统 | `POST /api/system/shutdown` |
 

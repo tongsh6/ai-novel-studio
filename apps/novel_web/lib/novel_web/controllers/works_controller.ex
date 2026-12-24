@@ -103,19 +103,6 @@ defmodule NovelWeb.WorksController do
     end
   end
 
-  @doc "GET /api/works/:id — fetch a single work."
-  def show(conn, %{"id" => id}) do
-    case WorkService.get(id) do
-      nil ->
-        conn
-        |> put_status(:not_found)
-        |> json(%{error: "work_not_found", id: id})
-
-      work ->
-        json(conn, %{work: serialize(work)})
-    end
-  end
-
   defp serialize(work) do
     %{
       id: work.id,

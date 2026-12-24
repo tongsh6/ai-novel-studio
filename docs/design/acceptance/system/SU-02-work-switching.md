@@ -47,6 +47,8 @@
 | 契约 / 实现 | 用途 | 当前证据判断 |
 |---|---|---|
 | `NovelApplication.WorkService` | Work list/create/get/mark_opened 用例层 | 已实现并有 application 测试 |
+> 2026-12-24 Clean：历史验收时存在独立单作品 HTTP GET；当前桌面只消费作品列表、创建、更新与丢弃回执，独立 GET 已退役。Application WorkService.get 仍用于真实会话归属核验，不改写下表历史证据。
+
 | `NovelWeb.WorksController` | `GET /api/works`、`POST /api/works`、`GET /api/works/:id` | 已实现，web 层未直接访问 Repo |
 | Work lifecycle API | `PATCH /api/works/:id` 重命名；`POST /api/works/:id/discard` 安全移出作品 | 已实现，经 `NovelWeb.WorksController` → `NovelApplication.WorkService` → `NovelPersistence.WorkRepo`；重命名使用 `revision` 冲突保护，删除首版采用 `DISCARDED` 安全移出而非物理删除 |
 | `frontend/src/lib/works.ts` | 前端 Work API 客户端、lastOpened 选择逻辑 | 已实现，`pickInitialWorkId` 有单测；Tauri 下 lastOpened 走 app config preference command，浏览器 fallback 才使用 `localStorage`；`lobby` 不会持久化 |
