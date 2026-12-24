@@ -180,3 +180,8 @@ curl -s http://127.0.0.1:4658/api/provider/health    # → {"connected":...}
 ### 2026-12-24 Clean 资源根因专项：失败解包即时回收
 
 `29b3f39a`：移除失败 staging 等下次启动才释放的旧策略；现役 release 安装函数在同版本唯一 staging 执行 tar，缺 bin 或 tar/marker/rename 失败即时回收，成功才激活已有完整 marker 的安装。回收失败实际报错；宿主硬退出仍由同版本下次启动回收。Mac 既有 Rust target 连续26/26，真实坏 tar、缺 bin 和有效 tar 均核查 staging 生命周期，临时测试目录净新增0；未运行真实跨平台打包窗口验收，不关闭 SU04 其他义务。根因主记录见 [B84 资源追踪](B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链)。
+
+
+### 2026-12-24 CI 专用正式打包与实际内容身份
+
+作者确认仅正式版本 Tag 触发 CI，本地不打包；安装/退出专项下载 CI 已发布产物并核对 SHA256SUMS，任务结束回收。普通 Tauri dev 与 Cargo tests 不需 sidecar package resource。`83708a49` 统一 beforeBuild 及 release config，`b6de9a23` 固定每 profile 唯一 runtime/sidecar、实际 archive SHA-256 判断是否复用、OS owner 锁覆盖启动前副作用及进程退出。Mac 27/27，实际无 archive 的开发模式与 Cargo 测试通过；同版本改内容替换、相同内容复用、坏包清理、竞争拒绝验证通过。正式 Tag CI 与跨平台安装未执行，既有 DB 准入保持；其余实际打包应用验收仍待正式版本。详见 [B84 构建收口](B84-web-slow-tests-and-arch-debt.md#2026-12-24-构建准入任务证据与正式发布收口)。

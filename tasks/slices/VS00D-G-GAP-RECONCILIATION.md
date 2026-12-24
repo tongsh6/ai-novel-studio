@@ -3518,3 +3518,6 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 
 
 **第二周期补核（2026-12-24 18:55）**：作者要求不得只删目录，追踪61GiB如何生成并修复。沿既有 [B84 根因专项](B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链) 核实旧完整候选checkout/依赖复制、每代.app/profile及旧整目录归档机制；纠正现行文档的旧入口残留，实际修复 sidecar 失败 staging 生命周期，Rust 26/26两次、无新 scratch/DB/worktree、artifacts 未再生。未新增业务研发任务，Clean 尚未由作者明确结束。
+
+
+**Clean 构建专项（2026-12-24）**：按作者三项裁决实现 [B84 构建准入与证据生命周期](B84-web-slow-tests-and-arch-debt.md#2026-12-24-构建准入任务证据与正式发布收口)，本地只增量开发、正式 Tag CI 打包，artifacts 按任务 owner，sidecar 内容身份及 OS 独占。706/170/27，直接回归和真实开发启动/第二次拒绝/退出通过。旧本地包157.9MiB回收；Dev/LLM 日志未变；无新 DB/worktree/本地包。正式发布仍需作者明确 Tag 及 CI DB 准入，未实际发布。Clean 尚未宣布结束。
