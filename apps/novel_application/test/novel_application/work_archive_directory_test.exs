@@ -160,7 +160,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     source =
       RequestIR.new(%{
         run: run,
-        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
+        system: RequestIR.system_envelope("创作"),
         messages: [],
         tools: AgentTools.specs()
       })
@@ -443,7 +443,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       RequestIR.new(%{
         context_scope: :session,
         run: run,
-        system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: "创作"),
+        system: RequestIR.system_envelope("创作"),
         messages: MessageCoverage.annotate(messages, run),
         tools: AgentTools.specs()
       })
@@ -535,7 +535,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       source =
         RequestIR.new(%{
           run: %{run_id: "run-outline", work_id: snapshot.work_id, goal: %{text: "修改大纲"}},
-          system: RequestIR.system_envelope(instructions: "基于实际材料创作", run_role: "creation_run"),
+          system: RequestIR.system_envelope("基于实际材料创作"),
           messages: [
             RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
             RequestIR.message(:user, :author, [RequestIR.text_block("修改大纲")]),
@@ -635,7 +635,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     ir =
       RequestIR.new(%{
         run: run,
-        system: RequestIR.system_envelope(instructions: "创作", run_role: "authoring_agent"),
+        system: RequestIR.system_envelope("创作"),
         messages: MessageCoverage.annotate(messages, run),
         tools: AgentTools.specs(),
         refs: %{base_refs: [%{ref: "work:work"}], observation_refs: []}

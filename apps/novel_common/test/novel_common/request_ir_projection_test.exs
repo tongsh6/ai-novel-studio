@@ -30,11 +30,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
   defp ir(messages, opts \\ []) do
     RequestIR.new(%{
       run: %{run_id: "run-g1", work_id: "work-1", goal: %{text: "读取作品事实后给出候选"}},
-      system:
-        RequestIR.system_envelope(
-          instructions: "你是创作 run，只在作者授权边界内行动。",
-          run_role: "creation_run"
-        ),
+      system: RequestIR.system_envelope("你是创作 run，只在作者授权边界内行动。"),
       messages: messages,
       tools: Keyword.get(opts, :tools, tools()),
       projection:
@@ -206,6 +202,22 @@ defmodule NovelCommon.RequestIRProjectionTest do
       assert {:error, :unselected_request} = Projection.project(source, target)
       assert {:ok, body} = Projection.project(actual, target)
       assert {:ok, ^body} = Projection.project(actual, target)
+
+      expected = NovelCommon.SystemIdentity.content() <> "\n\n" <> source.system.instructions
+
+      case target do
+        "chat_completions" ->
+          assert [%{role: "system", content: ^expected}] =
+                   Enum.filter(body.messages, &(&1.role == "system"))
+
+        "anthropic_messages" ->
+          assert [%{type: "text", text: ^expected}] = body.system
+          refute Enum.any?(body.messages, &(&1.role == "system"))
+
+        "responses_api" ->
+          assert body.instructions == expected
+          refute Enum.any?(body.input, &(Map.get(&1, :role) == "system"))
+      end
     end
 
     assert source.supply == nil

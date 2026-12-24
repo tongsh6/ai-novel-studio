@@ -54,7 +54,7 @@ novel_agent / novel_application / novel_persistence / novel_web → novel_common
   唯一派生边界（adapter 可证声明 → 按实际 route 派生能力、缺失判定、finite_mode 覆盖
   校验与作者安全拒绝文案）。VS-00L §6.4/§16.15。
 - [request_ir/system_envelope.ex](lib/novel_common/request_ir/system_envelope.ex)：canonical
-  system 事实边界（身份 + run 角色规则/输出协议 + 版本引用）与稳定 system 前缀
+  唯一 system 事实边界（当前产品身份 + 调用方显式任务指令；不从历史或旧角色推导指令）与稳定前缀
   `system_text/1`。VS-00L §3.2/§19.1。
 - [request_ir/compaction.ex](lib/novel_common/request_ir/compaction.ex)：显式压缩视图派生
   （闭合工具组与精确消息覆盖共用唯一入口；原始消息永不删除）。VS-00L §16.2/§16.2.1。

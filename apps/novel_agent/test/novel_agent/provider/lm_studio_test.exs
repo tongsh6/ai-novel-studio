@@ -13,8 +13,6 @@ defmodule NovelAgent.Provider.LMStudioTest do
   defp ir(messages) when is_list(messages),
     do: TestRequestIR.ir(Enum.map(messages, &canonical_message/1))
 
-  defp canonical_message(%{role: "system", content: content}), do: TestRequestIR.system(content)
-
   defp canonical_message(%{role: "assistant", content: content}),
     do: TestRequestIR.assistant(content)
 

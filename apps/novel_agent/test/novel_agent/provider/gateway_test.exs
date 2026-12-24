@@ -83,8 +83,6 @@ defmodule NovelAgent.Provider.GatewayTest do
     TestRequestIR.ir(Enum.map(messages, &canonical_message/1))
   end
 
-  defp canonical_message(%{role: "system", content: content}), do: TestRequestIR.system(content)
-
   defp canonical_message(%{role: "assistant", content: content}),
     do: TestRequestIR.assistant(content)
 

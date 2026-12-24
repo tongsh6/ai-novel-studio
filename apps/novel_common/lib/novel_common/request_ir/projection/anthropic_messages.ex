@@ -12,13 +12,9 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
 
   @spec project(struct(), keyword()) :: map() | {:error, term()}
   def project(ir, _opts \\ []) do
-    {system_messages, messages} =
-      ir.messages
-      |> Enum.split_with(&(&1.role == "system"))
-
-    with {:ok, messages} <- prepare_messages(messages) do
+    with {:ok, messages} <- prepare_messages(ir.messages) do
       %{
-        system: system_blocks(system_messages, ir.system),
+        system: [%{type: "text", text: RequestIR.SystemEnvelope.system_text(ir.system)}],
         # 不合并相邻 role；来源标识仅编码已选作者消息的既有地址，原文仍独立。
         messages:
           Enum.flat_map(messages, fn message ->
@@ -34,20 +30,6 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
       |> put_tools(Enum.map(ir.tools, &tool_schema/1))
       |> put_tool_choice(RequestIR.Tools.tool_choice(ir))
     end
-  end
-
-  # canonical system 消息属于顶层权限通道：与稳定身份前缀按原顺序拼接，
-  # 不降级为 user，也不改变 messages 的顺序或工具交换。
-  defp system_blocks(system_messages, system) do
-    text =
-      [
-        RequestIR.SystemEnvelope.system_text(system)
-        | Enum.map(system_messages, &Content.text_of(&1.blocks))
-      ]
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.join("\n\n")
-
-    [%{type: "text", text: text}]
   end
 
   defp put_tools(body, []), do: body

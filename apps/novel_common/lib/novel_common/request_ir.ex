@@ -88,15 +88,11 @@ defmodule NovelCommon.RequestIR do
   def supplied_messages(%__MODULE__{supply: %{}, messages: messages}), do: messages
 
   @doc """
-  canonical system envelope（VS-00L §3.2/§4）。
-
-  产品身份只由 `SystemIdentity` 单一真源派生；调用方提供本次 run 的角色规则
-  （`instructions` 或 `run_role`）与规则/协议版本引用（`constitution_version` /
-  `output_protocol_version` / `output_schema_ref`，值来自各自唯一真源），不能自造
-  身份引用。投影时身份正文、版本引用与角色规则形成稳定 system 前缀（§19.1）。
+  canonical system envelope：产品身份来自 SystemIdentity，调用方明确提供本次任务指令。
+  只在这一入口确定 system 权限，历史内容不得成为第二套 system 消息。
   """
-  @spec system_envelope(keyword()) :: map()
-  defdelegate system_envelope(opts \\ []), to: SystemEnvelope, as: :envelope
+  @spec system_envelope(String.t()) :: map()
+  defdelegate system_envelope(instructions), to: SystemEnvelope, as: :envelope
 
   @doc """
   canonical application_base 声明（VS-00L §3.2）。

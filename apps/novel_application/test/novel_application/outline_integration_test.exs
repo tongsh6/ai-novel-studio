@@ -1083,7 +1083,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       RequestIR.new(%{
         context_scope: :session,
         run: run,
-        system: RequestIR.system_envelope(instructions: "根据实际材料创作", run_role: "authoring_agent"),
+        system: RequestIR.system_envelope("根据实际材料创作"),
         messages: RequestIR.MessageCoverage.annotate(msgs, run),
         tools: AgentTools.specs()
       })
@@ -1277,8 +1277,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
         RequestIR.new(%{
           context_scope: :session,
           run: run,
-          system:
-            RequestIR.system_envelope(instructions: "基于真实材料续写", run_role: "authoring_agent"),
+          system: RequestIR.system_envelope("基于真实材料续写"),
           messages: MessageCoverage.annotate(messages, run),
           tools: AgentTools.specs()
         })

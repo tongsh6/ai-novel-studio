@@ -54,13 +54,6 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
 
   defp preserve_provider_state(projected, _message, _include?), do: projected
 
-  defp project_message(%{role: "system"} = message) do
-    case Content.text_of(message.blocks) do
-      "" -> []
-      text -> [%{role: "system", content: text}]
-    end
-  end
-
   defp project_message(%{role: role} = message)
        when role in ["application_base", "application_notice"] do
     text = Content.text_of(message.blocks)

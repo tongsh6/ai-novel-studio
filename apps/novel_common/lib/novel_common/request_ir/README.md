@@ -6,7 +6,7 @@
 - [content.ex](content.ex) 负责三种协议共用的消息内容、来源和整理文本。压缩和范围核查可以读取这些内容，无需选择模型供应商。
 - [observation.ex](observation.ex)：原生观察块、状态与材料资格、Compaction 后实际可见材料；关联引用不生成材料。旧计划聚合协议已退役，Base 仅由当前实际主动供给取得资格。
 - [scope.ex](scope.ex)：Scope 纯结构、事实来源和版本绑定，追加当前范围。
-- [system_envelope.ex](system_envelope.ex)：产品身份与角色规则的稳定 system 信封。
+- [system_envelope.ex](system_envelope.ex)：产品身份与本次明确指令的唯一 system 信封，canonical 历史不承载 system 权限。
 - [tools.ex](tools.ex)：目录和当前工具选择的唯一查询视图。
 - [tool_calls.ex](tool_calls.ex)：真实 adapter 调用的一次 canonical 构造、完整源历史身份占用、实际工具版本及原始参数保真；同一块由 Application 执行并持久化。
 - [compaction.ex](compaction.ex)：精确覆盖、压缩准入和消息可见视图。

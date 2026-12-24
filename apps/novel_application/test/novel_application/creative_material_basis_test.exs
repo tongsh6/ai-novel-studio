@@ -117,7 +117,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       RequestIR.new(%{
         context_scope: :session,
         run: run,
-        system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: "创作"),
+        system: RequestIR.system_envelope("创作"),
         messages: MessageCoverage.annotate(messages, run),
         tools: AgentTools.specs()
       })

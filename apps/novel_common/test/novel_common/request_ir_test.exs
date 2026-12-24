@@ -26,11 +26,7 @@ defmodule NovelCommon.RequestIRTest do
   defp ir(messages, opts \\ []) do
     RequestIR.new(%{
       run: %{run_id: "run-g1", work_id: "work-1", goal: %{text: "读取作品事实后给出候选"}},
-      system:
-        RequestIR.system_envelope(
-          instructions: "你是创作 run，只在作者授权边界内行动。",
-          run_role: "creation_run"
-        ),
+      system: RequestIR.system_envelope("你是创作 run，只在作者授权边界内行动。"),
       messages: messages,
       tools: Keyword.get(opts, :tools, tools()),
       projection:
@@ -320,6 +316,22 @@ defmodule NovelCommon.RequestIRTest do
         assert {:error, :invalid_observation_block} =
                  RequestIR.Transcript.validate(ir(List.replace_at(messages, -1, observation)))
       end
+    end
+
+    test "没有明确本次指令的请求拒绝，不补旧角色提示" do
+      source = ir(g1_messages())
+      source = %{source | system: Map.delete(source.system, :instructions)}
+
+      assert {:error, {:invalid_system_field, :instructions}} =
+               RequestIR.Transcript.select_supply(source)
+    end
+
+    test "会话历史不能添加第二个 system 权限入口" do
+      source =
+        ir([message(:system, :application, [RequestIR.text_block("旧角色指令")]) | g1_messages()])
+
+      assert {:error, {:invalid_message_role, "system"}} =
+               RequestIR.Transcript.select_supply(source)
     end
 
     test "缺少 system identity_ref 拒绝" do

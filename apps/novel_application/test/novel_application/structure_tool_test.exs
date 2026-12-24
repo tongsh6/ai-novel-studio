@@ -208,7 +208,7 @@ defmodule NovelApplication.StructureToolTest do
           work_id: Keyword.get(opts, :work_id, state.work_id),
           goal: %{text: "结构调整"}
         },
-        system: RequestIR.system_envelope(instructions: "按真实结构操作", run_role: "creation_run"),
+        system: RequestIR.system_envelope("按真实结构操作"),
         messages: [
           RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
           RequestIR.message(:user, :author, [RequestIR.text_block("调整结构")]),

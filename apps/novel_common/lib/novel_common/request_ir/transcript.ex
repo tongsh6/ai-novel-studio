@@ -13,7 +13,7 @@ defmodule NovelCommon.RequestIR.Transcript do
   alias NovelCommon.RequestIR.ToolCalls
   alias NovelCommon.RequestIR.Tools
 
-  @roles ~w(system application_base scope_update user assistant tool checkpoint)
+  @roles ~w(application_base scope_update user assistant tool checkpoint)
   @provenances ~w(product application author model tool_result)
   @block_types ~w(text scope tool_call observation checkpoint)
   @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)

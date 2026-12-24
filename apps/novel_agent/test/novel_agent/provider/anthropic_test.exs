@@ -16,7 +16,6 @@ defmodule NovelAgent.Provider.AnthropicTest do
   defp ir(messages) when is_list(messages),
     do: TestRequestIR.ir(Enum.map(messages, &canonical_message/1))
 
-  defp canonical_message(%{role: "system", content: content}), do: TestRequestIR.system(content)
   defp canonical_message(%{role: "user", content: content}), do: TestRequestIR.author(content)
 
   # complete/4 退役后，仍生产有效的请求投影断言在 execute/5 的流式请求体上验证
@@ -56,7 +55,10 @@ defmodule NovelAgent.Provider.AnthropicTest do
 
       long_system = String.duplicate("规则", 2100)
 
-      prompt = ir([%{role: "system", content: long_system}, %{role: "user", content: "hi"}])
+      prompt =
+        TestRequestIR.ir([TestRequestIR.author("hi")],
+          system: RequestIR.system_envelope(long_system)
+        )
 
       assert {:ok, _} =
                Anthropic.execute(
@@ -225,7 +227,10 @@ defmodule NovelAgent.Provider.AnthropicTest do
         log_fn: nil
       }
 
-      prompt = ir([%{role: "system", content: "系统规则"}, %{role: "user", content: "写一句问候"}])
+      prompt =
+        TestRequestIR.ir([TestRequestIR.author("写一句问候")],
+          system: RequestIR.system_envelope("系统规则")
+        )
 
       assert {:ok, %{events: events, result: result, output: output}} =
                Anthropic.execute(
@@ -550,11 +555,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
 
       RequestIR.new(%{
         run: %{run_id: "run-anthropic", work_id: "work-1"},
-        system:
-          RequestIR.system_envelope(
-            instructions: "你是创作 run，只在作者授权边界内行动。",
-            run_role: "creation_run"
-          ),
+        system: RequestIR.system_envelope("你是创作 run，只在作者授权边界内行动。"),
         messages: [
           RequestIR.message(:application_base, :application, [
             RequestIR.text_block("run goal: 读取角色事实并生成 tentative 候选")

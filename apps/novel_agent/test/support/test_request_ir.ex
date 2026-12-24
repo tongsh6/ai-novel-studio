@@ -5,11 +5,6 @@ defmodule NovelAgent.Test.RequestIRFixture do
 
   @type message :: map()
 
-  @spec system(String.t()) :: message()
-  def system(text) when is_binary(text) do
-    RequestIR.message(:system, :application, [RequestIR.text_block(text)])
-  end
-
   @spec author(String.t(), String.t()) :: message()
   def author(text, ref \\ "author_turn:current") when is_binary(text) do
     RequestIR.message(:user, :author, [RequestIR.text_block(text)], %{
@@ -38,7 +33,7 @@ defmodule NovelAgent.Test.RequestIRFixture do
   def ir(messages, opts \\ []) do
     RequestIR.new(%{
       run: Keyword.get(opts, :run, %{run_id: "test-run"}),
-      system: Keyword.get(opts, :system, RequestIR.system_envelope()),
+      system: Keyword.get(opts, :system, RequestIR.system_envelope("按本次作者委托行动。")),
       messages: messages,
       tools: Keyword.get(opts, :tools, []),
       projection: Keyword.get(opts, :projection, %{}),

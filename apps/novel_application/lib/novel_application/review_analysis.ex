@@ -66,7 +66,7 @@ defmodule NovelApplication.ReviewAnalysis do
     RequestIR.new(%{
       run: %{run_id: id, work_id: work, operation_kind: "review"},
       context_scope: :operation,
-      system: RequestIR.system_envelope(run_role: "authoring_agent", instructions: @instructions),
+      system: RequestIR.system_envelope(@instructions),
       messages: [RequestIR.message(:scope_update, :application, [scope])],
       tools: [submit(kind)],
       projection: %{tool_choice: "auto"}

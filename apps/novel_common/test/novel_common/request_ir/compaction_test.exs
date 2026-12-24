@@ -810,7 +810,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   defp ir(messages) do
     RequestIR.new(%{
       run: run(),
-      system: RequestIR.system_envelope(instructions: "基于真实历史继续作者目标。", run_role: "creation_run"),
+      system: RequestIR.system_envelope("基于真实历史继续作者目标。"),
       messages: messages,
       tools: [],
       refs: %{base_refs: [], observation_refs: []}

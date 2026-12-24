@@ -124,11 +124,7 @@ defmodule NovelApplication.SessionHistory do
     RequestIR.new(%{
       context_scope: RequestIR.session_scope(run_scope),
       run: run_scope,
-      system:
-        RequestIR.system_envelope(
-          run_role: "authoring_agent",
-          instructions: @main_agent_instructions
-        ),
+      system: RequestIR.system_envelope(@main_agent_instructions),
       messages: messages,
       tools: tools,
       refs: %{base_refs: base_refs, observation_refs: []},

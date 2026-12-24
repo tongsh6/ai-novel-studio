@@ -47,9 +47,6 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   defp put_tool_choice(body, name) when is_binary(name),
     do: Map.put(body, :tool_choice, %{type: "function", name: name})
 
-  defp project_message(%{role: "system"} = message),
-    do: message_item("system", message.blocks, nil)
-
   defp project_message(%{role: role} = message)
        when role in ["application_base", "application_notice"],
        do: message_item("user", message.blocks, role)
