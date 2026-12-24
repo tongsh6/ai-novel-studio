@@ -11,7 +11,7 @@ AI Novel Studio 的 Tauri 2 桌面前端（TypeScript 6 + React 19 + Vite 8 + De
 ## 运行
 
 ```bash
-pnpm tauri dev
+bash ../scripts/dev.sh
 ```
 
 ## 本地检查
@@ -19,7 +19,7 @@ pnpm tauri dev
 ```bash
 pnpm check        # 依次执行 format:check、typecheck、lint、test
 pnpm build        # tsc -b && vite build
-pnpm tauri build  # 桌面外壳构建
+# 正式桌面打包仅由正式版本 Tag 的 CI 执行，本地不打包。
 ```
 
 分项命令：
@@ -60,3 +60,5 @@ pnpm test
 - 桌面优先：平台差异与 Tauri IPC 统一收口至 `frontend/src/lib/`（如 [env.ts](src/lib/env.ts)、[export.ts](src/lib/export.ts)、[composerDrafts.ts](src/lib/composerDrafts.ts)、[workCover.ts](src/lib/workCover.ts)、[modelContextWindow.ts](src/lib/modelContextWindow.ts)）。
 - 场景化验收红线：不添加 `data-testid`、验收专用 DOM hook 或验收感知分支；交互以 role、label、placeholder、按钮文案和真实桌面窗口为准。
 - 样式与文案：样式统一走 [tokens.css](src/styles/tokens.css) + 组件自有 CSS Modules；用户可见文案集中于 [copy.ts](src/lib/copy.ts)；生产组件顶部保留 `// Design:` 追溯注释。
+
+正式 Tag 的 CI 专用 `src-tauri/tauri.release.conf.json` 才声明 sidecar 包资源；普通本地开发及 Cargo 测试读取基础 `tauri.conf.json`，无需构建、复制或占位 sidecar.tar.gz。

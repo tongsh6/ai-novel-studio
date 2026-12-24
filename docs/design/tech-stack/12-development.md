@@ -308,8 +308,8 @@ brew install pnpm
 
 | 工具 | 用途 |
 |---|---|
-| `pnpm tauri dev` | 本地开发（HMR + sidecar） |
-| `pnpm tauri build` | 构建安装包 |
+| `bash scripts/dev.sh` | 本地开发（现有 Phoenix + Tauri dev/Vite HMR，无发布 sidecar） |
+| 正式版本 Tag CI Release workflow | 唯一安装包构建入口 |
 | `cargo` | Rust 端 |
 
 ---
@@ -421,19 +421,7 @@ end
 
 ### 4.2 Tauri 安装包
 
-```bash
-# 1. 构建前端
-pnpm --filter frontend build
-
-# 2. 构建 sidecar
-MIX_ENV=prod mix release sidecar --overwrite
-mkdir -p tauri/binaries
-cp _build/prod/rel/sidecar/bin/sidecar tauri/binaries/novel-studio-sidecar-$(uname -s)-$(uname -m)
-
-# 3. 构建 Tauri
-pnpm tauri build
-# 产出: tauri/target/release/bundle/{dmg,msi,deb,appimage}/
-```
+作者 2026-12-24 明确：仅正式版本 Tag 触发 [Release workflow](../../../.github/workflows/release.yml)，本地禁止正式打包，也不手动构建 CI 验收包。CI 通过 `tauri.release.conf.json` 合入 sidecar resource，现有 Tauri beforeBuildCommand 唯一调用 `scripts/build_sidecar.sh`（Tag/CI 准入、原位 release 构建及原子暂存）和前端构建。发布件与 SHA256SUMS 由 CI 发布，安装专项按需下载、核验、结束回收。普通开发与测试使用基础 Tauri 配置，不需要 sidecar.tar.gz。
 
 ### 4.3 阶段 2 server build
 

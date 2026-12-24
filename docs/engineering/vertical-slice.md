@@ -34,7 +34,7 @@
 - 后端单测、Channel 测试、API helper 测试、组件类型测试都可以作为 Proof 的局部证据，但不能单独证明 slice 完成。
 - 直接调用后端模块、直接 push Channel payload、只测 socket helper、只测组件 render、只用 mock 文档描述，都不算完成场景化验收。
 - 产品内置自动输入/自动点击/自动采纳、验收专用 env 开关、验收专用 DOM hook、验收专用 Channel/API 事件、生产 runtime 注册验收 provider，都不算外部自动化，属于嵌入式验收钩子。
-- 正式验收复用当前真实 Tauri 窗口和已授权的外部原生操作入口；旧批量 runner 已退役，不重新创建。临时证据在本轮 owner 的最小目录采集，必要结论及 Git 基线写原任务，结束回收。详见 [场景验收](scenario-acceptance.md) 与 [资源退出契约](quality-gates.md#255-退出证据与异常)。
+- 正式验收复用当前真实 Tauri 窗口和已授权的外部原生操作入口；旧批量 runner 已退役，不重新创建。机器证据在任务归属的 artifacts 目录按需采集，以任务生命周期管理，必要结论及 Git 基线写原任务，完成时回收非必要项。详见 [场景验收](scenario-acceptance.md) 与 [资源退出契约](quality-gates.md#255-退出证据与异常)。
 - Proof 必须写清外部脚本如何触发：输入什么、点击什么、切换什么、确认/采纳什么，以及前端应看到的状态变化。
 - 如果因为缺入口、缺事件、缺状态投影或缺 UI 自动化，暂时不能由外部自动化驱动真实页面验收，该 slice 只能标为“已实现，未闭环”或“局部证据”，不能标 done。
 

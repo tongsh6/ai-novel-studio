@@ -195,5 +195,5 @@ frontend/
 | --- | --- | --- |
 | 静态格式与规范 | Prettier + ESLint + TypeScript `tsc -b --noEmit` | 零格式漂移、零类型错误、零未使用变量与 Hook 依赖隐患 |
 | 单元与组件交互 | Vitest（`lib/__tests__` + 关键交互组件测试） | wire Zod 解析、会话/阅读投影纯转换、待回答/设置/采纳交互状态因果 |
-| 构建验证 | `vite build` & `pnpm tauri build` | 静态资源打包与桌面原生外壳集成无断裂 |
-| 真实桌面验收 | `pnpm tauri dev` 真实 Tauri 窗口走查与截图 | 真实 WebView 字体排版、原生对话框桥接、Channel 实时交互与视觉还原 |
+| 构建验证 | 本地 `vite build`；正式版本 Tag CI 才运行 Tauri 打包 | 静态资源打包与桌面原生外壳集成无断裂 |
+| 真实桌面验收 | `bash scripts/dev.sh` 真实 Tauri 窗口走查与截图 | 真实 WebView 字体排版、原生对话框桥接、Channel 实时交互与视觉还原 |
