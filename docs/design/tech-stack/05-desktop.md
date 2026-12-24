@@ -1,6 +1,6 @@
 # Desktop Shell 桌面壳
 
-> **现行校准（B51/SU04，2026-10-31）**：本文 2026-04 草案中的 `:4000`、`externalBin`/Tauri sidecar manager、webview 加载 `http://localhost:4000`、SIGTERM 30s 等**不是当前实现**。当前 as-built：Tauri 内嵌前端静态资源；release sidecar 以 `sidecar.tar.gz` 资源首启解包到 `<data_dir>/runtime/sidecar-<version>/`（`.install-complete` marker + staging 原子替换），spawn `bin/sidecar start`，端口 **4658**（`PHOENIX_PORT`），启动后 TCP 就绪探测 15s；退出对独立进程组 TERM→2s→KILL 并 wait。数据目录为 `<app_data_dir>/profiles/<profile>`（或 `NOVEL_DATA_DIR`），secret key 落 `<data_dir>/secret.key`，provider secrets 落 config 目录。细节见 [SU04 slice](../../../tasks/slices/SU04-desktop-sidecar-packaging.md)。
+> **现行校准（B51/SU04，2026-10-31）**：本文 2026-04 草案中的 `:4000`、`externalBin`/Tauri sidecar manager、webview 加载 `http://localhost:4000`、SIGTERM 30s 等**不是当前实现**。当前 as-built：Tauri 内嵌前端静态资源；release sidecar 以 `sidecar.tar.gz` 资源首启解包到 `<data_dir>/runtime/sidecar-<version>/`（`.install-complete` marker + staging 原子替换；失败即时回收本次 staging，下一次启动回收硬退出遗留的同版本 staging），spawn `bin/sidecar start`，端口 **4658**（`PHOENIX_PORT`），启动后 TCP 就绪探测 15s；退出对独立进程组 TERM→2s→KILL 并 wait。数据目录为 `<app_data_dir>/profiles/<profile>`（或 `NOVEL_DATA_DIR`），secret key 落 `<data_dir>/secret.key`，provider secrets 落 config 目录。细节见 [SU04 slice](../../../tasks/slices/SU04-desktop-sidecar-packaging.md)。
 
 > **B84 CP3 所有权实现校准（2026-12-06，尚待完整跨平台验收）**：sidecar 启动时先登记 owner 再等待端口就绪；Unix 由父生命周期管道驱动 supervisor 清理独立进程组，Windows 以不可继承 Job Object 先分配再启动 payload、整树退出确认及 kill-on-close 管理异常退出。与工程 helper 复用同一原生所有权模块；正式应用不依赖验收专用 env。Mac 无库进程测试已通过，Windows/Linux 实机验证待完成，不能据此签收 release 端到端。
 

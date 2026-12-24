@@ -873,8 +873,8 @@ fn sidecar_bin_path(install_dir: &Path) -> PathBuf {
 // 升级自动重解），返回安装目录；已安装则直接复用。tar 保留权限与可执行位。
 //
 // CP1（SU04 生命周期）：安装完成以 `.install-complete` marker 为准，且 bin 必须同时
-// 存在才复用；tar 失败只污染 staging 目录，成功后才原子替换正式目录，避免半解包
-// 被下一次启动误判为已安装。
+// 存在才复用；失败即时回收 staging，成功后才原子替换正式目录，避免半解包
+// 被下一次启动误判为已安装或无 owner 残留。
 fn sidecar_install_complete(install_dir: &Path) -> bool {
     install_dir.join(".install-complete").is_file() && sidecar_bin_path(install_dir).exists()
 }
@@ -905,42 +905,62 @@ fn ensure_sidecar_installed(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             )
         })?;
 
+    install_sidecar_archive(&archive, &install_dir)?;
+    Ok(install_dir)
+}
+
+fn install_sidecar_archive(archive: &Path, install_dir: &Path) -> Result<(), String> {
     let staging_dir =
         install_dir.with_file_name(format!("sidecar-{}.staging", env!("CARGO_PKG_VERSION")));
 
-    // 失败批次保留只读：staging 残留可用于诊断，下次启动先清 staging 再重解。
-    let _ = std::fs::remove_dir_all(&staging_dir);
-    std::fs::create_dir_all(&staging_dir)
-        .map_err(|error| format!("failed to create {}: {error}", staging_dir.display()))?;
+    let remove_owned_dir = |dir: &Path| match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to remove {}: {error}", dir.display())),
+    };
 
-    let status = Command::new("tar")
-        .arg("-xzf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&staging_dir)
-        .status()
-        .map_err(|error| format!("failed to run tar: {error}"))?;
+    // 同版本 staging 是唯一安装临时资源；重启可回收上次硬退出残留。
+    remove_owned_dir(&staging_dir)?;
+    let result = (|| {
+        std::fs::create_dir_all(&staging_dir)
+            .map_err(|error| format!("failed to create {}: {error}", staging_dir.display()))?;
+        let status = Command::new("tar")
+            .arg("-xzf")
+            .arg(archive)
+            .arg("-C")
+            .arg(&staging_dir)
+            .status()
+            .map_err(|error| format!("failed to run tar: {error}"))?;
 
-    if !status.success() {
-        return Err(format!("tar extraction failed with status {status}"));
-    }
+        if !status.success() {
+            return Err(format!("tar extraction failed with status {status}"));
+        }
+        if !sidecar_bin_path(&staging_dir).is_file() {
+            return Err("sidecar archive missing executable".into());
+        }
 
-    // 解包成功后才替换正式目录并写 marker；marker 缺失的旧目录按半解包处理。
-    let _ = std::fs::remove_dir_all(&install_dir);
-    std::fs::rename(&staging_dir, &install_dir).map_err(|error| {
-        format!(
-            "failed to activate sidecar install {}: {error}",
-            install_dir.display()
+        // 在临时目录完成 marker 后才替换正式目录；失败不会留下可被复用的半成品。
+        std::fs::write(
+            staging_dir.join(".install-complete"),
+            env!("CARGO_PKG_VERSION"),
         )
-    })?;
+        .map_err(|error| format!("failed to write sidecar install marker: {error}"))?;
+        remove_owned_dir(install_dir)?;
+        std::fs::rename(&staging_dir, install_dir).map_err(|error| {
+            format!(
+                "failed to activate sidecar install {}: {error}",
+                install_dir.display()
+            )
+        })
+    })();
 
-    std::fs::write(
-        install_dir.join(".install-complete"),
-        env!("CARGO_PKG_VERSION"),
-    )
-    .map_err(|error| format!("failed to write sidecar install marker: {error}"))?;
-
-    Ok(install_dir)
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => match remove_owned_dir(&staging_dir) {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(format!("{error}; staging cleanup failed: {cleanup}")),
+        },
+    }
 }
 
 // Normal release connections never implicitly create a database. First-use
@@ -1519,6 +1539,48 @@ mod tests {
 
         std::fs::write(dir.join(".install-complete"), "test").expect("write marker");
         assert!(super::sidecar_install_complete(dir));
+    }
+
+    #[test]
+    fn sidecar_install_reclaims_failed_stage_and_activates_complete_archive() {
+        let guard = TempDir::new("sidecar-install-lifecycle");
+        let dir = guard.path();
+        let install = dir.join(format!("sidecar-{}", env!("CARGO_PKG_VERSION")));
+        let stage = dir.join(format!("sidecar-{}.staging", env!("CARGO_PKG_VERSION")));
+        let archive = dir.join("sidecar.tar.gz");
+        let source = dir.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(stage.join("old-partial"), "old").unwrap();
+        std::fs::write(&archive, "corrupt archive").unwrap();
+
+        assert!(super::install_sidecar_archive(&archive, &install).is_err());
+        assert!(!stage.exists());
+        assert!(!install.exists());
+
+        let pack = || {
+            assert!(std::process::Command::new("tar")
+                .arg("-czf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(&source)
+                .arg(".")
+                .status()
+                .unwrap()
+                .success());
+        };
+        std::fs::write(source.join("partial-payload"), "extracted data").unwrap();
+        pack();
+        assert!(super::install_sidecar_archive(&archive, &install).is_err());
+        assert!(!stage.exists());
+        assert!(!install.exists());
+
+        std::fs::create_dir_all(source.join("bin")).unwrap();
+        std::fs::write(super::sidecar_bin_path(&source), "sidecar").unwrap();
+        pack();
+        super::install_sidecar_archive(&archive, &install).unwrap();
+        assert!(super::sidecar_install_complete(&install));
+        assert!(!stage.exists());
     }
 
     #[test]
