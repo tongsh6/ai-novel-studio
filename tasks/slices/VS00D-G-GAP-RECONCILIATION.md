@@ -3341,3 +3341,13 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - **不盲删未接通能力**：assistantDisplayName.ts / Rust昵称偏好入口与 desktopSidecar.ts / Rust打包启动状态仍无现役React消费者；已分别由 SU03「助手昵称的现役产品必要性」P2 作者取舍、SU04 真实打包/启动失败恢复任务明确承接，不能把当前零消费者当废功能，也不因清理旧大纲重建这些 UI。保留现有状态、数据与任务，不另登记重复项。
 - **验证及资源**：根 `mix test` 使用 AGENTS 允许的已有空白 Dev SQL Sandbox 回滚（非独立提交），8 app合计702/702；前端18文件170/170、typecheck/lint、Vite build、严格编译、架构/无环、格式/diff通过。测试中的预期 provider_worker_failed 场景未导致测试失败；Vite 既有 chunk 大小和静态/动态 import 提醒非本轮错误。真实模型及原生窗口未重跑：仅退役无现役 producer 的格式与守护现有渲染/事务，不能宣称实窗签收。测试前后 Dev inode137943539、schema、所有表行数、migration、空作品、quick_check/FK一致且无句柄，归档 SHA 不变、Temp Vite构建回收。本轮无新增数据库、无实模调用、仅主工作树、不push。
 - **目标复核**：退出旧章交付壳，不损害现有大纲设计及未来作者价值；仍未宣布整体 Clean。下一轮继续按现役生产者/消费者、数据权威、工具契约与设计真源核查，不启动容量压测或旧 Dogfood/自动化框架。
+
+
+<a id="p1-governance-round27"></a>
+
+**第二十七轮：模型执行证据与现役契约事实一致性（2026-12-24，限域收口）。** Clean 治理目标不变，不启动新能力或容量专项。此前作者明确模型的真实回复、请求、响应反映实际应用能力，不能保留错标或把历史机制当作仍在运行。
+
+- **已确认错误记录**：R22/23/24 14+12+14次真实模型请求，JSONL 顶层 provider=splash，request.body.model=local/Q5-PLE8，response.usage.model=local/Q5-PLE8，然而 response.model 在 `LLMLog.record/5` 固定写 provider（splash），错误混同供应商与模型，40/40 实际观察一致。没有现役消费者使用该错误重复字段；删除 record 及 sanitize_response 中的 model 列，保留 provider、原始请求/响应 payload、usage、真实身份和耗时。测试以不同的 requested-model / reported-model / test-provider 直接穿过实际 `LLMLog.record/5`，准确留存各自来源、不以请求猜响应模型、不伪造执行事实。原历史日志不改写。代码 `fb726844`。
+- **历史设计与当前实现复核**：VS-00L 原作者明确裁决有限模式的设计边界依然有价值，不能因无使用而盲删。现 Gateway 实际能力门和 `ProviderRun.metadata.finite_mode` 条件传递仍在；生产 Application 无创建有限模式的具体业务流程，实际日志也无该类执行证明。旧 `provider_runs.finite_mode_name`、ProviderRunLog、离线验收读侧已随独立执行追踪体系退役，当前仅存在声明与能力匹配机制，不代表有限模式业务可以完整工作。对齐 VS-00L 现役说明和 adapter 注释，保留原作者设计及未来重新核定真实受限业务、持久化证据的条件。未擅自变更能力门或恢复已退役表。
+- **验证与退出**：27/27 telemetry、128/128 agent 直接测试，严格编译、格式、架构/无循环通过；Dev/归档 SHA 一致。无新增数据库、无实模、无原生 UI 执行需求；不声称新的真实调用日志已验，历史真实证据证明根因，直接真实记录 API 证明修复。主工作树单一，未push。
+- **目标复核**：保留真实模型/Agent 运行事实的追踪能力，同时消除错误派生字段和当前契约对旧物理实现的错误描述。整体 Clean 未签收；继续核查当前 Application 结构/交付/读回与 UI 契约职责，暂不恢复长期跟踪机制、容量基准或竞跑模型。

@@ -4,6 +4,7 @@
 > **2026-11-08 ADR-0035 批准（作者）**：本 pack 保持 Frozen 判据不变；按 ADR-0035 补充 §16.1/§16.6/§16.12/§16.16/§17/§18 的落地说明——canonical authoring transcript 作用域=会话（跨 turn），AgentRun 为执行段；压缩作用域=会话历史。实施待承重 slice，未实现前不代签。
 > **2026-11-12 实施状态复核（Frozen 判据不变）**：B71 机制层（R1 请求边界、R2 三 wire 流式）与 G1/G2/G4/G6 证据、B81 CP1–CP6（会话级 canonical 上下文，done 2026-11-11）均已完成；本 pack 只保留契约与阶段结论，实施状态维护在 [B71](../../../tasks/slices/B71-provider-message-fidelity.md)/[B81](../../../tasks/slices/B81-session-canonical-authoring-history.md)/[B82](../../../tasks/slices/B82-b71-golden-slice-evidence.md) 原任务。
 > **2026-12-05 作者确认 B94 有界工作上下文**：完整 canonical 不变，供给/容量/整理触发前向契约见 §20；与旧 §16/18 冲突的策略以 §20 为准，实施与证据仅见 B94，不宣称已经迁移。
+> **2026-12-24 现役实现复核**：保留本契约的 canonical 会话事实、真实路由/能力证据、无损原生 wire、来源与作者主权不变量。旧 planner/使命/evaluator、角色固定流水线、独立 provider_runs/agent_runs/decision_traces 持久追踪与独立验收驱动已在 ADR-0037 及其 Clean 迁移中退役；下文历史实施记录不作为当前执行入口或持久化要求，也不代表这些未来设计价值永远废弃。现役统一 AuthoringAgent、会话消息/执行段、Provider Gateway、真实请求响应 JSONL 及原任务直接验证为准。有限模式的声明与能力缺失拒绝仍有原设计边界；当前没有生产端构建 finite_mode 的真实消费者，不宣称已运行有限模式，见 §6.4。
 > 上游：[ADR-0033](../adr/ADR-0033-authoring-run-transcript-request-ir-v3.md)、[Provider 抽象 §26](../foundation/08-provider-abstraction.md#26-ai-novel-studio-原生多轮创作请求体2026-10-30-目标设计2026-10-31-作者选-a方向-accepted)、[00 §2.2–§2.4](../00-vision-and-engineering-roadmap.md)。
 > 承接与对账：`VS-00K`、`UA-01`、`VS-00I`、`VS-00H`、`VS-02`、`VS-02A`、`VS-04`、`VS-06`、ADR-0030/0031。
 > 执行与验收：[B71 CP1–CP5](../../../tasks/slices/B71-provider-message-fidelity.md)。
@@ -221,7 +222,9 @@ AuthoringRequestIR v1 = {
 
 有限模式必须写入 IR `projection.finite_mode`、trace 与验收报告；不得用有限模式冒充 CP3–CP4 的完整场景。
 
-**落点（2026-11-06 作者裁决 D）**：有限模式事实落在**持久执行事实**，而不是仅存在于 IR 私有内容：
+**现役与历史落点区分（2026-12-24）**：Gateway 仍按实际 adapter/route 派生并拒绝不满足完整能力且没有相符有限声明的请求，`ProviderRun.metadata.finite_mode` 仍能表达实际调用的声明；但当前 Application 没有生产 finite_mode 的具体业务入口，旧 `provider_runs.finite_mode_name` 列、ProviderRunLog 与独立判卷已退役。有限模式的设计原则保留；将来确有作者场景需要受限执行时，应重新核定实际业务目标、投影、能力匹配、持久来源和验证，而不是仅填写声明绕过能力门或恢复旧表。当前不能宣称有限模式已获真实应用验收。
+
+**历史落点（2026-11-06 作者裁决 D；旧实现已退役）**：有限模式事实落在**持久执行事实**，而不是仅存在于 IR 私有内容：
 
 - `ProviderRun.metadata.finite_mode`：原样保存 IR 声明（`name`、`not_supported`、`durable_recovery`）；缺省 = 完整模式；
 - `provider_runs.finite_mode_name`：可查询/可索引的受限模式名（可空列，迁移 `20261106000001`；历史行不回填）；

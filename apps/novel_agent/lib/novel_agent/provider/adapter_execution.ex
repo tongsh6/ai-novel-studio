@@ -394,9 +394,8 @@ defmodule NovelAgent.Provider.AdapterExecution do
     end
   end
 
-  # VS-00L §6.4（2026-11-06 作者裁决 D）：有限模式是显式声明，必须进入持久执行事实
-  # （ProviderRun.metadata，并由 ProviderRunLog 提取 finite_mode_name 列）。
-  # 完整模式（缺省）不写键，读侧以缺省判定完整。
+  # VS-00L §6.4：只有实际声明才进入本次运行的事实，不能据缺失能力伪造声明。
+  # 当前没有生产端 finite_mode 消费场景；旧 ProviderRunLog / 独立表已退役。
   defp put_finite_mode(metadata, mode) when is_map(mode),
     do: Map.put(metadata, :finite_mode, mode)
 
