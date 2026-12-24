@@ -870,7 +870,9 @@ provider streaming 不再作为 `complete` 之外的可选支路登记。后续 
 
 **2026-12-10 前向裁决（测试资产必要性治理）**：当前创作运行唯一使用 `Execution.execute/2`（canonical source + opts），准备回调及真实 route 进入 `Gateway.execute/4`，调用者直接消费完整执行事实。以下 CP 为历史交付记录；旧 complete 入口、dependency 对象/注入结果包装和将执行身份附回 Result 的迁移层均已退役，不复活为兼容接口或测试支撑。
 
-历史已落地的 CP：
+2026-12-24 前向裁决：统一 Provider 事件流是结构事实，删去只剩一个常量值的 execution_mode 字段、判断及专属断言，保留实际开始/传输/事件/终态与取消证据。
+
+历史已落地的 CP（仅当时记录）：
 
 - CP1：`NovelCommon.Contracts.ProviderRun` / `ProviderEvent` / `ProviderOutput`。`ProviderRun.execution_mode` 只接受 `:event_stream`；author-visible `ProviderEvent` 拒绝 raw prompt / chain-of-thought / secret / raw generated text delta payload；`ProviderOutput` 是 provider execution stream 的终态事实。
 - CP2：`NovelAgent.Provider.Gateway.execute/4` 成为统一 provider execution 入口；`Gateway.complete/3` 只作为 final-result consumer 读取同一 execution stream 的 final `Result`，不构成第二套 provider 执行路径。

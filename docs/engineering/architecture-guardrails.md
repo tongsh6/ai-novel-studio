@@ -1,272 +1,56 @@
-# v3 技术架构护栏
+# 技术架构护栏
 
-> 状态：试行护栏（2026-05-08）
->
-> 角色：把 v3 的最终愿景落到工程边界，作为后续 slice implementation plan 的架构入口。本文不是新的产品设计，不替代 `docs/design/`；它只说明实现 v3 时哪些边界必须守住、哪些现有规则必须复用。
-
----
+> 现役（2026-12-24）。以 [AGENTS.md](../../AGENTS.md)、[ADR-0037](../design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)、[统一 Agent 契约](../design/contracts/UA-01-unified-agent-run-loop-contract-pack.md) 及最新作者裁决为准。原 v3 多层编排护栏已退役，旧原件由 Git 保留，不作实现入口。
 
 ## 1. 目标
 
-v3 的最终目标是：
+作者面对自然对话的长篇小说创作伙伴，不需要理解内部术语、操作顺序或安排工具。Agent 负责创作意图、文学判断、主动求证和落笔；应用暴露有业务语义的能力并执行确定性操作；正式作品写入只按明确作者授权、真实来源和当前版本事务提交。交稿可独立于定稿；不存在独立候选库存、待办采纳或另设创作审批链。
+
+## 2. 实现依据
+
+- 项目画像、资源与依赖红线：[AGENTS.md](../../AGENTS.md)、[project-operating-profile.yaml](project-operating-profile.yaml)。
+- 产品与实际能力：[设计入口](../design/README.md)、[能力图谱](../design/00f-capability-atlas.md)、[ADR-0037](../design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)。
+- [VS-00L](../design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 与 [VS-00M](../design/contracts/VS-00M-model-interaction-request-response-contract-pack.md) 的现行前向裁决：canonical 会话、实际 RequestIR、三 wire、作者材料及版本资格；历史段落不能覆盖后续裁决。
+- [vertical-slice.md](vertical-slice.md)、[quality-gates.md](quality-gates.md)、[coding-standards](../coding-standards/index.md)：约束、真实消费者及证据；执行状态以 [tasks/NEXT.md](../../tasks/NEXT.md) 与任务原卡为准。
+
+## 3. 当前主链
 
 ```text
-作者面对 LLM 创作伙伴；
-工作台退到后台，成为工具箱、记忆、执行和审计系统；
-AI 可以生成小说材料，但正式作品事实必须经作者和系统门禁采纳。
+Tauri Workbench → Web Channel / Controller
+→ Application AuthoringAgent + SessionHistory
+→ RequestIR（实际输入、权限、工具、材料和历史）
+→ Provider Execution / Gateway → 供应商原生事件流
+→ AgentTools → Application 用例 → Domain / Persistence
+→ 实际工具观察 → 同一 Agent 循环
+→ 真实交付 / 独立作者问答 / 最终回复
+→ canonical 会话与正式作品事实 → 工作台
 ```
 
-因此 v3 技术架构必须保护三件事：
-
-1. **创作体验不退回表单**：每个 turn 先形成 `DialogueFrame`，而不是先跑 intent / slot 表。
-2. **执行权不交给模型**：`MicroPlan` 只是建议，`Execution Orchestrator` 才能裁决工具调用、确认、采纳和降级。
-3. **产物不自动变事实**：AI 生成草稿、候选、工具结果，默认只进入待采纳状态；正式作品事实只能经过采纳边界。
-
----
-
-## 2. 必须复用的上游规则
-
-| 来源 | 本文如何复用 |
-|---|---|
-| `AGENTS.md` | 复用 umbrella 依赖方向、各 app 职责、前后端检查命令、AI 静态扫描闭环 |
-| `docs/engineering/architecture-operating-system.md` | 复用承重竖切面、DAG、深模块、横切能力、性能边界 |
-| `docs/engineering/vertical-slice.md` | 复用 Contract / Invariant / Boundary / Consumer / Proof 五问 |
-| `docs/coding-standards/` | 复用模块边界、测试、前端、文档与注释规范 |
-| `docs/design/foundation/00e-architecture.md` | 复用控制面 / 数据面 / 横切层的架构表达方式 |
-| `docs/design/foundation/09-observability-and-audit.md` | 复用 trace、audit、replay 分层原则 |
-| `docs/design/foundation/10-security-and-budget.md` | 复用 authority、budget、guard、高风险动作确认原则 |
-| `docs/design/quality/31-novel-quality-gates.md` | 复用小说内容质量门禁目录，但不把全部门禁塞进 v3 首批 slice |
-| `docs/design/quality/32-human-approval-policy.md` | 复用作者确认、采纳、检查点、阻断的业务原则 |
-| `tasks/slices/` | 复用 v2 已闭环 slice 的证明方式和实现经验，不复用 Router-first 交互拓扑 |
-| `docs/design/00d-runtime-architecture.md` | 作为 v3 运行时结构的主要来源 |
-| `docs/design/00c-state-and-contract-atlas.md` | 作为 v3 contract、不变量、slice 入口总账 |
-
-本文不复用 v2 的 Router-first 拓扑。v2 中可复用的是工程分层和质量经验，不是第一认知节点。
-
----
-
-## 3. v3 主链
-
-实现计划必须围绕以下主链切 slice：
-
-```text
-AuthorInput
-→ Dialogue Gateway
-→ DialogueContext
-→ Dialogue Planner
-→ DialogueFrame
-→ MicroPlan（按需）
-→ Execution Orchestrator
-→ OrchestratorDecision
-→ ToolRequest / ToolResult（按需）
-→ TentativeArtifactSet / BehaviorState / AdoptionBoundary（按需）
-→ TurnResult
-→ TurnResultViewModel
-→ DecisionTrace / ReplayReport
-```
-
-读法：
-
-1. `DialogueFrame` 是每个 turn 的认知锚点。
-2. `MicroPlan` 不能包含批准语义。
-3. `ToolRequest` 只能由执行裁决产生。
-4. `ToolResult` 和 `TentativeArtifactSet` 不能直接变成正式作品事实。
-5. `TurnResult` 是 UI 和外部入口的稳定出口。
-6. `DecisionTrace` 记录为什么做、为什么没做、为什么降级。
-
-任何 v3 slice 如果不能说明自己覆盖这条链上的哪一段，就不应进入实现计划。
-
----
+- 统一 Agent 对委托负责，允许多轮、中断、改口和主动引导。只读查证、试写、交稿、作者决定与直接正式资产维护具有独立业务语义，不恢复独立 planner / writer / evaluator，也不恢复 DialogueFrame、MicroPlan、OrchestratorDecision、Toolbox、DecisionTrace 或 ReplayReport 编排层。
+- Application 负责可组合业务用例、确定性查询、分页、版本和写入资格；主创自行选择文学手法。后台固定对象整理由应用确定材料页，模型只作语义整理，不另起作者交互链。
+- 会话事实来自 canonical 消息与运行段、作者原话、真实操作回执；作品事实来自当前正式资产；模型请求/响应和应用日志为诊断证据。历史材料与当前权威事实、草稿与正式版本不能混同。
+- 暂时退役的 Memory 主动治理、五本账/自动对账和独立追踪等能力见 ADR-0037 及最新作者裁决。保存未来产品义务，不保留空表、旧运行链或猜测性基础设施。
 
 ## 4. Umbrella 落位规则
 
-### 4.1 app 职责
-
-| App / Area | v3 可承接内容 | 禁止内容 |
+| App | 现役职责 | 边界 |
 |---|---|---|
-| `novel_foundation` | Result / Error、ID、时间、通用校验、小型纯函数工具 | GenServer、Supervisor、Registry、Ecto、Phoenix、Provider、小说业务概念 |
-| `novel_domain` | 纯 struct、纯函数领域规则、领域事件、小说质量规则的纯判断 | I/O、Repo、Ecto、Phoenix、GenServer、Provider、Application 编排 |
-| `novel_agent` | Provider Gateway、agent runtime、toolbox runtime、工具执行、模型调用适配、实际路由选择与传输执行 | 引用 `NovelDomain` / `NovelApplication`，直接写作品事实，重复实现 common 已固化的纯契约/投影/能力派生 |
-| `novel_application` | DialogueContext 组装、Prompt 构建、执行裁决、采纳边界编排、TurnResult 组装、trace 协调 | 引用 `NovelWeb`，把领域规则写成 I/O 副作用 |
-| `novel_persistence` | Repo、DB schema、migration、repository、read model、trace store | 引用 `NovelWeb` / `NovelApplication` / `NovelAgent` |
-| `novel_web` | Router、Controller、Channel、JSON 序列化、ActionInput 入口适配 | 直接调用 Repo、直接写 Ecto.Query、直接调用 `NovelAgent` 内部模块 |
-| `novel_common` | 跨 app 纯契约/规则：DTO 与校验、canonical Request IR 契约族（含三类 Provider wire 投影与能力事实派生）、产品身份事实、规则文本、作者可见文本形状、可观测性协议 | 运行状态与进程、I/O、Ecto/Phoenix/HTTP、引用其他生产 app 或测试 helper |
-| `frontend` | Workbench 展示、TurnResultViewModel 消费、AuthorActionInput 提交 | 发明 action、修改 BehaviorState、调用 toolbox、把草稿当正式事实 |
+| novel_foundation | ID、错误、纯值与通用函数 | 不依赖其它 umbrella app，不含业务/运行状态 |
+| novel_common | RequestIR、三 wire 投影、跨 app 纯契约、可观测性协议 | 仅依赖 foundation；无 I/O、进程、业务 app 或测试 helper |
+| novel_telemetry | JSONL 与日志关联等可观测性副作用 | 仅依赖 foundation；无作品业务、数据库或运行编排 |
+| novel_domain | 小说结构、原文、版本、作者选择等纯领域规则 | 仅依赖 foundation；无 I/O、Ecto、Agent 或 Application |
+| novel_agent | 选择实际 Provider、运行配置、传输、统一执行事件流 | 不依赖 domain/application；不写作品事实、不重做 common 投影 |
+| novel_persistence | 当前 schema、事务、正式作品、canonical 历史、查询与索引 | 不依赖 agent/application/web；不拥有创作编排 |
+| novel_application | AuthoringAgent、材料与业务用例、问答及结果编排 | 不依赖 web；经 domain/persistence/agent 明确职责协作 |
+| novel_web | Channel、Controller、公开 wire 入口 | 经 application；仅直接消费 common/domain/foundation 纯契约，不直连 Repo 或 agent 内部 |
+| frontend / Tauri | 作者可见交互、真实稿件阅读、控制与合法动作、桌面资源生命周期 | 不猜写入资格、不发明 action、不实现后端业务规则 |
 
-### 4.2 允许穿过的边界
+依赖方向以 AGENTS.md 与实际 mix 依赖、[arch_check](../../scripts/arch_check.exs) 为准；不复制另一套依赖矩阵。生产 lib 不引用测试支撑；仅 test 环境可借用现有登记 Provider Stub。没有直接生产消费者的测试工具留实际 test/support，不设独立测试 app。
 
-v3 slice 可以切过多个 app，但只能按以下方向推进：
+## 5. 复用与收敛
 
-```text
-frontend / novel_web
-→ novel_application
-→ {novel_agent, novel_domain, novel_persistence, novel_common}
-→ novel_foundation
+新实体、组件、工具或抽象之前先核现有消费者、责任 owner、能力、版本与数据边界。已有适用实现优先复用，不为历史协议或单个模型行为保留第二条路径；确认职责冲突时直接重构，不为未来假设随意创造抽象。归档旧设计或 Git 历史不是现役执行声明。保留真实业务、不变量、作者数据与原始历史证据。
 
-novel_agent
-→ {novel_common, novel_foundation}
+## 6. 开工与签收
 
-novel_persistence
-→ {novel_domain, novel_common, novel_foundation}
-
-# 测试支撑（仅 :test 环境）
-novel_agent/test/support → novel_common
-novel_application / novel_web 的测试仅借用已登记的 NovelAgent.Provider.Stub
-```
-
-说明：
-
-- `novel_web` 是薄入口，只把请求转成 application 调用。
-- `novel_application` 是 v3 主链编排中心。
-- `novel_agent` 可以执行 provider / toolbox，但不能理解小说领域对象的权威语义。
-- `novel_domain` 只表达规则，不做调用。
-- `novel_persistence` 保存事实和读模型，不反向调用 application。
-- `novel_common` 是跨 app 纯契约/规则层：只依赖 `novel_foundation`；`RequestIR` 契约族
-  （数据/校验/构造/工具视图/压缩/身份事实）与三类 wire 投影（`NovelCommon.RequestIR.Projection`
-  + 子模块）、能力事实派生（`NovelCommon.CapabilityProfile`）都在此（2026-11-07 裁决 4 C/A1）；
-  `novel_agent` 执行边界负责实际路由选择、传输发送与运行时监督（VS-00L §19）。
-- 测试夹具归实际消费者。现 canonical 请求夹具仅 novel_agent 使用，留在其 test/support；
-  application/web 仅测试环境借用确定性 Provider Stub。不为单一消费者维护独立 App。
-
-### 4.3 测试支撑跨 app 引用白名单
-
-跨 app 测试仅可借用已登记的行为替身：
-
-| 消费 app | 允许的 agent test/support 模块 |
-|---|---|
-| novel_application | NovelAgent.Provider.Stub |
-| novel_web | NovelAgent.Provider.Stub |
-
-scripts/arch_check.exs 强制既有白名单和生产 lib 边界。替身只位于 test/support，
-并通过 config/test.exs 的 :extra_providers 或测试环境显式注入，不注册进生产 runtime。
-
-### 4.4 禁止的捷径
-
-| 捷径 | 为什么禁止 |
-|---|---|
-| Frontend 直接拼 action_type 并修改状态 | UI 会变成状态机发明者 |
-| Web 直接调用 Repo 或 Agent 内部模块 | 破坏薄网关和审计边界 |
-| Agent 直接写 production state | 绕过采纳边界和作者确认 |
-| Domain 调 provider / Repo | 领域层失去纯函数和可测试性 |
-| Persistence schema 决定领域语义 | 数据库会反向绑架设计 |
-| 为未来能力先建空 service / repository / behaviour | 违反承重竖切面和 YAGNI |
-
----
-
-## 5. v3 深模块候选
-
-后续实现计划应优先把复杂性收进深模块，而不是散在 controller、component 或 provider 里。
-
-| 深模块候选 | 所在层 | 应拥有的复杂性 | 不应拥有 |
-|---|---|---|---|
-| Dialogue Gateway | application / web boundary | AuthorInput 标准化、幂等键、入口 trace | 领域裁决、provider 调用 |
-| Dialogue Context Assembler | application | 当前作品上下文、记忆摘要、上下文引用 | 直接由 agent 读 Repo |
-| Dialogue Planner Adapter | application ↔ agent | Prompt 构建、Planner 调用、Frame 输出校验 | 执行批准 |
-| Execution Orchestrator | application | gate 顺序、降级、确认、工具批准、TurnResult 裁决依据 | 自己发明领域规则 |
-| Toolbox Runtime | agent | provider 调用、工具执行、ToolRequest / ToolResult 规范 | 采纳正式作品事实 |
-| Adoption Boundary | application + domain pure rule | tentative 到正式事实的评估、确认、trace | UI 本地写入 |
-| TurnResult Builder | application | 对外出口一致性、可见动作、trace 摘要引用 | 暴露内部 raw trace |
-| Replay / Trace Reader | application / persistence | 脱敏、回放、开发报告 | 重新调用 provider 补历史 |
-
-深模块必须有小接口、强不变量和测试。不能因为一个 slice 用不上，就提前把候选模块全部创建出来。
-
----
-
-## 6. 横切能力挂载点
-
-| 横切能力 | 挂载点 | 禁止散落位置 |
-|---|---|---|
-| 权限 / 预算 | Execution Orchestrator、Toolbox Runtime | controller、React 组件、provider adapter 内部临时判断 |
-| 采纳边界 | Application Adoption Boundary + Domain pure validation | Agent ToolResult、Frontend action handler |
-| trace / replay | TurnResult Builder、Trace Writer、Toolbox Runtime、Behavior lifecycle | UI 文案、普通 Logger 字符串 |
-| 记忆写入 | Application turn 收尾或明确 Memory Slice | Planner prompt 拼接处隐式写入 |
-| 投影刷新 | ProjectionHint + projection read model | UI 根据按钮点击猜测刷新 |
-| 小说质量门禁 | Domain pure rule + Application policy mapping | Provider prompt 内独立判断 |
-
-横切能力如果在两个 slice 中重复出现，先记录重复；只有当它有相同 contract 和真实消费者时，才抽成公共模块。
-
----
-
-## 7. v2 复用边界
-
-### 7.1 可以复用
-
-- 控制面 / 数据面 / 横切层的表达方式。
-- authority、budget、audit、trace、replay 的分层原则。
-- tentative artifact、adoption boundary、human approval 的业务原则。
-- 小说质量门禁目录，例如设定冲突、人物逻辑、时间线、伏笔、节奏、爽点、hook。
-- Tauri-first 前端技术栈和设计追溯规则。
-- JSON Schema / Zod / Ecto changeset 的单一来源原则。
-
-### 7.2 已实现经验如何复用
-
-v2 已经完成过一批承重 slice。v3 可以复用它们的证明方式、测试组织和边界经验，但必须先改写成 Dialogue-first 语义。
-
-| v2 已实现经验 | v3 可复用部分 | v3 必须改写部分 |
-|---|---|---|
-| `VS-001 TurnResult Contract Spine` | 对外出口要稳定、测试要保护 contract | 出口必须加入 DialogueFrame / DecisionTrace 语义 |
-| `VS-002 Clarification Card Loop` | 等待用户输入必须有状态和 action 回传 | 缺信息不自动等于 clarification；模糊创作先自然探索 |
-| `VS-003 Confirmation Before Execute Loop` | 高风险动作执行前确认 | confirmation 必须绑定 MicroPlan / OrchestratorDecision 后重新 gate |
-| `VS-004 Tentative Artifact Adoption Boundary` | tentative 到正式事实的边界经验 | AI 创作草稿先进入 TentativeArtifactSet，再到 VS-04 采纳边界 |
-| `VS-005 Accepted Artifact Marks Projection Stale` | 正式事实变化只触发投影刷新，不由 UI 猜测写入 | v3 通过 ProjectionHint 表达刷新，不把 refresh 当写权限 |
-| `VS-006 Turn Memory Write-Through` | turn 留痕和记忆写入需要明确位置 | v3 记忆必须带 context refs / trace refs，不把 tentative 当 canon |
-| `VS-008 / VS-011 Provider Gateway` | provider 调用统一入口、错误归一、真实 provider 适配 | provider 结果只能成为 ToolResult，不能直接越过执行裁决 |
-| `VS-012 End-to-End Creative Turn Pipeline` | 端到端证明比横向铺层更有价值 | v3 端到端必须从 DialogueFrame 开始，而不是从 Router 开始 |
-
-复用实现时要先回答：
-
-1. 这个旧模块是否把 Router / intent 放在第一认知节点？
-2. 这个旧模块是否默认消费 TurnResult，而缺少 v3 trace 依据？
-3. 这个旧模块是否把 tentative / adopted 边界写死在旧 card/action 语义里？
-4. 这个旧模块是否仍符合当前 `AGENTS.md` 的 app 边界？
-
-只要任一答案为“是”，就只能复用经验，不能直接搬代码路径。
-
-### 7.3 必须改写为 v3 语义
-
-| v2 经验 | v3 改写 |
-|---|---|
-| Router 是第一认知节点 | Dialogue Planner + DialogueFrame 是第一认知节点 |
-| intent / slot 驱动追问 | 模糊创作先自然探索，只有阻塞时才形成 durable behavior |
-| TurnResult 作为出口 | v3 以 TurnResult + TurnResultViewModel + DecisionTrace 组合成出口 |
-| ToolResult 之后进入 adoption | ToolResult / TentativeArtifactSet 必须先证明来源、上下文和待采纳状态 |
-| 质量门禁面向 v2 artifact | v3 首批只接入最小质量证明，完整小说质量门禁后续按 slice 引入 |
-
-### 7.4 不允许复用
-
-- 不允许把 v2 Router-first 流程作为 v3 实现捷径。
-- 不允许把 slot 缺失直接等同于 UI 表单。
-- 不允许把 v2 card/action 集合扩展成前端可自由发明动作。
-- 不允许为了复用旧代码绕过 v3 的 `DialogueFrame`、`MicroPlan`、`OrchestratorDecision`。
-
----
-
-## 8. 实现计划入口标准
-
-每个 v3 implementation plan 必须包含：
-
-1. 引用的 v3 slice 文件。
-2. 引用的 ADR 或 contract pack。
-3. 本文 §4 的 app 边界表。
-4. `docs/engineering/vertical-slice.md` 的五问。
-5. 具体测试或命令，证明至少一个 `00c` 全局不变量。
-6. 明确说明哪些 v2 经验被复用，哪些被禁止复用。
-
-如果实现计划只写“先建模块”“先建表”“先做 UI 壳”，必须退回重切 slice。
-
----
-
-## 9. 自审清单
-
-进入代码前，评审者按以下顺序检查：
-
-| 检查 | 通过标准 |
-|---|---|
-| 最终愿景 | 是否让作者面对创作伙伴，而不是回到表单 / Router 流程 |
-| v3 设计 | 是否经过 DialogueFrame、MicroPlan、OrchestratorDecision、TurnResult、DecisionTrace |
-| 复用现有内容 | 是否引用 AGENTS、engineering、coding standards、v2 相关文档，而不是重写一套规则 |
-| app 边界 | 是否没有 web 直连 Repo、agent 直写作品事实、domain 做 I/O |
-| 产物边界 | AI 生成内容是否默认待采纳 |
-| 证明方式 | 是否有测试或命令，而不是人工感觉 |
-
-任何一项不过，就不能进入代码实现。
+每轮按愿景 → 元原则 → 设计 → 现役消费者/实现 → 原始验证证据反查；明确本轮须保留、应退役、待核定和非目标。实测从当前真实用户入口验证，不用测试数量、行数、工具调用数或模型水平代签 Clean。源码、文档、测试及现役数据必须收口一致；已退役机制不得继续通过旧提示、旧字段、旧配置、旧入口复活。治理继续至作者明确裁决结束，再回归研发主线。

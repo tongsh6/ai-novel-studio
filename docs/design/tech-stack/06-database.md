@@ -1,6 +1,6 @@
 # Database 持久化策略
 
-> 状态：草案
+> 状态：§1/1.1 为当前 SQLite 资源与物理基线；其余旧阶段切换、迁移与选型保留历史设计，不是运行授权。
 >
 > 目的：定义 SQLite ↔ PostgreSQL 切换策略、Ecto schema 纪律、revision audit、migration 流程。本文档落地 [`../foundation/00e-architecture.md`](../foundation/00e-architecture.md) 的数据面 + [`../foundation/30-contract-glossary.md`](../foundation/30-contract-glossary.md) §2 revision 一致性约束。
 
@@ -10,24 +10,23 @@
 
 ```yaml
 orm:             Ecto 3.x
-adapter_alpha:   ecto_sqlite3 (Stage 1: 单机)
-adapter_beta:    postgrex (Stage 2: B/S)
+adapter:         ecto_sqlite3 (当前桌面单机；其它部署待需求核定)
 migration:       Ecto.Migration（手写, 不依赖 codegen）
-revision_audit:  source_revision_ref + StateTrace  # 当前权威；PaperTrail 已按 ADR-0032 逻辑退役，versions 表仅历史痕迹。
+revision_audit:  canonical 会话、原件版本、作者提交与正式事务回执（旧独立追踪表已退役）
 schema_source:   当前 Ecto Schema + 唯一空库初始化 migration（ADR-0037 当前裁决）
 work_scope:      work_id（现役作品身份；旧 workspace_id 退役）
 event_emit:      after_commit hook → Phoenix.PubSub
-backup:          阶段 1 SQLite 文件备份；阶段 2 pg_dump
+backup:          明确授权的 SQLite 资源；不默认创建副本
 ```
 
 ---
 
 ## 1.1 当前阶段数据库资源契约（2026-12-05 作者批准 B84 CP1–CP5）
-**2026-12-23 当前物理基线以 [持久化 README](../../../apps/novel_persistence/README.md) 及 ADR-0037 为准。** 下文 §3–§5 中旧多租户 workspace、paper_trail、旧生成 schema 示例是历史设计，不得据此新增旧字段、旧表或兼容迁移。当前 Dev/Stage 真实库保留原件、另存后按明确裁决重建；未实际重建前不能启动新基线自动迁移。
+**2026-12-23 当前物理基线以 [持久化 README](../../../apps/novel_persistence/README.md) 及 ADR-0037 为准。** 下文 §3–§5 中旧多租户 workspace、paper_trail、旧生成 schema 示例是历史设计，不得据此新增旧字段、旧表或兼容迁移。2026-12-24 作者确认旧 Dev/Stage 均为研发/验收数据，明确授权原件归档并新建唯一 Dev；Stage 无现役入口，不重建。归档原件不作为自动迁移来源。实际证据见任务第23轮。
 
-当前阶段只使用 SQLite。常驻开发库固定为项目根 `priv/ai_novel_studio_dev.db`；正式用户库由 Tauri 的用户数据目录确定，首次初始化必须是作者主动确认；历史 stage 数据保留但不是普通 prod/development 的默认库。研发、测试、验收无独立资源授权不得创建、复制、恢复或重建库。2026-12-15 作者确认根目录 mix test 默认以手动 Sandbox 借用已存在且迁移匹配的开发库，真实独立提交另验。显式临时模式只消费当前有效 owned run 中已批准且已分配的绝对物理路径 `NOVEL_DB_PATH`，不从 PID、cwd、artifact、partition 或旧目录变量派生；无库的纯检查不启动 Repo。普通连接只允许打开既有文件，SQLite 使用 mode=rw 禁止缺失文件的隐式创建；Repo 的物理路径与连接 URI 由同一契约绑定。生产/开发不可作为破坏性测试资源。
+当前阶段只使用 SQLite。常驻开发库固定为项目根 `priv/ai_novel_studio_dev.db`；正式用户库由 Tauri 的用户数据目录确定，首次初始化必须是作者主动确认；历史 stage 已归档且不存在普通 prod/development 启动入口。研发、测试、验收无独立资源授权不得创建、复制、恢复或重建库。2026-12-15 作者确认根目录 mix test 默认以手动 Sandbox 借用已存在且迁移匹配的开发库，真实独立提交另验。显式临时模式只消费当前有效 owned run 中已批准且已分配的绝对物理路径 `NOVEL_DB_PATH`，不从 PID、cwd、artifact、partition 或旧目录变量派生；无库的纯检查不启动 Repo。普通连接只允许打开既有文件，SQLite 使用 mode=rw 禁止缺失文件的隐式创建；Repo 的物理路径与连接 URI 由同一契约绑定。生产/开发不可作为破坏性测试资源。
 
-复用 test_env 的 run owner。授权在独立、明确的人工交互入口申请，列出本轮命令、用途、最大新建次数、受限目录、退出回收；普通脚本/CI 和子进程不自行授权，不以环境变量作为许可。每次新的库或副本消耗当前有限授权，owner 收口时回收主库及 sidecar；借用方不删除持久数据，失败与取消同样释放。授权和证据使用小型非 DB 记录，不引入管理服务、全局池或永久注册表。工具/OS 同权限任意命令不是应用内安全沙箱，外部创建仍受作者审批与执行权限约束。正式用户首次主动初始化与研发授权分离。历史验收仅保存非 DB 证据；旧库路径缺失不能自动复建或代签。B84 负责实施及独立正反例，未实际验证的环节不签收。
+由获具体授权的实际运行 owner 负责资源预留、迁移、使用和回收。普通脚本/CI 和子进程不自行授权，不以环境变量作为许可；保留必要非 DB 原始证据，不恢复旧 test_env、冻结库/镜像批次或额外审批系统。正式用户首次主动初始化与研发授权分离。临时库结束即回收，旧 Dev/Stage 归档是本次明确裁决，不形成测试库常驻例外。
 
 ### 1.2 跨平台边界（作者明确裁决）
 
@@ -35,15 +34,9 @@ backup:          阶段 1 SQLite 文件备份；阶段 2 pg_dump
 
 生命周期目标在三平台一致：拥有者先结束子进程、关闭连接，再释放本轮独立数据库及同源 sidecar。Unix 现有 process group 与回收核验应继续复用；Windows 必须补齐原生进程树所有权及异常退出回收（优先评估 Windows Job Object，不按进程名清理、不将直接 child.kill 当成整树结束）。在 Windows 工程 owner 未实现前拒绝其建库授权，而非让资源泄露后再清理；这不代表正式应用仅支持 Mac。现有 Windows 正式 sidecar 整树退出也是待核义务。三平台路径纯测试接入既有 CI matrix，分别记录真实平台执行结果；Mac 运行 Windows 路径字符串用例不能代签 Windows 运行验收。
 
-### 1.3 CP3 进程所有权实现边界（2026-12-06）
+### 1.3 进程所有权
 
-复用现有 test_env 资源 owner、Unix process group 与桌面 sidecar 生命周期；不引入数据库专用进程管理器。Windows 原生适配以不可继承的 Job Object 句柄拥有整树，先创建空 job、登记受阻塞的 bootstrap，再放行真正程序；任何分配/登记失败都不能放行 payload。正常完成及主动停止均须确认 job active processes=0，kill-on-close 是宿主异常退出时的兜底而不是正常清理成功的证据。Unix 收尾必须检查整组而非只等待组长；平台适配统一返回实际清理结果。正式应用不读取验收运行身份改变产品行为；工程隔离由外部 owner 负责。进程所有权与数据库创建授权是独立前置条件，Windows 无库运行验证通过前仍拒绝工程建库；不使用平台不支持作为自动降级理由。
-
-**2026-12-06 作者最新范围裁决**：当前研发阶段只要求确定三平台统一数据库与资源所有权设计；Windows/Linux 实机验收、运行环境搭建及其平台专属补证延期，不作为本轮 B84 数据库治理子范围的关闭前置。保留现有跨平台实现、已有 CI 矩阵及未验证/未闭环事实，禁止将 Mac 证据代签其它平台；Windows 工程建库入口在安全回收证据具备前仍保持关闭。当前只在现有 Mac 主工作树收口数据库治理本身，不为远期平台验收扩大架构或新增环境；未来发布对应平台之前再完成真实平台验收。
-
-**2026-12-06 对话授权执行收口**：真实作者许可可来自维护者终端或事前明确的对话决策。对话执行器仅在真实获得该次具体批准后，把原决策引用、实际答复和完整命令、用途、来源、数量上限、受限父目录交给外层 test_env；按同一现有 grant/claim/owner 机制核对和收口，归档只保留非 DB 决策与消费事实。对话授权记录属于调用方据实证明，不是脚本能够验证的 ChatGPT 签名或身份令牌；不存在可信令牌时不得声称防同 UID 恶意伪造。普通 CI、子任务、环境变量、通用继续指令均不构成授权，不能由 AI 自行虚构记录、重复使用已消费的对话授权或扩展批准计划。无此记录仍采用真实终端确认；不另建审批服务或长期资源表。
-
-**2026-12-06 最终 Review 收敛**：对话批准记录同时绑定一次全新、独立的非 DB 证据归档目录，外层 owner 在放行前原子预留证据位置；同一计划和证据位置不能重复准入，失败/取消也不自动恢复额度。该回执边界不把普通调用方的自述变成可信身份令牌。旧 stage 启动、历史整库回放和固定冻结库重建入口均退役，不提供兼容路径或默认源。真实业务恢复使用同一获批 run 资源；新完整副本必须明确当前来源与 SHA、归属和范围。历史证据及业务义务不因执行路径删除而被改写。
+遵循 AGENTS.md 和 [quality-gates §2.5](../../engineering/quality-gates.md#25-测试环境作用域与-fixture-生命周期2026-11-13-设计)：现有进程组/桌面 sidecar 与批准运行的实际 owner 负责退出和核回实际连接，不恢复旧 test_env/native runner 的独立管理体系。2026-12-06 的原验收方案与历史证据由 Git 和原任务保留；三平台产品责任仍有效，未实测平台不由 Mac 代签。
 
 ## 2. 阶段切换策略
 
@@ -351,7 +344,7 @@ end
 
 ## 6. paper_trail Revision Audit（历史方案；ADR-0032 已逻辑退役）
 
-> **现行（2026-10-31）**：PaperTrail 依赖/配置/产品测试已移除，`source_revision_ref + StateTrace` 为唯一修订权威；`versions` 表/migration 保留为历史 schema 痕迹，不参与生产，物理删除另授权。以下为历史选型/兼容性记录，不构成当前实现要求。
+> **历史（2026-10-31，后经 ADR-0037 及 2026-12-23 物理 schema 收敛替代）**：PaperTrail 依赖、StateTrace 独立协议、versions 表和旧 migration 都不在现役基线中。当前修订依据见 §1；以下仅历史选型，不构成当前实现要求。
 
 ### 6.1 启用
 

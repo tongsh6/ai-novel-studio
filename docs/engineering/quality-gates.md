@@ -1,20 +1,20 @@
-# v3 质量门禁护栏
+# 质量门禁护栏
 
-> 状态：试行护栏（2026-05-08）
+> 状态：现役（2026-12-24；原 v3 历史门禁由 Git 保留）
 >
-> 角色：定义 v3 从设计进入实现时必须通过的质量门禁。本文不替代 `AGENTS.md`、`docs/coding-standards/` 或 v2 小说质量门禁；它把这些已有规则按 v3 的实现顺序收口。
+> 角色：定义现行统一 Agent 应用的直接工程检查、验收证据与资源约束。本文不替代 AGENTS.md、coding-standards 或产品设计。
 
 ---
 
 ## 1. 门禁分层
 
-v3 的质量门禁分三层：
+当前验证分三层：
 
 | 层级 | 目的 | 主要来源 |
 |---|---|---|
 | 工程门禁 | 代码能编译、边界没破、测试通过、真实问题闭环 | `AGENTS.md`、现役 CI/lefthook、`scripts/arch_check.exs`、`docs/coding-standards/` |
-| slice 门禁 | 每个承重竖切面有契约、不变量、边界、消费者、证明 | `docs/engineering/vertical-slice.md`、`tasks/slices/v3/DAG.md` |
-| 小说质量门禁 | AI 产出的创作材料能被检查、警告、确认、采纳或阻断 | `docs/design/quality/31-novel-quality-gates.md`、`docs/design/quality/32-human-approval-policy.md`、v3 contract packs |
+| slice 门禁 | 每个承重竖切面有契约、不变量、边界、消费者、证明 | `docs/engineering/vertical-slice.md`、当前任务原卡 |
+| 小说质量门禁 | 实际作者要求、文本、交付与正式写入相符 | 作品真实原文、明确作者取舍、当前交付与问答契约 |
 
 这三层不能互相替代：
 
@@ -65,7 +65,7 @@ cd frontend && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && 
 
 要求：
 
-1. 不手写 schema 类型，类型来自 Zod / codegen。
+1. 前端 wire 类型由现役手写 Zod schema 推导，不恢复旧 codegen。
 2. 不使用内联样式。
 3. 用户可见文案集中管理。
 4. 组件文件头部有设计文档和原型追溯。
@@ -159,15 +159,15 @@ Suite 是组织用例和依赖的边界，不能仅凭 `beforeAll/setup_all` 的
 
 独立性不等于从零建库。后端优先使用现有开发库内可回滚事务；普通真实桌面场景优先借用同一开发库、按独立合成作品/会话及实际 run 隔离，而不是因跨进程写入一律建库（作者 2026-12-06 裁决，先在 B94 落地）。借用库的数据库角色、固定物理路径与生命周期不变；外层 owner 只管理本次进程与非数据库证据，不迁移、重置、复制或回收借用库，不读取其它作品正文作为验收证据。失败的前态物化回滚；用明确作品身份收口，不按标题猜测删除。一个多轮 UI 场景的各步共享该场景状态，不能在每轮之间重置；只有数据库迁移、文件损坏、恢复等确有独立物理资源必要且不能复用的验证才另行申请建库。此裁决优先于下文历史批次对独立数据库的默认假设，不扩展任何新库授权。
 
-**作者 2026-12-05 最高级裁决：数据库创建事前审批。** 本节所有“申请”“初始化一次”“工作副本”“恢复”均受 [AGENTS.md 数据库与数据最小化](../../AGENTS.md#最高优先级工程约束数据库与数据最小化作者-2026-12-05-明确) 约束。先确认真正资源需求及现有库复用、事务隔离；任何新库（含临时/内存/复制/快照/自动创建）须先取得作者对具体数量上限、路径范围、用途、来源、生命周期的明确许可。普通开工、全量 gate、既有 CI 或模型授权不替代审批；执行入口在许可缺失时不得创建，需建库的未验证项如实阻塞。创建后的必要原始证据与可重建临时状态分别管理，不因批次失败默认永久保留整库；核 owner 退出、实际依赖和证据价值后回收废弃库及同源辅助文件，不作整库归档替代。既有 B84 是本治理义务的唯一任务落点，优先复用现 test_env、persistence 测试支撑、native runner 与证据 owner；不得新造数据库池、审批服务或用 AI 自填值冒充作者授权。
+**作者 2026-12-05 最高级裁决：数据库创建事前审批。** 本节所有“申请”“初始化一次”“工作副本”“恢复”均受 [AGENTS.md 数据库与数据最小化](../../AGENTS.md#最高优先级工程约束数据库与数据最小化作者-2026-12-05-明确) 约束。先确认真正资源需求及现有库复用、事务隔离；任何新库（含临时/内存/复制/快照/自动创建）须先取得作者对具体数量上限、路径范围、用途、来源、生命周期的明确许可。普通开工、全量 gate、既有 CI 或模型授权不替代审批；执行入口在许可缺失时不得创建，需建库的未验证项如实阻塞。创建后的必要原始证据与可重建临时状态分别管理，不因批次失败默认永久保留整库；核 owner 退出、实际依赖和证据价值后回收废弃库及同源辅助文件，不作整库归档替代。既有 B84 是本治理义务的唯一任务落点，优先复用现 persistence 测试支撑、实际获批运行 owner 与非 DB 原始证据；不得新造数据库池、审批服务或用 AI 自填值冒充作者授权。
 
 **保留责任倒置纠正（2026-12-05 作者质疑历史库累积）**：已结束的合成测试/验收数据库默认回收；只有明确的当前消费者、不可替代的证据价值或作者授权的持续用途才保留，并记录释放条件。历史结果、截图、日志、原始传输及历史 manifest 可以保留，不据其曾引用路径自动延长整库寿命。历史治理以已知 owner/合成来源/批次终结/现役依赖边界批量处置，不逐库重复证明无价值；作者、借用和未知真实数据风险优先保护。不得重造数据库以核查数据库，不将清理误作验收签收。
 
 **单一常驻开发库（作者 2026-12-05 最新裁决）**：研发常驻数据库以现有 dev 配置为唯一入口；历史测试/验收/实验工作库全部退出，不以既有证据或未完成的未来复跑要求为由继续常驻。跨次保留特殊测试库仅限作者事前另行明确批准。真实作者数据与借用资源不属于测试库，保护不变。数据库回收后历史报告仍如实记录，依赖旧 DB 的验证需按现契约重锚并取得必要授权，不自动补建数据库或代签旧证据。
 
-**原生批次所有权（2026-12-06）**：一个获批准的外层 `test_env` run 持有完整批次，而不是只持有 Tauri runner。批次编排、driver、runner、sidecar 与必要子进程在该边界内运行；长时间执行使用前台终端或现有执行工具的受监督 Job，不能在批次内重新启动独立 session、nohup 或另建 PID/lock 管理协议。进度与证据仍由各自场景事实和 B37 typed wait 记录，停止与回收由实际 owner 承担。历史 detached 批次的日志/终止记录仅供只读证据核查，不再作为执行入口。
+**原生批次所有权（2026-12-06）**：一个获批准的外层运行 owner 持有完整批次，而不是只持有 Tauri runner。批次编排、driver、runner、sidecar 与必要子进程在该边界内运行；长时间执行使用前台终端或现有执行工具的受监督 Job，不能在批次内重新启动独立 session、nohup 或另建 PID/lock 管理协议。进度与证据由实际窗口、运行状态与原始传输事实记录，停止与回收由实际 owner 承担。历史 detached 批次的日志/终止记录仅供只读证据核查，不再作为执行入口。
 
-**宿主异常退出与回收（2026-12-06）**：已批准 DB run 的外层 owner 使用既有原生 supervisor，先登记再放行，Unix 依据实际直接父子身份判断宿主退出并收口 owned group，Windows 采用 Job（实机补证延期）。DB run 开始前显式构建现有 process_owner_cli，普通 Unix 无库检查保持轻量。正常/异常退出只有实际 drain 与资源句柄事实一致才允许收口；宿主强杀后由既有 reaper 核回执。只有借用时通过实际 Unix 祖先及同组关系绑定的嵌套 lease，才可在对应 supervisor 已退出且 drain 有效、借用进程已结束后由恢复流程判定结束；外部/未核身份、未登记启动窗口和缺失回执保持 fail-closed。无新后台清理服务，不声称任意脱离进程都已回收。
+**宿主异常退出与回收**：复用现有 `scripts/lib/process_tree.sh`、桌面 sidecar 生命周期及外部执行工具的真实 owner，按实际父子身份和进程组/平台原生归属核对退出。正常与异常均须实际检查连接、监听、子进程及路径归属；不可确认时记录未收口，不恢复旧 supervisor/reaper/process_owner_cli 专用验收体系。Windows/Linux 实机补证仍按当前平台义务核定，不用 Mac 代签。
 
 **冻结基线与独立运行状态（2026-12-06）**：fixture 为可重复数据构造；已分配、checkpointed 且稳定的同 run 基线只读冻结，记录唯一物理路径/字节 SHA 和业务事实，不为冻结、预检、JSON 反例分配数据库。独立可写批次才通过既有分配/复制 owner 创建必要副本，实际初始字节须等于冻结签名；不同 schema 的同源实验以可核实逻辑素材与业务前态比较。R01 已迁移该契约，无 full/work 镜像兼容入口；历史证据保持只读。真实 IO 仍需具体批准和实证。
 
@@ -266,262 +266,41 @@ Phoenix.ChannelTest已将Channel放入ExUnit的测试Supervisor并链接到用�
 
 ### 3.1 开工五问
 
-每个 v3 slice 进入实现计划前，必须回答：
+引用现行 [vertical-slice](vertical-slice.md)、[架构护栏](architecture-guardrails.md) 和原任务。逐项明确 Contract、Invariant、Boundary、Consumer、Proof；先审查现有实现与退役边界。不按旧 v3 DAG 复活已经替代的协议。
 
-| 问题 | 必须达到的硬度 |
-|---|---|
-| Contract | 引用具体 ADR、contract pack、schema、状态字段或 TurnResult 结构 |
-| Invariant | 指向 `docs/design/00c-state-and-contract-atlas.md` 的全局不变量 |
-| Boundary | 列出会切过哪些 app，以及哪些 app 明确不应修改 |
-| Consumer | 写出第一个真实消费者，不能只写“未来会用” |
-| Proof | 写出测试或命令，不能只写人工检查 |
+### 3.2 当前产品验收重点
 
-这五问来自 `docs/engineering/vertical-slice.md`，v3 不另起一套。
-
-### 3.2 v3 首批 slice 验收重点
-
-| Slice | 第一质量目标 | 不合格信号 |
-|---|---|---|
-| VS-00 | reply-only 也有 DialogueFrame / TurnResult / trace | 普通回复绕过 frame 或 trace |
-| VS-00A | 模糊想法自然探索，不自动表单化 | “缺字段”直接打开 slot 表单 |
-| VS-00B | 回应受当前小说上下文约束 | 无上下文时编造作品事实 |
-| VS-01 | MicroPlan 不能批准自己 | Planner 输出被直接执行 |
-| VS-02 | 工具有 request / result / trace | 工具调用无来源、无回放依据 |
-| VS-02A | AI 能产出小说草稿，但默认待采纳 | 草稿被说成正式角色、正式大纲或正文 |
-| VS-03 | clarification / confirmation 有生命周期 | 前端 modal 关闭就当后端状态结束 |
-| VS-04 | 选择候选不等于采纳 | choose_candidate 直接写 production state |
-| VS-05 | UI 只能提交系统给出的 action | 前端发明 action_type |
-| VS-06 | trace summary 脱敏，replay 不重调 provider | 回放时重新调用 LLM 补历史 |
+- 真实自然创作、查证、稿件交付、独立确认、正文/设定正式写入、会话回读按现行契约和真实消费端验证。
+- 作者明确要求原样、只改范围或保留悬念时，校验真实供给、结果与原文；模型语义判断错误不自动认定为应用错误，材料丢失、资格、真实交付及写入不一致则属于应用义务。
+- 流式、取消、重连、并发、版本过期及独立事务等真实风险由实际产品调用直接检查。
+- 不以固定角色/任务阶段、旧解释 trace、代码生成快照、离线评分、浏览器驱动和多级验收脚本作为必经门禁。
 
 ### 3.3 禁止交付形态
 
-以下内容不能单独作为 v3 slice 完成：
+只搭壳、以模型文本宣称写入却无实际回执、以历史 PASS 代替现役行为、只改显示不改业务、为通过测试放宽真实契约或保留失效执行路径均不得签收。
 
-- 只建表、schema、migration。
-- 只写 controller / channel。
-- 只搭 UI 壳。
-- 只加 provider、repository、service 抽象。
-- 只创建未来会用的模块。
-- 只有 happy path，没有拒绝、降级、确认、采纳或 trace 证明。
+## 4. 小说质量证据
 
----
+应用不是小说质量裁判模型评测器。作者多轮迭代、提出新要求、改口及暂缓均是正常产品行为。评价是否能可靠取得和保持原文、独立作者决定、适用设计、文学材料及真实交付；作者要求的文学效果必须看实际文稿与回复。没有证据时标明未知，不恢复已退役专职质量评价/评分或关键词路由体系。
 
-## 4. 小说质量门禁复用
+## 5. 作者确认与写入边界
 
-v3 不重新发明小说质量体系。v2 已经定义了小说层质量门禁，v3 只做两件事：
+普通交稿不自动正式写入，不默认形成待办或候选库存。由作者当前问答效果或明确原话及真实工具回执证明正式创作决定；直接正式资产维护有独立合法入口。历史原件可读，不自动获得当前写入资格或恢复旧采纳按钮。
 
-1. 把质量判断接入 Dialogue-first 主链。
-2. 分阶段引入，不把完整质量体系塞进首批 slice。
+## 6. 可观测性证据
 
-### 4.1 可复用的 v2 质量门目录
+### 6.1 求证式创作的附加证据门
 
-| 质量门 | v3 用途 |
-|---|---|
-| 设定冲突 | 检查草稿是否违反已采纳世界观 |
-| 人物逻辑 | 检查角色动机、行为、关系是否可信 |
-| 时间线与状态 | 检查事件顺序、伤势、地点、能力状态 |
-| 伏笔 | 检查新伏笔、回收、误用 |
-| 信息越界 | 检查角色或读者是否过早知道信息 |
-| 节奏 | 检查章节推进、情绪密度、信息密度 |
-| 爽点 | 检查压抑、铺垫、兑现是否成立 |
-| Hook | 检查章节尾继续阅读动力 |
-| 战力膨胀 | 检查能力、资源、代价是否失衡 |
-| 网文留存 | 检查黄金三章、付费点、连续追读动机 |
+按实际 canonical 消息、观察 ref/版本/分页覆盖、后续真实 RequestIR、工具回执和正式事实对账。原始传输证明实际输入与响应，不证明模型一定理解或使用；最终文本、实际稿件和数据库事实分别查证。保留失败及未覆盖边界，不恢复独立 DecisionTrace/ReplayReport/ProviderRunLog 表及旧 gate 编排。日志不得冒充授权或正式作品事实。
 
-来源：`docs/design/quality/31-novel-quality-gates.md`。
+## 7. 复用与退役
 
-### 4.2 v3 首批只接入最小质量证明
-
-首批 v3 slice 不要求完整运行全部小说质量门。首批只要求：
-
-| 场景 | 最小质量证明 |
-|---|---|
-| VS-00A 自然探索 | 不能把模糊想法强行表单化；候选方向必须可继续讨论 |
-| VS-00B 上下文回应 | 不编造当前作品事实；引用上下文要可追溯 |
-| VS-02A 创作草稿 | 草稿标为待采纳；来源、上下文和工具结果可追溯 |
-| VS-04 采纳边界 | 未经选择和采纳，不写正式作品事实 |
-| VS-06 回放 | 解释草稿来源时不重新调用 provider |
-
-完整小说质量门禁应在后续 creative quality slice 中逐步进入，不能抢在 v3 主链稳定前铺开。
-
-### 4.3 质量发现不能直接改状态
-
-复用 v2 的关键原则：
-
-```text
-quality finding
-→ policy decision
-→ warn / retry / confirm / block / adoption review
-→ TurnResult / AvailableAction
-```
-
-质量发现不能直接：
-
-- 修改草稿。
-- 采纳作品事实。
-- 关闭 behavior。
-- 刷新阅读投影。
-- 替作者选择候选。
-
----
-
-## 5. 人工确认与采纳门禁
-
-v3 继续复用 v2 的作者主导原则：
-
-| 动作 | v3 默认处理 |
-|---|---|
-| 生成候选方向 | 可以自动，但必须标为候选 |
-| 生成角色 / 剧情 / 大纲 / 片段草稿 | 可以自动，但默认待采纳 |
-| 写入正式设定 | 必须进入采纳边界 |
-| 修改已影响下游的核心设定 | 必须确认或 checkpoint |
-| 启动高预算长任务 | 必须确认 |
-| 批量采纳或生产写入 | 必须确认、trace、audit |
-
-来源：
-
-- `docs/design/quality/32-human-approval-policy.md`
-- `docs/design/foundation/10-security-and-budget.md`
-- `docs/design/adr/ADR-0010-state-adoption-boundary-v3.md`
-
----
-
-## 6. trace / replay 门禁
-
-v3 每条主链都必须能回答：
-
-1. 作者输入是什么。
-2. 使用了哪些上下文。
-3. 形成了什么 `DialogueFrame`。
-4. 是否提出了 `MicroPlan`。
-5. 执行裁决是什么。
-6. 是否调用了工具。
-7. 产生了哪些草稿、候选、等待态或采纳结果。
-8. 为什么这些结果可以展示给作者。
-9. 回放时是否没有重新调用 provider。
-
-最低要求：
-
-| 对象 | 必须留痕 |
-|---|---|
-| `DialogueFrame` | frame 类型、目标、依据 |
-| `MicroPlan` | 建议动作、风险提示、是否只放行下一步 |
-| `OrchestratorDecision` | decision type、first blocking gate、reason |
-| `ToolRequest` / `ToolResult` | 工具名、输入摘要、输出摘要、来源 |
-| `TentativeArtifactSet` | 草稿来源、上下文引用、待采纳状态 |
-| `BehaviorState` | open / close / resolution |
-| `AdoptionDecision` | 候选来源、作者动作、采纳结果 |
-| `TraceSummaryView` | 作者可见摘要必须脱敏 |
-| `ReplayReport` | 开发可见回放不得重调 provider |
-
-来源：
-
-- `docs/design/foundation/09-observability-and-audit.md`
-- `docs/design/06-memory-context-and-trace.md`
-- `docs/design/adr/ADR-0013-decision-trace-v3.md`
-- `docs/design/adr/ADR-0017-replay-report-v3.md`
-
-### 6.1 求证式创作的附加证据门（2026-10-27，VS-00K Proposed）
-
-涉及作品求证的 slice，除上述问题外还必须回答：
-
-1. 初始 Base 实际包含什么，模型何时发现信息缺口并提出查询；Base 已足够时是否允许不探索。
-2. 查询实际返回什么 Observation，其来源、权威性、版本、覆盖和结果分类是什么。
-3. 哪次后续 provider 请求真实包含了该观察或安全投影；只有工具日志不得判定证据闭环。
-4. `used_context_refs` 是否全部属于本次可见 Base refs ∪ 实际观察 refs；未返回是否记 unknown，越界 ref 如何处置。
-5. 缺口最终如何结束：继续求证、replan、降级、询问作者或预算耗尽；不得伪装 goal_satisfied。
-6. 恢复与 replay 是否从持久观察重建，而非依赖旧 prompt 或重调 provider。
-
-最低新增留痕（由对应 CP 逐步实现，未实现前不得宣称现有场景已覆盖）：
-
-| 对象 | 必须留痕 |
-|---|---|
-| Requested Observation | model request / query、source refs、work/authority/source revision、coverage、freshness、outcome |
-| Evidence Consumption | observation_ref → later provider_call_ref 的输入投影与版本 |
-| Evidence Usage | used_context_refs、unbound refs、unknown、对应 provider call 与处置 |
-| Preparation / Gap | ready / continue / replan / degrade / ask_author / budget_exhausted 的真实原因与结果 |
-
-来源增加：
-
-- `docs/design/contracts/VS-00K-evidence-seeking-authoring-contract-pack.md`
-- `docs/design/acceptance/author/AU-15-evidence-seeking-authoring.md`
-
----
-
-## 7. 复用 v2 实现经验的验收要求
-
-v3 implementation plan 如果复用或改造 v2 已实现代码，必须额外说明：
-
-| 检查 | 通过标准 |
-|---|---|
-| 旧 proof 是否仍有效 | 能指出旧测试或旧 slice 证明了什么，不能只说“之前跑通过” |
-| v3 语义是否补齐 | 新 proof 覆盖 DialogueFrame、MicroPlan、OrchestratorDecision、DecisionTrace 中相关对象 |
-| 旧 Router-first 是否被剥离 | 没有把 Router / intent 当成 v3 第一认知节点 |
-| 旧 TurnResult 是否升级 | UI 出口能消费 v3 TurnResultViewModel / TraceSummaryView |
-| 旧 tentative / adoption 是否守住 | AI 草稿、ToolResult、candidate 不会直接变成正式事实 |
-| 旧代码边界是否仍合规 | 通过 `mix xref` 和 `scripts/arch_check.exs` 验证 |
-
-优先复用的不是旧代码形状，而是旧 slice 的证明习惯：
-
-1. 端到端闭环优先。
-2. 每个状态变化都有测试。
-3. UI action 回到后端重新校验。
-4. tentative 和 adopted 明确分开。
-5. trace / audit 不靠普通日志猜。
-
----
+执行者说明复用的现有能力和独立风险；当前架构不兼容历史，不因旧实现有测试就保留。有效历史证据及设计价值留原处/Git，未来恢复按届时真实需求，不保留无消费者实现、套娃测试或旧运行入口。
 
 ## 8. 实现计划验收模板
 
-每个 v3 implementation plan 的验收段必须包含：
-
-```md
-## 验收门禁
-
-### 工程门禁
-- [ ] mix compile --warnings-as-errors
-- [ ] mix format --check-formatted
-- [ ] `mix run --no-start scripts/arch_check.exs` 覆盖完整依赖图和分层边界
-- [ ] 根目录运行 mix test 覆盖八 app，记录所用资源与事务边界。实际独立提交另用获批临时库验证。
-- [ ] git diff --check 与直接核查现役工程/设计边界
-
-### 前端门禁（若涉及 frontend）
-- [ ] cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
-- [ ] 直接核组件、文案、样式、设计追溯和 Tauri-first 约束；真实界面改动按 AGENTS.md 验收
-
-### slice 门禁
-- [ ] Contract 已引用 ADR / contract pack / schema
-- [ ] Invariant 已指向 00c 全局不变量
-- [ ] Boundary 已列出涉及和禁止修改的 app
-- [ ] Consumer 是真实消费者
-- [ ] Proof 已写成测试或命令
-
-### v3 愿景门禁
-- [ ] 作者面对 AI 创作伙伴，不退回 Router-first / slot-first
-- [ ] AI 产物默认待采纳
-- [ ] 正式作品事实必须经过采纳边界
-- [ ] trace / replay 能解释为什么这样做
-
-### 复用门禁
-- [ ] 已引用 AGENTS.md / engineering / coding standards
-- [ ] 已说明复用了哪些 v2 设计
-- [ ] 已说明复用了哪些 v2 已实现 slice / 代码经验
-- [ ] 已说明哪些 v2 设计不能直接搬用
-```
-
-如果某条命令因为环境无法运行，不能勾选，只能在实现计划或最终汇报里说明阻塞原因。
-
----
+按 §2.1–2.5、§3、§4–6 直接选择适用检查。明确目标、已验证命令与证据、未签义务、资源 owner 和收尾。禁止把不适用或未执行的检查勾成通过。
 
 ## 9. 自审清单
 
-评审 v3 质量时按以下顺序：
-
-1. **先看最终愿景**：有没有把作者重新放到 AI 创作伙伴面前。
-2. **再看 v3 设计**：有没有经过 DialogueFrame、MicroPlan、OrchestratorDecision、TurnResult、DecisionTrace。
-3. **再看复用**：有没有复用 v2 的质量、审批、安全、审计经验，以及现有工程脚本。
-4. **最后看命令**：有没有真实运行能证明的检查。
-
-如果 1 不成立，即使 4 全绿，也不合格。
-
-如果 4 不成立，即使设计讲得通，也不能宣称实现完成。
+每轮治理先回顾 Clean 目标和当前架构：旧机制是否彻底退出，现役职责是否唯一，真实业务能力是否保留，代码/文档/数据/验证是否一致。以实际证据报告完成与剩余；作者明确裁决治理结束后方回归研发主线。

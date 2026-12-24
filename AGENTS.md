@@ -122,7 +122,7 @@ novel_common → novel_foundation
 novel_telemetry → novel_foundation
 
 # novel_web 只消费 novel_common 纯契约与 domain/foundation 纯值类型（AgentEvent、
-# AuthorActionInput/BehaviorState/VolumeScope、ID）；不引用 persistence/agent 内部。
+# AuthorActionInput、ID）；不引用 persistence/agent 内部。
 # 测试支撑（仅 :test 环境，不进生产 release）
 novel_agent/test/support → novel_common；application/web 仅测试环境借用已登记的 provider Stub
 ```
@@ -282,7 +282,7 @@ UI 实现遵循 `docs/design/ui/`（`40`–`48`）设计体系；视觉令牌与
 每完成一个 slice，都必须能由外部自动化驱动真实页面完成场景化验收，这是承重竖切面的核心价值。后端测试、组件测试、API helper 测试只能作为局部证据，不能单独证明 slice 完成。
 
 - 默认页面入口是当前真实产品入口（例如 `App.tsx -> WorkspaceChat` / Tauri 工作台），不是旁路 demo 组件、Storybook、孤立组件或脚本专用页面。
-- Proof 必须说明外部脚本如何触发这条链路：点击、输入、切换、确认、采纳或查看状态。
+- Proof 必须说明外部脚本如何触发这条链路：点击、输入、切换、确认写入或查看状态。
 - 场景化验收必须像用户一样操作 UI，并穿过真实主链：Frontend 用户操作 → socket/API 请求 → web/channel/controller → application 编排 → domain/agent/persistence → TurnResult/task_state/projection/trace → 前端可见反馈。
 - 不算完成验收：直接调用后端模块、直接 push Channel payload、只测 socket helper、只测组件 render、只用 mock 文档描述、让产品代码内置自动化或上报验收状态。
 - 正式桌面验收直接针对当前真实 Tauri 窗口执行人工走查或按需外部操作，不再维护全套历史工单专属的 `quality_accept.sh` / `tauri_slice_verify.sh` 驱动与 manifest 体系。
