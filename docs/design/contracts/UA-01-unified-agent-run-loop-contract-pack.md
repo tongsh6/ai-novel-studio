@@ -500,7 +500,7 @@ judgment_decision 的完整闭合分支由JudgmentDecisionToolContract持有：e
 
 以下 run 状态使用现有枚举，不新建长期目标状态机。Run.phase 与 TurnResult.phase 是不同字段。机械结束可以用现有 terminal/settle 通路；不得为结束缺口回复而伪造 goal_satisfied 决策或继续使用 run_completed 恒带 goal_satisfied 的旧默认。
 
-每个持久 TurnResult.trace_summary 记录 operation_code、outcome_code、source_input_ref、operation_key 及实际 effect_refs；truthfulness 按真实业务副作用填值。native 工具调用数与业务工具 dispatch 数分开统计：前者进 Provider 元数据，consumed_budget.tool_calls 沿真实业务工具语义，不把登记/提问重复算 writer 调用；provider_calls 一律真实计数。
+**历史方案（由当前统一 Agent 与2026-12-24展示出口收敛替代）**：原设计要求每个持久 TurnResult.trace_summary 与 truthfulness 标志；现行真实来源归 canonical 记录、实际工具观察、作者决定与正式事务回执。不恢复独立 trace_summary 或固定 truthfulness 布尔值；公开会话投影与稿件原件 deliveries 分责，见 [07 §2.4](../07-workbench-ui-contract.md#24-现行展示权威出口2026-12-24)。native 工具调用数与业务工具 dispatch 数分开统计：前者进 Provider 元数据，consumed_budget.tool_calls 沿真实业务工具语义，不把登记/提问重复算 writer 调用；provider_calls 一律真实计数。
 
 | 结果 / 原状态 | Run.status / Run.phase | TurnResult.status / phase 与事实 | 事件、持久化与下一步 |
 |---|---|---|---|

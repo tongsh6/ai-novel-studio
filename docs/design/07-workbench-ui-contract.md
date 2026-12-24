@@ -137,11 +137,11 @@ UI event 本身不能直接：
 - 重试高风险动作。
 - 修改 BehaviorState。
 
-### 2.4 TurnResult 是唯一主出口
+### 2.4 现行展示权威出口（2026-12-24）
 
-Workbench UI 主渲染只依赖 TurnResult。
+会话快照中的 transcript 与 open_author_question_turn_results 投影真实对话文本、运行状态与问答资格；同一次权威查询中 deliveries 是会话拥有及引用的真实交付原件的唯一展示出口。历史翻页只返回对话页，前端以实际原件身份关联已加载快照的 deliveries。运行中活动与等待只由实际 AgentRunState/AgentEvent 供给；正式作品事实走现役阅读与档案查询。不能假定一个 TurnResult 包含全部业务事实。
 
-Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，但 UI 不直接把它们当主数据源。
+内部 Interaction.turn_result.adoption_state 仍承接真实交付原件、版本、裁决与查询的持久化职责，不直接向前端重复供给正文/档案或成为第二份候选库存。公开 transcript、open_author_question_turn_results 不含该字段；无消费者且与真实业务回执可能矛盾的 truthfulness 固定写入标志已退役，状态以实际交付、作者问答、正式事务与当前作品事实为准。不得从模型回复、固定布尔值或旧历史阶段猜测成功。
 
 ---
 
@@ -179,8 +179,8 @@ Trace、ToolResult、BehaviorState、MemoryItem 可以被 TurnResult 引用，�
 |---|---|
 | 当前任务目标、是否能干预、预算/终态 | AgentRunState 及真实授权、live/runtime、goal version；历史快照不授予控制权 |
 | 已发生的活动、模型作者可见叙事、步骤/调用事实 | AgentEvent、实际来源和顺序；不暴露私有推理或把固定阶段数当完成进度 |
-| 正式交付、候选内容、可选动作 | 每个真实 TurnResult/持久化交付、当前 adoption/available actions |
-| 作品权威内容、阅读与当前待采纳事实 | 既有服务端作品数据、adoption 与阅读投影；候选不等于 canon |
+| 真实稿件与当前可答问题 | 会话快照 deliveries；当前问答的真实 options/effects 独立供给，不复制原稿 |
+| 作品权威内容、阅读 | 现役服务端正式资产、阅读投影与作者取舍；交稿不等于正式事实 |
 | 历史及恢复 | 当前 session snapshot/transcript 和既有 run/trace 读取；不是新调用或第二套运行状态 |
 
 一个 run 的活动在会话中有唯一展示归属，按来源和发生顺序呈现活动、每次正式交付和最终回复；多次候选不复制整段活动，不合并或吞掉不同来源正文，也不强制覆盖原候选。作者再次发言与合法继续/调整应保持真实时间线；固定控制坞仅提供当前控制，不成为第二份叙事。UI 不以出现候选、计划游标完成或质量卡出现来推断任务结束。
