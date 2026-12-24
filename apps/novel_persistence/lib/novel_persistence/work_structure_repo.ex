@@ -38,7 +38,7 @@ defmodule NovelPersistence.WorkStructureRepo do
     end
   end
 
-  @doc "Replay a real persisted structure proposal in the same author decision transaction."
+  @doc "Replay a real persisted structure proposal and return its verified effect in the same author decision transaction."
   def adopt_structure(work_id, payload) do
     if Repo.in_transaction?() do
       with true <-
@@ -52,6 +52,10 @@ defmodule NovelPersistence.WorkStructureRepo do
       {:error, :structure_transaction_required}
     end
   end
+
+  @doc "A composition may have no structural change; a supplied proposal uses the strict write path."
+  def adopt_optional_structure(_work_id, nil), do: {:ok, nil}
+  def adopt_optional_structure(work_id, payload), do: adopt_structure(work_id, payload)
 
   defp persist_slot_plan(before, plan) do
     with {:ok, steps} <- SlotStore.write_plan(before, plan) do
@@ -69,13 +73,12 @@ defmodule NovelPersistence.WorkStructureRepo do
            committed == SlotStore.canonical_snapshot(plan.next) ||
              {:error, :structure_commit_mismatch} do
       {:ok,
-       %{
-         before: before,
+       StructureProposal.effect(before, %{
          next: committed,
          slot_changes: plan.slot_changes,
          created_objects: plan.created_objects,
          updated_objects: plan.updated_objects
-       }}
+       })}
     end
   end
 end

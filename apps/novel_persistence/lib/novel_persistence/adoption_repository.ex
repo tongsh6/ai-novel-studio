@@ -1148,13 +1148,12 @@ defmodule NovelPersistence.AdoptionRepository do
              {:ok, {:chapter, chapter_id}} <- StructureProposal.parse_ref(target),
              {:ok, chapter} <- ReadingProjectionRepo.chapter_content(chapter_id, session.work_id),
              {:ok, plan} <- AuthorActionInput.empty_chapter_plan(chapter, action),
-             {:ok, committed} <-
+             {:ok, effect} <-
                WorkStructureRepo.apply_slots(
                  session.work_id,
                  plan.operations,
                  plan.expected_bindings
                ),
-             effect = ReadingProjectionRepo.structure_effect(committed),
              {:ok, decision} <-
                InteractionRepo.record_structure_correction(
                  session.work_id,
@@ -1802,7 +1801,7 @@ defmodule NovelPersistence.AdoptionRepository do
           OutlineRepository.adopt(work, payload, field(artifact, :artifact_id))
 
         "structure" ->
-          apply_structure(work.id, payload)
+          WorkStructureRepo.adopt_structure(work.id, payload)
 
         "character_seed" ->
           with :ok <- CreativeMaterialRepo.verify(work.id, payload["material_basis"]) do
@@ -1990,11 +1989,6 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp require_reservation(_, _), do: {:error, :structure_reservation_unavailable}
-
-  defp apply_structure(work_id, payload) do
-    with {:ok, committed} <- WorkStructureRepo.adopt_structure(work_id, payload),
-         do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
-  end
 
   defp normalize_string_list(list) when is_list(list) do
     list

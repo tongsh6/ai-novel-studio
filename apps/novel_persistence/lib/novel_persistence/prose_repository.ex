@@ -258,7 +258,8 @@ defmodule NovelPersistence.ProseRepository do
 
   defp prepare_prose_write(work_id, payload, "create") do
     with {:ok, _} <- creation_base(work_id, payload),
-         {:ok, structural} <- apply_structure(work_id, payload["structure"]),
+         {:ok, structural} <-
+           WorkStructureRepo.adopt_optional_structure(work_id, payload["structure"]),
          {:ok, actual} <- WorkStructureRepo.slot_snapshot(work_id),
          :ok <- ProseCreation.verify_target(actual, payload) do
       {:ok, structural}
@@ -286,12 +287,5 @@ defmodule NovelPersistence.ProseRepository do
     if Enum.any?(state.chapters, &(&1.id == chapter_id)),
       do: ReadingProjectionRepo.chapter_content(chapter_id, state.work_id),
       else: {:ok, nil}
-  end
-
-  defp apply_structure(_work, nil), do: {:ok, nil}
-
-  defp apply_structure(work, payload) do
-    with {:ok, committed} <- WorkStructureRepo.adopt_structure(work, payload),
-         do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
   end
 end

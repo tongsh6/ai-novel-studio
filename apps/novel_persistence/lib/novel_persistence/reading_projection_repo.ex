@@ -461,10 +461,6 @@ defmodule NovelPersistence.ReadingProjectionRepo do
          do: verify_position_basis(snapshot, basis)
   end
 
-  @doc "Return the committed structure changes without loading chapter bodies."
-  def structure_effect(%{before: before} = committed),
-    do: StructureProposal.effect(before, committed)
-
   @doc "按实际目录、场次与已采纳稿件组装阅读投影。"
   def project(state, drafts, work_title) do
     with {:ok, directory} <- WorkStructure.slot_directory(state) do

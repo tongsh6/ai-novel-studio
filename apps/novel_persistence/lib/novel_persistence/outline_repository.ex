@@ -5,7 +5,7 @@ defmodule NovelPersistence.OutlineRepository do
   """
 
   alias NovelDomain.{Outline, OutlineProposal}
-  alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkArchiveRepo, WorkStructureRepo}
+  alias NovelPersistence.{Repo, WorkArchiveRepo, WorkStructureRepo}
   alias NovelPersistence.Schemas.{Chapter, Volume, Work}
 
   def adopt(%Work{} = work, payload, artifact_id) do
@@ -13,7 +13,8 @@ defmodule NovelPersistence.OutlineRepository do
            OutlineProposal.qualified_candidate?(payload) || {:error, :invalid_outline_candidate},
          {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(work.id),
          {:ok, plan} <- OutlineProposal.replay(snapshot, payload),
-         {:ok, structural} <- apply_structure(work.id, payload["structure"]),
+         {:ok, structural} <-
+           WorkStructureRepo.adopt_optional_structure(work.id, payload["structure"]),
          :ok <- persist_designs(work, plan.changes, "artifact:#{artifact_id}"),
          {:ok, committed} <- WorkArchiveRepo.outline_snapshot(work.id) do
       refs =
@@ -35,13 +36,6 @@ defmodule NovelPersistence.OutlineRepository do
          material_versions: refs
        }}
     end
-  end
-
-  defp apply_structure(_work, nil), do: {:ok, nil}
-
-  defp apply_structure(work, payload) do
-    with {:ok, committed} <- WorkStructureRepo.adopt_structure(work, payload),
-         do: {:ok, ReadingProjectionRepo.structure_effect(committed)}
   end
 
   defp version_or_nil(snapshot, ref) do
