@@ -1261,3 +1261,11 @@ Tauri surface：
 #### 20:05 作者质疑剩余5.63GiB：继续核定 Cargo 实际产出/硬链接
 
 只读计量 debug/deps 626304 个常规文件名，其中624573 .o；按 dev/inode 去重仅7214个 inode、分配4184469504 bytes（约3.90GiB），.o 5483 inode 分配2388606976 bytes。最大同 inode 921 个 deps 路径（st_nlink 923，mtime 2026-04-27），按单个文件分配量累加207809720320 bytes（约193.54GiB，并非实占，也不是保留硬链接迁移所需）。大量路径是跨月历史旧增量对象；另 incremental 约935211008 bytes。当前真实测试 Cargo JSON 图347个 compiler-artifact，346 fresh/app一次重编（同原路径、无打包）；deps 选中575个实际产物，分配801705984 bytes（约764.6MiB），开发与测试其他真实差异尚不能用未选中集合一概认定无用。当前 Mac resolve 295 packages。Cargo.toml 无 profile 调整、相关环境覆盖未设置，debug完整符号与增量默认。llvm-size 实查当前依赖 libtauri 45.7%、tauri_utils 39.0%、objc2_foundation 25.1%、objc2_app_kit 20.1%、regex_automata 36.0% 的文件逻辑体积仅 __debug* sections（未计 Apple 加速表）；非代码逻辑通过减少第三方符号与长期增量对象可降体积。建议采用现有 Cargo profile：应用保留行表级调试、依赖关闭完整符号、关闭增量对象缓存（Cargo 未变依赖 fingerprint 复用依然有效），经作者确认一次性清除唯一现有 target 的历史污染，并原位置离线重建及重复实际 dev/测试核对，测真正所需基线，不创建平行编译环境、不包装正式应用。本次未删当前 cache、未改 profile；目标与待批准范围明确。
+
+
+#### 20:09 作者批准原路径清理重建及正常产物判据
+
+作者批准调整 Cargo profile 与一次性清理重建；并明确 target 相当于 Spring Boot 的构建目录，只要是正常现役构建产物就可接受，不为压缩数字而清理正常缓存。 `2fb39e88` 在原 Cargo.toml 使用 dev debug line-tables-only、incremental=false、依赖 debug=false；test 默认继承 dev。正常 Cargo fingerprint/依赖复用不变，不新建构建路径/资源管理框架。
+- 原 target 5154832384 allocated bytes、633814 常规文件名；项目6063288320。实际核 scope Git未跟踪、无打开文件、无作者数据型常规文件、目标非 symlink，唯一原位 `cargo clean --offline` 回收实际5073907712 bytes；保留 Cargo 全局下载源、其他缓存和资料，不备份旧 target。离线冷编 `cargo test --lib --locked --offline` 15.31 秒、27/27，target857051136 bytes。
+- 真实 `dev.sh` 两轮实际 app PID68614/68821，Phoenix/Vite+Tauri debug，首次 dev 编译1.78s，第二次无编译0.11s；两轮实际 ready 5.80/3.82s，均正常 TERM 退出、端口/overlay 回收。首次后 target975093760 bytes，重复后完全相同；2944个常规文件/2944不同 inode，deps906文件名/906 inode，.o 27个，incremental 0；之前 deps626304路径/624573 .o/7214 inode，异常硬链接不再出现。第二次 app 文件 inode/mtime 有变，Cargo 明确未重新编译且体积/文件数量无增长（不把复制/签名之类未进一步确认的机制说成编译）。普通 dev/test 切换时第一次 test --no-run 346/347 fresh、app 0.92s，target975708160 bytes；第二次347/347 fresh、0.12s、同体积和文件数。llvm-size 实证新 tauri、tauri_utils、objc2_foundation 样本 __debug* bytes 均0；应用保留行表、无本地打包。实际磁盘可用从240760737792至244964003840，增加4203266048 bytes（约3.91GiB），项目现1884131328 bytes（约1.75GiB）；正常 target975708160 bytes（约0.91GiB）应保留，不再周期性清仓或要求任意体积达标。
+- Dev 库/模型日志指纹保持，artifacts不存在、无新库/worktree/正式包/模型调用，未改变业务代码，之前近期后端706及前端170证据仍适用，本轮没有重复跑不相关回归。Clean 仍须由作者明确结束；日志增长策略留为单独设计。
