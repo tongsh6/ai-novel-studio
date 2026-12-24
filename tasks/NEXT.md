@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-> [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；作者要求清除历史 artifacts 目录并落实防复发。未明确结束 Clean 前不切换研发任务。
+> [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；历史 artifacts 已按作者裁决整体清空（累计实际释放59.84GiB），防复发规则与现役入口已修复。等待作者明确是否结束 Clean；尚不切换研发任务。
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
