@@ -86,8 +86,8 @@ struct ModelProviderPreferenceStatus {
 
 const MAX_ASSISTANT_DISPLAY_NAME_LENGTH: usize = 20;
 const MAX_DESKTOP_PROFILE_LENGTH: usize = 40;
-const MODEL_PROVIDER_IDS: [&str; 13] = [
-    "stub",
+// Keep the native persistence boundary aligned with the runtime Gateway registry.
+const MODEL_PROVIDER_IDS: [&str; 12] = [
     "lmstudio",
     "splash",
     "strata",
@@ -125,11 +125,13 @@ fn preferences_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 /// 把用户配置的 provider → window 渲染为 sidecar env 格式（provider:window 逗号分隔）。
-/// 过滤空 provider 与 0 窗口；按 provider 排序保证确定性；空映射返回 None（不注入）。
+/// 只注入现役供应商的正数窗口；按 provider 排序保证确定性；空映射返回 None。
 fn render_context_window_overrides(windows: &HashMap<String, u32>) -> Option<String> {
     let mut entries: Vec<(&String, &u32)> = windows
         .iter()
-        .filter(|(provider, window)| !provider.trim().is_empty() && **window > 0)
+        .filter(|(provider, window)| {
+            MODEL_PROVIDER_IDS.contains(&provider.as_str()) && **window > 0
+        })
         .collect();
     entries.sort_by(|left, right| left.0.cmp(right.0));
 
@@ -140,7 +142,7 @@ fn render_context_window_overrides(windows: &HashMap<String, u32>) -> Option<Str
     Some(
         entries
             .iter()
-            .map(|(provider, window)| format!("{}:{}", provider.trim(), window))
+            .map(|(provider, window)| format!("{provider}:{window}"))
             .collect::<Vec<_>>()
             .join(","),
     )
@@ -1665,7 +1667,9 @@ mod tests {
         windows.insert("strata".to_string(), 524_288u32);
         windows.insert("openai".to_string(), 128_000u32);
         windows.insert("".to_string(), 1u32);
-        windows.insert("zero".to_string(), 0u32);
+        windows.insert("gemini".to_string(), 0u32);
+        windows.insert("stub".to_string(), 8192u32);
+        windows.insert("unknown-provider".to_string(), 8192u32);
         assert_eq!(
             super::render_context_window_overrides(&windows).as_deref(),
             Some("openai:128000,strata:524288")
@@ -1688,7 +1692,8 @@ mod tests {
             "listening port should be ready"
         );
         assert!(
-            super::wait_for_sidecar_port(client_port, std::time::Duration::from_millis(300)).is_err(),
+            super::wait_for_sidecar_port(client_port, std::time::Duration::from_millis(300))
+                .is_err(),
             "a non-listening port must not report ready"
         );
     }
@@ -1978,6 +1983,18 @@ mod tests {
         }
 
         assert!(normalize_provider_id("not-a-provider".to_string()).is_err());
+        assert!(normalize_provider_id("stub".to_string()).is_err());
+
+        // A stored test-only selection must never be exposed as a live provider.
+        let settings = settings_with_key_state(
+            &ModelProviderPreferences {
+                selected_provider: Some("stub".into()),
+                ..Default::default()
+            },
+            &ProviderSecrets::default(),
+        );
+        assert!(settings.selected_provider.is_none());
+        assert!(!settings.providers.contains_key("stub"));
     }
 
     #[test]
