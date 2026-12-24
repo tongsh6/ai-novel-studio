@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-> [有限收口策略](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-strategy-20261224)：第一周期已闭合，作者18:16明确继续；[第二完整周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 已冻结反向盘点范围，优先活跃日志资源泄露与跨层重复职责，之后一次整体验证；不切换研发任务。
+> [第二完整 Clean 周期](slices/VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 集中治理及全量工程回归通过，706后端/170前端，真实启动所有权正负例通过；作者要求清除历史 artifacts 目录并落实防复发。未明确结束 Clean 前不切换研发任务。
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|

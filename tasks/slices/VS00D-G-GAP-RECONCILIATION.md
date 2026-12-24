@@ -3502,3 +3502,14 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 ### 第二周期新增同根因资源事实（18:25–18:31）
 
 作者追问 artifacts 61GiB 的不删除理由，明确38.81GiB 核定生成资源删除；随后要求解决创建不回收/已有重复创建的根因。历史可重建生成根2062个全部删除，实际磁盘增37.04GiB，剩余22.58GiB 未擅自删除；直接历史 checkout-index + 依赖副本 + 独立 _build、原生 bundle 复制、嵌套 artifacts 证据与授权详见 B84。4.674GiB字节重复仅候选，未处置。发现两个现役同根因入口：A2 before-tauri-dev.sh 直接按端口杀未核实进程，Vite strictPort=false 可另开端口，dev.sh web 路径亦未检查既有端口；A3 本次完整回归的 apps/novel_application/tmp/exports/导出测试作品.md 实际写入无专属 owner。将它们纳入同一集中资源收口，不新开治理轮。明确现役 AGENTS/quality-gates 既有规则的所有临时文件/构建产物范围，不新增框架。
+
+### 第二周期第二、三步：集中实施及现役验收（2026-12-24 18:43）
+
+- A1 1c9816ad：test 默认关闭无 owner 的模型记录；dev/prod 明确日志位置，删除两个隐式源码根目录回落。实际 telemetry29、provider127 定向通过，公共历史模型日志600374字节及SHA 3e37fe9d900d6a8b07a7e1d7efc4704298ca29faa356d96f0031432e811ee6db 不变。
+- B1 be2e32b8：WorkStructureRepo 在同一真实写入/回读事务返回 StructureProposal.effect，三个正式结构/正文/大纲消费者与确定性纠正共用真实效果出口；可选结构 nil 与独立强制真实结构区别保留。Persistence57及outline integration19通过。
+- B2 6be4b39b：Repository 返回实际有效 limit，Application 不重复解析；HTTP show 保留默认30，transcript 支持5/非法回退30/999限制200且实际返回匹配。定向3/3。
+- B3 64022b4e：现 Provider 共同 OpenAI model options 解析（DeepSeek/LMStudio 保留 id label，Strata/兼容接口的 meta.label 保留）；UpstreamError 统一原相同 HTTP 分类，保留 Anthropic/LMStudio 特有映射。Foundation15及Provider129通过。
+- B4 37981a42：AuthorInput 统一已提交当前目标的真实 decision 资格及原话跨度/身份/hash，保留 WorkDecision question_ref 及 CharacterPassageCorrection 的实际语义和拒收；329 Application 通过。
+- 作者追加资源根因治理：89b04570 扩展现有 AGENTS/quality-gates 的所有资源复用与退出要求，不另造框架；f6f18dea 消除 before-tauri-dev.sh 根据端口盲杀、Vite 自动换端口，三种真实启动入口在实际已占用监听者面前均退出65、未终止该进程、未启动替代后端，测试 owner 退出无端口；b73177d9 禁用 test 共享导出 fallback、显式测试所属目录回收，9项隔离回归，旧共享导出 mtime 及 SHA 02c54230b8da53f49989b07e41a17c855f584dbefb29c3f99e81f07a8850ca09 前后不变。
+- **完整工程验证 37981a42**：后端8app总706/706（15/64/29/129/44/57/329/39），前端18文件170/170，全量严格编译、格式/typecheck/lint/Vite build、结构无环/diff均过；Rust前周期25/25且本周期无Rust源码修改，复用已有证据。实际 Vite 正常启动在5768（owned 61228/61234），第二次启动同端口拒绝65，第一 owner 继续正常，随后精确回收。实际既有 dev Sandbox各表/结构/inode、旧归档SHA、共享日志/导出、关键端口及本次临时目录清单前后均一致；唯一临时 Vite build 已删，不新增数据库/复制应用包，不重复运行模型/原生桌面已证明的无变更交互；以前一周期983字符原稿同源、真实作者回执与跨会话回读和本次直接事务回归区分证据边界。Git 主工作树、无 push。
+- 前一条实际 evidence 路径仅为当时原始证据所在位置。**作者18:43在连续质疑历史源码、patch/manifest、剩余 artifacts 价值后，明确要求整个目录删除，不再保留这批旧验收产物，包含历史原始日志、截图、候选差异及 manifest。** 本次将必要的现役结论与 Git 身份写在本任务/B84，以作者决定清除本机全部 artifacts（其 Git 跟踪0），不创建备份或复刻旧证据。保留 Git 历史与源码、实际开发库和 priv/archive（本次不属于清理目录）。此后历史记录中的 artifacts 路径只说明当时存在过的证据，不再意味着原件可读取/重放；不得把删除说成旧验收自动通过。
