@@ -234,14 +234,23 @@ function PassageSource({ note }: { note: CharacterPassage }) {
   return (
     <div className={styles.entry}>
       <div className={styles.muted}>{COMMON.positionedTitle(note.position_label, note.title)}</div>
+      {note.author_correction && <div className={styles.muted}>{copy.authorCorrection}</div>}
       <div>{note.event}</div>
       <details>
         <summary>{copy.source}</summary>
         <blockquote>{note.quote}</blockquote>
         {note.anchor_quote && (
           <>
-            <div className={styles.muted}>{copy.nameSource}</div>
+            <div className={styles.muted}>
+              {note.source_name ? copy.originalContext : copy.nameSource}
+            </div>
             <blockquote>{note.anchor_quote}</blockquote>
+          </>
+        )}
+        {note.author_correction && note.author_correction !== note.event && (
+          <>
+            <div className={styles.muted}>{copy.authorCorrection}</div>
+            <blockquote>{note.author_correction}</blockquote>
           </>
         )}
         <Button size="sm" onClick={() => read(note.chapter_id, location)}>

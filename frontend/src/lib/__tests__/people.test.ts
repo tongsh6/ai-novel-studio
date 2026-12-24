@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { CharacterIndex, TextLocation, MentionResults } from "../people";
-import { PersonSchema, type MentionPage } from "../schemas";
+import { CharacterPassageSchema, PersonSchema, type MentionPage } from "../schemas";
 
 const profile = (id: string, name: string, aliases: string[] = []) =>
   PersonSchema.parse({
@@ -163,6 +163,48 @@ describe("从原文命中定位", () => {
       after: "",
     });
     expect(TextLocation.passage(note).resolve({ ...chapter, source_hash: "new" })).toBeNull();
+  });
+  it("作者指定未出现于正文的称呼，保留语义归属及原文定位，不自动创建正式人物", () => {
+    const chapter = { ...body, content: "阿禾来到后院。\n她锁上门。\n阿禾走到前院。\n她锁上门。" };
+    const correction = "后院锁门的是柳娘，不是阿禾。";
+    const replaced = CharacterPassageSchema.parse({
+      ref: "passage:replacement",
+      name: "柳娘",
+      source_name: "阿禾",
+      event: correction,
+      author_correction: correction,
+      quote: "她锁上门。",
+      anchor_quote: "阿禾来到后院。",
+      chapter_id: "a",
+      source_hash: "h",
+      quote_ordinal: 0,
+      title: "归",
+      position_label: "第一章",
+    });
+    const independent = CharacterPassageSchema.parse({
+      ...replaced,
+      ref: "passage:other",
+      name: "阿禾",
+      source_name: undefined,
+      author_correction: undefined,
+      event: "前院锁门。",
+      anchor_quote: "阿禾走到前院。",
+      quote_ordinal: 1,
+    });
+    const index = new CharacterIndex([], [replaced, independent]);
+    expect(index.people).toEqual([]);
+    expect(index.passages("柳娘")).toEqual([replaced]);
+    expect(index.passages("阿禾")).toEqual([independent]);
+    expect(replaced.author_correction).toBe(correction);
+    expect(chapter.content.includes("柳娘")).toBe(false);
+    expect(TextLocation.passage(replaced).resolve(chapter)).toMatchObject({
+      line: 1,
+      match: "她锁上门。",
+    });
+    expect(TextLocation.passage(independent).resolve(chapter)).toMatchObject({
+      line: 3,
+      match: "她锁上门。",
+    });
   });
   it("按已查范围解释零命中，后页到达前不能当全书已查完", () => {
     const page: MentionPage = {

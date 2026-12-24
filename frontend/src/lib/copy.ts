@@ -653,23 +653,25 @@ export const WORK_DECISIONS = {
 } as const;
 
 export const PEOPLE = {
-  eventHeading: "书中经历 · AI 整理",
-  byText: "AI 按原文与上下文整理，尚未确认正式人物归属。",
+  eventHeading: "书中经历 · 已整理",
+  byText: "经历整理与正式人物身份分开，原文和作者纠正分别回查。",
   allExcerpts: (n: number) => "查看全部 " + n + " 处",
   fewerExcerpts: "收起其余经历",
   source: "查看原句",
   nameSource: "名称出处",
+  originalContext: "原文上下文（非当前归属）",
+  authorCorrection: "作者纠正的归属",
   prepare: "请助手整理",
   draftReady: "输入区已有草稿，请先处理草稿。",
   excerptFailed: "暂时无法核对已有的人物选段。",
   excerptCount: (n: number) => "已整理 " + n + " 处原文",
-  fromText: "书中提及",
+  fromText: "已整理经历",
   fromAuthor: (count: number) => "对话已定 " + count + " 项",
   settings: "对话中已定",
   settingsHint: "已有对话设定，尚未形成正式小传。",
   automatic: "AI 整理",
   sketchSource: (count: number) => "根据下方 " + count + " 项对话设定整理，可在原话处调整。",
-  unbound: "按原文及上下文查阅，整理内容不会自动写入小传。",
+  unbound: "按原文及作者纠正查阅，整理内容不会自动写入小传。",
   outlinePrompt: (name: string) =>
     "请从正式正文中整理“" +
     name +
