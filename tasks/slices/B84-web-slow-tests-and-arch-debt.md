@@ -1247,3 +1247,12 @@ Tauri surface：
 - **现役重复构建输出**：Rust target/debug约5.09GiB，deps约3.96GiB、incremental约0.72GiB；实盘当前 `libapp_lib.a` 在 debug/ 与 debug/deps/ 各282443776 allocated bytes、独立 inode，合538.70MiB。Cargo.toml 声明 staticlib/cdylib/rlib，桌面 main.rs 唯一入口消费 rlib，正式 CI 目标均为 macOS/Linux/Windows；移动端入口注解为当前无消费者的模板残留。建议先核并收敛 crate type 后普通 debug 编译/测试复验，再清理失去用途的 staticlib/cdylib 和旧 cache，勿盲删全量当前 cache；APFS 实际释放不能从 st_blocks 直接担保。
 - **现役持续增长**：log 合约341MiB，LLM 83文件349488383逻辑字节（约333.3MiB，dev 246048856、stage 16173330、b54隔离探针7231184、其余根日志），最大单日74304161字节（约70.9MiB）。LLMLog/LogEmit 每日 append 完整请求响应及业务 JSONL，没有保留期限/容量回收机制；本地测试的无 owner 默认写入已于1c9816ad修复，不等于真实运行日志的有界保留。历史 apps/novel_common/log 17549060逻辑字节/23文件，旧日志落入子应用的根探测在11-08修正，当前无消费者；tmp 下 R19 旧日志、截图、导出及 app 子 tmp/cover、root crash.dump、.metrics 等残留也不属于构建缓存，需分类且不任意删除实际诊断原件。当前系统 TMPDIR 和 /tmp 未发现 project 前缀临时目录，根/子 log/tmp 文件按同尺寸 SHA 核0组精确重复，不能仅凭体积判重复。priv/archive 97MiB为作者本日明确归档，真实作者/历史资料保护；.agents/.claude 等工具设置/skills非项目构建废物，不能盲删。
 - **下一步建议**：先对上述1.36GiB已核过时生成物精确回收且复验实际开发，再处理静态库输出必要性、补齐根 target/替代构建路径实际准入与旧工具退出链。日志独立按工程诊断与正式运行需求核定有界策略，保护作者内容及有效诊断，不因容量强删。尚未实施本轮清理或代码改变；不切研发主线。
+
+
+#### 20:00 作者确认后的集中治理：旧资源与桌面编译输出
+
+作者同意只治理上述14个明确旧生成根及无消费者的Rust库输出，日志保留策略不在本轮。继续按 Clean 收敛目标。
+- 逐根核路径/inode、Git 未跟踪、目录根非 symlink、实际无打开文件、实际常规文件无已识别作者DB/密钥/偏好；递归只 lstat，Python 安全 rmtree 不跟随链接。14根分配1463435264 bytes（1.36GiB），2410真实目录、19677普通文件、50098 symlink。逐原根回收全部，df 实际可用增加1407086592 bytes（1.31GiB）；Dev、六份历史归档文件、共享原始 LLM 日志 8个受保护文件 inode/大小/SHA完全一致。没有删链接指向的实际项目数据，canonical dev/test/target/debug/deps/node_modules 保留。
+- `3ec05e2f`：原 `resources.py check` 在开发/提交入口补上已证非现役布局（根 target、八类非标准 Mix env、旧 spike、debug sidecar/归属 helper、本地 release target）；原生根 Mix 拒绝非 dev/test/prod 环境；不自动归档、不阻拦合法 CI Tag release。实际创建空目录反例仅验证准入（无复制），root target、test_leak_probe、本地 release 均 exit65，直接 Mix 非标准环境明确拒绝且目录未创建，反例立即回收；不声明任意外部 shell 或系统级写入均已阻断。
+- `f4d541d3`：当前唯一桌面 main.rs 消费 rlib，CI 仅桌面，移除 staticlib/cdylib 及无现役移动消费者的入口注解。Rust 27/27通过，旧四个 app .a/.dylib inode/mtime/size 无变、未打开且未跟踪，精确回收565829632分配字节（539.6MiB），df 实际可用增282886144 bytes（269.8MiB，APFS账面不等于实际释放）。保留当前 rlib 与 app。实际 dev.sh 无本地 sidecar 包启动 PID66916、Phoenix4657/Vite5768真实监听、二次完整入口拒绝65，TERM退出143，所有本轮端口/overlay回收；实际重编仅 app+rlib，四类废弃库未再生成，无本地包/旧路径再生。Dev/LLM 日志 SHA不变。
+- 本轮 Mix严格编译/格式/arch 无环、706/706全量与 Rust27/27通过；前端代码未变，沿用上一轮170项及本轮真实开发启动，不冒称再次运行前端套件。全部生成回收验证结束项目du5905872KiB（约5.63GiB），上轮7612292KiB（约7.26GiB），两批操作df合计实增1689972736 bytes（约1.57GiB），只记录实际观测非承诺固定释放。无新DB/worktree/正式包/模型调用、artifacts 不存在、Git干净；CI 未触发。现役诊断日志增长问题留后续方案，不清理日志，不切研发主线。
