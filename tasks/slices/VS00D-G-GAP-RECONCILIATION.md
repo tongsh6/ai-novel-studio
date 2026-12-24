@@ -3580,3 +3580,16 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 2. **集中修复并提交**：b0c4fd8a 原件为不可变 deliveries，真实作者决定在现有同一事务中存 Interaction 回执；后台已实现效果仅存实际事实来源，不冒充作者决定；精确原件身份/会话/轮次/工具结果绑定投影，不加表、不恢复旧存储兼容。ec859690 移除零消费者 Text/词表、旧显示域和 Frame/Decision 日志投影；44840601 退役两种旧状态，前端现役交付显示仍保留。历史归档未修改。
 3. **统一按影响范围验证**：交付、回读、事务和 Channel 受影响后端 423/423；两条真实 SQLite 故障注入由旧原件 UPDATE 改为新独立回执 INSERT，仍在正式写入已发生后触发回滚并验证一次写入与原件不变；借现有空 Dev Sandbox，不声称跨独立提交的真实桌面验收。第二组针对受影响的 enum/持久化/业务/展示/日志 73/73，前端定向 29/29、typecheck、架构无环、diff 检查通过。不额外执行无关 Rust、打包、模型或桌面创作，不新建库或工作树。Dev inode137943539、SHA256 2edab2a485c8e86b6b103c9b28ec189528727c87aa32146d14eea10ce8dc7be7 与开始一致，本轮零字节 WAL 和无持有者 SHM 已回收；artifacts 不存在，单主工作树。
 4. **退出判据**：对现役生产代码反查 adoption_state/update_artifact_status/tentative_created/AuthorVisible.Text/forbidden_tokens、旧多角色/Frame/DecisionTrace/独立执行和五本账持久化标识均零命中。现有合法交付、作者取舍、实际执行记录与后台取材不是旧架构。未发现另一项可证实的退役架构实现，建议在此结束 Clean；此为工程核查结论，不声称项目无 Bug 或未来设计完整，等作者明确结束后回归研发主线。
+
+<a id="clean-final-exit-20261224"></a>
+
+## 2026-12-24 21:22 作者裁决：最后一次复核后结束 Clean
+
+本轮以旧架构真实执行路径为唯一退出判据，反向核对 **287 个跟踪的现役生产源文件/脚本/配置（剔除测试及文档）**，及现行 schema、路由、工具注册、后台监督树、原生入口和实际前端消费者。按盘点→必要修复→验证执行：
+
+- **盘点**：旧 Planner/Writer/Evaluator/Frame/Judgment 编排、独立执行/记忆管理表及旧交付状态搬移在现役生产路径中未发现；逐查 19 个 Channel 入口与 HTTP 路由、原生 14 个 command 和 AgentTools 的实际供给/执行。现役原件查看组件虽名 AdoptionCards，但只读原件、来源、版本与材料，onReview 仅查看；真实确认/舍弃由 AgentRunAnswerPrompt 问答绑定提交，普通正文决定走主对话。不存在原旧候选库存的独立写入路径。RequestIR 中针对旧工具名称的 I-ART-6 禁止供给属于现役协议权限防线，并非旧工具实现或对文学语义作字符串判断，保留；Draft 的非法旧状态拒绝也不是旧状态执行。工具供应、执行与回执分别核对，未以名字判定功能。
+- 当前单一 schema migration 与 Dev 一致，25 张 SQLite 表（含 5 张 FTS 内部表、schema_migrations、sqlite_sequence）；旧独立五本账、对账、Agent/model run/event 等表已不存在。Dev 业务记录为空，quick_check=ok，foreign_key_check 无错误。不因空数据误删当前正式正文、memory_items、会话/交付/后台整理能力；未来长篇规模、设计记忆、动态计划按现有任务保留。
+- **修复**：没有新增已证实的旧架构执行残留，故不改生产代码、不制造治理任务。已登记 BUG-031/032/033 待正常研发处理；本轮未获新的明确研发缺陷证据。历史文档及早期证据不冒称现役实现。
+- **验证**：实际 resource admission check、现有 test 编译产物的架构检查（无环）、git diff --check 通过。Dev inode137943539、SHA256 2edab2a485c8e86b6b103c9b28ec189528727c87aa32146d14eea10ce8dc7be7 未变，WAL/SHM 不存在，artifacts 不存在，单主工作树，无新库、模型调用、打包、桌面启动和无关全量测试。第五周期的受影响测试证据保持原边界，不把本轮只读审查说成新的真实创作验收。
+
+**结论：按作者裁决结束 Clean。** 恢复研发任务队列，不再继续无目标治理轮；已登记未完成的功能/缺陷按各自 owner 和启动条件处理，不作为 Clean 的失败。如后续发现有证据的架构残留，作为具体研发问题登记，不恢复无限盘点循环。
