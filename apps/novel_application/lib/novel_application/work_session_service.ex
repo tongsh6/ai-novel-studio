@@ -7,8 +7,6 @@ defmodule NovelApplication.WorkSessionService do
   alias NovelDomain.AuthorActionInput
   alias NovelPersistence.WorkSessionRepo
 
-  @default_limit 30
-
   @spec ensure_active(String.t()) :: {:ok, map()} | {:error, term()}
   def ensure_active(work_id) when is_binary(work_id) do
     case WorkService.get(work_id) do
@@ -41,12 +39,7 @@ defmodule NovelApplication.WorkSessionService do
          session: session,
          read_only: session.status != "ACTIVE",
          transcript: entries,
-         transcript_page:
-           page_dto(
-             page,
-             parse_limit(Keyword.get(opts, :limit)),
-             Keyword.get(opts, :around_turn_id)
-           ),
+         transcript_page: page_dto(page, Keyword.get(opts, :around_turn_id)),
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: Enum.map(questions, &present_turn_result/1),
@@ -124,7 +117,6 @@ defmodule NovelApplication.WorkSessionService do
            WorkSessionRepo.get_by_work(work_id, session_id) || {:error, :session_not_found},
          {:ok, page} <- WorkSessionRepo.transcript_page(session.id, opts) do
       entries = Enum.map(page.entries, &serialize_entry/1)
-      limit = parse_limit(Keyword.get(opts, :limit, @default_limit))
 
       {:ok,
        %{
@@ -132,7 +124,7 @@ defmodule NovelApplication.WorkSessionService do
          session: session,
          read_only: session.status != "ACTIVE",
          transcript: entries,
-         transcript_page: page_dto(page, limit, Keyword.get(opts, :around_turn_id))
+         transcript_page: page_dto(page, Keyword.get(opts, :around_turn_id))
        }}
     end
   end
@@ -197,7 +189,7 @@ defmodule NovelApplication.WorkSessionService do
   defp present_turn_result(nil), do: nil
   defp present_turn_result(result), do: Map.delete(result, "adoption_state")
 
-  defp page_dto(page, limit, around_turn_id) do
+  defp page_dto(page, around_turn_id) do
     after_id =
       case List.last(page.entries) do
         nil -> nil
@@ -205,7 +197,7 @@ defmodule NovelApplication.WorkSessionService do
       end
 
     %{
-      limit: limit,
+      limit: page.limit,
       returned_count: length(page.entries),
       has_more_before: page.has_more_before,
       has_more_after: Map.get(page, :has_more_after, false),
@@ -214,15 +206,4 @@ defmodule NovelApplication.WorkSessionService do
       after_id: after_id
     }
   end
-
-  defp parse_limit(v) when is_integer(v) and v > 0, do: min(v, 200)
-
-  defp parse_limit(v) when is_binary(v) do
-    case Integer.parse(v) do
-      {n, ""} when n > 0 -> min(n, 200)
-      _ -> @default_limit
-    end
-  end
-
-  defp parse_limit(_), do: @default_limit
 end

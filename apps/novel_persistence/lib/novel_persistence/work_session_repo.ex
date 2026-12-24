@@ -260,7 +260,7 @@ defmodule NovelPersistence.WorkSessionRepo do
           idx ->
             start_idx = max(idx - div(limit, 2), 0)
             slice = Enum.slice(all, start_idx, limit)
-            {:ok, page_meta(slice, start_idx > 0, start_idx + length(slice) < length(all))}
+            {:ok, page_meta(slice, limit, start_idx > 0, start_idx + length(slice) < length(all))}
         end
 
       is_binary(before_id) and before_id != "" ->
@@ -271,14 +271,14 @@ defmodule NovelPersistence.WorkSessionRepo do
           idx ->
             start_idx = max(idx - limit, 0)
             slice = Enum.slice(all, start_idx, idx - start_idx)
-            {:ok, page_meta(slice, start_idx > 0, idx < length(all))}
+            {:ok, page_meta(slice, limit, start_idx > 0, idx < length(all))}
         end
 
       true ->
         total = length(all)
         start_idx = max(total - limit, 0)
         slice = Enum.slice(all, start_idx, limit)
-        {:ok, page_meta(slice, start_idx > 0, false)}
+        {:ok, page_meta(slice, limit, start_idx > 0, false)}
     end
   end
 
@@ -417,7 +417,7 @@ defmodule NovelPersistence.WorkSessionRepo do
   defp contains_text?(text, needle) when is_binary(text),
     do: String.contains?(String.downcase(text), needle)
 
-  defp page_meta(entries, has_more_before?, has_more_after?) do
+  defp page_meta(entries, limit, has_more_before?, has_more_after?) do
     first_id =
       case entries do
         [first | _] -> first.id
@@ -426,6 +426,7 @@ defmodule NovelPersistence.WorkSessionRepo do
 
     %{
       entries: entries,
+      limit: limit,
       has_more_before: has_more_before?,
       has_more_after: has_more_after?,
       before_id: first_id

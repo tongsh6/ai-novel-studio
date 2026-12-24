@@ -37,6 +37,20 @@ defmodule NovelWeb.WorkSessionsControllerTest do
     assert length(body["transcript"]) == 30
     assert Enum.map(body["transcript"], & &1["text"]) == Enum.map(6..35, &"第#{&1}句")
     assert body["transcript_page"]["has_more_before"] == true
+    assert body["transcript_page"]["limit"] == 30
+
+    for {requested, effective, returned} <- [{"5", 5, 5}, {"invalid", 30, 30}, {"999", 200, 35}] do
+      page =
+        build_conn()
+        |> get("/api/works/#{work.id}/sessions/#{session.id}/transcript", %{"limit" => requested})
+        |> json_response(200)
+
+      assert page["transcript_page"]["limit"] == effective
+      assert page["transcript_page"]["returned_count"] == returned
+
+      assert Enum.map(page["transcript"], & &1["text"]) ==
+               Enum.map((36 - returned)..35, &"第#{&1}句")
+    end
   end
 
   test "GET session around_turn_id locates target turn and returns 404 when missing", %{
