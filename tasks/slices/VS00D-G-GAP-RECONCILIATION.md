@@ -3527,3 +3527,16 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 
 
 **Clean Rust 正常构建基线（2026-12-24）**：作者批准一次性清理异常历史对象与调试 profile，并明确正常 target 是可接受构建产物。见 [B84 基线核定](B84-web-slow-tests-and-arch-debt.md#2009-作者批准原路径清理重建及正常产物判据)：原位离线冷编27/27、真实 dev 两次同容量且无重复编译依赖、dev/test切换再验347/347 fresh，target约0.91GiB、项目1.75GiB，实际释放3.91GiB，正常缓存保留；无新DB/worktree/正式包/模型调用。Clean 尚未明确结束。
+
+
+<a id="clean-closure-cycle3-20261224"></a>
+
+## 第三个完整三步 Clean 治理周期（2026-12-24 20:37 作者明确回归）
+
+**目标复核**：使现役实现、设计、运行与工程入口保持单一职责，清除退役残留和资源生成漏洞；不以空间或删行数签收，不进入 B103/B104 或新前端技术栈，仍须作者明确结束 Clean。
+
+1. **全局盘点与冻结范围**：271个后端生产文件逐模块交叉引用，ErrorJSON 的实际配置消费者得到核实；前端逐文件引用与原生注册 command 比对，SU03 作品级助手昵称及 SU04/B88 打包启动失败反馈仍为已登记、待产品/实际 release 复核的功能缺口，并非无意义数据，未误删作者偏好或宣称当前 UI 已可用。核实际前后端供应商列表均为12个，Rust 仍暴露测试专用 stub、允许设置其偏好且下发任意未知 context window。Stub 在 test/support 和 test 配置才注册。根 Mix 仍有可直接生成 sidecar release 的入口，之前只有 Tauri beforeBuild 包装入口拦截本地打包。另有无现役生产者的 current_step Logger metadata、已退役 probe_run.sh 的现役注释，以及既有 Rust 格式差异。冻结为上述已证工程入口/契约残留，不恢复历史角色、有限模式或新功能。
+2. **集中处理并分组提交**：baa7cea0 原生所有权模块纯格式；254e25b8 Rust 偏好/窗口注入仅现役12个 provider，测试拒绝 stub、旧 stub 选择不进入运行设置、外部未知窗口不会随正式 sidecar 注入；不改磁盘上旧偏好原件。3b373880 删除 current_step 两处配置（其余实际 run/call 关联保留），更正已删除脚本的注释；无日志生命周期新增设计。eddc7b3e 根 Mix release alias 先调用原 build_sidecar.sh --check，共用 CI 正式版本 Tag/checkout/资源准入，prod 才允许 release，修正文档中本地 Mix 打包和不存在的 server release 指令。没有新增管理框架或发布 Tag。
+3. **整体复验与资源核实**：实际 shell --check exit65，普通本地 MIX_ENV=prod mix release sidecar 明确拒绝 exit1，未生成 prod/rel/sidecar、tar、release target 或 artifacts；不模拟 CI 正例。Mix format、严格编译、架构及独立 xref 无环、8app 706/706、前端 format/typecheck/lint/170/170/Vite build、Cargo fmt 与 27/27 Rust、diff-check 全通过。Vite 原有 chunk 大小、重复动态导入提示保留，非本轮运行契约失败，不以调高告警阈值消除。既有空开发库通过 Sandbox 使用，Dev inode137943539/SHA221bb561…、六份旧归档内容逐字不变，quick_check=ok、FK空、4657/4658/5768/5769空；无新库/工作树/模型调用/正式安装包，项目正常体量约1.4GiB。未做真实发布或新故事验收，不替 SU03/SU04 签收。单一主工作树，本地分组提交，不push。
+
+**结论**：本轮已确认的工程入口与现役契约残留闭环；历史日志按作者要求继续延期长期治理。Clean 尚未明确结束，需作者作退出决定；后续如继续按三步完整周期，不以已登记研发需求替代 Clean。
