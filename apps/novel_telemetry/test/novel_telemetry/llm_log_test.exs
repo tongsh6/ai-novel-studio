@@ -45,6 +45,25 @@ defmodule NovelTelemetry.LLMLogTest do
     refute File.exists?(dir)
   end
 
+  test "an actual model invocation is recorded regardless of its literal input", %{dir: dir} do
+    body = %{"messages" => [%{"role" => "user", "content" => "ping"}]}
+
+    start = System.monotonic_time(:millisecond)
+
+    assert :ok =
+             LLMLog.record(
+               "test-provider",
+               "http://llm.test/v1/chat",
+               body,
+               {:ok, "pong", %{status: 200, usage: %{}, duration: 1, resp_body: "pong"}},
+               start
+             )
+
+    assert [record] = read_records(dir)
+    assert record["request"]["body"] == body
+    assert record["response"]["body"] == "pong"
+  end
+
   test "writes shared turn correlation keys into LLM JSONL", %{dir: dir} do
     LogContext.restore(
       work_id: "work-llm",

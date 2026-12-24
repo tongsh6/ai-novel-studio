@@ -46,20 +46,16 @@ defmodule NovelTelemetry.LLMLog do
 
   @doc false
   def append(%{request: _req, response: _resp} = entry) do
-    if health_check?(entry) do
-      :ok
-    else
-      case Application.get_env(:novel_telemetry, :llm_log_dir) do
-        :disabled ->
-          :ok
+    case Application.get_env(:novel_telemetry, :llm_log_dir) do
+      :disabled ->
+        :ok
 
-        dir when is_binary(dir) and dir != "" ->
-          do_append(entry, dir)
+      dir when is_binary(dir) and dir != "" ->
+        do_append(entry, dir)
 
-        _ ->
-          Logger.warning("LLM JSONL log directory is not configured; no file written")
-          :ok
-      end
+      _ ->
+        Logger.warning("LLM JSONL log directory is not configured; no file written")
+        :ok
     end
   end
 
@@ -133,22 +129,6 @@ defmodule NovelTelemetry.LLMLog do
       reason_code: reason_code,
       outcome_detail: inspect(reason)
     })
-  end
-
-  defp health_check?(entry) do
-    body = Map.get(entry.request, :body, %{})
-
-    if is_map(body) do
-      case Map.get(body, "messages") do
-        [%{"content" => content} | _] when byte_size(content) < 10 ->
-          String.trim(content) == "ping"
-
-        _ ->
-          false
-      end
-    else
-      false
-    end
   end
 
   defp sanitize_request(req, request_refs) do
