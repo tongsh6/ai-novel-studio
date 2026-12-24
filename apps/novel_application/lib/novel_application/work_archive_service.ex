@@ -283,8 +283,9 @@ defmodule NovelApplication.WorkArchiveService do
   defp snapshot(work_id, facet) do
     case String.trim(facet) do
       @passages ->
-        with {:ok, notes} <- character_passages(work_id) do
-          {:ok, notes |> Enum.chunk_by(& &1["chapter_id"]) |> Enum.map(&passage_source/1)}
+        with {:ok, notes} <-
+               NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id) do
+          {:ok, notes |> Enum.chunk_by(& &1.passage["chapter_id"]) |> Enum.map(&passage_source/1)}
         end
 
       @later ->
@@ -329,14 +330,28 @@ defmodule NovelApplication.WorkArchiveService do
     end
   end
 
-  # 模型需要从章节回查原文。屏幕定位和片段去重用的内部标识不参与这次交付。
-  defp passage_source([first | _] = notes) do
-    data =
-      first
-      |> Map.take(~w(title position_label))
-      |> Map.put("passages", Enum.map(notes, &Map.take(&1, ~w(name event quote anchor_quote))))
+  # 明确区分目前有效的经历和已经纠正的归属；禁止把否定项当成当前人物事实。
+  defp passage_source([first | _] = records) do
+    passage = first.passage
+    fields = ~w(ref name event quote anchor_quote quote_ordinal)
+    active = for %{state: :active, passage: row} <- records, do: Map.take(row, fields)
 
-    fact("chapter:" <> first["chapter_id"], data)
+    rejected =
+      for %{state: :rejected, passage: row, basis: basis} <- records do
+        Map.take(row, fields)
+        |> Map.put("authority", if(basis["author_source"], do: "author", else: "agent"))
+        |> Map.put("correction", basis["correction"])
+      end
+
+    data =
+      passage
+      |> Map.take(~w(title position_label))
+      |> Map.put("passages", active)
+      |> then(fn data ->
+        if rejected == [], do: data, else: Map.put(data, "rejected_attributions", rejected)
+      end)
+
+    fact("chapter:" <> passage["chapter_id"], data)
   end
 
   @doc "The existing profile's versioned literary values, without rendered labels."

@@ -4,6 +4,7 @@ defmodule NovelApplication.CharacterPassageTool do
   alias NovelCommon.RequestIR.Observation
   alias NovelDomain.CharacterPassage
   alias NovelApplication.ReadingProjectionService
+  alias NovelPersistence.ReadingProjectionRepo
   @tool CharacterPassage.tool()
 
   def spec do
@@ -36,7 +37,7 @@ defmodule NovelApplication.CharacterPassageTool do
         %{
           work_id: work,
           actual_request: %RequestIR{supply: %{}, run: %{work_id: work}} = request
-        },
+        } = context,
         call_id
       )
       when map_size(args) in [4, 5] and is_binary(ref) and is_binary(name) and is_binary(event) do
@@ -59,7 +60,8 @@ defmodule NovelApplication.CharacterPassageTool do
          {:ok, chapter} <- ReadingProjectionService.chapter_content(chapter_id, work),
          version = ReadingProjectionService.material_version(chapter),
          true <- Observation.source_version(reading) == version,
-         {:ok, note} <- CharacterPassage.select(chapter, segment, anchor, name, event, origin) do
+         {:ok, note} <- CharacterPassage.select(chapter, segment, anchor, name, event, origin),
+         :ok <- check_rejected(context, work, chapter, note) do
       receipt =
         Map.put(note, "summary", "已整理这一处原文及名称依据，可在人物页查回实际言行段。没有写入小传或确认身份。用于创作取材时仍须核对当前原文。")
 
@@ -72,9 +74,23 @@ defmodule NovelApplication.CharacterPassageTool do
          content: receipt
        }}
     else
+      :rejected -> :rejected
       _ -> :invalid
     end
   end
 
   def select(_, _, _), do: :invalid
+
+  defp check_rejected(%{session_id: _}, work, chapter, note) do
+    with [passage] <- CharacterPassage.project(chapter, [note]),
+         {:ok, records} <- ReadingProjectionRepo.character_passage_records(work) do
+      if Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == passage["ref"])),
+        do: :rejected,
+        else: :ok
+    else
+      _ -> :invalid
+    end
+  end
+
+  defp check_rejected(_, _, _, _), do: :ok
 end

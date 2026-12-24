@@ -97,6 +97,12 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
   @doc "按当前书稿倒序重核选段。查过名字不算整理过，未挂接章节不进入书中经历。"
   def character_passages(work_id) do
+    with {:ok, records} <- character_passage_records(work_id) do
+      {:ok, for(%{state: :active, passage: passage} <- records, do: passage)}
+    end
+  end
+
+  def character_passage_records(work_id) do
     read_transaction(fn ->
       notes =
         recorded_passages(work_id) ++
@@ -145,13 +151,13 @@ defmodule NovelPersistence.ReadingProjectionRepo do
         |> Enum.flat_map(fn ids ->
           grouped =
             chapter_subset(state, directory, ids, fn chapter ->
-              NovelDomain.CharacterPassage.project(chapter, by_chapter[chapter.id])
+              NovelDomain.CharacterPassage.adjudicate(chapter, by_chapter[chapter.id])
             end)
 
           Enum.flat_map(ids, &Map.fetch!(grouped, &1))
         end)
 
-      {:ok, Enum.uniq_by(visible, & &1["ref"])}
+      {:ok, Enum.uniq_by(visible, & &1.passage["ref"])}
     end
   end
 

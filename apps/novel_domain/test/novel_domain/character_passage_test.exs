@@ -68,4 +68,41 @@ defmodule NovelDomain.CharacterPassageTest do
     repeated = chapter(source.content <> "\n" <> source.content)
     assert [] = CharacterPassage.project(repeated, [note])
   end
+
+  test "作者局部否定优先于迟到的整理；其余原段保留，作者可撤回" do
+    source = chapter("阿禾来到后院。\n她锁上门。\n阿禾走到前院。\n她锁上门。")
+    [first_name, first_action, second_name, second_action] = segments(source)
+    {:ok, first} = CharacterPassage.select(source, first_action, first_name, "阿禾", "锁门。", "read")
+
+    {:ok, second} =
+      CharacterPassage.select(source, second_action, second_name, "阿禾", "锁门。", "read")
+
+    rejection =
+      Map.merge(first, %{
+        "operation" => "retract",
+        "author_source" => %{"input_ref" => "author_input:1"},
+        "correction" => "后院锁门的不是阿禾"
+      })
+
+    late = Map.put(first, "event", "锁好门。")
+    assert [%{"quote_ordinal" => 1}] = CharacterPassage.project(source, [rejection, second, late])
+
+    assert [%{state: :rejected}, %{state: :active}] =
+             CharacterPassage.adjudicate(source, [rejection, second, late])
+
+    moved = chapter("夜深了。\n" <> source.content)
+    assert [%{"quote_ordinal" => 1}] = CharacterPassage.project(moved, [rejection, second, late])
+
+    restored =
+      Map.merge(rejection, %{
+        "operation" => "restore",
+        "author_source" => %{"input_ref" => "author_input:2"}
+      })
+
+    ai_retract = Map.put(first, "operation", "retract")
+
+    assert length(
+             CharacterPassage.project(source, [ai_retract, restored, rejection, second, late])
+           ) == 2
+  end
 end

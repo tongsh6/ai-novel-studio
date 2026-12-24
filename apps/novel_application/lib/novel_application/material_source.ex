@@ -8,7 +8,7 @@ defmodule NovelApplication.MaterialSource do
   }
 
   alias NovelPersistence.{AdoptionRepository, ProseSearchRepo, WorkDecisionRepo}
-  alias NovelDomain.{ProseCandidate, WorkDecision}
+  alias NovelDomain.{CharacterPassage, ProseCandidate, WorkDecision}
   alias NovelCommon.RequestIR.Observation
   @decision_tool WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
@@ -27,9 +27,14 @@ defmodule NovelApplication.MaterialSource do
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
     do: {:archive, facet}
 
-  def key(%{content: %{"tool" => tool, "chapter_id" => id}})
-      when tool in ["read_chapter", @passage_tool],
-      do: {:chapter, id}
+  def key(%{content: %{"tool" => @passage_tool, "operation" => _}}), do: nil
+
+  def key(%{content: %{"tool" => @passage_tool, "chapter_id" => id} = note}),
+    do:
+      {:character_passage, id,
+       Map.take(note, ~w(name event quote chapter_id source_hash segment_ref context_basis))}
+
+  def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}), do: {:chapter, id}
 
   def key(%{content: %{"tool" => "read_delivery", "decision_state" => state}})
       when state != "pending",
@@ -85,6 +90,21 @@ defmodule NovelApplication.MaterialSource do
   def version(work_id, {:chapter, id}) do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
          do: {:ok, ReadingProjectionService.material_version(chapter)}
+  end
+
+  def version(work_id, {:character_passage, id, note}) do
+    with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
+         [passage] <- CharacterPassage.project(chapter, [note]),
+         {:ok, records} <-
+           NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id) do
+      version = ReadingProjectionService.material_version(chapter)
+
+      if Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == passage["ref"])),
+        do: {:ok, "rejected:" <> version},
+        else: {:ok, version}
+    else
+      _ -> {:error, :passage_unavailable}
+    end
   end
 
   def version(work_id, {:delivery, "artifact:" <> id}) do
@@ -213,6 +233,9 @@ defmodule NovelApplication.MaterialSource do
 
   defp reread({:work_decisions, _}, _), do: [archive(WorkDecision.facet())]
   defp reread({:chapter, id}, _), do: [chapter_path(id)]
+
+  defp reread({:character_passage, id, _}, _),
+    do: [archive(CharacterPassage.facet()), chapter_path(id)]
 
   defp reread({:delivery, ref}, _),
     do: [path("read_delivery", %{"candidate_ref" => ref})]

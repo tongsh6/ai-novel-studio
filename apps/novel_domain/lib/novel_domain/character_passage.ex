@@ -44,19 +44,42 @@ defmodule NovelDomain.CharacterPassage do
   end
 
   @doc "同一章更新后，仅在原段和必要上下文都仍完整、且能唯一定位时重用选段。"
-  def project(%{reachable: true} = chapter, notes) do
+  def project(chapter, notes) do
+    for %{state: :active, passage: passage} <- adjudicate(chapter, notes), do: passage
+  end
+
+  @doc "同一实际言行的人工纠正优先于自动整理；不把否定解释为另一个人物。"
+  def adjudicate(%{reachable: true} = chapter, notes) do
     parts = ProseRevision.text_segments(chapter)
     indexed = Enum.with_index(parts)
     by_ref = Map.new(indexed, fn {part, i} -> {part.ref, {part, i}} end)
     by_text = Enum.group_by(indexed, fn {part, _} -> part.text end)
 
-    for note <- notes,
-        {part, anchor} <- [locate(chapter, note, parts, by_ref, by_text)] do
-      present(chapter, note, part, anchor)
-    end
+    located =
+      for note <- notes,
+          {part, anchor} <- [locate(chapter, note, parts, by_ref, by_text)] do
+        {present(chapter, note, part, anchor), note,
+         %{segment_ref: part.ref, name_ref: anchor.ref}}
+      end
+
+    groups = Enum.group_by(located, fn {passage, _, _} -> passage["ref"] end)
+
+    located
+    |> Enum.uniq_by(fn {passage, _, _} -> passage["ref"] end)
+    |> Enum.map(fn {current, _, _} ->
+      entries = Map.fetch!(groups, current["ref"])
+
+      {passage, basis, location} =
+        Enum.find(entries, fn {_, note, _} -> is_map(note["author_source"]) end) ||
+          Enum.find(entries, fn {_, note, _} -> note["operation"] == "retract" end) ||
+          hd(entries)
+
+      state = if basis["operation"] == "retract", do: :rejected, else: :active
+      %{state: state, passage: passage, basis: basis, location: location}
+    end)
   end
 
-  def project(_, _), do: []
+  def adjudicate(_, _), do: []
 
   defp locate(
          chapter,

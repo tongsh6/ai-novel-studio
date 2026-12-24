@@ -8042,7 +8042,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert chapter_notes == %{
              "title" => "潮线",
              "position_label" => "第1章",
-             "passages" => [Map.take(row, ~w(name quote event))]
+             "passages" => [Map.take(row, ~w(ref name quote event quote_ordinal))]
            }
 
     refute Map.has_key?(chapter_notes, "source_hash")
@@ -8083,6 +8083,191 @@ defmodule NovelApplication.AuthoringAgentTest do
     |> Repo.insert!()
 
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "character_passages")
+  end
+
+  test "作者纠正一处归属后迟到的后台整理不能复活；跨会话材料与原文一致", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+    alias NovelPersistence.WorkReviewQueue, as: Queue
+    alias NovelApplication.{MaterialSource, WorkReview}
+    parent = self()
+
+    original = "阿禾来到后院。\n她锁上门。\n阿禾走到前院。\n她锁上门。"
+
+    assert {:ok, %{"chapter_id" => id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "归", original))
+
+    read = %{
+      name: "read_chapter",
+      id: "r18-source",
+      arguments: %{"chapter_id" => id, "offset" => 0}
+    }
+
+    archive = %{
+      name: "read_archive",
+      id: "r18-archive",
+      arguments: %{"facet" => "character_passages"}
+    }
+
+    notes = [
+      %{"name" => "阿禾", "event" => "她锁门。", "segment_ref" => "t2", "name_ref" => "t1"},
+      %{"name" => "阿禾", "event" => "她锁门。", "segment_ref" => "t4", "name_ref" => "t3"}
+    ]
+
+    Stub.set_handler(fn ir ->
+      if "r18-source" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "已读。", tool_calls: []}},
+        else: {:ok, %{content: "", tool_calls: [read]}}
+    end)
+
+    {:ok, initial} = run_turn(%{work_id: work.id, text: "看看第一章。"})
+    await_idle({work.id, initial.session_id})
+    assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "r18-manual-0" in ids ->
+          send(parent, {:r18_manual_observations, Observation.usable_observations(ir)})
+          {:ok, %{content: "已整理。", tool_calls: []}}
+
+        "r18-source" in ids ->
+          calls =
+            for {note, index} <- Enum.with_index(notes) do
+              %{
+                name: "record_character_passage",
+                id: "r18-manual-#{index}",
+                arguments: Map.put(note, "observation_ref", "observation:r18-source")
+              }
+            end
+
+          {:ok, %{content: "", tool_calls: calls}}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [read]}}
+      end
+    end)
+
+    {:ok, manual} = run_turn(%{work_id: work.id, text: "整理两次锁门的经历。"})
+    await_idle({work.id, manual.session_id})
+    assert manual.turn_result["status"] == "completed"
+    assert_receive {:r18_manual_observations, manual_observations}
+    old = Enum.find(manual_observations, &(&1.content["segment_ref"] == "t2"))
+    assert old
+    assert {:ok, old_version} = MaterialSource.version(work.id, MaterialSource.key(old))
+    assert old_version == Observation.source_version(old)
+    assert {:ok, rows} = WorkArchiveService.character_passages(work.id)
+    assert length(rows) == 2
+    first = Enum.find(rows, &(&1["quote_ordinal"] == 0))
+    statement = "后院锁门的不是阿禾，正文先别动。"
+
+    background = fn ir ->
+      call =
+        if "r18-source" in RequestIR.call_ids(ir.messages),
+          do: %{name: "submit_review", id: "r18-late", arguments: %{"passages" => notes}},
+          else: read
+
+      {:ok, %{content: "", tool_calls: [call]}}
+    end
+
+    Stub.set_handler(background)
+
+    correction = fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "r18-correct" in ids ->
+          assert Enum.any?(
+                   Observation.usable_observations(ir),
+                   &(&1.content["operation"] == "retract" and
+                       &1.content["correction"] == statement)
+                 )
+
+          {:ok, %{content: "已撤下后院这处经历，正文未改。", tool_calls: []}}
+
+        "r18-archive" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 name: "record_character_passage",
+                 id: "r18-correct",
+                 arguments: %{
+                   "operation" => "retract",
+                   "target_ref" => first["ref"],
+                   "observation_ref" => "observation:r18-archive",
+                   "author_content_source_ref" => ir.run.goal["source_ref"],
+                   "statement" => %{"quote" => statement}
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [archive]}}
+      end
+    end
+
+    assert {:ok, [:updated]} =
+             WorkReview.run(batch, fn ir ->
+               if Observation.usable_observations(ir) != [] do
+                 Stub.set_handler(correction)
+                 {:ok, corrected} = run_turn(%{work_id: work.id, text: statement})
+                 await_idle({work.id, corrected.session_id})
+                 assert corrected.turn_result["status"] == "completed"
+
+                 assert {:ok, [%{"quote_ordinal" => 1}]} =
+                          WorkArchiveService.character_passages(work.id)
+
+                 Stub.set_handler(background)
+               end
+
+               NovelAgent.Provider.Execution.execute(ir, purpose: :tool)
+             end)
+
+    assert {:ok, [%{"quote_ordinal" => 1}]} = WorkArchiveService.character_passages(work.id)
+
+    assert {:ok, "rejected:" <> ^old_version} =
+             MaterialSource.version(work.id, MaterialSource.key(old))
+
+    assert {:ok, %{content: ^original}} = ReadingProjectionService.chapter_content(id, work.id)
+    assert [] = WorkArchiveService.characters(work.id)
+
+    assert %{result: %{"passages" => [_, _]}} =
+             NovelPersistence.ReviewFindings.for_target(work.id, "chapter:" <> id)
+
+    Stub.set_handler(fn ir ->
+      if "r18-archive" in RequestIR.call_ids(ir.messages) do
+        assert [observed] = Observation.usable_observations(ir)
+
+        assert [
+                 %{
+                   "data" => %{
+                     "passages" => [%{"quote_ordinal" => 1}],
+                     "rejected_attributions" => [
+                       %{
+                         "quote_ordinal" => 0,
+                         "authority" => "author",
+                         "correction" => ^statement
+                       }
+                     ]
+                   }
+                 }
+               ] = observed.content["facts"]
+
+        {:ok, %{content: "后院归属未确定，前院仍是阿禾。", tool_calls: []}}
+      else
+        {:ok, %{content: "", tool_calls: [archive]}}
+      end
+    end)
+
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+    {:ok, next} = run_turn(%{work_id: work.id, session_id: fresh.id, text: "看看阿禾刚才整理的经历。"})
+    assert next.session_id == fresh.id
+    await_idle({work.id, next.session_id})
+    assert next.turn_result["status"] == "completed"
   end
 
   test "讨论时读过原文，下一轮改稿仍须读取实际底稿并用本轮坐标", %{work: work} do

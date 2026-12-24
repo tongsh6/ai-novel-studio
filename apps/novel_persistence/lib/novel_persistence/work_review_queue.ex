@@ -87,7 +87,8 @@ defmodule NovelPersistence.WorkReviewQueue do
     )
   end
 
-  defp observation(work, %{"tool" => @select_passage, "chapter_id" => id}) do
+  defp observation(work, %{"tool" => @select_passage, "chapter_id" => id} = note)
+       when not is_map_key(note, "operation") do
     target = "chapter:" <> id
 
     Repo.delete_all(from(j in chapter_jobs(work, target), where: is_nil(j.claim)))
