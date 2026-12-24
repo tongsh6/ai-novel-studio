@@ -388,36 +388,7 @@ DB_PATH=./dev.sqlite3
 
 ### 4.1 Mix Release
 
-```bash
-MIX_ENV=prod mix release sidecar
-# 产出: _build/prod/rel/sidecar/bin/sidecar
-```
-
-`mix.exs`:
-
-```elixir
-def project do
-  [
-    apps_path: "apps",
-    version: "0.1.0",
-    elixir: "~> 1.17",
-    deps: deps(),
-    releases: [
-      sidecar: [
-        applications: [
-          novel_foundation: :permanent,
-          novel_domain: :permanent,
-          novel_persistence: :permanent,
-          novel_web: :permanent
-        ],
-        steps: [:assemble, :tar],
-        include_erts: true,
-        include_executables_for: [:unix, :windows]
-      ]
-    ]
-  ]
-end
-```
+当前唯一 release 为根 `mix.exs` 的 `sidecar`。仅正式版本 Tag CI 调用现有侧车构建脚本；直接 Mix release 入口同样执行 CI/Tag/checkout 准入，普通本地开发不创建 release。
 
 ### 4.2 Tauri 安装包
 
@@ -425,11 +396,7 @@ end
 
 ### 4.3 阶段 2 server build
 
-```bash
-MIX_ENV=prod mix release server
-# 产出: _build/prod/rel/server/bin/server
-# 部署到 K8s / Fly.io / 自建机器
-```
+历史部署设想，当前没有 `server` release，不提供可执行打包命令。
 
 ---
 

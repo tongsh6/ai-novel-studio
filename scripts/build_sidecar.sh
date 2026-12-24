@@ -35,6 +35,12 @@ else
   python "$PROJECT_ROOT/scripts/resources.py" check
 fi
 
+# The native Mix release alias shares this exact admission check. No build or
+# temporary output is produced in check-only mode.
+if [[ "${1:-}" == "--check" ]]; then
+  exit 0
+fi
+
 DEST_DIR="$PROJECT_ROOT/frontend/src-tauri/resources"
 ARCHIVE="$DEST_DIR/sidecar.tar.gz"
 

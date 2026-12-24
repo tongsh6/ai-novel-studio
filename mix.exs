@@ -35,7 +35,7 @@ defmodule AiNovelStudio.MixProject do
 
   # 桌面应用 sidecar 后端：把整条 umbrella 生产链路（novel_web 顶层入口 + 全部
   # downstream app + ERTS）组装成一个自包含 release，由 Tauri 作为 sidecar 启动。
-  # 用 `MIX_ENV=prod mix release sidecar` 构建，产物在 _build/prod/rel/sidecar。
+  # 仅正式版本 Tag CI 构建，产物在 _build/prod/rel/sidecar。
   # 详见 docs/design/tech-stack/05-desktop.md。
   defp releases do
     [
@@ -65,6 +65,7 @@ defmodule AiNovelStudio.MixProject do
   defp aliases do
     [
       test: [&prepare_regression/1, "test"],
+      release: [&require_release_ci/1, "release"],
       "ecto.create": [&reject_storage_mutation/1],
       "ecto.drop": [&reject_storage_mutation/1],
       "ecto.setup": [&reject_storage_mutation/1],
@@ -76,6 +77,18 @@ defmodule AiNovelStudio.MixProject do
         "test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test"
       ]
     ]
+  end
+
+  # A direct Mix release must obey the same admission as Tauri beforeBuild.
+  # Delegate to the existing entry-point guard rather than duplicating policy.
+  defp require_release_ci(_args) do
+    {output, status} =
+      System.cmd("bash", [Path.expand("scripts/build_sidecar.sh", __DIR__), "--check"],
+        stderr_to_stdout: true
+      )
+
+    if status != 0, do: Mix.raise(String.trim(output))
+    if Mix.env() != :prod, do: Mix.raise("Formal release requires MIX_ENV=prod")
   end
 
   defp prepare_regression(args) do

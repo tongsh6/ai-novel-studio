@@ -268,13 +268,7 @@ def project do
 end
 ```
 
-构建命令：
-
-```bash
-MIX_ENV=prod mix release sidecar
-# 产出 _build/prod/rel/sidecar/bin/sidecar
-# 复制到 src-tauri/binaries/novel-studio-sidecar-<arch>
-```
+现役构建仅由正式版本 Tag CI 的 `scripts/build_sidecar.sh` 执行。直接调用 Mix release 同样先经过该脚本的准入检查；旧复制 externalBin 方案与本地打包命令已退役。
 
 ---
 
