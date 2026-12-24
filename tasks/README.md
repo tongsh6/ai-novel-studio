@@ -59,6 +59,9 @@
 | [BUG-018](slices/VS00D-G-GAP-RECONCILIATION.md#bug-018) | 已选拟写章时，另一章的有效提案仍能进入稿箱 | 正文提案与目标核对 |
 | [BUG-019](slices/VS00D-G-GAP-RECONCILIATION.md#bug-019) | 重复复用提案的无进展原因未通过前端校验 | 会话回读契约 |
 | [BUG-020](slices/VS00D-G-GAP-RECONCILIATION.md#bug-020) | 待审稿版本号传错，回执却断言底稿已经变化 | 正文修订回执 |
+| [BUG-031](slices/B84-web-slow-tests-and-arch-debt.md#bug-031) | LLM 日志目录写入异常可改变实际模型执行结果 | 模型执行诊断 |
+| [BUG-032](slices/AU10-workbench-recovery-taskstate.md#bug-032) | 导出文件或目录写入失败可能中断 Channel 而不是返回失败 | 书稿导出失败恢复 |
+| [BUG-033](slices/SU01-file-level-closure.md#bug-033) | 云端仅配置 API Key 即被顶栏显示为已连接 | 模型服务状态真实性 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 

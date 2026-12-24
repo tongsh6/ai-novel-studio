@@ -18,6 +18,8 @@
 
 ## 后续候选
 
+作者21:05/21:08裁决：普通研发缺陷仅登记、不转 Clean 实施。结束 Clean 后按原 owner 与优先级处理：[BUG-031 日志异常隔离](slices/B84-web-slow-tests-and-arch-debt.md#bug-031)、[BUG-032 导出失败恢复](slices/AU10-workbench-recovery-taskstate.md#bug-032)、[BUG-033 云端模型连接事实](slices/SU01-file-level-closure.md#bug-033)。
+
 先处理已证实的作品损害、越权与实际阻断。按作者返工、依赖和现有证据选择下一步。遇到局部等待，先做当前任务中可独立推进的部分。阻断解除后回到原验收项。下表按各任务下一步排序，不要求逐批串行完成。
 
 | 顺位 | 任务 | 下一步与排在这里的原因 |

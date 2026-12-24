@@ -183,3 +183,8 @@
 ## 9. 试行反馈
 
 - 后续如果引入 `tauri-driver`、Appium、系统 UI 自动化或其它 native WebView driver，必须先确认不会向生产代码加入验收专用 hook，也不能把 fixture provider 注册进 production runtime；安装或全局配置变更需要用户明确许可。
+
+
+<a id="bug-033"></a>
+
+- [ ] **BUG-033** 云端仅配置 API Key 即被顶栏显示为已连接。2026-12-24 第五周期发现，经作者21:05明确 Clean 只退役旧架构、21:08要求研发缺陷登记后留本任务正常研发阶段处理。源码核定：Anthropic/DeepSeek/OpenAICompatible 云端 health_check 仅校验 key 非空即 :ok，Gateway 轻量检查与 metadata 分别解析，ProviderController.health 将 :ok 一律标为 connected=true，WorkbenchTopBar 以此显示已连接。真实测试连接另走 GET /models，配置事实不证明网络、密钥有效或生成可用。后续沿现有 provider 健康/设置 owner 区分配置就绪、实际探活与不可用，保持当前被动检查成本，不额外发生成请求；依据本次实际检查路由同源提供模型状态。用合成配置、真实受控 transport 的直接边界回归，云端凭证及实模验收另按授权。本轮未改实现。
