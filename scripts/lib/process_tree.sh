@@ -15,6 +15,20 @@
 #
 # 进程组回收带安全护栏：只动与当前 shell 进程组不同的组，绝不自杀。
 
+# 新启动只接管已知属于自己的进程。未知监听者必须由其真实 owner 处置。
+require_free_tcp_port() {
+  local port="$1" listeners status=0
+  if ! command -v lsof >/dev/null 2>&1; then
+    echo "[startup] Cannot verify port ownership: lsof is unavailable." >&2
+    return 65
+  fi
+  listeners="$(lsof -nP -tiTCP:"$port" -sTCP:LISTEN)" || status=$?
+  if [[ -n "$listeners" || "$status" -ne 1 ]]; then
+    echo "[startup] Port $port is occupied or cannot be verified; do not stop or replace an unowned service." >&2
+    return 65
+  fi
+}
+
 # 递归收集 pid 的所有子孙（含自身），叶子在前、根在后。
 _proc_tree_descendants() {
   local pid="$1" child

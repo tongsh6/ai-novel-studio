@@ -124,6 +124,10 @@ if [[ ! -f "$PROJECT_ROOT/priv/ai_novel_studio_dev.db" ]]; then
   exit 64
 fi
 
+# 先核两端既有资源；不在冲突时创建新的服务、配置或自动换端口。
+require_free_tcp_port "$PHOENIX_PORT"
+require_free_tcp_port "$VITE_PORT"
+
 echo "=== AI Novel Studio ==="
 echo "  Desktop profile: ${AI_NOVEL_DESKTOP_PROFILE:-<shared>}"
 
