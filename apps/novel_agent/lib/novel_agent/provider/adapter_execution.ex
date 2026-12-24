@@ -2,10 +2,9 @@ defmodule NovelAgent.Provider.AdapterExecution do
   @moduledoc """
   Adapter-side materializer for the unified provider execution stream.
 
-  Provider APIs may still be final-only at the wire level, but their adapter
-  boundary must publish the same ProviderRun / ProviderEvent / ProviderOutput
-  facts. Gateway selects the adapter; this module owns the projection from
-  adapter callback result to execution facts.
+  Adapters publish ProviderRun / ProviderEvent / ProviderOutput facts from
+  actual transport observations. Gateway selects the adapter; this module owns
+  the projection from adapter callback result to execution facts.
   """
 
   alias NovelAgent.Provider
@@ -17,8 +16,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.Contracts.ProviderRun
   alias NovelCommon.RequestIR
-
-  @author_narrative_delta_chunk_size 8
 
   @type context :: %{
           required(:provider_name) => atom(),
@@ -156,34 +153,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
   @doc "The transport has admitted this local request attempt, not proved vendor receipt."
   def request_dispatched_event(ctx, sequence),
     do: progress_event!(ctx, sequence, :request_dispatched, "Provider transport attempt started.")
-
-  @doc """
-  Build author-safe text chunk events for an adapter-owned execution.
-
-  Chunks carry lengths and, only when explicitly public, narrative text.
-  Internal tool arguments and outputs are not draft previews.
-  """
-  @spec text_chunk_events(context(), String.t(), pos_integer()) :: [ProviderEvent.t()]
-  def text_chunk_events(ctx, content, first_sequence) when is_integer(first_sequence) do
-    content
-    |> text_chunks(ctx)
-    |> Enum.with_index(1)
-    |> Enum.map_reduce(0, fn {chunk, index}, accumulated ->
-      length = String.length(chunk)
-      next_accumulated = accumulated + length
-
-      event =
-        chunk_event!(ctx, first_sequence + index - 1,
-          chunk_index: index,
-          content_length: length,
-          accumulated_content_length: next_accumulated,
-          author_narrative_delta: author_narrative_delta(ctx, chunk)
-        )
-
-      {event, next_accumulated}
-    end)
-    |> elem(0)
-  end
 
   @doc "Build one author-safe chunk event without carrying raw generated text."
   @spec chunk_event!(context(), pos_integer(), keyword()) :: ProviderEvent.t()
@@ -571,41 +540,6 @@ defmodule NovelAgent.Provider.AdapterExecution do
   defp maybe_put_payload(payload, _key, nil), do: payload
   defp maybe_put_payload(payload, _key, ""), do: payload
   defp maybe_put_payload(payload, key, value), do: Map.put(payload, key, value)
-
-  defp safe_text_chunks(content) do
-    text = to_string(content)
-    length = String.length(text)
-    chunk_size = max(ceil_div(length, 3), 1)
-
-    text
-    |> String.graphemes()
-    |> Enum.chunk_every(chunk_size)
-    |> Enum.map(&Enum.join/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp text_chunks(content, ctx) do
-    text = to_string(content)
-
-    if Map.get(ctx, :content_visibility) == :author do
-      fixed_text_chunks(text, @author_narrative_delta_chunk_size)
-    else
-      safe_text_chunks(text)
-    end
-  end
-
-  defp fixed_text_chunks("", _chunk_size), do: []
-
-  defp fixed_text_chunks(text, chunk_size) do
-    text
-    |> String.graphemes()
-    |> Enum.chunk_every(chunk_size)
-    |> Enum.map(&Enum.join/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp ceil_div(value, divisor) when value <= 0, do: divisor
-  defp ceil_div(value, divisor), do: div(value + divisor - 1, divisor)
 
   defp single_event_execution(ctx, event, status, output, error) do
     facts =

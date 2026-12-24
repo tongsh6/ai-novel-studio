@@ -669,12 +669,23 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
   test "对话工具参数不流向作者，即使正文先到、内部用途最后到，普通叙述也照常送达" do
     first = native_chat_call(0, "trial", "propose_prose", ~s({"body":"原句先不交",))
     last = %{"index" => 0, "function" => %{"arguments" => ~s("purpose":"draft"})}}
-    public = sse(%{"choices" => [%{"index" => 0, "delta" => %{"content" => "再读一遍。"}}]})
+
+    first_public =
+      sse(%{"choices" => [%{"index" => 0, "delta" => %{"content" => "再读 {前段}"}}]})
+
+    last_public =
+      sse(%{"choices" => [%{"index" => 0, "delta" => %{"content" => "，后段。"}}]})
 
     assert {:ok, %{result: result, events: events}} =
              execute_terminal_stream(
                :openai,
-               [chat_calls([first]), chat_calls([last]), public, "data: [DONE]\n\n"],
+               [
+                 chat_calls([first]),
+                 chat_calls([last]),
+                 first_public,
+                 last_public,
+                 "data: [DONE]\n\n"
+               ],
                %{content_visibility: :author}
              )
 
@@ -683,7 +694,10 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     chunks =
       for %{event_type: :chunk, visibility: :author, payload: payload} <- events, do: payload
 
-    assert Enum.map_join(chunks, &(&1[:author_narrative_delta] || "")) == "再读一遍。"
+    assert Enum.map(chunks, & &1[:author_narrative_delta]) == ["再读 {前段}", "，后段。"]
+    refute Enum.any?(chunks, &Map.has_key?(&1, :text_delta))
+    refute Enum.any?(chunks, &Map.has_key?(&1, :content))
+    refute inspect(chunks) =~ "原句先不交"
     refute Enum.any?(chunks, &Map.has_key?(&1, :author_content_delta))
     assert Enum.any?(events, &(&1.event_type == :chunk and &1.visibility == :developer))
   end

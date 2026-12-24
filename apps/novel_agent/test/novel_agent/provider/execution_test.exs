@@ -72,36 +72,6 @@ defmodule NovelAgent.Provider.ExecutionTest do
     refute Map.has_key?(chunk.payload, :text_delta)
   end
 
-  test "public narrative is exact and internal content remains redacted" do
-    content = "这段用 {花括号}，正文例子：雨夜里，灯楼忽明忽暗。"
-
-    author_events =
-      AdapterExecution.text_chunk_events(
-        Map.put(provider_ctx(:conversation), :content_visibility, :author),
-        content,
-        4
-      )
-
-    author_deltas =
-      author_events
-      |> Enum.map(& &1.payload[:author_narrative_delta])
-      |> Enum.reject(&is_nil/1)
-
-    assert length(author_deltas) >= 2
-    assert Enum.join(author_deltas) == content
-    refute Enum.any?(author_events, &Map.has_key?(&1.payload, :author_content_delta))
-    refute Enum.any?(author_events, &Map.has_key?(&1.payload, :text_delta))
-    refute Enum.any?(author_events, &Map.has_key?(&1.payload, :content))
-
-    internal = ~s([{"item_id":"i1","body":"内部草稿","rationale":"x"}])
-    telemetry_events = AdapterExecution.text_chunk_events(provider_ctx(:tool), internal, 4)
-
-    assert telemetry_events != []
-    refute Enum.any?(telemetry_events, &Map.has_key?(&1.payload, :author_narrative_delta))
-    refute Enum.any?(telemetry_events, &Map.has_key?(&1.payload, :author_content_delta))
-    refute inspect(telemetry_events) =~ "内部草稿"
-  end
-
   test "ProviderRun accepts current purposes, not retired fixed roles" do
     attrs = %{
       provider_run_id: "prun_purpose_contract",
@@ -214,16 +184,5 @@ defmodule NovelAgent.Provider.ExecutionTest do
     assert initialized.status == :initialized
     assert error == %{type: :provider_execution_not_admitted, reason: :already_attempted}
     refute_received {:unexpected_dispatch, _}
-  end
-
-  defp provider_ctx(purpose) do
-    %{
-      provider_name: :stub,
-      model_name: "stub-model",
-      provider_call_ref: "pcall_#{purpose}",
-      provider_run_id: "prun_#{purpose}",
-      purpose: purpose,
-      owner_refs: %{}
-    }
   end
 end

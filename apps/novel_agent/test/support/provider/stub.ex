@@ -70,7 +70,7 @@ defmodule NovelAgent.Provider.Stub do
 
           initial =
             AdapterExecution.initial_events(ctx) ++
-              AdapterExecution.text_chunk_events(ctx, result.content || "", 4)
+              text_event(ctx, result.content || "")
 
           AdapterExecution.materialize_result({:ok, result}, ctx, initial_events: initial)
 
@@ -80,6 +80,22 @@ defmodule NovelAgent.Provider.Stub do
           )
       end
     end
+  end
+
+  # This transport fixture returns a complete result, not an SSE stream.
+  defp text_event(_ctx, ""), do: []
+
+  defp text_event(ctx, content) do
+    length = String.length(content)
+
+    [
+      AdapterExecution.chunk_event!(ctx, 4,
+        chunk_index: 1,
+        content_length: length,
+        accumulated_content_length: length,
+        author_narrative_delta: AdapterExecution.author_narrative_delta(ctx, content)
+      )
+    ]
   end
 
   defp check_cancelled_stub(ctx) do
