@@ -19,7 +19,7 @@
 - 被 `novel_agent` / `novel_application` / `novel_persistence` / `novel_web` 依赖。
 - 禁止：引用任何业务 app（agent/application/domain/persistence/web）、Ecto/Repo/Phoenix、业务概念。
 - 配置键：`:novel_telemetry`（`llm_log_dir` / `log_jsonl_enabled` / `log_jsonl_dir`）；
-  未配置时按 umbrella 根 `log/llm-calls`、`log/app/<env>` 输出。
+  按实际运行配置的日志目录输出；未配置不再回退共享路径，test 默认禁用。应用正常日志独立于研发任务；日志长期保留与压缩策略研发尾声再核定。
 - 日志路径、行格式、脱敏规则保持不变，既有验收证据读取路径不变。JSONL 在调用者
   进程内 append 完成，`emit/__emit__` 统一返回 `:ok`；这是副作用命令回执，不是
   fsync 落盘保证，也不再宣称与旧异步 fire-and-forget 时序等价。
