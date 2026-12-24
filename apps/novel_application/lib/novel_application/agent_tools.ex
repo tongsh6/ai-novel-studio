@@ -5,8 +5,10 @@ defmodule NovelApplication.AgentTools do
   严格边界：
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
   - 提案工具交付候选，正式写入需核对作者授权和当前交付资格。
-  - 普通提问由 `wait_for_author` 选择等待。已核实的稍后问题必须先得到答复。
-  - 自由答复只可解释为原题已经绑定的效果；不向模型暴露任意采纳或直接写 canon 的工具。
+  - 普通提问可由 `wait_for_author` 选择等待；未决问题只限制真正依赖该选择的当前委托，
+    作者可以改口或发出不依赖该问题的新要求。
+  - 问答裁决只执行实际题内效果；普通对话的明确作者决定由同一实际原件、作者输入、
+    版本与资格核定，不能以候选身份自我授权或绕过正式写入边界。
   """
 
   alias NovelApplication.{

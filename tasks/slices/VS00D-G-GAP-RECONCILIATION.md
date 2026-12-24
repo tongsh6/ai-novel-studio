@@ -3362,3 +3362,13 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - R27 作者询问 Splash 是否写死：旧 `LLMLog.record(provider,...)` 把实际动态供应商标识写作 response.model，并非字面硬编码 splash；R22–24原请求及 usage 真正指定 local/Q5-PLE8，不能据错标推断运行机制选择错误。该日志映射已修（R27），当前轮不追加模型能力或路由变更。
 - 验证：严格编译、格式、架构/无环与702项完整后端 Sandbox 回归通过，使用常驻空白 Dev 既有允许入口，不新增数据库、不运行独立提交验收或实模；测试前后 schema/全表行数、空作品/原 inode、quick_check、外键、旧归档哈希一致，无DB遗留句柄。代码 `ab1bc05b`，不改变已正常工作的 UI、原件和正式写入权威。仅主工作树，不push。
 - **目标复核**：减少无消费者公开职责，保留直接真实产品能力与测试证据，不恢复、引入或迁移其它机制。整体 Clean 未签收，后续仍按现役真实契约和消费继续检查；不为单独达到轮数而机械删除功能。
+
+
+<a id="p1-governance-round29"></a>
+
+**第二十九轮：主 Agent 原生工具目录、实际分发与权限闭合复核（2026-12-24，限域收口）。** 仍以 Clean 和现行统一 Agent 愿景为准，不加工具或改写业务流程，不为达到治理轮数而制造改动。
+
+- 在现役 Mix 环境不启动应用/数据库，实际枚举 `AgentTools.specs()`：19个基础工具名称唯一（6个读取/分析：read_archive/read_chapter/search_prose/session_message_read/analyze_story_time/read_delivery；6个正式创作交付：propose_prose/propose_outline/propose_structure/propose_character/propose_world_setting/propose_work_profile；prepare_chapter_work、identify_author_decisions、record_character_passage、correct_character_passage、register_author_content、ask_author、apply_author_answer）。独立核定条件构造 `QuestionWait.specs` 和 `QuestionAnswers.resolution_specs` 各提供 wait_for_author、resolve_author_question；共21项均对应实际分发，无旧 chapter_plan 工具、独立采用候选工具、旧 Planner/Writer/Evaluator 或自动章摘要入口。条件声明不等于每次实际送模全部21个：SessionHistory 按真实 request 及观察收窄 schema，原权限复核保留。
+- 从 `AuthoringAgent.execute_tool_calls` → `LaterQuestion.permitted_calls` → `AgentTools.prepare_calls` 实际已声明 schema 和 batch 验证 → execute/dispatch 到各领域服务。普通作者原话明确决定的写入沿 AuthorQuestionTool+AdoptionRepository 当前资格与真实来源；作者问答只执行题内实际效果，交付本身不写入作品。人物选段/纠正、独立作者取舍以及正式作品资料为真实不同领域效果，不因名称含 register 或 record 盲删。真实调度有上下文权限检查；`@read_tools` 机器工具身份匹配并非使用词表猜测作者语义。未答问题仅限依赖该前提的当前任务，允许新的无关作者要求；旧模块说明误写「稍后问题必须先得到答复」「自由答复只能解释成原题效果」与实际公开契约、当前作者裁决不符，修正文档注释，不更改正确运行逻辑。
+- **验证与边界**：实际纯工具目录枚举19个唯一基础及2个条件工具，静态逐分支核对、严格编译/格式/架构与无循环通过。非实模工具消费率、非端到端原生验收，不声称所有实际语义均通过。本轮没有建库或模型执行，没有为覆盖而另造工具目录、验收脚本或测试框架。
+- **目标复核**：本轮未发现声明与分发间的确证退役接口；保留当前业务设计，不按假想未消费功能删除。整体 Clean 仍等待作者明确结束；下一轮检查当前真实持久化表/索引与实际写入、读取、事务责任和现役前端交互，而非重新开启 B103 性能或 Dogfood 自动跑书。
