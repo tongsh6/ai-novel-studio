@@ -74,7 +74,8 @@ defmodule NovelPersistence.DataIntegrityTest do
     assert [original] = AuthoringSessionLog.fetch_session_messages(work.id, session.id)
     assert original.canonical_ref.run_id == run
     assert AuthoringSessionLog.fetch_session_messages(other.id, second.id) == []
-    assert AuthoringSessionLog.fetch_segment(run).message_count == 1
+    assert AuthoringSessionLog.fetch_segment(run).parent_turn_ref == scope.parent_turn_ref
+    assert AuthoringSessionLog.fetch_segment(run).last_sequence == original.canonical_ref.sequence
     assert [] == Repo.query!("PRAGMA foreign_key_check").rows
   end
 

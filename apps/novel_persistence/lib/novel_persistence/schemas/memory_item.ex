@@ -22,7 +22,6 @@ defmodule NovelPersistence.Schemas.MemoryItem do
     field(:version, :integer, default: 1)
     field(:tags, {:array, :string})
     field(:supersedes_ref, Ecto.UUID)
-    field(:superseded_by_ref, Ecto.UUID)
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -42,8 +41,7 @@ defmodule NovelPersistence.Schemas.MemoryItem do
       :source_type,
       :version,
       :tags,
-      :supersedes_ref,
-      :superseded_by_ref
+      :supersedes_ref
     ])
     |> validate_required(@required_fields)
     |> validate_inclusion(:type, MemoryType.values())

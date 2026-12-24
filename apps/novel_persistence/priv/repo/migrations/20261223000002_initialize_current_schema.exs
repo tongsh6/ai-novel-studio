@@ -10,7 +10,7 @@ defmodule NovelPersistence.Repo.Migrations.InitializeCurrentSchema do
     """
     CREATE TABLE works (
       id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, genre TEXT, status TEXT NOT NULL DEFAULT 'ACCEPTED',
-      core_selling_point TEXT, target_reader TEXT, tone_preference TEXT, adopted_at TEXT,
+      core_selling_point TEXT, target_reader TEXT, tone_preference TEXT,
       revision INTEGER NOT NULL DEFAULT 1, premise TEXT, theme TEXT, main_goal TEXT,
       target_length INTEGER, planned_volumes INTEGER, serial_form TEXT, planning_direction TEXT,
       pen_name TEXT, tags TEXT, style_summary TEXT, synopsis TEXT, writing_status TEXT, cover BLOB,
@@ -58,7 +58,7 @@ defmodule NovelPersistence.Repo.Migrations.InitializeCurrentSchema do
       id TEXT NOT NULL PRIMARY KEY, work_id TEXT NOT NULL REFERENCES works(id) ON DELETE RESTRICT, content TEXT NOT NULL, summary TEXT,
       type TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'WORK', status TEXT NOT NULL DEFAULT 'CONFIRMED',
       source_type TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, tags TEXT,
-      supersedes_ref TEXT, superseded_by_ref TEXT, inserted_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      supersedes_ref TEXT, inserted_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )
     """,
     "CREATE INDEX memory_items_work_id_status_scope_type_index ON memory_items(work_id, status, scope, type)",
@@ -135,8 +135,7 @@ defmodule NovelPersistence.Repo.Migrations.InitializeCurrentSchema do
     """
     CREATE TABLE authoring_run_segments (
       run_id TEXT NOT NULL PRIMARY KEY, work_id TEXT NOT NULL, session_id TEXT NOT NULL,
-      parent_turn_ref TEXT, header TEXT NOT NULL, message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count >= 0),
-      first_sequence INTEGER, last_sequence INTEGER, format_version TEXT NOT NULL,
+      parent_turn_ref TEXT, header TEXT NOT NULL, last_sequence INTEGER, format_version TEXT NOT NULL,
       inserted_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       FOREIGN KEY (session_id, work_id) REFERENCES work_sessions(id, work_id) ON DELETE RESTRICT
     )

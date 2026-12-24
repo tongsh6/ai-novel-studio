@@ -1037,7 +1037,11 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     msgs = AuthoringSessionLog.fetch_session_messages(work.id, session_id)
     assert Enum.map(msgs, & &1["role"]) == ["user", "assistant"]
-    assert AuthoringSessionLog.fetch_segment("run-1").message_count == 2
+    assert length(msgs) == 2
+
+    assert AuthoringSessionLog.fetch_segment("run-1").last_sequence ==
+             List.last(msgs).canonical_ref.sequence
+
     assert Enum.map(msgs, & &1.canonical_ref.run_sequence) == [1, 2]
 
     assert Enum.all?(msgs, fn m ->

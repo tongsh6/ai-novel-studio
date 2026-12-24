@@ -37,9 +37,8 @@ defmodule NovelPersistence.Schemas.Work do
     field(:planned_volumes, :integer)
     field(:serial_form, :string)
 
-    # WR01c：规划使命持久位（map，键 "planning_mission"，与 chapters.plan_direction 同构）
+    # 正式全书大纲的设计数据，独立于普通作品概况与卷章位置。
     field(:planning_direction, :map)
-    field(:adopted_at, :utc_datetime_usec)
     field(:revision, :integer, default: 1)
 
     timestamps(type: :utc_datetime_usec)
@@ -53,7 +52,7 @@ defmodule NovelPersistence.Schemas.Work do
     |> cast(
       attrs,
       NovelDomain.WorkProfile.editable_fields() ++
-        [:status, :planning_direction, :adopted_at, :revision]
+        [:status, :planning_direction, :revision]
     )
     |> update_change(:title, &trim_title/1)
     |> maybe_optimistic_lock(work)

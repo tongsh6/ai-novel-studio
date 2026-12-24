@@ -86,8 +86,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
           end)
 
         NovelPersistence.WorkReviewQueue.observed(work_id, inserted)
-        total_count = run_existing + length(inserted)
-        first_seq = if inserted != [], do: hd(inserted).sequence, else: nil
         last_seq = if inserted != [], do: List.last(inserted).sequence, else: nil
 
         case segment do
@@ -98,9 +96,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
               work_id: work_id,
               session_id: session_id,
               parent_turn_ref: parent_turn_ref,
-              header: Map.put(stringify_map(header), "version", @segment_format_version),
-              message_count: total_count,
-              first_sequence: first_seq,
+              header: stringify_map(header),
               last_sequence: last_seq,
               format_version: @segment_format_version
             })
@@ -111,8 +107,6 @@ defmodule NovelPersistence.AuthoringSessionLog do
             seg
             |> AuthoringRunSegment.changeset(%{
               header: Map.merge(seg.header, stringify_map(header)),
-              message_count: total_count,
-              first_sequence: seg.first_sequence || first_seq,
               last_sequence: last_seq || seg.last_sequence
             })
             |> Repo.update()

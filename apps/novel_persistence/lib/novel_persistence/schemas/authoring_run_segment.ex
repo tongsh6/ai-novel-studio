@@ -2,12 +2,11 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
   @moduledoc """
   run 执行段头（ADR-0035 / B81 CP1）。
 
-  AgentRun 是会话 canonical 历史中的一个执行段：段头只承载该段的派生配置与
-  refs 快照（run/system/tools/projection/base_refs/observation_refs），
-  以及该段消息在会话流中的范围；canonical 消息永远在
-  `authoring_session_messages`，本表不复制消息。
+  AgentRun 是会话 canonical 历史中的一个执行段。段头保存执行状态、真实等待、
+  恢复及压缩计量事实；last_sequence 用于定位最新执行段。真实消息与顺序
+  由 `authoring_session_messages` 持有，数量和首序号不重复持久化。
 
-  段头随执行推进可更新（配置/refs 是执行段状态），消息只追加。
+  段头随执行推进可更新，消息只追加；format_version 唯一标识段头格式。
   """
 
   use Ecto.Schema
@@ -22,8 +21,6 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
     field(:session_id, :string)
     field(:parent_turn_ref, :string)
     field(:header, :map)
-    field(:message_count, :integer, default: 0)
-    field(:first_sequence, :integer)
     field(:last_sequence, :integer)
     field(:format_version, :string)
 
@@ -37,19 +34,17 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
     :work_id,
     :session_id,
     :header,
-    :message_count,
     :format_version
   ]
 
   @doc false
   def changeset(row, attrs) do
     row
-    |> cast(attrs, @required_fields ++ [:parent_turn_ref, :first_sequence, :last_sequence])
+    |> cast(attrs, @required_fields ++ [:parent_turn_ref, :last_sequence])
     |> validate_required(@required_fields)
     |> validate_length(:run_id, min: 1)
     |> validate_length(:work_id, min: 1)
     |> validate_length(:session_id, min: 1)
-    |> validate_number(:message_count, greater_than_or_equal_to: 0)
     |> validate_header_map()
   end
 

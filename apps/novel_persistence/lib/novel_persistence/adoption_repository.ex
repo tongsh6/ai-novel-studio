@@ -1913,8 +1913,7 @@ defmodule NovelPersistence.AdoptionRepository do
          {:ok, _} <-
            old
            |> MemoryItem.changeset(%{
-             status: MemoryStatus.superseded(),
-             superseded_by_ref: item.id
+             status: MemoryStatus.superseded()
            })
            |> Repo.update() do
       {:ok,
@@ -1967,8 +1966,7 @@ defmodule NovelPersistence.AdoptionRepository do
     with {:ok, changes} <- WorkProfile.changes(fields, source),
          attrs =
            Map.merge(changes, %{
-             status: AdoptionStatus.accepted(),
-             adopted_at: work.adopted_at || DateTime.utc_now()
+             status: AdoptionStatus.accepted()
            }),
          {:ok, updated} <- work |> Work.changeset(attrs) |> Repo.update() do
       {:ok,

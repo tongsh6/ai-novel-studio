@@ -7438,7 +7438,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert segment.parent_turn_ref == nil
     assert segment.header["before_tokens"] == 2000
     assert segment.header["after_tokens"] == 1000
-    assert segment.message_count == 1
+    assert Enum.count(committed, &(&1.canonical_ref.run_id == id)) == 1
+    assert segment.format_version == "authoring-run-segment/v2"
+    refute Map.has_key?(segment.header, "version")
 
     assert {:ok, %{transcript: ^transcript}} =
              NovelApplication.WorkSessionService.show(work_id, sid)
