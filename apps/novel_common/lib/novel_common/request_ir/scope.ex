@@ -248,24 +248,6 @@ defmodule NovelCommon.RequestIR.Scope do
     |> Map.delete(:base_refs)
   end
 
-  # The retired derived directory is archive evidence only; actual author
-  # material carries its original source identity. Do not rewrite canonical.
-  def supply_message(
-        %{
-          role: "scope_update",
-          blocks: [
-            %{
-              type: "scope",
-              content: %{"operation" => %{"author_content_sources" => _}} = content
-            } =
-              block
-          ]
-        } = message
-      ) do
-    content = update_in(content["operation"], &Map.delete(&1, "author_content_sources"))
-    %{message | blocks: [%{block | content: content}]}
-  end
-
   def supply_message(message), do: message
 
   @doc "The authoritative active Base, only when actually present in the selected request."

@@ -2,6 +2,6 @@ defmodule NovelPersistence do
   @moduledoc """
   Persistence 层根模块。
 
-  提供 Ecto Repo、schema 定义、migration；修订留痕以 source_revision_ref + StateTrace 为权威（PaperTrail 已按 ADR-0032 逻辑退役）。
+  提供现役 Ecto Repo、唯一初始化 schema、正式作品事实、原稿与作者裁决事务及 canonical 会话历史。
   """
 end

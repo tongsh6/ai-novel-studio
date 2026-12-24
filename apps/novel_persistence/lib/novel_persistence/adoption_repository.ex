@@ -1600,8 +1600,6 @@ defmodule NovelPersistence.AdoptionRepository do
       |> order_by([i], desc: i.inserted_at, desc: i.id)
       |> Repo.all()
 
-    historical_edits = InteractionRepo.legacy_profile_edits(work_id, rows)
-
     ["resolved", "pending"]
     |> Enum.flat_map(fn kind ->
       Enum.flat_map(rows, fn row ->
@@ -1627,11 +1625,6 @@ defmodule NovelPersistence.AdoptionRepository do
             |> expose_chapter_title()
             |> expose_design_fields()
 
-          legacy =
-            historical_edits[{row.session_id, row.turn_id, "artifact:" <> entry["artifact_id"]}] ||
-              %{}
-
-          projected = Map.merge(legacy, projected)
           profile = projected["profile_edit"]
 
           {row,
