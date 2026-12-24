@@ -3351,3 +3351,14 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - **历史设计与当前实现复核**：VS-00L 原作者明确裁决有限模式的设计边界依然有价值，不能因无使用而盲删。现 Gateway 实际能力门和 `ProviderRun.metadata.finite_mode` 条件传递仍在；生产 Application 无创建有限模式的具体业务流程，实际日志也无该类执行证明。旧 `provider_runs.finite_mode_name`、ProviderRunLog、离线验收读侧已随独立执行追踪体系退役，当前仅存在声明与能力匹配机制，不代表有限模式业务可以完整工作。对齐 VS-00L 现役说明和 adapter 注释，保留原作者设计及未来重新核定真实受限业务、持久化证据的条件。未擅自变更能力门或恢复已退役表。
 - **验证与退出**：27/27 telemetry、128/128 agent 直接测试，严格编译、格式、架构/无循环通过；Dev/归档 SHA 一致。无新增数据库、无实模、无原生 UI 执行需求；不声称新的真实调用日志已验，历史真实证据证明根因，直接真实记录 API 证明修复。主工作树单一，未push。
 - **目标复核**：保留真实模型/Agent 运行事实的追踪能力，同时消除错误派生字段和当前契约对旧物理实现的错误描述。整体 Clean 未签收；继续核查当前 Application 结构/交付/读回与 UI 契约职责，暂不恢复长期跟踪机制、容量基准或竞跑模型。
+
+
+<a id="p1-governance-round28"></a>
+
+**第二十八轮：公开读取职责与实际消费一致性（2026-12-24，限域收口）。** Clean 主线持续，不启动 B103 或研发新能力。由公开接口的实际生产消费者反查，避免把便捷测试 API 假装为产品能力，也不因字面零调用就删除 defdelegate 或未来有明确承接的能力。
+
+- `WorkArchiveService.delivery_detail/3` 仅测试调用，是 `AdoptionRepository.delivery_original/2` 与 `delivery_detail_page/2` 的无实际生产消费者组合。当前 AgentTools 真实 `read_delivery` 通过 DraftDiscussion.original 核定原件身份与资格，再单一结构化投影，MaterialSource 当实际来源需复核时消费同一 `delivery_detail_page`。移除闲置公开组合接口，6处回归调用改为直接原件与现役页面投影（保留源码实际来源、资格变更、被拒原稿回读、未授权不写与 source_version 判据；测试辅助仅组合现有真实产品接口，不新建生产 API）。
+- `WorkStructureRepo.slot_directory/1` 同样无生产或测试消费者，仅包裹 `slot_snapshot` + `WorkStructure.slot_directory`；实际生产各读取在同一次事务内复用 snapshot 与领域目录，直接退出多余公开 wrapper。现役 `WorkArchiveService.character_passages/1` 通过 defdelegate 被真实 Channel 消费，不能因模块限定名检索零命中判无用；其按章与全书合法取材不动，规模范围另归 B103。
+- R27 作者询问 Splash 是否写死：旧 `LLMLog.record(provider,...)` 把实际动态供应商标识写作 response.model，并非字面硬编码 splash；R22–24原请求及 usage 真正指定 local/Q5-PLE8，不能据错标推断运行机制选择错误。该日志映射已修（R27），当前轮不追加模型能力或路由变更。
+- 验证：严格编译、格式、架构/无环与702项完整后端 Sandbox 回归通过，使用常驻空白 Dev 既有允许入口，不新增数据库、不运行独立提交验收或实模；测试前后 schema/全表行数、空作品/原 inode、quick_check、外键、旧归档哈希一致，无DB遗留句柄。代码 `ab1bc05b`，不改变已正常工作的 UI、原件和正式写入权威。仅主工作树，不push。
+- **目标复核**：减少无消费者公开职责，保留直接真实产品能力与测试证据，不恢复、引入或迁移其它机制。整体 Clean 未签收，后续仍按现役真实契约和消费继续检查；不为单独达到轮数而机械删除功能。
