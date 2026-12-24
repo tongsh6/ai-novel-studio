@@ -3,6 +3,8 @@ defmodule NovelTelemetry.LLMLog do
   LLM HTTP 调用日志 — JSONL 按天记录，行首带时间戳。
 
   每次 Provider 调用追加一行 `[ts] {...}` 到 `log/llm-calls/YYYY-MM-DD.jsonl`。
+  Provider 身份与模型名不得互相代替：请求模型保留实际 request.body，响应模型
+  只保留原始 response.body 和规范化 usage 中确有的记录，不另造 model 字段。
   """
 
   require Logger
@@ -33,7 +35,6 @@ defmodule NovelTelemetry.LLMLog do
       response: %{
         status: status,
         body: resp_body,
-        model: provider,
         usage: usage,
         duration_ms: duration
       }
@@ -172,7 +173,6 @@ defmodule NovelTelemetry.LLMLog do
     %{
       status: Map.get(resp, :status, 0),
       body: Map.get(resp, :body, ""),
-      model: Map.get(resp, :model, ""),
       usage: normalize_term(Map.get(resp, :usage, %{})),
       duration_ms: Map.get(resp, :duration_ms, 0)
     }

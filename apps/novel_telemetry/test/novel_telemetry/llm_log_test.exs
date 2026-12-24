@@ -42,7 +42,7 @@ defmodule NovelTelemetry.LLMLogTest do
           url: "http://llm.test/v1/chat",
           body: %{"messages" => [%{"content" => "hello with context"}]}
         },
-        response: %{status: 200, body: "ok", model: "test-provider", usage: %{}, duration_ms: 12}
+        response: %{status: 200, body: "ok", usage: %{}, duration_ms: 12}
       })
 
     path = Path.join(dir, "#{NovelTelemetry.LogFileDate.today_iso8601()}.jsonl")
@@ -75,7 +75,6 @@ defmodule NovelTelemetry.LLMLogTest do
         response: %{
           status: 200,
           body: "ok",
-          model: "deepseek-v4-pro",
           usage: %FakeUsage{input_tokens: 1172, output_tokens: 182, model: "deepseek-v4-pro"},
           duration_ms: 5374
         }
@@ -104,8 +103,17 @@ defmodule NovelTelemetry.LLMLogTest do
         LLMLog.record(
           "test-provider",
           "http://llm.test/v1/chat",
-          %{"messages" => [%{"content" => "一段足够长的真实创作输入，用于跳过健康检查"}]},
-          {:ok, %{content: "正文"}, %{status: 200, usage: %{}, duration: 12, resp_body: "{}"}},
+          %{
+            "model" => "requested-model",
+            "messages" => [%{"content" => "一段足够长的真实创作输入，用于跳过健康检查"}]
+          },
+          {:ok, %{content: "正文"},
+           %{
+             status: 200,
+             usage: %{model: "reported-model"},
+             duration: 12,
+             resp_body: ~s({"model":"reported-model"})
+           }},
           System.monotonic_time(:millisecond)
         )
       end)
@@ -120,6 +128,10 @@ defmodule NovelTelemetry.LLMLogTest do
     assert record["provider_call_ref"] == "pcall-record"
     assert record["provider_run_ref"] == "prun-record"
     assert record["provider"] == "test-provider"
+    assert record["request"]["body"]["model"] == "requested-model"
+    assert Jason.decode!(record["response"]["body"])["model"] == "reported-model"
+    assert record["response"]["usage"]["model"] == "reported-model"
+    refute Map.has_key?(record["response"], "model")
     assert record["response"]["status"] == 200
     assert record["response"]["duration_ms"] == 12
     refute Map.has_key?(record, "step")
@@ -138,7 +150,6 @@ defmodule NovelTelemetry.LLMLogTest do
           response: %{
             status: 200,
             body: "ok",
-            model: "test-provider",
             usage: %{},
             duration_ms: 12
           }
@@ -161,7 +172,7 @@ defmodule NovelTelemetry.LLMLogTest do
           url: "http://llm.test/v1/chat",
           body: %{"messages" => [%{"content" => "一段足够长的真实创作输入"}]}
         },
-        response: %{status: 200, body: "ok", model: "test-provider", usage: %{}, duration_ms: 12}
+        response: %{status: 200, body: "ok", usage: %{}, duration_ms: 12}
       })
 
     [record] = read_records(dir)
@@ -184,7 +195,6 @@ defmodule NovelTelemetry.LLMLogTest do
           response: %{
             status: 200,
             body: "ok",
-            model: "test-provider",
             usage: %{},
             duration_ms: 12
           }
