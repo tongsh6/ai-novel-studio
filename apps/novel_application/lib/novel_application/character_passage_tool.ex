@@ -32,7 +32,7 @@ defmodule NovelApplication.CharacterPassageTool do
     do: %{"type" => "string", "minLength" => 1, "description" => description}
 
   def select(
-        %{"name" => name, "event" => event, "observation_ref" => origin, "segment_ref" => ref} =
+        %{"name" => _, "event" => _, "observation_ref" => origin, "segment_ref" => _} =
           args,
         %{
           work_id: work,
@@ -40,7 +40,7 @@ defmodule NovelApplication.CharacterPassageTool do
         } = context,
         call_id
       )
-      when map_size(args) in [4, 5] and is_binary(ref) and is_binary(name) and is_binary(event) do
+      when map_size(args) in [4, 5] do
     with %{
            content: %{
              "tool" => "read_chapter",
@@ -53,14 +53,15 @@ defmodule NovelApplication.CharacterPassageTool do
              RequestIR.Observation.usable_observations(request),
              &(Observation.identity(&1) == origin)
            ),
-         %{"kind" => "text"} = segment <- Enum.find(segments, &(&1["ref"] == ref)),
-         true <- map_size(args) == 4 or is_binary(args["name_ref"]),
-         %{"kind" => "text"} = anchor <-
-           Enum.find(segments, &(&1["ref"] == Map.get(args, "name_ref", ref))),
-         {:ok, chapter} <- ReadingProjectionService.chapter_content(chapter_id, work),
-         version = ReadingProjectionService.material_version(chapter),
-         true <- ReadingProjectionService.prose_version(reading) == version,
-         {:ok, note} <- CharacterPassage.select(chapter, segment, anchor, name, event, origin),
+         {:ok, note, chapter, version} <-
+           select_page(
+             work,
+             chapter_id,
+             segments,
+             ReadingProjectionService.prose_version(reading),
+             Map.delete(args, "observation_ref"),
+             origin
+           ),
          :ok <- check_rejected(context, work, chapter, note) do
       receipt =
         Map.put(note, "summary", "已整理这一处原文及名称依据，可在人物页查回实际言行段。没有写入小传或确认身份。用于创作取材时仍须核对当前原文。")
@@ -80,6 +81,31 @@ defmodule NovelApplication.CharacterPassageTool do
   end
 
   def select(_, _, _), do: :invalid
+
+  @doc "校验已经由调用方确认实际供给的单页段落，复用正文版本和原文定位规则。"
+  def select_page(
+        work,
+        chapter_id,
+        segments,
+        version,
+        %{"name" => name, "event" => event, "segment_ref" => ref} = args,
+        origin
+      )
+      when map_size(args) in [3, 4] and is_binary(ref) and is_binary(name) and is_binary(event) do
+    with %{"kind" => "text"} = segment <- Enum.find(segments, &(&1["ref"] == ref)),
+         true <- map_size(args) == 3 or is_binary(args["name_ref"]),
+         %{"kind" => "text"} = anchor <-
+           Enum.find(segments, &(&1["ref"] == Map.get(args, "name_ref", ref))),
+         {:ok, chapter} <- ReadingProjectionService.chapter_content(chapter_id, work),
+         true <- ReadingProjectionService.material_version(chapter) == version,
+         {:ok, note} <- CharacterPassage.select(chapter, segment, anchor, name, event, origin) do
+      {:ok, note, chapter, version}
+    else
+      _ -> :invalid
+    end
+  end
+
+  def select_page(_, _, _, _, _, _), do: :invalid
 
   defp check_rejected(%{session_id: _}, work, chapter, note) do
     with [passage] <- CharacterPassage.project(chapter, [note]),

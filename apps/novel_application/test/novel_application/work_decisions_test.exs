@@ -745,15 +745,8 @@ defmodule NovelApplication.WorkDecisionsTest do
     failed = item.statement
 
     Stub.set_handler(fn ir ->
-      case NovelCommon.RequestIR.Observation.usable_observations(ir) do
-        [] ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [%{name: "read_character_settings", id: "read", arguments: %{}}]
-           }}
-
-        [%{content: %{"facts" => facts}}] ->
+      case NovelApplication.ReviewAnalysis.supplied_material(ir) do
+        %{"facts" => facts} ->
           if failed in facts do
             {:ok, %{content: "还没核完", tool_calls: []}}
           else
@@ -810,41 +803,27 @@ defmodule NovelApplication.WorkDecisionsTest do
     Stub.set_handler(fn request ->
       send(parent, {:background, request})
 
-      case NovelCommon.RequestIR.Observation.usable_observations(request) do
-        [] ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 name: "read_character_settings",
-                 id: "review-read",
-                 arguments: %{}
-               }
-             ]
-           }}
+      assert %{"facts" => _} = NovelApplication.ReviewAnalysis.supplied_material(request)
+      assert Enum.map(request.tools, & &1.name) == ["submit_review"]
+      assert NovelCommon.RequestIR.call_ids(request.messages) == []
 
-        [_] ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{name: "submit_review", id: "review-submit", arguments: %{"summary" => text}}
-             ]
-           }}
-      end
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{name: "submit_review", id: "review-submit", arguments: %{"summary" => text}}
+         ]
+       }}
     end)
 
     execute = fn ir -> NovelAgent.Provider.Execution.execute(ir, purpose: :tool) end
     assert {:ok, _} = WorkReview.run(batch, execute)
-    assert_receive {:background, base}
-    refute inspect(base.messages) =~ age
     assert_receive {:background, actual}
+    refute_receive {:background, _}
     refute inspect(actual.messages) =~ ref
     refute inspect(actual.messages) =~ first["decision_ref"]
 
-    assert [%{content: %{"facts" => facts}}] =
-             NovelCommon.RequestIR.Observation.usable_observations(actual)
+    assert %{"facts" => facts} = NovelApplication.ReviewAnalysis.supplied_material(actual)
 
     assert Enum.sort(facts) == Enum.sort([age, job])
 
@@ -875,7 +854,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert {:ok, _} =
              WorkReview.run(late, fn ir ->
-               if NovelCommon.RequestIR.Observation.usable_observations(ir) != [] do
+               if NovelApplication.ReviewAnalysis.supplied_material(ir) do
                  new = Enum.find(visible(work, s), &(&1["decision_ref"] == first["decision_ref"]))
                  assert {:ok, _} = change.(new, "十九岁离家。", "later")
                end

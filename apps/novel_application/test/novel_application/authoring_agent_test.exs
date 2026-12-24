@@ -7887,20 +7887,21 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
 
     Stub.set_handler(fn ir ->
+      assert %{"segments" => segments} = NovelApplication.ReviewAnalysis.supplied_material(ir)
+      assert for(%{"kind" => "text", "ref" => ref} <- segments, do: ref) == ["t1", "t2"]
+      assert Enum.map(ir.tools, & &1.name) == ["submit_review"]
+      assert NovelCommon.RequestIR.call_ids(ir.messages) == []
+
       call =
-        if "source" in NovelCommon.RequestIR.call_ids(ir.messages) do
-          %{
-            name: "submit_review",
-            id: "save",
-            arguments: %{
-              "passages" => [
-                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"}
-              ]
-            }
+        %{
+          name: "submit_review",
+          id: "save",
+          arguments: %{
+            "passages" => [
+              %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"}
+            ]
           }
-        else
-          read
-        end
+        }
 
       {:ok, %{content: "", tool_calls: [call]}}
     end)
@@ -7913,34 +7914,35 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{jobs: [%{attempts: 1}]} = retry = Queue.claim(Queue.next_time())
 
     Stub.set_handler(fn ir ->
+      assert %{"segments" => segments} = NovelApplication.ReviewAnalysis.supplied_material(ir)
+      assert for(%{"kind" => "text", "ref" => ref} <- segments, do: ref) == ["t1", "t2"]
+      assert Enum.map(ir.tools, & &1.name) == ["submit_review"]
+      assert NovelCommon.RequestIR.call_ids(ir.messages) == []
+
       call =
-        if "source" in NovelCommon.RequestIR.call_ids(ir.messages) do
-          %{
-            name: "submit_review",
-            id: "save-mixed",
-            arguments: %{
-              "passages" => [
-                %{"name" => "沈砚", "event" => "沈砚走了。", "segment_ref" => "t1"},
-                %{
-                  "name" => "沈砚",
-                  "event" => "他把旧信收进口袋。",
-                  "segment_ref" => "t2",
-                  "name_ref" => "t1"
-                },
-                %{
-                  "name" => "沈砚",
-                  "event" => "未读姓名依据。",
-                  "segment_ref" => "t2",
-                  "name_ref" => "t3"
-                },
-                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"},
-                %{"name" => "阿禾", "event" => "她离开了。", "segment_ref" => "t1"}
-              ]
-            }
+        %{
+          name: "submit_review",
+          id: "save-mixed",
+          arguments: %{
+            "passages" => [
+              %{"name" => "沈砚", "event" => "沈砚走了。", "segment_ref" => "t1"},
+              %{
+                "name" => "沈砚",
+                "event" => "他把旧信收进口袋。",
+                "segment_ref" => "t2",
+                "name_ref" => "t1"
+              },
+              %{
+                "name" => "沈砚",
+                "event" => "未读姓名依据。",
+                "segment_ref" => "t2",
+                "name_ref" => "t3"
+              },
+              %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t3"},
+              %{"name" => "阿禾", "event" => "她离开了。", "segment_ref" => "t1"}
+            ]
           }
-        else
-          read
-        end
+        }
 
       {:ok, %{content: "", tool_calls: [call]}}
     end)
@@ -7961,6 +7963,79 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     refute Queue.next_time()
     refute Queue.claim()
+  end
+
+  test "后台长章由应用连续供给两页原文，每页一次整理，合并时保留原文证据", %{work: work} do
+    alias NovelPersistence.WorkReviewQueue, as: Queue
+    alias NovelApplication.{WorkReview, ReviewAnalysis}
+    alias NovelCommon.RequestIR
+    first = "沈砚收信。"
+    last = "柳娘关门。"
+    body = first <> "\n" <> String.duplicate("长街寂静。", 1300) <> "\n" <> last
+
+    assert {:ok, %{"chapter_id" => id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "长街", body))
+
+    read = %{
+      name: "read_chapter",
+      id: "long-source",
+      arguments: %{"chapter_id" => id, "offset" => 0}
+    }
+
+    Stub.set_handler(fn ir ->
+      calls = if "long-source" in RequestIR.call_ids(ir.messages), do: [], else: [read]
+      {:ok, %{content: if(calls == [], do: "已读。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, run} = run_turn(%{work_id: work.id, text: "看看第一章。"})
+    await_idle({work.id, run.session_id})
+    assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      assert %{"chapter_id" => ^id, "segments" => segments, "ref" => material_ref} =
+               ReviewAnalysis.supplied_material(ir)
+
+      assert Enum.map(ir.tools, & &1.name) == ["submit_review"]
+      assert RequestIR.call_ids(ir.messages) == []
+      send(parent, {:review_page, material_ref, Enum.map_join(segments, & &1["text"])})
+
+      notes =
+        for {name, quote} <- [{"沈砚", first}, {"柳娘", last}],
+            %{"kind" => "text", "text" => ^quote, "ref" => ref} <- segments do
+          %{"name" => name, "event" => quote, "segment_ref" => ref}
+        end
+
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{name: "submit_review", id: "page-submit", arguments: %{"passages" => notes}}
+         ]
+       }}
+    end)
+
+    execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool)
+    assert {:ok, [:continue]} = WorkReview.run(batch, execute)
+    assert_receive {:review_page, first_ref, page1}
+    assert page1 == String.slice(body, 0, 6000)
+
+    assert %{basis: %{"next_offset" => 6000}, result: %{"passages" => [%{"quote" => ^first}]}} =
+             NovelPersistence.ReviewFindings.for_target(work.id, "chapter:" <> id)
+
+    assert %{jobs: [%{target: "chapter:" <> ^id, attempts: 0}]} = next = Queue.claim()
+    assert {:ok, [:updated]} = WorkReview.run(next, execute)
+    assert_receive {:review_page, second_ref, page2}
+    refute first_ref == second_ref
+    assert page1 <> page2 == body
+
+    assert %{basis: %{"next_offset" => nil}, result: %{"passages" => passages}} =
+             NovelPersistence.ReviewFindings.for_target(work.id, "chapter:" <> id)
+
+    assert Enum.map(passages, & &1["quote"]) == [first, last]
+    assert Enum.map(passages, & &1["source_observation"]) == [first_ref, second_ref]
+    refute Queue.claim()
+    refute_receive {:review_page, _, _}
   end
 
   test "只按实际读到的正文整理人物，未建小传也能跨会话查回原句", %{work: work} do
@@ -8169,10 +8244,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     statement = "后院锁门的不是阿禾，正文先别动。"
 
     background = fn ir ->
-      call =
-        if "r18-source" in RequestIR.call_ids(ir.messages),
-          do: %{name: "submit_review", id: "r18-late", arguments: %{"passages" => notes}},
-          else: read
+      assert %{"segments" => _} = NovelApplication.ReviewAnalysis.supplied_material(ir)
+      call = %{name: "submit_review", id: "r18-late", arguments: %{"passages" => notes}}
 
       {:ok, %{content: "", tool_calls: [call]}}
     end
@@ -8218,7 +8291,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, [:updated]} =
              WorkReview.run(batch, fn ir ->
-               if Observation.usable_observations(ir) != [] do
+               if NovelApplication.ReviewAnalysis.supplied_material(ir) do
                  Stub.set_handler(correction)
                  {:ok, corrected} = run_turn(%{work_id: work.id, text: statement})
                  await_idle({work.id, corrected.session_id})
