@@ -1285,4 +1285,6 @@ Tauri surface：
 
 <a id="bug-031"></a>
 
-- [ ] **BUG-031** LLM 日志目录写入异常可改变实际模型执行结果。2026-12-24 第五周期发现，经作者21:05明确 Clean 只退役旧架构、21:08要求研发缺陷登记后留本任务正常研发阶段处理。源码核定：SSEStream.Result.log_stream_result 同步执行 LLMLog.record；LLMLog.write_line 的 File.mkdir_p! 位于 File.write 错误处理之外。在目录路径被占用、无权限或磁盘资源故障时可能抛异常并影响已经返回的模型结果；LogEmit 已有与业务结果隔离的非 bang 边界作为现役参考。未在真实模型调用中注入故障。后续以真实 owned 临时目录冲突的直接日志回归及实际 adapter 已成功响应不被改判为验收；不新增日志框架或提前做滚动保留，符合作者日志长期治理延期裁决。
+- [x] **BUG-031** LLM 日志目录创建失败时缺少关联失败证据（原初判影响模型执行结果，后经复核修正）。2026-12-24 第五周期发现，经作者21:05明确 Clean 只退役旧架构、21:08要求研发缺陷登记后留本任务正常研发阶段处理。源码核定：SSEStream.Result.log_stream_result 同步执行 LLMLog.record；LLMLog.write_line 的 File.mkdir_p! 位于 File.write 错误处理之外。在目录路径被占用、无权限或磁盘资源故障时可能抛异常并影响已经返回的模型结果；LogEmit 已有与业务结果隔离的非 bang 边界作为现役参考。未在真实模型调用中注入故障。后续以真实 owned 临时目录冲突的直接日志回归及实际 adapter 已成功响应不被改判为验收；不新增日志框架或提前做滚动保留，符合作者日志长期治理延期裁决。
+
+2026-12-24 22:13 研发主线恢复：复查现役 `SSEStream.Result.log_stream_result` 已捕获日志回调异常，所有实际 provider 记录均沿该回调，因此原“导致成功模型结果改判”推断未证实；真正缺陷是目录创建 bang 异常被外层捕获后没有关联失败证据。LLMLog 复用已有 write_failed/LogEmit 边界处理 mkdir 与 append 的失败，不新增日志机制。真实临时路径由普通文件占用时，记录 API 返回 :ok，文件原字节未变，应用 JSONL 中写入 llm_log.append.error 及真实 call/run refs。定向 LLMLog 9/9、Provider HTTP 28/28；没有调用实际外部模型。测试资源收回，Dev 不变。保留日志长期治理延期，不新增轮转。本缺陷限域修复完成。

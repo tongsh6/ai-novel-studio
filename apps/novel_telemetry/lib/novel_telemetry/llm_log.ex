@@ -98,10 +98,11 @@ defmodule NovelTelemetry.LLMLog do
 
   defp write_line(dir, path, ts, json) do
     line = "[#{ts}] #{json}\n"
-    File.mkdir_p!(dir)
 
-    case File.write(path, line, [:append]) do
-      :ok -> :ok
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.write(path, line, [:append]) do
+      :ok
+    else
       {:error, reason} -> emit_append_error(:write_failed, reason)
     end
   end

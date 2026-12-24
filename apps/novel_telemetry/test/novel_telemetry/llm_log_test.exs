@@ -248,6 +248,51 @@ defmodule NovelTelemetry.LLMLogTest do
     refute Map.has_key?(record, "response")
   end
 
+  test "directory creation failure reports missing LLM evidence without raising", %{dir: dir} do
+    File.mkdir_p!(dir)
+    blocked = Path.join(dir, "occupied")
+    File.write!(blocked, "existing file")
+    app_log_dir = Path.join(dir, "app")
+
+    for {key, value} <- [log_jsonl_enabled: true, log_jsonl_dir: app_log_dir] do
+      old = Application.get_env(:novel_telemetry, key)
+
+      on_exit(fn ->
+        if is_nil(old),
+          do: Application.delete_env(:novel_telemetry, key),
+          else: Application.put_env(:novel_telemetry, key, old)
+      end)
+
+      Application.put_env(:novel_telemetry, key, value)
+    end
+
+    Application.put_env(:novel_telemetry, :llm_log_dir, blocked)
+
+    assert :ok =
+             LogContext.with_provider_call("pcall-unwritable", "prun-unwritable", nil, fn ->
+               LLMLog.record(
+                 "test-provider",
+                 "http://llm.test/v1/chat",
+                 %{"messages" => []},
+                 {:ok, :response, %{status: 200, usage: %{}, duration: 12, resp_body: "ok"}},
+                 System.monotonic_time(:millisecond)
+               )
+             end)
+
+    assert File.read!(blocked) == "existing file"
+
+    record =
+      Path.join(app_log_dir, "#{NovelTelemetry.LogFileDate.today_iso8601()}.jsonl")
+      |> File.read!()
+      |> String.trim()
+      |> Jason.decode!()
+
+    assert record["event"] == "llm_log.append.error"
+    assert record["reason_code"] == "write_failed"
+    assert record["provider_call_ref"] == "pcall-unwritable"
+    assert record["provider_run_ref"] == "prun-unwritable"
+  end
+
   defp read_records(dir) do
     path = Path.join(dir, "#{NovelTelemetry.LogFileDate.today_iso8601()}.jsonl")
 
