@@ -3372,3 +3372,22 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - 从 `AuthoringAgent.execute_tool_calls` → `LaterQuestion.permitted_calls` → `AgentTools.prepare_calls` 实际已声明 schema 和 batch 验证 → execute/dispatch 到各领域服务。普通作者原话明确决定的写入沿 AuthorQuestionTool+AdoptionRepository 当前资格与真实来源；作者问答只执行题内实际效果，交付本身不写入作品。人物选段/纠正、独立作者取舍以及正式作品资料为真实不同领域效果，不因名称含 register 或 record 盲删。真实调度有上下文权限检查；`@read_tools` 机器工具身份匹配并非使用词表猜测作者语义。未答问题仅限依赖该前提的当前任务，允许新的无关作者要求；旧模块说明误写「稍后问题必须先得到答复」「自由答复只能解释成原题效果」与实际公开契约、当前作者裁决不符，修正文档注释，不更改正确运行逻辑。
 - **验证与边界**：实际纯工具目录枚举19个唯一基础及2个条件工具，静态逐分支核对、严格编译/格式/架构与无循环通过。非实模工具消费率、非端到端原生验收，不声称所有实际语义均通过。本轮没有建库或模型执行，没有为覆盖而另造工具目录、验收脚本或测试框架。
 - **目标复核**：本轮未发现声明与分发间的确证退役接口；保留当前业务设计，不按假想未消费功能删除。整体 Clean 仍等待作者明确结束；下一轮检查当前真实持久化表/索引与实际写入、读取、事务责任和现役前端交互，而非重新开启 B103 性能或 Dogfood 自动跑书。
+
+
+<a id="p1-governance-round30"></a>
+
+**第三十轮：现役持久化表、字段及权威来源审计（2026-12-24，17:39 作者批准，限域收口）。** Clean 主线目的仍为有效实体、实际读写、权威数据和工程职责一致，与 B103 容量评测分开。不因空表无数据即判断冗余。
+
+- 现常驻 Dev 唯一初始化版 20261223000002，实际25个SQLite物理表、18个逻辑表（其余 migration/SQLite FTS内部）。逐表核对当前持久化生产和消费，未发现整表无消费者：
+  - works/work_sessions：WorkRepo/WorkSessionRepo 的真实作品、启动、改名、安全移出、选择及会话；WorkbenchScreen 仍实际消费 ensureInitialWork，不能据旧组件退役将现役未命名作品入口删除。
+  - interactions：InteractionRepo/WorkDecisionRepo/AdoptionRepository/AuthorQuestionResolution 与 WorkSessionRepo 保存并读回真实作者输入、交付、作者裁决、正式效果与问题及有效取舍。authoring_session_messages/authoring_run_segments：AuthoringSessionLog 同事务追加原始模型工具消息和段状态，SessionHistory、历史读取、工作台问题恢复及真实取材来源实际消费；语义历史与显示交互职责不同。
+  - volumes/chapters/scenes 及 volume_slots/chapter_slots/scene_slots：SlotStore/WorkStructureRepo 原子结构写入、真实挂接与身份，OutlineRepository 内容设计与 ReadingProjectionRepo 当前目录/正文读取实际消费；不合并位置和内容对象。drafts：ProseRepository 正式版本，ReadingProjectionRepo 当前正文与旧版校验；characters：正式人物档案和更新；memory_items：作者确认世界规则/伏笔/风格事实，现版本替换及读取、来源资格实际消费，不等于已恢复自动记忆系统。
+  - work_review_jobs/work_review_findings：实际提交在原事务入队/失效清理，WorkReview/ReviewDispatch 受控领取、按真实章节读取及来源版本整理后保存，角色设定派生小传与正文选段由 WorkDecisionRepo/ReadingProjectionRepo/真实 UI 消费；不冒充正式作者小传或自动五账。prose_search_index/prose_search_watermarks：实际 ProseSearchRepo FTS 写/读与源指纹，派生索引可重建，当前重复全书物化另归 B103。
+- 发现少量列/字段权威与消费者不匹配：works.adopted_at 仅旧概况写入时设置，作品建立即 ACCEPTED，手动概况编辑不设置，无实际读取，误把概况确认当作品确认。authoring_run_segments.message_count/first_sequence 只派生写入或专属测试比较；真实消息表承载实际序号及数量，保留被最新执行段查询实际使用的 last_sequence。header.version 重复 format_version；保留格式身份的一处即可。memory_items.superseded_by_ref 仅替换时写入旧行，无当前读取，保留新版 supersedes_ref 和 author_decision 实际替换回执、状态及版本，未来向前查询可由真实反向引用定位；不删除替换关系或记忆未来设计。MemoryScope/SourceType 当前仅WORK/AUTHOR_CONFIRMED，仍按真实事实资格及来源分类保留，本轮不清除。
+- 建议限域清理四列及一个重复 JSON 键、不引入新实体/兼容路径；直接测试保护真实原件、实际消息行与段身份、版本替换、正式概况以及结构 schema 等价。现常驻空白 Dev 无真实作品、旧归档原件保留；需先用作者明确授权的唯一合成库验证新 baseline/完整回归，随后在没有活跃 owner 的已确认空 Dev 中以一次 DDL 事务删对应列、核实结构与新基线相同（不创第二 Dev、不加历史迁移），最后立即回收隔离库与附属资源。17:39 作者明确批准该精确边界，以下为实际实施与退出证据。
+
+
+- **实施与独立验证**：同步删除 works.adopted_at、authoring_run_segments.message_count/first_sequence、memory_items.superseded_by_ref 及仅重复 format_version 的 header.version，现役 schema 仍是同一唯一初始化迁移20261223000002，无新兼容迁移/表。保留正式取舍、历史替换反向引用 supersedes_ref、当前状态/版本、段 last_sequence 和真实消息格式身份；原 count 专属断言改由实际消息计数、序列、段归属及真实压缩结果验证。严格编译/格式/架构/无环/diff、唯一合成库新建迁移及8app 702/702后端回归通过。代码 `0fa2380d`。
+- **常驻Dev原位结构一致性**：授权前后旧归档逐文件 inode/hash不变，唯一 Dev inode137943539、所有18逻辑表空（不含 schema_migrations），无 owner；合成库 inode137953383 的 fresh schema 先核通过。一次事务按明确四列 ALTER TABLE DROP COLUMN，提交前比较25表、各列 table_xinfo、FK、索引/index_xinfo、SQLite DDL去空白规范化全部一致，所有行数未变；quick_check=ok、FK空。新 Dev 与新建库结构签名同为 917ad83b469206a81b500af9b0d470763e757023487e9ffbc59efce4db56ab70，Dev SHA从2b8a8569…变为221bb561…，未重建/复制Dev、未追加历史迁移。实际普通 dev 模式启动 NovelPersistence.Repo、WorkService.list 为空、实际 SQL 已不含旧 adopted_at，quick_check/FK正常，进程退出，无Dev句柄且 SHA保持。
+- **资源退出证据**：`artifacts/slice-verify/governance-r30-20261224-01/{db_owner.json,migration.log,regression.log,schema-cutover.json,dev-startup.log,resource-cleanup.json}`。临时库 owner inode137953383，quick_check=ok、FK空、checkpoint=[0,0,0] 后主库/WAL/SHM及唯一临时目录已回收；4657/4658/5768/5769均空，Splash 8000 PID5327保持。无新的 Dev/Stage、无额外库、无真实模型调用或 UI验收，不将确定性回归代签真实创作语义；只主工作树且不push。
+- **目标复核**：确认18逻辑表均有现行业务角色，不以空库数据误删整表；已收敛四个字段及重复版本键，物理 schema 与现役实现一致。整体 Clean 仍未宣告结束。下一轮回到跨层现役职责核查，B103 仍仅登记延期；新的作者交互计划构想按单独需求评审，不恢复旧 Planner/MicroPlan 或立即转移研发主线。
