@@ -3401,3 +3401,12 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - `run_mode: "bounded"` 在前端普通新消息、严格 outbox schema 与历史测试夹具仍固定附送，但当前 Application/Web 没有任何生产消费者，旧运行模式已经退役。移除该字段，保留真实投递身份、不可变载荷、超时查询回执、作者更改待投递原文和新消息新编号机制。当前 Dev 空作品，默认 profile outbox 无文件；只读核 profile/dev 有41份历史待投递（均含 run_mode），另有787个 b26-native 历史 profile 及69份待投递（1份含 run_mode），这些旧 owner 无当前Dev作品/会话可接入。未修改/删除任何旧原件、偏好或历史数据，不把历史 profile 兼容当作现役要求；资源遗留按 B84 既有生命周期责任登记，不擅自执行批量删除。
 - 代码 `b8d5f6aa`，完整702后端与170前端、typecheck/lint/Vite build、严格编译/格式/架构与无环/diff 通过。现役 Channel 实际测试跨新消息、重新加入、steer、旧目标失效及新目标接管；未进行真实模型或原生桌面复验，不代签。根测试使用空Dev经SQL Sandbox回滚，实际 inode/schema/各表行数、quick_check/FK、归档SHA均保留；无新增库；临时构建已回收，原件 `artifacts/slice-verify/governance-r31-20261224-01/check-*.log`。主工作树单一，不push。
 - **目标复核**：修复真实公开协议重复状态和已退休固定运行模式，保留持续执行、作者可打断与权威回执。下一步仍是 Clean 真实职责复核，不因截图构想或历史 profile 发现擅自启动新研发/批量清理。
+
+<a id="p1-governance-round32"></a>
+
+**第三十二轮：实时整理事件与实际覆盖事实核对（2026-12-24，限域收口）。** 目标仍是 Clean，继续核查现役 Agent 事件生产、顺序归属及真实消费者，不转向 B103 或新 Plan 实现。
+
+- 12种现役 AgentEvent 均有实际生产路径，保留 runtime owner / 序号 / 可见事件与运行快照。自动整理真实 checkpoint 的 covered_counts 原先固定 scope_updates=0；进一步追查发现现役 readonly_checkpoint 确实只选择旧只读工具交换，message_refs 恒空。故不能认定当前发生范围整理漏显示，更不能恢复已退出的历史讨论压缩。代码只消除重复假设，从同一已提交 block.covers 派生两个数量（不新增覆盖机制）。新回归走真实 Agent/SessionHistory/自动 preflight/count-only/持久化/事件链，受控 Splash transport 模拟计量和最后文本；实际覆盖 compact-old-read 一次，scope=0，事件与已提交记录一致，原始前缀保持。非实模、非桌面。
+- 另确认 UI46 §9.9 约定的原文回查入口存在真实交付差距：现役 frontend history_target 解析无生产来源，ConversationTimeline 未传 onOpenHistory，相关按钮仅测试可达。不能用假目标或删除设计需求掩盖；归入 B94 既有历史回查/整理责任，后续按业务评审决定是否以及如何闭合。本轮不新增工具或新机制。
+- 代码 abb21e1e；8 app 回归703项通过，严格编译、架构检查/diff通过。既有空开发库 SQL Sandbox 事务回滚，25物理表结构/行数、inode137943539、quick_check、FK及旧归档SHA全等，无Dev句柄；不新增数据库、不调用真实模型或原生桌面，不push。
+- **目标复核**：实际整理事实单一来源、避免过期 UI 设计被当作当前能力；下一轮核对 UI46 等现役设计中的旧 Plan/Planner、过程事件描述与现役运行事实，对已经退出的实现与未来设计价值分开记录。作者17:43仅要求理解动态 Plan，不实施其新需求。
