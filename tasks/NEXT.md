@@ -6,7 +6,7 @@
 
 | 任务 | 下一步 | 状态来源 |
 |---|---|---|
-| P1 · 真实长篇连续创作 | 使用当前开发库创作《天龙八部神游记》，先确定接续旧正式稿或沿用作者设定重新开篇；随后沿同一作品持续创作与阶段审读，观察实际长篇漂移，不建临时库。 | [连续创作（doing）](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) · [本次作者裁决与起点](slices/VS00D-G-GAP-RECONCILIATION.md#p1-tianlong-long-continuity-20261224) |
+| P1 · 真实长篇连续创作 | 使用当前开发库创作《天龙八部神游记》，沿用作者已确认的开篇设定，从第一章重新创作；随后沿同一作品持续创作与阶段审读，观察实际长篇漂移，不建临时库。 | [连续创作（doing）](slices/VS00D-G-GAP-RECONCILIATION.md#当前架构连续创作) · [本次作者裁决与起点](slices/VS00D-G-GAP-RECONCILIATION.md#p1-tianlong-long-continuity-20261224) |
 
 ## 后续候选
 
