@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/sidecar.tar.gz": "sidecar.tar.gz"
+    }
+  }
+}

@@ -130,14 +130,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-mix-
 
-      # 后端 sidecar：在本平台原生构建 Mix release（含本机 ERTS），暂存到
-      # frontend/src-tauri/resources/sidecar，供下一步 tauri build 打包进应用。
-      - name: Build backend sidecar (Mix release)
-        run: bash scripts/build_sidecar.sh
-
+      # Tauri beforeBuildCommand 是后端与前端构建的唯一入口；不提前重复构建 sidecar。
       - name: Build Tauri
         working-directory: frontend
-        run: pnpm exec tauri build --target ${{ matrix.target }}
+        run: pnpm exec tauri build --config src-tauri/tauri.release.conf.json --target ${{ matrix.target }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
@@ -150,18 +146,18 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts
+          mkdir -p release-output
           dmg_src=(frontend/src-tauri/target/${TARGET}/release/bundle/dmg/*.dmg)
           app_src=(frontend/src-tauri/target/${TARGET}/release/bundle/macos/*.app.tar.gz)
           if [[ ! -f "${dmg_src[0]}" ]]; then
             echo "::error::DMG artifact not found for ${TARGET}"
             exit 1
           fi
-          cp "${dmg_src[0]}" "artifacts/AI-Novel-Studio_${VERSION}_macos_${ARCH}.dmg"
+          cp "${dmg_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_macos_${ARCH}.dmg"
           if [[ -f "${app_src[0]}" ]]; then
-            cp "${app_src[0]}" "artifacts/AI-Novel-Studio_${VERSION}_macos_${ARCH}.app.tar.gz"
+            cp "${app_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_macos_${ARCH}.app.tar.gz"
           fi
-          ls -la artifacts/
+          ls -la release-output/
 
       - name: Collect artifacts (Linux)
         if: matrix.platform == 'linux'
@@ -170,23 +166,23 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts
+          mkdir -p release-output
           deb_src=(frontend/src-tauri/target/${TARGET}/release/bundle/deb/*.deb)
           appimage_src=(frontend/src-tauri/target/${TARGET}/release/bundle/appimage/*.AppImage)
           found=0
           if [[ -f "${deb_src[0]}" ]]; then
-            cp "${deb_src[0]}" "artifacts/AI-Novel-Studio_${VERSION}_linux_amd64.deb"
+            cp "${deb_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_linux_amd64.deb"
             found=1
           fi
           if [[ -f "${appimage_src[0]}" ]]; then
-            cp "${appimage_src[0]}" "artifacts/AI-Novel-Studio_${VERSION}_linux_amd64.AppImage"
+            cp "${appimage_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_linux_amd64.AppImage"
             found=1
           fi
           if [[ "$found" -eq 0 ]]; then
             echo "::error::No Linux artifact found for ${TARGET}"
             exit 1
           fi
-          ls -la artifacts/
+          ls -la release-output/
 
       - name: Collect artifacts (Windows)
         if: matrix.platform == 'windows'
@@ -195,30 +191,31 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          New-Item -ItemType Directory -Force -Path release-output | Out-Null
           $msi = Get-Item "frontend\src-tauri\target\$($env:TARGET)\release\bundle\msi\*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
           $exe = Get-Item "frontend\src-tauri\target\$($env:TARGET)\release\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           $found = $false
           if ($msi) {
-            Copy-Item $msi.FullName "artifacts\AI-Novel-Studio_$($env:VERSION)_windows_x64.msi"
+            Copy-Item $msi.FullName "release-output\AI-Novel-Studio_$($env:VERSION)_windows_x64.msi"
             $found = $true
           }
           if ($exe) {
-            Copy-Item $exe.FullName "artifacts\AI-Novel-Studio_$($env:VERSION)_windows_x64_setup.exe"
+            Copy-Item $exe.FullName "release-output\AI-Novel-Studio_$($env:VERSION)_windows_x64_setup.exe"
             $found = $true
           }
           if (-not $found) {
             Write-Error "No Windows artifact found for $($env:TARGET)"
             exit 1
           }
-          Get-ChildItem artifacts\
+          Get-ChildItem release-output\
 
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-${{ matrix.target }}
-          path: artifacts/
+          path: release-output/
           if-no-files-found: error
+          retention-days: 1
 
   release:
     name: Create Release
@@ -233,11 +230,15 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          path: artifacts
+          path: release-output
           merge-multiple: true
 
       - name: List artifacts
-        run: find artifacts -type f -ls
+        run: find release-output -type f -ls
+
+      - name: Generate checksums for published packages
+        working-directory: release-output
+        run: sha256sum -- * > SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
@@ -261,5 +262,5 @@ jobs:
             - `.AppImage` 通用 Linux 格式，`chmod +x` 后直接运行
           draft: false
           prerelease: false
-          files: artifacts/*
+          files: release-output/*
           generate_release_notes: false
