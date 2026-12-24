@@ -1,6 +1,7 @@
 defmodule NovelApplication.AuthorInput do
   @moduledoc "在本次实际请求与原会话提交之间核实作者输入。"
   alias NovelCommon.RequestIR
+  alias NovelDomain.{AuthorLiteral, AuthorSelection}
   alias NovelPersistence.InteractionRepo
 
   @goal_only "current_goal"
@@ -57,6 +58,39 @@ defmodule NovelApplication.AuthorInput do
   end
 
   def committed(_, _), do: {:error, :author_source_required}
+
+  @doc "Resolve a committed author source that is eligible for an independent current decision."
+  def committed_decision(context, ref) do
+    with {:ok, input, row} <- committed(context, ref),
+         true <-
+           for_goal?(
+             row.content,
+             context.actual_request.run,
+             Map.get(context, :answer_refs, []),
+             :decision
+           ) do
+      {:ok, input, row}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :author_source_required}
+    end
+  end
+
+  @doc "Bind an excerpt to its previously verified committed input and exact original byte range."
+  def excerpt_reference(input, row, selector) do
+    with {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
+      source =
+        Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
+          "work_id" => row.work_id,
+          "input_id" => row.id,
+          "input_ref" => input.ref,
+          "session_id" => row.session_id,
+          "message_hash" => AuthorLiteral.hash(input.text)
+        })
+
+      {:ok, statement, source}
+    end
+  end
 
   def selector_schema do
     %{

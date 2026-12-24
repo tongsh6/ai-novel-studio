@@ -2,7 +2,7 @@ defmodule NovelApplication.CharacterPassageCorrection do
   @moduledoc "主创作工具的局部归属纠正；核对真实档案目标和原话，不参与后台整理。"
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
-  alias NovelDomain.{AuthorLiteral, AuthorSelection, CharacterPassage}
+  alias NovelDomain.{AuthorSelection, CharacterPassage}
   alias NovelApplication.{ArchiveReadBasis, AuthorInput, MaterialPage, WorkArchiveService}
   @tool "correct_character_passage"
   def tool, do: @tool
@@ -151,23 +151,9 @@ defmodule NovelApplication.CharacterPassageCorrection do
          context,
          _
        ) do
-    with {:ok, input, row} <- AuthorInput.committed(context, ref),
-         true <-
-           AuthorInput.for_goal?(
-             row.content,
-             context.actual_request.run,
-             Map.get(context, :answer_refs, []),
-             :decision
-           ),
-         {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
-      {:ok,
-       Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
-         "work_id" => context.work_id,
-         "input_id" => row.id,
-         "input_ref" => input.ref,
-         "session_id" => row.session_id,
-         "message_hash" => AuthorLiteral.hash(input.text)
-       }), statement}
+    with {:ok, input, row} <- AuthorInput.committed_decision(context, ref),
+         {:ok, statement, source} <- AuthorInput.excerpt_reference(input, row, selector) do
+      {:ok, source, statement}
     else
       _ -> :invalid
     end

@@ -1,7 +1,7 @@
 defmodule NovelApplication.WorkDecisionTool do
   @moduledoc "只接受模型从当前实际作者输入中选择的取舍，不接受代写决定或自行指定版本。"
   alias NovelApplication.{AuthorInput, CreativeMaterialBasis}
-  alias NovelDomain.{AuthorSelection, WorkDecision, AuthorLiteral, WorkDecisionSubject}
+  alias NovelDomain.{WorkDecision, WorkDecisionSubject}
   alias NovelPersistence.{WorkDecisionRepo, CreativeMaterialRepo}
 
   @tool WorkDecision.tool()
@@ -129,14 +129,7 @@ defmodule NovelApplication.WorkDecisionTool do
 
   def select(%{"author_content_source_ref" => ref, "items" => [_ | _] = items} = args, context)
       when map_size(args) == 2 do
-    with {:ok, input, row} <- AuthorInput.committed(context, ref),
-         true <-
-           AuthorInput.for_goal?(
-             row.content,
-             context.actual_request.run,
-             Map.get(context, :answer_refs, []),
-             :decision
-           ) do
+    with {:ok, input, row} <- AuthorInput.committed_decision(context, ref) do
       Enum.map(items, &select_item(&1, input, row, context))
     else
       {:error, :current_goal_only} -> [{nil, {:error, :current_goal_only}}]
@@ -158,16 +151,8 @@ defmodule NovelApplication.WorkDecisionTool do
          true <-
            not Map.has_key?(item, "keep") or
              (op in @edits and is_map_key(item, "target")),
-         {:ok, statement, span} <- AuthorSelection.excerpt(input.text, selector) do
-      source =
-        Map.merge(Map.take(span, ~w(start_byte end_byte)), %{
-          "work_id" => context.work_id,
-          "input_id" => row.id,
-          "input_ref" => input.ref,
-          "session_id" => row.session_id,
-          "message_hash" => AuthorLiteral.hash(input.text),
-          "question_ref" => row.content["author_question_ref"]
-        })
+         {:ok, statement, source} <- AuthorInput.excerpt_reference(input, row, selector) do
+      source = Map.put(source, "question_ref", row.content["author_question_ref"])
 
       outcome =
         with {:ok, area} <- resolve_scope(scope, context) do
