@@ -3315,3 +3315,10 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - **原始 HTTP 证据**：六份真实 GET session 快照（交稿、待答、历史重开、新会话待答、旧/新最终状态）递归精确对照全文，8817字节作品正文在每份快照中的唯一完整值路径均为 deliveries[0].payload.body，transcript及open questions无 adoption_state/truthfulness；旧/新最终态同时为 accepted，原稿身份不变。两份实际 transcript?limit=3（6166/4273字节）均没有完整稿件值。展示状态和正式写入实际分责；不声称消除后端仍有的全书/全会话加载，也不声称所有潜在 payload 大小问题已解决。模型首次少确认及后来重复确认只作实际观察，不作模型特判。
 - 原件 artifacts/slice-verify/governance-r24-20261224-01/{regression.log,vite-build.log,snapshot-delivered.json,snapshot-awaiting.json,old-after-switch.json,new-awaiting.json,old-final.json,new-final.json,old-transcript-page.json,new-transcript-page.json,wire-evidence.json,resource-cleanup.json,app,llm}。唯一临时库 inode137946544，quick_check=ok、FK空、checkpoint=[0,0,0]，owner groups52201/52224均空，4657/4658/5768/5769释放，DB及profile、临时构建回收；新Dev及旧归档逐文件哈希不变、Splash 8000/PID5327保留。仅主工作树、不push。
 - **目标复核与下一轮**：公开展示出口局部 Clean，不代签整体。已发现 delivery_history 即使按真实 artifact/session 精确选择仍先将全书 assistant 交付及正文物化后计算谱系，再限域输出；transcript_page 亦先读全会话再分页。它们与本轮去掉重复 wire 字段不同，属于持久化读取/展示责任边界，下一轮先从真实消费者、现有定点读口、版本谱系与准确历史定位核必要性和最简收敛，不盲增索引/表/缓存、不牺牲正式作者与版本证据、不把性能假设当已复现故障。
+
+
+<a id="p1-governance-round25"></a>
+
+**第二十五轮：当前设计与现役运行资产一致性治理（2026-12-24，进行中）。** 目标仍为 Clean：现役实现、契约、任务和数据权威一致，直至作者明确结束再回归研发主线。17:08作者提出500万～1000万字容量、性能及衍生数据评审；17:15裁决先登记任务、不偏离主线。已核全量物化路径、历史数据和实际请求体积，独立登记为 [B103](B103-long-work-scale-and-storage.md)，deferred；不启动压测、不建库或为性能另造机制。
+
+**Dogfood 现状核查（17:15 作者提问）**：2026-11-30 `2c34c706c` 删除 browser dogfood runner（3102 行）、启动脚本（312 行）及 nightly 场景；2026-12-06 `dc1e6262b` 删除独立后台长跑脚本（313 行）；`d48af6ada`、`2103d8629` 随质量体系收敛整体退役离线语料/判卷及原生批量验收驱动。当前 git 追踪脚本只保留真实应用运行、构建、进程回收和架构检查，无现役 dogfood 执行器、定时场景或独立运行库。原 75章 / 101421有效字 / 5.28h 证据属于历史 P1 签收（有豁免和真实连续性缺陷），不被当前真实多章/多会话原生验证替代；两类证据不能互相代签。长期真实作品自用、跨章连续性和导出能力仍有产品价值，按 B53/P2+ 里程碑与 B103 规模工程各自边界保留。旧驱动及浏览器、固定篇幅门槛和独立采纳交互不得直接复活。当前治理只收口现役文档仍指向已退役基础设施的矛盾，不增加自动长跑机制。
