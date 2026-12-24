@@ -1211,3 +1211,14 @@ Tauri surface：
 18:43 作者进一步确定整个 artifacts 目录都应删除，不因旧 patch/manifest 默认保留。该目录无 Git 跟踪文件、非当前产品依赖。归档证据历史路径均按作者裁决清除，不再视作可访问；不新建备份。当前项目 Git和 priv/ 数据不属于该清理对象。根因治理见本任务上述直接证据及实际入口修复，不回到旧候选 checkout 构建体系。持续验证只留当前必要的最小结果及真实 Git 身份；不能用复制旧环境或保留完整临时目录证明已回收。
 
 18:44 整目录删除已核证成功，累计实际释放59.84GiB（64,256,528,384字节），当前可用222.90GiB；artifacts 已不存在，不另作备份。Git、源码和开发/归档库全部保持，单一主工作树。现役防复发验证：706后端/170前端、严格架构编译与构建通过；真实普通 Vite 成功在已指定端口启动，同端口第二次调用被拒且原 owner存活、退出无残留；已核定旧共享日志/导出文件在完整回归前后内容、mtime（导出）均不变，测试不再擅自创建共享输出。旧 artifacts 不再作为当前可重放依据，今后按实际任务使用可复用构建和最小临时 owner，结束回收；不自动重建该目录来补齐历史引用。
+
+
+### 2026-12-24 61GiB 泄露根因追踪与现役断链
+
+作者明确：删除仅是止血，继续追踪创建、放大、归档和退出链路，修复生成根源，非另做研发任务。
+
+1. **创建链**（历史实际证据）：此前核实的 R05 临时 `prepare.py` 使用 `git checkout-index --all --prefix` 创建整份源码候选，另复制34个依赖目录并配置独立构建缓存。该操作并非普通 Git worktree，因此单独限制 worktree 数不能阻断。另从历史 Git `2103d8629^` 直接核实 `scripts/tauri_slice_verify.sh:340–360` 为每批新建验收/日志/home目录，`788–799` 从构建目标递归复制整个真实 .app 并以时间戳 `b26-native-` 设置独立 profile；`scripts/release_app_lifecycle_check.sh:124–145` 每代也复制整包并创建独立 HOME/profile。 `scripts/probe_run.sh:31–45` 另使用独立构建路径和时间戳日志目录。实盘827个真实包29.492GiB、1235个构建/缓存目录9.321GiB、39个候选源码checkout，绝非作品数据体量。
+2. **放大与不回收链**：历史 `scripts/lib/artifact_history.sh` 由 `6c55c05d3` 引入，固定输出重复运行时实际调用 `mv "$dir" "$root/.history/<name>-<stamp>-<pid>"`，只移动整份目录，不释放其中包/依赖/缓存；新目录随后再建。另一分支拒绝已存在目录、要求每批创建新路径且视旧批次不可变。历史 `tauri_slice_verify.sh:519–557` EXIT 只收进程、配置和外层DB，未回收整包/home等证据名下的消费性资源；release lifecycle 同样只收进程并保留 generation 目录。实盘发现54棵嵌套 artifacts 子树，说明另有历史整树复制导致以往输出反复进入新快照；该临时复制器原件已按作者要求删除，不能进一步反推每一层具体脚本或逐文件体积归因。**根因是把运行环境当证据，重建式隔离与永不释放的归档政策组合，产生反复复制和累积；不是 SQLite 或真实小说数据异常。**
+3. **现役断链与验证**：旧 runner、probe、archive 等生成入口已在 `2103d8629` 退役，当前 scripts/.github/apps/frontend 原生源码无上述 checkout-index、递归 app copy 或归档调用。项目实际规则仍存在冲突：AGENTS SSOT 表、vertical-slice、scenario-acceptance、acceptance README/blueprint 与 tasks README 仍要求写仓库 artifacts、恢复已删 runner/manifest 或默认长期保留失败原件，已由 `ec1c5c48` 统一纠正。现役日志/导出无 owner 默认写入、端口自动重复起服务此前已实修 `1c9816ad`、`b73177d9`、`f6f18dea`。同类仍现役的真实 sidecar 解包路径原先刻意保留失败 staging，且删除错误被忽略；`29b3f39a` 改为既有同版本 staging 即时回收、成功前在 staging 写 marker 并核 bin，再替换正式目录，失败合并报告原错误与回收错误。保留真实借用/正式安装资源，不增加资源管理框架。
+4. **验证**：用唯一既有 Rust target 执行 `cargo test --lib --offline` 连续两次26/26；实际 tar 坏包、解包成功但缺 executable、有效包三条路径，前两条无 stage/正式半成品、第三条 marker 与 bin 正常且 stage 不存在，退出后临时目录净新增0。第二次复用已有构建，Cargo 0.11s 即进入测试；无新 DB/工作树/模型调用/验收目录，原 Dev inode137943539、SHA256 221bb5612d46edf2948b464dd1ab8eebf48ae91332aa40fb80bf4da1769da0ce 相同，artifacts 不存在，Git clean。全局 cargo fmt 原有格式差异（lib 3 行差异和 process_owner 260 行差异）经同 rustfmt 比较 HEAD 与变更后完全一致，无新格式差异；不把既有格式债务说成通过。未执行跨平台打包GUI验收；当前验证只签直接安装与退出契约，不代签 SU04 全部义务。
+5. **明确边界**：GitHub Actions release 的 artifacts 仅为远端短生命 runner 正式发布文件交接，不是这61GiB本地根因，不改发布机制。Mac 应用支持目录仍有787个历史 `b26-native-` profile（3,497,984已分配文件字节），与旧时间戳 profile 创造链对应；不是本次已删除仓库目录，含此前发现的历史 outbox 等，未动。当前默认 dev profile 固定，旧时间戳生成函数已离开现役入口。若需处置历史应用支持目录另按明确归属/授权，不以它几MiB冒称61GiB仍在。尚未验证未来任意 Agent 自行执行外部脚本是否一定遵守约束；以现役入口不再生成、每次实际退出核查为判据，不通过重建一份61GiB旧环境证明修复。

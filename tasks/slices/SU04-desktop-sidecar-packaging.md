@@ -175,3 +175,8 @@ curl -s http://127.0.0.1:4658/api/provider/health    # → {"connected":...}
 打包态已有 SU04 2026-10-31 cold-start/exit-no-orphan 实窗 PASS 记录，但属于旧构建。当前 lib.rs 正常 CloseRequested→app.exit→RunEvent::Exit→shutdown_sidecar，实际使用 process_owner.rs OwnedProcess::spawn_parent_watched（Unix 父生命周期管道 + 整组回收；Windows Job Object）；这与 debug 启动脚本责任边界不同。当前版本的正式包未重新构建或启动，父生命周期异常路径与生成中退出未在本轮实窗复验，不代签。未改生产代码、未新建 DB/worktree、未发送模型任务、未修改作者内容；证据关联 R19 最新记录。
 
 **2026-12-07 续验（执行中正常关窗）：** 现 debug App + dev.sh，真实 Provider 尚在执行时直接点击原生关闭按钮，未先取消。启动 Job `wc_job_XRwx0zWxnVJiszVD` 自然 exit0，三个所属进程组、4657/5768、临时配置及 WAL/SHM 均释放，原独立 Splash 仍监听8000且停机核对无该端口其他连接。真实 interrupted bounded Run `run_mxd22jes_5h8` 收到 execution_exit/shutdown，实际提交 failed、runtime_live=false，已闭合事实保留；正常重启后同会话新指令完成。证据详见 [R19](B87-model-interaction-request-projection/R19.md) 最新记录。当前作者可见错误误称模型连接问题，归 B91 运行事实表达独立核定，不改正常 App 资源退出机制。未验证强杀、当前 release 或任意关闭竞态，不以正常关窗代签。
+
+
+### 2026-12-24 Clean 资源根因专项：失败解包即时回收
+
+`29b3f39a`：移除失败 staging 等下次启动才释放的旧策略；现役 release 安装函数在同版本唯一 staging 执行 tar，缺 bin 或 tar/marker/rename 失败即时回收，成功才激活已有完整 marker 的安装。回收失败实际报错；宿主硬退出仍由同版本下次启动回收。Mac 既有 Rust target 连续26/26，真实坏 tar、缺 bin 和有效 tar 均核查 staging 生命周期，临时测试目录净新增0；未运行真实跨平台打包窗口验收，不关闭 SU04 其他义务。根因主记录见 [B84 资源追踪](B84-web-slow-tests-and-arch-debt.md#2026-12-24-61gib-泄露根因追踪与现役断链)。
