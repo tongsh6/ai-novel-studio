@@ -586,7 +586,8 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     ref = "artifact:" <> late["artifact_id"]
 
-    assert {:ok, page} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+    assert {:ok, original} = AdoptionRepository.delivery_original(work.id, late["artifact_id"])
+    assert {:ok, page} = WorkArchiveService.delivery_detail_page(original, 0)
     assert [%{"ref" => ^ref, "data" => data}] = page.facts
     refute Map.has_key?(data, "discussion_reason")
     refute Map.has_key?(data, "eligible_effects")

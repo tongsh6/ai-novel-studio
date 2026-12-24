@@ -9,7 +9,6 @@ defmodule NovelApplication.WorkArchiveService do
   alias NovelPersistence.Schemas.Character
 
   alias NovelPersistence.{
-    AdoptionRepository,
     CreativeMaterialRepo,
     WorkArchiveRepo,
     ReadingProjectionRepo,
@@ -495,12 +494,7 @@ defmodule NovelApplication.WorkArchiveService do
     }
   end
 
-  @doc "Read one structured delivery, including its exact historical disposition and actual edits."
-  def delivery_detail(work_id, "artifact:" <> id, offset) when id != "" do
-    with {:ok, entry} <- AdoptionRepository.delivery_original(work_id, id),
-         do: delivery_detail_page(entry, offset)
-  end
-
+  @doc "Project the actual structured delivery and its historical disposition and edits, without author actions."
   def delivery_detail_page(entry, offset) do
     data =
       entry

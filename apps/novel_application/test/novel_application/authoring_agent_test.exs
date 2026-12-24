@@ -4227,7 +4227,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       :material_only ->
         assert result.content["error_code"] == "question_effect_not_offered"
         assert snapshot.main_outline == %{}
-        assert {:ok, _} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+        assert {:ok, _} = original_delivery_page(work.id, ref)
 
       :offer ->
         assert result.content["action_status"] == "adopted"
@@ -5810,9 +5810,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     row
   end
 
+  defp original_delivery_page(work, "artifact:" <> id) do
+    with {:ok, original} <- NovelPersistence.AdoptionRepository.delivery_original(work, id),
+         do: WorkArchiveService.delivery_detail_page(original, 0)
+  end
+
   defp occupied_profile(work, b) do
     [ref] = b["material_refs"]
-    assert {:ok, %{facts: [fact]}} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+    assert {:ok, %{facts: [fact]}} = original_delivery_page(work.id, ref)
     payload = fact["data"]["payload"]
     assert %{"ref" => "character:" <> _} = payload["profile_for"]
 
@@ -7703,7 +7708,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     accepted = Enum.find(pending, &(&1["payload"] == plan))
     other = Enum.find(pending, &(&1["payload"]["planned_volumes"] == 2))
     ref = "artifact:" <> other["artifact_id"]
-    assert {:ok, before} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+    assert {:ok, before} = original_delivery_page(work.id, ref)
     [%{"data" => initial}] = before.facts
 
     refute Map.has_key?(initial, "available_actions")
@@ -7750,7 +7755,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert old["discussion_reason"] == "work_profile_review_required"
 
-    assert {:ok, current} = WorkArchiveService.delivery_detail(work.id, ref, 0)
+    assert {:ok, current} = original_delivery_page(work.id, ref)
 
     assert [%{"data" => %{"payload" => %{"planned_volumes" => 2}} = data}] = current.facts
 
@@ -7759,7 +7764,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute current.source_version == before.source_version
 
     assert {:ok, %{facts: [%{"data" => data}]}} =
-             WorkArchiveService.delivery_detail(work.id, ref, 0)
+             original_delivery_page(work.id, ref)
 
     refute Map.has_key?(data, "available_actions")
   end

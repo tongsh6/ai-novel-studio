@@ -23,11 +23,6 @@ defmodule NovelPersistence.WorkStructureRepo do
     end
   end
 
-  def slot_directory(work_id) do
-    with {:ok, snapshot} <- slot_snapshot(work_id),
-         do: WorkStructure.slot_directory(snapshot)
-  end
-
   @doc """
   同一作者裁决事务内，基于实际当前槽位重新计算、应用并核实最终效果。
   不独立提交，不接受调用者直接提供的伪造差异或旧章号。
