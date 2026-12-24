@@ -1199,3 +1199,9 @@ Tauri surface：
 ### 2026-12-24 第二个 Clean 周期：明确历史证据与生成资源体积
 
 只读统计 artifacts 约61GiB、693998文件，前三组分配体积分别约7.854、6.042、3.735GiB。两个 R03/R05-reception 的历史 target 内约886/2040MiB；R05 两组旧 node_modules 合约679MiB、Caches约508MiB。仅目录类别观察，不等于已核可删除或实际可释放空间（APFS、hard link 等可能影响统计）。确需收口时用现有 owner/真实依赖、Git 历史基线及证据保留规则逐个核定，按作者具体授权才回收；不能以删除历史验收原件换 Clean。现役默认测试 LLM 日志落错归属的实际问题独立由 [Clean 第二周期 A1](VS00D-G-GAP-RECONCILIATION.md#clean-closure-cycle2-20261224) 处理。
+
+#### 18:29 作者授权的历史生成资源清理与直接成因
+
+2026-12-24 精确盘点 artifacts 61.39GiB（693696普通文件），Git 跟踪0，Git pack约50.94MiB。历史目录按自身重建性/归属分类：实际含 Contents/Info.plist 的827个原生 bundle 29.492GiB，1235个编译/依赖/缓存根9.321GiB；805个以 com.ai-novel-studio.app 命名的测试数据/profile 不是应用 bundle，不整体删除。授权消息 Sentinel_6a8af1628e5c8191a129d5e0bd5f33f8 仅清理已核定的2062个生成资源目录；逐项核路径、inode、类别、无活动进程/打开文件、无已识别作者DB/偏好/待投递，全部2062回收，失败0。allocated 65,920,262,144→24,245,788,672字节（减少38.81GiB），磁盘实际可用增加39,768,588,288字节（37.04GiB）。证据 manifest/cleanup JSONL/summary 在 artifacts/slice-verify/clean-closure-20261224-01。真实作者库、其他配置、原始日志、源码/WIP及当前构建路径不动。剩余约22.58GiB 仅为待核定保留价值的资料，不宣称全有价值。只读SHA256核到≥64KiB文件的完全重复候选4.674GiB（3081组），未获得进一步删除批准，未修改残余。
+
+直接历史根因：b87-r05-reception-20261120/commit-preview/backend-core-01/prepare.py 实际第129–151行用 checkout-index 创建完整临时候选 checkout；同批 cache-preparation.json 记录复制34个依赖目录并为候选 checkout 指定独立 _build/test 路径。历史真实原生运行另外持续复制 .app 和临时 home/profile；发现54棵嵌套 artifacts 子树（快照又带走先前验收产物），源码、工具、截图、原始传输等反复保留，且未把临时运行环境与必要证据分离。这是历史实际执行路径，不是根据文件名猜测。旧大规模验收/候选构造器已退役，不复活；现有唯一主工作树/依赖构建入口是现役。新的直接发现：test 默认 LLMLog 落入无 owner 共享目录已由1c9816ad修正；现 dev 启动脚本和临时导出的 owner 风险按当前具体入口修复。作者18:30明确“不能老是创建而不回收，或者已有但是还建新的”，在原 AGENTS 与 quality-gates 既有资源规则中明确覆盖所有文件资源、拒绝无归属占用、证据最小化、禁止递归复制，而非建立新资源管理框架。

@@ -3498,3 +3498,7 @@ Clean 指当前统一 Agent 架构的真实运行能力、权威记录、可见�
 **资源历史范围（不擅自处置）**：本次对 artifacts 元数据只读计量，du约61G/693998文件。三个大历史目录 allocated：model-contracts/b87-r03 7.854GiB（target约886MiB），slice-verify/b87-r05-reception-20261120 6.042GiB（target约2040MiB、node_modules约226MiB、Caches约150MiB），slice-verify/b87-r05-20261118 3.735GiB（node_modules约453MiB、Caches约358MiB）。其中构建缓存/依赖目录明显不是都属于唯一验收文档；但旧产物可能关联历史可重建依据，须按具体目录所有权、实际引用/运行依赖以及作者授权制定回收，不把容量假设等同实际可回收量。登记到 B84 既有资源责任，禁止本次批量删除历史 artifacts/真实数据；当前专项优先断开仍发生的测试泄露。上一轮留置 SU03/SU04、B94、B103/B104，不重复研发。
 
 本周期集中清单 A1 + B1–B4。处理后统一复验关联事务、工具/模型请求、分页、日志所有权。无依据新增问题不扩大，明确再核作者是否结束。
+
+### 第二周期新增同根因资源事实（18:25–18:31）
+
+作者追问 artifacts 61GiB 的不删除理由，明确38.81GiB 核定生成资源删除；随后要求解决创建不回收/已有重复创建的根因。历史可重建生成根2062个全部删除，实际磁盘增37.04GiB，剩余22.58GiB 未擅自删除；直接历史 checkout-index + 依赖副本 + 独立 _build、原生 bundle 复制、嵌套 artifacts 证据与授权详见 B84。4.674GiB字节重复仅候选，未处置。发现两个现役同根因入口：A2 before-tauri-dev.sh 直接按端口杀未核实进程，Vite strictPort=false 可另开端口，dev.sh web 路径亦未检查既有端口；A3 本次完整回归的 apps/novel_application/tmp/exports/导出测试作品.md 实际写入无专属 owner。将它们纳入同一集中资源收口，不新开治理轮。明确现役 AGENTS/quality-gates 既有规则的所有临时文件/构建产物范围，不新增框架。
