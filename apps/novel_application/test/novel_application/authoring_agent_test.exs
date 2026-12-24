@@ -7398,6 +7398,73 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "failed"
   end
 
+  test "automatic compaction reports the exact scope and tool coverage of the committed checkpoint",
+       %{work: work} do
+    {scope, original, marker} = compaction_history(work)
+    {work_id, sid} = scope
+
+    Application.put_env(:novel_application, :auto_maintenance,
+      enabled: true,
+      keep_recent_turns: 1
+    )
+
+    count_provider(fn body ->
+      {:ok, 200,
+       %{"input_tokens" => if(contains_lookup?(body.messages, marker), do: 26_000, else: 1000)}}
+    end)
+
+    config = Application.fetch_env!(:novel_agent, NovelAgent.Provider.Splash)
+
+    Application.put_env(
+      :novel_agent,
+      NovelAgent.Provider.Splash,
+      Keyword.put(config, :eventsource_fn, fn _, _, _, on_data ->
+        on_data.(
+          "data: " <>
+            Jason.encode!(%{
+              "model" => "count-model",
+              "choices" => [
+                %{"index" => 0, "delta" => %{"content" => "继续创作。"}, "finish_reason" => "stop"}
+              ],
+              "usage" => %{"prompt_tokens" => 1000, "completion_tokens" => 8}
+            }) <> "\n\n"
+        )
+
+        on_data.("data: [DONE]\n\n")
+        {:ok, 200, ""}
+      end)
+    )
+
+    assert {:ok, next} = run_turn(%{work_id: work_id, session_id: sid, text: "接着聊"})
+    await_idle(scope)
+    assert next.turn_result["status"] == "completed"
+    run_id = next.run_id
+
+    assert_receive {:agent_event,
+                    %{
+                      event_type: "checkpoint_created",
+                      run_ref: ^run_id,
+                      payload: %{covered_counts: counts}
+                    }}
+
+    committed = SessionHistory.load_messages(work_id, sid)
+    assert Enum.take(committed, length(original)) == original
+
+    assert %{blocks: [block]} =
+             Enum.find(
+               committed,
+               &(&1.role == "checkpoint" and &1.canonical_ref.run_id == run_id)
+             )
+
+    assert block.covers.message_refs == []
+    assert block.covers.call_ids == ["compact-old-read"]
+
+    assert counts == %{
+             tool_exchanges: length(block.covers.call_ids),
+             scope_updates: length(block.covers.message_refs)
+           }
+  end
+
   test "manual compaction commits only a measured checkpoint and continues from the reduced window",
        %{work: work} do
     {scope, original, marker} = compaction_history(work)

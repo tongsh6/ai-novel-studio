@@ -288,7 +288,7 @@ defmodule NovelApplication.AuthoringAgent do
         payload = %{
           covered_counts: %{
             tool_exchanges: length(block.covers.call_ids),
-            scope_updates: 0
+            scope_updates: length(block.covers.message_refs)
           },
           sources: ["已查阅的创作资料"]
         }
