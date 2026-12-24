@@ -3391,3 +3391,13 @@ CP4 当前应用工程范围收口，CP1–CP5 以实际应用机制、当前作
 - **常驻Dev原位结构一致性**：授权前后旧归档逐文件 inode/hash不变，唯一 Dev inode137943539、所有18逻辑表空（不含 schema_migrations），无 owner；合成库 inode137953383 的 fresh schema 先核通过。一次事务按明确四列 ALTER TABLE DROP COLUMN，提交前比较25表、各列 table_xinfo、FK、索引/index_xinfo、SQLite DDL去空白规范化全部一致，所有行数未变；quick_check=ok、FK空。新 Dev 与新建库结构签名同为 917ad83b469206a81b500af9b0d470763e757023487e9ffbc59efce4db56ab70，Dev SHA从2b8a8569…变为221bb561…，未重建/复制Dev、未追加历史迁移。实际普通 dev 模式启动 NovelPersistence.Repo、WorkService.list 为空、实际 SQL 已不含旧 adopted_at，quick_check/FK正常，进程退出，无Dev句柄且 SHA保持。
 - **资源退出证据**：`artifacts/slice-verify/governance-r30-20261224-01/{db_owner.json,migration.log,regression.log,schema-cutover.json,dev-startup.log,resource-cleanup.json}`。临时库 owner inode137953383，quick_check=ok、FK空、checkpoint=[0,0,0] 后主库/WAL/SHM及唯一临时目录已回收；4657/4658/5768/5769均空，Splash 8000 PID5327保持。无新的 Dev/Stage、无额外库、无真实模型调用或 UI验收，不将确定性回归代签真实创作语义；只主工作树且不push。
 - **目标复核**：确认18逻辑表均有现行业务角色，不以空库数据误删整表；已收敛四个字段及重复版本键，物理 schema 与现役实现一致。整体 Clean 仍未宣告结束。下一轮回到跨层现役职责核查，B103 仍仅登记延期；新的作者交互计划构想按单独需求评审，不恢复旧 Planner/MicroPlan 或立即转移研发主线。
+
+
+<a id="p1-governance-round31"></a>
+
+**第三十一轮：作者投递回执与单一实时运行事实（2026-12-24，限域收口）。** Clean 主线持续。作者17:43展示可随新消息更新的动态 Plan，仅要求先理解：它是 Agent 自有执行计划与用户可中途干预的可见快照，不是小说大纲、固定业务流程或旧 Planner/MicroPlan；本轮只清理现有运行事实职责，不自作主张实现新的 Plan 或恢复旧框架。
+
+- 当前实际 Channel 以 owner/process monitor、run_id、state_sequence/event_sequence 及 snapshot/state/event 为唯一实时展示投影，前端 useWorkspaceConnection→useAgentRuntime→applyAgentRuntimeFrame 只消费该流；顺序与前后 owner 由 Channel 过滤，不在 React 中重复维护第二个判据。现有 goal.version/target 保障补充输入、旧目标失效及目标重新核实，保留；它们不是新动态执行计划。三处 `user_message` / steer / author_choice 的成功 ACK 又携带完整 `agent_run_state`，前端唯一引用是未消费的类型声明。删除公开 ACK 重复 DTO，保留收到的 turn_id/run_id、明确裁决反馈和 steer goal_version。实际 AuthoringAgent 内部运行/问答返回值与实时顺序归属保留，ACK 是实际提交回执而不是控制权限或进度真源。直接 Channel 测试改从真实 runtime state/snapshot 验证 initial live、steer version=2 + old target=nil、后续新目标与终态；保留原 worker 失效、无旧稿写入及同源投递断言。
+- `run_mode: "bounded"` 在前端普通新消息、严格 outbox schema 与历史测试夹具仍固定附送，但当前 Application/Web 没有任何生产消费者，旧运行模式已经退役。移除该字段，保留真实投递身份、不可变载荷、超时查询回执、作者更改待投递原文和新消息新编号机制。当前 Dev 空作品，默认 profile outbox 无文件；只读核 profile/dev 有41份历史待投递（均含 run_mode），另有787个 b26-native 历史 profile 及69份待投递（1份含 run_mode），这些旧 owner 无当前Dev作品/会话可接入。未修改/删除任何旧原件、偏好或历史数据，不把历史 profile 兼容当作现役要求；资源遗留按 B84 既有生命周期责任登记，不擅自执行批量删除。
+- 代码 `b8d5f6aa`，完整702后端与170前端、typecheck/lint/Vite build、严格编译/格式/架构与无环/diff 通过。现役 Channel 实际测试跨新消息、重新加入、steer、旧目标失效及新目标接管；未进行真实模型或原生桌面复验，不代签。根测试使用空Dev经SQL Sandbox回滚，实际 inode/schema/各表行数、quick_check/FK、归档SHA均保留；无新增库；临时构建已回收，原件 `artifacts/slice-verify/governance-r31-20261224-01/check-*.log`。主工作树单一，不push。
+- **目标复核**：修复真实公开协议重复状态和已退休固定运行模式，保留持续执行、作者可打断与权威回执。下一步仍是 Clean 真实职责复核，不因截图构想或历史 profile 发现擅自启动新研发/批量清理。
