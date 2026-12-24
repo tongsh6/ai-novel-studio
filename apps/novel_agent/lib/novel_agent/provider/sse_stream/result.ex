@@ -175,7 +175,7 @@ defmodule NovelAgent.Provider.SSEStream.Result do
   defp provider_result(opts, _decoder, _acc, {:error, :http_error, status, message}, duration, _t) do
     error_result(
       opts,
-      http_error_type(status),
+      UpstreamError.http_status_type(status),
       "#{opts.label}: #{message}",
       status,
       %{},
@@ -437,11 +437,6 @@ defmodule NovelAgent.Provider.SSEStream.Result do
   rescue
     _error -> :ok
   end
-
-  defp http_error_type(status) when status in [401, 402, 403], do: :auth
-  defp http_error_type(429), do: :rate_limit
-  defp http_error_type(status) when status in [400, 422], do: :invalid_request
-  defp http_error_type(_status), do: :provider_internal
 
   defp connection_error_type(:connection_refused), do: :connection_refused
   defp connection_error_type(:timeout), do: :timeout

@@ -142,7 +142,7 @@ defmodule NovelAgent.Provider.LMStudio do
 
     case get.(url, receive_timeout: TimeoutPolicy.probe_timeout()) do
       {:ok, _status, body} ->
-        {:ok, models_from_openai_list(body)}
+        {:ok, NovelAgent.Provider.openai_model_options(body)}
 
       {:error, :connection_refused, _status, _message} ->
         {:error, %{message: "LM Studio 未启动", type: :connection_refused}}
@@ -185,29 +185,6 @@ defmodule NovelAgent.Provider.LMStudio do
       _ -> nil
     end
   end
-
-  defp models_from_openai_list(%{"data" => models}) when is_list(models) do
-    models
-    |> Enum.flat_map(&model_from_openai_entry/1)
-    |> Enum.uniq_by(& &1.id)
-  end
-
-  defp models_from_openai_list(_body), do: []
-
-  defp model_from_openai_entry(%{"id" => id} = model) when is_binary(id) and id != "" do
-    [
-      %{
-        id: id,
-        label: id,
-        owned_by: normalize_owned_by(model["owned_by"])
-      }
-    ]
-  end
-
-  defp model_from_openai_entry(_entry), do: []
-
-  defp normalize_owned_by(owner) when is_binary(owner) and owner != "", do: owner
-  defp normalize_owned_by(_owner), do: nil
 
   defp health_error(:connection_refused, _message),
     do: %{message: "LM Studio 未启动", type: :connection_refused, reason: :connection_refused}

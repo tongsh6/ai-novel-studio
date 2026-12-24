@@ -317,10 +317,13 @@ defmodule NovelAgent.Provider.OpenAICompatible do
 
   # Credo CyclomaticComplexity（2026-10-21 静态扫描 P2，触达文件必清）：错误族映射
   # 从 list_models 抽出，保持分支数与 `GET /models` 结果形态一一对应。
-  defp models_result({:ok, _status, body}, _meta), do: {:ok, models_from_openai_list(body)}
+  defp models_result({:ok, _status, body}, _meta),
+    do: {:ok, NovelAgent.Provider.openai_model_options(body, &model_label/2)}
 
   defp models_result({:error, :http_error, status, message}, meta),
-    do: {:error, %{message: "#{meta.label}: #{message}", type: http_error_type(status)}}
+    do:
+      {:error,
+       %{message: "#{meta.label}: #{message}", type: UpstreamError.http_status_type(status)}}
 
   defp models_result({:error, :connection_refused, _status, _message}, meta),
     do: {:error, %{message: "无法连接 #{meta.label}", type: :connection_refused}}
@@ -464,25 +467,6 @@ defmodule NovelAgent.Provider.OpenAICompatible do
     UpstreamError.to_error_tuple(err)
   end
 
-  defp http_error_type(status) when status in [401, 402, 403], do: :auth
-  defp http_error_type(429), do: :rate_limit
-  defp http_error_type(status) when status in [400, 422], do: :invalid_request
-  defp http_error_type(_status), do: :provider_internal
-
-  defp models_from_openai_list(%{"data" => models}) when is_list(models) do
-    models
-    |> Enum.flat_map(&model_from_openai_entry/1)
-    |> Enum.uniq_by(& &1.id)
-  end
-
-  defp models_from_openai_list(_body), do: []
-
-  defp model_from_openai_entry(%{"id" => id} = model) when is_binary(id) and id != "" do
-    [%{id: id, label: model_label(id, model), owned_by: normalize_owned_by(model["owned_by"])}]
-  end
-
-  defp model_from_openai_entry(_entry), do: []
-
   # OpenAI 兼容 /models 的标准字段只有 id；本地统一后台（Strata App）额外回传
   # meta.label（“Qwen3.8-Flash-Next IQ3_S”）。有可读 label 时用于设置页展示，
   # 否则回退 id（既有 vendor 行为不变）。
@@ -491,7 +475,4 @@ defmodule NovelAgent.Provider.OpenAICompatible do
        do: label
 
   defp model_label(id, _model), do: id
-
-  defp normalize_owned_by(owner) when is_binary(owner) and owner != "", do: owner
-  defp normalize_owned_by(_owner), do: nil
 end

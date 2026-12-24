@@ -49,6 +49,13 @@ defmodule NovelFoundation.UpstreamError do
     %__MODULE__{new(type, message, provider_name) | details: details}
   end
 
+  @doc "Common HTTP classification used by OpenAI-compatible listing and streaming."
+  @spec http_status_type(integer()) :: error_type()
+  def http_status_type(status) when status in [401, 402, 403], do: :auth
+  def http_status_type(429), do: :rate_limit
+  def http_status_type(status) when status in [400, 422], do: :invalid_request
+  def http_status_type(_status), do: :provider_internal
+
   @doc "检查错误是否可重试。"
   @spec retryable?(error_type()) :: boolean()
   def retryable?(:connection_refused), do: true

@@ -27,6 +27,69 @@ defmodule NovelAgent.Provider.OpenAICompatibleTest do
   alias NovelAgent.Provider.OpenAISubscription
   alias NovelAgent.Provider.Zhipu
 
+  test "model lists preserve common identity and adapter-specific displayed labels" do
+    body = %{
+      "data" => [
+        %{"id" => "model-a", "owned_by" => "owner", "meta" => %{"label" => "Readable A"}},
+        %{"id" => "model-a", "owned_by" => "duplicate"},
+        %{"id" => "", "owned_by" => "invalid"},
+        %{"id" => 3},
+        %{"id" => "model-b", "owned_by" => ""}
+      ]
+    }
+
+    get = fn url, _opts ->
+      assert String.ends_with?(url, "/models")
+      {:ok, 200, body}
+    end
+
+    expected = [
+      %{id: "model-a", label: "model-a", owned_by: "owner"},
+      %{id: "model-b", label: "model-b", owned_by: nil}
+    ]
+
+    for adapter <- [NovelAgent.Provider.DeepSeek, NovelAgent.Provider.LMStudio] do
+      state =
+        adapter.from_config(
+          api_key: "synthetic",
+          endpoint: "http://127.0.0.1:9999/v1",
+          get_fn: get
+        )
+
+      assert {:ok, ^expected} = adapter.list_models(state)
+    end
+
+    state =
+      NovelAgent.Provider.Strata.from_config(endpoint: "http://127.0.0.1:9999/v1", get_fn: get)
+
+    assert {:ok, [%{id: "model-a", label: "Readable A", owned_by: "owner"}, second]} =
+             NovelAgent.Provider.Strata.list_models(state)
+
+    assert second == List.last(expected)
+  end
+
+  test "compatible model list refusals preserve the existing status classification" do
+    for adapter <- [OpenAI, NovelAgent.Provider.DeepSeek],
+        {status, type} <- [
+          {401, :auth},
+          {402, :auth},
+          {422, :invalid_request},
+          {429, :rate_limit},
+          {503, :provider_internal}
+        ] do
+      get = fn _, _ -> {:error, :http_error, status, "synthetic refusal"} end
+
+      state =
+        adapter.from_config(
+          api_key: "synthetic",
+          endpoint: "http://127.0.0.1:9999/v1",
+          get_fn: get
+        )
+
+      assert {:error, %{type: ^type}} = adapter.list_models(state)
+    end
+  end
+
   test "unconfigured adapters retain their actual vendor and regional endpoints" do
     for {adapter, endpoint} <- [
           {OpenAI, "https://api.openai.com/v1"},

@@ -230,10 +230,11 @@ defmodule NovelAgent.Provider.DeepSeek do
            receive_timeout: TimeoutPolicy.probe_timeout()
          ) do
       {:ok, _status, body} ->
-        {:ok, models_from_openai_list(body)}
+        {:ok, NovelAgent.Provider.openai_model_options(body)}
 
       {:error, :http_error, status, message} ->
-        {:error, %{message: "DeepSeek API: #{message}", type: http_error_type(status)}}
+        {:error,
+         %{message: "DeepSeek API: #{message}", type: UpstreamError.http_status_type(status)}}
 
       {:error, :connection_refused, _status, _message} ->
         {:error, %{message: "无法连接 DeepSeek API", type: :connection_refused}}
@@ -251,10 +252,6 @@ defmodule NovelAgent.Provider.DeepSeek do
 
   # list_models 的错误族映射（execute/5 唯一执行入口后，非流式 complete 分支不再
   # 共享该 helper，仍需要它把 GET /models 的 HTTP 状态映射成作者可读错误类型）。
-  defp http_error_type(status) when status in [401, 402, 403], do: :auth
-  defp http_error_type(429), do: :rate_limit
-  defp http_error_type(status) when status in [400, 422], do: :invalid_request
-  defp http_error_type(_status), do: :provider_internal
 
   @doc "从应用配置构建 state struct。支持环境变量 DEEPSEEK_API_KEY。"
   @spec from_config(keyword()) :: t()
@@ -301,27 +298,4 @@ defmodule NovelAgent.Provider.DeepSeek do
     |> String.trim_trailing("/")
     |> Kernel.<>("/models")
   end
-
-  defp models_from_openai_list(%{"data" => models}) when is_list(models) do
-    models
-    |> Enum.flat_map(&model_from_openai_entry/1)
-    |> Enum.uniq_by(& &1.id)
-  end
-
-  defp models_from_openai_list(_body), do: []
-
-  defp model_from_openai_entry(%{"id" => id} = model) when is_binary(id) and id != "" do
-    [
-      %{
-        id: id,
-        label: id,
-        owned_by: normalize_owned_by(model["owned_by"])
-      }
-    ]
-  end
-
-  defp model_from_openai_entry(_entry), do: []
-
-  defp normalize_owned_by(owner) when is_binary(owner) and owner != "", do: owner
-  defp normalize_owned_by(_owner), do: nil
 end

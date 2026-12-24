@@ -86,6 +86,25 @@ defmodule NovelAgent.Provider do
                       projection_target: 1,
                       prepared_request_admission?: 0,
                       request_capacity: 4
+  @doc "Normalize actual OpenAI-compatible model options; adapters choose their label policy."
+  @spec openai_model_options(term(), (String.t(), map() -> String.t())) :: [model_option()]
+  def openai_model_options(body, label_fn \\ fn id, _ -> id end)
+
+  def openai_model_options(%{"data" => models}, label_fn) when is_list(models) do
+    for %{"id" => id} = model <- models, is_binary(id) and id != "" do
+      owner = model["owned_by"]
+
+      %{
+        id: id,
+        label: label_fn.(id, model),
+        owned_by: if(is_binary(owner) and owner != "", do: owner)
+      }
+    end
+    |> Enum.uniq_by(& &1.id)
+  end
+
+  def openai_model_options(_, _), do: []
+
   @doc "逐项归一原生调用，不过滤非法成员、不伪造身份；原始参数字符串逐字保留。"
   def native_tool_call(id, name, arguments) do
     call = %{"id" => id, "name" => name, "arguments" => decode_tool_arguments(arguments)}
