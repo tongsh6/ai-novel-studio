@@ -1,10 +1,8 @@
 # 作者行为语料生成与状态探索验证设计
 
-> 状态：B70 当前设计真源（2026-10-30 建立；2026-10-31 完成复核）。CP0–CP3 验证基础设施已交付；真实模型语义、完整动作空间和未跑案例仍是明确边界，不随 scoped done 自动关闭。
+> 状态：历史设计与经验保留（2026-10-30 建立；2026-10-31 复核；2026-12-06 原运行体系退役，2026-12-24 核实）。CP0–CP3 历史交付不等于现役可运行；旧语料、自动探索、离线判卷及原生验收驱动已由 `d48af6ada`、`2103d8629` 退役。
 >
-> 执行状态唯一来源：[B70](../../../tasks/slices/B70-author-behavior-corpus-and-state-exploration.md)。
->
-> 运行资产唯一来源：[quality/acceptance/author-behavior/](../../../quality/acceptance/author-behavior/README.md)。本文解释设计语义与实施边界，不复制一份平行语料或判卷表。
+> 历史执行与退出依据：[B70](../../../tasks/slices/B70-author-behavior-corpus-and-state-exploration.md)。现役验证按 [质量门禁](../../engineering/quality-gates.md) 与实际任务，使用真实 Mac 桌面、普通作者表达、业务原件及直接测试；保留自然行为覆盖与失败驱动回归的设计价值，不恢复旧 runner、语料或平行判卷。下文引用的 `quality/acceptance/author-behavior/`、场景 manifest 和驱动均为历史路径，原件可从 Git 历史追溯，不是当前运行入口。
 
 ## 1. 背景与要解决的问题
 

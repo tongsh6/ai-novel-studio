@@ -1,12 +1,14 @@
 # B53：P2 500K 中长篇连载里程碑（条件触发）
 
-- 状态：**deferred（依赖 P1 B/C 与作者预算/排期，当前不抢 B39 队首）**。
+- 状态：**deferred（依赖现役长篇创作主链与作者预算/排期；2026-12-24 核定不抢 Clean 治理主线）**。
 - 登记日期：2026-10-27；来源：`novel-output-milestones.md` 的 P2 目标尚无 500K 验收，`ReadingProjectionRepo` 的 `@audit_stage :p1` 不能直接复用为作品配置。
 - 上游：`docs/product/novel-output-milestones.md` §5 P2、[P1-word-count-audit](P1-word-count-audit.md)、[B39](B39-evidence-seeking-authoring.md)。
 
 ## 现行长篇里程碑
 
-维持原触发。阅读投影与 Markdown 导出核相同正式正文；B67/VS-00F 用同作品的修订、角色和承诺持续性核质量。单章/总量按 P2 的设计口径，保留 P1 历史豁免和 I10 人工判断的独立性。先落实 P1 缺章/重复统计及作者资源安排，不能靠切大阈值或扩预填数据完成。
+维持延期。阅读投影与 Markdown 导出核相同正式正文并从普通作者真实桌面路径取得证据。2026-12-24 核实旧 browser Dogfood、后台 runner 及原生批量验收驱动均已退役（见 [第25轮](VS00D-G-GAP-RECONCILIATION.md#p1-governance-round25)）；真实长期使用与跨章连续性作为产品验证目标仍保留。恢复时先复核当时现役机制和作者资源安排，不复活旧自动运行器、独立五账或硬阈值。50万字为规模参考、无每章硬门槛（[现行里程碑](../../docs/product/novel-output-milestones.md#p2-done50-万字中长篇连载闭环)）；历史口径、P1 豁免和 I10 独立性保留。超长篇应用容量及派生数据专项另见 [B103](B103-long-work-scale-and-storage.md)，合成规模不代签该真实创作里程碑。
+
+下列原立项清单为历史计划；恢复前按现行产品愿景与机制重新核定，不将旧字数下限、旧摘要/五账、硬编码 audit_stage 或已退出的验收入口当作当前前置。
 
 ## 1. 目标与边界
 

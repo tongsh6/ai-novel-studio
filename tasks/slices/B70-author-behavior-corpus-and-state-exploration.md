@@ -2,6 +2,7 @@
 
 - 状态：**done（2026-10-30 CP0–CP3 交付）**：格式冻结/固定回放/seeded 状态探索/覆盖扩展（5 目标族 17 cases）/PR 子集/夜间多 seed/失败转回归/真实模型 blocked 预注册入口；真实模型语义运行与 I10 仍按 B42/作者授权，不在本任务内代签。
 - 类型：验证基础设施；仓内管理、运行时外挂、证据内生、判卷外部，不新增生产验收感知能力。
+- **2026-12-24 现役复核**：12-06 `d48af6ada`、`2103d8629` 后，原 `quality/acceptance/author-behavior/`、其场景配置、loader/oracle 与真实 UI 自动驱动已整体退出仓库；该任务的 CP0–CP3 历史 done 不意味着现有同名执行器。自然作者行为、状态多样性、真实证据及失败转直接回归的目标保留，按现役 [质量门禁](../../docs/engineering/quality-gates.md) 和实际任务承接。不得在当前 Clean 治理中直接恢复历史验收框架，若将来有真实需要，依当时设计重新评审。
 - 设计真源：[作者行为语料生成与状态探索验证设计](../../docs/design/acceptance/author-behavior-corpus-and-state-exploration.md)；实现由其他实现者承接，本文只维护执行状态、证据与未闭环后果。
 - 来源：作者指出现有真实页面验收多为从历史日志提取的固定输入与操作剧本，覆盖过窄；独立开发阶段不能依赖持续人工创作生产语料。作者确认采用“少量人工目标模板 + 离线生成与冻结 + 自动状态探索 + 失败驱动回归”的方向，并同意先登记任务再开始 CP0。
 - 关联：[B27](B27-systematic-prompt-and-intent-integration.md) 自然语言语义与 20 例案例、[B34](B34-author-intent-corpus-validation.md) 历史语料与覆盖矩阵、[B37](B37-acceptance-wait-supervision.md) 外部运行监督、[B40](B40-judgment-era-acceptance-reanchor.md) 场景重锚、[B41](B41-quality-evidence-foundation.md) manifest/verdict、[B42](B42-model-behavior-evidence-tier.md) 机制/模型行为证据分层。

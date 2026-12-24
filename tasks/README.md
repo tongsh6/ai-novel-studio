@@ -24,7 +24,7 @@
 6. **检查与提交**：NEXT/状态规则变化直接核对原任务、当前队列与 Git diff，核对开放 ID 的减少是否有明确关闭证据或承接关系，不再维护派生快照、扫描工具及扫描次数。提交只包含本任务改动，保留其他 WIP。产品实现仍按 [AGENTS](../AGENTS.md) 执行原有门禁和真实页面验收，本规则不降低验收标准。
 原任务顶部状态统一使用 `todo / doing / blocked / deferred / done / superseded / cancelled`；既有 `pending` 等价于 `todo`，无需全仓机械改名。设计阶段可标 doing 并注明阶段；`done` 只能覆盖已验的完整范围。原任务中的完成项和决策保留，NEXT 不保留已完成任务。
 
-**现役完成入口（2026-12-06）**：按 [quality-gates §2.3.1](../docs/engineering/quality-gates.md) 直接执行实际检查及真实场景、核同源 Git 与原件，原任务维护状态。不再使用 `task_done.sh`、`task_done_check.mjs` 或其 scope/binding/manifest 协议；旧任务中的历史命令、记录和原件不改写，后续重跑或未完成义务按现役入口和原业务判据执行，不追造历史证据，也不恢复旧机制。 场景配置同样直接以 `quality/acceptance/scenarios/*.yml` 为唯一事实源；历史任务中关于已退役总表 `scenarios.yml` 的记录仅为当时事实，后续按各文件显式状态与真实原生入口执行。
+**现役完成入口（2026-12-06）**：按 [quality-gates §2.3.1](../docs/engineering/quality-gates.md) 直接执行实际检查及真实场景、核同源 Git 与原件，原任务维护状态。不再使用 `task_done.sh`、`task_done_check.mjs` 或其 scope/binding/manifest 协议；旧任务中的历史命令、记录和原件不改写，后续重跑或未完成义务按现役入口和原业务判据执行，不追造历史证据，也不恢复旧机制。 2026-12-06 后 `quality/acceptance/scenarios/`、原生/浏览器专用验收驱动及旧语料判卷体系均已退役；不再以不存在的场景配置或显式 status 作为当前门禁。现役场景、边界、资源授权和验收结果由原任务与 [quality-gates](../docs/engineering/quality-gates.md) 直接维护，真实桌面及业务原件优先；旧脚本、场景登记和报告仅证明当时事实。
 
 ## 问题登记与闭环
 
