@@ -15,7 +15,6 @@ config :logger,
     session_id: nil,
     turn_id: nil,
     agent_run_id: nil,
-    current_step: nil,
     provider_call_ref: nil,
     provider_run_ref: nil
   ]
@@ -26,7 +25,6 @@ config :logger, :default_formatter,
     :session_id,
     :turn_id,
     :agent_run_id,
-    :current_step,
     :provider_call_ref,
     :provider_run_ref
   ]
@@ -54,7 +52,7 @@ config :novel_agent, NovelAgent.Provider.LMStudio,
   # 无总时长杀灭；可用 NOVEL_LMSTUDIO_RESPONSE_TIMEOUT_MS /
   # NOVEL_LMSTUDIO_DEADLINE_TIMEOUT_MS 覆盖。
   # 缺陷九（2026-07-20）：无界生成由 max_tokens 预算兜住，换模型/量化后按
-  # scripts/probe_run.sh 实测复核这个数字（见 InferenceParams moduledoc）。
+  # 实际应用请求与响应复核这个数字（见 InferenceParams moduledoc）。
   max_tokens: System.get_env("NOVEL_LMSTUDIO_MAX_TOKENS", "32000") |> String.to_integer()
 
 # Strata —— Strata App 管理的本机统一推理后台（唯一一套，2026-10-22 方案修正）：

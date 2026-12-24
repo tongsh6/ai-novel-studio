@@ -163,7 +163,7 @@ defmodule NovelAgent.Provider.LMStudio do
       model: Keyword.get(config, :model, "qwen/qwen3.8-27b"),
       # 缺陷九跟进（2026-07-20）：本地可换模型，安全上限归这里配置，不归
       # InferenceParams 通用默认值——见该模块 moduledoc。32000 是保守生成值，
-      # 换模型/换量化后应按 scripts/probe_run.sh 实测复核。
+      # 换模型/换量化后应通过实际应用请求与响应复核。
       max_tokens: Keyword.get(config, :max_tokens, 32_000),
       eventsource_fn: Keyword.get(config, :eventsource_fn, &HTTP.post_event_stream/4),
       get_fn: Keyword.get(config, :get_fn, &HTTP.get/2),
