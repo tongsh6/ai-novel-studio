@@ -7910,7 +7910,37 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
     refute Queue.claim()
-    assert %{jobs: [%{attempts: 1}]} = Queue.claim(Queue.next_time())
+    assert %{jobs: [%{attempts: 1}]} = retry = Queue.claim(Queue.next_time())
+
+    Stub.set_handler(fn ir ->
+      call =
+        if "source" in NovelCommon.RequestIR.call_ids(ir.messages) do
+          %{
+            name: "submit_review",
+            id: "save-mixed",
+            arguments: %{
+              "passages" => [
+                %{"name" => "沈砚", "event" => "沈砚走了。", "segment_ref" => "t1"},
+                %{"name" => "沈砚", "event" => "他告别了众人。", "segment_ref" => "t2"},
+                %{"name" => "阿禾", "event" => "她离开了。", "segment_ref" => "t1"}
+              ]
+            }
+          }
+        else
+          read
+        end
+
+      {:ok, %{content: "", tool_calls: [call]}}
+    end)
+
+    assert {:ok, [:updated]} =
+             WorkReview.run(retry, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+
+    assert {:ok, [%{"name" => "沈砚", "quote" => "沈砚走了。", "event" => "沈砚走了。"}]} =
+             WorkArchiveService.character_passages(work.id)
+
+    refute Queue.next_time()
+    refute Queue.claim()
   end
 
   test "只按实际读到的正文整理人物，未建小传也能跨会话查回原句", %{work: work} do

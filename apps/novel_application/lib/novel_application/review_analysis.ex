@@ -206,7 +206,10 @@ defmodule NovelApplication.ReviewAnalysis do
           ],
           do: Map.delete(result.content, "summary")
 
-    if length(verified) == length(notes), do: {:ok, %{"passages" => verified}}, else: :invalid
+    # A chapter scan supplies independent excerpts, not one atomic literary conclusion.
+    # Preserve only individually verified evidence. A nonempty batch with no
+    # admissible excerpt is still a failed attempt, not a verified empty result.
+    if notes == [] or verified != [], do: {:ok, %{"passages" => verified}}, else: :invalid
   end
 
   defp interpret(_, _, _, _), do: :invalid
