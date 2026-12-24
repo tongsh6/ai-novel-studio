@@ -100,17 +100,14 @@ v3 系统 15 个不变量（来自 `00c` §7）与验收文档的映射：
 
 ## 测试总览
 
-本节只列局部测试入口和质量入口，不再维护固定“总测试数”。真实场景验收以 `quality/acceptance/scenarios/` 和 `scripts/quality_accept.sh` 的当前 manifest 为准；后端/Channel/单元测试只能作为局部证据。
+本节只列局部测试入口，不再维护固定“总测试数”。正式场景验收以 [工程场景验收](../../engineering/scenario-acceptance.md) 的当前真实 Tauri 窗口与授权原生操作为准。旧 quality manifest、批量验收/探针脚本已于 2026-12-06 退役，历史 artifacts 已于 2026-12-24 清除。本目录的旧脚本命令、旧路径及“当前证据”历史记录仅说明当时观察，不能作为当前可运行入口、不重建旧证据。
 
 ```bash
 # 局部后端/Channel 测试入口
 mix test apps/novel_application/test/novel_application/
 mix test apps/novel_web/test/novel_web/channels/
 
-# 当前真实页面验收入口
-bash scripts/quality_accept.sh --list
-bash scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
-bash scripts/quality_manifest_check.sh
+# 正式验收使用现有授权真实 Tauri 操作入口；不使用旧 runner
 ```
 
 2026-06-22 复核：`p1-chapter-plan-minimum` 已从旧 `known-gap/blocked` 口径恢复为 `nightly`；新增补齐 `p1-chapter-overwrite-confirm`、`p1-chapter-expansion`、`p1-chapter-word-count-target`、`p1-plan-incremental`、`vs00c-cp0-missing-chapter-block` 五个已有 Tauri driver 的 quality manifest，并已全部通过真实 Tauri `quality_accept` 复跑。`quality/acceptance/known-gaps.md` 当前无 blocked 场景。
@@ -119,7 +116,7 @@ bash scripts/quality_manifest_check.sh
 
 ## 缺口总览
 
-本表是跨文件缺口归并视图。`优先级` 保留缺口来源的历史/剩余风险等级；若 `类型` 已标为 `closed`、`done` 或 `已闭环`，不得再按未完成 P1/P0 处理。当前是否应在某个文件内继续关闭，以对应验收文件的二轮矩阵、`tasks/slices/*file-level-closure.md` 和最新 quality manifest 为准。
+本表是跨文件缺口归并视图。`优先级` 保留缺口来源的历史/剩余风险等级；若 `类型` 已标为 `closed`、`done` 或 `已闭环`，不得再按未完成 P1/P0 处理。当前是否应在某个文件内继续关闭，以对应验收文件的二轮矩阵、`tasks/slices/*file-level-closure.md` 及当前实际产品链路为准。
 
 | 缺口 | 关联文档 | 类型 | 优先级 |
 |------|---------|------|--------|
