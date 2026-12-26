@@ -39,10 +39,10 @@ defmodule NovelPersistence.WorkStructureRepo do
   end
 
   @doc "Replay a real persisted structure proposal and return its verified effect in the same author decision transaction."
-  def adopt_structure(work_id, payload) do
+  def adopt_structure(work_id, payload, use_case \\ :archive) do
     if Repo.in_transaction?() do
       with true <-
-             StructureProposal.qualified_candidate?(payload) ||
+             StructureProposal.qualified_candidate?(payload, use_case) ||
                {:error, :invalid_structure_candidate},
            {:ok, before} <- SlotStore.load(work_id),
            {:ok, plan} <- StructureProposal.replay(before, payload) do
@@ -54,8 +54,11 @@ defmodule NovelPersistence.WorkStructureRepo do
   end
 
   @doc "A composition may have no structural change; a supplied proposal uses the strict write path."
-  def adopt_optional_structure(_work_id, nil), do: {:ok, nil}
-  def adopt_optional_structure(work_id, payload), do: adopt_structure(work_id, payload)
+  def adopt_optional_structure(work_id, payload, use_case \\ :archive)
+  def adopt_optional_structure(_work_id, nil, _use_case), do: {:ok, nil}
+
+  def adopt_optional_structure(work_id, payload, use_case),
+    do: adopt_structure(work_id, payload, use_case)
 
   defp persist_slot_plan(before, plan) do
     with {:ok, steps} <- SlotStore.write_plan(before, plan) do

@@ -90,6 +90,118 @@ defmodule NovelDomain.ProseCreation do
 
   def validate_target(_), do: {:error, :invalid_creation_target}
 
+  @doc "Resolve a supplied chapter ordinal into a real chapter or an unambiguous creation position."
+  def resolve_chapter_target(state, %{"kind" => "chapter_seq", "chapter_seq" => seq} = target)
+      when is_integer(seq) and seq > 0 do
+    with {:ok, directory} <- WorkStructure.slot_directory(state) do
+      existing =
+        Enum.find(
+          chapters(directory.volumes),
+          &(&1.chapter_seq_complete and &1.chapter_seq == seq)
+        )
+
+      case existing do
+        %{object_ref: {:chapter, _} = ref} ->
+          {:ok, %{"kind" => "chapter", "chapter_ref" => StructureProposal.wire(ref)}}
+
+        %{occupancy: :empty, slot_ref: slot} ->
+          {:ok,
+           %{
+             "kind" => "chapter_slot",
+             "slot_ref" => StructureProposal.wire(slot),
+             "chapter_title" => target["chapter_title"]
+           }}
+
+        nil ->
+          if directory.unknown_volume_positions == 0 and
+               seq == directory.known_chapter_positions + 1 do
+            ordinal_tail(directory.volumes, target)
+          else
+            {:error, :chapter_position_changed}
+          end
+      end
+    end
+  end
+
+  def resolve_chapter_target(_, %{"kind" => "chapter_seq"}),
+    do: {:error, :invalid_creation_target}
+
+  def resolve_chapter_target(state, %{"kind" => kind, "after_chapter_seq" => seq} = target)
+      when kind in ["after_chapter", "between_chapters"] and is_integer(seq) and seq > 0 do
+    with {:ok, directory} <- WorkStructure.slot_directory(state),
+         {:ok, left} <- ordinal_chapter(directory, seq),
+         {:ok, right} <- ordinal_right(directory, kind, target["before_chapter_seq"]) do
+      result =
+        target
+        |> Map.drop(~w(after_chapter_seq before_chapter_seq))
+        |> Map.put("after_chapter_ref", left)
+
+      {:ok, if(right, do: Map.put(result, "before_chapter_ref", right), else: result)}
+    end
+  end
+
+  def resolve_chapter_target(_, %{} = target), do: {:ok, target}
+  def resolve_chapter_target(_, _), do: {:error, :invalid_creation_target}
+
+  def expected_chapter_seq(%{"kind" => "chapter_seq", "chapter_seq" => seq}), do: seq
+  def expected_chapter_seq(%{"after_chapter_seq" => seq}) when is_integer(seq), do: seq + 1
+  def expected_chapter_seq(_), do: nil
+
+  defp ordinal_chapter(directory, seq) do
+    case Enum.find(
+           chapters(directory.volumes),
+           &(&1.chapter_seq_complete and &1.chapter_seq == seq)
+         ) do
+      %{object_ref: {:chapter, _} = ref} -> {:ok, StructureProposal.wire(ref)}
+      _ -> {:error, :chapter_position_changed}
+    end
+  end
+
+  defp ordinal_right(_, "after_chapter", nil), do: {:ok, nil}
+
+  defp ordinal_right(directory, "between_chapters", seq) when is_integer(seq) and seq > 0,
+    do: ordinal_chapter(directory, seq)
+
+  defp ordinal_right(_, _, _), do: {:error, :invalid_creation_target}
+
+  defp ordinal_tail([], target) do
+    {:ok,
+     %{
+       "kind" => "opening",
+       "volume_title" => target["volume_title"],
+       "chapter_title" => target["chapter_title"]
+     }}
+  end
+
+  defp ordinal_tail(volumes, target) do
+    case List.last(volumes) do
+      %{object_ref: {:volume, _} = volume, children: []} ->
+        {:ok,
+         %{
+           "kind" => "empty_volume",
+           "volume_ref" => StructureProposal.wire(volume),
+           "chapter_title" => target["chapter_title"]
+         }}
+
+      %{children: children} when is_list(children) ->
+        case List.last(children) do
+          %{object_ref: {:chapter, _} = chapter} ->
+            {:ok,
+             %{
+               "kind" => "after_chapter",
+               "after_chapter_ref" => StructureProposal.wire(chapter),
+               "chapter_title" => target["chapter_title"]
+             }}
+
+          _ ->
+            {:error, :chapter_position_changed}
+        end
+
+      _ ->
+        {:error, :chapter_position_changed}
+    end
+  end
+
   @doc "Resolve an explicit location against the reachable directory, before allocating any identity."
   def creation_input(state, %{"target" => target} = args) do
     with :ok <- validate_target(target),
@@ -241,7 +353,7 @@ defmodule NovelDomain.ProseCreation do
       when is_binary(chapter) and is_binary(scene) and is_list(path) and is_binary(body) do
     ProseText.present?(body) and path != [] and
       (is_nil(payload["structure"]) or
-         (StructureProposal.qualified_candidate?(payload["structure"]) and
+         (StructureProposal.qualified_candidate?(payload["structure"], :prose_creation) and
             Enum.all?(
               payload["structure"]["operations"],
               &(&1["op"] in ["reserve", "create_attach"])
@@ -439,10 +551,15 @@ defmodule NovelDomain.ProseCreation do
 
   defp verify_right_boundary(_state, _chapter, _payload), do: :ok
 
+  defp verify_expected_seq(_, nil), do: :ok
+  defp verify_expected_seq(%{chapter_seq_complete: true, chapter_seq: seq}, seq), do: :ok
+  defp verify_expected_seq(_, _), do: {:error, :prose_target_stale}
+
   def verify_target(state, payload) do
     with true <- plan?(payload) || {:error, :invalid_prose_create},
          {:ok, target} <- target(state, payload["chapter_id"], payload["scene_id"]),
          true <- target.path == payload["target_path"] || {:error, :prose_target_stale},
+         :ok <- verify_expected_seq(target.chapter, payload["expected_chapter_seq"]),
          :ok <- verify_right_boundary(state, target.chapter, payload) do
       :ok
     end

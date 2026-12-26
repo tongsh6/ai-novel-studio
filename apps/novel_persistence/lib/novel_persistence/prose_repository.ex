@@ -72,7 +72,7 @@ defmodule NovelPersistence.ProseRepository do
 
   defp replay_structure(state, payload) do
     with true <-
-           StructureProposal.qualified_candidate?(payload) ||
+           StructureProposal.qualified_candidate?(payload, :prose_creation) ||
              {:error, :invalid_structure_candidate},
          {:ok, plan} <- StructureProposal.replay(state, payload),
          do: {:ok, plan.next}
@@ -259,7 +259,11 @@ defmodule NovelPersistence.ProseRepository do
   defp prepare_prose_write(work_id, payload, "create") do
     with {:ok, _} <- creation_base(work_id, payload),
          {:ok, structural} <-
-           WorkStructureRepo.adopt_optional_structure(work_id, payload["structure"]),
+           WorkStructureRepo.adopt_optional_structure(
+             work_id,
+             payload["structure"],
+             :prose_creation
+           ),
          {:ok, actual} <- WorkStructureRepo.slot_snapshot(work_id),
          :ok <- ProseCreation.verify_target(actual, payload) do
       {:ok, structural}

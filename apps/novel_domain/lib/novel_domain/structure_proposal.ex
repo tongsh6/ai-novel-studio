@@ -25,7 +25,16 @@ defmodule NovelDomain.StructureProposal do
 
   def candidate?(_), do: false
 
-  def qualified_candidate?(payload) do
+  def qualified_candidate?(payload, use_case \\ :archive)
+
+  def qualified_candidate?(payload, :prose_creation) do
+    qualified_candidate?(payload, :archive) or
+      (candidate?(payload) and payload["basis"] != [] and
+         application_chapter_basis?(payload) and
+         Enum.all?(payload["operations"], &(&1["op"] in ["reserve", "create_attach"])))
+  end
+
+  def qualified_candidate?(payload, :archive) do
     candidate?(payload) and payload["basis"] != [] and
       Enum.all?(payload["basis"], fn
         %{"observation_refs" => refs} when is_list(refs) and refs != [] ->
@@ -35,6 +44,24 @@ defmodule NovelDomain.StructureProposal do
           false
       end)
   end
+
+  # The application owns this basis only for internally composed first prose.
+  # It is not an archive observation or qualification for independent structure edits.
+  defp application_chapter_basis?(%{
+         "basis_source" => %{
+           "kind" => "application_chapter_target",
+           "work_id" => work,
+           "run_id" => run,
+           "goal_source_ref" => source,
+           "goal_version" => version
+         },
+         "work_id" => work
+       }) do
+    is_binary(run) and run != "" and is_binary(source) and source != "" and
+      is_integer(version) and version > 0
+  end
+
+  defp application_chapter_basis?(_), do: false
 
   @doc "The same closed input contract drives normalization and the provider schema."
   def operation_fields do
