@@ -61,14 +61,36 @@ defmodule NovelApplication.ProseInput do
     }
   end
 
-  def spec(_, can_confirm), do: proposal(@mode_fields, ProseCreation.target_fields(), can_confirm)
+  def spec(_, can_confirm), do: proposal(@mode_fields, target_fields(), can_confirm)
+
+  defp target_fields,
+    do: ProseCreation.target_fields() ++ [{"chapter_seq", ~w(chapter_seq chapter_title)}]
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil) do
+  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil)
+  def supply(_, _, _, _, %{"stale" => true}), do: []
+
+  def supply(request, receipts, can_confirm, drafts, target) do
     selected = selected_chapter(target)
     {kinds, _} = position_basis(request, receipts, selected)
-    targets = Enum.filter(ProseCreation.target_fields(), fn {kind, _} -> kind in kinds end)
+    prospective = if is_map(target), do: target["chapter_target"]
+
+    kinds =
+      if is_map(prospective),
+        do: Enum.filter(kinds, &(&1 in [prospective["kind"], "chapter_seq"])),
+        else: kinds
+
+    targets = Enum.filter(target_fields(), fn {kind, _} -> kind in kinds end)
     edits = revision_modes(Observation.current_turn_observations(request), selected)
+
+    edits =
+      if is_map(prospective),
+        do:
+          Enum.filter(
+            edits,
+            &(&1 in ~w(revise_candidate_segments replace_candidate retitle_candidate))
+          ),
+        else: edits
 
     modes =
       Enum.filter(@mode_fields, fn
@@ -129,7 +151,14 @@ defmodule NovelApplication.ProseInput do
 
   @doc "工作设计和正文共用实际章位置依据，已有章还可单独准备工作设计。"
   def supply_working(spec, request, receipts, target) do
-    {kinds, chapters} = position_basis(request, receipts, selected_chapter(target))
+    # A working design explicitly expresses a new intended chapter, unlike ordinary material reads.
+    {kinds, chapters} =
+      position_basis(
+        request,
+        receipts,
+        if(application_target?(request), do: nil, else: selected_chapter(target))
+      )
+
     kinds = if chapters == [], do: kinds, else: ["chapter" | kinds]
     path = [:input_schema, "properties", "target", "oneOf"]
 
@@ -150,6 +179,16 @@ defmodule NovelApplication.ProseInput do
     pages = if selected, do: %{}, else: ArchiveReadBasis.complete_pages(visible, "structure")
     positions = StructureMaterial.prose_targets(pages, chapters)
 
+    positions =
+      if is_nil(selected) and application_target?(request) do
+        Enum.uniq(
+          positions ++
+            ~w(chapter_seq opening after_chapter after_volume between_chapters chapter_slot empty_volume)
+        )
+      else
+        positions
+      end
+
     reserved =
       is_nil(selected) and
         Enum.any?(receipts, fn receipt ->
@@ -163,6 +202,15 @@ defmodule NovelApplication.ProseInput do
     kinds = if reserved, do: ["reserved_chapter" | positions], else: positions
     {kinds, chapters}
   end
+
+  defp application_target?(%RequestIR{supply: %{}, run: run}) do
+    goal = run[:goal] || %{}
+
+    is_binary(run[:run_id]) and is_binary(goal["source_ref"]) and is_integer(goal["version"]) and
+      goal["version"] > 0
+  end
+
+  defp application_target?(_), do: false
 
   defp chapter_bases(visible, selected) do
     for %{
@@ -230,6 +278,7 @@ defmodule NovelApplication.ProseInput do
   end
 
   @locations %{
+    "chapter_seq" => "按明确全书章序拟写：应用核对已有章或合法新章位置",
     "opening" => "空书开篇",
     "after_chapter" => "在卷末新建章，引用该卷末章",
     "between_chapters" => "同卷插章，引用相邻的前后两章",
@@ -369,9 +418,9 @@ defmodule NovelApplication.ProseInput do
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v16",
+      schema_version: "propose_prose/v17",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，缺目录位置依据时用 read_archive(facet=structure) 读全目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，可用 target.kind=chapter_seq 表达明确章序，或按真实相邻位置表达；应用核定位置，不要求读全底层目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           "写一整章可以先用 prepare_chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>
@@ -433,9 +482,12 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
-  @target_help "本次未交稿，尚缺正文目标依据。写新章先用 read_archive(facet=structure) 读全目录，空书也要读。改已交草稿先用 read_delivery 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+  @target_help "本次未交稿，尚缺正文目标依据。写新章使用 create，按明确章序或实际相邻位置定位；位置不确定可先查 chapters。改已交草稿先用 read_delivery 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
 
   @doc "只有原章写作缺底稿时才指向该章。未采纳稿和内部试稿有各自的读取入口。"
+  def target_help(_, _, %{"stale" => true}),
+    do: %{"summary" => "拟写目标依据失效，请用 chapters 的显式拟写位置查询重新核定目标，不能改投其他章。"}
+
   def target_help(%{"mode" => mode}, _, _)
       when mode in ~w(revise_candidate_segments replace_candidate retitle_candidate reuse_draft) or
              mode == @selection_mode,
@@ -487,6 +539,8 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
+  defp missing_chapter(_request, %{"stale" => true}), do: nil
+
   defp missing_chapter(request, target) do
     with id when is_binary(id) <- selected_chapter(target),
          current =
@@ -514,7 +568,7 @@ defmodule NovelApplication.ProseInput do
 
         cond do
           mode not in (properties["mode"]["enum"] || []) ->
-            {:error, :prose_mode_unavailable, "本次没有此正文操作。新章先查完整 structure，改写先查相应原稿。"}
+            {:error, :prose_mode_unavailable, "本次没有此正文操作。写新章按真实章序或相邻位置选择，改写先查相应原稿。"}
 
           mode == "create" and is_map(target) and
               not Enum.any?(
@@ -558,23 +612,71 @@ defmodule NovelApplication.ProseInput do
   defp string(description),
     do: %{"type" => "string", "minLength" => 1, "description" => description}
 
-  def creation_target_schema(targets) do
+  def creation_target_schema(targets, purpose \\ :prose) do
     variants =
-      for {kind, fields} <- targets do
-        optional = ProseCreation.optional_target_fields(kind)
-        properties = Map.new(fields ++ optional, &{&1, %{"type" => "string", "minLength" => 1}})
+      Enum.flat_map(targets, fn {kind, fields} ->
+        if kind == "chapter_seq" do
+          [ordinal_target_schema()]
+        else
+          optional =
+            if purpose == :prose, do: ProseCreation.optional_target_fields(kind), else: []
 
-        object(Map.put(properties, "kind", %{"type" => "string", "enum" => [kind]}), [
-          "kind" | fields
-        ])
-      end
+          properties = Map.new(fields ++ optional, &{&1, %{"type" => "string", "minLength" => 1}})
+
+          primary =
+            object(Map.put(properties, "kind", %{"type" => "string", "enum" => [kind]}), [
+              "kind" | fields
+            ])
+
+          case kind do
+            "after_chapter" ->
+              [primary, relative_ordinal_schema(kind, ~w(after_chapter_seq), optional)]
+
+            "between_chapters" ->
+              [
+                primary,
+                relative_ordinal_schema(kind, ~w(after_chapter_seq before_chapter_seq), optional)
+              ]
+
+            _ ->
+              [primary]
+          end
+        end
+      end)
 
     %{"type" => "object", "anyOf" => variants}
   end
 
-  def validate_proposal(%{"mode" => "create"} = args) do
-    with :ok <- validate_input(args),
-         do: NovelDomain.ProseCreation.validate_target(args["target"])
+  defp relative_ordinal_schema(kind, numbers, optional) do
+    properties =
+      Map.new(numbers, &{&1, %{"type" => "integer", "minimum" => 1}})
+      |> Map.merge(
+        Map.new(["chapter_title" | optional], &{&1, %{"type" => "string", "minLength" => 1}})
+      )
+      |> Map.put("kind", %{"type" => "string", "enum" => [kind]})
+
+    object(properties, ["kind", "chapter_title" | numbers])
+  end
+
+  @doc "Chapter ordinal is a selector only. The application resolves actual identity."
+  def ordinal_target_schema do
+    object(
+      %{
+        "kind" => %{"type" => "string", "enum" => ["chapter_seq"]},
+        "chapter_seq" => %{"type" => "integer", "minimum" => 1},
+        "chapter_title" => string("拟写的新章名，不能用标题作为实际身份。"),
+        "volume_title" => string("空书开篇时明确首卷名称。")
+      },
+      ~w(kind chapter_seq chapter_title)
+    )
+  end
+
+  def validate_proposal(%{"mode" => "create", "target" => %{} = target} = args) do
+    with :ok <- validate_input(args) do
+      if is_integer(ProseCreation.expected_chapter_seq(target)),
+        do: :ok,
+        else: ProseCreation.validate_target(target)
+    end
   end
 
   def validate_proposal(args), do: validate_input(args)

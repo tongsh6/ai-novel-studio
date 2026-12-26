@@ -18,6 +18,7 @@ import {
   exportWork,
 } from "../socket";
 import { WORKBENCH } from "../copy";
+import { AgentRunStateSchema } from "../schemas";
 import {
   applyAgentRuntimeFrame,
   currentCreationTarget,
@@ -728,6 +729,20 @@ describe("创作控制的作者反馈", () => {
     expect(currentCreationTarget(view?.state ?? null, "w1", "s1")).toEqual(target);
     expect(currentCreationTarget(view?.state ?? null, "w2", "s1")).toBeNull();
     expect(currentCreationTarget(view?.state ?? null, "w1", "s2")).toBeNull();
+    const prospective = { goal_version: 1, position_label: "第27章", title: "灰墙巷" };
+    const prospectiveState = AgentRunStateSchema.parse({
+      ...state,
+      goal: { text: "写新章", version: 1, target: prospective },
+    });
+    expect(currentCreationTarget(prospectiveState, "w1", "s1")).toEqual(prospective);
+    expect(
+      WORKBENCH.creationPositionHint(prospectiveState.goal.target?.relative_position),
+    ).toBeNull();
+    const stale = AgentRunStateSchema.parse({
+      ...prospectiveState,
+      goal: { ...prospectiveState.goal, target: { ...prospective, stale: true } },
+    });
+    expect(currentCreationTarget(stale, "w1", "s1")?.stale).toBe(true);
     const steered = applyAgentRuntimeFrame(view, {
       kind: "state",
       state: { ...state, state_sequence: 2, goal: { ...state.goal, version: 2 } },

@@ -1078,9 +1078,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert snapshot.main_outline == %{}
   end
 
-  test "章级交稿入口先查真实目录，不提前提供底层结构变更工具", %{work: work} do
+  test "章级交稿直接核定合法新章位置，取材前章不改变原章，独立结构编辑仍需实际目录", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.AdoptionRepository
+
+    original = "船抵渡口。"
+
+    assert {:ok, %{"chapter_id" => first}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", original))
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
@@ -1089,12 +1094,12 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       cond do
         "chapter" in ids ->
-          {:ok, %{content: "第一章已交稿。", tool_calls: []}}
+          {:ok, %{content: "第二章已交稿。", tool_calls: []}}
 
-        "directory" in ids ->
+        "material" in ids ->
           assert "propose_prose" in names
-          assert "propose_structure" in names
-          assert Map.has_key?(outline.input_schema["properties"], "structure")
+          refute "propose_structure" in names
+          refute Map.has_key?(outline.input_schema["properties"], "structure")
 
           {:ok,
            %{
@@ -1104,34 +1109,42 @@ defmodule NovelApplication.AuthoringAgentTest do
                  id: "chapter",
                  name: "propose_prose",
                  arguments:
-                   initial_prose_args(work.id, "渡口", "潮水落了。")
+                   initial_prose_args(work.id, "灰墙巷", "她自己走进巷子。")
+                   |> Map.put("target", %{
+                     "kind" => "chapter_seq",
+                     "chapter_seq" => 2,
+                     "chapter_title" => "灰墙巷"
+                   })
                    |> Map.put("request_confirmation", false)
                }
              ]
            }}
 
         true ->
-          refute "propose_prose" in names
+          assert "propose_prose" in names
           refute "propose_structure" in names
-          refute Map.has_key?(outline.input_schema["properties"], "structure")
 
           {:ok,
            %{
              content: "",
              tool_calls: [
-               %{id: "directory", name: "read_archive", arguments: %{"facet" => "structure"}}
+               %{id: "material", name: "read_chapter", arguments: %{"chapter_id" => first}}
              ]
            }}
       end
     end)
 
-    assert {:ok, run} = run_turn(%{work_id: work.id, text: "写好第一章，先给我看。"})
+    assert {:ok, run} = run_turn(%{work_id: work.id, text: "写好第二章，先给我看，第一章别动。"})
     await_idle({work.id, run.session_id})
 
-    assert [%{"artifact_type" => "prose_fragment"}] =
-             AdoptionRepository.delivery_history(work.id).deliveries
+    assert [%{"artifact_type" => "prose_fragment", "payload" => candidate}] =
+             Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
 
-    assert ReadingProjectionService.chapter_directory(work.id) == []
+    assert candidate["chapter_seq"] == 2 and candidate["chapter_title"] == "灰墙巷"
+    refute candidate["chapter_id"] == first
+    assert candidate["body"] == "她自己走进巷子。"
+    assert [%{id: ^first}] = ReadingProjectionService.chapter_directory(work.id)
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == original
   end
 
   test "a corrected operation continues after deterministic rejection feedback",
@@ -5985,7 +5998,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       calls =
         case step do
           1 ->
-            refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+            prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+            assert prose.input_schema["properties"]["mode"]["enum"] == ["create"]
             assert Enum.any?(ir.tools, &(&1.name == "read_archive"))
 
             [
@@ -8815,41 +8829,29 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert observation.content["chapter_id"] == chapter_id
           spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
           props = spec.input_schema["properties"]
-          assert props["mode"]["enum"] == ~w(append replace_scope replace_segments)
-          refute Map.has_key?(props, "target")
-          refute Jason.encode!(spec.input_schema) =~ "after_chapter"
+          assert props["mode"]["enum"] == ~w(create append replace_scope replace_segments)
+          assert Map.has_key?(props, "target")
 
+          # Application admits chapter creation as a business capability but does not skip known chapter positions.
           attempted = %{
             "mode" => "create",
             "body" => "下一章。",
             "used_materials" => [],
             "purpose" => "deliver",
-            "request_confirmation" => true,
-            "after_answer" => "continue",
-            "target" => %{
-              "kind" => "after_chapter",
-              "after_chapter_ref" => "chapter:" <> chapter_id,
-              "chapter_title" => "回声",
-              "scene_title" => "归途"
-            }
+            "request_confirmation" => false,
+            "target" => %{"kind" => "chapter_seq", "chapter_seq" => 3, "chapter_title" => "回声"}
           }
 
-          call = %{name: "propose_prose", arguments: attempted, call_id: "undeclared"}
-          rejected_call = NovelApplication.AgentTools.rejected_calls(ir, [call])["undeclared"]
-
-          assert [%{"expected" => ~w(append replace_scope replace_segments)}] =
-                   Enum.filter(
-                     rejected_call.observation.content["errors"],
-                     &(&1["path"] == ["mode"])
-                   )
+          call = %{name: "propose_prose", arguments: attempted, call_id: "wrong-position"}
+          assert NovelApplication.AgentTools.rejected_calls(ir, [call]) == %{}
 
           rejected =
-            NovelApplication.AgentTools.execute("propose_prose", attempted, "undeclared", %{
+            NovelApplication.AgentTools.execute("propose_prose", attempted, "wrong-position", %{
               work_id: work.id,
               actual_request: ir
             })
 
-          assert rejected.observation.content["error_code"] == "prose_mode_unavailable"
+          assert rejected.observation.content["error_code"] == "chapter_position_changed"
 
           assert is_nil(rejected.artifact) and is_nil(rejected.question) and
                    is_nil(rejected[:wait])
@@ -8891,7 +8893,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                    &(&1.call_id == "discuss" and &1.content["chapter_id"] == chapter_id)
                  )
 
-          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+          prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+          assert prose.input_schema["properties"]["mode"]["enum"] == ["create"]
           assert Enum.any?(ir.tools, &(&1.name == "read_chapter"))
 
           {:ok,

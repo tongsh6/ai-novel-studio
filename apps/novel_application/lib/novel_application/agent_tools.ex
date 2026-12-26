@@ -42,7 +42,7 @@ defmodule NovelApplication.AgentTools do
   @decision_facet NovelDomain.WorkDecision.facet()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @correction_tool NovelApplication.CharacterPassageCorrection.tool()
-  @archive_version "read_archive/v12"
+  @archive_version "read_archive/v13"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
@@ -67,7 +67,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。交付新正文前先完整读 structure 定位，空书也要读，随后可用 propose_prose 随稿准备目录，无须另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，与交稿记录分开。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；明确拟写位置时 chapters 可带 for_operation=propose_prose，明确章号带 expected_chapter_seq。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。later 是作者明确留到稍后决定的问题，未解决前不能当成事实。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号从 decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。decisions 为本书当前有效的作者取舍，含没有小传的人物和留白，与交稿记录分开。question 是当时的问题，只帮助理解 statement 所指。按作者原话保留条件和否定，不能把题面当成已同意的全部安排或正式大纲。可按 target_ref 查具体决定或关联的有效取舍。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。稍后决定在 later 按原题查，material_refs 指向该题的原稿。查历史交付用 read_delivery 的 query 按需定位或 candidate_ref 读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -101,7 +101,7 @@ defmodule NovelApplication.AgentTools do
                 "for_operation" => %{
                   "type" => "string",
                   "enum" => ["propose_prose"],
-                  "description" => "仅定点绑定已有章或章位。读目录新增卷章用 facet=structure，不带该字段。"
+                  "description" => "显式定位已有章或章位；与 chapter_target 的拟写位置查询分开。"
                 },
                 "expected_chapter_seq" => %{
                   "type" => "integer",
@@ -110,6 +110,22 @@ defmodule NovelApplication.AgentTools do
                 }
               },
               "required" => ~w(facet target_ref for_operation),
+              "additionalProperties" => false
+            },
+            %{
+              "properties" => %{
+                "facet" => %{"enum" => ["chapters"]},
+                "for_operation" => %{"enum" => ["propose_prose"]},
+                "chapter_target" =>
+                  ProseInput.creation_target_schema(
+                    Enum.reject(
+                      NovelDomain.ProseCreation.target_fields(),
+                      &(elem(&1, 0) in ~w(empty_chapter existing_scene reserved_chapter))
+                    ) ++
+                      [{"chapter_seq", ~w(chapter_seq chapter_title)}]
+                  )
+              },
+              "required" => ~w(facet for_operation chapter_target),
               "additionalProperties" => false
             }
           ]
@@ -294,6 +310,21 @@ defmodule NovelApplication.AgentTools do
           } <- calls,
           not Map.has_key?(rejected, id),
           do: ref
+
+    pending_placement =
+      Enum.any?(calls, fn
+        %{
+          name: "read_archive",
+          call_id: id,
+          arguments: %{"for_operation" => "propose_prose", "chapter_target" => %{}}
+        } ->
+          not Map.has_key?(rejected, id)
+
+        _ ->
+          false
+      end)
+
+    refs = if pending_placement, do: ["本批拟写位置尚未返回" | refs], else: refs
 
     errors =
       Enum.reduce(calls, rejected, fn
@@ -799,6 +830,61 @@ defmodule NovelApplication.AgentTools do
 
   defp declared_version?(_, _, _), do: false
 
+  defp exec_read_archive(
+         work_id,
+         %{"facet" => "chapters", "for_operation" => "propose_prose", "chapter_target" => target} =
+           args,
+         call_id,
+         context
+       )
+       when map_size(args) == 3 do
+    case NovelApplication.ProseCreationTool.select_position(
+           work_id,
+           target,
+           context[:actual_request],
+           call_id
+         ) do
+      {:existing, ref} ->
+        selection = %{
+          "facet" => "chapters",
+          "target_ref" => ref,
+          "for_operation" => "propose_prose"
+        }
+
+        selection =
+          if target["kind"] == "chapter_seq",
+            do: Map.put(selection, "expected_chapter_seq", target["chapter_seq"]),
+            else: selection
+
+        exec_read_archive(work_id, selection, call_id, context)
+
+      {:ok, position} ->
+        %{
+          observation: %{
+            call_id: call_id,
+            status: "ok",
+            source_refs: [],
+            versions:
+              Observation.version_binding(
+                call_id,
+                NovelApplication.MaterialPage.version(position)
+              ),
+            content: %{
+              "material_kind" => "chapter_position_target",
+              "creation_target" => position,
+              "summary" => "已核定拟写位置，尚未创建章或交稿。可按此位置用 propose_prose 交独立新章；其他章仍可取材。"
+            }
+          },
+          artifact: nil,
+          question: nil
+        }
+
+      {:error, reason} ->
+        {message, code} = ProseTool.error_feedback(reason)
+        error_result(call_id, "拟写位置未成立。#{message}", code)
+    end
+  end
+
   defp exec_read_archive(work_id, args, call_id, context) do
     facet = args["facet"]
     offset = parse_non_neg_int(args["offset"], 0)
@@ -811,7 +897,7 @@ defmodule NovelApplication.AgentTools do
       {:error, :invalid_archive_position} ->
         error_result(
           call_id,
-          "未读取。for_operation 和 expected_chapter_seq 仅用于 chapters 定点核对已有章位。新建卷章请只传 {\"facet\":\"structure\"} 读取目录，再用 create。append 只会改动旧章。",
+          "未读取。for_operation 可用于 chapters 的已有章位定点定位或 chapter_target 拟写位置查询。另写新章用 create，append 只会改动旧章。",
           :invalid_archive_position
         )
 
@@ -961,33 +1047,18 @@ defmodule NovelApplication.AgentTools do
        when not is_map_key(args, "for_operation"), do: {:ok, nil}
 
   defp creation_target(
-         %{facet: "chapters", target_ref: ref, status: "ok", facts: [%{"data" => position}]} =
-           page,
+         page,
          %{"for_operation" => "propose_prose"} = args,
          %RequestIR{} = request,
          call_id
-       )
-       when is_binary(ref) do
-    goal = request.run[:goal] || %{}
-    expected = args["expected_chapter_seq"]
-
-    if page.work_id == request.run[:work_id] and is_integer(goal["version"]) and
-         is_binary(goal["source_ref"]) and is_map(position["position_basis"]) and
-         (is_nil(expected) or
-            (position["chapter_seq_complete"] and position["chapter_seq"] == expected)) do
-      {:ok,
-       %{
-         "observation_ref" => "observation:" <> call_id,
-         "goal_version" => goal["version"],
-         "goal_source_ref" => goal["source_ref"],
-         "position_label" => position["position_label"],
-         "title" => position["title"],
-         "basis" => Map.put(position["position_basis"], "expected_chapter_seq", expected)
-       }}
-    else
-      {:error, :prose_position_stale}
-    end
-  end
+       ),
+       do:
+         NovelApplication.ProseCreationTool.existing_position_target(
+           page,
+           args["expected_chapter_seq"],
+           request,
+           call_id
+         )
 
   defp creation_target(_, _, _, _), do: {:error, :structure_target_unavailable}
 
@@ -1402,7 +1473,7 @@ defmodule NovelApplication.AgentTools do
                     "「#{title}」的排版预览已交付，尚未写入正文。若需要作者正式决定，请通过统一问答或明确原话办理。"
 
                   artifact_type == "prose_fragment" and is_nil(source) ->
-                    "正文「#{title}」已交付供作者阅读，尚未写入作品，也未登记确认题。此稿为 artifact:#{artifact_id}。作者能直接阅读这一版，通常无需在聊天重抄。此回执只证明实际交稿，可说明已提交的修改；若要断言合成后某处原文或文意已核对，用 read_delivery 读取本次新原件，不以修改参数或旧稿代替。如果本次只要求交稿、读稿或继续修改，交稿已完成，无需追加确认问题。只有当前委托仍明确需要作者决定是否写入时，才用 ask_author 引用此稿，不重交。"
+                    "正文「#{title}」已交付供作者阅读，尚未写入作品，也未登记确认题。此稿为 artifact:#{artifact_id}。作者能直接阅读这一版，通常无需在聊天重抄。此回执只证明实际交稿，可说明已提交的修改；若要断言合成后某处原文或文意已核对，用 read_delivery 读取本次新原件，不以修改参数或旧稿代替。只有实际稿件位置及操作与本次委托一致时，才说明该项交稿完成；单纯交稿、读稿或继续修改无需追加确认问题。只有当前委托仍明确需要作者决定是否写入时，才用 ask_author 引用此稿，不重交。"
 
                   true ->
                     "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要让作者寻找其它按钮。原件按需回读。"

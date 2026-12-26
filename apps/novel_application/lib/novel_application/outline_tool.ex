@@ -89,18 +89,19 @@ defmodule NovelApplication.OutlineTool do
   def working_spec do
     %{
       name: "prepare_chapter_work",
-      schema_version: "prepare_chapter_work/v1",
+      schema_version: "prepare_chapter_work/v2",
       description:
-        "按需为一整章组织目标、冲突、情绪与相互承接的文学场景。先读实际 structure 以定位新章；已有章按实际 read_chapter 定位。直接填写 target、design 和 used_materials（未采用已读材料填 []）。不创建卷章场，不产生正式交付，不改变正式大纲。成功回执的 working_design_ref 可用于同一章 propose_prose 随稿保留工作设计；直接交稿也合法。与正式大纲提案分开。",
+        "按需为一整章组织目标、冲突、情绪与相互承接的文学场景。新章可按明确章序或实际相邻位置定位，应用核定；已有章按实际 read_chapter 取得底稿。直接填写 target、design 和 used_materials（未采用已读材料填 []）。不创建卷章场，不产生正式交付，不改变正式大纲。成功回执的 working_design_ref 可用于同一章 propose_prose 随稿保留工作设计；直接交稿也合法。与正式大纲提案分开。",
       input_schema: working_schema()
     }
   end
 
   defp working_schema do
     targets =
-      for {kind, fields} <- ProseCreation.chapter_target_fields() do
-        object(Map.put(Map.new(fields, &{&1, string()}), "kind", enum([kind])), ["kind" | fields])
-      end
+      NovelApplication.ProseInput.creation_target_schema(
+        ProseCreation.chapter_target_fields() ++ [{"chapter_seq", ~w(chapter_seq chapter_title)}],
+        :working
+      )["anyOf"]
 
     design =
       text_fields(Outline.fields(:chapter) ++ ["summary"])
@@ -127,7 +128,7 @@ defmodule NovelApplication.OutlineTool do
         actual_request: %RequestIR{} = request
       })
       when map_size(input) == 3 do
-    with {:ok, value} <- ChapterWork.prepare(work, input, request) do
+    with {:ok, value, position} <- ChapterWork.prepare(work, input, request, call_id) do
       ref = Observation.identity(%{type: "observation", call_id: call_id})
 
       {:ok,
@@ -137,7 +138,7 @@ defmodule NovelApplication.OutlineTool do
          source_refs: [],
          versions: Observation.version_binding(call_id, MaterialPage.version(value)),
          content:
-           Map.merge(value, %{
+           Map.merge(Map.merge(value, position), %{
              "material_kind" => "chapter_working_design",
              "working_design_ref" => ref,
              "summary" =>

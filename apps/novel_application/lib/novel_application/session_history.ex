@@ -320,18 +320,29 @@ defmodule NovelApplication.SessionHistory do
 
     case newest do
       {ref, target} ->
-        with %{content: %{"facts" => [%{"data" => %{"relative_position" => %{} = facts}}]}} <-
-               Enum.find(RequestIR.Observation.usable_observations(selected), fn obs ->
-                 RequestIR.Observation.identity(obs) == ref and
-                   obs.content["creation_target"] == target
-               end) do
-          Map.put(target, "relative_position", facts)
-        else
-          _ -> nil
+        case Enum.find(RequestIR.Observation.usable_observations(selected), fn obs ->
+               RequestIR.Observation.identity(obs) == ref and
+                 obs.content["creation_target"] == target
+             end) do
+          %{content: %{"facts" => [%{"data" => %{"relative_position" => %{} = facts}}]}} ->
+            Map.put(target, "relative_position", facts)
+
+          %{content: %{"creation_target" => %{"chapter_target" => %{}}}} ->
+            target
+
+          _ ->
+            Map.put(target, "stale", true)
         end
 
       nil ->
-        nil
+        case goal["target"] do
+          %{"goal_version" => version, "goal_source_ref" => ref} = target ->
+            if version == goal["version"] and ref == goal["source_ref"],
+              do: Map.put(target, "stale", true)
+
+          _ ->
+            nil
+        end
     end
   end
 

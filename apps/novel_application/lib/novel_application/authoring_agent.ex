@@ -1643,7 +1643,8 @@ defmodule NovelApplication.AuthoringAgent do
       goal: %{
         text: state.goal_text,
         version: state.goal_version,
-        source_ref: state.goal_source_ref
+        source_ref: state.goal_source_ref,
+        target: state.creation_target
       }
     }
   end

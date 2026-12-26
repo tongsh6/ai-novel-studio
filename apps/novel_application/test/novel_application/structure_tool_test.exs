@@ -206,7 +206,7 @@ defmodule NovelApplication.StructureToolTest do
         run: %{
           run_id: "structure-run",
           work_id: Keyword.get(opts, :work_id, state.work_id),
-          goal: %{text: "结构调整"}
+          goal: Keyword.get(opts, :goal, %{text: "结构调整"})
         },
         system: RequestIR.system_envelope("按真实结构操作"),
         messages: [
@@ -238,6 +238,188 @@ defmodule NovelApplication.StructureToolTest do
     %{"kind" => "opening", "volume_title" => "夜航", "chapter_title" => "空票", "scene_title" => "船头"}
   end
 
+  test "chapter-level creation resolves chapter 27 without reading all underlying structure and retains the real transaction basis" do
+    {:ok, opening} = single(blank = blank(), open_book())
+    {:ok, %{next: state}} = StructureProposal.replay(blank, opening["structure"])
+    [volume] = state.volumes
+
+    state =
+      Enum.reduce(2..26, state, fn seq, acc ->
+        c = row(acc, "章#{seq}")
+        sc = row(acc, "场#{seq}")
+        cs = slot(:chapter)
+        ss = slot(:scene)
+
+        apply!(acc, [
+          {:reserve, cs, {:volume, volume.id}, :last},
+          {:create_attach, cs, c},
+          {:reserve, ss, {:chapter, c.id}, :first},
+          {:create_attach, ss, sc}
+        ])
+      end)
+
+    goal = %{text: "写第27章，前26章不动", source_ref: "author_input:next", version: 1}
+    actual = request(state, nil, returned: 1, goal: goal)
+    assert [spec] = NovelApplication.ProseInput.supply(actual, [])
+    assert spec.input_schema["properties"]["mode"]["enum"] == ["create"]
+
+    assert Enum.any?(
+             spec.input_schema["properties"]["target"]["anyOf"],
+             &(&1["properties"]["kind"]["enum"] == ["chapter_seq"])
+           )
+
+    target = %{"kind" => "chapter_seq", "chapter_seq" => 27, "chapter_title" => "灰墙巷"}
+    args = %{"mode" => "create", "target" => target, "body" => "她独自走向渡口。"}
+
+    wire_args =
+      Map.merge(args, %{
+        "purpose" => "deliver",
+        "request_confirmation" => false,
+        "used_materials" => []
+      })
+
+    wire_call = %{name: "propose_prose", call_id: "direct-new-chapter", arguments: wire_args}
+    assert AgentTools.rejected_calls(%{actual | tools: [spec]}, [wire_call]) == %{}
+
+    assert {:ok, delivered, nil} =
+             NovelApplication.ProseInput.delivery(wire_args, %{actual | tools: [spec]})
+
+    assert delivered == Map.put(args, "used_materials", [])
+
+    assert {:ok, payload} =
+             NovelApplication.ProseCreationTool.prepare_snapshot(state, args, actual)
+
+    assert payload["chapter_seq"] == 27 and payload["expected_chapter_seq"] == 27
+    assert payload["chapter_target"]["kind"] == "after_chapter"
+    assert length(state.chapters) == 26
+    assert NovelDomain.ProseCreation.qualified_plan?(payload)
+    refute StructureProposal.qualified_candidate?(payload["structure"])
+    assert StructureProposal.qualified_candidate?(payload["structure"], :prose_creation)
+    assert Enum.all?(payload["structure"]["basis"], &(not Map.has_key?(&1, "observation_refs")))
+
+    assert {:ok, %{next: after_write}} = StructureProposal.replay(state, payload["structure"])
+    assert :ok = NovelDomain.ProseCreation.verify_target(after_write, payload)
+    assert length(after_write.chapters) == 27
+    assert Enum.all?(state.chapters, &(&1 in after_write.chapters))
+    assert Enum.all?(state.scenes, &(&1 in after_write.scenes))
+
+    assert {:error, :structure_basis_stale} =
+             StructureProposal.replay(after_write, payload["structure"])
+
+    assert {:error, :chapter_position_changed} =
+             NovelApplication.ProseCreationTool.prepare_snapshot(
+               state,
+               put_in(args["target"]["chapter_seq"], 28),
+               actual
+             )
+
+    assert {:ok, position} =
+             NovelApplication.ProseCreationTool.select_position_snapshot(
+               state,
+               target,
+               actual,
+               "next-position"
+             )
+
+    assert position["position_label"] == "第27章"
+
+    assert position["chapter_target"] ==
+             NovelDomain.ProseCreation.chapter_target_identity(payload["chapter_target"])
+
+    selection_args = %{
+      "facet" => "chapters",
+      "for_operation" => "propose_prose",
+      "chapter_target" => target
+    }
+
+    observed =
+      RequestIR.Observation.block("next-position", %{
+        status: "ok",
+        source_refs: [],
+        versions: Observation.version_binding("next-position", "v"),
+        content: %{
+          "material_kind" => "chapter_position_target",
+          "creation_target" => position,
+          "summary" => "已核定拟写第27章，未交稿。"
+        }
+      })
+
+    messages =
+      actual.messages ++
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(
+              "read_archive",
+              selection_args,
+              "next-position",
+              "read_archive/v13"
+            )
+          ]),
+          RequestIR.message(:tool, :tool_result, [observed])
+        ]
+
+    source = %{
+      actual
+      | supply: nil,
+        messages: RequestIR.MessageCoverage.annotate(messages, actual.run)
+    }
+
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
+    assert NovelApplication.SessionHistory.supplied_creation_target(source, selected) == position
+    assert {:ok, _} = NovelApplication.ProseTool.bind_prose_position(payload, selected)
+    wrong = %{"mode" => "append", "chapter_id" => opening["chapter_id"]}
+
+    assert {:error, {:prose_target_conflict, _}} =
+             NovelApplication.ProseTool.bind_prose_position(wrong, selected)
+
+    wrong_work = request(state, nil, returned: 1, goal: goal, work_id: ID.uuid())
+
+    assert {:error, _} =
+             NovelApplication.ProseCreationTool.prepare_snapshot(state, args, wrong_work)
+  end
+
+  test "chapter ordinals locate existing empty positions and explicit relative insertions without changing their identity" do
+    x = fixture()
+    target = %{"kind" => "chapter_seq", "chapter_seq" => 1, "chapter_title" => "既有空位"}
+    assert {:ok, resolved} = NovelDomain.ProseCreation.resolve_chapter_target(x.state, target)
+    assert resolved["slot_ref"] == wire(x.a)
+    assert resolved["kind"] == "chapter_slot"
+
+    goal = %{text: "填空位", source_ref: "author_input:fill", version: 1}
+    opts = [returned: 1, goal: goal]
+    assert {:ok, first} = single(x.state, target, opts)
+    assert {:ok, %{next: state}} = StructureProposal.replay(x.state, first["structure"])
+    target2 = %{target | "chapter_seq" => 2, "chapter_title" => "第二章"}
+    assert {:ok, second} = single(state, target2, opts)
+    assert {:ok, %{next: state}} = StructureProposal.replay(state, second["structure"])
+
+    insertion = %{
+      "kind" => "between_chapters",
+      "after_chapter_seq" => 1,
+      "before_chapter_seq" => 2,
+      "chapter_title" => "插章"
+    }
+
+    assert {:ok, inserted} = single(state, insertion, opts)
+    assert inserted["expected_chapter_seq"] == 2
+    assert inserted["before_chapter_ref"] == "chapter:" <> second["chapter_id"]
+    assert {:ok, %{next: inserted_state}} = StructureProposal.replay(state, inserted["structure"])
+    assert :ok = NovelDomain.ProseCreation.verify_target(inserted_state, inserted)
+
+    assert {:ok, %{volumes: [%{children: chapters}]}} =
+             WorkStructure.slot_directory(inserted_state)
+
+    assert Enum.map(chapters, & &1.object_ref) ==
+             Enum.map([first, inserted, second], &{:chapter, &1["chapter_id"]})
+
+    assert {:error, :chapter_position_changed} =
+             single(
+               state,
+               %{"kind" => "after_chapter", "after_chapter_seq" => 1, "chapter_title" => "非显式插章"},
+               opts
+             )
+  end
+
   test "正文工具只声明完整定位的章节位置，拒绝伪造的目标种类" do
     s = blank()
     {:ok, first} = single(s, open_book())
@@ -248,10 +430,15 @@ defmodule NovelApplication.StructureToolTest do
     props = spec.input_schema["properties"]
     assert props["mode"]["enum"] == ["create"]
 
-    assert Enum.map(props["target"]["anyOf"], & &1["properties"]["kind"]["enum"]) == [
+    assert Enum.uniq(Enum.map(props["target"]["anyOf"], & &1["properties"]["kind"]["enum"])) == [
              ["after_chapter"],
              ["after_volume"]
            ]
+
+    assert Enum.any?(
+             props["target"]["anyOf"],
+             &Map.has_key?(&1["properties"], "after_chapter_seq")
+           )
 
     args = %{
       "mode" => "create",
@@ -849,7 +1036,7 @@ defmodule NovelApplication.StructureToolTest do
     assert Enum.count(AgentTools.specs(), &(&1.name == "propose_structure")) == 1
 
     assert %{
-             schema_version: "read_archive/v12",
+             schema_version: "read_archive/v13",
              input_schema: %{"properties" => %{"facet" => %{"enum" => facets}}}
            } =
              Enum.find(AgentTools.specs(), &(&1.name == "read_archive"))

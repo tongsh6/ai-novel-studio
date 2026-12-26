@@ -342,15 +342,18 @@ export const AgentRunStateSchema = z.object({
         position_label: z.string(),
         title: z.string(),
         goal_version: z.number().int().positive(),
-        relative_position: z.object({
-          prior_empty: z.number().int().nonnegative(),
-          prior_unwritten: z.number().int().nonnegative(),
-          following_with_prose: z.number().int().nonnegative(),
-          unknown_volumes_before: z.number().int().nonnegative(),
-          unknown_volumes_after: z.number().int().nonnegative(),
-          nearest_prior_prose: z.object({ position_label: z.string() }).nullable(),
-          nearest_following_prose: z.object({ position_label: z.string() }).nullable(),
-        }),
+        stale: z.boolean().optional(),
+        relative_position: z
+          .object({
+            prior_empty: z.number().int().nonnegative(),
+            prior_unwritten: z.number().int().nonnegative(),
+            following_with_prose: z.number().int().nonnegative(),
+            unknown_volumes_before: z.number().int().nonnegative(),
+            unknown_volumes_after: z.number().int().nonnegative(),
+            nearest_prior_prose: z.object({ position_label: z.string() }).nullable(),
+            nearest_following_prose: z.object({ position_label: z.string() }).nullable(),
+          })
+          .optional(),
       })
       .nullable()
       .optional(),

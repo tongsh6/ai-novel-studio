@@ -172,6 +172,7 @@ export const WORKBENCH = {
 
   creationTargetLabel: (target: string) => `拟写：${target}`,
   creationPositionHint: (position: CreationTarget["relative_position"]): string | null => {
+    if (!position) return null;
     const {
       prior_empty,
       prior_unwritten,

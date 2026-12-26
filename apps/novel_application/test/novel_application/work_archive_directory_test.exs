@@ -310,9 +310,12 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
       )
 
     assert {:ok, _, revoked} = RequestIR.Transcript.extend_supply(source, revoke)
-    assert SessionHistory.supplied_creation_target(source, revoked) == nil
+    assert %{"stale" => true} = SessionHistory.supplied_creation_target(source, revoked)
 
-    assert {:ok, ^payload} = NovelApplication.ProseTool.bind_prose_position(payload, revoked)
+    revoked_with_target = put_in(revoked.run.goal["target"], supplied_target)
+
+    assert {:error, :prose_target_stale} =
+             NovelApplication.ProseTool.bind_prose_position(payload, revoked_with_target)
 
     assert {:error, {:prose_position_required, _}} =
              NovelApplication.ProseTool.qualify_position_context(snapshot, payload, revoked)

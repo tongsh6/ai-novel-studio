@@ -16,7 +16,7 @@ defmodule NovelCommon.RequestIR do
   alias NovelCommon.RequestIR.SystemEnvelope
 
   @run_fields ~w(run_id work_id session_id parent_turn_ref profile_ref goal operation_kind)a
-  @goal_fields ~w(text source_ref version)a
+  @goal_fields ~w(text source_ref version target)a
 
   @required_capabilities [
     :native_multi_turn,

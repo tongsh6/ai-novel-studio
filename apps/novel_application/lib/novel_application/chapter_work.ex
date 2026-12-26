@@ -12,8 +12,7 @@ defmodule NovelApplication.ChapterWork do
     CreativeMaterialBasis,
     MaterialPage,
     ProseCreationTool,
-    ReadingProjectionService,
-    StructureTool
+    ReadingProjectionService
   }
 
   alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkStructureRepo}
@@ -22,15 +21,30 @@ defmodule NovelApplication.ChapterWork do
   def prepare(
         work,
         %{"target" => target, "design" => raw, "used_materials" => selected} = input,
-        %RequestIR{} = request
+        %RequestIR{} = request,
+        call_id
       ) do
     with true <- request.run[:work_id] == work || {:error, :invalid_creation_target},
          true <- map_size(input) == 3 || {:error, :invalid_outline_structure},
+         {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
+         {:ok, target} <- ProseCreation.resolve_chapter_target(snapshot, target),
          :ok <- ProseCreation.validate_chapter_target(target),
-         :ok <- working_target(work, target, request),
+         :ok <- working_target(snapshot, target, request),
          {:ok, design} <- Outline.working_chapter_design(raw),
          {:ok, basis} <- CreativeMaterialBasis.bind_used(work, request, selected),
          :ok <- CreativeMaterialRepo.verify(work, basis) do
+      position =
+        case ProseCreationTool.select_position_snapshot(
+               snapshot,
+               input["target"],
+               request,
+               call_id
+             ) do
+          {:ok, selected} -> %{"creation_target" => selected}
+          {:existing, ref} -> existing_selection(work, ref, input["target"], request, call_id)
+          _ -> %{}
+        end
+
       {:ok,
        %{
          "target" => target,
@@ -38,13 +52,32 @@ defmodule NovelApplication.ChapterWork do
          "material_basis" => basis,
          "work_id" => work,
          "source_session_id" => request.run[:session_id]
-       }}
+       }, position}
     end
   end
 
-  def prepare(_, _, _), do: {:error, :invalid_outline_structure}
+  def prepare(_, _, _, _), do: {:error, :invalid_outline_structure}
 
-  defp working_target(work, %{"kind" => "chapter", "chapter_ref" => "chapter:" <> id}, request) do
+  defp existing_selection(work, ref, input, request, call_id) do
+    with {:ok, page} <- NovelApplication.WorkArchiveService.read(work, "chapters", 0, ref),
+         {:ok, selected} <-
+           ProseCreationTool.existing_position_target(
+             page,
+             ProseCreation.expected_chapter_seq(input),
+             request,
+             call_id
+           ) do
+      %{"creation_target" => selected, "facts" => page.facts}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp working_target(
+         %{work_id: work},
+         %{"kind" => "chapter", "chapter_ref" => "chapter:" <> id},
+         request
+       ) do
     with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work),
          true <-
            Enum.any?(Observation.usable_observations(request), fn obs ->
@@ -58,17 +91,20 @@ defmodule NovelApplication.ChapterWork do
     end
   end
 
-  defp working_target(work, %{"kind" => "reserved_chapter", "slot_ref" => slot}, request) do
+  defp working_target(
+         %{work_id: work},
+         %{"kind" => "reserved_chapter", "slot_ref" => slot},
+         request
+       ) do
     with {:ok, "artifact:" <> id} <- ProseCreationTool.reservation_for(request, slot),
          {:ok, _} <- AdoptionRepository.structure_candidate(work, id),
          do: :ok
   end
 
-  defp working_target(work, target, request) do
-    with {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
-         {:ok, %{"structure" => structure}} <-
+  defp working_target(snapshot, target, request) do
+    with {:ok, %{"structure" => structure}} <-
            ProseCreation.creation_input(snapshot, %{"target" => target}),
-         {:ok, %{payload: _}} <- StructureTool.prepare_snapshot(snapshot, structure, request) do
+         {:ok, %{payload: _}} <- ProseCreationTool.prepare_structure(snapshot, structure, request) do
       :ok
     else
       {:error, _} = error -> error
@@ -83,7 +119,7 @@ defmodule NovelApplication.ChapterWork do
       }) do
     target =
       case args["target"] do
-        %{} = t -> ProseCreation.chapter_target(t)
+        %{} = t -> plan["chapter_target"] || ProseCreation.chapter_target(t)
         _ -> %{"kind" => "chapter", "chapter_ref" => "chapter:" <> plan["chapter_id"]}
       end
 

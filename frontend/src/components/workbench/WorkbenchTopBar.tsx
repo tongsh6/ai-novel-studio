@@ -23,7 +23,7 @@ import styles from "./WorkbenchTopBar.module.css";
 export interface WorkbenchTopBarProps {
   works: WorkDto[];
   activeWork: WorkDto | null;
-  creationTarget: Pick<CreationTarget, "position_label" | "title"> | null;
+  creationTarget: Pick<CreationTarget, "position_label" | "title" | "stale"> | null;
   socketConnected: boolean;
   providerHealth: ProviderHealth | null;
   drawerOpen: boolean;
@@ -144,6 +144,7 @@ export function WorkbenchTopBar({
           >
             <span className={styles.coordinatePosition}>
               {WORKBENCH.creationTargetLabel(creationTarget.position_label)}
+              {creationTarget.stale ? "（需重新定位）" : ""}
             </span>
             <span className={styles.coordinateTitle}>{creationTarget.title}</span>
           </div>

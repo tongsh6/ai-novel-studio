@@ -995,25 +995,14 @@ defmodule NovelApplication.AdoptionServiceTest do
 
       case Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end) do
         1 ->
-          refute spec
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "work-design-structure",
-                 name: "read_archive",
-                 arguments: %{"facet" => "structure"}
-               }
-             ]
-           }}
-
-        2 ->
           assert spec
 
-          assert [%{"properties" => %{"kind" => %{"enum" => ["opening"]}}}] =
-                   spec.input_schema["properties"]["target"]["oneOf"]
+          assert Enum.any?(
+                   spec.input_schema["properties"]["target"]["oneOf"],
+                   &(&1["properties"]["kind"]["enum"] == ["opening"])
+                 )
+
+          refute Enum.any?(ir.tools, &(&1.name == "propose_structure"))
 
           {:ok,
            %{
@@ -1031,7 +1020,10 @@ defmodule NovelApplication.AdoptionServiceTest do
              ]
            }}
 
-        3 ->
+        2 ->
+          assert %{"chapter_target" => %{"kind" => "opening"}} =
+                   NovelApplication.SessionHistory.supplied_creation_target(ir, ir)
+
           {:ok,
            %{
              content: "",
@@ -1052,7 +1044,7 @@ defmodule NovelApplication.AdoptionServiceTest do
              ]
            }}
 
-        4 ->
+        3 ->
           {:ok, %{content: "章稿已交付。", tool_calls: []}}
       end
     end)

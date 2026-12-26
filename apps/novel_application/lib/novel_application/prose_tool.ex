@@ -148,23 +148,60 @@ defmodule NovelApplication.ProseTool do
          status: "ok",
          source_refs: [],
          versions: RequestIR.Observation.version_binding(call_id, trial_version(payload)),
-         content: %{
-           "material_kind" => "internal_prose",
-           "draft_ref" => ref,
-           "draft_goal" => goal,
-           "summary" =>
-             "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
-         }
+         content:
+           Map.merge(
+             %{
+               "material_kind" => "internal_prose",
+               "draft_ref" => ref,
+               "draft_goal" => goal,
+               "summary" =>
+                 "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
+             },
+             trial_position(payload, goal, ref)
+           )
        }}
     end
   end
+
+  defp trial_position(
+         %{
+           "mode" => "create",
+           "chapter_target" => %{"kind" => kind} = target,
+           "structure" => structure
+         } = payload,
+         goal,
+         ref
+       )
+       when kind not in ["chapter", "reserved_chapter", "chapter_slot"] do
+    signature = ProseCreationTool.structure_signature(structure)
+
+    if is_binary(signature) and is_binary(goal["source_ref"]) and is_integer(goal["version"]) do
+      %{
+        "creation_target" => %{
+          "observation_ref" => ref,
+          "goal_version" => goal["version"],
+          "goal_source_ref" => goal["source_ref"],
+          "position_label" =>
+            if(payload["chapter_seq_complete"], do: "第#{payload["chapter_seq"]}章", else: "拟建章"),
+          "title" => payload["chapter_title"],
+          "chapter_target" => ProseCreation.chapter_target_identity(target),
+          "structure_signature" => signature,
+          "expected_chapter_seq" => payload["expected_chapter_seq"]
+        }
+      }
+    else
+      %{}
+    end
+  end
+
+  defp trial_position(_, _, _), do: %{}
 
   # 新建章场仅在交付时保留拟建标识。原调用绑定目标，复算时核实既有位置、底稿与取材。
   defp trial_version(payload) do
     basis =
       Map.take(
         payload,
-        ~w(mode body base_hash material_basis revision_of position_basis working_design)
+        ~w(mode body base_hash material_basis revision_of position_basis working_design chapter_target expected_chapter_seq)
       )
 
     MaterialPage.version({basis, get_in(payload, ["structure", "basis"])})
@@ -551,6 +588,12 @@ defmodule NovelApplication.ProseTool do
     matches = is_map(target) and position_matches?(target["basis"], chapter_ref, slot_ref)
 
     cond do
+      is_map(target) and target["stale"] == true ->
+        {:error, :prose_target_stale}
+
+      is_map(target) and is_map(target["chapter_target"]) ->
+        bind_prospective_position(payload, target)
+
       is_map(target) and not matches ->
         expected = target["basis"]["object_ref"] || target["basis"]["slot_ref"]
         {:error, {:prose_target_conflict, {expected, chapter_ref}}}
@@ -569,6 +612,32 @@ defmodule NovelApplication.ProseTool do
   end
 
   def bind_prose_position(payload, _), do: {:ok, payload}
+
+  defp bind_prospective_position(payload, target) do
+    expected = target["expected_chapter_seq"]
+
+    cond do
+      payload["mode"] != "create" or
+          ProseCreation.chapter_target_identity(payload["chapter_target"]) !=
+            target["chapter_target"] ->
+        {:error,
+         {:prose_target_conflict,
+          {target["position_label"], payload["chapter_title"] || payload["chapter_id"]}}}
+
+      target["structure_signature"] != ProseCreationTool.structure_signature(payload["structure"]) ->
+        {:error, :prose_target_stale}
+
+      is_integer(expected) and
+          (not payload["chapter_seq_complete"] or payload["chapter_seq"] != expected) ->
+        {:error, :prose_target_stale}
+
+      is_integer(expected) ->
+        {:ok, Map.put(payload, "expected_chapter_seq", expected)}
+
+      true ->
+        {:ok, payload}
+    end
+  end
 
   defp observed_position(request, chapter_ref, slot_ref) do
     request
@@ -803,7 +872,7 @@ defmodule NovelApplication.ProseTool do
   def error_feedback(reason), do: {error_message(reason), nil}
 
   def error_message({:prose_target_conflict, {selected, actual}}) do
-    "未生成正文稿。拟写位置为 #{selected}，本次提交为 #{actual || "尚未核定的位置"}。请按作者要求核对，读准目标章底稿后再提。若需换章，先单独用 read_archive(facet=chapters, target_ref=目标引用, for_operation=propose_prose) 改选，收到位置后再提交。"
+    "未生成正文稿。拟写位置为 #{selected}，本次提交为 #{actual || "尚未核定的位置"}。请按作者要求核对，读准目标章底稿后再提。若需换章，先单独用 read_archive 的 chapters 显式定位已有章或拟写位置，收到实际位置后再提交。"
   end
 
   def error_message({:candidate_version_required, choices}),
@@ -877,9 +946,14 @@ defmodule NovelApplication.ProseTool do
   def error_message(:invalid_creation_target), do: "请按 target.kind 指定一个创作位置及其对应字段。"
   def error_message(:work_not_empty), do: "作品已有结构，请重读 structure 后明确已有卷、章或空位。"
   def error_message(:volume_position_changed), do: "前卷已不是末卷，或所选卷并非空卷。请重读 structure 核实。"
-  def error_message(:chapter_position_changed), do: "请重读 structure。顺序续章须紧接卷内末章；插章须给出同卷相邻的前后两章。"
+
+  def error_message(:chapter_position_changed),
+    do: "拟写位置未成立。请按实际章序或卷内相邻关系重新核定；顺序新章不能跨过未知章位，插章必须指明同卷相邻两章。"
+
   def error_message(:chapter_slot_unavailable), do: "章位不存在或已占用，请重读 structure 核对真实空位。"
-  def error_message(:chapter_not_empty), do: "该章已有场位置，请重读章节，核对实际场和正文。"
+
+  def error_message(:chapter_not_empty),
+    do: "所选章已有正文或场位置，不能自动覆盖或另建同号章。请核对已有章，按作者意图选择确切的修订或其他新章位置。"
 
   def error_message(:invalid_prose_target),
     do: "请按实际目录或 read_chapter 回执选择当前目标。要修改待确认稿，先 read_delivery。"
@@ -917,6 +991,7 @@ defmodule NovelApplication.ProseTool do
       "目标章存在前序未写缺口、已有后文或未知位置范围。先用 read_archive(facet=chapters, target_ref=#{target}, for_operation=propose_prose) 取得当前创作目标及前后关系；按实际相关材料读取正文后再生成。"
 
   def error_message(:prose_position_stale), do: "实际创作位置或相关前后关系已经变化，请重新读取并核定目标。"
+  def error_message(:prose_target_stale), do: "拟写目标或实际位置依据已经失效。请按当前作者委托重新定位，不能改投其他章。"
   def error_message(:invalid_prose_candidate), do: "正文候选缺少当前契约所需的实际依据，请重新提出。"
 
   def error_message(code) when is_atom(code),
