@@ -2,7 +2,7 @@
 
 > 状态：草案 for review（2026-06-13，rev2：接入 VS-00D 小说层与 message layer）
 >
-> 角色：长篇小说的领域要素全景。`docs/design/domain/21-novel-object-model.md`（对象骨架）、`22-continuity-model.md`（连续性）、`23-style-and-author-intent.md`（风格）的扩展与补全；v3 所有创作类 contract pack 的共同上游（主要消费者：`contracts/VS-00D-ai-guided-authoring-contract-pack.md` 的小说层、`contracts/VS-00C-creative-context-assembly-contract-pack.md` 的创作执行上下文）。
+> 角色：长篇小说的领域要素全景。`docs/design/domain/21-novel-object-model.md`（对象骨架）、`22-continuity-model.md`（连续性）、`23-style-and-author-intent.md`（风格）的扩展与补全；v3 所有创作类 contract pack 的共同上游（主要消费者：`contracts/VS-00D-ai-guided-authoring-contract-pack.md` 的小说层、`contracts/VS-00C-creative-context-assembly-contract-pack.md` 的创作执行上下文）。 按[创作效果原则](00-vision-and-engineering-roadmap.md#authoring-value)核定每一项的实际用途。要素可用于主创构思、查证和审读，只有需要稳定维护的部分才进入独立资料或工具参数。
 >
 > 缘起：创作上下文组装的设计讨论暴露出一个结构性缺口——现有设计把"已经发生的"（连续性对象）和"打算怎么写"（风格对象）建模了，但"**故事被设计成要去哪、当前走到第几步**"这一整个维度只有 `main_outline` 一个文本容器，没有结构化。没有这个维度，任何上下文组装策略都只能让 AI"接着前文写"，而不能让 AI"朝着这本书的方向写"。
 
@@ -189,7 +189,7 @@
 | E05 世界观 / E31 规则部分 | worldbuilding / worldrule / location / item / ability | 21 / 22 |
 | E07 人物档案与关系 | character / relationship / faction + state_snapshot 切面 | 21 / 22 |
 | 结构（各层级容器） | work / main_outline / volume / arc / chapter / scene / draft | 21、ADR-0004 |
-| E31 连续性 / E32 伏笔账 | state_snapshot / timeline_event / foreshadowing | 22 |
+| E31 连续性 / E32 伏笔账 | state_snapshot / timeline_event / foreshadowing | [22](domain/22-continuity-model.md) · [关键剧情事实 26 项定稿](domain/22-continuity-model.md#plot-implementation-scope) · [伏笔与悬念 30 项定稿](domain/22-continuity-model.md#foreshadowing-implementation-scope) |
 | E10 / E11 叙述与语言 | writing_preferences / style_sample / brief / feedback_patch | 23 |
 | E03 / E04 类型与定位（最小） | work 元信息（genre / target_reader / core_selling_point / tone_preference） | 现实现 |
 | 网文打法素材 | strategy_artifact（爽点模板、留存策略）槽位 | 26 §5.10 |
@@ -270,13 +270,13 @@ NovelLayerMessage
 | 寻址 | 稳定身份及定位依据 | 边界和权威设计 |
 |---|---|---|
 | 叙述结构 | Work / Volume / Chapter / Scene；真实 ref、父级归属、全书章序、章内场序；弧线、支线与叙事层为有关联时的语义范围，不假定每部作品都有独立容器 | [21 对象模型 §4](domain/21-novel-object-model.md#4-对象身份规则)、VS-00J、B25/B30/B93；读者阅读次序不等于创作次序 |
-| 故事时空 | 真实事件、故事内时间点/时段/相对时长及关系、事件或人物所在位置；可未知、模糊、多线并行 | [22 连续性模型 §7.5](domain/22-continuity-model.md#75-narrative-time-与-world-time)、B54；不得从章序推断世界时间，不预建历法、地图或事件表 |
+| 故事时空 | 真实事件、故事内时间点/时段/相对时长及关系、事件或人物所在位置；可未知、模糊、多线并行 | [22 连续性模型 §7.5](domain/22-continuity-model.md#75-narrative-time-与-world-time)、[§30 持续管理与全书统筹](domain/22-continuity-model.md#timeline-foundation)、B54。按当前写作位置取得有据时间，不从章序推断世界时间，不预建历法、地图或事件表 |
 | 正文内容 | 当前实际目标对象/稿件、采纳状态、真实版本、自然段/segment、页内及 UTF-8 字节区间、原文 hash | VS-00E、VS-00M、现 ReadingProjection/LocalizedRevision/ChapterReadEvidence、B87；内容定位与实际读取、当前版本、写入许可分别核验 |
 | 交互执行 | 实际 work/workspace/session、AgentRun、作者来源 turn、目标版本、计划/step、ProviderRun/call 与工具观察真实身份 | VS-00L/M、UA-01、B87/B91；遵循现有身份与归属关系，不假设所有对象是一棵严格父子树，不把执行时间当故事时间 |
 
 创作动作（规划、首稿、续写、重写、修订、维护、讨论等）是作用于上述位置的行为语义，不是结构位置；以现有能力、AuthoringTask 等契约表达，不建第二动作枚举。创作生命周期沿 [28 §10](domain/28-authoring-lifecycle.md#10-阶段不是硬锁) 作为主导态/指导语义，不预设一本书只有一个全局阶段，也不使用 AgentRun.phase 代替。目标、读取材料、修改范围、作者授权及执行状态各有不同事实源。
 
-位置派生事实包括：实际有正文/完整完成/连续及最远实现位置、目标前缺口与已有后文、记忆有效性、人物时点状态及获知信息、读者信息释放、人物弧光、情节线、伏笔、承诺与材料覆盖。这些不是新的独立坐标；它们以既有事实和规则为依据，分别保留已确认、候选、设计/实现/进度、来源、版本、覆盖和未知。不因某一角色尚未知某事实而禁止模型为连续性检查读取它；不将读者知识、角色知识和模型材料范围混为一谈。
+位置派生事实包括：实际有正文/完整完成/连续及最远实现位置、目标前缺口与已有后文、记忆有效性、人物时点状态及获知信息、读者信息释放、人物弧光、情节线、伏笔、承诺与材料覆盖。这些不是新的独立坐标；它们以既有事实和规则为依据，分别保留已确认、候选、设计/实现/进度、来源、版本、覆盖和未知。不因某一角色尚未知某事实而禁止模型为连续性检查读取它；不将读者知识、角色知识和模型材料范围混为一谈。 [时间线贯穿全书](00-vision-and-engineering-roadmap.md#timeline-authoring-purpose)，同一个事件可以对应多次讲述、不同人的获知与多项规划。用相关要素在指定位置的实际变化支撑构思和叙事，不根据章序推断世界时长或人物成长。 四个维度与共用依据按[时间线 50 项定稿](domain/22-continuity-model.md#timeline-implementation-scope)分工。
 
 #### 7.2.2 共同不变量与消费边界
 

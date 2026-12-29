@@ -12,6 +12,17 @@ CP1 从 Tauri profile 的数据目录、偏好和 sidecar 写入生命周期出�
 
 作者需要将工作区数据保存成可检查、可恢复的本地快照，并在数据损坏、设备迁移或误操作后通过真实应用入口恢复。正文 Markdown 导出、开发者数据库复制、验收证据备份各有用途，不能代替此闭环。
 
+**四层落实与验收**　作者需要迁移整个工作区，先区分带走正文与恢复可继续工作的现场。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 快照操作由应用办理，主创无权推断或批准覆盖。 | 备份与恢复无需模型。恢复后旧委托不因此重新执行。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 沿现有桌面备份与恢复设计核入口，不把导出文件或模型工具当作快照。 | 清单能说明覆盖范围，单章导出成功不能证明整库恢复。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-manuscript-messages.md#template) | 核书稿、未采用稿、版本关系、会话与必要偏好，排除凭据和日志。 | 能从同一时点恢复对应资料，不混入另一工作区内容。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-data-integrity-protection.md#items) | 核一致性、作者确认、目标隔离和中断保护。 | 不完整快照不能报告成功，失败不破坏现有工作区。 |
+
+**授权范围内验收**　CP0 先审清单及恢复条件。只有取得具体建库或复制授权后才在隔离目标实测。核正式稿、会话、重开和后续读稿，缺证保留。
+
 2026-10-30 只读核对：
 
 - [ExportService](../../apps/novel_application/lib/novel_application/export_service.ex) 从正式阅读事实导出 Markdown；[前端导出](../../frontend/src/lib/export.ts) 选择目录并调用全书导出，不包含工作区恢复。

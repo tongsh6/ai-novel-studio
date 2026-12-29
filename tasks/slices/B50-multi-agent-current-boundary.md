@@ -6,6 +6,17 @@
 
 ## 按需的独立复核
 
+**四层落实与验收**　作者要求再看一遍同一阶段稿，比较主创审读和一次独立只读复核。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 独立视角回答指定问题，不替作者决定，也不继承主创写权。 | 能提出另一种有据解释。分歧由主创向作者说明，不能自动覆盖初判。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 沿现有阅读能力限定辅助任务，复核只返回可查意见。 | 不能交稿、改档或确认作品。普通写作无需额外角色。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-work-direction-context.md#template) | 固定所问问题、同一书稿版本、可读范围和预算，隔离先前结论。 | 比较双方实际请求，第二次能见必要原文，未提前看到原结论。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-data-integrity-protection.md#items) | 核任务来源、只读权限及停止条件，分开记录完成、取消和无新增发现。 | 失败不阻塞独立主线，不留下正式改动，旧版意见不冒充当版证据。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　沿[阶段审读](VS-00F-five-ledgers-three-state/growth.md)和[知情复核](VS-00F-five-ledgers-three-state/perspective.md)比较新增发现、误报、作者采纳及成本。用具体原句和后文验证收益，不能只数调用。
+
 **需要什么。** 长篇审读中，起草者容易沿用自己的解释。读取同一已采纳书稿但未见原结论的第二视角，能给作者另一条可核实的意见。普通问答、逐章起草及确定性记账本身不需要多 Agent。当前选择是按需要分出一次只读复核，退出默认常驻 Writer/Reviewer/Maintainer、角色接力和全天候自治的通用建设目标。统一伙伴仍负责与作者沟通，这是愿景对体验的约束。[愿景 §2.1](../../docs/design/00-vision-and-engineering-roadmap.md#21-agent-系统的核心会话结构) · [技术设计](../../docs/design/tech-stack/08-multi-agent.md#按需复核的架构适配)
 
 **如何承接。** 主 AuthoringAgent 固定本次问题、作品、可读材料版本、预算、停止条件和父调用身份。先比较同一主运行内直接审读与一次隔离原结论的只读复核。有界辅助调用可复用 `RequestIR.Operation`、Gateway 及现有监督任务；章摘要维护只是这种执行方式的先例。辅助方仅返回观点、所用章段和覆盖范围，主运行在材料仍有效时接收。停止、超时和旧版本都不产生正式写入。只有一次调用确实解决不了且需要自主多步求证时，才比较复用同一受限工具执行器的子操作；它没有第二个作者会话控制权。预算归父任务累计，作者决定是否采用修订。

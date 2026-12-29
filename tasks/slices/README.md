@@ -34,7 +34,7 @@
 | [B39-evidence-seeking-authoring.md](B39-evidence-seeking-authoring.md) | 求证式创作：Base、统一探索、准备判断与证据闭环；D1–D7 决策材料、CP 边界与实施前置见原文。 |
 | [B40-judgment-era-acceptance-reanchor.md](B40-judgment-era-acceptance-reanchor.md) | **doing（2026-10-29 同族批次 done；§13 目标退役/替代验证 todo）**：current-HEAD 18 场景重锚（17 PASS + au05-adoption-safety-freshness retired）；全部 evidence `surface=browser` 如实，native 缺口与残余见 §10.6。 |
 | [B41-quality-evidence-foundation.md](B41-quality-evidence-foundation.md) | **done（2026-10-27，CP0–CP5）**：标准 YAML 解析与单一 manifest 校验（212 场景/2 drafts）、active-only 批次与 0/1/64–69 退出码分层、E2E 聚合 blocked/freshness/来源驱动、verdict v2 生成读取同源与真实消费者、known-gaps 类型词表与 B40/B42 交接；不含产品功能验收。 |
-| [B42-model-behavior-evidence-tier.md](B42-model-behavior-evidence-tier.md) | 机制/模型行为与原生证据分层；§12 完整性回补、CP4 产品/driver/预注册/资源前置以原任务为准，设计接受不代签真实运行。 |
+| [B42-model-behavior-evidence-tier.md](B42-model-behavior-evidence-tier.md) | 机制/模型行为与原生证据分层；§12 完整性回补、CP4 产品/driver/预注册/资源前置以原任务为准，设计接受不代签真实运行。 [B42 分文档索引](B42-model-behavior-evidence-tier/README.md) |
 | [B43-gate-order-residual.md](B43-gate-order-residual.md) | 旧十三门方案及退出理由。运行授权、采纳回执、对象版本与目标身份的现行责任见原文。 |
 | [B44-persistence-transition-boundary.md](B44-persistence-transition-boundary.md) | **done（2026-10-29，CP0–CP3）**：章摘要走 ADR-0019 通用矩阵、审读报告走 A-narrow 维护类生命周期（通用矩阵∪TENTATIVE→SUPERSEDED）；两 repo 移除 update_all，逐行 changeset + 事务回滚；stale 报告不可再裁决翻 ACCEPTED。CP3 current-HEAD 页面回归 d3-summary-lazy-repair + au13-review-adjudication-roundtrip PASS（browser-surface 如实记录）。残余：native AX 覆盖、单活跃替换页面场景、ADR-0019 适用范围说明待作者复核。 |
 | [B45-schema-legacy-governance.md](B45-schema-legacy-governance.md) | 现役/legacy schema、统一裁决词表与 wire、动作兼容、分层输出契约及必要边界校验；状态与范围见原文。 |
@@ -46,7 +46,7 @@
 | [B51-tech-stack-current-rebase.md](B51-tech-stack-current-rebase.md) | **done（2026-10-31，作者选 D）**：技术栈与 canonical 引用重定；PaperTrail 逻辑退役（依赖/配置/第三方测试移除，versions 表/migration 保留），CP0–CP3 完成；当前依赖/lock/CI/Tauri 为准。 |
 | [B52-longrun-batch-draft.md](B52-longrun-batch-draft.md) | 一次指定多章，逐章交待采纳稿，可取消并按真实交付恢复。 |
 | [B53-p2-500k-milestone.md](B53-p2-500k-milestone.md) | **deferred（P1 B/C 与作者预算后）**：≥500K、每章≥2000、分卷、25 章连续性、重开续写与导出；作品级阈值，禁止脚本堆字，P3/P4 不吞并。 |
-| [B54-continuity-time-and-state.md](B54-continuity-time-and-state.md) | **deferred（B39 CP4 后评估）**：故事时间与时点状态读模型建立/映射/退役；先通用探索证据，不先建 timeline_event/state_snapshot 或专用 packet。 |
+| [B54-continuity-time-and-state.md](B54-continuity-time-and-state.md) | 故事时间、人物处境和真实接续的总任务。 [B54 分文档索引](B54-continuity-time-and-state/README.md) |
 | [B55-style-objects-and-consumption.md](B55-style-objects-and-consumption.md) | **deferred（真实风格编辑/版本消费者触发）**：style_sample/preferences/brief/feedback_patch 的对象与版本消费；作者当前 brief 属 Base，不新增固定 packet。 |
 | [B56-quality-maintenance-gates.md](B56-quality-maintenance-gates.md) | **deferred（按阶段拆 slice）**：worldrule/timeline/foreshadowing/serialization 四门的读模型与运行钩子；B54 时间项依赖其后，文学收益归 I10。 |
 | [B57-sec-injection-boundary.md](B57-sec-injection-boundary.md) | **blocked（CP0 done、CP1 partial：A/E/F PASS；B/C/D 需 B39/UA01 受控观察/外部资料 fixture 与数据授权）**：作者输入/观察/外部资料注入对抗；状态见原任务。 |
@@ -59,11 +59,11 @@
 | [B64-coordinate-aware-memory-consumption.md](B64-coordinate-aware-memory-consumption.md) | 目标章节与记忆有效窗在普通 recall、专业 writer/evaluator 和观察中的一致消费；静态缺口、契约准备及验收范围见原任务。 |
 | [B65-local-http-websocket-origin-boundary.md](B65-local-http-websocket-origin-boundary.md) | 桌面本机 HTTP/WS 来源边界；精确来源、实际配置与真实客户端反例，区别 CORS、身份和业务授权。 |
 | [B66-local-workspace-backup-restore.md](B66-local-workspace-backup-restore.md) | 作者可用的本地快照与恢复；先准备范围/一致性/敏感文件/覆盖/自动触发契约，后续实施条件见原任务。 |
-| [B67-revision-aware-ledger-maintenance.md](B67-revision-aware-ledger-maintenance.md) | 修订旧章后的跨章事实、独立来源与作者裁决保护，包含旧账面实现的历史记录。 |
+| [B67-revision-aware-ledger-maintenance.md](B67-revision-aware-ledger-maintenance.md) | 修订旧章后的跨章事实、独立来源与作者裁决保护，包含旧账面实现的历史记录。 [B67 分文档索引](B67-revision-aware-ledger-maintenance/README.md) |
 | [B68-experience-rule-governance.md](B68-experience-rule-governance.md) | Experience Engine 的证据、提炼建议、审阅、规则生命周期与后续消费；原条件收编统一落点，启动条件见原任务。 |
 | [B69-renumber-idempotent-temp-seq.md](B69-renumber-idempotent-temp-seq.md) | **done（2026-10-30 CP0–CP3）**：B33 CP3 真实模型原生发现的重编号数据完整性缺陷——from==to 项残留临时 seq=1000001；已修复（两阶段按 DB 当前事实写并事务内复核）并 scoped 复验，台账见 docs/project-ledger.md。 |
 | [B70-author-behavior-corpus-and-state-exploration.md](B70-author-behavior-corpus-and-state-exploration.md) | **done（2026-10-30 CP0–CP3 验证基础设施）**：5 目标族/17 cases、真实 UI 回放与 seeded 探索、PR/nightly/失败转回归和实模 blocked 入口；真实模型、6 not-run cases、完整动作/native 覆盖仍属残余，详见原任务。 |
-| [B71-provider-message-fidelity.md](B71-provider-message-fidelity.md) | **doing（执行状态以原任务为准）**：R1 请求边界与 R2 三 wire 流式机制已完成（确定性门禁）；G1 实模机制、G2 页面+逐调用技术核验（B82）、G4 结构/确定性、G6 由 B81 CP5 取证（done）。**未闭环**：G3/G5 正式补证（B82）、Responses/Anthropic 实模（需凭证）、真实模型 writer 流式正文预览、I10 文学质量盲评与 CP5 最终收口（收口含契约/索引/台账回写）。2026-11-11 完成度复核见原任务同名小节。 |
+| [B71-provider-message-fidelity.md](B71-provider-message-fidelity.md) | **doing（执行状态以原任务为准）**：R1 请求边界与 R2 三 wire 流式机制已完成（确定性门禁）；G1 实模机制、G2 页面+逐调用技术核验（B82）、G4 结构/确定性、G6 由 B81 CP5 取证（done）。**未闭环**：G3/G5 正式补证（B82）、Responses/Anthropic 实模（需凭证）、真实模型 writer 流式正文预览、I10 文学质量盲评与 CP5 最终收口（收口含契约/索引/台账回写）。2026-11-11 完成度复核见原任务同名小节。 [B71 分文档索引](B71-provider-message-fidelity/README.md) |
 | [B74-candidate-actions-grouped-primary.md](B74-candidate-actions-grouped-primary.md) | 候选动作按对象分组卡片+主次操作：作者反馈按钮平铺；已按 A 方向落地，真实 Tauri 页面证据见 uib74e，作者可继续提文案/批量细化。 |
 | [B75-workbench-popover-outside-close.md](B75-workbench-popover-outside-close.md) | 工作台弹出层 click-outside/Esc 关闭；已实现并在真实 Tauri `uib74f` 验证 click-outside/Esc，done。 |
 | [B76-dialogue-narrative-paragraph-spacing.md](B76-dialogue-narrative-paragraph-spacing.md) | 对话叙事段落双倍空行修复：作者反馈换行过大；根因 flex gap+margin 叠加；CSS 修复、静态守卫与真实 Tauri 页面复验完成。 |
@@ -84,7 +84,7 @@
 | [B89-author-controlled-execution.md](B89-author-controlled-execution.md) | 有来源、有范围、可撤销的作者委托，A01–A08 核权限、风险、可见设置与真实写入。 |
 | [B90-application-formatting-capability.md](B90-application-formatting-capability.md) | 应用侧排版能力与模型工具调用闭环；承接 B87 P2 排版产品专项，复用 ADR-0029/B28，独立排期，执行状态只见原任务。 |
 | [B91-agent-turn-step-execution.md](B91-agent-turn-step-execution.md) | Agent 多轮多步、持续反馈纠错与统一预算；核轮/步/尝试及现运行实体映射，处理固定两次和相关局部限制；优先于 B90，执行状态只见原任务。 |
-| [B92-creative-capability-effectiveness-audit.md](B92-creative-capability-effectiveness-audit.md) | 基于 E01–E37 与四消费面，审计已有创作能力的真实可达、有效消费、维护及创作价值；逐项归责、有限实验与作者裁决，不反向扩大 B87；状态见原任务。 |
+| [B92-creative-capability-effectiveness-audit.md](B92-creative-capability-effectiveness-audit.md) | 基于 E01–E37 与四消费面，审计已有创作能力的真实可达、有效消费、维护及创作价值；逐项归责、有限实验与作者裁决，不反向扩大 B87；状态见原任务。 [B92 分文档索引](B92-creative-capability-effectiveness-audit/README.md) |
 | [B93-nonlinear-authoring-coordinate.md](B93-nonlinear-authoring-coordinate.md) | 章节结构与非线性创作位置感知：连续正式目录、自由创作顺序、真实实现状态、模型与作者同源感知；复用现结构维护/写作坐标/材料与连续性机制，独立真实桌面验收，不反向扩大 B87；状态见原任务。 |
 | [B94-bounded-authoring-context.md](B94-bounded-authoring-context.md) | 会话工作上下文基础：真实请求计量/硬安全、统一维护、供给/资格分离、原文发现回查、摘要执行与恢复、原 G6 同源证据；长历史合法退出与有界供给独立移交 B95。契约 VS-00L §20，执行见原任务。 |
 | [B95-long-history-bounded-supply.md](B95-long-history-bounded-supply.md) | 长历史合法退出与有界工作上下文：承接 B94 未闭合的旧作者原话安全替代、长期规模及100/500同源验收，复用现窗口/回查/容量与恢复机制，保留有效要求和未知责任；独立排期，不反向阻塞 B94/R19，执行状态见原任务。 |
@@ -93,10 +93,11 @@
 | [B98-work-reference-library.md](B98-work-reference-library.md) | Issue #1 的本书资料分类、来源与按需引用。 |
 | [B99-character-and-faction-views.md](B99-character-and-faction-views.md) | Issue #2 的人物关系图、势力快照、关键变动与作者纠正。 |
 | [B100-multimodal-authoring.md](B100-multimodal-authoring.md) | 多模态创作能力设计入口；以小说封面核定现有 Agent、图像能力及与 B97/B98 的素材职责，设计评审后再规划实施。 |
-| [B101-author-direct-work-asset-editing.md](B101-author-direct-work-asset-editing.md) | 作品档案的作者操作与创作协作闭环：结合 AU-12/B93、三态与真实资产语义，核直接修改、对话、派生消费及合法候选编辑；首例正文校稿。 |
+| [B101-author-direct-work-asset-editing.md](B101-author-direct-work-asset-editing.md) | 作品档案的作者操作与创作协作闭环：结合 AU-12/B93、三态与真实资产语义，核直接修改、对话、派生消费及合法候选编辑；首例正文校稿。 [B101 分文档索引](B101-author-direct-work-asset-editing/README.md) |
 | [B102-application-capability-consumption.md](B102-application-capability-consumption.md) | 暂停。保留 B54 两次真实失败及跨领域能力消费的待验证假设，先核查具体续写依据。 |
 | [B103-long-work-scale-and-storage.md](B103-long-work-scale-and-storage.md) | 超长篇500万～1000万有效字规模、全书物化与存储派生量；独立于文学里程碑和模型上下文供给，现阶段仅登记，状态见原任务。 |
 | [B104-agent-dynamic-plan-feedback.md](B104-agent-dynamic-plan-feedback.md) | **deferred（2026-12-24 登记，未启动设计或实现）**：主创 Agent 可更新的执行计划与进度反馈，让作者看到 Agent 准备如何推进、做到哪里；不恢复旧 Planner/AgentPlan，不强制普通聊天建计划，启动与验收条件见原任务。 |
+| [B105-authoring-hooks.md](B105-authoring-hooks.md) | [创作 Hook 首期设计](../../docs/design/domain/25-maintenance-hooks.md#hook-refactor)的迁移与验收。沿人物改口、旧提案兑现和读章补查核静态注册、依赖、并发、恢复与旧分支退役。 [B105 分文档索引](B105-authoring-hooks/README.md) |
 | [bidirectional-gaps-optimization.md](bidirectional-gaps-optimization.md) | 双向沟通历史计划（2026-11-04 审核）；E2 双 Channel 重复已源头重构（05340350），剩余验收与状态以原计划为准。 |
 | [B30-chapter-structure-maintenance.md](B30-chapter-structure-maintenance.md) | **done（2026-10-27，CP0–CP5 + 完成审计后原生补验收口）**：既有章节重编号/结构维护与卷章类型边界；`maintain_chapter_structure`、old→new 变更计划、两阶段原子 seq 事务、采纳 renumber effect、蓝图 object_kind 防护、ref-first 消费者迁移；原生确定性矩阵（场景1 36/36、场景2 12/12）+ strata/iq3_s scoped 真实模型原生 26/26（T1 采纳全链/T2 越界澄清零写入，不冒充全矩阵）；档案类型边界缺陷修复（`e83c06c5`）+ 原生 T8 6/6；失败批次只读保留；stage 存量清理需授权。 |
 | [B31-author-reply-run-binding.md](B31-author-reply-run-binding.md) | 作者补充输入与待回复任务的稳定绑定；包含原生五场景、问题源动作、目标版本、持久化与三次恢复证据，以及历史失败批次和已登记限制。执行状态见原任务。 |
@@ -134,8 +135,8 @@
 | `Q1B-live-archive-recheck.md` | **done（BIZ-06，2026-10-18）**：十轮实模证明数据/动作链，最后四轮实模证明上下文指代、显式采纳和真实完成回执；具体版本边界见原任务。早期任务表与调用为历史基线，不再标 next。 |
 | `Q3D-message-outcome-roundtrip.md` | **done / verified（BIZ-01–05，2026-10-18）**：消息/来源/待办、仅记录约束与候选用途闭环；真实页面正反例及 Flash Next Q2 实模通过。 |
 | `P1-prose-quality-evidence-and-scoped-revision.md` | **done / 用户定向插单闭环**：复用 VS-00E 质量主链，把句式形式统计降为候选召回，由独立 evaluator 区分机械重复与刻意修辞，并以章功能为参照独立判断章节叙事节奏；质量卡补原句、位置、判断理由、影响范围和置信度，`revise_from_findings` 默认局部修订。三章真实 Tauri 语义边界、局部修订 sibling 与同 run 控制坞均通过；真实模型文学准确度仍按 I10 人工盲评。 |
-| [VS-00G-fact-inventory-run.md](VS-00G-fact-inventory-run.md) | 从书稿整理设定、暂用和否决的产品判据及原盘点运行链历史。 |
-| [VS-00F-five-ledgers-three-state.md](VS-00F-five-ledgers-three-state.md) | 长篇审读、计划与正文的差异、作者裁决与持久依据，包含原五账实现的历史记录。 |
+| [VS-00G-fact-inventory-run.md](VS-00G-fact-inventory-run.md) | 从书稿整理设定、暂用和否决的产品判据及原盘点运行链历史。 [VS-00G 分文档索引](VS-00G-fact-inventory-run/README.md) |
+| [VS-00F-five-ledgers-three-state.md](VS-00F-five-ledgers-three-state.md) | 长篇审读、计划与正文的差异、作者裁决与持久依据，包含原五账实现的历史记录。 [VS-00F 分文档索引](VS-00F-five-ledgers-three-state/README.md) |
 | `CA01-planning-context-completion.md` | **CP1 闭环（2026-07-21）/ Order 7 刀二**：规划的世界感——works 创作锚三字段（premise/theme/main_goal，NEM-GAP-01）+ plot_outline 工具上下文纳入阵容/摘要窗（M2 凭空造角机制修复）+ 探索面同步律收口；余 planner 起草层注入/卷投影/写入链路 P2。 |
 | `CA02-writing-facts-context.md` | **CP1 闭环（2026-07-21）/ Order 7 刀一**：写作/评估事实链——确认记忆（伏笔/规则/状态/关系）+ 风格偏好（STYLE_RULE/AUTHOR_PREFERENCE）机械注入 prose 写作 prompt；evaluator 增 facts_context 事实基线（31 §6.12 🟡 门补输入）；余风格对象化/🔴 门读模型/狗粮清算。 |
 | `UA01-judgment-driven-loop.md` | **CP0–CP5 done（2026-07-19）/ CP6 外部探索 deferred**：判断驱动交互循环——判断①②/计划按需/探索两翼；CP1–CP5 已有实现证据。外部网络探索仅在真实研究需求与作者出站授权/来源策略后启动，非默认 todo。 |
@@ -239,7 +240,7 @@
 | `AU09-AU03-session-memory-layering.md` | **checkpoint closed**：同一作品内 active session、historical session、current work memory 在 context/why 中分层且不互相伪装，已由 `au09-au03-session-memory-layering` 真实 Tauri 证据证明。 |
 | `AU11-quality-diagnosis-message-envelope.md` | **checkpoint closed**：SC-AU11-01 质量诊断引导已把 VS-00D 三层 message / AIMessageEnvelope 从 docs-ready 推进到真实工作台 trace proof；AU11 整体仍有缺上下文真实验收、clarify/confirm guidance_mode、prose_writing envelope 投影缺口。 |
 | `AU11-missing-workstate-policy.md` | **checkpoint closed / AU-11 file-level closed**：SC-AU11-02 缺当前作品上下文不编造已由 `au11-missing-workstate-policy` 真实 Tauri / quality acceptance 证明。真实工作台创建无章节/正文/人物状态的 work 后，输入“帮我看看这一章哪里不成立”，trace/why 显式记录 chapter/prose/character missing，assistant 要求补材料且 no tool/adoption/write。 |
-| `AU11-creative-partner-conversational-voice.md` | **设计（backlog，未开工）/ NEXT Order 60**：trivial/模糊输入（如「测试」）的对话回应偏系统诊断腔（「系统运行正常」），偏离愿景 `00` §2/§2.2「作者面对可感知的创作伙伴」。提示词/persona 层（`planner.ex` `form_frame` system_prompt 增补创作伙伴口吻约束），只改 `assistant_message` 语气，不改路由/AgentRun 主链/UI 阶段流/写入边界。分析性验收（非 0/1 不变量，参 memory `prose-ai-taste-findings`）；地板模型下收益有限，待排期。 |
+| [AU11-creative-partner-conversational-voice.md](AU11-creative-partner-conversational-voice.md) | 创作伙伴的自然协作、系统级指令、规划与阅读工具的实际交付，以及后续工具组的设计衔接。 [AU11 分文档索引](AU11-creative-partner-conversational-voice/README.md) |
 
 | [AU05-adoption-safety-freshness.md](AU05-adoption-safety-freshness.md) | 历史高风险候选采纳安全与新鲜度；退役原因和后续承接以原文为准，不恢复不可达生产者。 |
 | [AU05-canon-conflict-recovery.md](AU05-canon-conflict-recovery.md) | Canon 冲突采纳与作者确认/恢复的历史验收及边界。 |

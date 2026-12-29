@@ -1,0 +1,23 @@
+# B105 · 读章后分页补查人物经历
+
+[总任务](../B105-authoring-hooks.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
+
+依赖 [CP1](CP1.md)。与 [G3 经历](../VS-00G-fact-inventory-run/G3.md) 共用同一读章场景。
+
+<a id="hook-reading"></a>
+
+**四层落实与验收**　续写中首次读到长章，后台逐页整理经历。页间作者修改原段。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 后台按本页证据整理，主创可继续写，不等待整章整理结束。 | 没有明确指代就不强归属，前台不重复承担后台翻页。 |
+| [工具级指令](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 沿 [07](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-chapter) 的真实读章激活，应用负责分页，后台只交 `submit_review`。 | 单纯采用或打开档案不额外调用模型。页间前台可以先用同一模型。 |
+| [应用动态上下文](../../../docs/design/notes/2026-12-29-current-manuscript-messages.md#template) | 绑定原章版本、当页段落、人物依据与已完成进度。 | 同版接续不漏页。换版后不沿旧页位置继续，不串另一部书。 |
+| [应用执行机制](../../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 写回前核来源和已有纠正，按工作归属提交。 | 过期结果退出，另有独立出处的经历保留，已否定归属不复活。 |
+
+**[实窗验收](../../../docs/engineering/scenario-acceptance.md)**　CP1 后与[经历查证](../VS-00G-fact-inventory-run/G3.md)共用跨页案例，检查实际后台页、前台插入、改章后读回和下一次人物取用。
+
+
+| 步骤 | 依赖和实施动作 | 通过条件与反例 |
+|---|---|---|
+| CP3 · 续写读章，**todo** | CP1 通过后，接入正文登记、读章激活、前台复用和长章逐页整理。和小传共用同一模型的准入，与 [B48](../B48-character-revision-noop-and-ambiguity.md#passage-attribution-delivery)、[B67](../B67-revision-aware-ledger-maintenance/revision.md#knowledge-revision-delivery)共核纠正和换版 | 采纳或打开档案不额外请求模型。前后页按顺序提交，页间可给前台让路。换版不能续旧页，后台迟到不能恢复被否定的归属，保留独立出处 |

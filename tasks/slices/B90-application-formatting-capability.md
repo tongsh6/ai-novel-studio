@@ -96,3 +96,26 @@ B87 R08 继续核意图、对象、授权和材料范围；R18/R19 仍回归已�
 真实现库外层回滚：从合成《雾渡》第六章真实 read_chapter 观察、构造本轮 RequestIR 与计划，经生产 propose_prose 生成预览；独立以选中原位置的二字节 LF LF 改为 LF 核预期，所有非换行字节及未选范围一致。生产采纳事务验证同场新 Draft、原 Draft 不变、预览相等；舍弃不写正文、重复采纳幂等、旧计划拒绝、伪造预览即使附对应 hash 也被拒绝，前五章不变，真实 ExportDocument 渲染与预期一致。该场使用构造模型计划及测试交付、模拟作者裁决，并非真实模型调用或原生作者点击。外层 rollback 后全39张表行指纹、6章投影、50原待裁决候选完全相同；Repo 已关闭，库 SHA256 8ee21a2772adf12a7fc081e953022d6e68a548e4b36b0b4a2b4d371af78f230b 不变。无新库、迁移、worktree 或后台服务。
 
 CP1 确定性机制及 CP2 生产持久化链路通过；CP2 原生显示/操作/重开、真实维护消费及 CP3 实模任务义务仍开放。原验收范围不减，不以无库测试或模拟动作代签。S3c 下一可执行项为 B101 CP0/CP1 正式正文作者局部直接校稿；可达原生/实模环境后补 B90 真实闭环。
+
+<a id="format-tool-delivery"></a>
+
+## 8. 第五组 18D 只调分段（2026-12-28，独立工具级指令已整体定稿，未切换现行入口）
+
+**四层落实与验收**　作者只要重分段，原稿有跨页对白、空行、标点和重复句。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创只判断阅读节奏与断段，不顺手润色。 | 人名、引号、空格和措辞全部保留，发现错字另行说明。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | [18D](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#format-prose) 使用原文边界和应用预览，沿[主创操作](AU11-creative-partner-conversational-voice/formatting.md)与 [同版交付](../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#review-delivery) 衔接。 | 可见选项只容许分段，不能在一次调整中改题或替换字词。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-manuscript-messages.md#template) | 只给本次已核的正式章、页间衔接和可选断点，检查时回传实际预览。 | 首尾页连贯，手改换版后不沿用旧断点或旧检查。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-data-integrity-protection.md#items) | 应用只改换行，按字节核对其余内容，采用绑定已审版本。 | 失败保留原件，重试不多拆一段，取消不改正式正文。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　实窗核预览、交付、采用、重开。比较非换行原字节，再逐段核对正式版和作者看到的断点一致。
+
+**现有机制与本轮证据。** 在 `e24314b7` 对照[第五组定稿](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#prose-tool-scope)及[百章样本](B92-creative-capability-effectiveness-audit.md#prose-tool-100)。只读核对该书 12 月 24–28 日现存 `log/llm-calls/dev` 请求与响应顶层工具调用。共见 414 次 `read_chapter`，其中 1 次显式传 `formatting=true`。12 月 25 日第 379 行 `pcall_my22fkmr_3q6` 的读章结果进入同一运行第 380 行 `pcall_my22g2nd_3qi`。第十二章一页 4,398 字符，实际有 262 个边界，164 处已有两个换行、98 处没有换行。后继请求开放了 `format_only`，`boundary_id` 仅声明为非空字符串，行数为 0、1、2。该轮原话要求保持内容、将先前交稿入书，并无分段委托。样本中未见 `format_only` 提交，不能称调用失败或据此签收分段效果。仅用这个样本核位置数量和声明，不重放原请求，不读取或修改真实作品库。
+
+**职责与实施承接。** [18D 定稿](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#format-prose)对应[请求示例](../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#format-prose-examples)。[AU11-4](AU11-creative-partner-conversational-voice.md#format-prose-review)核主创实发、选章与交付协作。本任务仍负责原分段计划、真实预览、授权、采纳后阅读、重开和维护实证。独立工具只改变模型前台入口。沿原 `prose_fragment`、`format_only`、`ProseRevision`、`ProseDocument` 和正式事务，不恢复独立 Writer、稿件类型、卡片或直接采用入口。上方历史状态、原 P2 及 CP2/CP3 义务保留。 [接入同版审读的 18D 调整稿](../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#format-prose-handoff)于 2026-12-30 整体定稿，未切换运行时。
+
+**实施首步及对照。** 保留现有领域操作，先在 Application 真实供给路径上核清同版完整正文和本次选中边界分别来自哪些实际页，比较原字符串参数与已确认的按目标限定选项。使用原 P2 作者委托、重复对白和无须修改的对照。核原计划、每处原值与结果、预览、采用或舍弃、同章冲突、版本失效、重开与后续消费。应用层按已读原件执行，验收按作者看到的预览与采用后真实正文核对。混合 CRLF、CR、LF 与原末尾空白须逐字节核实。模型意图、应用正确性、实际桌面效果分开记录。
+
+**交前自检适配设计核查（2026-12-30，基线 `e24314b7`）。** 对照[正文机制和定稿声明](../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#format-handoff-proof)。七份清单的领域预览符合预期。分隔在第 6,000 字素切页的对照中，零长度位置可能出现两次，跨页 LF 组可能两页都不具备完整位置。沿现有 07 和 [AU11-4 同版交付步骤](AU11-creative-partner-conversational-voice.md#handoff-integration) 核实实际供给、同版去重、完整取得及无权时的反馈。按核准的同一版正式原文重新计算自修方案，不能把前一份预览当正式底本。仍须按原任务完成真实产品验证。

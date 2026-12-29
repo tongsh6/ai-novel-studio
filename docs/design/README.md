@@ -85,6 +85,7 @@
     观察进入后续请求，既有事实引用绑定真实证据。新增固定 prompt packet 不得作为补知识
     漏洞的默认方案；求证仍须受预算、权限、留痕和作者采纳边界约束。
 15. **[以持续协作达成创作意图](00-vision-and-engineering-roadmap.md#iterative-authoring)。** 看主创能否根据作者反馈继续创作，保留有效决定，纠正偏差。首轮成功率不能单独判定创作成效。
+16. **[以小说创作效果决定设计取舍](00-vision-and-engineering-roadmap.md#authoring-value)。** 从作者的委托、成稿和后续修订判断资料、工具及流程的必要性。见[资料模型与工具的场景复核](notes/2026-12-27-authoring-value-review.md)。
 
 ### 对 v2 每块内容的吸取判定
 

@@ -25,6 +25,8 @@
 4. **完成/转交/受阻后补位**：先按完整验收范围更新原任务。未闭环后果逐项给出承接任务或条件，不因合并、延期、移出 NEXT 而销账；转交后旧文档只留链接，执行状态由接收方维护。每完成或阻塞一项，都重新核对候选与开放清单，按依赖选择下一项并补入新就绪工作；已授权范围内的常规补位无需反复询问排期。空置当前任务前按下节复核，不能从“本批 done”推导“全仓无可推进项”；补位不自动授权新增数据写入、资源使用或产品取舍。
 5. **按事实更新消费者**：只有用户体验断点/覆盖改变才更新旅程；只有交付、新证据、重要缺口或设计裁决才追加事实台账。禁止为一次小 checkpoint 强制四处改状态。
 6. **检查与提交**：NEXT/状态规则变化直接核对原任务、当前队列与 Git diff，核对开放 ID 的减少是否有明确关闭证据或承接关系，不再维护派生快照、扫描工具及扫描次数。提交只包含本任务改动，保留其他 WIP。产品实现仍按 [AGENTS](../AGENTS.md) 执行原有门禁和真实页面验收，本规则不降低验收标准。
+
+**设计如何进入队列。** 按[创作效果原则](../docs/design/00-vision-and-engineering-roadmap.md#authoring-value)，从具体作者场景查重，说明现有能力还缺什么，给出对应原任务。文学观察维度本身不自动拆成开发任务。作者确认一项后，同轮从设计链接到原任务的具体实施步骤，写明要改变的作者操作、依赖、第一步、要保留的反例及验收结果要求。未决部分标明下一项设计工作，不替作者批准。核对 [NEXT](NEXT.md) 能否找到承接步骤。已有候选就沿原行补入口，已就绪且无承接时补候选，有条件限制时列明触发条件并链接原任务。跨任务只在既有对账文档导航，例如[创作指令与模型分工](2026-10-27-design-to-execution-reconciliation.md#authoring-design-delivery)。完成设计、排期、实现和实窗验证分别记录，不另建状态表或检查程序。
 原任务顶部状态统一使用 `todo / doing / blocked / deferred / done / superseded / cancelled`；既有 `pending` 等价于 `todo`，无需全仓机械改名。设计阶段可标 doing 并注明阶段；`done` 只能覆盖已验的完整范围。原任务中的完成项和决策保留，NEXT 不保留已完成任务。
 
 **现役完成入口（2026-12-06）**：按 [quality-gates §2.3.1](../docs/engineering/quality-gates.md) 直接执行实际检查及真实场景、核同源 Git 与原件，原任务维护状态。不再使用 `task_done.sh`、`task_done_check.mjs` 或其 scope/binding/manifest 协议；旧任务中的历史命令、记录和原件不改写，后续重跑或未完成义务按现役入口和原业务判据执行，不追造历史证据，也不恢复旧机制。 2026-12-06 后 `quality/acceptance/scenarios/`、原生/浏览器专用验收驱动及旧语料判卷体系均已退役；不再以不存在的场景配置或显式 status 作为当前门禁。现役场景、边界、资源授权和验收结果由原任务与 [quality-gates](../docs/engineering/quality-gates.md) 直接维护，真实桌面及业务原件优先；旧脚本、场景登记和报告仅证明当时事实。
@@ -62,6 +64,10 @@
 | [BUG-031](slices/B84-web-slow-tests-and-arch-debt.md#bug-031) | LLM 日志目录写入异常可改变实际模型执行结果 | 模型执行诊断 |
 | [BUG-032](slices/AU10-workbench-recovery-taskstate.md#bug-032) | 导出文件或目录写入失败可能中断 Channel 而不是返回失败 | 书稿导出失败恢复 |
 | [BUG-033](slices/SU01-file-level-closure.md#bug-033) | 云端仅配置 API Key 即被顶栏显示为已连接 | 模型服务状态真实性 |
+| [BUG-034](slices/AU11-creative-partner-conversational-voice/find-manuscript.md#bug-034) | 找交付稿时内部编号命中，返回的预览无法辨认稿件 | 本书交付稿检索 |
+| [BUG-035](slices/AU11-creative-partner-conversational-voice/verbatim.md#bug-035) | 原文登记把作品概况标签声明为数组，概况只接受文本 | 作者原文与作品概况 |
+| [BUG-036](slices/AU11-creative-partner-conversational-voice/author-decision.md#bug-036) | 采用与舍弃的回执为同一稿件返回两种引用，只有一种能直接查稿 | 交付稿处置与回查 |
+| [BUG-037](slices/AU11-creative-partner-conversational-voice/creative-questions.md#bug-037) | 题内答复的后端处理超时会记为明确拒绝，重连跳过原投递核对 | 工作台投递与回执 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 

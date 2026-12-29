@@ -7,6 +7,17 @@ release 下载的桌面应用**自带并自动拉起 Phoenix 后端**，而不�
 
 ## 现役启动失败反馈
 
+**四层落实与验收**　桌面启动未就绪、后端启动失败和已连接后中断，分别核实反馈。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 启动由应用解释，主创不生成模拟错误答复。 | 还未开始创作就失败时，作者能看到真实失败阶段与可行恢复动作。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 沿桌面启动、状态和关闭入口核对，不新增模型工具。 | 服务未就绪不误报已发起写作，不用模拟模型回复证明恢复。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 区分当前进程、连接及工作台状态，恢复后重新取得真实作品信息。 | 旧连接回调不能把已关闭或失败的实例显示成可用。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 用真实进程归属判断启动和停止结果，连接中断不推定业务写入失败。 | 退出后核本次服务、子进程和监听释放，不清理作者的其他服务。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　通过真实桌面入口核失败、重试、正常进入与关闭。固定端口能验的先验，正式打包、跨平台及签名各保留条件。
+
 **状态：todo（2026-12-10，P1；本机现役反馈检查点可独立准备，原跨平台/签名条件不变）。** 作者确认纳入后续任务，和 [B88](B88-configurable-sidecar-port.md#端口与打包消费者) 协同取证。来源：[B84 前端治理](B84-web-slow-tests-and-arch-debt.md#第十三批前端与原生桌面测试治理补漏2026-12-10)。在 78694661，`desktopSidecar.ts` 的启动状态读取/反馈无实际 React 消费者；Rust 打包态维护 starting/ready/failed 并注册查询命令。静态接线缺口已核，当前 release 作者可见行为未复验。原四场景历史证据与现有真实资源回收测试保留，不把连接离线自动归为模型失败。
 
 - 下一步：在原 B88 桌面端口工作之后复用合适的真实打包环境，核 `WorkbenchScreen` 启动/连接入口、Rust 状态唯一 owner 及现行错误反馈设计；若固定端口即可独立验证，不等待 B88 全部完成。恢复有效状态消费与恢复提示，不新增状态副本、专用测试入口或全量浏览器验收。

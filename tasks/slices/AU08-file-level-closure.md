@@ -6,6 +6,17 @@
 
 ## 阅读失败与重读
 
+**四层落实与验收**　阅读中切换同名章节，遇到断连后重读。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 阅读页由作者直接操作，不需要主创生成补文。 | 空章和失败各有真实说明，旧正文不会冒充本次内容。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 按真实目录与正式阅读入口加载，不要求调用模型。 | 已有 [07](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-chapter) 取材记录可对照同一章，不能代替阅读界面成功。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-manuscript-messages.md#template) | 只依据当前书、所选章和正式版本恢复阅读位置。 | 切书、重连、重开后读对原章，预览和未采用稿不混入。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 区分空正文、未连接及查询失败，丢弃不再对应当前选择的迟到显示。 | 错误可见且可重读，不因请求失败写空原章。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　外部驱动真实阅读页，对比目录、正式原文、失败重读及另一作品。同一版本交给[导出](AU10-workbench-recovery-taskstate.md)核对，历史批次通过不代签本项。
+
 原批次 done，现行独立核对项 todo。ReadingScreen 从 readingProjectionQuery 取本书目录和选定章，WorkspaceChannel 作用域限定实际读取。连接中断或查询失败时要呈现真实失败，重新连接后能读回同一章节，不能让旧请求覆盖另一作品。成功采纳后的阅读刷新可复用 R19，错误、空正文和未连接的差异仍需当前原生窗口分别核。
 
 ## 成品正文展示（2026-12-11）

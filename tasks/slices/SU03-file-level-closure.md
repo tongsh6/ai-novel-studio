@@ -8,6 +8,17 @@
 
 ## 助手昵称的现役产品必要性
 
+**四层落实与验收**　作者希望在某本书使用特定称呼，先查是否有真实偏好和现役消费者。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 对照共同身份与作者交流要求，区分显示昵称和主创职责。 | 保留或退役两种方案均不能改变创作权限和作者主权。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 核现有偏好入口及调用关系，不新设昵称工具。 | 明确是否有实际读取方，残留字段不能单独证明产品需要。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-work-direction-context.md#template) | 查作品级称呼作用范围及是否真的影响请求或显示。 | 比较同名作品与无偏好时的预期，不将推测写成当前事实。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 评估既有数据和界面影响，保留与退役分别说明后果。 | 未经作者决定不删除偏好、不恢复旧界面、不修改系统原文。 |
+
+**必要性复核**　交付真实需求依据、现役入口或缺口、两种方案对作者的影响和待决事项。此步只复核，不代签后续界面验收。
+
 **2026-12-10 作者确认排入 P2 候选，先复核、后裁决。** 来源：[B84 前端治理](B84-web-slow-tests-and-arch-debt.md#第十三批前端与原生桌面测试治理补漏2026-12-10)、[SU-03 当前契约](../../docs/design/acceptance/system/SU-03-model-nickname.md)。在 78694661，`assistantDisplayName.ts` 不在 main.tsx 的现役 React 导入链，Rust get/set_assistant_display_name 仍注册；旧 6/6 仅证明当时的 WorkspaceChat，不证明当前作者能够修改或恢复昵称。
 
 - 下一步：对照当前创作伙伴愿景和 UI 设计，核作品级昵称是否有独立作者价值、是否与现行称呼设计冲突、现有偏好是否有真实数据；向作者提出保留或完整退役两种有明确产品效果的选择。未确认前不删偏好数据、不自动恢复旧 UI，也不新增兼容层。

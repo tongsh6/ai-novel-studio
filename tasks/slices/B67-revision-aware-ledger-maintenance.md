@@ -4,11 +4,26 @@
 - 来源：修订后必须重新对齐连续性；现有增量记账以本次处理章更新最近出场/推进，缺少旧章修订和旧贡献失效的完整矩阵。本轮已有弧光账纯函数反例，尚未进行数据库或真实页面复现。
 - 上游：[VS-00F 原任务](VS-00F-five-ledgers-three-state.md)、[VS-00F 契约](../../docs/design/contracts/VS-00F-five-ledgers-three-state-contract-pack.md)、[ADR-0026](../../docs/design/adr/ADR-0026-five-ledgers-three-state-reconciliation-v3.md)、[B28](B28-whole-chapter-revision.md)、[B30](B30-chapter-structure-maintenance.md)。本项负责派生值与有效来源的正确性；VS00F-TRACE 负责权威变更留痕，不能互相代签。
 
+
+## 分文档入口
+
+[全部子文档](B67-revision-aware-ledger-maintenance/README.md) · [当前排期](../NEXT.md)
+
+按本次操作打开下表中的原文。各步的进度、反例及验收记录随对应子文档维护，整体状态、共同约束和剩余范围仍归本任务。
+
+**执行步骤**
+
+- <a id="knowledge-revision-delivery"></a><a id="impact-executor-audit"></a>[回改旧章与有效来源](B67-revision-aware-ledger-maintenance/revision.md)
+
+**协同核查与共用要求**
+
+- <a id="source-trace-100"></a>[从百章原件查创作用料](B67-revision-aware-ledger-maintenance/trace.md)
+
 ## 修订后的有效依据
 
 作者删去第 3 章一段揭密对白后，档案、后续提示或审读若还说人物在第 3 章就知道真相，改对了正文也会续错书。另若第 10 章仍独立写明他获知真相，回改第 3 章也不能抹掉第 10 章。编辑顺序、故事进度与材料版本有不同含义。B93 负责定位哪一章，B67 负责基于这些章节得出的判断在什么位置、凭哪一个来源仍成立。[创作生命周期 §12.3](../../docs/design/domain/28-authoring-lifecycle.md#123-修订后也必须再维护) · [小说要素 §7.2.2](../../docs/design/08-novel-element-model.md#722-共同不变量与消费边界)
 
-首例在同一作品改一处有下游影响的正文。修订尚待采纳时沿用正式旧稿。采纳后，在第 3 章和第 10 章分别追问并继续写，核对模型后继请求中实际有效的来源及它写出的内容。旧版原文仍可作为历史查到，不能继续证明当前第 3 章的事。已有独立作者裁决如与新正文冲突，应让作者复核，保留决定及当时的依据。该判据既适用于按需重读，也适用于预先保存的摘要等派生材料。后者还须防止迟到的旧结果覆盖新版本。[愿景 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板) · [维护与裁决留痕](VS-00F-five-ledgers-three-state.md#维护-statetrace-后续-checkpoint)
+首例在同一作品改一处有下游影响的正文。修订尚待采纳时沿用正式旧稿。采纳后，在第 3 章和第 10 章分别追问并继续写，核对模型后继请求中实际有效的来源及它写出的内容。旧版原文仍可作为历史查到，不能继续证明当前第 3 章的事。已有独立作者裁决如与新正文冲突，应让作者复核，保留决定及当时的依据。该判据既适用于按需重读，也适用于预先保存的摘要等派生材料。后者还须防止迟到的旧结果覆盖新版本。[愿景 §2.4](../../docs/design/00-vision-and-engineering-roadmap.md#24-创作信息获取元原则最小供给按需求证证据闭环2026-10-27-用户拍板) · [维护与裁决留痕](VS-00F-five-ledgers-three-state/trace-history.md#维护-statetrace-后续-checkpoint)
 
 2026-12-12 作者确认撤掉自动章摘要，以下摘要核查作为历史证据保留。后继请求复核实际选用的材料，旧页仅供回查。保持作者独立裁决，核对改稿后的有效依据与下游判断。旧候选的原版本核定见 [VS-00C §5](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md)。
 
@@ -34,11 +49,11 @@
 
 | 环节 | 代码证据 | 本次结论 |
 |---|---|---|
-| 采纳后维护 | [AdoptionWorkflow](../../apps/novel_application/lib/novel_application/adoption_workflow.ex) 234–243、292–325 行；[NovelApplication](../../apps/novel_application/lib/novel_application.ex) 202–230 行 | 真实采纳触发摘要，摘要后串行触发账面维护；后台异步与章节修订均须纳入版本审计。摘要材料可能是 fragment，不能一律当整章重算依据 |
-| 出场记账 | [LedgerMaintenance](../../apps/novel_application/lib/novel_application/ledger_maintenance.ex) 61–77、150–181 行 | 读取本次摘要命中角色，再更新相应弧光条目；这条路径未对新摘要不再命中的旧贡献执行撤回 |
-| 最近出场/推进 | [LedgerEntry](../../apps/novel_domain/lib/novel_domain/ledger_entry.ex) 110–130、181–200 行 | `arc_sighted` / `conflict_advanced` 直接覆盖本次章 ref/seq，没有按有效正文进度区分历史章更新 |
-| 信息账 | [LedgerMaintenance](../../apps/novel_application/lib/novel_application/ledger_maintenance.ex) 447–498 行 | 计划信息释放与前指泄露已有明确现役规则；须审计正文替换后旧依据失效的处理，但不能未经证据就改写其语义或撤销作者回收裁决 |
-| 持久边界 | [LedgerRepository](../../apps/novel_persistence/lib/novel_persistence/ledger_repository.ex) 的 `upsert/1` | 当前函数先读 existing，再写 TENTATIVE、再写 ACCEPTED；原子性、版本条件和并发调用保护须核对完整链，不能把业务键 upsert 等同于版本一致性已证明 |
+| 采纳后维护 | AdoptionWorkflow（历史路径 `apps/novel_application/lib/novel_application/adoption_workflow.ex`） 234–243、292–325 行；[NovelApplication](../../apps/novel_application/lib/novel_application.ex) 202–230 行 | 真实采纳触发摘要，摘要后串行触发账面维护；后台异步与章节修订均须纳入版本审计。摘要材料可能是 fragment，不能一律当整章重算依据 |
+| 出场记账 | LedgerMaintenance（历史路径 `apps/novel_application/lib/novel_application/ledger_maintenance.ex`） 61–77、150–181 行 | 读取本次摘要命中角色，再更新相应弧光条目；这条路径未对新摘要不再命中的旧贡献执行撤回 |
+| 最近出场/推进 | LedgerEntry（历史路径 `apps/novel_domain/lib/novel_domain/ledger_entry.ex`） 110–130、181–200 行 | `arc_sighted` / `conflict_advanced` 直接覆盖本次章 ref/seq，没有按有效正文进度区分历史章更新 |
+| 信息账 | LedgerMaintenance（历史路径 `apps/novel_application/lib/novel_application/ledger_maintenance.ex`） 447–498 行 | 计划信息释放与前指泄露已有明确现役规则；须审计正文替换后旧依据失效的处理，但不能未经证据就改写其语义或撤销作者回收裁决 |
+| 持久边界 | LedgerRepository（历史路径 `apps/novel_persistence/lib/novel_persistence/ledger_repository.ex`） 的 `upsert/1` | 当前函数先读 existing，再写 TENTATIVE、再写 ACCEPTED；原子性、版本条件和并发调用保护须核对完整链，不能把业务键 upsert 等同于版本一致性已证明 |
 
 ### 1.2 纯函数反例的证明范围
 

@@ -6,7 +6,20 @@
 
 ## 作品风格的适配边界
 
+**四层落实与验收**　作者给一段样文，只要求这一场放慢节奏。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创理解声音和分寸，区分样文、偏好与正式规则。 | 作者没要求长期沿用时，下一章能按自身需要恢复节奏。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 先核 [09H](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-writing-rules)、已有样文和[作品写作要求](VS-00G-fact-inventory-run/G5.md)能否解决，不预设新工具。 | 能读取和复用时沿原入口，缺少独立修订、比较或恢复才记录具体缺口。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-effective-author-decisions-messages.md#template) | 区分本书、本场、作者长期选择和未采用建议。 | 换书或改口时不借用无权查看的样文，后继请求能查实际来源。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 样文提供不等于长期授权。正式换版沿原资料权限核准。 | 临时试写不改偏好，撤回后旧要求退出。 |
+
+**条件核验**　触发后先用已有请求与成稿评审独立价值。获准实施时比较真实作者修改、请求和下一场文字，不按样文复现率判定。
+
 维持独立风格对象治理的 deferred。本书已采纳的风格规则可由 read_archive 的 rules 读取，当前作者在会话内的写法要求进入实际请求。用一次“只在本章克制对白”核本章与后继章，区分任务内 brief、本书规则和 B97 跨书素材。出现真实编辑、版本比较或撤销后再核对象化需要。是否更像作者须由作者审读成稿，不能用命中字段或模型自评代替。
+
+**2026-12-27 设计衔接。** 作者确认[写作风格与创作约束 35 项分工](../../docs/design/domain/23-style-and-author-intent.md#writing-implementation-scope)按方案 C 定稿。先核适用范围，再沿四类资料和原优先级处理。[G5](VS-00G-fact-inventory-run.md#writing-requirements-delivery)核本书正式写作要求与当前委托、局部反馈及作者决定。第 39、41 章说明要核准范围，尚不足以证明需要独立的样本库或整套偏好版本系统。下文旧实现背景不代表当前存在 `AUTHOR_PREFERENCE` 实发类型。沿原条件保留本任务 deferred。
 
 ## 1. 问题
 

@@ -2,7 +2,7 @@
 
 - 状态为 **Accepted**，2026-12-13。作者确认[产品行为](../06-memory-context-and-trace.md#455-对话中的作者决定)、同意按本方案启动首步，并确认[概览、过程和创作决策的边界](../ui/43-structure-panel.md#41-l1-概览-overview)。这里确定的是作品决定的职责与契约，验收范围按原任务核实。
 - 对应 [00c §6.5](../00c-state-and-contract-atlas.md#65-memory--trace--replay-contracts)、[§7](../00c-state-and-contract-atlas.md#7-全局不变量总账) 第 3、5、6、9–12、15、16 条、[§8.2](../00c-state-and-contract-atlas.md#82-batch-b状态行为与写入边界) 和 [§9.15](../00c-state-and-contract-atlas.md#915-vs-00g-对话决定的跨会话使用)。
-- 首个证明由 [VS-00G](../../../tasks/slices/VS-00G-fact-inventory-run.md#对话决定的跨会话使用) 承接。补充 [ADR-0035](ADR-0035-session-scoped-canonical-authoring-context-v3.md) 的会话边界及 [07 §4.1](../07-workbench-ui-contract.md#41-决策面注册表) 的作者动作。历史注册表按 ADR-0037 退役，不恢复代码生成机制。保留 [ADR-0010](ADR-0010-state-adoption-boundary-v3.md) 对候选采纳的约束，不替代既有 ADR。
+- 首个证明由 [VS-00G](../../../tasks/slices/VS-00G-fact-inventory-run.md#对话决定的跨会话使用) 承接。补充 [ADR-0035](ADR-0035-session-scoped-canonical-authoring-context-v3.md) 的会话边界及 [07 §4.1](../07-workbench-ui-contract.md#41-决策面注册表) 的作者动作。历史注册表按 ADR-0037 退役，不恢复代码生成机制。保留 [ADR-0010](ADR-0010-state-adoption-boundary-v3.md) 对候选采纳的约束，不替代既有 ADR。 **后续入口分工（2026-12-28 作者确认）。** 按[第六组方案 C](../contracts/VS-00M-model-interaction-request-response-contract-pack.md#author-collaboration-scope)，20 分区查当前决定、明确暂缓并按需回查变更，21A–21C、22A–22C 分开办理。下文首步调用保留为原始设计依据，已定取材与未定事项仍须隔离。
 
 ## 背景
 

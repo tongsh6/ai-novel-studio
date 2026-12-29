@@ -16,7 +16,7 @@
 | `VS-00A-creative-exploration-contract-pack.md` | 创意探索候选方向回合 |
 | `VS-00B-dialogue-context-grounding-contract-pack.md` | 带作品上下文回应（DialogueContext 最小来源） |
 | `VS-00C-creative-context-assembly-contract-pack.md` | 创作上下文组装（分层 / 预算 profile / 省略可解释；上游 `../08-novel-element-model.md`） |
-| [VS-00D-ai-guided-authoring-contract-pack.md](VS-00D-ai-guided-authoring-contract-pack.md) | 三层 Message 与 B27 共同语义；§11.4 与 ADR-0001 修订联合保留 primary frame，区分应用记录与未知模型判断；§11.4.1 核对共同输入载体；禁止额外分类调用，真实质量按 B27 §6.1 |
+| [VS-00D-ai-guided-authoring-contract-pack.md](VS-00D-ai-guided-authoring-contract-pack.md) | §3 主创职责、[四层分工](VS-00D-ai-guided-authoring-contract-pack.md#longform-authoring-responsibilities)与[系统级指令定稿](VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions)。三层 Message 与 B27 共同语义见 §11。§11.4 与 ADR-0001 修订联合保留 primary frame，区分应用记录与未知模型判断。§11.4.1 核对共同输入载体，禁止额外分类调用，真实质量按 B27 §6.1。 |
 | `VS-00E-prose-execution-quality-contract-pack.md` | 正文场级执行简述 + 独立质量评估 + 修订候选（ProseExecutionBriefV1 / QualityFinding / revise_from_findings；ADR-0020；CP0–CP3） |
 | `VS-00F-five-ledgers-three-state-contract-pack.md` | 五本账（E33-E37）对象化 + 三态对账机制（LedgerEntry 信封 / 两级对账节拍 / 处置枚举；08 NEM-GAP-05/06；**Frozen**，M2 漂移实证拉动） |
 - `VS-00G-fact-completeness-and-provisioning-contract-pack.md` — **Frozen / CP4b-2 core done, CP4 doing**：承重事实完备性与补全回路（承重事实清单 manifest/缺席守则/设计负债规则族/设定盘点/工作假定/全书骨架）；`fact_inventory_v1` 主动入口与选择性采纳核心链已通过真实 Tauri，当前沿 `tasks/slices/VS-00G-fact-inventory-run.md` 继续 finding 触发 A 与规划字段建议。CP5e 已有历史 Tauri 证据，当前 HEAD 复验与触发 C、works 级假定、记忆类富化未闭环。

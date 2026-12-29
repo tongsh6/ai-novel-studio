@@ -10,6 +10,17 @@
 
 ## 设置值与实际运行值
 
+**四层落实与验收**　保存某个提供方的窗口设置，查看当前值、重启后再看，最后清除覆盖。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 这是作者设置操作，不向主创增加窗口管理职责。 | 正常创作无需解释技术参数或让作者手工整理历史。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 使用现有模型设置和桌面命令，不新增模型工具。 | 查看、保存与清除各有真实反馈，工具声明不因保存动作越权变化。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 分清设置值、当前采用值与来源。只在真实请求准备时消费生效窗口。 | 重启前后与运行服务实际容量判断一致，不串到另一提供方。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 按提供方保存或移除覆盖，区分落盘和生效。 | 保存失败不报已生效，清除后恢复可核实的默认来源。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　核原生设置、持久值及实际请求准备。保留[容量中断恢复](B95-long-history-bounded-supply.md)的独立验收，不以调大设置代替。
+
 在 ModelContextWindowSettings 查看、保存并重开设置，经 Rust 的 context_window 命令及 profile 偏好传递至 sidecar。对照 ContextPressure 的实际窗口，区分刚保存、重启后生效以及服务读取失败。只补原打包态剩余证据。2026-12-10：完整模型配置的保存、key 与重启恢复接线缺口由 [SU01 原任务](SU01-file-level-closure.md#现役模型配置保存与恢复) 唯一承担；本任务保留窗口设置和生效事实的独立判据，可复用同次桌面验证，不另行实现模型设置持久化。
 
 ## 1. 作者效果与范围

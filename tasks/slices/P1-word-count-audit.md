@@ -10,6 +10,17 @@
 
 ## 现行阅读审计
 
+**四层落实与验收**　同书有已写章、预留位置和作者有意跳过的章节，统计成稿范围。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创解释数字时区分字符定位、有效字及文学完成度。 | 统计本身无需模型。未设单章字数门槛，不把合法跳写判成损坏。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 复用正式阅读统计。若主创经 [05](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-structure) 查数量，核实返回口径。 | 应用计算可独立复核，模型口头估计不能代替正式统计。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-work-direction-context.md#template) | 按相同书、目录快照和正式正文标出已写、空位与缺失。 | 待审稿不计入，正式修订后概览与目录更新。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 核实原文来源和实际范围，读取失败不冒充零字。 | 逐章合计与全书结果一致，已写但未能读取的章单独说明。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　用含标点、换行的原文独立计数，对照界面和实际导出。保留 155 字符与 128 有效字的例子，另查多章和缺章。
+
 2026-12-13 [《西门听钟》实证](VS-00G-fact-inventory-run.md#全书规划暂定动机与当前可用动作)。同一章含标点与换行共 155 个字符，有效字 128。目录、概览及模型实际读取的统计相同；模型只读概况和目录时曾误报 155 字。保留原文定位与有效字数各自的用途，不能从模型答复推断统计结果。未覆盖整书缺章与导出审计。
 
 2026-12-10 作者裁决后核 HEAD `4317a00e`：现 `ReadingProjectionRepo` 的 toc 只提供同源正式正文 `word_count`、`has_prose`、真实章位与场位等，无旧 audit/short/meets_threshold 产出；`ProseText.present?` 按实际非空文本判断，`ProseWordCount` 仅确定性计量。现前端 ReadingCanvas/ReadingTocSidebar 展示实际字数，不存在旧短章达标消费者。因此不新建或恢复 NovelMilestone/ProseAudit 阈值与短章标记。复用当前读口核计划未成稿、空正文、真实重复及导出一致性；作者明确跳写不自动判为目录损坏，未给计划的作品保持缺章率不适用。短而有完整叙事作用的章节应正常阅读与采纳；长但无实际表达价值的文字不能靠字数通过文学审读，亦不自动删改作者原文。只在真实消费者和样本拉动时补必要完整性能力，不将其升级为文学评分系统。原 banner 的失败与旧审计验收证据保留，§1及后文是历史任务设计/证据，不作为现役硬门槛、兼容或旧 driver 恢复清单。

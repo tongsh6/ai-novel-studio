@@ -38,7 +38,7 @@
 
 ### 2.1 清单不是表单
 
-小说要素清单是建模视野，不是用户必须一次性填写的表单。
+按[资料模型的落地范围与工具粒度](../00-vision-and-engineering-roadmap.md#literary-knowledge-scope)判断下文各项的实际用途。小说要素清单界定建模视野，作者和主创均无须逐项填报。必须稳定维护的对象优先保留身份、出处、版本、范围与必要关系。对象中的文学内容仍可用自然语言表达。能从已有原件回答的，不因列入本表就另存一份。详见[35–41 逐项复核](../notes/2026-12-27-authoring-value-review.md#data-review)。
 
 系统应允许：
 
@@ -335,6 +335,20 @@ v2 采用 additive-first。
 
 这些属于 `state_snapshot`。
 
+#### 4.6.1 人物资料的组织方式（2026-12-27 作者确认方案 C）
+
+以本书中稳定的人物身份关联资料。人物本身的长期塑造按创作需要分维度使用自然语言，允许先有一句设定、以后逐渐形成小传。经历、关系、时点状态、认知和规划各由对应领域管理，可从同一人物查阅。正文中的称呼与正式身份按[既有人物归属规则](../adr/ADR-0040-character-passages-and-drafts.md)区分。某时点的状态按[连续性模型](22-continuity-model.md#L246)核实。
+
+**2026-12-27 人物长期资料定稿。** 上列 22 项的归属、扩充及修订分工以[人物长期资料模型](35-character-profile.md)为准。30 项可选资料中，4 项保留结构、18 项按需形成可单独查阅和修订的自然语言资料、8 项随文保留，另保留综合小传并关联两项成长规划。具体存储、工具和界面另行设计，现行读写能力不随本条变更。 [30 项实际落地范围](35-character-profile.md#profile-implementation-scope)已定稿。上述四项中三项沿用已有结构，年龄按需组织参照。其余按 11 项优先取用自然语言、15 项默认由主创判断。
+
+#### 4.6.2 人物成长与弧光的组织方式（2026-12-27 作者确认方案 C）
+
+围绕值得追踪的成长问题，按需组织一个人物的一条或多条发展方向。问题可以只在某段关系或某个阶段成立，也可以贯穿多卷。允许人物暂时没有独立弧光。已有规划时，对照作者当前取舍、预期走向、正文中的关键选择和实际后果。没有预设方向时，可以先从已写出的选择归纳变化，保留其他可能的解释。
+
+以[长期资料](35-character-profile.md#36-一份小传和两项关联规划)看起点，沿[人物经历](36-character-experiences.md#23-有后续影响时关联的内容)查选择和后果，结合[关系](37-character-relationships.md#24-共同经历与关系演变)、[当时的处境](38-character-dynamic-state.md#2-状态资料明细)和[人物所知与读者所见](39-character-knowledge-and-information-gaps.md#2-资料与创作判断)判断变化的意义。同一次选择可关联多个人物或多条发展方向，共用真实出处，分别说明各自的变化和判断范围。
+
+**2026-12-27 人物成长与人物弧光整体定稿。** [人物成长与人物弧光模型](40-character-growth-and-arcs.md)确定 26 项资料与判断、表达方式、主创与后台整理及作者分工、修订和阶段审读原则。能力提升、处境变化、内在选择和读者认识分别核实。[26 项实际落地范围与维护原则](40-character-growth-and-arcs.md#growth-implementation-scope)已定稿，长篇审读与作者取舍沿 [VS-00F](../../../tasks/slices/VS-00F-five-ledgers-three-state.md#growth-implementation-scope)。
+
 ### 4.7 relationship
 
 承载人物或势力之间的关系。
@@ -363,6 +377,8 @@ timeline_event
   -> state_snapshot
   -> relationship current state
 ```
+
+**2026-12-27 人物关系定稿（方案 C）。** [人物关系模型](37-character-relationships.md)沿用上述 12 类关系的创作需求。共用有依据的关系事实，分别保留各方的态度、认知及公开说法，按[关键经历](36-character-experiences.md#L74)追踪变化。25 项资料按需使用，关系可以并存，单方感受无需补造对方回应。指定时点的结论沿[连续性模型](22-continuity-model.md#L256)核对。正式关系与模型解读分别处理。[25 项实际落地范围](37-character-relationships.md#relationship-implementation-scope)已定稿，具体承接见 [B99](../../../tasks/slices/B99-character-and-faction-views.md#relationship-scope)。
 
 ### 4.8 faction / organization / location
 
@@ -435,9 +451,9 @@ timeline_event
 
 ### 4.10 worldbuilding / worldrule
 
-worldbuilding 承载世界观总览。
+**2026-12-27 作者确认方案 C。** `worldbuilding` 按需形成世界总览。值得反复使用或单独修订的背景保留为自然语言分项。已有地点、组织、人物、物品、事件等资料通过引用关联。总览可随依据更新，保留作者亲写或已确认的原件。
 
-worldrule 承载不能违背的硬规则。
+`worldrule` 独立承载必须遵守的硬规则，结构化组织并保留完整原意。[世界观与世界规则资料模型](41-worldbuilding-and-world-rules.md#3-资料明细)的 38 项资料、表达方式、建立与修订及作者和主创的分工已于 2026-12-27 整体定稿。[38 项落地范围与维护原则](41-worldbuilding-and-world-rules.md#world-implementation-scope)已确认，[分项取得方式 D](../contracts/VS-00M-model-interaction-request-response-contract-pack.md#world-rule-part-selection)已定稿，按需复用[作品变化 Hook](25-maintenance-hooks.md#world-rule-hook)。实施与验收见 [VS-00G G4](../../../tasks/slices/VS-00G-fact-inventory-run.md#worldbuilding-delivery)。
 
 适合结构化：
 
@@ -479,7 +495,7 @@ worldrule 承载不能违背的硬规则。
 - 关联主线 / 支线
 - 关联角色 / 物品 / 世界规则
 
-伏笔对象默认 adoption 敏感。
+伏笔对象默认 adoption 敏感。 上述维度的实际分工按[伏笔与悬念 30 项定稿](22-continuity-model.md#foreshadowing-implementation-scope)执行。独立留档保住身份、真实来处和处置。推进、误导与回收效果由主创据文分析，正式回收结论由作者裁决。
 
 ### 4.12 timeline_event
 
@@ -503,6 +519,8 @@ worldrule 承载不能违背的硬规则。
 - 关系修复节点
 
 timeline_event 是“发生了什么”，不是整章摘要。
+
+**2026-12-27 人物经历定稿（方案 C）。** [人物经历模型](36-character-experiences.md)按有依据的共同事件关联各人的经历。允许保留未归并事件的独立经历。4 项基本问题、12 项按需展开的经过与 6 项后续影响分别取用。关系变化可回到关键经历和真实出处，转述、亲历与作者规划的效力各自保留。[22 项实际落地范围](36-character-experiences.md#experience-implementation-scope)已整体定稿，具体存储及验收由原任务核定。 一件事能直接依据原章使用，确需独立查改时按[关键剧情事实 26 项定稿](22-continuity-model.md#plot-implementation-scope)保留，单列资料不要求另建全书事件。
 
 ### 4.13 state_snapshot
 
@@ -529,6 +547,10 @@ timeline_event 是“发生了什么”，不是整章摘要。
 - 需要逐步揭示的信息
 
 这些字段是 continuity guard 和 context assembly 的关键输入。
+
+**2026-12-27 人物动态状态定稿（方案 C）。** [人物动态状态模型](38-character-dynamic-state.md)沿 B54 的时点查询方向，把上述 17 项对应到按需取用的 27 项人物资料。区分最后一次有据的情况、依据足以推导的结果和当前仍未确定的部分。普通衔接可在委托内创作，涉及关键事实或有意留白的缺口先核对，确需作者取舍时再询问。[27 项实际落地范围与维护原则](38-character-dynamic-state.md#state-implementation-scope)已定稿，优先依据所写时点的有效事实和变化按需查询、推导，实施与验收沿 [B54](../../../tasks/slices/B54-continuity-time-and-state.md#character-state-scope)。
+
+**2026-12-27 人物认知与信息差定稿（方案 C）。** [人物认知与信息差模型](39-character-knowledge-and-information-gaps.md)承接本节的八项认知与揭示要求。重要信息共用依据，保留各人接触、理解、采信、表达及改变认识的过程，按实际叙述位置对照读者所见。25 项资料和判断按需取用，允许真相未定、人物误信和作者有意留白。[25 项实际落地范围与维护原则](39-character-knowledge-and-information-gaps.md#knowledge-implementation-scope)已定稿，实施与验收沿 [B64](../../../tasks/slices/B64-coordinate-aware-memory-consumption.md#knowledge-scope)。
 
 ### 4.14 chapter_summary
 

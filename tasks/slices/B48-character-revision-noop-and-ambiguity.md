@@ -237,3 +237,22 @@ B29 主业务 done 不能重开，T2 也不能记 PASS。任何硬化都不能�
 继续沿原人物选段回执及局部纠正：作者明确指出该原段是另一人物时，用同一次实际工具回执 原子化记录 replace，读取投影同一原件的旧归属否定与新归属有效结果。新称呼必须从当前已核实作者原话的实际纠正片段逐字选择；名称依据仍是原文真实出处（可能只出现旧名称），不可伪装新称呼在正文出现过。正文定位始终用原言行段；人物页/模型材料分开标注作者纠正和原文上下文。不依此建立正式档案、认定长期别名、改其他同名原段或改正文。旧归属不能被重整恢复；若已替换又改口，针对当前有效归属再次明确替换，不在已否定项派生另一条或同时恢复两条；同一原段独立人物不受影响。新增选段与明确纠正采用不同语义入口，复用原回执、单一投影与当前材料资格，不增表、身份体系、工作树或独立审查 Agent。
 
 实际验收：同一动作两处，作者明确说后院实际是未在正文出现的另一人；旧归属撤下，新归属与原文准确定位、其他经历及正文完整；新会话读到作者纠正而不误判原文中有新姓名；原场景后到背景结果不覆盖，而作者后续改口允许再次纠正。本轮已完成限域实窗验证；首次原生暴露工具与 prompt 契约错位，第二次实窗替换通过但跨会话取材失败，修正主创读章组合后第三次新会话通过。详见 [本轮结果](VS00D-G-GAP-RECONCILIATION.md#p1-governance-round19)。
+
+<a id="passage-attribution-delivery"></a>
+
+## 人物经历归属纠正的两个入口（2026-12-27）
+
+**todo，承接 [36 经历](../../docs/design/domain/36-character-experiences.md) 和 [14A、14B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#character-passage-instructions)。** 复用第 18、19 轮已验证的单处归属与原子改指。先对照当前合并入口和[09C 实际读回目标](VS-00G-fact-inventory-run.md#experience-implementation-scope)，再让 Application 分开提供仅能依据同版原文撤下 AI 误认的入口，以及凭本次作者原话撤下、恢复或改指的入口。原文称呼与作者所指分别保留。改指和恢复只对当前允许的记录开放。
+
+实窗走同名两人、同句两处、作者先否定再改指再改口。只处理后院那一处，前院原句不动。重开和后台迟到后核作者纠正仍有效、不能从旧项恢复双重归属。人物正确但概括错误回 VS-00G 的 14C。旧合并入口的证据不替代新分工验证。
+
+**四层落实与验收**　两位同名人物都出现过，作者指出其中一句“他”归错了人。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创可撤有据的自身误归，按作者明确指认改归属。 | 只否定甲时不擅自改给乙，代词不明保留未知。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | [14A](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#retract-ai-attribution) 撤该处 AI 误归，[14B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#apply-author-attribution) 落实作者对该处的改指。改概括用 [14C](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#correct-character-passage-summary)。 | 入口和反馈能分清已撤、已改指、无变化及缺少作者来源。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-effective-author-decisions-messages.md#template) | 带回原段、已读上下文、两人身份、原归属和作者实际发言。 | 同句两处、同名两人可区分，换版先查原段是否仍成立。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 按指定位置和授权更新，保护其他位置和作者原文。 | 改指共同生效，旧后台结果不复活错误，重复提交可查真实结果。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　让作者先否定、再改指、再改口，查两人经历、同章原文和重整后的读回，确认只有目标位置发生变化。

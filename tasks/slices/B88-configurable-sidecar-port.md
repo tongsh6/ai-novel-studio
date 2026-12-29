@@ -6,6 +6,17 @@
 
 ## 端口与打包消费者
 
+**四层落实与验收**　本机存在实际配置需求或端口冲突时，核桌面连接到哪一个服务。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 端口由桌面管理，无需模型选择服务或判断连接是否安全。 | 未连接时不产生虚构的创作答复，恢复后能打开正确工作区。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 复用桌面启动与连接入口，HTTP 和 WebSocket 使用同一实际端口。 | 不用新增模型工具。核前端请求与后端监听一致，默认端口路径仍可用。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 以本次启动的真实服务与本机连接为准，不向创作模型注入端口配置。 | 重启后不混用前次服务信息，连接失败可定位。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 保留回环监听、来源限制和现有安全边界，按真实归属释放资源。 | 冲突时不误连或终止占用者，未获准的来源不能借新端口接入。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　有条件时用获准环境对照默认与自定义或冲突路径，核启动值、两种连接、工作台反馈和关闭结果。与[启动反馈](SU04-desktop-sidecar-packaging.md)共用证据。
+
 Rust 启动时确定端口、传给 sidecar，并以同一个值供桌面 HTTP/WS 启动使用。先核静态 CSP 与 OriginPolicy 的允许面，保留默认 4658 和 loopback 限定。自定义端口或遇占用的真实打包运行应给出清晰效果，不以增加测试专用端口证明产品功能。2026-12-10：启动中/启动失败的作者可见反馈由 [SU04 现役检查点](SU04-desktop-sidecar-packaging.md#现役启动失败反馈) 唯一负责，本任务保持端口选择与 HTTP/WS/来源同值边界，两者可共用实际端口冲突和恢复证据。
 
 ## 1. 目标

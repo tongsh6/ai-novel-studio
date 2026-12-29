@@ -24,6 +24,17 @@
 
 ## 供应商用量的核对
 
+**四层落实与验收**　对照真实流式响应中提供用量、缺少用量及不同终止信号的情况。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 用量记录属于应用观测，主创不估填缺失计量。 | 没有用量仍依据业务事实回答，不能从计量推出交稿或采用。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 核 Gateway 按当前供应商发送的选项，保持原生工具调用与结果配对。 | 协议选项不变成业务工具参数。仅有结束信号不代替工具回执。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 按本次提供方和实际请求绑定返回值与来源，区分缺失和真实零值。 | 不同轮次和不同协议计量各自可查，缺项保持未知。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 以实际返回确认终止与用量，记录缺证，不为补计量重做业务。 | 流中断时保留已有事实，不能重复提交或虚报成功。 |
+
+**协议验收**　与[真实协议交换](B82-b71-golden-slice-evidence.md)对照请求、返回帧和记录。本地与官方分别举证，缺凭证的路径保持未验，不由此启动成本优化。
+
 Gateway 按具体供应商发起真实请求，核实际发出的 stream_options、结束信号及返回 usage；缺字段保留未知。Splash 可按原条件先核，官方凭证及授权只影响对应厂商，各协议与 G3/G5 的正文/裁决证据分别归属。
 
 ## 变更记录

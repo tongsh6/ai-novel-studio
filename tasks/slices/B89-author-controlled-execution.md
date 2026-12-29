@@ -8,6 +8,17 @@
 
 ## 作者委托的最小闭环
 
+**四层落实与验收**　作者仅授权本书指定章节的起草，执行途中缩小范围或撤销。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创按明确委托行动，保留作者最终决定和随时停止的权利。 | “继续写”不被扩展为允许覆盖旧稿，范围外的事不代办。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 只声明当前许可的操作。若涉及正式效果，沿现有业务入口独立核准。 | 有工具不代表有委托，已撤销时不能通过换入口继续。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-effective-author-decisions-messages.md#template) | 给作品、目标、效果、期限、上限及当前进度，保留授权和撤销的原来源。 | 重新打开能分辨已完成、未办和不再有权继续的项目。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 开始、续接和真实提交分别核当时资格。关键决定按原权限处理。 | 撤销后未获准的效果不再发生，原已办结果可追溯。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　对照纯起草、明确授权的合法操作、期限到达和提交前撤销。核作者动作、执行次序及正式现值，未裁决模式沿原条件。
+
 **必要性。** 长篇中重复确认每一次只读取材或每章起草会打断作者；“继续写”又不能被解释为“可以覆盖我的旧稿”。需要的是作者指明本次可以对哪本书、哪些目标、做哪些事，知道已经做了什么，并能及时撤销。只有确有合法授权的非 critical 效果才讨论自动采纳。最小例为“给本书第 3–5 章出草稿，到第 5 章停”。另选一个明确允许的自动采纳效果验证写入，批量起草与正式写入分开。[授权契约](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#有界委托的当代执行边界)
 
 **事实与执行点。** 工作台通过真实作者动作提交或撤销委托，包括作品、目标、允许效果、上限/期限及来源。先核 Interaction 和现有持久化是否能表达可读取的授权和撤销顺序；目前通用动作回执、偏好配置、模型输出及运行段 header 本身均不能证明这份权限。AuthoringAgent 在每次开始新单元、恢复或变更目标时重查作用域及余额。普通只读和暂定提案按已批准的业务合同运行，需自动采纳时由应用使用有来源的授权主体进入同一个 AdoptionService/AdoptionRepository 边界。生效前再在写入事务核当前授权、目标版本、是否过期或已撤销；作品效果、裁决来源和回执同一提交。撤销以后的效果不得入库，已成功提交的事实留历史，不悄悄撤稿。critical 始终由作者对具体动作确认。

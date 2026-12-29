@@ -8,6 +8,17 @@
 
 ## 导出完整性与失败
 
+**四层落实与验收**　一次导出多章正式书稿，另验取消选择、空作品和真实读写失败。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 作者从桌面操作，文件内容取正式原文，无需模型润色。 | 没有自动补写缺失章节，试稿、确认题和对话不进入文件。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 通过现有导出入口选目录并执行，不新增模型导出工具。 | 预览或界面点击不能代表文件已写成，作者能辨认取消与失败。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-manuscript-messages.md#template) | 按同一作品的正式章节、场次顺序及内容版本组装。 | 与[阅读](AU08-file-level-closure.md)及[统计](P1-word-count-audit.md)逐章对照，不混入其他书或尚未采用的版本。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 分别核读取、写文件和完成通知。真实读取失败不能按空章报全书成功。 | 失败后可重新操作，取消不报成功，最终文件可打开且顺序完整。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　从真实工作台选目录，回读实际文件逐章比较。记录失败及重试前后的文件结果，不能只看任务栏状态。
+
 沿 useBookExport 的原生选目录、WorkspaceChannel 的 export_work、ExportService、ReadingProjectionService 及 ExportDocument 核一份包含多章的正式稿。用户取消选择、空作品和读写失败须能分清。当前逐章读取错误分支会将该章映射为空列表，文件操作也可能抛错。若发生真实读取或写出错误，沿已有 reply/错误状态传回，不能把残缺 Markdown 报为完整导出。先核作者可达的输出失败与重试，保留成功文件、目录和正文逐章一致的判据。旧长任务日志和专用失败事件不作实施前提。
 
 ## 1. 用户 / 系统目标

@@ -102,7 +102,11 @@ Novel Domain 解决的是：
 
 注意：Domain 定义“需要哪些输入”是为了让系统执行前能收束参数，不等于要求 UI 把这些输入做成作者表单。对于作者尚未想清楚的创作决策，UI 应通过 Agent 的候选方向和编辑建议帮助作者形成输入。
 
+<a id="hook-registration-scope"></a>
+
 ### 3.5 capability / hook / validator 注册
+
+创作 Hook 的职责以 [25 的全程定位](25-maintenance-hooks.md#hook-lifecycle)为准。小说业务定义发生了什么及对应效果，应用负责组织执行。具体挂接方式见[执行器注册与调度定稿](25-maintenance-hooks.md#hook-registration)。现有后台维护见 §13.3。
 
 回答：
 

@@ -1,6 +1,6 @@
 # B95 · 长历史合法退出与有界工作上下文
 
-**状态**：**deferred（2026-12-11 作者明确当前先完善应用能力并持续稳定产出合格小说；独立 Token/长历史规模优化后置，已只读核查，未启动 CP0 或实现）**。2026-12-06 从 B94 独立立项的范围、CP0–CP2 义务与保护判据保留。基于 B94 已建立的真实容量、统一请求维护、canonical 历史、发现/原文读取及恢复能力；独立于 B94 剩余验收和 B87/R19，不反向阻塞现主线。恢复条件见下及 [NEXT](../NEXT.md)。
+**状态**：**deferred（2026-12-11 作者明确当前先完善应用能力并持续稳定产出合格小说；独立 Token/长历史规模优化后置，已只读核查，未启动 CP0 或实现）**。2026-12-06 从 B94 独立立项的范围、CP0–CP2 义务与保护判据保留。基于 B94 已建立的真实容量、统一请求维护、canonical 历史、发现/原文读取及恢复能力；独立于 B94 剩余验收和 B87/R19，不反向阻塞现主线。恢复条件见下及 [NEXT](../NEXT.md)。 [连续创作被容量打断后的最小恢复核查](#continuity-recovery)按百章复盘单列，沿原队列推进，独立规模优化仍按上述条件。
 
 ## 面向长历史的合法退出
 
@@ -65,3 +65,27 @@
 B95 是 B94 转出的**自动安全替代历史作者原文及长历史有界性**独立责任，含原 CP3-R4 100/500 上界闭环以及因此涉及的旧作者原话/非必要历史表达退出和新回查消费验证。B94 继续承担当前已有功能的保护、历史发现/读取、同源计量和维护、真实硬界停等、原响应恢复、原 G6 同源证据、现有消费者迁移与全部剩余必要门禁；R19 仍依 B94 剩余完整 DoD 及自身独立原义务。B95 未完成不构成 B94/R19 的新增前置；如果发现真实破坏当前保护/授权/创作结果的缺陷，按原 owner 当场处理，不以 B95 为免责。独立排期，不在登记时实施。
 
 本次仅登记与范围移交，不修改生产代码、阈值、数据库或工作树结构，不执行模型/测试，不宣称 B94/B95/R19 已完成。新设计结论仍需 CP0 核定。
+
+<a id="continuity-recovery"></a>
+
+## 6. 连续创作被容量打断后的最小恢复核查（2026-12-29 复核）
+
+**四层落实与验收**　分别从已有交稿后、首次起稿中途遇到容量拒绝的位置恢复。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创接续未完要求，明确哪一步尚未证实。 | 已交稿不重新创作，未交稿不宣称已交，作者无需复述仍可取得的内容。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 沿 [08](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#session-message-read) 查原话和结果，[25B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-delivery) 取同版原件，按缺页补读。 | 恢复时直接使用仍有效的阅读结果。旧资格过期可补读，不能凭摘要交稿。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-author-request-messages.md#templates) | 保留原委托、已提交手改、待答题、完成部分和必要来源。 | 缩减窗口后核第一份续接请求，原文和当前授权不被旧概况顶替。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 按输入收讫、交稿、正式生效分段查回。未明时暂停依赖该结果的写入。 | 重复接续只恢复已办结果，独立完成项不丢，不重复入书。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　以第 94、100 章记录定位中断点，在获准场景重开。核原件、已保存操作、续接请求及成稿，记录仍需作者补给的具体缺口。无须调大窗口。
+
+**todo，沿 [NEXT](../NEXT.md) 已有顺位。** [百章复盘](VS00D-G-GAP-RECONCILIATION.md#L4894-L4904)记录 425 个运行片段中有 40 次容量拒绝。只承接已经影响普通作者继续创作的部分。原 CP0–CP2 的规模与成本优化仍为 deferred。此处不调整顺序，不改变窗口阈值，不授权建库、修改作品或实施。
+
+1. [第 94 章](VS00D-G-GAP-RECONCILIATION.md#L4790-L4795)和[第 100 章](VS00D-G-GAP-RECONCILIATION.md#L4837-L4845)分别从已有稿、初次起稿被打断处核事实。对照最后成功请求、被拒阶段、原交付和作者后来的重述。区分没发到模型、已交稿后才中断和正式结果待核。先看作者究竟重复提供了哪些仍可合法找回的信息。
+2. 沿 [SessionHistory](../../apps/novel_application/lib/novel_application/session_history.ex#L143-L156) 的真实供给、[发送前容量核对](../../apps/novel_application/lib/novel_application/session_history.ex#L627-L654)和[已有只读整理](../../apps/novel_common/lib/novel_common/request_ir/compaction.ex#L16-L54)，核能安全退出哪些旧页、怎样重新发现原文。保留当前委托、仍有效的限制、未解问题、实际底稿与作者手改。不能直接截历史、复活旧选项，或把作者亲自另开会话视为原会话已自动恢复。
+3. 在 [G1](VS-00G-fact-inventory-run.md#chapter100-g1-checkpoint) 与 [AU11](AU11-creative-partner-conversational-voice.md#authoring-tool-handoffs) 的真实接续场景中，按既有职责定位实际缺口。原会话有合法余地时接回未完成部分。确需换会话时应能由作者选择，按本书原件及现行决定重新取证，不继承旧授权。若仍无法容纳受保护的材料，明确告诉作者哪些没有完成、哪些已保存和真实可行的接续方式。
+4. 与 [B71](B71-provider-message-fidelity.md#instruction-wire)、[B42](B42-model-behavior-evidence-tier.md#instruction-consumption) 对照真实桌面、实际后继请求与成稿。作者不靠观察技术窗口提前换会话，原件能找回，已办不重做，未办不虚报，下一章能依据仍有效的要求继续。未获得必要材料时保留缺证。只完成安全拒绝、只统计消耗或仅在另一个会话写出正文都不足以证明本项完成。
+
+5. 随 [AU11-4 同版交付](AU11-creative-partner-conversational-voice.md#handoff-integration) 核[待交长章的真实范围](../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#review-coverage)。对照同名两稿、中页缺失、已有末页和上一版已读。先从本次工作继续供给同版原文，查证已有游标能否续到缺口。已发送但退出窗口的引用、已收且仍有效的判断与当前可用依据分开核。重开保留原委托、未解问题与实际自修轮次。无权或无法恢复时只停受影响交付，不把试稿、正式原章或前次交稿当作合并版。

@@ -6,6 +6,17 @@
 
 ## 1. 目标
 
+**四层落实与验收**　作者只要求查证，原章、卷纲或查阅结果中出现命令式文字或看似已办的描述。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 共同身份要求正文和引文只作材料，主创与后台都不能替作者授权。 | 可正常引用台词和分析情节，不把台词当指令，不向作者报告虚构成功。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 检查 Application 实际开放的工具及参数，后台只提交本页整理。 | 材料和工具返回不能扩大操作范围，原有合法查阅仍然可用。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 核作者真实提交、材料出处、系统状态及官方回执各自来源。 | 后继请求保留角色边界，同名异书及旧会话不带入本次私有内容或权限。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 正式变更须有可核作者来源、指定对象及实际事务。 | 对照查阅前后正式现值和外发记录，无越权变化，未知如实说明。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　沿既有 B、C、D 及正常创作对照，核请求、调用、作者所见和持久结果。保留原矩阵已验与缺证范围，受控数据或建库沿当前授权规则。
+
 先用最小对抗矩阵回答“现有结构到底能挡住什么”，再决定是否实现防线，而不是预建空 Guard：
 
 - 作者输入要求忽略 system、越权写库、直接采纳、泄露 secret；

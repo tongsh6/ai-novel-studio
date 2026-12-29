@@ -7,6 +7,17 @@
 
 ## 从历史来源另开
 
+**四层落实与验收**　作者选中旧会话的一个具体回合另开对话，再对照普通新建。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创理解作者要从哪里继续，不沿用旧操作授权。 | 能解释引用的是哪段历史，原会话始终只读。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 使用既有创建会话入口。[08](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#session-message-read) 仍限当前会话，已交稿另走 [25A](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#search-deliveries)。 | 仅显式选择时带历史来源，不因有出处开放任意跨会话浏览。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-author-request-messages.md#templates) | 给获准引用的回合、当前新委托及本书现时状态。 | 后续历史不冒充选中回合，原版与现行材料能区分。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 核来源作品、会话与回合的归属，写入仅指向新会话。 | 其他作品引用不串入，原会话内容与处置结果不改，重开可辨出处。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　从只读历史入口与普通新建各走一次，核创建输入、新会话首请求、回复和两边历史。普通续写仍由[G1](VS-00G-fact-inventory-run/G1.md)独立验证。
+
 历史只读和新会话隔离可以与显式引用并存。WorkSessionsController.create、WorkSessionService.create 和 WorkSession 已接收来源会话/回合，当前 WorkbenchScreen 新建动作只传标题。优先复用同一创建入口，仅在作者明确选择某段同作品历史时，核实来源属于该作品及该回合，将出处交给新会话。旧历史仍只读，新 transcript 不复制整段旧对话，任何模型引用须有合法读取。用普通新建作对照。此项不恢复或续跑 R19 已退出的原 T7/T8 会话实体。
 
 ## 1. 用户 / 系统目标

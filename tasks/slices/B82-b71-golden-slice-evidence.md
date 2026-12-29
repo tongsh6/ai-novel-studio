@@ -19,6 +19,17 @@
 
 ## 三种协议的实际验证
 
+**四层落实与验收**　用真实供应商交换核 G3 参数被拒后的补正，以及 G5 作者决定后的接续。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创理解拒绝原因，仅补真正缺少的依据，按作者实际决定接写。 | 模型不把被拒动作或仅收到输入说成已生效。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 按协议核原生工具身份、声明范围、真实实参、响应终止与结果配对。 | 补正落在合法参数范围，不能靠模拟调用认定模型自主纠正。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-current-capabilities-messages.md#proposal) | 对比拒绝前后、采用或舍弃前后，后继请求中的资格与正式版本。 | 保留同一输入和来源可追溯性，不以其他批次的请求填空。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 分开模型返回、业务办理、作者选择与正式读回。 | 拒绝不产生写入，真实已办只生效一次，不因流结束失去结果。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　复用符合条件的 R19 证据。分别给出本机 Chat 与官方 Responses、Anthropic 的真实证据及缺口，缺凭证不代签，保留 G2 原范围。
+
 同一份合法 IR 经真实 Gateway 选择协议。G3 关注被拒参数后的真实纠正及权限；G5 对照作者实际采纳/舍弃后的下一请求和正式事实，先比 R19 已有证据。Responses、Anthropic 的原生工具 ID、流式终止和用量须来自相应真实供应商。历史预注册的目标、预算和失败保持，退役 runner 的参数不决定新工具设计。
 
 ## 正式预注册准备

@@ -135,3 +135,33 @@ CP0 还须明确：未知当前位置、无窗口、无效章节引用、重编�
 - 不把所有确认记忆固定预装给模型；B39 的最小供给/按需求证方向继续有效，旧供给尚在时仍须遵守正确适用性。
 - 不全量过滤档案历史、不静默改作者记忆、不重放已采纳动作；未知/无效边界的新处理先设计，不借修复默认 fail-hard。
 - 恢复时先读本任务消费者矩阵、AU09 与 CA02 当前代码，再看 B39 的实际接线；本次仅登记任务，无产品修复、数据库操作或新验收结论。
+
+<a id="knowledge-window-delivery"></a>
+
+## 写回旧章时的规则与知情边界（2026-12-27）
+
+**四层落实与验收**　从第八章回写第四章，弟弟先听说典当，后来才亲见票据金额。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 主创区分事实、角色听说或采信、读者已见及有意隐瞒。 | 弟弟此时可起疑但说不出六两，读者知晓也不让人物提前获知。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | [09F](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-information-gap) 按人物和时点查知情范围，用 [07](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-chapter) 核亲见或转述。 | 回查后章作参考仍可行，后章材料不自动取得当时适用资格。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-work-direction-context.md#template) | 给目标章、故事时点、叙述位置和消息出处，标清揭示条件。 | 删除早期告知后中间场次失去该依据，后来亲见仍有效。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects) | 应用核人物与原件版本、有效范围，区分试改和已采用回改。 | 调序或换版不复用过期适用判断，不删有效的后期见闻。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　对照原请求、回写台词和后续查访动机，再与[综合审读](VS-00F-five-ledgers-three-state/perspective.md)核读者所见。保留 CP3 实模复验，历史代码引用按现役消费路径重新定位。
+
+**todo，承接 [39 人物认知与信息差](../../docs/design/domain/39-character-knowledge-and-information-gaps.md) 和 [09F](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-information-gap)。** [25 项落地范围与维护原则](#knowledge-scope)已定稿。按原任务的写作位置，分别定位故事时间、叙述位置、人物获知途径和读者已见段落。复用人物经历和正式正文，先核实当前材料实际缺哪一项，再让主创围绕同一消息比较真实情况、传闻、人物采信和读者所见。未定与作者刻意留白单列，不自动补全。
+
+实窗从第八章回写第四章。弟弟此时只听说典当，不能报出后来才见的六两。另与 [G4](VS-00G-fact-inventory-run.md#worldbuilding-delivery) 比较同一禁令施行前后与叙述中的回忆。全书档案可读不等于当时适用。缺少时段依据时保留未知，不能假设当前条目已有生效时间字段。保留原 CP3 真实消费要求。
+
+<a id="knowledge-scope"></a>
+
+## 同一条消息怎样影响人物与读者（2026-12-27）
+
+**作者已确认[25 项落地范围与维护原则](../../docs/design/domain/39-character-knowledge-and-information-gaps.md#knowledge-implementation-scope)，09F 实施 todo。** 沿已定[09F 查阅指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-information-gap)，以 `6e9c5196` 的[场景与实现对照](../../docs/design/notes/2026-12-27-character-knowledge-and-information-gaps-scope.md#knowledge-cases)为起点。核对消息来源、人物实际获知、对外表达和读者所见，沿原决定维护揭示限制。保留原 CP3 真实模型消费的失败和复验义务，规则有效期与 G4 的对照继续。
+
+1. **先核两种写法。** 沿前节的当票例子，只在第二章改变读者能否看到“六两”，第四章仍只让弟弟听说典当，第八章他才亲眼见票。先核现有目录、原章、取舍、人物经历和版本能否支持[两稿对照](../../docs/design/notes/2026-12-27-character-knowledge-and-information-gaps-scope.md#knowledge-revisions)。分别查人物、查读者、比较双方。改变阅读位置不能替人物增加经历，查找词中带金额不能充当依据。原件足够就复用，有实际缺口再补准确关联。
+2. **再核取得的部分。** [第 23 章名册](VS00D-G-GAP-RECONCILIATION.md#L4017-L4021)核传闻和亲见，[第 72 章对牌](VS00D-G-GAP-RECONCILIATION.md#L4616)核不同人看清的细节及尚未证实的同一性，[第 75 章门闩](VS00D-G-GAP-RECONCILIATION.md#L4636-L4639)核旧约和眼前开门足以支持警觉。允许有依据的怀疑、诈问与误认，不能为圆一句话编造一次回家。与 [B54](B54-continuity-time-and-state.md#character-state-scope)共用准确时点和现场条件。
+3. **改一处后接着写。** 沿 [B67 已验的暗门样本](B67-revision-aware-ledger-maintenance.md#L30)及[未完成的修订义务](B67-revision-aware-ledger-maintenance.md#knowledge-revision-delivery)区分指定试稿与正式生效。撤去早先告知后，复核两次获知之间的行动、向第三人转述的来路及其后果，保留后来独立见票。跨会话沿[阿禾的揭示条件](VS00D-G-GAP-RECONCILIATION.md#L3206-L3207)验证听说和亲眼见用的区别。条件满足、正文揭示和读者理解分别核实。
+4. **验收看实际成稿。** 从真实桌面发起回写、调序或改口，检查本书与指定稿身份、读取范围、版本、有效原文和决定。分别对照实际模型请求中的材料、主创如何使用、交付正文和作者是否仍需反复解释。既看有无越界，也看能否保住原来查访动机、台词分寸和悬念。能直接依据已有原文写对同样成立，不强制调用工具或维护全员知情表。

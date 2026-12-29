@@ -6,6 +6,17 @@
 
 ## 逐章交稿与恢复
 
+**四层落实与验收**　作者委托连续写两至三章初稿，第二章中途叫停，重开后继续。
+
+| 层次 | 本步要落实的内容 | 验收要求 |
+|---|---|---|
+| [系统级指令](../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions) | 同一主创逐章接住意图，遇到作者保留的分歧停下受影响部分。 | 不用每章重发要求，不自动定稿，不为凑数量越过停止条件。 |
+| [工具级指令](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 逐章复用 [17](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#write-new-prose) 与 [同版交付](../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#review-delivery)，续改已有稿沿原版本操作。 | 每份完成稿独立可读，未交章不报完成，取消后不多交一份。 |
+| [应用动态上下文](../../docs/design/notes/2026-12-29-author-request-messages.md#templates) | 保留稳定章身份、顺序、进度、预算和未完要求。前章试稿标明来源。 | 恢复第一请求指向未完章。前章后改时重查后文依赖，不混作正式前情。 |
+| [应用执行机制](../../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations) | 按逐章结果恢复，核取消、剩余范围和预算。若要自动正式写入，另核[有界委托](B89-author-controlled-execution.md)。 | 已交结果保留，未知先查，重复恢复不覆盖作者手改或再写已完成章。 |
+
+**[实窗验收](../../docs/engineering/scenario-acceptance.md)**　对比连续交稿、取消及恢复后的原件和正式目录。沿[容量中断](B95-long-history-bounded-supply.md)看逐章接续，保留长批次原范围。
+
 **必要性。** 作者已经确认连续几章的大纲时，反复发送相同的“写下一章”没有增加创作判断。一次指定范围、后台逐章交稿、可中断续写能减少操作，也保留逐章纠错机会。第一批用同一作品中两至三章的明确目标即可。批量并非 P1 十万字里程碑的通过条件，也不需要启动多个作家 Agent。[长跑设计](../../docs/design/04a-planning-and-long-run.md#统一运行的逐章交付)
 
 **运行设计。** 由同一 AuthoringAgent 接收作者指定的稳定章身份与顺序、可做的效果、累计预算和停止条件。按本章目标在 SessionHistory/RequestIR 选材料，以 `propose_prose` 正常交付一章候选，再推进下一个目标。前一章仍待作者采纳时，仅在作者委托允许且来源清楚时作本批暂定草稿参考；若下一章的关键因果确实依赖裁决就等待。暂定材料始终不能作为已采纳正文进入正式阅读或导出。
