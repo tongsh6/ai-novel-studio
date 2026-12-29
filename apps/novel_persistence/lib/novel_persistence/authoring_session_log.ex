@@ -177,6 +177,38 @@ defmodule NovelPersistence.AuthoringSessionLog do
     |> Enum.group_by(&elem(&1, 0), fn {_, message, at} -> Map.put(message, :recorded_at, at) end)
   end
 
+  @doc "Only read the exact application scope records cited by the candidate, within the original work/session."
+  def fetch_scope_records(work_id, bases) do
+    coordinates =
+      for %{
+            "source_session_id" => session,
+            "scope_ref" => %{"run_id" => run, "run_sequence" => sequence}
+          } <- bases,
+          do: {session, run, sequence}
+
+    coordinates
+    |> Enum.uniq()
+    |> Enum.flat_map(fn {session, run, sequence} ->
+      query =
+        from(m in AuthoringSessionMessage,
+          where:
+            m.work_id == ^work_id and m.session_id == ^session and m.run_id == ^run and
+              m.run_sequence == ^sequence and m.role == "scope_update",
+          select: {m.message, m.inserted_at}
+        )
+
+      case Repo.one(query) do
+        {message, at} ->
+          coordinate = %{"run_id" => run, "run_sequence" => sequence}
+          [{session, message |> Map.put(:scope_ref, coordinate) |> Map.put(:recorded_at, at)}]
+
+        nil ->
+          []
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
   @doc "读取完整历史，并从已持久化的行与执行段恢复真实归属。"
   @spec fetch_session_messages(String.t(), String.t()) :: [map()]
   def fetch_session_messages(work_id, session_id) do

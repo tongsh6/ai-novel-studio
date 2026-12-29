@@ -41,7 +41,7 @@ defmodule NovelCommon.RequestIR.Content do
   @doc "所有 Provider 共用的版本化 scope 供给；资格更新不重复主动 Base。"
   def scope_update_text(message) do
     header = scope_header(message)
-    body = content_of(Map.get(message, :blocks, []))
+    body = scope_body(Map.get(message, :blocks, []))
 
     header <>
       "版本：" <>
@@ -50,6 +50,29 @@ defmodule NovelCommon.RequestIR.Content do
       Jason.encode!(RequestIR.json_value(Map.get(message, :source_refs, []))) <>
       "\n" <> body
   end
+
+  defp scope_body([%{type: "scope", content: %{"current_work_direction" => direction} = content}]) do
+    text =
+      direction["text"] ||
+        "【应用数据 · 当前作品与创作方向】\n当前正式方向未能核实，请按现有档案入口重新查证，不沿用旧快照。"
+
+    sources =
+      for fact <-
+            [direction["profile"], direction["outline"]] ++
+              List.wrap(direction["rules"]) ++ List.wrap(direction["decisions"]),
+          is_map(fact),
+          do: Map.take(fact, ["ref", "material_version"])
+
+    content =
+      content
+      |> Map.delete("current_work_direction")
+      |> Map.put("current_work_direction_sources", sources)
+      |> Map.put("same_version_observations", Map.get(direction, "already_supplied", []))
+
+    Jason.encode!(content) <> "\n\n" <> text
+  end
+
+  defp scope_body(blocks), do: content_of(blocks)
 
   defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"

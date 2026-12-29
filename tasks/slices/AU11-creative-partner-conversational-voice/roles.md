@@ -25,6 +25,8 @@
 
 承接[上方裁决](decisions.md#longform-authoring-review)，保留真实委托、改口、自然引导、交稿与后续消费的原有义务。首个场景与 [VS-00G](../VS-00G-fact-inventory-run.md#knowledge-delivery) 共享。在同书新会话中，作者先讨论方向，再要求无纲写一场，读稿后只改一处。先核每次实际请求和当前产品行为，按缺口推进下表。百章创作观察已按[原任务](../VS00D-G-GAP-RECONCILIATION.md#chapter100-observation)收口，保留原书和原稿。已确认部分按原任务准备，设计裁决不启动实施。 依据[创作效果原则](../../../docs/design/00-vision-and-engineering-roadmap.md#authoring-value)，同步核[作者只改一处与跨轮版本的案例](../B92-creative-capability-effectiveness-audit/creative-value.md#authoring-value-cases)。记录作者希望保留的文字在下稿是否仍然成立。讨论时能直接给出有用判断、已有材料够用时能直接写作，也属于符合预期的结果。
 
+2026-12-30 G1 已接入前台主创已定系统指令及第一维供给，局部机制验证和待验差额统一见 [G1 首个实现 checkpoint](../VS-00G-fact-inventory-run/G1.md#g1-first-implementation)。后台系统指令、真实交付与各工具分工的原有验收义务继续保留，不以主创代码替换作 AU11 完成。
+
 | 步骤与设计 | 要完成的产品变化 | 验收与应保留的反例 |
 |---|---|---|
 | AU11-1 [系统级指令](../../../docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md#longform-system-instructions)与[四项原则](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#authoring-tool-design) | 对照 SessionHistory 主创请求与 ReviewAnalysis 后台请求，按定稿顺序核两种组合。共同身份 4 项在前，主创接主创角色 6 项，后台接整理角色 3 项，各自合成一条系统消息。核原文无遗漏、不串角色、不带审阅说明。将工具用法留给 Application 声明，动态事实取自本次真实来源，授权、版本和回执由应用核。清理同一职责的冲突指示 | 在真实桌面分别触发主创与正常后台整理，核实际发出的两类请求、作者只想讨论时的回复、明确委托后的稿件。核[普通接续中的全书方向](../VS-00F-five-ledgers-three-state/navigation.md#whole-book-navigation)，主创能主动说明可能的偏离并在作者改向后接着写。随 [B105 人物改口](../B105-authoring-hooks/CP1.md#hook-character)与[读章补查](../B105-authoring-hooks/CP3.md#hook-reading)核后台只用 `submit_review` 提交指定对象的当页结果，保留否定、不确定性和原文出处，归属不清不强指，不代作者决定。未知结果不报成功 |

@@ -24,7 +24,12 @@ defmodule NovelCommon.RequestIR.Transcript do
   def select_supply(%RequestIR{supply: nil} = source) do
     with :ok <- validate(source),
          :ok <- validate_request_ready(source.messages) do
-      selected = source.messages |> Compaction.project() |> Scope.workset(source)
+      selected =
+        source.messages
+        |> Compaction.project()
+        |> Scope.workset(source)
+        |> Scope.select_current_work_direction()
+
       active = Scope.current_base_supply(source.messages, source.run[:run_id])
       active_base_index = Enum.find_index(selected, &(&1 == active))
       base_refs = Scope.usable_refs(source, selected)

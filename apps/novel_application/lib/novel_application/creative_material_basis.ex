@@ -83,11 +83,76 @@ defmodule NovelApplication.CreativeMaterialBasis do
          %{selection: selection, label: label(obs, item, basis["kind"], "#{position}.#{ordinal}")}}
       end
 
+    # 主动供给是真实应用材料，不冒充工具观察。同一作品/会话/原件版本稳定短号。
+    scope_entries =
+      for {coordinate, kind, fact} <- current_scope_materials(request) do
+        source = fact["ref"]
+        selection = %{"scope_ref" => coordinate, "source_ref" => source}
+
+        identity =
+          :erlang.term_to_binary(
+            {scope, :current_work_direction, kind, source, fact["material_version"]},
+            [:deterministic]
+          )
+
+        <<digest::binary-size(5), _::binary>> = :crypto.hash(:sha256, identity)
+        data = fact["data"]
+        title = data["statement"] || data["summary"] || data["title"] || source
+
+        {"M" <> Base.encode16(digest),
+         %{selection: selection, label: "当前作品方向 #{kind} " <> String.slice(title, 0, 40)}}
+      end
+
     # 同码多义就不供应，也不允许在执行时挑其中一个。
-    for {key, [choice]} <- Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1)),
+    for {key, [choice]} <- Enum.group_by(entries ++ scope_entries, &elem(&1, 0), &elem(&1, 1)),
         into: %{},
         do: {key, choice}
   end
+
+  defp current_scope_materials(%RequestIR{supply: %{}, run: run, messages: messages}) do
+    Enum.find_value(Enum.reverse(messages), [], fn
+      %{
+        role: "scope_update",
+        provenance: "application",
+        versions: %{"change_reason" => "formal_context_basis_committed"},
+        canonical_ref: %{work_id: work, session_id: session, run_id: id, run_sequence: n},
+        blocks: [%{content: %{"current_work_direction" => direction}}]
+      }
+      when work == run.work_id and session == run.session_id ->
+        covered = MapSet.new(Map.get(direction, "already_supplied", []), & &1["ref"])
+        coordinate = %{"run_id" => id, "run_sequence" => n}
+
+        for {kind, fact} <- scope_facts(direction),
+            not MapSet.member?(covered, fact["ref"]),
+            do: {coordinate, kind, fact}
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp scope_facts(%{
+         "profile" => profile,
+         "rules" => rules,
+         "outline" => outline,
+         "decisions" => decisions
+       }) do
+    profile_entries =
+      if map_size(Map.drop(profile["data"], ~w(title genre))) > 0 and
+           Enum.any?(Map.drop(profile["data"], ~w(title genre)), fn {_, value} ->
+             value not in [nil, "", []]
+           end),
+         do: [{"profile", profile}],
+         else: []
+
+    outline_entries = if outline["data"] == %{}, do: [], else: [{"outline", outline}]
+
+    profile_entries ++
+      outline_entries ++
+      Enum.map(rules, &{"rules", &1}) ++ Enum.map(decisions, &{@decision_facet, &1})
+  end
+
+  defp scope_facts(_), do: []
 
   # 同一作者输入下真实、已提交并经当前版本资格核定的决定可以直接取材。
   # 历史回执不直接授予新一轮取材资格；新轮仍按普通档案来源核对。
@@ -249,20 +314,58 @@ defmodule NovelApplication.CreativeMaterialBasis do
           into: %{},
           do: {{session, Observation.identity(block)}, {block, row.recorded_at}}
 
-    Enum.flat_map(bases, fn basis ->
-      Enum.map(basis["observation_refs"], fn observation_ref ->
-        case Map.get(observations, {basis["source_session_id"], observation_ref}) do
-          nil ->
-            %{kind: basis["kind"], available: false}
+    Enum.flat_map(bases, fn
+      %{"scope_ref" => coordinate} = basis ->
+        [
+          scope_evidence(
+            basis,
+            coordinate,
+            Map.get(rows_by_session, basis["source_session_id"], [])
+          )
+        ]
 
-          {observation, at} ->
-            case evidence_page(basis, observation_ref, observation) do
-              %{available: true} = page -> Map.put(page, :recorded_at, at)
-              missing -> missing
-            end
-        end
-      end)
+      basis ->
+        Enum.map(basis["observation_refs"], fn observation_ref ->
+          case Map.get(observations, {basis["source_session_id"], observation_ref}) do
+            nil ->
+              %{kind: basis["kind"], available: false}
+
+            {observation, at} ->
+              case evidence_page(basis, observation_ref, observation) do
+                %{available: true} = page -> Map.put(page, :recorded_at, at)
+                missing -> missing
+              end
+          end
+        end)
     end)
+  end
+
+  defp scope_evidence(basis, coordinate, rows) do
+    with %{
+           "role" => "scope_update",
+           "provenance" => "application",
+           "versions" => %{"change_reason" => "formal_context_basis_committed"},
+           "blocks" => [%{"content" => %{"current_work_direction" => direction}}]
+         } = row <-
+           Enum.find(rows, &(&1[:scope_ref] == coordinate)),
+         {kind, fact} <-
+           Enum.find(scope_facts(direction), fn {kind, fact} ->
+             kind == basis["kind"] and fact["ref"] == basis["ref"] and
+               fact["material_version"] == basis["version"]
+           end) do
+      %{
+        kind: kind,
+        available: true,
+        label: nil,
+        read_status: "ok",
+        coverage: %{"kind" => "current_work_direction", "fields" => Map.keys(fact["data"])},
+        facts: [fact],
+        chapter_context: nil,
+        recorded_at: row.recorded_at
+      }
+    else
+      _ -> %{kind: basis["kind"], available: false}
+    end
   end
 
   defp evidence_page(
@@ -370,6 +473,35 @@ defmodule NovelApplication.CreativeMaterialBasis do
        do: {binary_part(text, start, stop - start), nil}
 
   defp evidence_text(_, _, _, _), do: {nil, nil}
+
+  defp selection_basis(
+         work,
+         request,
+         _observations,
+         %{"scope_ref" => coordinate, "source_ref" => source} = selection
+       )
+       when map_size(selection) == 2 and is_binary(source) and is_map(coordinate) do
+    if request.run[:work_id] == work do
+      case Enum.find(current_scope_materials(request), fn {ref, _, fact} ->
+             ref == coordinate and fact["ref"] == source
+           end) do
+        {_, kind, %{"material_version" => version}} when is_binary(version) ->
+          {:ok,
+           %{
+             "kind" => kind,
+             "ref" => source,
+             "version" => version,
+             "scope_ref" => coordinate,
+             "observation_refs" => []
+           }}
+
+        _ ->
+          {:error, :source_ref_unavailable}
+      end
+    else
+      {:error, :source_ref_unavailable}
+    end
+  end
 
   defp selection_basis(
          _work,

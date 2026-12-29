@@ -82,6 +82,16 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def all(work), do: current(work) |> Repo.all() |> for_reading(work)
 
+  @doc "Current unbound work-wide decisions; chapter-specific and named-person material remains discoverable."
+  def direction_decisions(work) do
+    from(i in current(work),
+      where: fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work",
+      where: is_nil(fragment("json_extract(?, '$.author_decision.subject.ref')", i.content))
+    )
+    |> Repo.all()
+    |> for_reading(work)
+  end
+
   # 题面仅解释原话所指。已绑定原题的稍后决定保留自己的题面，不取重提时的改写。
   defp for_reading(rows, work), do: rows |> Enum.map(&restore/1) |> with_topics(work)
 

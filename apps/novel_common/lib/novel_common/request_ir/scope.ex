@@ -250,6 +250,47 @@ defmodule NovelCommon.RequestIR.Scope do
 
   def supply_message(message), do: message
 
+  @doc "Current formal direction is an application snapshot, not an operation target or new authorization."
+  def current_work_direction(messages) do
+    Enum.find_value(Enum.reverse(messages), &work_direction/1)
+  end
+
+  defp work_direction(%{
+         role: "scope_update",
+         provenance: "application",
+         versions: %{"change_reason" => "formal_context_basis_committed"},
+         blocks: [%{type: "scope", content: %{"current_work_direction" => direction}}]
+       }),
+       do: direction
+
+  defp work_direction(_), do: nil
+
+  @doc "Keep historical canonical basis evidence, but only display the latest actual direction as current."
+  def select_current_work_direction(messages) do
+    {projected, _seen} =
+      messages
+      |> Enum.reverse()
+      |> Enum.map_reduce(false, fn message, seen ->
+        case work_direction(message) do
+          nil ->
+            {message, seen}
+
+          _ when not seen ->
+            {message, true}
+
+          _ ->
+            [block] = message.blocks
+
+            {%{
+               message
+               | blocks: [%{block | content: Map.delete(block.content, "current_work_direction")}]
+             }, true}
+        end
+      end)
+
+    Enum.reverse(projected)
+  end
+
   @doc "The authoritative active Base, only when actually present in the selected request."
   def active_supply(%{supply: %{active_base_index: nil}}), do: nil
 

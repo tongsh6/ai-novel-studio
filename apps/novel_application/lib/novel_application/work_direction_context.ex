@@ -1,0 +1,269 @@
+defmodule NovelApplication.WorkDirectionContext do
+  @moduledoc """
+  当前作品与创作方向的应用供给。从同一正式快照选取真实材料，
+  按本次实际可见范围呈现；不授予操作授权、不改变拟写位置。
+  """
+
+  alias NovelApplication.WorkArchiveService
+  alias NovelCommon.RequestIR
+  alias NovelDomain.{Outline, WorkDecision}
+  alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
+
+  @doc "Current direction and formal version evidence selected together from one actual snapshot."
+  def authoring_context(work_id) when is_binary(work_id) do
+    with {:ok, snapshot} <- CreativeMaterialRepo.formal_context_snapshot(work_id, :direction),
+         do: {:ok, authoring_context(snapshot)}
+  end
+
+  def authoring_context(
+        %{profile: profile, positions: positions, rules: rules, outline: outline} = snapshot
+      ) do
+    basis = CreativeMaterialRepo.formal_context_basis(snapshot)
+    {:ok, main_outline} = Outline.material(outline, Outline.main_ref(outline))
+
+    direction_fields =
+      ~w(title genre premise main_goal core_selling_point theme target_reader tone_preference style_summary)a
+
+    direction = %{
+      "profile" => %{
+        "ref" => "archive:profile",
+        "material_version" => basis["versions"]["profile"],
+        "data" => profile |> Map.take(direction_fields) |> RequestIR.json_value()
+      },
+      "progress" => direction_progress(positions),
+      "rules" =>
+        WorkArchiveService.asset_entries("rules", rules)
+        |> Enum.sort_by(&{&1["data"]["type"], &1["ref"]}),
+      "decisions" =>
+        snapshot |> Map.get(:work_decisions, []) |> Enum.map(&WorkDecision.material/1),
+      "outline" => %{
+        "ref" => main_outline.ref,
+        "material_version" => main_outline.version,
+        "data" => main_outline.design
+      }
+    }
+
+    Map.put(
+      basis,
+      "current_work_direction",
+      Map.put(direction, "text", render_direction(direction))
+    )
+  end
+
+  @doc "Render the current snapshot once in the actual supplied window; complete same-version reads already contain their original."
+  def supply_direction(%RequestIR{supply: %{}} = request) do
+    observations = RequestIR.Observation.usable_observations(request)
+
+    messages =
+      Enum.map(request.messages, fn
+        %{
+          role: "scope_update",
+          provenance: "application",
+          blocks: [
+            %{
+              type: "scope",
+              content: %{"current_work_direction" => %{"profile" => _} = direction} = content
+            } = block
+          ]
+        } = message ->
+          sources =
+            [direction["profile"], direction["outline"]] ++
+              direction["rules"] ++ direction["decisions"]
+
+          covered =
+            for obs <- observations,
+                obs.content["tool"] == "read_archive",
+                fact <- sources,
+                {:ok, version, reads} <- [
+                  NovelApplication.ArchiveReadBasis.asset_refs(request, obs, fact["ref"])
+                ],
+                version == fact["material_version"],
+                do: %{ref: fact["ref"], material_version: version, observations: reads}
+
+          covered = Enum.uniq_by(covered, & &1.ref)
+          refs = MapSet.new(covered, & &1.ref)
+
+          view =
+            direction
+            |> Map.update!(
+              "rules",
+              &Enum.reject(&1, fn fact -> MapSet.member?(refs, fact["ref"]) end)
+            )
+            |> Map.update!(
+              "decisions",
+              &Enum.reject(&1, fn fact -> MapSet.member?(refs, fact["ref"]) end)
+            )
+
+          view =
+            if MapSet.member?(refs, direction["profile"]["ref"]),
+              do:
+                put_in(
+                  view,
+                  ["profile", "data"],
+                  Map.take(direction["profile"]["data"], ~w(title genre))
+                ),
+              else: view
+
+          view =
+            if MapSet.member?(refs, direction["outline"]["ref"]),
+              do: Map.put(view, "outline_read", true),
+              else: view
+
+          if covered == [] do
+            message
+          else
+            text = render_direction(view) <> "\n\n同版原文已由本次有效查阅提供，不再重复正文。"
+
+            actual_direction =
+              direction
+              |> Map.put("text", text)
+              |> Map.put("already_supplied", RequestIR.json_value(covered))
+
+            %{
+              message
+              | blocks: [
+                  %{block | content: Map.put(content, "current_work_direction", actual_direction)}
+                ]
+            }
+          end
+
+        message ->
+          message
+      end)
+
+    %{request | messages: messages}
+  end
+
+  defp render_direction(
+         %{
+           "profile" => profile,
+           "progress" => progress,
+           "rules" => rules,
+           "decisions" => decisions,
+           "outline" => outline
+         } = direction
+       ) do
+    data = profile["data"]
+
+    identity = [
+      "【应用数据 · 当前作品与创作方向】",
+      direction_line("作品", data["title"]),
+      direction_line("类型", data["genre"]),
+      progress_line(progress)
+    ]
+
+    profile_fields = [
+      {"故事前提", "premise"},
+      {"全书目标", "main_goal"},
+      {"作品特色", "core_selling_point"},
+      {"主题", "theme"},
+      {"目标读者", "target_reader"},
+      {"整体基调", "tone_preference"},
+      {"文风", "style_summary"}
+    ]
+
+    direction_lines =
+      Enum.map(profile_fields, fn {label, field} -> direction_line(label, data[field]) end)
+
+    rule_lines =
+      Enum.map(rules, fn %{"data" => rule} ->
+        category =
+          %{"WORLD_RULE" => "世界规则", "STYLE_RULE" => "写作风格", "CONSTRAINT" => "创作约束"}[rule["type"]]
+
+        [category, rule["summary"], rule["content"]]
+        |> Enum.reject(&(&1 in [nil, ""]))
+        |> Enum.join("　")
+      end)
+
+    outline_fields = [
+      {"全书走向", "synopsis"},
+      {"核心冲突", "core_conflict"},
+      {"关键转折", "plot_points"},
+      {"揭示安排", "revelation_order"},
+      {"结局意向", "ending"},
+      {"分卷规划", "volume_plans"}
+    ]
+
+    plan_lines =
+      Enum.map(outline_fields, fn {label, field} ->
+        direction_line(label, outline["data"][field])
+      end)
+
+    [
+      direction_section(nil, identity),
+      direction_section("【作品方向 · 现行概况】", direction_lines),
+      direction_section("【全书规则 · 正式条文】", rule_lines),
+      direction_section(
+        "【叙事规划 · 已确认的安排】",
+        cond do
+          direction["outline_read"] -> ["全书大纲　同版原文已查回。"]
+          outline["data"] == %{} -> ["全书大纲　尚未建立。"]
+          true -> plan_lines
+        end
+      ),
+      direction_section(
+        "【相关线索 · 按来源区分】",
+        Enum.map(decisions, fn %{"data" => decision} ->
+          direction_line("有效取舍 · 本书", decision["statement"])
+        end)
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
+  end
+
+  defp progress_line(%{"chapters_with_prose" => 0}), do: "正式进展　尚无正式正文。"
+
+  defp progress_line(%{"chapters_with_prose" => count, "last_written_position" => last}) do
+    position =
+      [last["volume_position"], last["volume"], last["chapter_position"], last["chapter"]]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" ")
+
+    "正式进展　已有正文 #{count} 章；目录中最后有正文的位置：#{position}。不代表前面的章均已写完。"
+  end
+
+  defp direction_section(header, lines) do
+    lines = Enum.reject(lines, &(&1 in [nil, ""]))
+    if lines != [], do: Enum.join(Enum.reject([header | lines], &is_nil/1), "\n")
+  end
+
+  defp direction_line(_label, value) when value in [nil, "", []], do: nil
+
+  defp direction_line(label, values) when is_list(values) do
+    text = Enum.map_join(values, "\n", &direction_value/1)
+    label <> "　" <> text
+  end
+
+  defp direction_line(label, value), do: label <> "　" <> direction_value(value)
+
+  defp direction_value(%{"content" => content}), do: content
+
+  defp direction_value(%{"title" => title, "chapters" => chapters}),
+    do: title <> "\n" <> Enum.join(chapters, "\n")
+
+  defp direction_value(value) when is_map(value), do: Jason.encode!(value)
+  defp direction_value(value), do: to_string(value)
+
+  # Summarize actual positions, not a guessed next chapter or an unapproved plan.
+  defp direction_progress(positions) do
+    progress = WorkArchiveRepo.creation_progress(positions)
+
+    written =
+      positions.volumes
+      |> Enum.flat_map(fn volume ->
+        for chapter <- volume.chapters,
+            chapter.has_prose,
+            do: %{
+              volume: volume.title,
+              volume_position: volume.position_label,
+              chapter: chapter.title,
+              chapter_position: chapter.position_label
+            }
+      end)
+
+    progress
+    |> Map.put(:last_written_position, List.last(written))
+    |> RequestIR.json_value()
+  end
+end

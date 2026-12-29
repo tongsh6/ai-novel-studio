@@ -37,21 +37,33 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
   @formal_context_scopes ~w(prose profile characters rules foreshadowing outline)
 
-  @doc "Read one coherent snapshot of the currently covered formal creative domains."
-  def formal_context_basis(work_id) when is_binary(work_id) do
+  @doc "Read the current formal creative domains from one transaction, without loading prose bodies."
+  def formal_context_snapshot(work_id, mode \\ :basis) when is_binary(work_id) do
     read = fn ->
       with %{id: ^work_id} = profile <- WorkArchiveRepo.profile(work_id),
            {:ok, positions} <- ReadingProjectionRepo.position_snapshot(work_id),
            {:ok, outline} <- WorkArchiveRepo.outline_snapshot(work_id) do
-        {:ok,
-         formal_context_basis(%{
-           positions: positions,
-           profile: profile,
-           characters: WorkArchiveRepo.characters(work_id),
-           rules: WorkArchiveRepo.rules(work_id),
-           foreshadowing: WorkArchiveRepo.foreshadowing(work_id),
-           outline: outline
-         })}
+        snapshot = %{
+          positions: positions,
+          profile: profile,
+          characters: WorkArchiveRepo.characters(work_id),
+          rules: WorkArchiveRepo.rules(work_id),
+          foreshadowing: WorkArchiveRepo.foreshadowing(work_id),
+          outline: outline
+        }
+
+        snapshot =
+          if mode == :direction do
+            Map.put(
+              snapshot,
+              :work_decisions,
+              NovelPersistence.WorkDecisionRepo.direction_decisions(work_id)
+            )
+          else
+            snapshot
+          end
+
+        {:ok, snapshot}
       else
         {:error, _} = error -> error
         _ -> {:error, :work_not_found}
@@ -63,11 +75,17 @@ defmodule NovelPersistence.CreativeMaterialRepo do
     else
       Repo.transaction(fn ->
         case read.() do
-          {:ok, basis} -> basis
+          {:ok, snapshot} -> snapshot
           {:error, reason} -> Repo.rollback(reason)
         end
       end)
     end
+  end
+
+  @doc "The formal fact versions, derived from their existing shared snapshot."
+  def formal_context_basis(work_id) when is_binary(work_id) do
+    with {:ok, snapshot} <- formal_context_snapshot(work_id),
+         do: {:ok, formal_context_basis(snapshot)}
   end
 
   def formal_context_basis(%{

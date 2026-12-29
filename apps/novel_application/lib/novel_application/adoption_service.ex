@@ -29,7 +29,13 @@ defmodule NovelApplication.AdoptionService do
       bases = CreativeMaterialBasis.with_source_session(bases, session)
 
       sessions = bases |> Enum.map(& &1["source_session_id"]) |> Enum.uniq()
-      rows_by_session = AuthoringSessionLog.fetch_tool_records(work_id, sessions)
+
+      rows_by_session =
+        Map.merge(
+          AuthoringSessionLog.fetch_tool_records(work_id, sessions),
+          AuthoringSessionLog.fetch_scope_records(work_id, bases),
+          fn _session, tool, scope -> tool ++ scope end
+        )
 
       evidence = CreativeMaterialBasis.evidence(bases, rows_by_session)
 

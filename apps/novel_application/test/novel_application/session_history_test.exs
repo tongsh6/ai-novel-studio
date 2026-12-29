@@ -4,6 +4,176 @@ defmodule NovelApplication.SessionHistoryTest do
   alias NovelApplication.SessionHistory
   alias NovelCommon.RequestIR
 
+  test "current formal direction is supplied once, refreshed on real changes and not confused with old source evidence" do
+    run = %{
+      run_id: "run-direction",
+      work_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1"
+    }
+
+    {source, messages} = history_source(run, "接着写", [])
+
+    snapshot = %{
+      positions: %{volumes: [], known_chapter_positions: 0, unknown_volume_positions: 0},
+      profile: %{id: run.work_id, title: "落潮邮局", main_goal: "找到父亲遗信", synopsis: "读者简介，不是大纲"},
+      characters: [],
+      rules: [
+        %{
+          id: "rule-a",
+          type: "WORLD_RULE",
+          scope: "WORK",
+          summary: "潮钟",
+          content: "第二遍钟响后封桥。",
+          tags: [],
+          version: 1
+        }
+      ],
+      foreshadowing: [],
+      work_decisions: [
+        %{
+          ref: "decision:direction",
+          version: "d1",
+          statement: "姐妹先同行。",
+          subject: nil,
+          scope: %{"kind" => "work"},
+          source: %{}
+        }
+      ],
+      outline: %{work_id: run.work_id, main_outline: %{}, volumes: [], chapters: []}
+    }
+
+    parent = self()
+
+    commit = fn sequence, message ->
+      send(parent, {:direction_commit, sequence, message})
+      {:ok, 1}
+    end
+
+    resolve = fn _, _ -> flunk("没有可变工具观察") end
+    decisions = fn _, _, _, _ -> {:ok, []} end
+
+    read = fn _, snapshot ->
+      {:ok, NovelApplication.WorkDirectionContext.authoring_context(snapshot)}
+    end
+
+    assert {:ok, first, _} =
+             SessionHistory.prepare_execution(
+               source,
+               commit,
+               resolve,
+               decisions,
+               &read.(&1, snapshot)
+             )
+
+    assert_receive {:direction_commit, 3, first_message}
+    first_direction = RequestIR.Scope.current_work_direction(first.messages)
+    assert first_direction["profile"]["data"]["main_goal"] == "找到父亲遗信"
+    refute Map.has_key?(first_direction["profile"]["data"], "synopsis")
+    assert first_direction["outline"]["data"] == %{}
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(first, target)
+      text = Jason.encode!(wire)
+      assert length(String.split(text, "全书目标　找到父亲遗信")) == 2
+      assert text =~ "第二遍钟响后封桥。"
+      assert text =~ "全书大纲　尚未建立。"
+      assert text =~ "有效取舍 · 本书　姐妹先同行。"
+
+      refute text =~ "读者简介，不是大纲"
+    end
+
+    next = %{source | messages: messages ++ [first_message]}
+
+    assert {:ok, unchanged, _} =
+             SessionHistory.prepare_execution(
+               next,
+               commit,
+               resolve,
+               decisions,
+               &read.(&1, snapshot)
+             )
+
+    refute_receive {:direction_commit, _, _}
+    assert RequestIR.Scope.current_work_direction(unchanged.messages) == first_direction
+
+    changed_snapshot = %{
+      snapshot
+      | profile: %{snapshot.profile | main_goal: "送完遗信再离岛"},
+        rules: [%{hd(snapshot.rules) | content: "第二遍钟响后仍可步行。", version: 2}],
+        outline: %{snapshot.outline | main_outline: %{"synopsis" => "姐妹送信", "ending" => "回家"}}
+    }
+
+    assert {:ok, changed, _} =
+             SessionHistory.prepare_execution(
+               next,
+               commit,
+               resolve,
+               decisions,
+               &read.(&1, changed_snapshot)
+             )
+
+    assert_receive {:direction_commit, 4, changed_message}
+
+    assert RequestIR.Scope.current_work_direction(changed.messages)["profile"]["data"][
+             "main_goal"
+           ] == "送完遗信再离岛"
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(changed, target)
+      text = Jason.encode!(wire)
+      assert text =~ "全书目标　送完遗信再离岛"
+      assert text =~ "第二遍钟响后仍可步行。"
+      assert text =~ "全书走向　姐妹送信"
+      refute text =~ "找到父亲遗信"
+      refute text =~ "第二遍钟响后封桥。"
+    end
+
+    assert RequestIR.Scope.current_work_direction([first_message]) == first_direction
+
+    decision_only = %{changed_snapshot | work_decisions: []}
+    decision_source = %{source | messages: messages ++ [first_message, changed_message]}
+
+    assert {:ok, revoked, _} =
+             SessionHistory.prepare_execution(
+               decision_source,
+               commit,
+               resolve,
+               decisions,
+               &read.(&1, decision_only)
+             )
+
+    assert_receive {:direction_commit, 5, revoked_message}
+    assert RequestIR.Scope.current_work_direction(revoked.messages)["decisions"] == []
+    assert {:ok, wire} = RequestIR.Projection.project(revoked, "chat_completions")
+    refute Jason.encode!(wire) =~ "姐妹先同行。"
+
+    unavailable_source = %{
+      source
+      | messages: messages ++ [first_message, changed_message, revoked_message]
+    }
+
+    assert {:ok, unavailable, _} =
+             SessionHistory.prepare_execution(
+               unavailable_source,
+               commit,
+               resolve,
+               decisions,
+               fn _ -> {:error, :unavailable} end
+             )
+
+    assert_receive {:direction_commit, 6, _}
+
+    assert RequestIR.Scope.current_work_direction(unavailable.messages) == %{
+             "status" => "unavailable"
+           }
+
+    assert {:ok, wire} = RequestIR.Projection.project(unavailable, "chat_completions")
+    text = Jason.encode!(wire)
+    assert text =~ "当前正式方向未能核实"
+    refute text =~ "送完遗信再离岛"
+  end
+
   test "fact pages keep short independent objects whole, preserve original bytes and bind the full snapshot" do
     alias NovelApplication.WorkArchiveService
 

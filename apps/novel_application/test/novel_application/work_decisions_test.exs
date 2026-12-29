@@ -92,6 +92,78 @@ defmodule NovelApplication.WorkDecisionsTest do
     )
   end
 
+  test "同书新会话主动提供未绑定人物的当前全书取舍，同名异书不串用", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    statement = "结尾保留开放式选择。"
+
+    {session, _} =
+      play(work, statement, [identify("direction-setup", [choice(statement)])], "direction-setup")
+
+    assert [%{statement: ^statement, version: version}] =
+             WorkDecisionRepo.direction_decisions(work)
+
+    {:ok, fresh} = WorkSessionService.create(work)
+    assert fresh.id != session
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      send(parent, {:g1_first_request, ir})
+      {:ok, %{content: "接着展开故事。", tool_calls: []}}
+    end)
+
+    {:ok, _} = AuthoringAgent.start_turn(%{work_id: work, text: "接着写", turn_id: "direction-next"})
+    assert_receive {:g1_first_request, request}, 5000
+    assert_receive {:turn_result, %{"turn_id" => "direction-next", "status" => "completed"}}, 5000
+
+    direction = RequestIR.Scope.current_work_direction(request.messages)
+
+    assert [%{"material_version" => ^version, "data" => %{"statement" => ^statement}}] =
+             direction["decisions"]
+
+    assert {:ok, wire} = RequestIR.Projection.project(request, "chat_completions")
+    assert Jason.encode!(wire) =~ "有效取舍 · 本书　结尾保留开放式选择。"
+
+    choices = NovelApplication.CreativeMaterialBasis.choices(request)
+
+    assert [{key, _}] =
+             Enum.filter(choices, fn {_, choice} ->
+               choice.label =~ statement and Map.has_key?(choice.selection, "scope_ref")
+             end)
+
+    assert {:ok, [basis]} = NovelApplication.CreativeMaterialBasis.bind_used(work, request, [key])
+    assert basis["version"] == version
+    assert basis["observation_refs"] == []
+    assert basis["source_session_id"] == fresh.id
+    assert :ok = NovelPersistence.CreativeMaterialRepo.verify(work, [basis])
+    rows = NovelPersistence.AuthoringSessionLog.fetch_scope_records(work, [basis])
+
+    assert [%{available: true, facts: [%{"data" => %{"statement" => ^statement}}]}] =
+             NovelApplication.CreativeMaterialBasis.evidence([basis], rows)
+
+    {_, next} =
+      play(
+        work,
+        "我之前定了什么？",
+        [%{id: "lookup-direction", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        "direction-read"
+      )
+
+    supplied = RequestIR.Scope.current_work_direction(next.messages)
+    assert [%{"material_version" => ^version}] = supplied["already_supplied"]
+    refute supplied["text"] =~ statement
+    assert supplied["text"] =~ "同版原文已由本次有效查阅提供"
+
+    refute Enum.any?(NovelApplication.CreativeMaterialBasis.choices(next), fn {_, choice} ->
+             Map.has_key?(choice.selection, "scope_ref") and choice.label =~ statement
+           end)
+
+    {:ok, other} = WorkService.create(%{title: "灯下"})
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(other.id)
+    assert context["current_work_direction"]["decisions"] == []
+    refute context["current_work_direction"]["text"] =~ statement
+  end
+
   test "选定底稿后仍核实独立分歧，按一种结果试读不会替作者定稿", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.DataCase

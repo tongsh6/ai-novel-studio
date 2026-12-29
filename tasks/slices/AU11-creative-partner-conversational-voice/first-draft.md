@@ -27,6 +27,10 @@
 
 **写前章位机制已确认，未实施。** [方案 C](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#prewriting-position-policy)及[场景对照](../../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#prewriting-position)。[B92 实际请求](../B92-creative-capability-effectiveness-audit/tool-evidence.md#prewriting-position-samples)区分未核原位置、重复填写已核目标和直接成功。先对照 04、05、07、17、25，核位置和题名分别来自哪里。用相同目录下写第六章、只追加第五章及只讨论三种委托，核应用只依结构事实提供选项，主创理解原话并作选择。核位不增加语义解析工具、关键词判断或专门识别意图的模型请求。必要的 05 定点查证仍可正常往返。以第 31、70、86、100 章的历史差异和原第二章空章复验为对照，验证写前选项已实际供给、无需重填技术字段、普通顺写不多一次选位、缺依据时先取得有效回执。区分选错原件、提交被拒、重复发送正文、实际误投与需要作者补充的次数。保留同轮换章、跳写、插章、写作中目录变化和纯讨论。只读原观察材料，按原验收条件核新行为，不以统计替代实稿核验。
 
+<a id="baseline-g1-regression"></a>
+
+**2026-12-30 G1 相关回归差额（待归因，未关闭）**　从基线 `95b2ab75` 到 G1 首个实现，相关 210 项中 5 个失败；在独立 BEAM 进程加载该提交的原实现及原测试，不改当前 Git 工作树、不另建库，143 个旧相关测试复现同样 5 项失败。具体：`outline_integration_test.exs:390` 写入后仍返回标注 stale 的拟写目标，测试预期 nil；`:468` 无底稿时仍供应 create 分支，测试预期无工具；`authoring_agent_test.exs:1227` tentative-first gate、`:2452` 缺章位补读、`:5181` 作者原文新章，均在旧工具声明断言处失败并使测试委托失败。现阶段证据证明历史回归差额，不单凭断言推断实际作者必然遇到缺陷。先对照现行章位方案 C 与 [05](read-location.md)、[26](verbatim.md) 的真实作用，区分旧强制 gate 测试是否应随已定契约迁移，以及仍有真实错误的作用；不下调原验证要求、不因 G1 状态变更重复登记已知 BUG。沿本项写前章位和交稿路径处理并复验。
+
 **原起稿指令已定，按交付衔接方案 C 调整的[17 号指令和动态分支](../../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#write-new-prose-handoff)已整体定稿。** 按 [17 的新写、内部稿复用与补正](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#write-new-prose)及[七组样例](../../../docs/design/notes/2026-12-28-prose-and-structure-tools.md#new-prose-examples)落实下列步骤。首步核实际请求中目标已选时省去位置，可选时只给一个值，交整份正文前能够发现需要查位的情形。保留每项原件、取材、交付、确认与正式事务的独立证据。G1 排期不变。样例不代签产品验证。
 
 1. 核 Application 在同一主创请求中给出的声明、作者目标、可见取材与目录事实。保留开篇、顺写、跳写、插章、开新卷、空位、空章及已读空场。不把取材目标、拟建章与真实稿件混用。已核位置和题名无需重抄，未绑定时选择仍需明确。另起独立备选与沿指定稿修改分开。不能借备选绕过已有正文、手改或限定范围。 对照普通顺写、已选新章但只有暂名、已选有名空章，核同一只交稿要求下六、五、四个必填字段是否恰当。插章以整处位置为单位，已核位不再重填两侧引用。工作设计已核位但本稿未沿用设计时不强填设计引用。作者原话指定的名称由主创照用。

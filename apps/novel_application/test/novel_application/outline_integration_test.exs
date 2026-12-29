@@ -1536,7 +1536,19 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     refute Map.has_key?(pending, :outline_source)
 
+    assert {:ok, pending_context} =
+             NovelApplication.WorkDirectionContext.authoring_context(work.id)
+
+    assert pending_context["current_work_direction"]["outline"]["data"] == %{}
+
     accept(work, session, result)
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work.id)
+    assert context["current_work_direction"]["outline"]["data"]["ending"] == text
+
+    assert {:ok, other_context} =
+             NovelApplication.WorkDirectionContext.authoring_context(other.id)
+
+    assert other_context["current_work_direction"]["outline"]["data"] == %{}
     [_, scope] = NovelApplication.SessionHistory.minimal_base_messages(work.id, "next-turn")
     [block] = scope.blocks
     overview = get_in(block.content, ["facts", "work", "overview"])
@@ -1556,7 +1568,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
              WorkArchiveService.read(work.id, args["facet"], 0, args["target_ref"])
 
     assert %{"ref" => ^ref, "data" => %{"design" => %{"ending" => ^text}}} = fact
-    assert is_binary(fact["material_version"])
+
+    assert context["current_work_direction"]["outline"]["material_version"] ==
+             fact["material_version"]
 
     assert {:ok, ^profile} = WorkArchiveService.creation_overview(other.id)
   end
