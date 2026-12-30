@@ -55,6 +55,18 @@ defmodule NovelApplication.MaterialSource do
         content: %{
           "tool" => "read_delivery",
           "material_kind" => "delivery_original",
+          "artifact_ref" => ref,
+          "source_session_id" => origin_session,
+          "version_ref" => version,
+          "edit_source" => source
+        }
+      }),
+      do: {:structured_delivery, ref, source["session_id"] || origin_session, version}
+
+  def key(%{
+        content: %{
+          "tool" => "read_delivery",
+          "material_kind" => "delivery_original",
           "artifact_ref" => ref
         }
       }),
@@ -122,6 +134,30 @@ defmodule NovelApplication.MaterialSource do
         else: {:ok, version}
     else
       _ -> {:error, :passage_unavailable}
+    end
+  end
+
+  def version(work_id, {:structured_delivery, "artifact:" <> id = ref, session, short}) do
+    with {:ok, entry} <- AdoptionRepository.delivery_context(work_id, id),
+         {_hash, choice} <-
+           Enum.find(
+             AdoptionRepository.structured_version_choices(
+               work_id,
+               [session, entry["source_session_id"]],
+               entry
+             ),
+             fn {hash, _} -> NovelApplication.DeliveryRead.version_ref(ref, hash) == short end
+           ),
+         {:ok, %{"pending" => true} = original} <-
+           AdoptionRepository.delivery_original(work_id, id),
+         {:ok, page} <-
+           WorkArchiveService.delivery_detail_page(
+             AdoptionRepository.structured_read_version(original, choice),
+             0
+           ) do
+      {:ok, page.source_version}
+    else
+      _ -> {:error, :candidate_detail_unavailable}
     end
   end
 
@@ -258,6 +294,9 @@ defmodule NovelApplication.MaterialSource do
 
   defp reread({:character_passage, id, _}, _),
     do: [archive(CharacterPassage.facet()), chapter_path(id)]
+
+  defp reread({:structured_delivery, ref, _, version}, _),
+    do: [path("read_delivery", %{"artifact_ref" => ref, "version_ref" => version})]
 
   defp reread({:delivery, ref}, _),
     do: [path("read_delivery", %{"artifact_ref" => ref})]

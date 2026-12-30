@@ -5082,6 +5082,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   end
 
   defp assert_ordinary_design_edit(work, mode) do
+    alias NovelApplication.AgentTools
     alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
     assert {:ok, _} = adopt_fixture(work.id, initial_prose_fixture(work.id, "正式第一章", "桥下红灯未灭。"))
     directory = ReadingProjectionService.chapter_directory(work.id)
@@ -5178,6 +5179,46 @@ defmodule NovelApplication.AuthoringAgentTest do
                  AdoptionRepository.delivery_history(work.id).deliveries,
                  &(&1["artifact_id"] == entry["artifact_id"])
                )
+
+      context = lookup_delivery_context(work.id, run.session_id, "全书走向")
+
+      assert %{observation: %{status: "ok"} = history} =
+               AgentTools.execute(
+                 "read_delivery",
+                 %{"artifact_ref" => ref, "view" => "result"},
+                 "design-effect",
+                 context
+               )
+
+      assert [%{"data" => %{"adopted_version" => %{"version_ref" => adopted}}}] =
+               history.content["facts"]
+
+      assert %{observation: %{status: "ok"} = read} =
+               AgentTools.execute(
+                 "read_delivery",
+                 %{"artifact_ref" => ref, "version_ref" => adopted},
+                 "adopted-design",
+                 context
+               )
+
+      assert [
+               %{
+                 "data" => %{
+                   "payload" => payload,
+                   "edit_kind" => "design_fields",
+                   "edited_fields" => field_ids
+                 }
+               }
+             ] = read.content["facts"]
+
+      assert field_ids == Map.keys(fields)
+
+      assert get_in(payload, ["main_outline", "plot_points", Access.at(0), "content"]) ==
+               "修改计划第一章"
+
+      refute Map.has_key?(payload, "preview")
+      assert read.content["summary"] =~ "不重建"
+      assert is_nil(NovelApplication.MaterialSource.key(read))
     else
       assert snapshot.main_outline == %{}
 
@@ -5218,7 +5259,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                  %{
                    id: "read-volume",
                    name: "read_delivery",
-                   arguments: %{"artifact_ref" => input["candidate_ref"]}
+                   arguments:
+                     structured_version_args(ir, input["candidate_ref"], "author_input:hand")
                  }
                ]
              }}
@@ -5305,6 +5347,39 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, %{"edited_volume_plan" => ^hand}} =
              AdoptionRepository.pending_volume_plan(work.id, entry["artifact_id"])
+
+    # This submission contains the same text as the earlier edit but is a new
+    # actual author-bound version. A bare read must still select this exact turn.
+    Stub.set_handler(fn ir ->
+      if "read-bound-plan" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        assert contains_lookup?(ir.messages, "阿遥把表拨慢一刻")
+        assert contains_lookup?(ir.messages, "author_input:bound-plan")
+        {:ok, %{content: "读过你这次的调整。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{id: "read-bound-plan", name: "read_delivery", arguments: %{"artifact_ref" => ref}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, _} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: run.session_id,
+               turn_id: "bound-plan",
+               text: "看看我这次调整的版本。",
+               material: %{
+                 "candidate_ref" => ref,
+                 "source_turn_ref" => entry["source_turn_ref"],
+                 "volume_plan" => hand
+               }
+             })
+
+    await_idle(scope)
 
     line = "父亲把停了十二年的钟重新挂好。"
     changes = [%{"chapter" => 12, "content" => line}]
@@ -6641,6 +6716,23 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert length(WorkArchiveService.characters(work.id)) == 2
   end
 
+  defp structured_version_args(ir, ref, source) do
+    reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
+    assert reader
+    property = reader.input_schema["properties"]["version_ref"]
+    assert property
+    [_, encoded] = String.split(property["description"], "（实际选项）", parts: 2)
+    choices = Jason.decode!(encoded)
+
+    [{selected, _}] =
+      Enum.filter(choices, fn {_, item} ->
+        item["artifact_ref"] == ref and String.contains?(item["version"], source)
+      end)
+
+    assert selected in property["enum"]
+    %{"artifact_ref" => ref, "version_ref" => selected}
+  end
+
   # 实际整理只覆盖较早的只读交换。明确区分旧查阅结果与独立保留的作者操作。
   defp compact_character_lookup(work, session, ref) do
     configure_compaction()
@@ -6653,7 +6745,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         call = %{
           id: "earlier-profile",
           name: "read_delivery",
-          arguments: %{"artifact_ref" => ref}
+          arguments: structured_version_args(ir, ref, "author_input:second")
         }
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -6693,7 +6785,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "reread",
                 name: "read_delivery",
-                arguments: %{"artifact_ref" => second}
+                arguments: structured_version_args(ir, second, "author_input:second")
               }
             ]
 

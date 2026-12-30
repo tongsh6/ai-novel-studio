@@ -563,6 +563,152 @@ defmodule NovelPersistence.AdoptionRepository do
 
   def prose_version_choices(_, _, _), do: %{}
 
+  @structured_types ~w(outline structure character_seed work_profile world_setting)
+  @historical_edits ~w(edited_volume_plan edited_design_fields edited_profile_fields edit_author_input_refs edited_content editable_design_fields profile_edit)
+
+  @doc "真实结构稿原件、逐次发送的手改以及实际处置记录能还原的内容；不回放当前作品。"
+  def structured_version_choices(work, sessions, %{"artifact_type" => type} = entry)
+      when type in @structured_types do
+    ref = "artifact:" <> entry["artifact_id"]
+    original = structured_original(entry)
+    original_source = %{"kind" => "original"}
+    original_choice = structured_choice(original, original_source, "交付原文", nil)
+
+    submissions =
+      for {session, turn, %{"submission" => submitted}} <-
+            InteractionRepo.structured_submissions(work, [ref]),
+          session in sessions,
+          input =
+            submitted["profile_edit"] || submitted["outline_edit"] ||
+              submitted["content_edit"] || submitted["material"],
+          is_map(input),
+          (input["artifact_ref"] || input["candidate_ref"]) == ref,
+          input["source_turn_ref"] == entry["source_turn_ref"],
+          edit = structured_edit_input(input),
+          {:ok, revised} <- [restore_structured(original, edit)] do
+        source = %{
+          "kind" => "submitted_edit",
+          "session_id" => session,
+          "author_input_ref" => "author_input:" <> turn
+        }
+
+        structured_choice(revised, source, "已提交手改（author_input:" <> turn <> "）", edit)
+      end
+
+    adopted =
+      if entry["outcome"] == "edited_accepted" do
+        case restore_structured(original, structured_resolution_edit(entry)) do
+          {:ok, revised} ->
+            source =
+              %{
+                "kind" => "adopted_edit",
+                "source_interaction_id" => entry["source_interaction_id"]
+              }
+              |> Map.merge(Map.take(entry, ~w(author_input_ref confirmation_ref)))
+
+            [structured_choice(revised, source, "实际采用的手改", structured_resolution_edit(entry))]
+
+          _ ->
+            []
+        end
+      else
+        []
+      end
+
+    Map.new([original_choice | submissions ++ adopted], &{&1.hash, &1})
+  end
+
+  def structured_version_choices(_, _, _), do: %{}
+
+  defp structured_original(entry), do: Map.drop(entry, @historical_edits)
+
+  defp structured_choice(entry, source, label, edit) do
+    hash =
+      ProseCandidate.body_hash(
+        :erlang.term_to_binary({entry["artifact_id"], source, entry["payload"], edit}, [
+          :deterministic
+        ])
+      )
+
+    %{
+      hash: hash,
+      session: source["session_id"] || entry["source_session_id"],
+      label: label,
+      structured: true,
+      edit: edit,
+      payload: entry["payload"],
+      source: source
+    }
+  end
+
+  defp structured_edit_input(%{"fields" => fields}), do: %{"profile_edit" => fields}
+  defp structured_edit_input(%{"volume_plan" => plan}), do: %{"volume_plan" => plan}
+  defp structured_edit_input(%{"design_fields" => fields}), do: %{"design_fields" => fields}
+  defp structured_edit_input(%{"edited_content" => text}), do: %{"edited_content" => text}
+  defp structured_edit_input(_), do: nil
+
+  defp structured_resolution_edit(entry) do
+    cond do
+      is_map(entry["profile_edit"]) -> %{"profile_edit" => entry["profile_edit"]}
+      is_map(entry["edited_volume_plan"]) -> %{"volume_plan" => entry["edited_volume_plan"]}
+      is_map(entry["edited_design_fields"]) -> %{"design_fields" => entry["edited_design_fields"]}
+      is_binary(entry["edited_content"]) -> %{"edited_content" => entry["edited_content"]}
+      true -> nil
+    end
+  end
+
+  # Only restore submitted values at the original field paths. A historical design
+  # preview/effect derived from a prior formal snapshot cannot be recreated from today's work.
+  defp restore_structured(entry, %{"design_fields" => fields}) do
+    with {:ok, payload} <-
+           NovelDomain.DeliveredFieldEdit.apply(
+             entry["payload"],
+             AuthorActionInput.design_fields(entry),
+             fields
+           ) do
+      {:ok, %{entry | "payload" => without_historical_projection(payload)}}
+    end
+  end
+
+  defp restore_structured(entry, %{"volume_plan" => plan} = input) when is_map(plan) do
+    with {:ok, revised, _} <- edited_input(entry, input),
+         do: {:ok, Map.update!(revised, "payload", &without_historical_projection/1)}
+  end
+
+  defp restore_structured(entry, input) when is_map(input) do
+    with {:ok, revised, _} <- edited_input(entry, input), do: {:ok, revised}
+  end
+
+  defp restore_structured(_, _), do: {:error, :adoption_edit_unavailable}
+
+  defp without_historical_projection(payload) do
+    fields = ~w(preview structure_changes created_objects updated_objects)
+    payload = Map.drop(payload, fields)
+
+    if is_map(payload["structure"]),
+      do: Map.update!(payload, "structure", &Map.drop(&1, fields)),
+      else: payload
+  end
+
+  @doc "Selected read projection; the existing merged editing view and author decisions are unchanged."
+  def structured_read_version(entry, %{structured: true} = choice) do
+    entry
+    |> structured_original()
+    |> Map.put("payload", choice.payload)
+    |> Map.put("edit_source", choice.source)
+    |> put_structured_edit_scope(choice.edit)
+    |> Map.put("title", get_in(choice.edit || %{}, ["volume_plan", "title"]) || entry["title"])
+    |> expose_design_fields()
+  end
+
+  defp put_structured_edit_scope(entry, edit) when is_map(edit) do
+    [{kind, value}] = Map.to_list(edit)
+    fields = if is_map(value), do: Map.keys(value) |> Enum.sort(), else: [kind]
+    entry |> Map.put("edit_kind", kind) |> Map.put("edited_fields", fields)
+  end
+
+  defp put_structured_edit_scope(entry, _), do: entry
+
   defp submitted_prose_edits(work, session, ref, turn, original_hash, payload) do
     InteractionRepo.content_edits(work, session, ref, turn)
     |> Enum.filter(fn {_, edit} -> match?({:ok, _}, ProseCandidate.edit(payload, edit)) end)

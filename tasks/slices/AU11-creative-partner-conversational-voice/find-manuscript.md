@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo（G1 内 25A 与 25B 版本/续页和独立读法已实现并专项验证；结构化版本收口及实窗验收尚待完成）
+**本步状态**　todo（G1 内 25A/25B 代码与相关确定性验证已收口；真实模型及实窗验收待完成）
 
 **本步结果**　25A 找到 25B 能读的同一原件。两份同名稿不串用，BUG-034 复验内部编号不作正文命中。
 
@@ -47,6 +47,9 @@
 **2026-12-30 25B 代码第一截面**：[G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-read-implementation) 已替换原生输入、输出身份和续页合约，原稿真实版本条件供给及确切手改/旧版对照、同版分页、正式处置与影响消费者的回归通过。剩余按指定 view 实现 ending、selection、sources、result 的真实范围与资格，并核历史取材/处置结果分片及实际模型桌面场景。仍为 todo，不改变 G1 或 NEXT 顺序。
 
 **2026-12-30 25B 独立查阅范围**：[G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-read-views) 已实现按实际稿件和版的 ending/selection、原件独立 sources/result 及各自 cursor/覆盖，末尾不算整稿读全、选区仅严格绑定原字，历史取材和实际处置不能作为写权。真实 Agent Stub 与受影响回归通过；结构化手改独立版本、真实模型及实窗仍待收口，当前排期不变。
+
+**2026-12-30 25B 结构化版本收口**：沿 [G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-read-views) 的实际提交与裁决分别还原原稿、逐次手改和可核实采用版；不以合并后的编辑冒充某次提交，历史衍生预览不能由当前正式作品重演。已有业务编辑消费保持不变。人物答复、整卷附稿、全书大纲采用版、相同文字不同提交、多页设定分片的专项反例通过。25A/B 代码 checkpoint 已收口；当前 G1 仍 doing，真实桌面、真实模型及 B103 长书性能待验；保持原任务次序，继续 26、27A、27B。
+
 
 1. 沿 [25A](#delivery-search-review)、[同一稿的修订与交付](local-revision.md#revision-delivery)和 [18A](append.md#append-prose-review)、[18B](local-revision.md#revise-prose-review)、[18C](rewrite.md#rewrite-prose-review)、[18D](formatting.md#format-prose-review) 核[第 30 章](../VS00D-G-GAP-RECONCILIATION.md#L4182-L4197)多原件对照、已知引用直读、同名分支、发送时手改和严格选区。对照末尾、普通翻页、只改拟建章名、缺页、资料分片、局部对照、分段预览及内部试稿。读参考稿不能改变底稿，同稿旧版不能覆盖作者新改动。保留[错版本反馈](../VS00D-G-GAP-RECONCILIATION.md#bug-020)核验。
 2. 随 [B67](../B67-revision-aware-ledger-maintenance/trace.md#source-trace-100) 核第 66、84、100 章按稿取材、沿用、新选、材料缺口与当前依据。沿 [23B](confirmation.md#delivery-confirmation-review)、[24](creative-questions.md#resolve-question-review)、B101、[B105 CP2](../B105-authoring-hooks/CP2.md#L12) 和 27A、27B 区分交付、手改、实际采用、舍弃、另行兑现和正式现值。中断回查不能造成重复办理。跨会话核原件及手改实际归属，跨作品、未发编辑和旧权限均不能串用。

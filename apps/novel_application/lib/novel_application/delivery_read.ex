@@ -235,19 +235,41 @@ defmodule NovelApplication.DeliveryRead do
           do: {ref, parent}
 
     for {ref, entry} <- Map.merge(originals, parents), into: %{} do
+      sessions = [session, entry["source_session_id"]]
+      versions = AdoptionRepository.prose_version_choices(work, sessions, entry)
+
       versions =
-        AdoptionRepository.prose_version_choices(
-          work,
-          [session, entry["source_session_id"]],
-          entry
-        )
+        if versions == %{},
+          do: AdoptionRepository.structured_version_choices(work, sessions, entry),
+          else: versions
 
       versions = Map.new(versions, fn {hash, choice} -> {version_ref(ref, hash), choice} end)
 
       selected =
-        if is_map(material) and material["candidate_ref"] == ref and
-             is_binary(material["version"]),
-           do: version_ref(ref, material["version"])
+        cond do
+          not is_map(material) or material["candidate_ref"] != ref ->
+            nil
+
+          is_binary(material["version"]) ->
+            version_ref(ref, material["version"])
+
+          is_map(material["volume_plan"]) ->
+            matches =
+              for {short, %{edit: %{"volume_plan" => plan}, source: source}} <- versions,
+                  plan == material["volume_plan"],
+                  source["session_id"] == session,
+                  is_binary(request.run[:parent_turn_ref]),
+                  source["author_input_ref"] == "author_input:" <> request.run.parent_turn_ref,
+                  do: short
+
+            case matches do
+              [short] -> short
+              _ -> :unresolved
+            end
+
+          true ->
+            nil
+        end
 
       default =
         cond do
@@ -408,9 +430,12 @@ defmodule NovelApplication.DeliveryRead do
   defp read_version(item, selector, context) do
     short = selector["version_ref"] || item.default
 
-    with %{hash: hash, session: session} <- Map.get(item.versions, short),
+    with %{hash: hash, session: session} = choice <- Map.get(item.versions, short),
          {:ok, entry} <-
-           AdoptionRepository.prose_version(context.work_id, session, item.entry, hash) do
+           if(choice[:structured],
+             do: {:ok, AdoptionRepository.structured_read_version(item.entry, choice)},
+             else: AdoptionRepository.prose_version(context.work_id, session, item.entry, hash)
+           ) do
       {:ok, entry, Map.put(selector, "version_ref", short)}
     else
       {:error, _} = error -> error
@@ -560,12 +585,12 @@ defmodule NovelApplication.DeliveryRead do
         "version_ref" => version_ref("artifact:" <> id, hash)
       }
     else
-      %{"kind" => "edited"}
+      structured_adopted_version(entry)
     end
   end
 
-  defp adopted_delivery_version(%{"outcome" => "edited_accepted"}),
-    do: %{"kind" => "edited", "version_status" => "detail_unverified"}
+  defp adopted_delivery_version(%{"outcome" => "edited_accepted"} = entry),
+    do: structured_adopted_version(entry)
 
   defp adopted_delivery_version(%{"adopted_effect" => %{"fulfilled_by" => source}}),
     do: %{"kind" => "fulfilled_elsewhere", "source" => source}
@@ -585,6 +610,39 @@ defmodule NovelApplication.DeliveryRead do
            )
        }
 
-  defp adopted_delivery_version(%{"outcome" => "accepted"}), do: %{"kind" => "original"}
+  defp adopted_delivery_version(%{"outcome" => "accepted"} = entry) do
+    case structured_result_ref(entry, "original") do
+      nil -> %{"kind" => "original"}
+      ref -> %{"kind" => "original", "version_ref" => ref}
+    end
+  end
+
   defp adopted_delivery_version(_), do: nil
+
+  defp structured_adopted_version(entry) do
+    case structured_result_ref(entry, "adopted_edit") do
+      nil -> %{"kind" => "edited", "version_status" => "detail_unverified"}
+      ref -> %{"kind" => "edited", "version_ref" => ref}
+    end
+  end
+
+  defp structured_result_ref(%{"artifact_id" => id, "work_id" => work} = entry, kind)
+       when is_binary(id) and is_binary(work) do
+    with {:ok, exact} <- AdoptionRepository.delivery_context(entry["work_id"], id),
+         {hash, _} <-
+           Enum.find(
+             AdoptionRepository.structured_version_choices(
+               entry["work_id"],
+               [entry["source_session_id"]],
+               exact
+             ),
+             fn {_, choice} -> choice.source["kind"] == kind end
+           ) do
+      version_ref("artifact:" <> id, hash)
+    else
+      _ -> nil
+    end
+  end
+
+  defp structured_result_ref(_, _), do: nil
 end

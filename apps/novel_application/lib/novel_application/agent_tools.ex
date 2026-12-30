@@ -813,6 +813,27 @@ defmodule NovelApplication.AgentTools do
       }
 
       content =
+        if is_map(entry["edit_source"]) do
+          source = entry["edit_source"]
+
+          summary =
+            case source["kind"] do
+              "original" -> "读到实际交付原文。"
+              "adopted_edit" -> "读到实际采用的手改内容；现行正式内容另查。"
+              _ -> "读到本次选定的已提交手改；没有切换底稿或办理决定。"
+            end
+
+          summary =
+            if entry["edit_kind"] in ~w(design_fields volume_plan),
+              do: summary <> " 仅还原原件上当时提交的字段，不重建已无法核实的历史衍生预览与正式效果。",
+              else: summary
+
+          content |> Map.put("edit_source", source) |> Map.put("summary", summary)
+        else
+          content
+        end
+
+      content =
         case get_in(entry, ["adopted_effect", "fulfilled_by"]) do
           source when is_binary(source) -> Map.put(content, "fulfilled_by", source)
           _ -> content

@@ -32,20 +32,26 @@ defmodule NovelPersistence.InteractionRepo do
     end)
   end
 
-  @doc "按原稿和实际投递查已发送的结构化手改，未发送的编辑只留在本机。"
-  def structured_edits(_work, []), do: %{}
+  @doc "实际已发送的手改逐条保留提交身份；合并投影仅服务当前业务编辑。"
+  def structured_submissions(_work, []), do: []
 
-  def structured_edits(work, refs) do
+  def structured_submissions(work, refs) do
     from(i in Interaction,
       where: i.work_id == ^work and i.role == "user",
       where:
         fragment("json_extract(?, '$.submission.outline_edit.artifact_ref')", i.content) in ^refs or
           fragment("json_extract(?, '$.submission.profile_edit.artifact_ref')", i.content) in ^refs or
+          fragment("json_extract(?, '$.submission.content_edit.artifact_ref')", i.content) in ^refs or
           fragment("json_extract(?, '$.submission.material.candidate_ref')", i.content) in ^refs,
-      order_by: [asc: i.inserted_at],
+      order_by: [asc: i.inserted_at, asc: i.id],
       select: {i.session_id, i.turn_id, i.content}
     )
     |> Repo.all()
+  end
+
+  @doc "按原稿和实际投递查已发送的结构化手改，未发送的编辑只留在本机。"
+  def structured_edits(work, refs) do
+    structured_submissions(work, refs)
     |> Enum.reduce(%{}, fn {session, input_turn, %{"submission" => submitted}}, acc ->
       case submitted["profile_edit"] || submitted["outline_edit"] || submitted["material"] do
         %{"source_turn_ref" => turn, "artifact_ref" => ref, "fields" => fields}

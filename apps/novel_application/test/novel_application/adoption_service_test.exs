@@ -505,6 +505,223 @@ defmodule NovelApplication.AdoptionServiceTest do
              })
   end
 
+  test "多页设定只接续所选实际手改版本，不拼原稿或异版", %{work: work} do
+    alias NovelApplication.{AgentTools, DeliveryRead, WorkSessionService}
+    alias NovelPersistence.{AdoptionRepository, DataCase, InteractionRepo}
+    old = String.duplicate("原来渡口东岸。", 2600)
+    new = String.duplicate("作者改为西岸。", 2800)
+
+    {row, offered} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "world_setting",
+        title: "长篇渡口设定",
+        payload: %{
+          "title" => "长篇渡口设定",
+          "category" => "world_rule",
+          "content" => old,
+          "material_basis" => []
+        }
+      })
+
+    ref = "artifact:" <> offered["target_ref"]
+
+    assert {:ok, _} =
+             InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: row.session_id,
+               turn_id: "setting-edit",
+               text: "改这个设定",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "answer",
+                   "content_edit" => %{
+                     "artifact_ref" => ref,
+                     "source_turn_ref" => row.turn_id,
+                     "edited_content" => new
+                   }
+                 }
+               }
+             })
+
+    {:ok, exact} = AdoptionRepository.delivery_context(work.id, offered["target_ref"])
+    choices = AdoptionRepository.structured_version_choices(work.id, [row.session_id], exact)
+    assert map_size(choices) == 2
+    {edited_hash, _} = Enum.find(choices, fn {_, c} -> c.source["kind"] == "submitted_edit" end)
+    {original_hash, _} = Enum.find(choices, fn {_, c} -> c.source["kind"] == "original" end)
+    selected = DeliveryRead.version_ref(ref, edited_hash)
+    {:ok, session} = WorkSessionService.create(work.id)
+    query = %{"query" => "长篇渡口设定"}
+
+    scope = %{
+      work_id: work.id,
+      session_id: session.id,
+      actual_request: delivery_request(work, session)
+    }
+
+    assert %{observation: %{status: "ok"} = found} =
+             AgentTools.execute("search_deliveries", query, "find-setting", scope)
+
+    reads = [{query, found}]
+
+    read = fn args, prior, id ->
+      context = %{scope | actual_request: delivery_request(work, session, prior)}
+      AgentTools.execute("read_delivery", args, id, context)
+    end
+
+    args = %{"artifact_ref" => ref, "version_ref" => selected}
+    assert %{observation: %{status: "partial"} = first} = read.(args, reads, "setting-page-0")
+    cursor = first.content["next_cursor"]
+    assert is_binary(cursor)
+    reads = reads ++ [{args, first}]
+
+    assert %{observation: %{status: "unavailable"}} =
+             read.(
+               %{
+                 "cursor" => cursor,
+                 "version_ref" => DeliveryRead.version_ref(ref, original_hash)
+               },
+               reads,
+               "mixed"
+             )
+
+    {pages, _, final} =
+      Enum.reduce_while(1..25, {[first], reads, cursor}, fn n, {pages, prior, cursor} ->
+        next_args = %{"cursor" => cursor}
+
+        assert %{observation: %{status: status} = page} =
+                 read.(next_args, prior, "setting-page-" <> Integer.to_string(n))
+
+        assert status in ["ok", "partial"]
+        assert page.content["version_ref"] == selected
+        assert page.coverage["offset"] == List.last(pages).next_offset
+        acc = {pages ++ [page], prior ++ [{next_args, page}], page.content["next_cursor"]}
+        if page.next_offset, do: {:cont, acc}, else: {:halt, acc}
+      end)
+
+    assert is_nil(final)
+    facts = Enum.flat_map(pages, & &1.content["facts"])
+    assert Enum.map(facts, & &1["part_index"]) == Enum.to_list(0..(length(facts) - 1))
+    assert Enum.all?(facts, &(&1["part_count"] == length(facts)))
+    chunks = Enum.filter(facts, &(&1["path"] == ["payload", "content"]))
+    assert Enum.map_join(chunks, & &1["value"]) == new
+    refute Jason.encode!(facts) =~ "原来渡口东岸。"
+  end
+
+  test "结构化交付只读原稿与逐次实际提交，不把合并编辑或历史处置冒充原稿", %{work: work} do
+    alias NovelApplication.{AgentTools, DeliveryRead, MaterialSource, WorkSessionService}
+    alias NovelPersistence.{AdoptionRepository, DataCase, InteractionRepo}
+
+    {row, offered} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "work_profile",
+        title: "渡口规划",
+        payload: %{"synopsis" => "原始梗概", "premise" => "原始前提"}
+      })
+
+    ref = "artifact:" <> offered["target_ref"]
+
+    submit = fn turn, source, fields ->
+      assert {:ok, _} =
+               InteractionRepo.record_user_message(%{
+                 work_id: work.id,
+                 session_id: row.session_id,
+                 turn_id: turn,
+                 text: "调整这份稿",
+                 metadata: %{
+                   "submission" => %{
+                     "kind" => "answer",
+                     "profile_edit" => %{
+                       "artifact_ref" => ref,
+                       "source_turn_ref" => source,
+                       "fields" => fields
+                     }
+                   }
+                 }
+               })
+    end
+
+    submit.("edit-one", row.turn_id, %{"synopsis" => "手改梗概"})
+    submit.("edit-two", row.turn_id, %{"premise" => "手改前提"})
+    submit.("edit-repeat", row.turn_id, %{"synopsis" => "手改梗概"})
+    submit.("wrong-source", "different-original", %{"premise" => "串稿内容"})
+    # 旧业务的有效编辑投影仍保留合并值，不是任何一次原始提交。
+    assert {:ok, merged} = AdoptionRepository.delivery_original(work.id, offered["target_ref"])
+    assert merged["edited_profile_fields"] == %{"synopsis" => "手改梗概", "premise" => "手改前提"}
+
+    assert {:ok, exact} = AdoptionRepository.delivery_context(work.id, offered["target_ref"])
+    choices = AdoptionRepository.structured_version_choices(work.id, [row.session_id], exact)
+    assert map_size(choices) == 4
+
+    assert Enum.count(choices, fn {_, c} ->
+             c.payload["synopsis"] == "手改梗概" and c.payload["premise"] == "原始前提"
+           end) == 2
+
+    refute Enum.any?(choices, fn {_, c} ->
+             c.payload["synopsis"] == "手改梗概" and c.payload["premise"] == "手改前提"
+           end)
+
+    refute Enum.any?(choices, fn {_, c} -> c.payload["premise"] == "串稿内容" end)
+
+    {:ok, session} = WorkSessionService.create(work.id)
+
+    context = %{
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "history-read",
+      actual_request: delivery_request(work, session)
+    }
+
+    args = %{"query" => "渡口规划"}
+
+    assert %{observation: %{status: "ok"} = found} =
+             AgentTools.execute("search_deliveries", args, "find-profile-edit", context)
+
+    context = %{context | actual_request: delivery_request(work, session, [{args, found}])}
+    spec = Enum.find(context.actual_request.tools, &(&1.name == "read_delivery"))
+
+    assert MapSet.new(spec.input_schema["properties"]["version_ref"]["enum"]) ==
+             MapSet.new(Map.keys(choices), &DeliveryRead.version_ref(ref, &1))
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_delivery", %{"artifact_ref" => ref}, "ambiguous", context)
+
+    for {hash, choice} <- choices do
+      short = DeliveryRead.version_ref(ref, hash)
+
+      assert %{observation: %{status: "ok"} = result} =
+               AgentTools.execute(
+                 "read_delivery",
+                 %{"artifact_ref" => ref, "version_ref" => short},
+                 "exact-" <> short,
+                 context
+               )
+
+      assert result.content["version_ref"] == short
+      assert result.content["edit_source"] == choice.source
+      assert [%{"data" => %{"payload" => payload} = data}] = result.content["facts"]
+      assert payload == choice.payload
+      refute Map.has_key?(data, "edited_profile_fields")
+
+      assert {:ok, qualified_version} =
+               MaterialSource.version(work.id, MaterialSource.key(result))
+
+      assert qualified_version ==
+               NovelCommon.RequestIR.Observation.source_version(
+                 Map.put(result, :type, "observation")
+               )
+    end
+
+    assert %{observation: %{status: "ok"} = historical} =
+             AgentTools.execute(
+               "read_delivery",
+               %{"artifact_ref" => ref, "view" => "result"},
+               "result-profile",
+               context
+             )
+
+    assert is_nil(MaterialSource.key(historical))
+  end
+
   test "按历史内容定位跨会话同名原稿，读取已决定稿不授予再次写入权限", %{work: work} do
     alias NovelApplication.{AgentTools, MaterialSource, WorkArchiveService, WorkSessionService}
     alias NovelPersistence.{AdoptionRepository, DataCase}
@@ -610,7 +827,14 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert current.content["decision_state"] == "pending"
     assert current.content["source_session_id"] == second_session.id
     assert [%{"data" => %{"payload" => %{"content" => "雾灯只在茶铺亮起。"}}}] = current.content["facts"]
-    assert {:delivery, ^second_ref} = MaterialSource.key(current)
+    assert {:structured_delivery, ^second_ref, _, version} = key = MaterialSource.key(current)
+    assert version == current.content["version_ref"]
+    assert {:ok, actual_version} = MaterialSource.version(work.id, key)
+
+    assert actual_version ==
+             NovelCommon.RequestIR.Observation.source_version(
+               Map.put(current, :type, "observation")
+             )
 
     for {ref, state} <- [{first_ref, "accepted"}, {second_ref, "pending"}] do
       assert %{observation: %{status: "ok"} = history} =
