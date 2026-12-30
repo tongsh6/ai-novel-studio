@@ -169,3 +169,12 @@
   - **机制层**：盘点发现前端渲染（`agentRunProseStream`）、后端投影（`ProviderActivityProjector` author 可见 chunk）、非流式提取（`AuthorProseStream`）已存在；R2 真缺口有两处：①统一流式路径 `SSEStream` 不产出 `author_content_delta`；②**写作类 provider 的真实输出是 `submit_tentative_artifact` 工具调用，正文在 arguments JSON 的 body 字段**——工具参数增量从未接入 `AuthorProseStream`。修复：三 wire decoder 新增 `tool_arguments_delta`（Chat tool_calls arguments 分片 / Anthropic `input_json_delta` / Responses `function_call_arguments.delta`）；`SSEStream` 仅在 `content_visibility: :author` 时把工具参数增量与正文增量喂 `AuthorProseStream`，只把提取出的正文作为作者可见 chunk（content_length/accumulated 为正文口径，不携带协议字节/工具参数）；非 author 用途不提取、不投影。`stream_prose_preview_test.exs` 8 例覆盖三 wire 的 content 形态与工具形态（含工具调用归一保留 `raw_arguments`、非 author 不泄漏）。
   - **确定性页面证据（2026-11-07）**：新增 test-support `NovelAgent.Test.Provider.StreamingSliceVerify`（仅页面批次脚本显式注册，不进生产 registry），把确定性 fixture 结果经**真实 OpenAI-compatible SSE** 发送（写作工具调用 arguments 分片 + 逐片延迟），驱动真实 Tauri 窗口。批次 `artifacts/slice-verify/b71-authoring-transcript-tauri-native-stream-preview-06`（`B71_PROVIDER=streaming_slice_verify B71_SLICE=b71-authoring-transcript`）**PASS**：真实窗口生成中 AX 采样到「正文生成中」「生成中，尚未保存为候选。」与真实正文片段「灵气账单」，预览不泄漏 `submit_tentative_artifact`/`item_id`；writer run 产生 30 条 `author_content_delta` chunk 事件；最终 turn_result 完成；verifier 7/7 checks、driver/runner 双 0。
   - **证据边界**：`surface=tauri-native`、`driver=ax-native-system-ui`、`provider=streaming_slice_verify`（确定性替身）；真实模型流式行为、Responses/Anthropic 实模与 I10 文学质量**不代签**，见 summary `not_signed`。页面窗口中的章节样书来自 seed 确定性填充（见下方 seed 说明），不是产品生成内容。
+
+<a id="bug-038"></a>
+
+### BUG-038：本地模型私有推理混入作者可见正文（2026-12-30，待溯源）
+
+- G1/G2/CP1 实窗批次，开发库独立合成作品《落潮邮局》，实际 Splash `local/Q5-PLE8` / Chat Completions SSE。三个 canonical assistant 文本块出现 `<thinking>`，其中至少一处未闭合；最终中文答复前的英文推理已进入作者界面与会话持久文本。遵循 UA-01 / VS-00L 的私有推理不进入作者可见面契约，必须区分正常中文答复和私有推理通道；不复录推理原文。
+- 排查既往中文思维链实验：12-27 实验记录称临时环境已回收、正式插件配置未改；12-25/26/28/30 各抽样三个实际小说请求，均为同一 Splash 路由、`local/Q5-PLE8`、temperature 0.7、reasoning_effort none、max_tokens 32000、stream true，无实验 prefix 或中文推理指令。百章作品 12-24 至 12-28 日 778 个已持久化助手文本块无该标记。当前 /v1/models 仍为同一模型；缺少引擎历史模板快照，不能断言引擎配置完全相同，也不能据此归因于实验残留。未更改现场配置。
+- 现有 ChatDecoder 以供应商 reasoning_content 字段累积私有推理；本次推理混入普通 text。下一步核原始 SSE 字段、Splash 模板/适配器协议与投影链路的变化，分辨上游通道错误与应用防护缺口。不能以英文比例或字符串命中替代协议语义，也不能先展示再清洗；作者正文内合法标记应保持完整。原始开发诊断证据按现行保留原则管理，不新增全量记录。中文推理偏好为独立研究方向，不等同作者可见投影修复。
+- 状态：已确认真实桌面缺陷，先登记，不在本次 CP1 实窗批次临时打补丁。
