@@ -43,6 +43,39 @@ defmodule NovelDomain.CharacterPassage do
     Enum.find(Enum.with_index(parts), fn {part, _} -> part.ref == ref and part.text == text end)
   end
 
+  @doc "基于已核当前归属，只为存在独立 AI 概括的一处生成更正回执，不修改归属或作者纠正。"
+  def correct_summary(
+        %{
+          state: :active,
+          passage: %{"summary_editable" => true} = passage,
+          basis: basis,
+          location: location
+        },
+        event,
+        origin
+      )
+      when is_binary(event) and is_binary(origin) do
+    if String.trim(event) != "" and event != passage["event"] do
+      receipt =
+        basis
+        |> Map.take(~w(tool name quote chapter_id context_basis attributed_name))
+        |> Map.merge(%{
+          "operation" => "correct_summary",
+          "event" => event,
+          "source_hash" => passage["source_hash"],
+          "segment_ref" => location.segment_ref,
+          "source_observation" => origin,
+          "summary_target_ref" => passage["ref"]
+        })
+
+      {:ok, receipt}
+    else
+      {:error, :invalid_passage}
+    end
+  end
+
+  def correct_summary(_, _, _), do: {:error, :invalid_passage}
+
   @doc "同一章更新后，仅在原段和必要上下文都仍完整、且能唯一定位时重用选段。"
   def project(chapter, notes) do
     for %{state: :active, passage: passage} <- adjudicate(chapter, notes), do: passage
@@ -76,7 +109,27 @@ defmodule NovelDomain.CharacterPassage do
           hd(entries)
 
       state = if basis["operation"] == "retract", do: :rejected, else: :active
-      %{state: state, passage: passage, basis: basis, location: location}
+
+      editable = state == :active and passage["event_source"] == "ai"
+
+      # 概括更正不参加归属裁决。仅在同一有效归属的 event 仍是独立 AI 概括时，
+      # 最新已提交更正优于迟到选段；作者原话或已撤归属不能被其覆盖。
+      passage =
+        if editable do
+          case Enum.find(entries, fn {_, note, _} -> note["operation"] == "correct_summary" end) do
+            {corrected, _, _} -> Map.put(passage, "event", corrected["event"])
+            nil -> passage
+          end
+        else
+          passage
+        end
+
+      %{
+        state: state,
+        passage: Map.put(passage, "summary_editable", editable),
+        basis: basis,
+        location: location
+      }
     end)
   end
 
@@ -156,14 +209,13 @@ defmodule NovelDomain.CharacterPassage do
     prior = binary_part(chapter.content, 0, part.start)
     id = AuthorLiteral.hash(:erlang.term_to_binary({chapter.id, part.ref, name, part.text}))
 
+    author_event = name != note["name"] and is_map(note["author_source"])
+
     result = %{
       "ref" => "character_passage:" <> id,
       "name" => name,
-      "event" =>
-        if(name != note["name"] and note["author_source"],
-          do: note["correction"],
-          else: note["event"]
-        ),
+      "event" => if(author_event, do: note["correction"], else: note["event"]),
+      "event_source" => if(author_event, do: "author", else: "ai"),
       "quote" => part.text,
       "chapter_id" => chapter.id,
       "title" => chapter.title,

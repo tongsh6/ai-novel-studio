@@ -19,7 +19,7 @@ defmodule NovelApplication.MaterialSource do
 
   @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
   def key(%{content: %{"tool" => tool, "selector" => selector}})
-      when tool in ["find_characters", "read_character_profile"],
+      when tool in ["find_characters", "read_character_profile", "read_character_experiences"],
       do: {:character_read, tool, selector}
 
   def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
@@ -28,8 +28,14 @@ defmodule NovelApplication.MaterialSource do
   def key(%{content: %{"tool" => @decision_tool}, source_refs: [_ | _] = refs}),
     do: {:work_decisions, Enum.map(refs, & &1["ref"])}
 
+  # 历史已持久化的旧观察只提供新入口的重读定位，不再执行旧 read_archive facet。
+  def key(%{content: %{"tool" => "read_archive", "facet" => @passage_facet} = content}) do
+    selector = if content["target_ref"], do: %{"chapter_ref" => content["target_ref"]}, else: %{}
+    {:character_read, "read_character_experiences", selector}
+  end
+
   def key(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
-      when facet in ["outline", "structure", "chapters", @passage_facet],
+      when facet in ["outline", "structure", "chapters"],
       do: {:archive, facet, content["target_ref"]}
 
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}})
@@ -115,7 +121,7 @@ defmodule NovelApplication.MaterialSource do
 
   # Background review still reads the internal archive snapshot by exact person reference.
   def version(work_id, {:archive, facet, target_ref})
-      when facet in ["outline", "structure", "chapters", @decision_facet, @passage_facet],
+      when facet in ["outline", "structure", "chapters", @decision_facet],
       do: WorkArchiveService.source_version(work_id, facet, target_ref)
 
   def version(work_id, {:archive, facet}),
@@ -136,9 +142,18 @@ defmodule NovelApplication.MaterialSource do
            NovelPersistence.ReadingProjectionRepo.character_passage_records(work_id, id) do
       version = ReadingProjectionService.material_version(chapter)
 
-      if Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == passage["ref"])),
-        do: {:ok, "rejected:" <> version},
-        else: {:ok, version}
+      case Enum.find(records, &(&1.passage["ref"] == passage["ref"])) do
+        %{state: :rejected} ->
+          {:ok, "rejected:" <> version}
+
+        %{state: :active, passage: current} ->
+          if current["event"] == passage["event"],
+            do: {:ok, version},
+            else: {:ok, "summary_changed:" <> version}
+
+        nil ->
+          {:ok, version}
+      end
     else
       _ -> {:error, :passage_unavailable}
     end
@@ -288,7 +303,10 @@ defmodule NovelApplication.MaterialSource do
   defp reread({:chapter_context, id}, _), do: [chapter_path(id)]
 
   defp reread({:character_passage, id, _}, _),
-    do: [archive(CharacterPassage.facet()), chapter_path(id)]
+    do: [
+      path("read_character_experiences", %{"chapter_ref" => "chapter:" <> id}),
+      chapter_path(id)
+    ]
 
   defp reread({:structured_delivery, ref, _, version}, _),
     do: [path("read_delivery", %{"artifact_ref" => ref, "version_ref" => version})]

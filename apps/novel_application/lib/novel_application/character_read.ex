@@ -1,6 +1,6 @@
 defmodule NovelApplication.CharacterRead do
   @moduledoc "现役人物身份查找及指定人物长期资料：只从已供应身份选择人，目录和原文材料资格分开。"
-  alias NovelApplication.MaterialPage
+  alias NovelApplication.{ArchiveReadBasis, MaterialPage, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Observation, Scope}
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
@@ -8,9 +8,10 @@ defmodule NovelApplication.CharacterRead do
 
   @find "find_characters"
   @profile "read_character_profile"
+  @experiences "read_character_experiences"
   @topics ~w(identity background motives values behavior voice biography)
 
-  def spec(tool, request \\ nil) when tool in [@find, @profile] do
+  def spec(tool, request \\ nil) when tool in [@find, @profile, @experiences] do
     cursors = cursors(tool, request)
 
     {props, required, description} =
@@ -24,6 +25,21 @@ defmodule NovelApplication.CharacterRead do
              }
            }, [],
            "在本书人物名单里找人，区分同名、别名、已有身份和尚无小传。facts 供选择人物；clues 仅为原文称呼及出处，不授予身份或写入资格。不能因没有命中另建人物；查正文其他出现位置用 search_prose/read_chapter。"}
+
+        @experiences ->
+          {%{
+             "chapter_ref" => %{
+               "type" => "string",
+               "minLength" => 1,
+               "description" => "可选：实际正式章 chapter:ref，只限定材料出处，不代表故事发生时点。"
+             },
+             "query" => %{
+               "type" => "string",
+               "minLength" => 1,
+               "description" => "可选：原称、原句、概括或纠正文字中的一个词句，仅查已有整理。"
+             }
+           }, [],
+           "查本书已有的人物经历及言行出处。facts 按章列出有效 passages 和已撤下的 rejected_attributions。event_source 区分 AI 概括与作者原话，summary_editable 表明是否有独立可更正的 AI 概括。按章或整理文字查，不凭姓名认定正式身份、同章推定共同参与或以目录顺序代替故事先后。只有现有记录、不是全书覆盖；核实际动作、听闻、条件和进展时回读原章。归属有误用对应纠正工具，概括失真且仍可独立改动时用 correct_character_passage_summary。"}
 
         @profile ->
           targets = targets(request)
@@ -128,7 +144,7 @@ defmodule NovelApplication.CharacterRead do
   defp cursors(_, _), do: %{}
 
   def read(tool, work, args, %RequestIR{supply: %{}, run: %{work_id: work}} = request, call_id)
-      when tool in [@find, @profile] do
+      when tool in [@find, @profile, @experiences] do
     with true <- RequestIR.Tools.schema_version(request, tool) == tool <> "/v1",
          {:ok, selector, offset, prior} <- selection(tool, args, request),
          {:ok, entries} <- entries(work, tool, selector),
@@ -191,6 +207,24 @@ defmodule NovelApplication.CharacterRead do
        else: {:error, :invalid_character_target}
   end
 
+  defp selection(@experiences, args, _) when is_map(args) do
+    valid_chapter =
+      not Map.has_key?(args, "chapter_ref") or
+        match?("chapter:" <> _ = ref when byte_size(ref) > 8, args["chapter_ref"])
+
+    query = args["query"]
+
+    valid_query =
+      not Map.has_key?(args, "query") or (is_binary(query) and String.trim(query) != "")
+
+    if Map.keys(args) -- ~w(chapter_ref query) == [] and valid_chapter and valid_query do
+      selector = if is_binary(query), do: Map.put(args, "query", String.trim(query)), else: args
+      {:ok, selector, 0, nil}
+    else
+      {:error, :invalid_character_read}
+    end
+  end
+
   defp selection(_, _, _), do: {:error, :invalid_character_read}
 
   defp entries(work, @find, selector) do
@@ -238,7 +272,57 @@ defmodule NovelApplication.CharacterRead do
     end
   end
 
+  defp entries(work, @experiences, selector) do
+    with {:ok, {_, entries}} <- experience_snapshot(work, selector), do: {:ok, entries}
+  end
+
   defp entries(_, _, _), do: {:error, :invalid_character_read}
+
+  @doc "同一读口与纠正使用同一过滤范围、事实版本，不从姓名建立身份关联。"
+  def experience_snapshot(work, selector) when is_map(selector) do
+    with {:ok, {records, entries}} <-
+           WorkArchiveService.passage_snapshot(work, selector["chapter_ref"], selector["query"]) do
+      entries = Enum.map(entries, &Map.put(&1, "material_version", MaterialPage.version(&1)))
+      {:ok, {records, entries}}
+    end
+  end
+
+  @doc "将实际已供给的现行或已撤下的一处归属定位到当前同版完整出处。"
+  def supplied_experience(
+        %RequestIR{supply: %{}, run: %{work_id: work}} = request,
+        work,
+        target,
+        observation_ref \\ nil
+      )
+      when is_binary(target) do
+    Enum.find_value(Observation.usable_observations(request), :invalid, fn reading ->
+      with %{"tool" => @experiences, "selector" => selector, "facts" => facts} <- reading.content,
+           true <- is_nil(observation_ref) or Observation.identity(reading) == observation_ref,
+           %{"ref" => chapter_ref} <- Enum.find(facts, &supplied_passage?(&1, target)),
+           {:ok, _, _} <- ArchiveReadBasis.asset_refs(request, reading, chapter_ref),
+           {:ok, {records, entries}} <- experience_snapshot(work, selector),
+           version = MaterialPage.version(entries),
+           true <- Observation.source_version(reading) == version,
+           %{passage: %{"ref" => ^target}} = record <-
+             Enum.find(records, &(&1.passage["ref"] == target)) do
+        {:ok, record, records, version}
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp supplied_passage?(%{"data" => data}, target) do
+    Enum.any?(
+      (data["passages"] || []) ++ (data["rejected_attributions"] || []),
+      &(&1["ref"] == target)
+    )
+  end
+
+  defp supplied_passage?(%{"path" => [kind, index, "ref"], "value" => target}, target)
+       when kind in ["passages", "rejected_attributions"] and is_integer(index), do: true
+
+  defp supplied_passage?(_, _), do: false
 
   @doc "只投影真实身份和所读原件；未取得完整正式小传版本的资料不授予文学材料资格。"
   def profile_fact(profile, setting, complete) do
@@ -367,6 +451,15 @@ defmodule NovelApplication.CharacterRead do
         true ->
           "目录只供选择人物，不是已经读过小传。"
       end
+
+    base <> continuation_hint(page)
+  end
+
+  defp summary(@experiences, _selector, facts, _, page) do
+    base =
+      if facts == [],
+        do: "所查范围没有相应整理，并不代表正文没有此人或经历。",
+        else: "按实际出处查阅整理；姓名不等同正式身份，同章不证明共同参与。event 及原文性质分别核对。"
 
     base <> continuation_hint(page)
   end

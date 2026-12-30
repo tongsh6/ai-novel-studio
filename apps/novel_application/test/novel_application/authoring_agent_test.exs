@@ -9911,19 +9911,25 @@ defmodule NovelApplication.AuthoringAgentTest do
              )
 
     selector = "chapter:" <> id
-    assert {:ok, first} = WorkArchiveService.read(work.id, "character_passages", 0, selector)
+
+    assert {:ok, {_, entries}} =
+             NovelApplication.CharacterRead.experience_snapshot(work.id, %{
+               "chapter_ref" => selector
+             })
+
+    assert {:ok, first} = NovelApplication.MaterialPage.page(entries, 0)
     assert first.next_offset > 0
 
     target =
-      Enum.find_value(first.facts, fn
+      Enum.find_value(first.entries, fn
         %{"path" => ["passages", _, "ref"], "value" => ref} -> ref
         _ -> nil
       end)
 
     assert is_binary(target)
     statement = "第一处不是阿禾，正文先别动。"
-    args = %{"facet" => "character_passages", "target_ref" => selector}
-    archive = %{name: "read_archive", id: "long-archive", arguments: args}
+    args = %{"chapter_ref" => selector}
+    archive = %{name: "read_character_experiences", id: "long-archive", arguments: args}
     parent = self()
 
     Stub.set_handler(fn ir ->
@@ -9966,7 +9972,8 @@ defmodule NovelApplication.AuthoringAgentTest do
             pages =
               Enum.filter(
                 actual,
-                &(&1.content["tool"] == "read_archive" and &1.content["target_ref"] == selector)
+                &(&1.content["tool"] == "read_character_experiences" and
+                    &1.content["selector"]["chapter_ref"] == selector)
               )
 
             latest = Enum.max_by(pages, & &1.coverage["offset"])
@@ -9976,7 +9983,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 %{
                   archive
                   | id: "long-page-#{latest.next_offset}",
-                    arguments: Map.put(args, "offset", latest.next_offset)
+                    arguments: %{"cursor" => latest.content["next_cursor"]}
                 }
               ]
             else
@@ -10096,6 +10103,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "read_character_profile",
                  id: "clue-not-person",
                  arguments: %{"character_ref" => "chapter:" <> id}
+               },
+               %{
+                 name: "read_character_experiences",
+                 id: "passages-scoped",
+                 arguments: %{"chapter_ref" => "chapter:" <> id}
                }
              ]
            }}
@@ -10124,59 +10136,62 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert Enum.find(reads, &(&1.call_id == "clue-not-person")).status == "unavailable"
     assert WorkArchiveService.characters(work.id) == []
 
-    assert {:ok, %{facts: [%{"ref" => source, "data" => chapter_notes}]}} =
-             WorkArchiveService.read(work.id, "character_passages")
+    alias NovelApplication.CharacterRead
+
+    assert {:ok, {_, [%{"ref" => source, "data" => chapter_notes}]}} =
+             CharacterRead.experience_snapshot(work.id, %{})
 
     assert source == "chapter:" <> id
 
-    assert {:ok, scoped} = WorkArchiveService.read(work.id, "character_passages", 0, source)
-    assert scoped.facts == [%{"ref" => source, "data" => chapter_notes}]
-    assert scoped.target_ref == source
+    assert {:ok, {_, [%{"ref" => ^source, "data" => ^chapter_notes}] = scoped}} =
+             CharacterRead.experience_snapshot(work.id, %{"chapter_ref" => source})
 
     assert {:ok, scoped_version} =
-             WorkArchiveService.source_version(work.id, "character_passages", source)
+             CharacterRead.version(work.id, "read_character_experiences", %{
+               "chapter_ref" => source
+             })
 
-    assert scoped.source_version == scoped_version
+    assert NovelApplication.MaterialPage.version(scoped) == scoped_version
 
-    args = %{"facet" => "character_passages", "target_ref" => source}
+    observation = Enum.find(reads, &(&1.call_id == "passages-scoped"))
+    assert observation.content["selector"]["chapter_ref"] == source
+    assert [%{"ref" => ^source, "data" => ^chapter_notes}] = observation.content["facts"]
 
-    observation =
-      NovelApplication.AgentTools.execute("read_archive", args, "passages-scoped", %{
-        work_id: work.id
-      }).observation
-
-    assert observation.content["target_ref"] == source
-
-    assert {:ok, ^scoped_version} =
+    assert {:ok, actual_read_version} =
              NovelApplication.MaterialSource.version(
                work.id,
                NovelApplication.MaterialSource.key(observation)
              )
 
+    assert actual_read_version == NovelCommon.RequestIR.Observation.source_version(observation)
+    assert actual_read_version == scoped_version
+
     assert chapter_notes == %{
              "title" => "潮线",
              "position_label" => "第1章",
-             "passages" => [Map.take(row, ~w(ref name quote event quote_ordinal))]
+             "passages" => [
+               Map.take(row, ~w(ref name quote event quote_ordinal event_source summary_editable))
+             ]
            }
 
     refute Map.has_key?(chapter_notes, "source_hash")
 
     {:ok, other} = WorkService.create(%{title: "另一本"})
-    assert {:ok, %{facts: []}} = WorkArchiveService.read(other.id, "character_passages")
+    assert {:ok, {[], []}} = CharacterRead.experience_snapshot(other.id, %{})
 
     assert {:error, :not_found} =
-             WorkArchiveService.read(other.id, "character_passages", 0, source)
+             CharacterRead.experience_snapshot(other.id, %{"chapter_ref" => source})
 
     assert {:error, :invalid_archive_target} =
-             WorkArchiveService.read(work.id, "character_passages", 0, "character:unknown")
+             CharacterRead.experience_snapshot(work.id, %{"chapter_ref" => "character:unknown"})
 
     assert {:ok, %{"chapter_id" => other_chapter}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "另一章", original))
 
     other_ref = "chapter:" <> other_chapter
 
-    assert {:ok, %{facts: [], target_ref: ^other_ref}} =
-             WorkArchiveService.read(work.id, "character_passages", 0, other_ref)
+    assert {:ok, {[], []}} =
+             CharacterRead.experience_snapshot(work.id, %{"chapter_ref" => other_ref})
 
     # A real second chapter has its own review data and does not invalidate the first.
     {:ok, other_session} = NovelApplication.WorkSessionService.create(work.id)
@@ -10226,13 +10241,15 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     await_idle({work.id, other_turn.session_id})
 
-    assert {:ok, %{facts: [%{"ref" => ^other_ref}]}} =
-             WorkArchiveService.read(work.id, "character_passages", 0, other_ref)
+    assert {:ok, {_, [%{"ref" => ^other_ref}]}} =
+             CharacterRead.experience_snapshot(work.id, %{"chapter_ref" => other_ref})
 
-    assert {:ok, %{facts: [_, _]}} = WorkArchiveService.read(work.id, "character_passages")
+    assert {:ok, {_, [_, _]}} = CharacterRead.experience_snapshot(work.id, %{})
 
     assert {:ok, ^scoped_version} =
-             WorkArchiveService.source_version(work.id, "character_passages", source)
+             CharacterRead.version(work.id, "read_character_experiences", %{
+               "chapter_ref" => source
+             })
 
     {:ok, chapter} = ReadingProjectionService.chapter_content(id, work.id)
     [scene] = chapter.scenes
@@ -10270,15 +10287,168 @@ defmodule NovelApplication.AuthoringAgentTest do
     })
     |> Repo.insert!()
 
-    assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "character_passages", 0, source)
+    assert {:ok, {[], []}} =
+             CharacterRead.experience_snapshot(work.id, %{"chapter_ref" => source})
 
     assert {:ok, changed_version} =
-             WorkArchiveService.source_version(work.id, "character_passages", source)
+             CharacterRead.version(work.id, "read_character_experiences", %{
+               "chapter_ref" => source
+             })
 
     refute changed_version == scoped_version
 
-    assert {:ok, %{facts: [%{"ref" => ^other_ref}]}} =
-             WorkArchiveService.read(work.id, "character_passages")
+    assert {:ok, {_, [%{"ref" => ^other_ref}]}} = CharacterRead.experience_snapshot(work.id, %{})
+  end
+
+  test "更正已供给的一处 AI 概括，保留原文、另一经历及跨会话取用", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+    alias NovelApplication.MaterialSource
+
+    original = "弟弟回屋取出积蓄。\n弟弟后来把两文钱交给邻居。"
+
+    assert {:ok, %{"chapter_id" => id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "典当", original))
+
+    parent = self()
+
+    read = fn call_id ->
+      %{name: "read_chapter", id: call_id, arguments: %{"chapter_id" => id}}
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "g3-independent" in ids ->
+          old = Enum.find(Observation.usable_observations(ir), &(&1.call_id == "g3-wrong"))
+          send(parent, {:g3_old, old})
+          {:ok, %{content: "已整理。", tool_calls: []}}
+
+        "g3-initial-read" in ids ->
+          calls =
+            for {call_id, segment, event} <- [
+                  {"g3-wrong", "t1", "弟弟已交钱给姐姐。"},
+                  {"g3-independent", "t2", "弟弟后来把两文钱交给邻居。"}
+                ] do
+              %{
+                name: "record_character_passage",
+                id: call_id,
+                arguments: %{
+                  "observation_ref" => "observation:g3-initial-read",
+                  "segment_ref" => segment,
+                  "name" => "弟弟",
+                  "event" => event
+                }
+              }
+            end
+
+          {:ok, %{content: "", tool_calls: calls}}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [read.("g3-initial-read")]}}
+      end
+    end)
+
+    assert {:ok, initial} = run_turn(%{work_id: work.id, text: "看看弟弟之前做过什么。"})
+    await_idle({work.id, initial.session_id})
+    assert_receive {:g3_old, old}
+    assert {:ok, rows} = WorkArchiveService.character_passages(work.id)
+    wrong = Enum.find(rows, &(&1["quote"] == "弟弟回屋取出积蓄。"))
+    independent = Enum.find(rows, &(&1["quote"] == "弟弟后来把两文钱交给邻居。"))
+    assert wrong["event"] == "弟弟已交钱给姐姐。"
+    assert wrong["summary_editable"]
+
+    selector = %{"chapter_ref" => "chapter:" <> id, "query" => "弟弟"}
+    call = fn name, call_id, args -> %{name: name, id: call_id, arguments: args} end
+
+    correct = fn call_id ->
+      call.("correct_character_passage_summary", call_id, %{
+        "target_ref" => wrong["ref"],
+        "chapter_observation_ref" => "observation:g3-current-read",
+        "event" => "弟弟回屋取出积蓄。"
+      })
+    end
+
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "g3-read-corrected" in ids ->
+            observations = Observation.usable_observations(ir)
+
+            send(
+              parent,
+              {:g3_corrected, Enum.find(observations, &(&1.call_id == "g3-read-corrected"))}
+            )
+
+            []
+
+          "g3-correct" in ids ->
+            [call.("read_character_experiences", "g3-read-corrected", selector)]
+
+          "g3-current-read" in ids ->
+            [correct.("g3-correct")]
+
+          "g3-no-source" in ids ->
+            early =
+              Enum.find(Observation.visible_observations(ir), &(&1.call_id == "g3-no-source"))
+
+            send(parent, {:g3_early, early.status})
+            [read.("g3-current-read")]
+
+          "g3-experiences" in ids ->
+            [correct.("g3-no-source")]
+
+          true ->
+            [call.("read_character_experiences", "g3-experiences", selector)]
+        end
+
+      {:ok, %{content: if(calls == [], do: "已更正整理。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, corrected} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: fresh.id,
+               text: "这里他只是取出钱，还没给姐姐。把那条经历修准确，别改正文。"
+             })
+
+    await_idle({work.id, corrected.session_id})
+    assert_receive {:g3_early, "unavailable"}
+    assert_receive {:g3_corrected, observation}
+    assert [%{"data" => %{"passages" => passages}}] = observation.content["facts"]
+    assert Enum.any?(passages, &(&1["ref"] == wrong["ref"] and &1["event"] == "弟弟回屋取出积蓄。"))
+
+    assert Enum.any?(
+             passages,
+             &(&1["ref"] == independent["ref"] and &1["event"] == independent["event"])
+           )
+
+    assert {:ok, current} = WorkArchiveService.character_passages(work.id)
+    assert Enum.find(current, &(&1["ref"] == independent["ref"])) == independent
+    assert Enum.find(current, &(&1["ref"] == wrong["ref"]))["event"] == "弟弟回屋取出积蓄。"
+    assert {:ok, %{content: ^original}} = ReadingProjectionService.chapter_content(id, work.id)
+    assert {:ok, current_version} = MaterialSource.version(work.id, MaterialSource.key(old))
+    refute current_version == Observation.source_version(old)
+    {coverage, routes} = MaterialSource.changes([old], work.id, &MaterialSource.version/2)
+    assert coverage[Observation.identity(old)]["status"] == "stale"
+
+    assert %{
+             "tool" => "read_character_experiences",
+             "arguments" => %{"chapter_ref" => "chapter:" <> id}
+           } in routes
+
+    refute Enum.any?(routes, &(&1["tool"] == "read_archive"))
+
+    assert {:ok, {[], []}} =
+             NovelApplication.CharacterRead.experience_snapshot(work.id, %{
+               "chapter_ref" => "chapter:" <> id,
+               "query" => "已交钱"
+             })
   end
 
   test "作者纠正一处归属后迟到的后台整理不能复活；跨会话材料与原文一致", %{work: work} do
@@ -10300,9 +10470,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     }
 
     archive = %{
-      name: "read_archive",
+      name: "read_character_experiences",
       id: "r18-archive",
-      arguments: %{"facet" => "character_passages", "target_ref" => "chapter:" <> id}
+      arguments: %{"chapter_ref" => "chapter:" <> id}
     }
 
     notes = [

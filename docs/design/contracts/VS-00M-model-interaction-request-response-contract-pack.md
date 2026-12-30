@@ -2542,7 +2542,7 @@ Application 依据真实回执绑定原工具、作品、会话、原始查询�
 
 **结果解释**
 
-> `facts` 按出处列出资料。`passages` 是仍有效的整理，`event` 是整理说明，`quote` 是言行原段，`anchor_quote` 是必要的称呼依据。改指后的 `name` 是现行归属，`source_name` 保留原称，`author_correction` 说明作者对该处的纠正，`rejected_attributions` 是已撤下的归属。选段的 `ref` 只指那一处归属。没有记录只说明所查范围没有相应整理。
+> `facts` 按出处列出资料。`passages` 是仍有效的整理，`event` 是整理说明，`quote` 是言行原段，`anchor_quote` 是必要的称呼依据。改指后的 `name` 是现行归属，`source_name` 保留原称，`author_correction` 说明作者对该处的纠正，`rejected_attributions` 是已撤下的归属。选段的 `ref` 只指那一处归属。`event_source` 区分独立 AI 概括与作者原话；`summary_editable` 为该处在当前事实下是否可独立更正的判据，已撤下归属不可更正。没有记录只说明所查范围没有相应整理。尚无可靠正式身份关联时，仅提供当前可证的章位与字面资料查阅，不暴露无真实支持的人物筛选。
 
 示例。按章节查一次，再举一例按两位已确认人物查共同经历。以下是两次独立首查。没有绑定人物、没有任何条件的 `{}` 仅浏览本书现有整理。
 

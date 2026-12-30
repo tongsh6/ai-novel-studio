@@ -80,6 +80,12 @@ defmodule NovelApplication.ArchiveReadBasis do
        do: {:character_profile, selector}
 
   defp material_scope(%{
+         content: %{"tool" => "read_character_experiences", "selector" => selector},
+         coverage: %{"kind" => "character_read_range"}
+       }),
+       do: {:character_experiences, selector}
+
+  defp material_scope(%{
          content: %{"tool" => "read_author_decisions", "selector" => selector},
          coverage: %{"kind" => "author_decision_range"}
        }),
@@ -89,16 +95,17 @@ defmodule NovelApplication.ArchiveReadBasis do
          content: %{"tool" => "read_archive", "facet" => facet} = content,
          coverage: %{"kind" => "archive_fact_range"}
        })
-       when facet not in ~w(decisions later),
+       when facet not in ~w(decisions later character_passages),
        do: {:archive, facet, content["target_ref"]}
 
   defp material_scope(_), do: nil
 
-  defp material_facts(%{content: %{"tool" => "read_character_profile", "facts" => facts}}),
-    do: facts
+  defp material_facts(%{content: %{"tool" => tool, "facts" => facts}})
+       when tool in ["read_character_profile", "read_character_experiences"],
+       do: facts
 
   defp material_facts(%{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}})
-       when facet not in ~w(decisions later), do: facts
+       when facet not in ~w(decisions later character_passages), do: facts
 
   defp material_facts(obs), do: NovelApplication.AuthorDecisionRead.facts(obs, "decisions")
 

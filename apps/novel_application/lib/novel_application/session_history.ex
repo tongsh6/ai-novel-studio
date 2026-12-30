@@ -246,7 +246,8 @@ defmodule NovelApplication.SessionHistory do
 
     tools =
       Enum.flat_map(request.tools, fn
-        %{name: tool} when tool in ["find_characters", "read_character_profile"] ->
+        %{name: tool}
+        when tool in ["find_characters", "read_character_profile", "read_character_experiences"] ->
           [NovelApplication.CharacterRead.spec(tool, request)]
 
         %{name: tool} = spec

@@ -106,6 +106,51 @@ defmodule NovelDomain.CharacterPassageTest do
            ) == 2
   end
 
+  test "更正独立 AI 概括不改变原文和另一处经历，作者之归属纠正仍优先" do
+    source = chapter("弟弟回屋取出积蓄。\n弟弟把两文钱交给邻居。")
+    [action, other] = segments(source)
+    {:ok, first} = CharacterPassage.select(source, action, action, "弟弟", "弟弟把钱交给姐姐。", "read")
+    {:ok, independent} = CharacterPassage.select(source, other, other, "弟弟", "弟弟交钱给邻居。", "read")
+    [record] = CharacterPassage.adjudicate(source, [first])
+    assert record.passage["summary_editable"] == true
+    assert {:ok, receipt} = CharacterPassage.correct_summary(record, "弟弟回屋取出积蓄。", "new-read")
+    late = Map.put(first, "event", "弟弟已经替姐姐付钱。")
+
+    assert [
+             %{"ref" => ref, "name" => "弟弟", "event" => "弟弟回屋取出积蓄。", "quote" => "弟弟回屋取出积蓄。"},
+             %{"event" => "弟弟交钱给邻居。"}
+           ] =
+             CharacterPassage.project(source, [receipt, independent, late])
+
+    assert ref == record.passage["ref"]
+
+    correction =
+      Map.merge(first, %{
+        "operation" => "replace",
+        "replacement_name" => "哥哥",
+        "author_source" => %{"input_ref" => "author_input:1"},
+        "correction" => "取钱的是哥哥。"
+      })
+
+    records = CharacterPassage.adjudicate(source, [correction, receipt, independent, late])
+    corrected = Enum.find(records, &(&1.passage["name"] == "哥哥"))
+    assert corrected.passage["event"] == "取钱的是哥哥。"
+    assert corrected.passage["event_source"] == "author"
+    refute corrected.passage["summary_editable"]
+
+    assert {:error, :invalid_passage} =
+             CharacterPassage.correct_summary(corrected, "不应覆盖作者。", "read")
+
+    assert Enum.any?(records, &(&1.state == :rejected and &1.passage["ref"] == ref))
+
+    assert [%{"event" => "弟弟交钱给邻居。"}] =
+             CharacterPassage.project(chapter("弟弟放回积蓄。\n弟弟把两文钱交给邻居。"), [
+               receipt,
+               independent,
+               first
+             ])
+  end
+
   test "作者明确替换同一处归属，新称呼不冒充原文名称，旧归属不随重整复活" do
     source = chapter("阿禾来到后院。\n她锁上门。\n阿禾走到前院。\n她锁上门。")
     [first_name, first_action, second_name, second_action] = segments(source)

@@ -18,10 +18,12 @@ defmodule NovelApplication.WorkArchiveServiceTest do
   test "读目录和绑定已有章位使用互斥参数，误传时明确告知如何重读", %{work: work} do
     tools = AgentTools.specs()
     archive = Enum.find(tools, &(&1.name == "read_archive"))
-    [ordinary, binding] = archive.input_schema["oneOf"]
+    [ordinary, binding, new_position] = archive.input_schema["oneOf"]
     refute Map.has_key?(ordinary["properties"], "for_operation")
     assert binding["properties"]["facet"]["enum"] == ["chapters"]
     assert binding["required"] == ~w(facet target_ref for_operation)
+    assert new_position["required"] == ~w(facet for_operation chapter_target)
+    refute Map.has_key?(new_position["properties"], "target_ref")
 
     context = %{
       work_id: work.id,
@@ -35,7 +37,8 @@ defmodule NovelApplication.WorkArchiveServiceTest do
         ] do
       result = AgentTools.execute("read_archive", args, "wrong-position", context)
       assert result.observation.content["error_code"] == "invalid_archive_position"
-      assert result.observation.content["summary"] =~ ~s({"facet":"structure"})
+      assert result.observation.content["summary"] =~ "chapters"
+      assert result.observation.content["summary"] =~ "chapter_target"
       refute Map.has_key?(result.observation.content, "creation_target")
     end
 
@@ -188,7 +191,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert Enum.all?(page.facts, &is_map(&1["data"]))
       assert page.refs == Enum.map(page.facts, &Map.take(&1, ["ref", "material_version"]))
 
-      if facet in ["pending", "decisions", "character_passages", "later"],
+      if facet in ["pending", "decisions", "later"],
         do: assert(page.facts == []),
         else: assert(page.facts != [])
     end
@@ -235,6 +238,15 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     tools = AgentTools.specs()
     archive = Enum.find(tools, &(&1.name == "read_archive"))
     refute "characters" in archive.input_schema["properties"]["facet"]["enum"]
+    refute "character_passages" in archive.input_schema["properties"]["facet"]["enum"]
+    experiences = Enum.find(tools, &(&1.name == "read_character_experiences"))
+    assert Enum.sort(Map.keys(experiences.input_schema["properties"])) == ~w(chapter_ref query)
+    assert Enum.any?(tools, &(&1.name == "correct_character_passage_summary"))
+
+    assert AgentTools.execute("read_archive", %{"facet" => "character_passages"}, "retired", %{
+             work_id: work.id
+           }).observation.status == "unavailable"
+
     assert Enum.any?(tools, &(&1.name == "find_characters"))
     assert Enum.any?(tools, &(&1.name == "read_character_profile"))
 

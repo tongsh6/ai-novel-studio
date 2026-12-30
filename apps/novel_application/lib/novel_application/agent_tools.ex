@@ -41,7 +41,8 @@ defmodule NovelApplication.AgentTools do
   @decision_tool NovelDomain.WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @correction_tool NovelApplication.CharacterPassageCorrection.tool()
-  @archive_version "read_archive/v15"
+  @summary_correction_tool NovelApplication.CharacterPassageCorrection.summary_tool()
+  @archive_version "read_archive/v16"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
@@ -64,12 +65,13 @@ defmodule NovelApplication.AgentTools do
     [
       NovelApplication.CharacterRead.spec("find_characters"),
       NovelApplication.CharacterRead.spec("read_character_profile"),
+      NovelApplication.CharacterRead.spec("read_character_experiences"),
       NovelApplication.AuthorDecisionRead.spec(),
       %{
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。人物识别和长期资料分别用 find_characters 与 read_character_profile。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。人物识别和长期资料分别用 find_characters 与 read_character_profile。人物经历用 read_character_experiences 查阅，不能以姓名或同章推定正式身份、共同参与。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -81,7 +83,7 @@ defmodule NovelApplication.AgentTools do
             "target_ref" => %{
               "type" => "string",
               "description" =>
-                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；character_passages 使用实际 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。"
+                "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。"
             },
             "offset" => %{
               "type" => "integer",
@@ -255,6 +257,7 @@ defmodule NovelApplication.AgentTools do
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       NovelApplication.CharacterPassageCorrection.spec(),
+      NovelApplication.CharacterPassageCorrection.summary_spec(),
       AuthorContentTool.spec(),
       NovelApplication.QuestionInput.spec([], can_wait)
     ] ++
@@ -540,7 +543,7 @@ defmodule NovelApplication.AgentTools do
           :invalid ->
             error_result(
               call_id,
-              "未整理此处。新增选段须从当前 read_chapter 选择原段和真实姓名依据。若是纠正已整理的一处归属，请读 character_passages，再用 correct_character_passage；作者明确指出另一人物时不要求正文含新称呼。",
+              "未整理此处。新增选段须从当前 read_chapter 选择原段和真实姓名依据。若是纠正已整理的一处归属，请读 read_character_experiences，再用 correct_character_passage；概括有误用 correct_character_passage_summary；作者明确指出另一人物时不要求正文含新称呼。",
               :passage_unavailable
             )
         end
@@ -553,8 +556,21 @@ defmodule NovelApplication.AgentTools do
           :invalid ->
             error_result(
               call_id,
-              "未纠正此处。先读最新 character_passages，选择具体归属 ref。replace/restore 须引用本轮作者实际原话；replace 的 replacement_name 仅填写新人物称呼。已有有效替代时改口选择当前归属。",
+              "未纠正此处。先读最新 read_character_experiences，选择具体归属 ref。replace/restore 须引用本轮作者实际原话；replace 的 replacement_name 仅填写新人物称呼。已有有效替代时改口选择当前归属。",
               :passage_unavailable
+            )
+        end
+
+      @summary_correction_tool ->
+        case NovelApplication.CharacterPassageCorrection.correct_summary(args, context, call_id) do
+          {:ok, observation} ->
+            %{observation: observation, artifact: nil, question: nil}
+
+          :invalid ->
+            error_result(
+              call_id,
+              "未更正概括。先用 read_character_experiences 查明一处仍有效且 summary_editable=true 的独立 AI 概括，再读当前原段和必要称呼依据。不能修改作者原话或撤下的归属。",
+              :passage_summary_unavailable
             )
         end
 
@@ -589,7 +605,8 @@ defmodule NovelApplication.AgentTools do
             error_result(call_id, "未读取。请核对本次作者取舍查阅参数及有效范围。", reason)
         end
 
-      tool when tool in ["find_characters", "read_character_profile"] ->
+      tool
+      when tool in ["find_characters", "read_character_profile", "read_character_experiences"] ->
         case NovelApplication.CharacterRead.read(
                tool,
                work_id,
@@ -1057,9 +1074,6 @@ defmodule NovelApplication.AgentTools do
       {:error, :decision_inactive} ->
         error_result(call_id, "本书没有这项仍有效的决定。旧版不能继续作为依据，可重新查阅本书取舍。", :decision_inactive)
 
-      {:error, :not_found} when facet == "character_passages" ->
-        error_result(call_id, "没有找到本书中可读取的这章。先查 chapters 确认真实 chapter ref。", :not_found)
-
       {:error, :invalid_archive_target} ->
         error_result(call_id, "该档案类别不支持这个目标引用。可省略 target_ref 分页核对实际对象。", :invalid_archive_target)
 
@@ -1073,7 +1087,7 @@ defmodule NovelApplication.AgentTools do
     extra = Map.keys(args) -- ~w(facet target_ref offset)
 
     cond do
-      facet in ~w(pending decisions later characters) ->
+      facet in ~w(pending decisions later characters character_passages) ->
         {:error, :invalid_archive_target}
 
       extra -- ~w(for_operation expected_chapter_seq) != [] ->
@@ -1206,9 +1220,6 @@ defmodule NovelApplication.AgentTools do
       "target_ref" => page[:target_ref],
       "material_kind" => if(facet == "structure", do: "structure", else: "position_progress")
     }
-
-  defp archive_material_metadata(%{facet: "character_passages"} = page),
-    do: %{"target_ref" => page[:target_ref]}
 
   defp archive_material_metadata(_), do: %{}
 
