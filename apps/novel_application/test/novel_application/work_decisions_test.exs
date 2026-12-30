@@ -97,20 +97,29 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     statement = "结尾保留开放式选择。"
 
-    {session, _} =
+    {session, same_turn} =
       play(work, statement, [identify("direction-setup", [choice(statement)])], "direction-setup")
+
+    text = RequestIR.Scope.current_work_direction(same_turn.messages)["text"]
+    assert text =~ "本书 · 现行记录　见发言1（完整原文）"
+    refute text =~ statement
 
     assert [%{statement: ^statement, version: version}] =
              WorkDecisionRepo.direction_decisions(work, nil)
 
     pending = "妹妹是否离岛，暂时不决定。"
 
-    play(
-      work,
-      pending,
-      [identify("direction-later", [Map.put(choice(pending), "operation", "defer")])],
-      "direction-later"
-    )
+    {_, same_turn_later} =
+      play(
+        work,
+        pending,
+        [identify("direction-later", [Map.put(choice(pending), "operation", "defer")])],
+        "direction-later"
+      )
+
+    text = RequestIR.Scope.current_work_direction(same_turn_later.messages)["text"]
+    assert text =~ "本书 · 未定事项　见发言2（完整原文）"
+    refute text =~ pending
 
     assert [%{statement: ^pending}] = WorkDecisionRepo.direction_later(work, nil)
 
@@ -195,6 +204,36 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert context["current_work_direction"]["later"] == []
     refute context["current_work_direction"]["text"] =~ pending
     refute context["current_work_direction"]["text"] =~ statement
+  end
+
+  test "只对本次实际原话的精确区间去重，相同字样和换会话不是同一来源", %{work: work} do
+    alias NovelCommon.RequestIR
+    statement = "别揭底牌。"
+    prefix = "先记住，" <> statement <> "再说一次，"
+    text = prefix <> statement
+    item = put_in(choice(statement), ["statement", "occurrence"], 2)
+
+    {_, current} = play(work, text, [identify("span", [item])], "span")
+    scope = RequestIR.Scope.current_work_direction(current.messages)
+    start = String.length(prefix) + 1
+    assert scope["text"] =~ "见发言1（第#{start}至#{start + String.length(statement) - 1}个字符）"
+    refute scope["text"] =~ statement
+
+    # Equal text in a different submission is not the original selected span.
+    {:ok, _} = WorkSessionService.create(work)
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      send(parent, {:span_request, ir})
+      {:ok, %{content: "明白。", tool_calls: []}}
+    end)
+
+    {:ok, _} = AuthoringAgent.start_turn(%{work_id: work, text: text, turn_id: "span-new"})
+    assert_receive {:span_request, fresh}, 5000
+    assert_receive {:turn_result, %{"turn_id" => "span-new", "status" => "completed"}}, 5000
+    fresh_scope = RequestIR.Scope.current_work_direction(fresh.messages)
+    assert fresh_scope["text"] =~ "本书 · 现行记录　" <> statement
+    refute fresh_scope["text"] =~ "见发言"
   end
 
   test "选定底稿后仍核实独立分歧，按一种结果试读不会替作者定稿", %{work: work} do

@@ -6,7 +6,7 @@ defmodule NovelApplication.WorkDirectionContext do
 
   alias NovelApplication.{MaterialPage, WorkArchiveService}
   alias NovelCommon.RequestIR
-  alias NovelDomain.{Outline, WorkDecision}
+  alias NovelDomain.{AuthorLiteral, Outline, WorkDecision}
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
 
   @doc "Current direction and formal version evidence selected together from one actual snapshot."
@@ -39,6 +39,7 @@ defmodule NovelApplication.WorkDirectionContext do
         |> Enum.sort_by(&{&1["data"]["type"], &1["ref"]}),
       "decisions" => decisions,
       "later" => later,
+      "decision_origins" => decision_origins(snapshot, decisions ++ later),
       "decision_coverage" => %{
         "decisions" => %{
           "supplied" => length(decisions),
@@ -83,6 +84,70 @@ defmodule NovelApplication.WorkDirectionContext do
         do: Map.update!(acc, facet, &(&1 ++ items)),
         else: acc
     end)
+  end
+
+  # Persist only proven coordinates of the selected current originals, not another copy of author text.
+  defp decision_origins(snapshot, supplied) do
+    refs = MapSet.new(supplied, & &1["ref"])
+
+    for item <- snapshot.work_decisions ++ snapshot.work_later,
+        MapSet.member?(refs, item.ref),
+        source =
+          Map.take(item.source, ~w(work_id session_id input_ref message_hash start_byte end_byte)),
+        map_size(source) == 6,
+        into: %{},
+        do: {item.ref, source}
+  end
+
+  # Use a visible author source only when identity, exact bytes and the whole message hash agree.
+  defp origin_labels(direction, request) do
+    labels = RequestIR.Content.author_source_labels(request)
+
+    sources =
+      request.messages
+      |> Enum.flat_map(fn message ->
+        case RequestIR.MessageCoverage.author_source(message, request.run) do
+          %{ref: ref, text: text} -> [{ref, text}]
+          _ -> []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for %{"ref" => ref, "data" => %{"statement" => statement}} <-
+          direction["decisions"] ++ direction["later"],
+        %{
+          "work_id" => work,
+          "session_id" => session,
+          "input_ref" => input_ref,
+          "message_hash" => hash,
+          "start_byte" => first,
+          "end_byte" => last
+        } <- [direction["decision_origins"][ref]],
+        work == request.run.work_id and session == request.run.session_id,
+        [text] <- [Map.get(sources, input_ref)],
+        ordinal when is_integer(ordinal) <- [labels[input_ref]],
+        AuthorLiteral.hash(text) == hash,
+        is_integer(first) and is_integer(last) and first >= 0 and last > first and
+          last <= byte_size(text),
+        statement == binary_part(text, first, last - first),
+        label when is_binary(label) <- [source_span(text, ordinal, first, last)],
+        into: %{},
+        do: {ref, label}
+  end
+
+  defp source_span(text, ordinal, 0, last) when last == byte_size(text), do: "见发言#{ordinal}（完整原文）"
+
+  defp source_span(text, ordinal, first, last) do
+    prefix = binary_part(text, 0, first)
+    selected = binary_part(text, first, last - first)
+    suffix = binary_part(text, last, byte_size(text) - last)
+
+    if Enum.all?([prefix, selected, suffix], &String.valid?/1) and
+         String.length(prefix) + String.length(selected) + String.length(suffix) ==
+           String.length(text) do
+      start = String.length(prefix) + 1
+      "见发言#{ordinal}（第#{start}至#{start + String.length(selected) - 1}个字符）"
+    end
   end
 
   defp chapter_scoped?(%{"data" => %{"scope" => %{"kind" => "chapter"}}}), do: true
@@ -175,6 +240,7 @@ defmodule NovelApplication.WorkDirectionContext do
           view = Map.update!(view, "later", &Enum.reject(&1, fn item -> item in later_reads end))
           duplicate? = covered != [] or view["later"] != direction["later"]
 
+          view = Map.put(view, "decision_source_labels", origin_labels(view, request))
           text = render_direction(view)
 
           text =
@@ -282,11 +348,11 @@ defmodule NovelApplication.WorkDirectionContext do
 
   defp render_decisions(direction) do
     decisions =
-      for %{"data" => decision} <- direction["decisions"] do
+      for %{"ref" => ref, "data" => decision} <- direction["decisions"] do
         [
           direction_line(
             if(chapter_scoped?(%{"data" => decision}), do: "当前拟写章 · 现行记录", else: "本书 · 现行记录"),
-            decision["statement"]
+            get_in(direction, ["decision_source_labels", ref]) || decision["statement"]
           ),
           direction_line("原题", decision["question"])
         ]
@@ -295,10 +361,10 @@ defmodule NovelApplication.WorkDirectionContext do
       end
 
     later =
-      for %{"data" => item} <- direction["later"] do
+      for %{"ref" => ref, "data" => item} <- direction["later"] do
         direction_line(
           if(chapter_scoped?(%{"data" => item}), do: "当前拟写章 · 未定事项", else: "本书 · 未定事项"),
-          item["statement"]
+          get_in(direction, ["decision_source_labels", ref]) || item["statement"]
         )
       end
 
