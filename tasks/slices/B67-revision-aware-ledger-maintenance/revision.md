@@ -2,7 +2,7 @@
 
 [总任务](../B67-revision-aware-ledger-maintenance.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo
+**本步状态**　doing（现役机制已复核；实窗与 G4/B54 联验待补）
 
 **本步结果**　沿 G3、G4 对照改前改后，保留独立证据和未决冲突。按需查影响，16 沿原件追查，不整批重做。 见第四组。
 
@@ -60,3 +60,14 @@
 3. **判断实际影响。** 主创按委托结合原章、正文检索、人物处境和独立证据，区分已证冲突、值得重读的线索与未覆盖的范围。作者若只问影响，不改后文。另有修订授权时沿[原修订与交付](../AU11-creative-partner-conversational-voice/local-revision.md#revision-delivery)办理。
 
 **复验仍待完成。** 沿[原回改场景](#knowledge-revision-delivery)，先核正式换版后旧依据退出、独立出处保留及迟到结果不能覆盖新版本。再从作者询问“后面哪些地方要重看”开始，核对明确引用但仍然成立、未直接引用却确有影响的两类反例，查跨会话续写的实际请求、成稿与作者取舍。第 64 章换肩仅作分析对照，本次未改书或新增实窗验收。
+
+### 2026-12-30 23:20 现役机制复核
+
+基线 `ae1ef0cc`。按 16 方案 C，不增反查工具、Hook、全书图或保存副本。
+
+- 正式正文采用前由 `ProseRepository.verify_context/2` 核实际章位与 `CreativeMaterialRepo.verify/2` 的逐项当前版本；试稿不进入正式原件。规则、取舍、章与搜索片段分别按实际 owner 核版。历史用料仍保留在稿件中，不能当成本轮取材。
+- `MaterialSource.changes/3` 按实际观察分组重核版本，旧观察标 stale/unavailable，所有旧页失效时给原有回读路径；`CharacterPassage.adjudicate/2` 核原段、唯一重定位和必要上下文，原段或语境变化只使受影响归属退出，另一段证据继续有效。
+- 取舍修订沿 `CreativeMaterialBasis.revision/4`、`WorkDecisionRepo.withdrawn_dependencies/2` 只移除明确撤销或本次同项重新选择的旧依据，其余依据仍须在原事务核版。不能把未知当撤销。CP3 已沿 `WorkReviewQueue.reset_chapter/4` 及 `AuthoringSessionLog.observed_chapters` 保护迟到旧读和旧领取。
+- 复跑既有直接产品验证：CharacterPassage 4 项、AdoptionRepository 15 项、作者撤销取舍后保留独立依据及旧章迟到读回两项（共 21 项通过）；另单跑取舍源版本失效一项通过。既有开发库 Sandbox 回滚，无新增库。12-23 实窗独立第二告知仍在的历史证据继续有效，但不代签本版操作。
+
+本轮没有发现需在 B67 新建通用能力的已证缺口，不改产品代码。还需同一实窗批次用真实作者回改（试稿与正式换版、另一章独立出处、仅咨询后文影响不改书、换会话供给）复核；规则替换随 G4、时间解释随 B54，保留各自验收义务。无直接引用但语义影响、旧稿过时引用的真实修复路径如在实际操作中阻塞再登记和处理。
