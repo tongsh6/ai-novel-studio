@@ -50,7 +50,8 @@ defmodule NovelPersistence.DataIntegrityTest do
     scope = %{work_id: work.id, session_id: session.id, run_id: run, parent_turn_ref: "turn"}
     message = %{role: "user", provenance: "author", blocks: [%{type: "text", text: "雨停了。"}]}
 
-    assert {:ok, 1} = AuthoringSessionLog.append_messages(scope, [message], %{status: "running"})
+    assert {:ok, %{inserted: 1}} =
+             AuthoringSessionLog.append_messages(scope, [message], %{status: "running"})
 
     assert {:error, :session_scope_mismatch} =
              AuthoringSessionLog.append_messages(%{scope | work_id: other.id}, [message], %{

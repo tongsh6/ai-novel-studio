@@ -628,7 +628,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
-  defp insert!(work, session, item) do
+  defp insert!(work, session, item, person_job) do
     %Interaction{id: item.version}
     |> Interaction.changeset(%{
       work_id: work,
@@ -641,16 +641,32 @@ defmodule NovelPersistence.WorkDecisionRepo do
       content: %{"author_decision" => WorkDecision.fact(item)}
     })
     |> Repo.insert()
-    |> NovelPersistence.WorkReviewQueue.record()
     |> case do
-      {:ok, _} -> :ok
-      {:error, reason} -> Repo.rollback(reason)
+      {:ok, row} ->
+        target = get_in(item.subject, ["ref"])
+
+        job =
+          case target do
+            "character:" <> _ ->
+              # Invalidating stale author-derived material belongs to the write itself.
+              NovelPersistence.ReviewFindings.clear(work, target)
+              if person_job, do: NovelPersistence.WorkReviewQueue.enqueue(row, person_job, target)
+              person_job
+
+            _ ->
+              nil
+          end
+
+        %{source_id: row.id, target: target, job_kind: job}
+
+      {:error, reason} ->
+        Repo.rollback(reason)
     end
   end
 
-  def commit!(work, session, items) do
+  def commit!(work, session, items, person_job \\ nil) do
     if WorkSession.scoped(work, session) |> where([s], s.status == "ACTIVE") |> Repo.exists?() do
-      Enum.each(items, &commit_one!(work, session, &1))
+      Enum.flat_map(items, &commit_one!(work, session, &1, person_job))
     else
       Repo.rollback(:session_read_only)
     end
@@ -667,16 +683,14 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def retained(_, _), do: []
 
-  defp commit_one!(work, session, item) do
+  defp commit_one!(work, session, item, person_job) do
     case prepare(work, item) do
       {:ok, ^item, :committed} ->
-        insert!(work, session, item)
-
         # 保留项是这次替换的一部分，原输入的区间与旧项重叠。只随首次提交一起写入。
-        Enum.each(retained(work, item), &insert!(work, session, &1))
+        Enum.map([item | retained(work, item)], &insert!(work, session, &1, person_job))
 
       {:ok, ^item, :replayed} ->
-        :ok
+        []
 
       _ ->
         Repo.rollback(:work_decision_changed)
@@ -716,7 +730,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
   @doc "调用者已持有作者动作写事务。按所见版本核对动作，旧操作重放只恢复回执。"
   def act(
         %{status: "ACTIVE", work_id: work, id: session},
-        %{"revision_ref" => version, "target_ref" => ref} = action
+        %{"revision_ref" => version, "target_ref" => ref} = action,
+        person_job
       )
       when is_binary(ref) do
     with {:ok, uuid} <- Ecto.UUID.cast(version),
@@ -724,7 +739,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
            records(work) |> where([i], i.id == ^uuid) |> Repo.one(),
          {:ok, item} <- WorkDecisionAction.action(restore(row), action, session),
          {:ok, saved, status} <- prepare(work, item) do
-      if status == :committed, do: insert!(work, session, saved)
+      changes = if status == :committed, do: [insert!(work, session, saved, person_job)], else: []
 
       {:ok,
        %{
@@ -732,7 +747,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
          duplicate: status == :replayed,
          receipt_id: saved.version,
          decision_ref: saved.ref,
-         current: current_view(work, saved.ref)
+         current: current_view(work, saved.ref),
+         committed_decisions: changes
        }}
     else
       {:error, _} = error -> error
@@ -740,8 +756,8 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
-  def act(%{status: "ACTIVE"}, _), do: {:error, :invalid_work_decision_action}
-  def act(_, _), do: {:error, :session_read_only}
+  def act(%{status: "ACTIVE"}, _, _), do: {:error, :invalid_work_decision_action}
+  def act(_, _, _), do: {:error, :session_read_only}
 
   defp current_view(work, ref) do
     case selected(work, ref) do

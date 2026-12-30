@@ -18,7 +18,7 @@ defmodule NovelApplication.WorkReview do
 
       case process(scope, target, execute) do
         {:ok, outcome} ->
-          publish_result(batch.work_id, outcome)
+          NovelApplication.AuthoringHooks.publish_result(batch.work_id, outcome)
           {:cont, {:ok, [outcome | done]}}
 
         {:error, reason} when reason in [:retry, :offline] ->
@@ -30,17 +30,6 @@ defmodule NovelApplication.WorkReview do
       end
     end)
   end
-
-  # Each completed transaction owns its result. A later group can fail or yield
-  # without hiding an earlier commit; skipped/stale work publishes no update.
-  defp publish_result(work, outcome)
-       when outcome in [:updated, :continue] or (is_list(outcome) and outcome != []) do
-    Registry.dispatch(NovelApplication.AgentEventRegistry, {:workspace, work}, fn entries ->
-      for {pid, _} <- entries, do: send(pid, {:work_reviewed, work})
-    end)
-  end
-
-  defp publish_result(_, _), do: :ok
 
   def local_request(ir, token) do
     result =
@@ -54,9 +43,8 @@ defmodule NovelApplication.WorkReview do
     if CancellationToken.cancelled?(token), do: {:error, :yield}, else: result
   end
 
-  defp scope(%{kind: kind, target: ref}) when kind == :decision, do: {:person, ref}
   defp scope(%{kind: :chapter, target: ref}), do: {:chapter, ref}
-  defp scope(_), do: :direct
+  defp scope(job), do: NovelApplication.AuthoringHooks.review_scope(job) || :direct
 
   defp process(batch, :direct, _) do
     WorkReviewQueue.finish(batch, fn ->

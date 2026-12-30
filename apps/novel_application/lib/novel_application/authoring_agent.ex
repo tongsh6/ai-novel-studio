@@ -1770,9 +1770,6 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp publish_delivery(state, turn_result) do
-    if Map.has_key?(turn_result, "work_decisions"),
-      do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
-
     state
     |> mark_narration_committed(turn_result)
     |> broadcast_turn_result(turn_result)

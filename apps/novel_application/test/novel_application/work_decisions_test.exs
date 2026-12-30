@@ -955,6 +955,8 @@ defmodule NovelApplication.WorkDecisionsTest do
         "review"
       )
 
+    assert_received {:work_decisions_changed, ^work}
+    refute_received {:work_decisions_changed, ^work}
     [first | _] = visible(work, s)
     ref = first["subject"]["ref"]
     {:ok, before} = WorkSessionService.show(work, s)
@@ -995,6 +997,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert first["decision_ref"] in Enum.map(refs, & &1["ref"])
     assert [%{sketch: ^text}] = WorkArchiveService.character_directory(work).settings
+    assert_received {:work_reviewed, ^work}
 
     [setting] = WorkArchiveService.character_directory(work).settings
 
@@ -1014,8 +1017,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     end
 
     assert {:ok, _} = change.(first, "十七岁才离开。", "move")
+    assert_received {:work_decisions_changed, ^work}
+    assert Enum.any?(visible(work, s), &(&1["statement"] == "十七岁才离开。"))
     refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
-    late = Queue.claim()
+    assert {:ok, %{duplicate: true}} = change.(first, "十七岁才离开。", "move")
+    refute_received {:work_decisions_changed, ^work}
+    refute_received {:work_reviewed, ^work}
+    assert %{jobs: [_]} = late = Queue.claim()
 
     assert {:ok, _} =
              WorkReview.run(late, fn ir ->
@@ -1028,6 +1036,8 @@ defmodule NovelApplication.WorkDecisionsTest do
              end)
 
     refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
+    assert_received {:work_decisions_changed, ^work}
+    refute_received {:work_reviewed, ^work}
     assert %{jobs: [_]} = Queue.claim()
   end
 
@@ -1881,7 +1891,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       Repo.transaction(fn -> WorkDecisionRepo.commit!(work, session, [saved]) end)
     end
 
-    assert {:ok, :ok} = replay.()
+    assert {:ok, []} = replay.()
     assert visible(work, session) == rows
 
     {:ok, fresh} = WorkSessionService.create(work)

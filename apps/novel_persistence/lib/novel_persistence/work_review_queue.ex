@@ -6,7 +6,6 @@ defmodule NovelPersistence.WorkReviewQueue do
   alias NovelFoundation.ID
   alias NovelDomain.{WorkProfile, WorkProfileEdit}
   @profile_edit WorkProfileEdit.type()
-  @work_decision NovelDomain.WorkDecision.kind()
   @select_passage NovelDomain.CharacterPassage.tool()
   @batch_size 32
   @lease_ms :timer.minutes(10)
@@ -16,7 +15,7 @@ defmodule NovelPersistence.WorkReviewQueue do
 
   def record({:ok, row} = result) do
     for {kind, target} <- changes(row.content) do
-      if kind in [:unread_chapter, :decision, :character],
+      if kind in [:unread_chapter, :character],
         do: NovelPersistence.ReviewFindings.clear(row.work_id, target)
 
       # 旧章已读、等重试或正在核对时，重写后都要等新章被读到。原提交出处继续保留。
@@ -26,18 +25,21 @@ defmodule NovelPersistence.WorkReviewQueue do
         )
       end
 
-      job = %Job{work_id: row.work_id, source_id: row.id, kind: kind, target: target}
-
-      Repo.insert!(job,
-        on_conflict: :nothing,
-        conflict_target: [:source_id, :kind, :target]
-      )
+      enqueue(row, kind, target)
     end
 
     result
   end
 
   def record({:error, _} = error), do: error
+
+  @doc "登记应用已选定的工作，来源仍是本事务内实际保存的原件。"
+  def enqueue(row, kind, target) do
+    Repo.insert!(%Job{work_id: row.work_id, source_id: row.id, kind: kind, target: target},
+      on_conflict: :nothing,
+      conflict_target: [:source_id, :kind, :target]
+    )
+  end
 
   defp changes(%{"author_decision" => fact}), do: effect(fact)
   defp changes(_), do: []
@@ -47,12 +49,6 @@ defmodule NovelPersistence.WorkReviewQueue do
       do: [{:profile, "profile"}],
       else: []
   end
-
-  defp effect(%{
-         "material_kind" => @work_decision,
-         "subject" => %{"ref" => "character:" <> _ = ref}
-       }),
-       do: [{:decision, ref}]
 
   defp effect(%{"adopted_effect" => %{"kind" => "prose", "chapter_id" => chapter}}),
     do: [{:unread_chapter, "chapter:" <> chapter}]
@@ -66,11 +62,14 @@ defmodule NovelPersistence.WorkReviewQueue do
 
   @doc "只在前台创作实际读到变动章节时补查。已经当场选过原文就沿用，不为同一需求再调用模型。"
   def observed(work, messages) do
-    for %{role: "tool", message: %{"blocks" => blocks}} <- messages,
-        %{"type" => "observation", "status" => status, "content" => content} <- blocks,
-        status in ["ok", "partial", "truncated"] do
-      observation(work, content)
-    end
+    results =
+      for %{role: "tool", message: %{"blocks" => blocks}} <- messages,
+          %{"type" => "observation", "status" => status, "content" => content} <- blocks,
+          status in ["ok", "partial", "truncated"] do
+        observation(work, content)
+      end
+
+    Enum.any?(results, &(&1 == :ready))
   end
 
   defp chapter_jobs(work, target),
@@ -79,12 +78,15 @@ defmodule NovelPersistence.WorkReviewQueue do
   defp observation(work, %{"tool" => "read_chapter", "chapter_id" => id, "reachable" => true}) do
     target = "chapter:" <> id
 
-    Repo.update_all(
-      from(j in Job,
-        where: j.work_id == ^work and j.target == ^target and j.kind == :unread_chapter
-      ),
-      set: [kind: :chapter, available_at: 0]
-    )
+    {count, _} =
+      Repo.update_all(
+        from(j in Job,
+          where: j.work_id == ^work and j.target == ^target and j.kind == :unread_chapter
+        ),
+        set: [kind: :chapter, available_at: 0]
+      )
+
+    if count > 0, do: :ready, else: :unchanged
   end
 
   defp observation(work, %{"tool" => @select_passage, "chapter_id" => id} = note)

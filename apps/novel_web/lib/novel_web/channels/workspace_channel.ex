@@ -186,7 +186,9 @@ defmodule NovelWeb.WorkspaceChannel do
         _ ->
           case AdoptionService.handle_action(work_id, session_id, action) do
             {:ok, receipt} ->
-              broadcast!(socket, "session_facts_changed", %{kind: "adoption"})
+              if receipt.action_status != "work_decision",
+                do: broadcast!(socket, "session_facts_changed", %{kind: "adoption"})
+
               {:reply, {:ok, receipt}, socket}
 
             {:error, reason} ->

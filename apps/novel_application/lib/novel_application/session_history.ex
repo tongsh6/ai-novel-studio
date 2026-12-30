@@ -59,19 +59,24 @@ defmodule NovelApplication.SessionHistory do
   def persist_messages(scope, messages, header, interaction \\ nil) do
     stripped = Enum.map(messages, &MessageCoverage.strip/1)
 
-    with {:ok, _} = result <-
-           AuthoringSessionLog.append_messages(scope, stripped, header, interaction) do
-      if Enum.any?(List.wrap(interaction), &review_source?/1) or
-           Enum.any?(stripped, &(&1.role == "tool")),
-         do: NovelApplication.ReviewDispatch.wake()
+    with {:ok, result} <-
+           AuthoringSessionLog.append_messages(
+             scope,
+             stripped,
+             header,
+             interaction,
+             NovelApplication.AuthoringHooks.person_job()
+           ) do
+      review_ready =
+        NovelApplication.AuthoringHooks.publish_committed(
+          scope.work_id,
+          result.committed_decisions
+        )
 
-      result
+      if review_ready or result.review_ready, do: NovelApplication.ReviewDispatch.wake()
+      {:ok, result.inserted}
     end
   end
-
-  defp review_source?({:work_decisions, [_ | _]}), do: true
-
-  defp review_source?(_), do: false
 
   @doc "最小可信底座：当前作品身份、实际导航概况，文学材料按需读取。"
   @spec minimal_base_messages(String.t(), String.t()) :: [map()]

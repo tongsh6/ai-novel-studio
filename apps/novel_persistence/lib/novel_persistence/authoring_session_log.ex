@@ -12,9 +12,9 @@ defmodule NovelPersistence.AuthoringSessionLog do
   @segment_format_version "authoring-run-segment/v2"
 
   @doc "真实消息、执行段状态及本次作者可见交互在同一短事务中提交。"
-  @spec append_messages(map(), [map()], map(), term()) ::
-          {:ok, non_neg_integer()} | {:error, term()}
-  def append_messages(scope, messages, header, interaction \\ nil) do
+  @spec append_messages(map(), [map()], map(), term(), atom() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def append_messages(scope, messages, header, interaction \\ nil, person_job \\ nil) do
     %{work_id: work_id, session_id: session_id, run_id: run_id, parent_turn_ref: parent_turn_ref} =
       scope
 
@@ -85,7 +85,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> written()
           end)
 
-        NovelPersistence.WorkReviewQueue.observed(work_id, inserted)
+        review_ready = NovelPersistence.WorkReviewQueue.observed(work_id, inserted)
         last_seq = if inserted != [], do: List.last(inserted).sequence, else: nil
 
         case segment do
@@ -113,54 +113,59 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> written()
         end
 
-        Enum.each(List.wrap(interaction), fn
-          {:check_questions, questions} ->
-            unless Enum.all?(
-                     questions,
-                     &NovelPersistence.AdoptionRepository.current_question?(work_id, &1)
-                   ),
-                   do: Repo.rollback(:question_changed)
+        changes =
+          Enum.flat_map(List.wrap(interaction), fn
+            {:check_questions, questions} ->
+              unless Enum.all?(
+                       questions,
+                       &NovelPersistence.AdoptionRepository.current_question?(work_id, &1)
+                     ),
+                     do: Repo.rollback(:question_changed)
 
-          {:work_decisions, items} ->
-            NovelPersistence.WorkDecisionRepo.commit!(work_id, session_id, items)
+              []
 
-          {:author, attrs} ->
-            attrs |> InteractionRepo.record_user_message() |> written()
+            {:work_decisions, items} ->
+              NovelPersistence.WorkDecisionRepo.commit!(work_id, session_id, items, person_job)
 
-          {:result, attrs} ->
-            attrs
-            |> InteractionRepo.record_turn_result()
-            |> NovelPersistence.WorkReviewQueue.record()
-            |> written()
+            {:author, attrs} ->
+              attrs |> InteractionRepo.record_user_message() |> written()
+              []
 
-          {:take_over_questions, prior} ->
-            with %WorkSession{status: "ACTIVE"} <- Repo.get(WorkSession, session_id),
-                 %AuthoringRunSegment{work_id: ^work_id, session_id: ^session_id} = previous <-
-                   Repo.get(AuthoringRunSegment, prior),
-                 %{} <- previous.header["question_wait"] do
-              header =
-                Map.merge(previous.header, %{
-                  "status" => "cancelled",
-                  "question_wait" => nil,
-                  "transition_reason" => %{
-                    "code" => "questions_transferred",
-                    "successor_run_id" => run_id
-                  }
-                })
+            {:result, attrs} ->
+              attrs |> InteractionRepo.record_turn_result() |> written()
+              []
 
-              previous
-              |> AuthoringRunSegment.changeset(%{header: header})
-              |> Repo.update()
-              |> written()
-            else
-              _ -> Repo.rollback(:question_changed)
-            end
+            {:take_over_questions, prior} ->
+              with %WorkSession{status: "ACTIVE"} <- Repo.get(WorkSession, session_id),
+                   %AuthoringRunSegment{work_id: ^work_id, session_id: ^session_id} = previous <-
+                     Repo.get(AuthoringRunSegment, prior),
+                   %{} <- previous.header["question_wait"] do
+                header =
+                  Map.merge(previous.header, %{
+                    "status" => "cancelled",
+                    "question_wait" => nil,
+                    "transition_reason" => %{
+                      "code" => "questions_transferred",
+                      "successor_run_id" => run_id
+                    }
+                  })
 
-          {:question_resolutions, attrs} ->
-            attrs |> NovelPersistence.AuthorQuestionResolution.commit() |> written()
-        end)
+                previous
+                |> AuthoringRunSegment.changeset(%{header: header})
+                |> Repo.update()
+                |> written()
+              else
+                _ -> Repo.rollback(:question_changed)
+              end
 
-        length(inserted)
+              []
+
+            {:question_resolutions, attrs} ->
+              attrs |> NovelPersistence.AuthorQuestionResolution.commit() |> written()
+              []
+          end)
+
+        %{inserted: length(inserted), committed_decisions: changes, review_ready: review_ready}
       end,
       mode: :immediate
     )

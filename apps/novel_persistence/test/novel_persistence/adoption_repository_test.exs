@@ -1024,7 +1024,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
     session_id = session.id
 
-    assert {:ok, 2} =
+    assert {:ok, %{inserted: 2}} =
              AuthoringSessionLog.append_messages(
                %{
                  work_id: work.id,
@@ -1063,7 +1063,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     run = Ecto.UUID.generate()
     scope = %{work_id: work.id, session_id: session, run_id: run, parent_turn_ref: "turn"}
 
-    assert {:ok, 2} =
+    assert {:ok, %{inserted: 2}} =
              AuthoringSessionLog.append_messages(
                scope,
                [

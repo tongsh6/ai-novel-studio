@@ -794,7 +794,7 @@ defmodule NovelPersistence.AdoptionRepository do
        fact["source_tool_result_ref"]}
 
   @doc "正式资产的作者直接操作；稿件取舍或讨论只通过主对话及统一问答。"
-  def decide(work_id, session_id, action)
+  def decide(work_id, session_id, action, person_job \\ nil)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     if field(action, :action_type) in (@decision_actions ++
                                          ["discuss_candidate", "close_candidate"]) do
@@ -802,7 +802,7 @@ defmodule NovelPersistence.AdoptionRepository do
     else
       Repo.transaction(
         fn ->
-          case decide_current(work_id, session_id, action, :standalone) do
+          case decide_current(work_id, session_id, action, :standalone, person_job) do
             {:ok, receipt} -> receipt
             {:error, reason} -> Repo.rollback(reason)
           end
@@ -1484,7 +1484,7 @@ defmodule NovelPersistence.AdoptionRepository do
     WorkDecisionRepo.current_version?(work_id, question)
   end
 
-  defp decide_current(work_id, session_id, action, origin) do
+  defp decide_current(work_id, session_id, action, origin, person_job \\ nil) do
     with {:ok, session} <- author_session(work_id, session_id) do
       type = field(action, :action_type)
 
@@ -1493,7 +1493,7 @@ defmodule NovelPersistence.AdoptionRepository do
           NovelPersistence.WorkRepo.edit_profile(session, InteractionRepo.stringify_keys(action))
 
         NovelDomain.WorkDecisionAction.supports?(type) ->
-          WorkDecisionRepo.act(session, InteractionRepo.stringify_keys(action))
+          WorkDecisionRepo.act(session, InteractionRepo.stringify_keys(action), person_job)
 
         type == AuthorActionInput.remove_empty_chapter_type() ->
           correct_empty_chapter(session, InteractionRepo.stringify_keys(action))

@@ -10,10 +10,19 @@ defmodule NovelApplication.AdoptionService do
   @spec handle_action(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def handle_action(work_id, session_id, action)
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
-    case AdoptionRepository.decide(work_id, session_id, action) do
+    case AdoptionRepository.decide(
+           work_id,
+           session_id,
+           action,
+           NovelApplication.AuthoringHooks.person_job()
+         ) do
       {:ok, receipt} ->
-        if !receipt.duplicate and
-             receipt.action_status in ["adopted", "work_decision", "profile_saved", "corrected"],
+        {changes, receipt} = Map.pop(receipt, :committed_decisions, [])
+        review_ready = NovelApplication.AuthoringHooks.publish_committed(work_id, changes)
+
+        if review_ready or
+             (!receipt.duplicate and
+                receipt.action_status in ["adopted", "profile_saved", "corrected"]),
            do: NovelApplication.ReviewDispatch.wake()
 
         {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
