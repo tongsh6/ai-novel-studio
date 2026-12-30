@@ -232,6 +232,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]
 
+        %{name: "search_deliveries"} ->
+          [NovelApplication.DeliverySearch.spec(request)]
+
         %{name: "read_delivery"} ->
           deliveries =
             for r <- receipts, r.source_session_id == request.run[:session_id], do: r

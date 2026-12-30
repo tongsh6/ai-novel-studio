@@ -30,6 +30,347 @@ defmodule NovelApplication.AdoptionServiceTest do
     %{work: work}
   end
 
+  defp delivery_request(work, session, reads \\ [], goal_version \\ 1) do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.MessageCoverage
+
+    run = %{
+      work_id: work.id,
+      session_id: session.id,
+      run_id: "search-run",
+      parent_turn_ref: "history-read",
+      goal: %{"source_ref" => "author_input:history-read", "version" => goal_version}
+    }
+
+    messages =
+      [
+        RequestIR.message(:user, :author, [RequestIR.text_block("找一下以前那份稿")], %{
+          source_refs: [%{ref: "author_input:history-read"}]
+        })
+      ] ++
+        Enum.flat_map(reads, fn {args, observation} ->
+          [
+            RequestIR.message(:assistant, :model, [
+              RequestIR.tool_call_block(
+                "search_deliveries",
+                args,
+                observation.call_id,
+                "search_deliveries/v1"
+              )
+            ]),
+            RequestIR.message(:tool, :tool_result, [
+              RequestIR.Observation.block(observation.call_id, observation)
+            ])
+          ]
+        end)
+
+    source =
+      RequestIR.new(%{
+        context_scope: :session,
+        run: run,
+        system: RequestIR.system_envelope("创作"),
+        messages: MessageCoverage.annotate(messages, run),
+        tools: NovelApplication.AgentTools.specs()
+      })
+
+    assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
+
+    %{
+      selected
+      | tools:
+          Enum.map(selected.tools, fn
+            %{name: "search_deliveries"} -> NovelApplication.DeliverySearch.spec(selected)
+            spec -> spec
+          end)
+    }
+  end
+
+  test "查找交付稿只按作者可见内容与真实交付时章号，不按内部引用和同名合并", %{work: work} do
+    alias NovelApplication.{AgentTools, MaterialSource}
+    alias NovelPersistence.{DataCase, WorkSessionRepo}
+
+    fixture = fn title, body ->
+      DataCase.initial_prose_fixture(work.id, title, body)
+      |> Map.put(:source_tool_result_ref, "call:hidden-37")
+    end
+
+    {row, first} = DataCase.propose_fixture(work.id, fixture.("同名章", "空椅子在窗边。Blue  Lamp"))
+    {_, second} = DataCase.propose_fixture(work.id, fixture.("同名章", "门前有37盏灯。"))
+
+    {_, _hidden} =
+      DataCase.propose_fixture(work.id, %{
+        artifact_type: "world_setting",
+        title: "别的设定",
+        payload: %{
+          "title" => "别的设定",
+          "category" => "world_rule",
+          "content" => "只有雨。",
+          "material_basis" => [%{"ref" => "memory:internal-37"}]
+        }
+      })
+
+    session = WorkSessionRepo.get_by_work(work.id, row.session_id)
+    request = delivery_request(work, session)
+    context = %{work_id: work.id, session_id: session.id, actual_request: request}
+    query = %{"query" => "37"}
+
+    assert %{observation: %{status: "ok"} = hit} =
+             AgentTools.execute("search_deliveries", query, "visible", context)
+
+    assert [%{"artifact_ref" => ref, "match_in" => "body", "snippet" => snippet}] =
+             hit.content["matches"]
+
+    assert ref == "artifact:" <> second["target_ref"]
+    assert snippet =~ "37盏灯"
+    assert hit.source_refs == []
+    assert MaterialSource.key(hit) == nil
+
+    assert %{observation: %{content: %{"matches" => [%{"artifact_ref" => ref}]}}} =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"query" => " BLUE  lamp "},
+               "literal",
+               context
+             )
+
+    assert ref == "artifact:" <> first["target_ref"]
+
+    assert %{observation: %{content: %{"matches" => []}}} =
+             AgentTools.execute("search_deliveries", %{"query" => "Blue Lamp"}, "space", context)
+
+    assert %{observation: %{status: "ok"} = positions} =
+             AgentTools.execute("search_deliveries", %{"chapter_seq" => 1}, "position", context)
+
+    assert MapSet.new(Enum.map(positions.content["matches"], & &1["artifact_ref"])) ==
+             MapSet.new(["artifact:" <> first["target_ref"], "artifact:" <> second["target_ref"]])
+
+    assert Enum.all?(
+             positions.content["matches"],
+             &(&1["chapter_seq"] == 1 and &1["prospective_chapter"])
+           )
+
+    assert Enum.all?(positions.content["matches"], &(not Map.has_key?(&1, "match_in")))
+
+    next = delivery_request(work, session, [{%{"chapter_seq" => 1}, positions}])
+
+    [selected | _] =
+      Enum.filter(
+        hd(positions.content["matches"])["target_refs"],
+        &String.starts_with?(&1, "chapter:")
+      )
+
+    assert %{observation: %{status: "ok", content: %{"matches" => [only]}}} =
+             AgentTools.execute("search_deliveries", %{"target_ref" => selected}, "exact", %{
+               context
+               | actual_request: next
+             })
+
+    assert only["artifact_ref"] == hd(positions.content["matches"])["artifact_ref"]
+
+    schema = NovelCommon.RequestIR.Tools.tool_specs(next)
+
+    assert :ok =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{
+                 name: "search_deliveries",
+                 arguments: %{"query" => "空椅子", "target_ref" => selected}
+               },
+               schema
+             )
+
+    refute :ok ==
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{
+                 name: "search_deliveries",
+                 arguments: %{"chapter_seq" => 1, "target_ref" => selected}
+               },
+               schema
+             )
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"target_ref" => "chapter:unknown"},
+               "bad",
+               %{context | actual_request: next}
+             )
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"target_ref" => selected, "chapter_seq" => 1},
+               "two",
+               %{context | actual_request: next}
+             )
+
+    unknown = fixture.("第37章标题", "实际位置并未核清。")
+
+    {_row, unknown_action} =
+      DataCase.propose_fixture(
+        work.id,
+        update_in(unknown.payload, &Map.put(&1, "chapter_seq_complete", false))
+      )
+
+    assert %{
+             observation: %{
+               status: "partial",
+               content: %{
+                 "matches" => [],
+                 "omissions" => [
+                   %{"reason" => "historical_chapter_position_unknown", "count" => 1}
+                 ]
+               }
+             }
+           } =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"chapter_seq" => 37},
+               "unknown-ordinal",
+               context
+             )
+
+    assert %{
+             observation: %{
+               content: %{"matches" => [%{"artifact_ref" => unknown_ref, "match_in" => field}]}
+             }
+           } =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"query" => "第37章标题"},
+               "title-literal",
+               context
+             )
+
+    assert field in ["title", "chapter_title"]
+    assert unknown_ref == "artifact:" <> unknown_action["target_ref"]
+  end
+
+  test "查找交付稿的续查只沿本次有效来源和同组版本，搜索不授读稿资格", %{work: work} do
+    alias NovelApplication.{AgentTools, WorkSessionService}
+    alias NovelPersistence.{DataCase, WorkSessionRepo}
+
+    fixture = fn text ->
+      %{
+        artifact_type: "world_setting",
+        title: "纸灯",
+        payload: %{
+          "title" => "纸灯",
+          "category" => "world_rule",
+          "content" => text,
+          "material_basis" => []
+        }
+      }
+    end
+
+    rows = for i <- 1..21, do: DataCase.propose_fixture(work.id, fixture.("纸灯第#{i}份"))
+    {row, _} = hd(rows)
+    {:ok, session} = WorkSessionService.create(work.id)
+    {_, later} = DataCase.propose_fixture(work.id, fixture.("纸灯另一方向"))
+    query = %{"query" => "纸灯"}
+
+    context = %{
+      work_id: work.id,
+      session_id: session.id,
+      actual_request: delivery_request(work, session)
+    }
+
+    assert %{observation: %{status: "partial"} = page} =
+             AgentTools.execute("search_deliveries", query, "page-one", context)
+
+    assert length(page.content["matches"]) == 20
+    assert is_binary(cursor = page.content["next_cursor"])
+    next = delivery_request(work, session, [{query, page}])
+
+    assert cursor in Enum.find(next.tools, &(&1.name == "search_deliveries")).input_schema[
+             "properties"
+           ]["cursor"]["enum"]
+
+    schema = NovelCommon.RequestIR.Tools.tool_specs(next)
+
+    assert :ok =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{name: "search_deliveries", arguments: %{"cursor" => cursor}},
+               schema
+             )
+
+    refute :ok ==
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{name: "search_deliveries", arguments: %{"cursor" => cursor, "query" => "纸灯"}},
+               schema
+             )
+
+    refute :ok ==
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{name: "search_deliveries", arguments: %{}},
+               schema
+             )
+
+    assert %{observation: %{status: "ok"} = final} =
+             AgentTools.execute("search_deliveries", %{"cursor" => cursor}, "page-two", %{
+               context
+               | actual_request: next
+             })
+
+    assert length(final.content["matches"]) == 2
+    refute Map.has_key?(final.content, "next_cursor")
+    refs = Enum.map(page.content["matches"] ++ final.content["matches"], & &1["artifact_ref"])
+
+    assert MapSet.new(refs) ==
+             MapSet.new(
+               [later | Enum.map(rows, &elem(&1, 1))],
+               &("artifact:" <> &1["target_ref"])
+             )
+
+    current_source =
+      Enum.find(
+        page.content["matches"] ++ final.content["matches"],
+        &(&1["artifact_ref"] == "artifact:" <> later["target_ref"])
+      )["source_ref"]
+
+    assert %{observation: %{status: "ok", content: %{"matches" => [only]}}} =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"source_ref" => current_source},
+               "source",
+               %{context | actual_request: next}
+             )
+
+    assert only["artifact_ref"] == "artifact:" <> later["target_ref"]
+
+    old_session = WorkSessionRepo.get_by_work(work.id, row.session_id)
+    changed_goal = delivery_request(work, session, [{query, page}], 2)
+    foreign_scope = delivery_request(work, old_session, [{query, page}])
+
+    for request <- [changed_goal, foreign_scope] do
+      assert %{observation: %{status: "unavailable"}} =
+               AgentTools.execute("search_deliveries", %{"cursor" => cursor}, "wrong-context", %{
+                 context
+                 | actual_request: request
+               })
+    end
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute(
+               "search_deliveries",
+               %{"cursor" => cursor, "query" => "其他"},
+               "mixed",
+               %{context | actual_request: next}
+             )
+
+    DataCase.propose_fixture(work.id, fixture.("纸灯新的交付"))
+
+    assert %{
+             observation: %{
+               status: "unavailable",
+               content: %{"error_code" => "delivery_search_changed"}
+             }
+           } =
+             AgentTools.execute("search_deliveries", %{"cursor" => cursor}, "changed", %{
+               context
+               | actual_request: next
+             })
+  end
+
   test "按历史内容定位跨会话同名原稿，读取已决定稿不授予再次写入权限", %{work: work} do
     alias NovelApplication.{AgentTools, MaterialSource, WorkArchiveService, WorkSessionService}
     alias NovelPersistence.{AdoptionRepository, DataCase}
@@ -69,7 +410,14 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert source_turn == second_row.turn_id
 
     {:ok, current_session} = WorkSessionService.create(work.id)
-    context = %{work_id: work.id, session_id: current_session.id, turn_id: "history-read"}
+
+    context = %{
+      work_id: work.id,
+      session_id: current_session.id,
+      turn_id: "history-read",
+      actual_request: delivery_request(work, current_session)
+    }
+
     first_ref = "artifact:" <> first["target_ref"]
     second_ref = "artifact:" <> second["target_ref"]
 
@@ -86,7 +434,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert second_delivery["artifact_id"] == second["target_ref"]
 
     assert %{observation: %{status: "ok"} = result} =
-             AgentTools.execute("read_delivery", %{"query" => "雾灯"}, "search", context)
+             AgentTools.execute("search_deliveries", %{"query" => "雾灯"}, "search", context)
 
     assert result.source_refs == []
 
@@ -96,7 +444,10 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert Enum.all?(result.content["matches"], &(not Map.has_key?(&1, "payload")))
 
     assert %{observation: %{status: "unavailable"}} =
-             AgentTools.execute("read_delivery", %{"query" => " "}, "no-inventory", context)
+             AgentTools.execute("search_deliveries", %{"query" => " "}, "no-inventory", context)
+
+    assert %{observation: %{status: "unavailable"}} =
+             AgentTools.execute("read_delivery", %{"query" => "雾灯"}, "retired-query", context)
 
     assert %{observation: %{status: "unavailable"}} =
              AgentTools.execute("read_archive", %{"facet" => "pending"}, "old-inventory", context)
@@ -176,7 +527,16 @@ defmodule NovelApplication.AdoptionServiceTest do
             [decision.("before-read")]
 
           true ->
-            [%{id: "find-rule", name: "read_delivery", arguments: %{"query" => "雾灯"}}]
+            assert "search_deliveries" in Enum.map(request.tools, & &1.name)
+
+            refute Map.has_key?(
+                     Enum.find(request.tools, &(&1.name == "read_delivery")).input_schema[
+                       "properties"
+                     ],
+                     "query"
+                   )
+
+            [%{id: "find-rule", name: "search_deliveries", arguments: %{"query" => "雾灯"}}]
         end
 
       {:ok, %{content: if(calls == [], do: "已办理。", else: ""), tool_calls: calls}}

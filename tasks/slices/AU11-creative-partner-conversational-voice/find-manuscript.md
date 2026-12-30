@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo
+**本步状态**　todo（G1 内 25A 代码已实现并专项验证，25B 定稿迁移与实窗验收尚待完成）
 
 **本步结果**　25A 找到 25B 能读的同一原件。两份同名稿不串用，BUG-034 复验内部编号不作正文命中。
 
@@ -11,8 +11,9 @@
 <a id="bug-034"></a>
 
 - [ ] **BUG-034** 交付稿查找命中内部编号并把技术字符串当作稿件预览。2026-12-28 在 AU11-4 查找交付稿复核中确认，基线 `e24314b7`。同书 `log/llm-calls/dev/2026-12-26.jsonl` 物理行 380–382，主创用 `read_delivery` 查“第37章 改稿”未命中，再查“37”，实际回流首批 20 份的标题均不含 37，20 条 snippet 都是内部引用、标识或摘要串，其中七条为调用观察引用，五条为作品引用。此处证实了命中依据和预览不适用，不能断言这些稿件的可见内容都不含 37，亦未由此证明主创错改了某章。
-  - [现行模型查稿入口](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L677-L713)经 [WorkSessionRepo](../../../apps/novel_persistence/lib/novel_persistence/work_session_repo.ex#L178-L220)递归遍历整个 payload 的字符串，拿第一处命中当片段。内部字段可以单独使稿件命中，也会遮住真实内容。按症状与根因查重，区别于已关闭的 [BUG-025](../VS00D-G-GAP-RECONCILIATION.md#bug-025) 指定稿来源回读。
+  - [基线模型查稿入口](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L677-L713)经 [WorkSessionRepo](../../../apps/novel_persistence/lib/novel_persistence/work_session_repo.ex#L178-L220)递归遍历整个 payload 的字符串，拿第一处命中当片段。内部字段可以单独使稿件命中，也会遮住真实内容。按症状与根因查重，区别于已关闭的 [BUG-025](../VS00D-G-GAP-RECONCILIATION.md#bug-025) 指定稿来源回读。
   - 归本项查找交付稿，随该入口的设计落地整改，未修复，不改变 G1 顺序。查找依据和片段均取作者可见的已交付内容。不能只隐藏预览、屏蔽数字或依字符串长相猜字段。复验“内部编号含 37、交付文字无 37”“正文确有 37”“交付时第 37 章”三种情况，连同同名稿、真实后继模型请求及桌面找回指定稿核实。
+  - **2026-12-30 代码修复及回归**：[G1 checkpoint](../VS-00G-fact-inventory-run/G1.md#g1-delivery-search-implementation)。独立 25A 按真实可见字段，原递归字符串查询退役。专项反例及既有 Agent 后继采用测试通过，真实桌面复验尚未进行，缺陷暂不关闭。
 
 <a id="delivery-search-review"></a>
 
@@ -23,6 +24,8 @@
 1. 沿[第七组分工](tool-boundaries.md#delivery-tool-review)和[同稿修订](local-revision.md#revision-delivery)先核 [BUG-034](#bug-034) 与同名同片段。核“空椅子”和含额外空格的组合词、按章号找历史稿、按同一对象找调序前稿、已知具体位置、独立备选与拟建新章。实际章序或目标来路缺证时报告未查范围，不借同名对象填空。
 2. 沿 [B71](../B71-provider-message-fidelity/wire.md#instruction-wire)、[B42](../B42-model-behavior-evidence-tier/consumption.md#instruction-consumption) 核同源实发、动态对象和来源选项、同书跨会话、异书隔离、合法内部试稿边界、游标同版接续与失效、末页和部分覆盖。真实命中须可由后续 25B 读取其允许范围，不生成取材、等答或写权。迁移时清理旧 query 入口与重复模型指引，保持实际读稿、修订及作者操作的消费者。
 3. 随 [G1](../VS-00G-fact-inventory-run/G1.md#chapter100-g1-checkpoint) 与 [B92](../B92-creative-capability-effectiveness-audit/creative-value.md#revision-comparison-audit) 由外部操作真实 Tauri，核作者指定第三稿为底、第二稿为参考，已知引用不额外查找。看到搜索结果不能代替实际找回和使用。核后继实际选择、应保留的文字和最终成稿，区分曾写过与正式前情。保留 25B、26、27A、27B 的独立审定和完整验收范围。
+
+**2026-12-30 25A 实际实现（G1 内）**：`search_deliveries/v1` 唯一查找入口，已删除 `read_delivery` query 和 WorkSessionRepo 递归技术字段查找；查询、章号、实际目标/来源、组合及同一结果版本续查的代码与测试见 [G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-search-implementation)。不改变当前排期；25B 原件直读已与查询分开，尚未实现其余版本/视图/续读定稿。实窗及真实模型 25A/B 共用场景待验。
 
 <a id="delivery-read-review"></a>
 

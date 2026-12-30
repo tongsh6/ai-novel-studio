@@ -16,7 +16,7 @@ defmodule NovelApplication.LaterQuestion do
   def scope_answer(link, _), do: link
 
   @new "new"
-  @read_tools ~w(read_archive read_author_decisions read_chapter search_prose session_message_read read_delivery analyze_story_time)
+  @read_tools ~w(read_archive read_author_decisions read_chapter search_prose session_message_read read_delivery search_deliveries analyze_story_time)
   def inquiry, do: @inquire
 
   @dialogue_tools ["ask_author", "wait_for_author", "resolve_author_question" | @read_tools]

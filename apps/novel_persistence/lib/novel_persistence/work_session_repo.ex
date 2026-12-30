@@ -155,59 +155,46 @@ defmodule NovelPersistence.WorkSessionRepo do
         |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
         |> Repo.all()
 
-      if Keyword.get(opts, :kind) == :delivery do
-        rows
-        |> Stream.flat_map(&delivery_hits(&1, sessions, needle))
-        |> Stream.uniq_by(& &1.artifact_ref)
-        |> Stream.drop(max(0, Keyword.get(opts, :offset, 0)))
-        |> Enum.take(limit)
-      else
-        rows
-        |> Stream.flat_map(fn row ->
-          if snippet = matching_snippet(interaction_text(row), needle) do
-            [Map.put(hit_source(row, sessions), :snippet, snippet)]
-          else
-            []
+      rows
+      |> Stream.flat_map(fn row ->
+        if snippet = matching_snippet(interaction_text(row), needle) do
+          [Map.put(hit_source(row, sessions), :snippet, snippet)]
+        else
+          []
+        end
+      end)
+      |> Enum.take(limit)
+    end
+  end
+
+  @doc "Explicit delivery lookup snapshot: originals and actual source titles, not conversation messages or write permissions."
+  def delivery_search_scope(work_id) do
+    read = fn ->
+      sessions = work_id |> list_by_work(include_archived: true) |> Map.new(&{&1.id, &1.title})
+      entries = AdoptionRepository.delivery_search_entries(work_id)
+
+      positions =
+        if Enum.any?(entries, &(&1["artifact_type"] == "prose_fragment")) do
+          case NovelPersistence.ReadingProjectionRepo.position_snapshot(work_id) do
+            {:ok, snapshot} ->
+              for volume <- snapshot.volumes,
+                  chapter <- volume.chapters,
+                  chapter.chapter_seq_complete and is_binary(chapter.id),
+                  into: %{},
+                  do: {chapter.id, chapter.seq}
+
+            _ ->
+              %{}
           end
-        end)
-        |> Enum.take(limit)
-      end
+        else
+          %{}
+        end
+
+      %{entries: entries, sessions: sessions, positions: positions}
     end
+
+    if Repo.in_transaction?(), do: {:ok, read.()}, else: Repo.transaction(read)
   end
-
-  # 检索只定位历史原件，不公开整份库存、当前执行资格或完整原文。
-  defp delivery_hits(%Interaction{role: "assistant"} = row, sessions, needle) do
-    deliveries = get_in(row.content, ["turn_result", "deliveries"]) || []
-
-    for entry <- deliveries,
-        id when is_binary(id) <- [entry["artifact_id"]],
-        snippet <- [delivery_snippet(entry, needle)],
-        is_binary(snippet) do
-      Map.merge(hit_source(row, sessions), %{
-        artifact_ref: "artifact:" <> id,
-        artifact_type: entry["artifact_type"],
-        title: entry["title"],
-        snippet: snippet
-      })
-    end
-  end
-
-  defp delivery_hits(_, _, _), do: []
-
-  defp delivery_snippet(entry, needle) do
-    [entry["title"] | searchable_strings(entry["payload"])]
-    |> Enum.find_value(&matching_snippet(&1, needle))
-  end
-
-  defp searchable_strings(value) when is_binary(value), do: [value]
-
-  defp searchable_strings(value) when is_list(value),
-    do: Enum.flat_map(value, &searchable_strings/1)
-
-  defp searchable_strings(value) when is_map(value),
-    do: value |> Map.values() |> Enum.flat_map(&searchable_strings/1)
-
-  defp searchable_strings(_), do: []
 
   defp matching_snippet(text, needle) when is_binary(text) do
     case :binary.match(String.downcase(text), needle) do

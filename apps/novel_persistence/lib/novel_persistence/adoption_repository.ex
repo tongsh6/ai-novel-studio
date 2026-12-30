@@ -81,6 +81,14 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Original delivered entries and verified lineage for explicit manuscript lookup, without write eligibility projections."
+  def delivery_search_entries(work_id) do
+    work_id
+    |> delivery_records()
+    |> Enum.map(&elem(&1, 1))
+    |> lineage_projection()
+  end
+
   defp select_deliveries(entries, :all), do: entries
 
   defp select_deliveries(entries, {:refs, refs}) do

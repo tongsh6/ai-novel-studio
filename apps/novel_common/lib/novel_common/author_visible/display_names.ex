@@ -48,6 +48,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "read_author_decisions" => "查阅作者取舍",
       "read_chapter" => "阅读章节正文",
       "read_delivery" => "阅读交付原件",
+      "search_deliveries" => "查找交付稿",
       "record_character_passage" => "整理人物经历",
       "correct_character_passage" => "纠正人物经历归属",
       "identify_author_decisions" => "核对作者取舍",

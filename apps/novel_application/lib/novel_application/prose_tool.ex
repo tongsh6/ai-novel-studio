@@ -754,6 +754,7 @@ defmodule NovelApplication.ProseTool do
     %{
       "chapter_id" => chapter.id,
       "chapter_seq" => chapter.seq,
+      "chapter_seq_complete" => Map.get(chapter, :chapter_seq_complete, false),
       "chapter_title" => chapter.title,
       "base_hash" => chapter.base_hash
     }
