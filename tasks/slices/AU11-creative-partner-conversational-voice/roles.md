@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo
+**本步状态**　doing（角色指令已实施，真实桌面验收未完成）
 
 **本步结果**　同书新会话只说“接着写”。主创会沿用方向和有效要求，讨论时不交稿，后台整理只处理其材料。联验四层分工。
 
@@ -26,6 +26,9 @@
 承接[上方裁决](decisions.md#longform-authoring-review)，保留真实委托、改口、自然引导、交稿与后续消费的原有义务。首个场景与 [VS-00G](../VS-00G-fact-inventory-run.md#knowledge-delivery) 共享。在同书新会话中，作者先讨论方向，再要求无纲写一场，读稿后只改一处。先核每次实际请求和当前产品行为，按缺口推进下表。百章创作观察已按[原任务](../VS00D-G-GAP-RECONCILIATION.md#chapter100-observation)收口，保留原书和原稿。已确认部分按原任务准备，设计裁决不启动实施。 依据[创作效果原则](../../../docs/design/00-vision-and-engineering-roadmap.md#authoring-value)，同步核[作者只改一处与跨轮版本的案例](../B92-creative-capability-effectiveness-audit/creative-value.md#authoring-value-cases)。记录作者希望保留的文字在下稿是否仍然成立。讨论时能直接给出有用判断、已有材料够用时能直接写作，也属于符合预期的结果。
 
 2026-12-30 G1 已接入前台主创已定系统指令及第一维供给，局部机制验证和待验差额统一见 [G1 首个实现 checkpoint](../VS-00G-fact-inventory-run/G1.md#g1-first-implementation)。后台系统指令、真实交付与各工具分工的原有验收义务继续保留，不以主创代码替换作 AU11 完成。
+
+**2026-12-30 角色指令实现补齐（作者同意先推进不占窗口的研发）。** 源码核对发现共享 `SystemIdentity` 仍为旧五项身份，主创重复包含新四项共同身份，后台仍使用旧整理指令。现将共同身份定稿唯一放在 `SystemIdentity`（v3），`SessionHistory` 只保留主创角色，`ReviewAnalysis` 改用后台整理角色定稿，继续复用 `SystemEnvelope` 与唯一 `submit_review` 工具，不新增机制或兼容路径。沿原正文接续/后台补查场景增强现有测试，前后台各自只有一次共同身份、不串角色，后台仍只收指定来源；三协议投影及 Gateway 现有相关测试共 49 项通过，编译、格式、循环、架构检查通过。未占用窗口，未新增数据库、测试用例、工具或工作树；真实模型请求、作者交互及正常后台整理的证据仍待原 G1/AU11 实窗同场核验，不以此签收。下一候选为 B95 §6 中断后的续接，独立长历史规模优化仍延期。
+
 
 | 步骤与设计 | 要完成的产品变化 | 验收与应保留的反例 |
 |---|---|---|
