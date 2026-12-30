@@ -773,14 +773,31 @@ defmodule NovelPersistence.AdoptionRepository do
   defp recorded_resolutions(_work_id, []), do: []
 
   defp recorded_resolutions(work_id, proposals) do
-    turn_refs = Enum.map(proposals, & &1.source_turn_ref) |> Enum.uniq()
+    refs = Enum.map(proposals, & &1.artifact_ref) |> Enum.uniq()
     bindings = MapSet.new(proposals, &proposal_binding/1)
 
-    for {row, entry} <- delivery_records(work_id, turn_refs),
-        entry["outcome"] in ["accepted", "edited_accepted", "discarded"],
-        fact = InteractionRepo.adoption_resolution_fact(row, entry, entry["outcome"], entry),
-        MapSet.member?(bindings, fact_binding(fact)),
-        do: fact
+    facts =
+      for {_, fact} <- InteractionRepo.delivery_resolutions(work_id, refs),
+          fact["material_kind"] == "recorded_resolution",
+          MapSet.member?(bindings, fact_binding(fact)),
+          do: fact
+
+    source_ids =
+      for fact <- facts,
+          source = get_in(fact, ["adopted_effect", "fulfilled_by"]),
+          is_binary(source),
+          do: source
+
+    sources = InteractionRepo.fulfillment_sources(work_id, source_ids)
+
+    facts
+    |> Enum.sort_by(& &1["artifact_ref"])
+    |> Enum.map(fn fact ->
+      case sources[get_in(fact, ["adopted_effect", "fulfilled_by"])] do
+        nil -> fact
+        source -> Map.put(fact, "fulfillment_source", source)
+      end
+    end)
   end
 
   defp proposal_binding(proposal),

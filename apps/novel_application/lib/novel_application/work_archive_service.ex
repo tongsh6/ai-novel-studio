@@ -496,6 +496,15 @@ defmodule NovelApplication.WorkArchiveService do
         ~w(artifact_id artifact_type title pending outcome payload proposal_note edited_volume_plan editable_design_fields edited_design_fields edited_profile_fields edit_author_input_refs edited_content edit_source edit_kind edited_fields formal_context_basis source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at discussion_reason discussion_only_reason revision_source)
       )
 
+    data =
+      if NovelDomain.AuthorActionInput.delivery_state(entry) == "fulfilled_elsewhere" do
+        data
+        |> Map.delete("outcome")
+        |> Map.put("decision_state", "fulfilled_elsewhere")
+      else
+        data
+      end
+
     fact_page([fact("artifact:" <> entry["artifact_id"], data)], offset)
   end
 end

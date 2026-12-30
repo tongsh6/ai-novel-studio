@@ -637,9 +637,14 @@ defmodule NovelApplication.SessionHistory do
               versions: %{"change_reason" => "author_decision_committed"},
               source_refs:
                 facts
-                |> Enum.map(
-                  &%{ref: "interaction:#{&1["decision_id"] || &1["source_interaction_id"]}"}
-                )
+                |> Enum.flat_map(fn fact ->
+                  ids = [
+                    fact["decision_id"] || fact["resolution_id"] || fact["source_interaction_id"],
+                    get_in(fact, ["adopted_effect", "fulfilled_by"])
+                  ]
+
+                  for id <- ids, is_binary(id), do: %{ref: "interaction:" <> id}
+                end)
                 |> Enum.uniq()
             }
           )

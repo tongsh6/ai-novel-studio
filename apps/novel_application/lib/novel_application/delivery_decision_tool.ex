@@ -507,16 +507,29 @@ defmodule NovelApplication.DeliveryDecisionTool do
         {:error, :adoption_action_unavailable} = failed ->
           case AdoptionRepository.delivery_for_decision(work, id) do
             {:ok, %{"pending" => false, "outcome" => outcome} = prior} when is_binary(outcome) ->
-              {:ok,
-               %{
-                 "action_status" => "already_resolved",
-                 "duplicate" => false,
-                 "artifact_ref" => binding.ref,
-                 "prior_outcome" => outcome,
-                 "production_write_performed" => false,
-                 "summary" => "这份稿已有实际处置，本次没有再次办理。请查原回执。"
-               }
-               |> Map.merge(Map.take(prior, ~w(decision_ref fulfilled_by)))}
+              state = NovelDomain.AuthorActionInput.delivery_state(prior)
+
+              result =
+                %{
+                  "action_status" => "already_resolved",
+                  "duplicate" => false,
+                  "artifact_ref" => binding.ref,
+                  "prior_outcome" => state,
+                  "production_write_performed" => false,
+                  "summary" => "这份稿已有实际处置，本次没有再次办理。请查原回执。"
+                }
+                |> Map.merge(Map.take(prior, ~w(decision_ref)))
+
+              result =
+                if state == "fulfilled_elsewhere" do
+                  result
+                  |> Map.put("fulfilled_by", get_in(prior, ["adopted_effect", "fulfilled_by"]))
+                  |> Map.put("summary", "另有真实提交已兑现整份稿件，作者未因此采用本稿，本次没有写入。")
+                else
+                  result
+                end
+
+              {:ok, result}
 
             _ ->
               failed

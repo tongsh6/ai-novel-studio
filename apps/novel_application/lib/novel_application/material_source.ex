@@ -10,6 +10,7 @@ defmodule NovelApplication.MaterialSource do
   alias NovelPersistence.{AdoptionRepository, ProseSearchRepo, WorkDecisionRepo}
   alias NovelDomain.{CharacterPassage, ProseCandidate, WorkDecision}
   alias NovelCommon.RequestIR.Observation
+  @profile_edit NovelDomain.WorkProfileEdit.type()
   @decision_tool WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @decision_facet WorkDecision.facet()
@@ -282,6 +283,26 @@ defmodule NovelApplication.MaterialSource do
 
   def guide(%{"material_kind" => @kind} = fact),
     do: Map.put(fact, "reread", archive(WorkDecision.facet()))
+
+  def guide(%{"material_kind" => "recorded_resolution"} = fact) do
+    case NovelDomain.AuthorActionInput.delivery_state(fact) do
+      "fulfilled_elsewhere" ->
+        summary =
+          case get_in(fact, ["fulfillment_source", "material_kind"]) do
+            @profile_edit -> "作者直接保存的作品资料已兑现整份旧稿。没有采用这份稿。"
+            "committed_action" -> "另一次正式稿件操作兑现了整份旧稿。没有采用这份稿。"
+            _ -> "另有真实提交兑现了整份旧稿，不代表作者采用此稿。"
+          end
+
+        fact
+        |> Map.delete("outcome")
+        |> Map.put("decision_state", "fulfilled_elsewhere")
+        |> Map.put("summary", summary)
+
+      _ ->
+        fact
+    end
+  end
 
   def guide(fact), do: fact
 

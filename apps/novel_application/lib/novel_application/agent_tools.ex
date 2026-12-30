@@ -890,8 +890,7 @@ defmodule NovelApplication.AgentTools do
         "artifact_ref" => ref,
         "artifact_type" => entry["artifact_type"],
         "material_kind" => "delivery_original",
-        "decision_state" =>
-          if(entry["pending"] == true, do: "pending", else: entry["outcome"] || "historical"),
+        "decision_state" => NovelDomain.AuthorActionInput.delivery_state(entry),
         "source_session_id" => entry["source_session_id"],
         "source_turn_ref" => entry["source_turn_ref"],
         "source_tool_result_ref" => entry["source_tool_result_ref"],
@@ -922,8 +921,13 @@ defmodule NovelApplication.AgentTools do
 
       content =
         case get_in(entry, ["adopted_effect", "fulfilled_by"]) do
-          source when is_binary(source) -> Map.put(content, "fulfilled_by", source)
-          _ -> content
+          source when is_binary(source) ->
+            content
+            |> Map.put("fulfilled_by", source)
+            |> Map.update("summary", "另有实际提交已兑现整稿，不是作者采用此稿。", &(&1 <> " 另有实际提交已兑现整稿，不是作者采用此稿。"))
+
+          _ ->
+            content
         end
 
       {:ok, fact_observation(page, content, call_id)}

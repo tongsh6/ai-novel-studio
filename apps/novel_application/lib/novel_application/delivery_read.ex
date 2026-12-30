@@ -598,10 +598,13 @@ defmodule NovelApplication.DeliveryRead do
       end
 
     version = adopted_delivery_version(entry)
-    state = if(entry["pending"] == true, do: "pending", else: entry["outcome"] || "unknown")
+    state = NovelDomain.AuthorActionInput.delivery_state(entry)
 
     data =
       data
+      |> then(fn data ->
+        if state == "fulfilled_elsewhere", do: Map.delete(data, "outcome"), else: data
+      end)
       |> Map.put("decision_state", state)
       |> Map.put("effect_scope", effect_scope)
       |> Map.put("adopted_version", version)
@@ -613,7 +616,7 @@ defmodule NovelApplication.DeliveryRead do
 
     summary =
       cond do
-        is_binary(effect["fulfilled_by"]) -> "另有真实提交兑现本稿全部效果；不代表作者采用该原稿。不要重复办理。"
+        state == "fulfilled_elsewhere" -> "另有真实提交兑现本稿全部效果；不代表作者采用该原稿。不要重复办理。"
         entry["pending"] == true -> "尚未采用或舍弃，不代表正在等待作者决定。此处不办理任何决定。"
         entry["outcome"] == "discarded" -> "该原稿已舍弃，历史原件保留，不因此回滚正式内容。"
         entry["outcome"] == "edited_accepted" -> "实际采用的是手改版；所列正式落点是当时结果，现行内容另查。"

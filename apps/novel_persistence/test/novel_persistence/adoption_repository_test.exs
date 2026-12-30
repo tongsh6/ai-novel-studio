@@ -657,7 +657,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     # A factual fulfillment is stored independently of the original delivery.
     entry = hd(row.content["turn_result"]["deliveries"])
 
-    assert {:ok, _} =
+    assert {:ok, resolution} =
              InteractionRepo.record_fulfilled_delivery(row, entry, %{"fulfilled_by" => row.id})
 
     assert NovelPersistence.Repo.get!(NovelPersistence.Schemas.Interaction, row.id).content ==
@@ -679,6 +679,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
     assert fact["material_kind"] == "recorded_resolution"
     assert fact["source_interaction_id"] == row.id
     assert fact["artifact_ref"] == ref
+    assert fact["resolution_id"] == resolution.id
+    assert fact["fulfillment_source"] == %{"ref" => "interaction:" <> row.id}
     refute Map.has_key?(fact, "decision_id")
     refute Map.has_key?(fact, "occurred_at")
     refute Map.has_key?(fact, "session_id")

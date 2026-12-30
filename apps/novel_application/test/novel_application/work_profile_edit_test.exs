@@ -266,8 +266,12 @@ defmodule NovelApplication.WorkProfileEditTest do
                "fulfilled"
              )
 
-    assert read.content["decision_state"] == "accepted"
+    assert read.content["decision_state"] == "fulfilled_elsewhere"
     assert read.content["fulfilled_by"] == receipt
+    assert read.content["summary"] =~ "不是作者采用此稿"
+    assert [%{"data" => original_data}] = read.content["facts"]
+    assert original_data["decision_state"] == "fulfilled_elsewhere"
+    refute Map.has_key?(original_data, "outcome")
 
     assert {:ok, %{status: "ok"} = history} =
              NovelApplication.DeliveryRead.history_observation(
@@ -280,6 +284,7 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert [
              %{
                "data" => %{
+                 "decision_state" => "fulfilled_elsewhere",
                  "adopted_version" => %{"kind" => "fulfilled_elsewhere", "source" => ^receipt}
                }
              }
@@ -305,6 +310,46 @@ defmodule NovelApplication.WorkProfileEditTest do
 
     assert NovelApplication.MaterialSource.key(read) == nil
     assert WorkArchiveService.overview(w, s) == before
+    refute Queue.claim()
+
+    # An ordinary follow-up in the original conversation must receive the
+    # fulfillment's actual origin, not a fictitious selection of the old draft.
+    parent = self()
+
+    Stub.set_handler(fn request ->
+      facts =
+        for %{role: "scope_update", blocks: [%{content: %{"author_decisions" => facts}}]} =
+              message <-
+              NovelCommon.RequestIR.supplied_messages(request),
+            fact <- facts,
+            fact["artifact_ref"] == ref,
+            do: {message, fact}
+
+      assert [{message, fact}] = facts
+      assert fact["decision_state"] == "fulfilled_elsewhere"
+      assert fact["summary"] =~ "作者直接保存"
+      refute Map.has_key?(fact, "outcome")
+      refute Map.has_key?(fact, "action_type")
+
+      assert fact["fulfillment_source"] == %{
+               "ref" => "interaction:" <> receipt,
+               "material_kind" => "edit_work_profile"
+             }
+
+      assert Enum.any?(message.source_refs, &(&1.ref == "interaction:" <> receipt))
+      assert Enum.any?(message.source_refs, &(&1.ref == "interaction:" <> fact["resolution_id"]))
+      assert {:ok, wire} = NovelCommon.RequestIR.Projection.project(request, "chat_completions")
+      assert Jason.encode!(wire) =~ "不是作者采用此稿"
+      send(parent, :fulfilled_source_supplied)
+      {:ok, %{content: "你亲自保存的资料已经实现这份稿的内容，不必再次采用。", tool_calls: []}}
+    end)
+
+    {:ok, _} =
+      AuthoringAgent.start_turn(%{work_id: w, session_id: s, text: "我已经自己在概况填了资料，这份稿现在是什么情况？"})
+
+    assert_receive :fulfilled_source_supplied, 5000
+    assert_receive {:turn_result, %{"status" => "completed"}}, 5000
+    assert WorkArchiveService.overview(w, s).revision == before.revision
     refute Queue.claim()
   end
 

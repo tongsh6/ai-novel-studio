@@ -298,11 +298,7 @@ defmodule NovelApplication.ProseTool do
              "tool" => "read_delivery",
              "artifact_ref" => ref,
              "view" => view,
-             "decision_state" =>
-               if(entry["pending"] == false,
-                 do: entry["outcome"] || "historical",
-                 else: "pending"
-               ),
+             "decision_state" => NovelDomain.AuthorActionInput.delivery_state(entry),
              "artifact_type" => entry["artifact_type"],
              "chapter_title" => entry["payload"]["chapter_title"],
              "editable_chapter_title" =>

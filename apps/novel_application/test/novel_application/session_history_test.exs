@@ -652,7 +652,7 @@ defmodule NovelApplication.SessionHistoryTest do
     for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
       assert {:ok, body} = RequestIR.Projection.project(actual, target)
       wire = Jason.encode!(body)
-      assert wire =~ "已提交的真实作者裁决"
+      assert wire =~ "已提交的作者动作、取舍与交付处置结果"
       assert wire =~ "edited_accepted"
       assert wire =~ "42岁"
       assert wire =~ "35岁"

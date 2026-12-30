@@ -122,8 +122,24 @@ defmodule NovelCommon.RequestIR.Content do
   defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
 
-  defp scope_header(%{versions: %{"change_reason" => "author_decision_committed"}}),
-    do: "【应用数据 · 已提交的真实作者裁决 · 历史动作或已存裁决及提交时效果，不是当前作品版本或授权；未记录的操作元数据未知】\n"
+  defp scope_header(%{versions: %{"change_reason" => "author_decision_committed"}} = message) do
+    facts =
+      case message.blocks do
+        [%{content: %{"author_decisions" => rows}}] -> rows
+        _ -> []
+      end
+
+    fulfillment =
+      if Enum.any?(facts, &is_binary(get_in(&1, ["adopted_effect", "fulfilled_by"]))) do
+        "fulfilled_elsewhere 或 fulfilled_by 表示另有实际提交已兑现整稿，不是作者采用此稿。"
+      else
+        ""
+      end
+
+    "【应用数据 · 已提交的作者动作、取舍与交付处置结果 · 仅为历史动作及当时效果，不是当前版本或新授权。未记录的操作未知】\n" <>
+      fulfillment <>
+      if(fulfillment == "", do: "", else: "\n")
+  end
 
   defp scope_header(%{versions: %{"change_reason" => "run_transition_committed"}}),
     do: "【应用数据 · 当前作者委托】\n已提交的运行状态变化：仅说明当时为何等待或停止；模型回复结束不等于作者目标达成，不构成新授权。\n"

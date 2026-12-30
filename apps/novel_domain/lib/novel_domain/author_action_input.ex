@@ -8,6 +8,19 @@ defmodule NovelDomain.AuthorActionInput do
   @decisions ~w(accept edit_then_accept discard)
   def decision_types, do: @decisions
 
+  @doc "交付的实际处置语义；另有提交实现整份效果，不等于作者采用原稿。"
+  def delivery_state(%{"outcome" => "accepted", "adopted_effect" => %{"fulfilled_by" => source}})
+      when is_binary(source),
+      do: "fulfilled_elsewhere"
+
+  def delivery_state(%{"pending" => true}), do: "pending"
+
+  def delivery_state(%{"outcome" => outcome})
+      when outcome in ~w(accepted edited_accepted discarded),
+      do: outcome
+
+  def delivery_state(_), do: "unknown"
+
   @doc "只按真实交付内容核定可办效果；是否仍待决定由调用方的当前事实决定。"
   def content_actions(entry) do
     actions(entry, content_types(entry))

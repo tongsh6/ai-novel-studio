@@ -443,11 +443,35 @@ defmodule NovelPersistence.InteractionRepo do
           {fact["source_interaction_id"], fact["artifact_ref"], fact["source_session_id"],
            fact["source_turn_ref"], fact["source_tool_result_ref"]}
 
+        # The actual resolution row is evidence, not an invented author action.
+        fact =
+          if Map.has_key?(row.content, "delivery_resolution"),
+            do: Map.put(fact, "resolution_id", row.id),
+            else: fact
+
         Map.put_new(acc, binding, fact)
       else
         acc
       end
     end)
+  end
+
+  @doc "仅查这些真实兑现来源本身的作者操作类别，不在历史记录上伪造动作。"
+  def fulfillment_sources(work, sources) do
+    ids = Enum.uniq(sources)
+
+    if ids == [] do
+      %{}
+    else
+      from(i in Interaction, where: i.work_id == ^work and i.id in ^ids)
+      |> Repo.all()
+      |> Map.new(fn row ->
+        fact = row.content["author_decision"] || %{}
+
+        {row.id,
+         Map.put(Map.take(fact, ~w(material_kind action_type)), "ref", "interaction:" <> row.id)}
+      end)
+    end
   end
 
   @doc "Committed actions in this session, plus actions affecting actually supplied proposals."
