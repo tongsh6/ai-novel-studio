@@ -69,6 +69,7 @@
 | [BUG-036](slices/AU11-creative-partner-conversational-voice/author-decision.md#bug-036) | 采用与舍弃的回执为同一稿件返回两种引用，只有一种能直接查稿 | 交付稿处置与回查 |
 | [BUG-037](slices/AU11-creative-partner-conversational-voice/creative-questions.md#bug-037) | 题内答复的后端处理超时会记为明确拒绝，重连跳过原投递核对 | 工作台投递与回执 |
 | [BUG-038](slices/B71-provider-message-fidelity/projection.md#bug-038) | Splash 私有推理混入作者界面及持久文本 | Provider 协议与作者投影 |
+| [BUG-039](slices/B105-authoring-hooks/CP2.md#bug-039) | 作者直接保存兑现旧提案后，主创误报为点击采用 | 真实处置来源与作者反馈 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
