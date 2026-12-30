@@ -19,6 +19,27 @@ defmodule NovelDomain.AuthorSelection do
     end
   end
 
+  @doc "Physical original line spans, including their actual delimiters."
+  def line_spans(text) do
+    Regex.scan(~r/[^\r\n]*(?:\r\n|\r|\n|$)/, text, return: :index)
+    |> Enum.map(&hd/1)
+    |> Enum.reject(fn {_, length} -> length == 0 end)
+  end
+
+  @doc "Retrieve bounded exact matches, including overlapping occurrences, for caller-side disambiguation."
+  def quote_spans(text, quote, limit)
+      when is_binary(quote) and quote != "" and is_integer(limit) and limit > 0 do
+    Stream.unfold(0, fn offset ->
+      case occurrence(text, quote, offset, 1) do
+        {:ok, {start, _} = match} -> {match, start + 1}
+        _ -> nil
+      end
+    end)
+    |> Enum.take(limit)
+  end
+
+  def quote_spans(_, _, _), do: []
+
   defp span(text, %{"whole" => true} = selector) when map_size(selector) == 1,
     do: {:ok, {0, byte_size(text)}}
 
@@ -27,10 +48,7 @@ defmodule NovelDomain.AuthorSelection do
               last >= first do
     # Keep line terminators, including CRLF, blank lines and a final line
     # without a terminator. Regex offsets are byte coordinates.
-    lines =
-      Regex.scan(~r/[^\r\n]*(?:\r\n|\r|\n|$)/, text, return: :index)
-      |> Enum.map(&hd/1)
-      |> Enum.reject(fn {_, length} -> length == 0 end)
+    lines = line_spans(text)
 
     with {start, _} <- Enum.at(lines, first - 1),
          {finish, length} <- Enum.at(lines, last - 1) do

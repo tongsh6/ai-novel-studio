@@ -50,6 +50,35 @@ defmodule NovelApplication.AuthorContentTool do
     }
   end
 
+  @doc "Only offer the live registration entry when the current actual author source is qualified."
+  def supply(spec, request, ordinary_prose, answers) do
+    catalog = NovelApplication.VerbatimSource.catalog(request, answers)
+
+    if map_size(catalog.requests) > 0 do
+      request_refs = catalog.requests |> Map.values() |> Enum.map(& &1.input.ref) |> Enum.sort()
+      source_refs = catalog.sources |> Map.values() |> Enum.map(& &1.input.ref) |> Enum.sort()
+
+      spec =
+        spec
+        |> put_in(
+          [
+            :input_schema,
+            "properties",
+            "registration_request",
+            "properties",
+            "source_ref",
+            "enum"
+          ],
+          request_refs
+        )
+        |> put_in([:input_schema, "properties", "author_content_source_ref", "enum"], source_refs)
+
+      [NovelApplication.ProseInput.supply_literal(spec, ordinary_prose)]
+    else
+      []
+    end
+  end
+
   defp registration_schema(type, selector, setting_metadata) do
     {fields, routing} = AuthorLiteral.fields(type)
 

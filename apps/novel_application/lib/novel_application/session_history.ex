@@ -254,7 +254,12 @@ defmodule NovelApplication.SessionHistory do
           [offer_prose(spec, request)]
 
         %{name: "register_author_content"} = spec ->
-          [NovelApplication.ProseInput.supply_literal(spec, ordinary_prose)]
+          NovelApplication.AuthorContentTool.supply(
+            spec,
+            request,
+            ordinary_prose,
+            manuscript[:answer_refs] || []
+          )
 
         %{name: "prepare_chapter_work"} = spec ->
           NovelApplication.ProseInput.supply_working(spec, request, receipts, target)

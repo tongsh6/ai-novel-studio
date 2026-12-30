@@ -118,22 +118,25 @@ defmodule NovelPersistence.InteractionRepo do
   end
 
   @doc "Look up the committed author input at its actual session-scoped identity."
-  def author_submission({work_id, session_id}, turn_id) do
-    rows =
-      Interaction
-      |> where(
-        [i],
-        i.work_id == ^work_id and i.session_id == ^session_id and
-          i.turn_id == ^turn_id and i.role == "user"
-      )
-      |> limit(2)
-      |> Repo.all()
+  def author_submission(scope, turn_id),
+    do: Map.get(author_submissions(scope, [turn_id]), turn_id)
 
-    case rows do
-      [] -> nil
-      [row] -> row
-      _ -> :ambiguous
-    end
+  @doc "Batch only the selected author identities in this session, rejecting ambiguous records."
+  def author_submissions(_, []), do: %{}
+
+  def author_submissions({work_id, session_id}, turn_ids) do
+    Interaction
+    |> where(
+      [i],
+      i.work_id == ^work_id and i.session_id == ^session_id and
+        i.turn_id in ^turn_ids and i.role == "user"
+    )
+    |> Repo.all()
+    |> Enum.group_by(& &1.turn_id)
+    |> Map.new(fn
+      {turn, [row]} -> {turn, row}
+      {turn, _} -> {turn, :ambiguous}
+    end)
   end
 
   @spec record_user_message(map()) :: {:ok, Interaction.t()} | {:error, term()}

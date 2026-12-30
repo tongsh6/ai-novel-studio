@@ -207,6 +207,69 @@ defmodule NovelApplication.AuthorContentToolTest do
     end
   end
 
+  test "short original references retain CRLF and blank lines, rejecting wrong source and backwards range" do
+    alias NovelApplication.VerbatimSource
+    alias NovelDomain.AuthorSelection
+
+    text = "  第一段🙂\r\n\r\n第二段。\n尾 "
+    source = %{input: %{text: text}, parts: VerbatimSource.parts("S1", text)}
+    assert Map.keys(source.parts) |> Enum.sort() == ~w(S1P1 S1P3 S1P4)
+
+    assert {:ok, selector} =
+             VerbatimSource.selector(source, %{"ref" => "S1P1", "end_ref" => "S1P3"}, false)
+
+    assert {:ok, "  第一段🙂\r\n\r\n第二段。\n", _} = AuthorSelection.select(text, selector, [])
+    assert {:ok, tail} = VerbatimSource.selector(source, %{"ref" => "S1P4"}, false)
+    assert {:ok, "尾 ", _} = AuthorSelection.select(text, tail, [])
+
+    for invalid <- [
+          %{"ref" => "S2P1"},
+          %{"ref" => "S1P3", "end_ref" => "S1P1"},
+          %{"ref" => "S1P1", "end_ref" => "S1P1"},
+          %{"lines" => [1, 3]},
+          %{"byte_range" => [0, 12]},
+          %{"whole" => true}
+        ] do
+      assert {:error, :invalid_author_selection} = VerbatimSource.selector(source, invalid, false)
+    end
+
+    assert {:ok, %{"whole" => true}} = VerbatimSource.selector(source, %{"whole" => true}, true)
+  end
+
+  test "duplicate quote feedback names the actual overlapping occurrences without choosing one" do
+    alias NovelApplication.VerbatimSource
+    alias NovelDomain.AuthorSelection
+    text = "前灯灯灯后"
+    source = %{input: %{text: text}, parts: VerbatimSource.parts("S1", text)}
+
+    assert {:error, {:ambiguous_author_selection, []}} =
+             VerbatimSource.selector(source, %{"quote" => "灯灯"}, false)
+
+    assert %{matches: matches, truncated: false} = VerbatimSource.matches("S1", text, "灯灯")
+    assert map_size(matches) == 2
+    assert Map.values(matches) |> Enum.map(& &1.range) |> Enum.sort() == [[3, 9], [6, 12]]
+
+    for {ref, _match} <- matches do
+      assert {:error, :invalid_author_selection} =
+               VerbatimSource.selector(source, %{"ref" => ref}, false)
+
+      # The actual error observation, not a guessed position, must supply the recovered match.
+      assert {:ok, selector} =
+               VerbatimSource.selector(
+                 %{source | parts: Map.merge(source.parts, matches)},
+                 %{"ref" => ref},
+                 false
+               )
+
+      assert {:ok, "灯灯", _} = AuthorSelection.select(text, selector, [])
+    end
+
+    assert %{truncated: true, matches: many} =
+             VerbatimSource.matches("S1", String.duplicate("灯", 20), "灯")
+
+    assert map_size(many) == 12
+  end
+
   test "materialize exact distinct chapter spans including CRLF, whitespace and the original last line" do
     text = "请登记两章\r\n  第一章正文🙂  \r\n\r\n第二章正文。\r\n末行 "
     {unsupplied, selected} = request([author(text)])

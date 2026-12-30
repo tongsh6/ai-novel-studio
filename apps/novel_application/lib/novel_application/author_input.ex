@@ -46,19 +46,35 @@ defmodule NovelApplication.AuthorInput do
         },
         "author_input:" <> turn = ref
       ) do
-    with {:ok, source} <- supplied_author_source(request, ref),
-         %{content: %{"text" => committed}} = row <-
-           InteractionRepo.author_submission({work, session}, turn),
-         true <- source.text == committed || {:error, :author_source_changed},
-         :ok <- registration(row.content) do
-      {:ok, source, row}
-    else
-      {:error, _} = e -> e
-      _ -> {:error, :author_source_required}
+    with {:ok, source} <- supplied_author_source(request, ref) do
+      verify_committed(source, InteractionRepo.author_submission({work, session}, turn))
     end
   end
 
   def committed(_, _), do: {:error, :author_source_required}
+
+  @doc "Batch verified original author inputs selected in the actual request."
+  def committed_sources(%RequestIR{run: %{work_id: work, session_id: session}} = request) do
+    sources = supplied_sources(request)
+    turns = for {"author_input:" <> turn, _} <- sources, do: turn
+    rows = InteractionRepo.author_submissions({work, session}, turns)
+
+    for {"author_input:" <> turn = ref, source} <- sources,
+        {:ok, verified, row} <- [verify_committed(source, Map.get(rows, turn))],
+        into: %{},
+        do: {ref, {verified, row}}
+  end
+
+  def committed_sources(_), do: %{}
+
+  defp verify_committed(source, %{content: %{"text" => committed}} = row) do
+    with true <- source.text == committed || {:error, :author_source_changed},
+         :ok <- registration(row.content) do
+      {:ok, source, row}
+    end
+  end
+
+  defp verify_committed(_, _), do: {:error, :author_source_required}
 
   @doc "Resolve a committed author source that is eligible for an independent current decision."
   def committed_decision(context, ref) do

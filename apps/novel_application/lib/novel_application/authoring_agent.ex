@@ -1015,7 +1015,8 @@ defmodule NovelApplication.AuthoringAgent do
             do: "author_input:" <> state.supplement.turn_id,
             else: state.goal_source_ref
           ),
-        questions: QuestionAnswers.visible(request)
+        questions: QuestionAnswers.visible(request),
+        answer_refs: state.answer_refs
       }
 
       call_provider(ir, scope, token, owner, manuscript)

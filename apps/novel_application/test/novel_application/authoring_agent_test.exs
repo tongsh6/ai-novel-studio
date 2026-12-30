@@ -1624,6 +1624,21 @@ defmodule NovelApplication.AuthoringAgentTest do
           end
 
         "author_input:register" ->
+          catalog = NovelApplication.VerbatimSource.catalog(ir, [])
+          [{instruction, %{input: %{text: ^goal}, key: current}}] = Map.to_list(catalog.requests)
+
+          [{past, _}] =
+            Enum.filter(catalog.sources, fn {_, source} -> source.input.ref == ref end)
+
+          assert {:error, :author_source_required} =
+                   NovelApplication.VerbatimSource.resolve(catalog, instruction, nil)
+
+          assert {:ok, _, %{text: ^goal}, false} =
+                   NovelApplication.VerbatimSource.resolve(catalog, instruction, current)
+
+          assert {:ok, %{input: %{text: ^text}}, %{text: ^goal}, true} =
+                   NovelApplication.VerbatimSource.resolve(catalog, instruction, past)
+
           if "authorized" in ids do
             send(parent, {:accepted, ir})
             {:ok, %{content: "已交给你看。", tool_calls: []}}
@@ -1666,8 +1681,22 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert Enum.any?(
              RequestIR.Observation.visible_observations(ir),
-             &(&1.call_id == "expired" and
-                 &1.content["error_code"] == "registration_request_required")
+             &match?(
+               %{
+                 call_id: "expired",
+                 content: %{
+                   "error_code" => "invalid_tool_arguments",
+                   "errors" => [
+                     %{
+                       "path" => ["registration_request", "source_ref"],
+                       "rule" => "enum",
+                       "expected" => ["author_input:register"]
+                     }
+                   ]
+                 }
+               },
+               &1
+             )
            )
 
     [entry] =
@@ -1801,6 +1830,33 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           true ->
+            catalog = NovelApplication.VerbatimSource.catalog(ir, [])
+
+            [{request_ref, %{key: source_ref, input: %{ref: ^ref, text: ^text}}}] =
+              Map.to_list(catalog.requests)
+
+            assert {:ok, source, %{ref: ^ref}, false} =
+                     NovelApplication.VerbatimSource.resolve(catalog, request_ref, nil)
+
+            assert Map.keys(catalog.sources) == [source_ref]
+
+            [spec] =
+              Enum.filter(RequestIR.Tools.tool_specs(ir), &(&1.name == "register_author_content"))
+
+            assert spec.input_schema["properties"]["author_content_source_ref"]["enum"] == [ref]
+
+            assert spec.input_schema["properties"]["registration_request"]["properties"][
+                     "source_ref"
+                   ]["enum"] == [ref]
+
+            assert source.input.text == text
+
+            assert {:error, :invalid_author_selection} =
+                     NovelApplication.VerbatimSource.selector(source, %{"whole" => true}, false)
+
+            assert {:ok, %{"quote" => ^tags}} =
+                     NovelApplication.VerbatimSource.selector(source, %{"quote" => tags}, false)
+
             [
               %{
                 id: "tag-register",
