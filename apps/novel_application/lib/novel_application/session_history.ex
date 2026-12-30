@@ -210,6 +210,14 @@ defmodule NovelApplication.SessionHistory do
          end),
          do: NovelApplication.CreativeMaterialBasis.choices(request)
 
+    character_bases =
+      if Enum.any?(
+           request.tools,
+           &(&1.name in ["propose_new_character", "propose_existing_character_profile"])
+         ),
+         do: NovelApplication.DeliveryRead.complete_structured_bases(request, "character_seed"),
+         else: %{}
+
     ordinary_prose =
       case Enum.find(request.tools, &match?(%{requires: :prose_target}, &1)) do
         nil ->
@@ -236,8 +244,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: tool} when tool in ["find_characters", "read_character_profile"] ->
           [NovelApplication.CharacterRead.spec(tool, request)]
 
-        %{name: "propose_existing_character_profile"} = spec ->
-          NovelApplication.CharacterProposal.supply(spec, request.run.work_id, material)
+        %{name: tool} = spec
+        when tool in ["propose_new_character", "propose_existing_character_profile"] ->
+          NovelApplication.CharacterProposal.supply(spec, request, material, character_bases)
 
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]

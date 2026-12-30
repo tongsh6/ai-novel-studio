@@ -85,7 +85,7 @@ defmodule NovelPersistence.WorkArchiveRepo do
         end)
   end
 
-  @spec characters(String.t(), String.t() | nil) :: [map()]
+  @spec characters(String.t(), String.t() | [String.t()] | nil) :: [map()]
   def characters(work_id, id \\ nil), do: character_rows(work_id, id, :profile)
 
   defp character_rows(work_id, id, view) do
@@ -317,6 +317,11 @@ defmodule NovelPersistence.WorkArchiveRepo do
   end
 
   defp filter_id(query, nil), do: query
+
+  defp filter_id(query, ids) when is_list(ids) do
+    uuids = for id <- ids, {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
+    where(query, [row], row.id in ^uuids)
+  end
 
   defp filter_id(query, id) do
     case Ecto.UUID.cast(id) do

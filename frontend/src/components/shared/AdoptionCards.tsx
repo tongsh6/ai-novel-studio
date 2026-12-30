@@ -57,9 +57,7 @@ function DeliveryRecord({
         <span>
           {name} · {candidateDecision(entry).header.statusLabel}
         </span>
-        {entry.artifact_type === "prose_fragment" && (
-          <DraftOrigin entry={entry} sources={draftSources} compact />
-        )}
+        {entry.revision_source && <DraftOrigin entry={entry} sources={draftSources} compact />}
         {excerpt && (
           <span className={styles.decisionExcerpt}>{MATERIALS.originalExcerpt(excerpt)}</span>
         )}
@@ -97,11 +95,17 @@ function DraftOrigin({
   const origin = entry.revision_source;
   if (!origin) return null;
   const previous = sources?.get(origin.artifact_ref);
-  const sourceLabel = WORKBENCH.adoptionRevisionSource(
-    previous?.artifact_type === "prose_fragment" ? label(previous, false, sources) : origin.title,
-    origin.source_delivered_at,
-  );
-  if (!previous || compact) return <div className={styles.effect}>{sourceLabel}</div>;
+  const sourceLabel =
+    WORKBENCH.adoptionRevisionSource(
+      previous && (previous.artifact_type === "prose_fragment" || previous.draft_number)
+        ? label(previous, false, sources)
+        : origin.title,
+      origin.source_delivered_at,
+    ) +
+    (origin.version_kind === "submitted_edit" ? WORKBENCH.adoptionRevisionFromSubmittedEdit : "");
+  // 原交付的概要不等于实际选定的结构资料手改版；这里只显示真实来路，完整版本另行阅读。
+  if (!previous || compact || origin.version_kind)
+    return <div className={styles.effect}>{sourceLabel}</div>;
   const text = originalText(previous);
   return (
     <details className={styles.draftOrigin}>
@@ -149,7 +153,7 @@ function AdoptionCard({
       <div className={styles.header}>
         <div className={styles.titleRow}>
           <span className={styles.title}>
-            {isProse && entry.draft_number ? label(entry, false) : entry.title || typeLabel}
+            {entry.draft_number ? label(entry, false) : entry.title || typeLabel}
           </span>
           {entry.title && entry.title !== typeLabel && (
             <span className={styles.typeTag}>{typeLabel}</span>

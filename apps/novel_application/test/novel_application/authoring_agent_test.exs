@@ -442,6 +442,328 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "他过桥。\n她回头。"
   end
 
+  test "同一未采用新人稿沿指定手改版本修订，正式采用一次且不合并独立同名者", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, DataCase, InteractionRepo}
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      if "first-person" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "先看这份人物稿。", tool_calls: []}},
+        else:
+          call.("first-person", "propose_new_character", %{
+            "changes" => %{
+              "name" => "周伯",
+              "role" => "老船工",
+              "summary" => "他总在渡口等人。",
+              "aliases" => %{"add" => ["老周"]}
+            },
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, started} = run_turn(%{work_id: work.id, text: "先拟一个叫周伯的人物，只给我看看。"})
+    scope = {work.id, started.session_id}
+    await_idle(scope)
+    assert started.turn_result["status"] == "completed"
+    assert %{deliveries: [root]} = AdoptionRepository.delivery_history(work.id)
+    ref = "artifact:" <> root["artifact_id"]
+    assert WorkArchiveService.characters(work.id) == []
+
+    # Author-submitted draft edits, not formal adoption or a fabricated latest version.
+    assert {:ok, _} =
+             InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: started.session_id,
+               turn_id: "person-hand",
+               text: "我将简介改成这一句，其他先保留。",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "answer",
+                   "profile_edit" => %{
+                     "artifact_ref" => ref,
+                     "source_turn_ref" => root["source_turn_ref"],
+                     "fields" => %{"summary" => "他在渡口等失散的女儿。"}
+                   }
+                 }
+               }
+             })
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "revise-person" in ids ->
+          {:ok, %{content: "已按这一版只改职业。", tool_calls: []}}
+
+        "read-person-hand" in ids ->
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-person-hand")
+            )
+
+          assert page.content["edit_source"]["author_input_ref"] == "author_input:person-hand"
+          spec = Enum.find(ir.tools, &(&1.name == "propose_new_character"))
+
+          assert page.content["version_ref"] in spec.input_schema["properties"][
+                   "base_delivery_ref"
+                 ]["enum"]
+
+          call.("revise-person", "propose_new_character", %{
+            "base_delivery_ref" => page.content["version_ref"],
+            "changes" => %{"role" => "渡口账房"},
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "find-person-draft" in ids ->
+          call.(
+            "read-person-hand",
+            "read_delivery",
+            structured_version_args(ir, ref, "author_input:person-hand")
+          )
+
+        true ->
+          call.("find-person-draft", "search_deliveries", %{"query" => "周伯"})
+      end
+    end)
+
+    {:ok, revised_turn} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "沿我改过的那份周伯小传，把职业改成渡口账房，其他不动。"
+      })
+
+    await_idle(scope)
+    assert revised_turn.turn_result["status"] == "completed"
+    %{deliveries: entries} = AdoptionRepository.delivery_history(work.id)
+    assert length(entries) == 2
+    child = Enum.find(entries, &(&1["artifact_id"] != root["artifact_id"]))
+    assert child["draft_origin"] == ref
+    assert child["draft_number"] == 2
+    assert child["revision_source"]["artifact_ref"] == ref
+    assert child["revision_source"]["version_kind"] == "submitted_edit"
+    assert child["payload"]["name"] == "周伯"
+    assert child["payload"]["summary"] == "他在渡口等失散的女儿。"
+    assert child["payload"]["role"] == "渡口账房"
+    assert child["payload"]["aliases"] == ["老周"]
+    assert WorkArchiveService.characters(work.id) == []
+    assert {:ok, original} = AdoptionRepository.delivery_original(work.id, root["artifact_id"])
+    assert original["payload"] == root["payload"]
+
+    accept = fn entry ->
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
+    end
+
+    original_action = accept.(original)
+    assert original_action
+
+    competing =
+      for entry <- [original, child],
+          do: %{
+            name: "accept_delivery",
+            arguments: %{"artifact_ref" => "artifact:" <> entry["artifact_id"]},
+            call_id: entry["artifact_id"]
+          }
+
+    assert NovelApplication.DeliveryDecisionTool.conflicting_accepts(work.id, competing, %{}) ==
+             competing
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(child)).()
+
+    assert [%{id: person_id, name: "周伯", summary: "他在渡口等失散的女儿。", role: "渡口账房"}] =
+             WorkArchiveService.characters(work.id)
+
+    assert {:ok, old} = AdoptionRepository.delivery_for_decision(work.id, root["artifact_id"])
+    refute accept.(old)
+    assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discard"))
+
+    assert {:error,
+            {:adoption_action_unavailable,
+             %{"discussion_reason" => "character_creation_target_occupied"}}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, original_action).()
+
+    person_ref = "character:" <> person_id
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "formal-person-draft" in ids ->
+          {:ok, %{content: "先看这份改稿。", tool_calls: []}}
+
+        "read-formal-person" in ids ->
+          call.("formal-person-draft", "propose_existing_character_profile", %{
+            "character_ref" => person_ref,
+            "changes" => %{"role" => "渡口总账房", "aliases" => %{"add" => ["周账房"]}},
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "find-formal-person" in ids ->
+          call.("read-formal-person", "read_character_profile", %{"character_ref" => person_ref})
+
+        true ->
+          call.("find-formal-person", "find_characters", %{"query" => "周伯"})
+      end
+    end)
+
+    {:ok, formal_turn} =
+      run_turn(%{work_id: work.id, session_id: started.session_id, text: "给已入档的周伯改一下身份和别名，先给我看。"})
+
+    await_idle(scope)
+    assert formal_turn.turn_result["status"] == "completed"
+
+    formal_draft =
+      Enum.find(
+        AdoptionRepository.delivery_history(work.id).deliveries,
+        &(&1["source_tool_result_ref"] == "formal-person-draft")
+      )
+
+    formal_ref = "artifact:" <> formal_draft["artifact_id"]
+
+    assert {:ok, _} =
+             InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: started.session_id,
+               turn_id: "formal-hand",
+               text: "我把职业改成掌账人。",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "answer",
+                   "profile_edit" => %{
+                     "artifact_ref" => formal_ref,
+                     "source_turn_ref" => formal_draft["source_turn_ref"],
+                     "fields" => %{"role" => "渡口掌账人"}
+                   }
+                 }
+               }
+             })
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "revise-formal-draft" in ids ->
+          {:ok, %{content: "保留你改的职业，别名已加。", tool_calls: []}}
+
+        "read-formal-draft" in ids ->
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-formal-draft")
+            )
+
+          spec = Enum.find(ir.tools, &(&1.name == "propose_existing_character_profile"))
+
+          assert page.content["version_ref"] in spec.input_schema["properties"][
+                   "base_delivery_ref"
+                 ]["enum"]
+
+          call.("revise-formal-draft", "propose_existing_character_profile", %{
+            "base_delivery_ref" => page.content["version_ref"],
+            "changes" => %{"aliases" => %{"add" => ["周师傅"]}},
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "read-formal-again" in ids ->
+          call.(
+            "read-formal-draft",
+            "read_delivery",
+            structured_version_args(ir, formal_ref, "author_input:formal-hand")
+          )
+
+        "find-formal-again" in ids ->
+          call.("read-formal-again", "read_character_profile", %{"character_ref" => person_ref})
+
+        true ->
+          call.("find-formal-again", "find_characters", %{"query" => "周伯"})
+      end
+    end)
+
+    {:ok, final_formal} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "按我改过的那份，只增加周师傅这个别名，其他不变。"
+      })
+
+    await_idle(scope)
+    assert final_formal.turn_result["status"] == "completed"
+
+    formal_child =
+      Enum.find(
+        AdoptionRepository.delivery_history(work.id).deliveries,
+        &(&1["source_tool_result_ref"] == "revise-formal-draft")
+      )
+
+    assert formal_child["draft_origin"] == formal_ref
+    assert formal_child["payload"]["role"] == "渡口掌账人"
+    assert formal_child["payload"]["aliases"] == ["老周", "周账房", "周师傅"]
+    assert formal_child["payload"]["revision"]["basis"]["ref"] == person_ref
+    assert formal_child["payload"]["revision"]["before"]["role"] == "渡口账房"
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(
+               work.id,
+               started.session_id,
+               accept.(formal_child)
+             ).()
+
+    assert [
+             %{
+               id: ^person_id,
+               summary: "他在渡口等失散的女儿。",
+               role: "渡口掌账人",
+               aliases: ["老周", "周账房", "周师傅"]
+             }
+           ] = WorkArchiveService.characters(work.id)
+
+    assert {:ok, obsolete} =
+             AdoptionRepository.delivery_for_decision(work.id, formal_draft["artifact_id"])
+
+    refute accept.(obsolete)
+
+    Stub.set_handler(fn ir ->
+      if "independent-person" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "另一个同名人物。", tool_calls: []}},
+        else:
+          call.("independent-person", "propose_new_character", %{
+            "changes" => %{"name" => "周伯", "role" => "山中药师"},
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, independent_turn} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "再另设一个也叫周伯的人，是山中药师，不是渡口那位。"
+      })
+
+    await_idle(scope)
+    assert independent_turn.turn_result["status"] == "completed"
+    %{deliveries: all} = AdoptionRepository.delivery_history(work.id)
+    independent = Enum.find(all, &(&1["source_tool_result_ref"] == "independent-person"))
+    refute independent["draft_origin"] == ref
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(independent)).()
+
+    people = WorkArchiveService.characters(work.id)
+    assert Enum.sort(Enum.map(people, & &1.role)) == ["山中药师", "渡口掌账人"]
+    assert Enum.uniq(Enum.map(people, & &1.id)) |> length() == 2
+  end
+
   test "character revision hand edit preserves identity and untouched profile fields", %{
     work: work
   } do

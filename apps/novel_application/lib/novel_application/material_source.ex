@@ -144,24 +144,10 @@ defmodule NovelApplication.MaterialSource do
     end
   end
 
-  def version(work_id, {:structured_delivery, "artifact:" <> id = ref, session, short}) do
-    with {:ok, entry} <- AdoptionRepository.delivery_context(work_id, id),
-         {_hash, choice} <-
-           Enum.find(
-             AdoptionRepository.structured_version_choices(
-               work_id,
-               [session, entry["source_session_id"]],
-               entry
-             ),
-             fn {hash, _} -> NovelApplication.DeliveryRead.version_ref(ref, hash) == short end
-           ),
-         {:ok, %{"pending" => true} = original} <-
-           AdoptionRepository.delivery_original(work_id, id),
-         {:ok, page} <-
-           WorkArchiveService.delivery_detail_page(
-             AdoptionRepository.structured_read_version(original, choice),
-             0
-           ) do
+  def version(work_id, {:structured_delivery, ref, session, short}) do
+    with {:ok, _, _, selected} <-
+           NovelApplication.DeliveryRead.pending_structured_version(work_id, ref, session, short),
+         {:ok, page} <- WorkArchiveService.delivery_detail_page(selected, 0) do
       {:ok, page.source_version}
     else
       _ -> {:error, :candidate_detail_unavailable}

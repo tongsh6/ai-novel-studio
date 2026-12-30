@@ -1,12 +1,13 @@
 defmodule NovelApplication.CharacterProposal do
   @moduledoc "另创新人与已有身份补传/修订的独立交付入口，共用人物资料及正式采用机制。"
-  alias NovelApplication.{CreativeMaterialBasis, QuestionInput}
+  alias NovelApplication.{CreativeMaterialBasis, DeliveryRead, QuestionInput}
+  alias NovelDomain.CandidateVersion
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo, WorkDecisionRepo}
   alias NovelPersistence.Schemas.Character
 
   @new "propose_new_character"
   @existing "propose_existing_character_profile"
-  @common "每次只交一份能让作者单独取舍的稿。只想讨论、查证或整理已有言行时不交提案。只用本书本次提供且仍有效的目标和材料。分清作者已定、书中已写、你的解释和这次新拟的内容，保留限定、否定与留白。用正文作依据先读有关原文。要求逐字保留作者文字时走原文登记。当前未采用人物稿可以回读和沿已有的作者手改选择版本，本工具尚不能沿指定未采用稿交付新版本；不要把沿稿委托当作另创新人或修改正式档案。只看稿就交稿。确需作者决定时才请求确认，已有问题或明确决定不要重复询问。交稿不代表已经入书。根据实际回执说明结果，目标或依据失效就重查，结果未知先查原件，不要重复提交或改换对象。"
+  @common "每次只交一份能让作者单独取舍的稿。只想讨论、查证或整理已有言行时不交提案。只用本书本次提供且仍有效的目标和材料。分清作者已定、书中已写、你的解释和这次新拟的内容，保留限定、否定与留白。用正文作依据先读有关原文。要求逐字保留作者文字时走原文登记。沿指定未采用稿修改时，只有本次实际读全且仍有效的指定版本才会提供 base_delivery_ref，保留原创建意图或已有身份、作者手改及未要求改变的内容；没有可选版本就补读或核原件，不把沿稿请求当成独立新稿。只看稿就交稿。确需作者决定时才请求确认，已有问题或明确决定不要重复询问。交稿不代表已经入书。根据实际回执说明结果，目标或依据失效就重查，结果未知先查原件，不要重复提交或改换对象。"
 
   def spec(@new, can_confirm) do
     proposal_spec(
@@ -36,7 +37,7 @@ defmodule NovelApplication.CharacterProposal do
   defp proposal_spec(name, confirm, props, required, description) do
     %{
       name: name,
-      schema_version: name <> "/v2",
+      schema_version: name <> "/v3",
       description: description <> "\n" <> @common,
       input_schema:
         %{
@@ -55,47 +56,151 @@ defmodule NovelApplication.CharacterProposal do
     }
   end
 
-  # Only current complete profile evidence or current identity decisions qualify.
-  # Directory hits and material numbers alone never grant the right to revise.
-  def supply(spec, work, material) do
-    targets = targets(work, material || %{})
+  # Actual material and exact draft versions are distinct application targets.
+  def supply(spec, request, material, candidates) do
+    tool = spec.name
+    targets = if tool == @existing, do: targets(request.run.work_id, material || %{}), else: %{}
+    bases = draft_bases(tool, candidates, targets)
 
-    if targets == %{} do
-      []
-    else
-      branches =
+    direct =
+      if tool == @new do
+        [%{"properties" => %{"changes" => changes_schema(nil, true)}}]
+      else
         for {ref, target} <- targets do
           %{
+            "required" => ["character_ref"],
             "properties" => %{
               "character_ref" => %{"enum" => [ref]},
               "changes" => changes_schema(target[:old], false)
             }
           }
-          |> then(fn branch ->
-            if target[:person],
-              do: put_in(branch, ["properties", "used_materials"], %{"minItems" => 1}),
-              else: branch
-          end)
+          |> require_identity_material(target)
         end
+      end
 
-      labels =
-        Map.new(targets, fn {ref, target} ->
-          {ref,
-           if(target[:old], do: "修订 " <> target.old.name, else: "首次补传 " <> target.person["name"])}
-        end)
+    labels =
+      Map.new(targets, fn {ref, target} ->
+        {ref,
+         if(target[:old], do: "修订 " <> target.old.name, else: "首次补传 " <> target.person["name"])}
+      end)
 
-      [
-        spec
-        |> put_in([:input_schema, "properties", "character_ref", "enum"], Map.keys(targets))
-        |> update_in(
-          [:input_schema, "properties", "character_ref", "description"],
-          &(&1 <> " 可选人物（数据）" <> Jason.encode!(labels))
-        )
-        |> put_in([:input_schema, "properties", "changes"], common_changes_schema())
-        |> put_in([:input_schema, "anyOf"], branches)
-      ]
+    cond do
+      tool == @new and bases == %{} ->
+        [spec]
+
+      direct == [] and bases == %{} ->
+        []
+
+      true ->
+        schema = spec.input_schema
+        props = schema["properties"]
+
+        props =
+          cond do
+            tool == @new ->
+              props
+
+            targets == %{} ->
+              Map.delete(props, "character_ref")
+
+            true ->
+              Map.update!(props, "character_ref", fn field ->
+                field
+                |> Map.put("enum", Map.keys(targets))
+                |> Map.update!("description", &(&1 <> " 可选人物（数据）" <> Jason.encode!(labels)))
+              end)
+          end
+
+        props = Map.put(props, "changes", common_changes_schema())
+
+        {props, branches} =
+          if bases == %{} do
+            {props, direct}
+          else
+            labels =
+              Map.new(bases, fn {version, base} ->
+                {version,
+                 base.original["title"] <>
+                   " · " <> base.choice.label <> " · " <> base.original["artifact_id"]}
+              end)
+
+            base_field = %{
+              "type" => "string",
+              "enum" => Map.keys(bases),
+              "description" =>
+                "只选作者要沿用的已读完整未采用稿版本，保留原目标、手改及未涉及内容。只参考不填；不再另选人物。可选版本（数据）" <> Jason.encode!(labels)
+            }
+
+            draft_branches =
+              for {version, base} <- bases do
+                %{
+                  "required" => ["base_delivery_ref"],
+                  "not" => %{"required" => ["character_ref"]},
+                  "properties" => %{
+                    "base_delivery_ref" => %{"enum" => [version]},
+                    "changes" => changes_schema(base.values, false)
+                  }
+                }
+                |> require_identity_material(base.target)
+              end
+
+            {Map.put(props, "base_delivery_ref", base_field),
+             Enum.map(direct, &Map.put(&1, "not", %{"required" => ["base_delivery_ref"]})) ++
+               draft_branches}
+          end
+
+        [
+          %{
+            spec
+            | input_schema:
+                schema
+                |> Map.put("properties", props)
+                |> Map.put("required", schema["required"] -- ["character_ref"])
+                |> Map.put("anyOf", branches)
+          }
+        ]
     end
   end
+
+  defp require_identity_material(branch, %{person: _}),
+    do: put_in(branch, ["properties", "used_materials"], %{"minItems" => 1})
+
+  defp require_identity_material(branch, _), do: branch
+
+  defp draft_bases(tool, candidates, targets) do
+    for {version, base} <- candidates,
+        intent = CandidateVersion.character_intent(base.original),
+        {:ok, target} <- [draft_target(tool, intent, targets, base.original)],
+        into: %{} do
+      payload = base.selected["payload"]
+      original_values = if target[:old], do: Character.profile_values(target.old), else: %{}
+
+      values =
+        original_values
+        |> Map.merge(Map.take(payload, Character.profile_keys()))
+        |> Map.new(fn {key, value} -> {String.to_existing_atom(key), value} end)
+
+      {version, Map.merge(base, %{target: target, intent: intent, values: values})}
+    end
+  end
+
+  defp draft_target(@new, {:new, _}, _, _), do: {:ok, %{}}
+
+  defp draft_target(@existing, {:existing, id, :first_profile}, targets, _) do
+    case targets["character:" <> id] do
+      %{person: _} = target -> {:ok, target}
+      _ -> :error
+    end
+  end
+
+  defp draft_target(@existing, {:existing, id, version}, targets, _) do
+    case targets["character:" <> id] do
+      %{old: _, basis: %{"version" => ^version}} = target -> {:ok, target}
+      _ -> :error
+    end
+  end
+
+  defp draft_target(_, _, _, _), do: :error
 
   @doc "业务目标资格由真实完整资料或有效作者取舍建立；普通提案和作者原文稿共用。"
   def targets(work, material) do
@@ -139,6 +244,7 @@ defmodule NovelApplication.CharacterProposal do
       case payload do
         %{"mode" => "revise", "revision" => %{"basis" => %{"ref" => ref}}} -> "修订已有角色 #{ref}"
         %{"profile_for" => %{"ref" => ref}} -> "为已有身份 #{ref} 首次补传"
+        %{"revision_of" => %{"artifact_ref" => ref}} -> "沿未采用人物稿 #{ref} 修订，未建立正式身份"
         _ -> "另创新人物方案，未建立正式身份"
       end
 
@@ -292,7 +398,96 @@ defmodule NovelApplication.CharacterProposal do
     end
   end
 
+  defp prepare_profile(
+         tool,
+         %{"base_delivery_ref" => short, "changes" => changes} = args,
+         materials,
+         context
+       )
+       when map_size(args) == 2 and is_binary(short) do
+    request = context[:actual_request]
+    choices = if request, do: CreativeMaterialBasis.choices(request), else: %{}
+    targets = if tool == @existing, do: targets(context.work_id, choices), else: %{}
+
+    with %{
+           original: original,
+           selected: selected,
+           choice: choice,
+           intent: intent,
+           target: target,
+           values: values,
+           observation_refs: refs
+         } <-
+           Map.get(
+             draft_bases(
+               tool,
+               DeliveryRead.complete_structured_bases(request, "character_seed"),
+               targets
+             ),
+             short
+           ),
+         {:ok, patch} <- patch(changes, values),
+         prior = Map.take(selected["payload"], Character.profile_keys()),
+         merged = Map.merge(prior, patch),
+         true <- merged != prior || {:error, :character_revision_unchanged, "本次修改没有改变指定稿件。"},
+         {:ok, payload} <- draft_payload(intent, target, merged, materials, context),
+         previous when is_list(previous) <- selected["payload"]["material_basis"],
+         inherited =
+           CreativeMaterialBasis.revision(
+             previous,
+             original["source_session_id"],
+             materials,
+             WorkDecisionRepo.withdrawn_dependencies(context.work_id, selected["payload"])
+           ),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, inherited) do
+      revision = %{
+        "artifact_ref" => "artifact:" <> original["artifact_id"],
+        "original_hash" =>
+          CandidateVersion.structured_hash(
+            original["artifact_id"],
+            original["payload"],
+            %{"kind" => "original"},
+            nil
+          ),
+        "base_hash" => choice.hash,
+        "edit_source" => choice.source,
+        "source_session_id" => original["source_session_id"],
+        "source_turn_ref" => original["source_turn_ref"],
+        "source_tool_result_ref" => original["source_tool_result_ref"],
+        "observation_refs" => refs
+      }
+
+      revision =
+        case intent do
+          {:new, root} -> Map.put(revision, "creation_intent_ref", root)
+          _ -> revision
+        end
+
+      {:ok, payload |> Map.put("revision_of", revision) |> Map.put("material_basis", inherited)}
+    else
+      {:error, _, _} = error ->
+        error
+
+      {:error, reason} ->
+        {:error, :creative_material_stale, CreativeMaterialBasis.error_message(reason)}
+
+      _ ->
+        {:error, :candidate_revision_unavailable, "指定人物稿的完整版本、原身份或当前依据未成立。请核原稿及正式资料，不另创新人。"}
+    end
+  end
+
   defp prepare_profile(_, _, _, _), do: invalid()
+
+  defp draft_payload({:new, _}, _, merged, _, _), do: {:ok, Map.put(merged, "mode", "create")}
+
+  defp draft_payload({:existing, id, :first_profile}, _, merged, materials, context) do
+    with {:ok, person} <- first_profile(context.work_id, materials, "character:" <> id) do
+      {:ok, merged |> Map.put("profile_for", person) |> Map.put("mode", "create")}
+    end
+  end
+
+  defp draft_payload({:existing, _, _}, %{old: old, basis: basis}, merged, _, _),
+    do: revision(old, basis, merged)
 
   # 26 already supplies an explicit target verified by the original-author selection
   # contract. Its internal route is not an alternative model-facing tool.

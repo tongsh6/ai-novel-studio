@@ -283,7 +283,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
       keys =
         for %{arguments: %{"artifact_ref" => "artifact:" <> id = ref}} <- distinct,
             {:ok, entry} <- [AdoptionRepository.delivery_for_decision(work, id)],
-            key <- target_keys(entry),
+            key <- target_keys(entry, work),
             do: {key, ref}
 
       refs =
@@ -299,7 +299,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
     end
   end
 
-  defp target_keys(%{"artifact_type" => type, "payload" => payload}) do
+  defp target_keys(%{"artifact_type" => type, "payload" => payload} = entry, work) do
     direct =
       case type do
         "prose_fragment" ->
@@ -315,11 +315,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
           end
 
         "character_seed" ->
-          key(
-            :person,
-            get_in(payload, ["revision", "basis", "ref"]) ||
-              get_in(payload, ["profile_for", "ref"])
-          )
+          key(:person, NovelDomain.CandidateVersion.character_target_id(work, entry))
 
         "world_setting" ->
           key(:rule, get_in(payload, ["replacement", "basis", "ref"]))
@@ -361,7 +357,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
       end)
   end
 
-  defp target_keys(_), do: []
+  defp target_keys(_, _), do: []
   defp key(type, ref) when is_binary(ref), do: [{type, ref}]
   defp key(_, _), do: []
 

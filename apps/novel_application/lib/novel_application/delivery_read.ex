@@ -1,12 +1,66 @@
 defmodule NovelApplication.DeliveryRead do
   @moduledoc "Native exact delivery reading. Only actual supplied locators and same-goal continuations are callable."
-  alias NovelApplication.MaterialPage
+  alias NovelApplication.{ArchiveReadBasis, MaterialPage, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   alias NovelPersistence.AdoptionRepository
 
   @tool "read_delivery"
   @version @tool <> "/v4"
+
+  @doc "按已实际读到的版本引用还原待处置结构稿，不把最新手改当作所指。"
+  def pending_structured_version(work, "artifact:" <> id = ref, session, short) do
+    with {:ok, %{"pending" => true} = original} <- AdoptionRepository.delivery_original(work, id),
+         {_hash, choice} <-
+           Enum.find(
+             AdoptionRepository.structured_version_choices(
+               work,
+               [session, original["source_session_id"]],
+               original
+             ),
+             fn {hash, _} -> version_ref(ref, hash) == short end
+           ) do
+      {:ok, original, choice, AdoptionRepository.structured_read_version(original, choice)}
+    else
+      _ -> {:error, :candidate_detail_unavailable}
+    end
+  end
+
+  @doc "只提供本次确实读全、仍待处置的指定资料原件版本；不另查未读取的稿。"
+  def complete_structured_bases(%RequestIR{supply: %{}, run: run} = request, type) do
+    observations = Observation.usable_observations(request)
+    coverage = ArchiveReadBasis.delivery_refs(observations)
+
+    candidates =
+      for obs <- observations,
+          %{
+            "tool" => @tool,
+            "view" => "content",
+            "material_kind" => "delivery_original",
+            "decision_state" => "pending",
+            "artifact_type" => ^type,
+            "version_ref" => short,
+            "artifact_ref" => ref
+          } <- [obs.content],
+          %{"total" => total} <- [obs.coverage],
+          version = Observation.source_version(obs),
+          refs when is_list(refs) <- [Map.get(coverage, {{ref, short}, version, total})],
+          do: {ref, short, version, total, refs}
+
+    for {ref, short, version, total, refs} <- Enum.uniq(candidates),
+        {:ok, original, choice, selected} <- [
+          pending_structured_version(run.work_id, ref, run.session_id, short)
+        ],
+        Enum.any?(original["eligible_effects"], &(&1["action_type"] == "accept")),
+        {:ok, page} <- [WorkArchiveService.delivery_detail_page(selected, 0)],
+        page.source_version == version and page.total == total,
+        into: %{},
+        do:
+          {short,
+           %{original: original, choice: choice, selected: selected, observation_refs: refs}}
+  end
+
+  def complete_structured_bases(_, _), do: %{}
 
   def template,
     do: %{

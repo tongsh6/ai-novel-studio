@@ -32,7 +32,19 @@ defmodule NovelDomain.CandidateLineage do
         entry
 
       parent ->
-        Map.put(entry, "revision_source", Version.description(family.versions[parent]))
+        source = Version.description(family.versions[parent])
+
+        source =
+          case version do
+            %{kind: :character_profile, revision: %{"edit_source" => %{"kind" => kind}}}
+            when kind in ["original", "submitted_edit"] ->
+              Map.put(source, "version_kind", kind)
+
+            _ ->
+              source
+          end
+
+        Map.put(entry, "revision_source", source)
     end
   end
 
@@ -44,7 +56,10 @@ defmodule NovelDomain.CandidateLineage do
         ref = Version.reference(entry["artifact_id"])
 
         match?(%Version{kind: :prose, text: text} when is_binary(text), versions[ref]) or
-          match?(%Version{kind: :volume_plan}, versions[ref])
+          match?(
+            %Version{kind: kind} when kind in [:volume_plan, :character_profile],
+            versions[ref]
+          )
       end)
       |> Enum.group_by(
         &draft_origin(

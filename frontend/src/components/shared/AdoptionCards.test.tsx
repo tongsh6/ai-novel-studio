@@ -232,6 +232,29 @@ describe("AdoptionCards", () => {
     expect(html).not.toContain(">采纳</button>");
     expect(html).not.toContain("<button");
     expect(markup([old], true)).not.toContain("<button");
+    const revised = AdoptionInboxEntrySchema.parse({
+      ...old,
+      artifact_id: "art-person-revision",
+      draft_origin: "artifact:art-1",
+      draft_number: 2,
+      revision_source: {
+        artifact_ref: "artifact:art-1",
+        title: "阿芦",
+        source_delivered_at: old.source_delivered_at,
+        version_kind: "submitted_edit",
+      },
+      payload: { ...old.payload, summary: "她欠故乡一条命。" },
+    });
+    const source = renderToStaticMarkup(
+      createElement(AdoptionCards, {
+        entries: [revised],
+        draftSources: new Map([["artifact:art-1", old]]),
+      }),
+    );
+    expect(source).toContain("阿芦 · 第2稿");
+    expect(source).toContain("沿作者已提交手改版");
+    expect(source).toContain("她欠故乡一条命。");
+    expect(source).not.toContain("她还欠着一条命。");
   });
 
   it("正文版本变化时保留原稿和重议入口，撤下原来的写入承诺", () => {

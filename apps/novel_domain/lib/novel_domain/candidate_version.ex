@@ -39,7 +39,11 @@ defmodule NovelDomain.CandidateVersion do
 
   def from_entry(entry) do
     source = source(entry)
-    {kind, text, target, revision} = content(entry["artifact_type"], entry["payload"] || %{})
+
+    {kind, text, target, revision} =
+      if entry["artifact_type"] == "character_seed",
+        do: character_content(entry),
+        else: content(entry["artifact_type"], entry["payload"] || %{})
 
     %__MODULE__{
       source: source,
@@ -51,6 +55,52 @@ defmodule NovelDomain.CandidateVersion do
       target: target,
       revision: revision
     }
+  end
+
+  @doc "结构交付原件与真实选定手改使用同一版本算法。"
+  def structured_hash(id, payload, source, edit) do
+    ProseCandidate.body_hash(
+      :erlang.term_to_binary({id, source, payload, edit}, [:deterministic])
+    )
+  end
+
+  @doc "独立新人以实际交付根为创建意图，已有身份仍使用原人物及正式版本。"
+  def character_intent(%{"artifact_id" => id, "payload" => payload}) do
+    case payload do
+      %{
+        "mode" => "revise",
+        "revision" => %{"basis" => %{"ref" => "character:" <> person, "version" => version}}
+      } ->
+        {:existing, person, version}
+
+      %{"mode" => "create", "profile_for" => %{"ref" => "character:" <> person}} ->
+        {:existing, person, :first_profile}
+
+      %{"mode" => "create"} when not is_map_key(payload, "profile_for") ->
+        {:new, get_in(payload, ["revision_of", "creation_intent_ref"]) || reference(id)}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "仅供应用事务和互斥资格。独立新人未正式采用时不供应此派生人物编号。"
+  def character_target_id(work, entry) do
+    case character_intent(entry) do
+      {:existing, id, _} -> id
+      {:new, root} -> NovelFoundation.ID.derived_uuid({:character_creation_intent, work, root})
+      _ -> nil
+    end
+  end
+
+  defp character_content(entry) do
+    payload = entry["payload"] || %{}
+    hash = structured_hash(entry["artifact_id"], payload, %{"kind" => "original"}, nil)
+
+    case character_intent(entry) do
+      nil -> {:unreadable, nil, nil, nil}
+      intent -> {:character_profile, nil, {intent, hash}, payload["revision_of"]}
+    end
   end
 
   defp content(@prose, payload) do
@@ -87,6 +137,35 @@ defmodule NovelDomain.CandidateVersion do
   end
 
   defp revision(_), do: nil
+
+  def revision_parent(
+        %__MODULE__{
+          kind: :character_profile,
+          target: {intent, _},
+          revision: %{
+            "artifact_ref" => ref,
+            "original_hash" => original_hash,
+            "source_session_id" => session,
+            "source_turn_ref" => turn,
+            "source_tool_result_ref" => call
+          }
+        },
+        versions
+      )
+      when not is_nil(intent) and is_binary(original_hash) do
+    case versions[ref] do
+      %__MODULE__{
+        kind: :character_profile,
+        target: {^intent, ^original_hash},
+        call: ^call,
+        source: %Source{session: ^session, turn: ^turn}
+      } ->
+        ref
+
+      _ ->
+        nil
+    end
+  end
 
   def revision_parent(
         %__MODULE__{

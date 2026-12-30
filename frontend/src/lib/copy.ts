@@ -266,6 +266,7 @@ export const WORKBENCH = {
     deliveredAt
       ? `修订自${title ? `《${title}》` : "原稿"}（${deliveryTime(deliveredAt)} 交付）`
       : "修订自已有原稿（来源交付记录不可回查）",
+  adoptionRevisionFromSubmittedEdit: "（沿作者已提交手改版）",
   adoptionEditAriaLabel: "编辑本稿内容",
   adoptionOccupiedReference: "历史参考 · 交付原件",
   fulfilled: "已有此结果",

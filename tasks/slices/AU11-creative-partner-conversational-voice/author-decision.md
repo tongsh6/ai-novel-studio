@@ -18,6 +18,8 @@
 
 **后续实现边界（沿本任务与 G2 联验，不增独立任务/储存体系）：** 复用 25B 的实际同版完整覆盖、精确已提交手改和当前未处置状态；扩展现有 `CandidateVersion` / `CandidateLineage` 表达资料稿直接来路与业务意图，不按同名或文字相似归组，不给未采用新人伪造正式人物身份；在现有 27A 的目标冲突与正式事务共同保护同一创建意图，旧版本仍可独立读、比较或合法舍弃，选择任一版本正式生效后其余同意图稿不重复创建；已有身份补传/现档修改仍使用既有稳定人物目标与版本，不能换人。原件、手改、旧依据、新变更、真实处置分别核实；先用指定新人两版、一人正式生效后另一版不可再建、与主动另创新同名者的反例对照。仅在该能力实际贯通时打开 `base_delivery_ref`，同一机制将来可承接已定稿的其他资料工具，不为人物另建专属谱系。确切落地方案待按统一交付与采用原约束进一步核定；G1/NEXT 原序不改。
 
+**2026-12-30 · G2 人物资料稿已承接共同版本与采用机制（代码 checkpoint）。** `CandidateVersion.structured_hash` 复用真实原件与提交手改算法，`CandidateVersion` 只对实际人物资料交付及可核实直接前版建立谱系；`ArchiveReadBasis` 共用实际同版完整页覆盖，`DeliveryRead` 复用原 `structured_version_choices`，新工具仅选择真实已读待处置资料版。`CandidateVersion.character_intent/character_target_id` 统一正式版本目标和独立新人创建意图（正式采用才物化人物），`DeliveryDecisionTool.target_keys`、现资格投影和 `AdoptionRepository` 唯一正式事务共用保护，模型侧不接触派生人物编号。已用 G2 新人原稿、作者手改、续改、同族两版互斥、独立同名与现档原身份版本反例验证；`FulfilledProposal` 仍按真实业务字段核对，不把 `revision_of` 元数据当字段；原文登记和原有正文/卷规划版本机制不变。作者所见交付卡真实显示稿号及手改来路，不用旧稿摘要冒称所选手改。详见 [G2](../VS-00G-fact-inventory-run/G2.md)。未将其他资料工具提前接入，不代签全 AU11 或桌面。
+
 <a id="accept-delivery-review"></a>
 
 #### AU11-4 · 27A 正式采用指定稿（2026-12-28 作者确认方案 C，未实施）

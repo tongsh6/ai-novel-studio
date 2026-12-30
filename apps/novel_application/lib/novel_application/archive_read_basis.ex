@@ -125,9 +125,40 @@ defmodule NovelApplication.ArchiveReadBasis do
     end
   end
 
+  @doc "同一真实交付、同一已选版本、完整实际供应才授予沿稿资格。"
+  def delivery_refs(observations) do
+    for {{_, _, total} = key, pages} <- ranges(observations, :delivery),
+        refs = covered_refs(pages, total),
+        is_list(refs),
+        into: %{},
+        do: {key, refs}
+  end
+
+  defp range_target(
+         %{
+           content: %{
+             "tool" => "read_delivery",
+             "view" => "content",
+             "material_kind" => "delivery_original",
+             "artifact_ref" => ref,
+             "version_ref" => short,
+             "facts" => facts
+           }
+         },
+         :delivery
+       )
+       when is_binary(ref) and is_binary(short), do: {{ref, short}, facts}
+
+  defp range_target(
+         %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts} = content},
+         facet
+       ),
+       do: {content["target_ref"], facts}
+
+  defp range_target(_, _), do: nil
+
   defp ranges(observations, facet) do
     for %{
-          content: %{"tool" => "read_archive", "facet" => ^facet, "facts" => facts} = content,
           coverage: %{
             "kind" => "archive_fact_range",
             "offset" => first,
@@ -135,6 +166,7 @@ defmodule NovelApplication.ArchiveReadBasis do
             "total" => total
           }
         } = obs <- observations,
+        {target, facts} <- [range_target(obs, facet)],
         is_integer(first) and is_integer(size) and is_integer(total),
         first >= 0 and size > 0 and first + size <= total,
         is_list(facts) and length(facts) == size,
@@ -145,7 +177,7 @@ defmodule NovelApplication.ArchiveReadBasis do
         reduce: %{} do
       groups ->
         range = {first, first + size, ref, facts}
-        Map.update(groups, {content["target_ref"], version, total}, [range], &[range | &1])
+        Map.update(groups, {target, version, total}, [range], &[range | &1])
     end
   end
 

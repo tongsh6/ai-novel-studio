@@ -62,7 +62,7 @@ defmodule NovelDomain.FulfilledProposal do
         saved,
         current
       ) do
-    proposed = Map.drop(payload, @ignored ++ ~w(mode revision material_basis))
+    proposed = Map.drop(payload, @ignored ++ ~w(mode revision revision_of material_basis))
 
     if Map.keys(proposed) -- @character_fields == [] and fulfilled?(proposed, saved, current) do
       %{"kind" => "character", "character_id" => id, "profile" => proposed}

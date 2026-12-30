@@ -254,9 +254,10 @@ defmodule NovelPersistence.AdoptionRepository do
          do: :ok
   end
 
-  defp qualification(work, %{"artifact_type" => type, "payload" => payload})
+  defp qualification(work, %{"artifact_type" => type, "payload" => payload} = entry)
        when type in ["character_seed", "world_setting"] do
-    CreativeMaterialRepo.verify(work, payload["material_basis"])
+    with :ok <- creation_target_available(work, entry),
+         do: CreativeMaterialRepo.verify(work, payload["material_basis"])
   end
 
   defp qualification(work, %{"artifact_type" => "work_profile"} = entry) do
@@ -629,12 +630,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp structured_original(entry), do: Map.drop(entry, @historical_edits)
 
   defp structured_choice(entry, source, label, edit) do
-    hash =
-      ProseCandidate.body_hash(
-        :erlang.term_to_binary({entry["artifact_id"], source, entry["payload"], edit}, [
-          :deterministic
-        ])
-      )
+    hash = CandidateVersion.structured_hash(entry["artifact_id"], entry["payload"], source, edit)
 
     %{
       hash: hash,
@@ -1688,6 +1684,24 @@ defmodule NovelPersistence.AdoptionRepository do
       else: :ok
   end
 
+  defp creation_target_available(
+         work,
+         %{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}} = entry
+       ) do
+    case CandidateVersion.character_target_id(work, entry) do
+      nil ->
+        {:error, :character_identity_required}
+
+      id ->
+        if WorkArchiveRepo.characters(work, id) == [],
+          do: :ok,
+          else:
+            {:error,
+             {:adoption_action_unavailable,
+              %{"discussion_reason" => "character_creation_target_occupied"}}}
+    end
+  end
+
   defp creation_target_available(_, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
@@ -2033,7 +2047,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
     targets =
       for entry <- offered,
-          target = revision_target(entry),
+          target = revision_target(entry, work_id),
           into: %{},
           do: {entry["artifact_id"], target}
 
@@ -2061,7 +2075,8 @@ defmodule NovelPersistence.AdoptionRepository do
 
     characters =
       if Enum.any?(targets, fn {_, {kind, _, _}} -> kind == "character" end) do
-        Map.new(WorkArchiveRepo.characters(work_id), &{&1.id, &1})
+        ids = for {_, {"character", id, _}} <- targets, do: id
+        Map.new(WorkArchiveRepo.characters(work_id, Enum.uniq(ids)), &{&1.id, &1})
       end
 
     Enum.map(records, fn {row, entry} = record ->
@@ -2076,6 +2091,12 @@ defmodule NovelPersistence.AdoptionRepository do
           current = CreativeMaterialRepo.version("memory", rules[id])
           {row, compare_revision(entry, current, version, "setting_revision_target_changed")}
 
+        {"character", id, :new_person} ->
+          current = CreativeMaterialRepo.version("character", characters[id])
+
+          {row,
+           compare_revision(entry, current, :first_profile, "character_creation_target_occupied")}
+
         {"character", id, version} ->
           current = CreativeMaterialRepo.version("character", characters[id])
           {row, compare_revision(entry, current, version, "character_revision_target_changed")}
@@ -2087,53 +2108,66 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   # 创建稿的空场资格由原占用规则处理。其余正文操作依赖原章版本。
-  defp revision_target(%{
-         "artifact_type" => "prose_fragment",
-         "payload" => %{"mode" => mode, "chapter_id" => id, "base_hash" => version}
-       })
+  defp revision_target(
+         %{
+           "artifact_type" => "prose_fragment",
+           "payload" => %{"mode" => mode, "chapter_id" => id, "base_hash" => version}
+         },
+         _work
+       )
        when mode != "create", do: {"prose", id, version}
 
-  defp revision_target(%{
-         "artifact_type" => "world_setting",
-         "payload" => %{
-           "replacement" => %{
-             "basis" => %{
-               "kind" => "rules",
-               "ref" => "memory:" <> id,
-               "version" => version
+  defp revision_target(
+         %{
+           "artifact_type" => "world_setting",
+           "payload" => %{
+             "replacement" => %{
+               "basis" => %{
+                 "kind" => "rules",
+                 "ref" => "memory:" <> id,
+                 "version" => version
+               }
              }
            }
-         }
-       })
+         },
+         _work
+       )
        when is_binary(version), do: {"memory", id, version}
 
-  defp revision_target(%{
-         "artifact_type" => "character_seed",
-         "payload" => %{"mode" => "create", "profile_for" => %{"ref" => "character:" <> id}}
-       }),
-       do: {"character", id, :first_profile}
+  defp revision_target(
+         %{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}} = entry,
+         work
+       ),
+       do:
+         {"character", CandidateVersion.character_target_id(work, entry),
+          if(match?({:new, _}, CandidateVersion.character_intent(entry)),
+            do: :new_person,
+            else: :first_profile
+          )}
 
-  defp revision_target(%{
-         "artifact_type" => "character_seed",
-         "payload" => %{
-           "origin" => "author_verbatim",
-           "mode" => "revise",
-           "revision" => %{
-             "basis" => %{
-               "kind" => "character",
-               "ref" => "character:" <> id,
-               "version" => version
+  defp revision_target(
+         %{
+           "artifact_type" => "character_seed",
+           "payload" => %{
+             "mode" => "revise",
+             "revision" => %{
+               "basis" => %{
+                 "kind" => "character",
+                 "ref" => "character:" <> id,
+                 "version" => version
+               }
              }
            }
-         }
-       })
+         },
+         _work
+       )
        when is_binary(version), do: {"character", id, version}
 
-  defp revision_target(%{"artifact_type" => "work_profile"} = entry) do
+  defp revision_target(%{"artifact_type" => "work_profile"} = entry, _work) do
     {"profile", "archive:profile", get_in(entry, ["formal_context_basis", "versions", "profile"])}
   end
 
-  defp revision_target(_), do: nil
+  defp revision_target(_, _), do: nil
 
   defp compare_revision(entry, nil, :first_profile, _), do: entry
   defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
@@ -2186,7 +2220,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
         "character_seed" ->
           with :ok <- CreativeMaterialRepo.verify(work.id, payload["material_basis"]) do
-            adopt_character(work, payload, status)
+            adopt_character(work, payload, status, field(artifact, :artifact_id))
           end
 
         "world_setting" ->
@@ -2206,14 +2240,17 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp new_profile(%{"profile_for" => %{"ref" => "character:" <> id}}), do: %Character{id: id}
-  defp new_profile(_), do: %Character{}
+  defp adopt_character(%Work{} = work, %{"mode" => "create"} = payload, status, artifact_id) do
+    id =
+      CandidateVersion.character_target_id(work.id, %{
+        "artifact_id" => artifact_id,
+        "payload" => payload
+      })
 
-  defp adopt_character(%Work{} = work, %{"mode" => "create"} = payload, status) do
     with {:ok, %{"name" => _} = attrs} <-
            Character.profile_patch(Map.take(payload, Character.profile_keys())),
          {:ok, char} <-
-           new_profile(payload)
+           %Character{id: id}
            |> Character.changeset(
              attrs
              |> Map.put_new("aliases", [])
@@ -2236,7 +2273,8 @@ defmodule NovelPersistence.AdoptionRepository do
   defp adopt_character(
          %Work{} = work,
          %{"mode" => "revise", "revision" => %{"basis" => basis, "before" => before}} = payload,
-         status
+         status,
+         _artifact_id
        ) do
     with {:ok, old} <- CreativeMaterialRepo.character_target(work.id, basis),
          {:ok, patch} <- Character.profile_patch(Map.take(payload, Character.profile_keys())),
@@ -2262,7 +2300,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp adopt_character(_, _, _), do: {:error, :character_revision_source_required}
+  defp adopt_character(_, _, _, _), do: {:error, :character_revision_source_required}
 
   defp adopt_world_setting(
          %Work{} = work,

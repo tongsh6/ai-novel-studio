@@ -35,6 +35,7 @@ const DraftSourceSchema = z.object({
   artifact_ref: z.string().min(1),
   title: z.string().optional(),
   source_delivered_at: z.iso.datetime().optional(),
+  version_kind: z.enum(["original", "submitted_edit"]).optional(),
 });
 const AdoptionActionSchema = z.object({
   action_id: z.string().min(1),
