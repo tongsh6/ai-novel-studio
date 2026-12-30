@@ -41,12 +41,11 @@ defmodule NovelApplication.WorkReview do
     if CancellationToken.cancelled?(token), do: {:error, :yield}, else: result
   end
 
-  defp scope(%{kind: :chapter, target: ref}), do: {:chapter, ref}
-  defp scope(job), do: NovelApplication.AuthoringHooks.review_scope(job) || :direct
+  defp scope(job), do: NovelApplication.AuthoringHooks.review_scope(job)
 
   defp process(batch, :direct, _) do
     WorkReviewQueue.finish(batch, fn ->
-      writes = WorkReviewQueue.sources(batch, [:profile, :character])
+      writes = WorkReviewQueue.sources(batch, NovelApplication.AuthoringHooks.kinds(:direct))
       AdoptionRepository.reconcile_fulfilled(batch.work_id, writes)
     end)
   end

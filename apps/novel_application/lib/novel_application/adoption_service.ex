@@ -14,16 +14,14 @@ defmodule NovelApplication.AdoptionService do
            work_id,
            session_id,
            action,
-           NovelApplication.AuthoringHooks.person_job()
+           NovelApplication.AuthoringHooks.registration()
          ) do
       {:ok, receipt} ->
         {changes, receipt} = Map.pop(receipt, :committed_decisions, [])
         review_ready = NovelApplication.AuthoringHooks.publish_committed(work_id, changes)
 
-        if review_ready or
-             (!receipt.duplicate and
-                receipt.action_status in ["adopted", "profile_saved", "corrected"]),
-           do: NovelApplication.ReviewDispatch.wake()
+        {ready, receipt} = Map.pop(receipt, :review_ready, false)
+        if review_ready or ready, do: NovelApplication.ReviewDispatch.wake()
 
         {:ok, receipt |> Map.put(:received, true) |> Map.put_new(:receipt_id, ID.unique("rcpt"))}
 

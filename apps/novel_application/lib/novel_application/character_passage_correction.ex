@@ -94,12 +94,14 @@ defmodule NovelApplication.CharacterPassageCorrection do
     end
   end
 
-  defp decision_sources(request, answers) do
+  defp decision_sources(%RequestIR{run: %{goal: goal}} = request, answers) when is_map(goal) do
     for {ref, {input, row}} <- AuthorInput.committed_sources(request),
         AuthorInput.for_goal?(row.content, request.run, answers, :decision),
         into: %{},
         do: {ref, {input, row}}
   end
+
+  defp decision_sources(_, _), do: %{}
 
   defp object(fields, required),
     do: %{

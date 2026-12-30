@@ -27,16 +27,16 @@ defmodule NovelPersistence.DataCase do
 
   # A fixture supplies an actual delivery and explicit author input.
   # Its decision uses the same source-bound transaction as the main conversation.
-  def adopt_fixture(work_id, artifact) do
+  def adopt_fixture(work_id, artifact, hooks \\ %{}) do
     {row, action} = propose_fixture(work_id, artifact)
-    decide = delivery_decision_fixture(work_id, row.session_id, action)
+    decide = delivery_decision_fixture(work_id, row.session_id, action, nil, hooks)
 
     with {:ok, %{"action_status" => "adopted", "effect" => effect}} <- decide.(),
          do: {:ok, effect}
   end
 
   # 重试复用同一条作者输入，和真实的决定事务一致。正文手改仍引用准确原件与版本。
-  def delivery_decision_fixture(work, session, action, edit \\ nil) do
+  def delivery_decision_fixture(work, session, action, edit \\ nil, hooks \\ %{}) do
     id = action["target_ref"]
     turn = action["source_turn_ref"]
     input = ID.unique("turn")
@@ -71,7 +71,8 @@ defmodule NovelPersistence.DataCase do
         {turn, nil},
         type,
         quote,
-        hash
+        hash,
+        hooks
       )
     end
   end

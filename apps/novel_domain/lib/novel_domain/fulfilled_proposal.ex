@@ -7,23 +7,32 @@ defmodule NovelDomain.FulfilledProposal do
   @character_fields ~w(role narrative_role name aliases)
 
   def change(%{"material_kind" => @edit, "after" => fields, "before" => before}) do
-    changed = Map.reject(fields, fn {key, v} -> before[key] == v end)
-    {:profile, changed}
+    changed(:profile, Map.take(fields, WorkProfile.keys()), before)
   end
 
-  def change(%{"adopted_effect" => %{"kind" => "work_profile", "profile" => values}}),
-    do: {:profile, values}
+  def change(%{
+        "adopted_effect" => %{
+          "kind" => "work_profile",
+          "changes" => %{"before" => before, "after" => after_values}
+        }
+      }),
+      do: changed(:profile, after_values, before)
 
   def change(%{
         "adopted_effect" => %{
           "kind" => "character",
           "character_id" => id,
-          "changes" => %{"after" => values}
+          "changes" => %{"before" => before, "after" => values}
         }
       }),
-      do: {{:character, id}, values}
+      do: changed({:character, id}, Map.take(values, @character_fields), before)
 
   def change(_), do: nil
+
+  defp changed(object, fields, before) do
+    values = Map.reject(fields, fn {key, value} -> before[key] == value end)
+    if map_size(values) > 0, do: {object, values}
+  end
 
   def match(
         %{

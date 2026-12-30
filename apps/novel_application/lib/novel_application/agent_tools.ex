@@ -726,9 +726,6 @@ defmodule NovelApplication.AgentTools do
                  )
                ) do
             {:ok, receipt} ->
-              if receipt["action_status"] == "adopted" and not receipt["duplicate"],
-                do: NovelApplication.ReviewDispatch.wake()
-
               %{
                 author_effect_committed:
                   receipt["action_status"] in ["adopted", "discarded"] and

@@ -252,16 +252,7 @@ defmodule NovelApplication.ReadingProjectionService do
   end
 
   @doc "Current supplied chapter material version, shared by reads and creation qualification."
-  def material_version(chapter) do
-    material =
-      {chapter.base_hash, chapter.seq, Map.get(chapter, :chapter_seq_complete),
-       Map.get(chapter, :slot_ref), Map.get(chapter, :volume_ref),
-       Map.get(chapter, :scene_positions), chapter.title, chapter.summary,
-       Map.get(chapter, :design_presence), Enum.map(chapter.scenes, &{&1.id, &1.seq})}
-
-    :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
-    |> Base.encode16(case: :lower)
-  end
+  defdelegate material_version(chapter), to: NovelDomain.ProseRevision
 
   @spec accepted_chapter_prose(String.t(), String.t() | pos_integer()) :: String.t()
   def accepted_chapter_prose(work_id, ref),

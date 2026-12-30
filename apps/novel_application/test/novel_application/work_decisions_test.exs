@@ -775,19 +775,23 @@ defmodule NovelApplication.WorkDecisionsTest do
   test "作者采纳了同一人物的职业改动，另一份只改职业的稿子随之完成。保留同名者、暂缓及另写小传的稿子", %{work: work} do
     alias NovelPersistence.{AdoptionRepository, WorkReviewQueue}
     alias NovelApplication.WorkReview
-    import NovelPersistence.DataCase, only: [adopt_fixture: 2]
+    import NovelPersistence.DataCase, only: [adopt_fixture: 3]
 
     for text <- ["留在渡口。", "去了府城。"] do
       assert {:ok, _} =
-               adopt_fixture(work, %{
-                 artifact_type: "character_seed",
-                 payload: %{
-                   "name" => "沈砚",
-                   "summary" => text,
-                   "mode" => "create",
-                   "material_basis" => []
-                 }
-               })
+               adopt_fixture(
+                 work,
+                 %{
+                   artifact_type: "character_seed",
+                   payload: %{
+                     "name" => "沈砚",
+                     "summary" => text,
+                     "mode" => "create",
+                     "material_basis" => []
+                   }
+                 },
+                 NovelApplication.AuthoringHooks.registration()
+               )
     end
 
     [one, other] = WorkArchiveService.characters(work)
@@ -851,7 +855,13 @@ defmodule NovelApplication.WorkDecisionsTest do
       command = Enum.find(entry["eligible_effects"], &(&1["action_type"] == type))
 
       assert {:ok, _} =
-               NovelPersistence.DataCase.delivery_decision_fixture(work, session, command).()
+               NovelPersistence.DataCase.delivery_decision_fixture(
+                 work,
+                 session,
+                 command,
+                 nil,
+                 NovelApplication.AuthoringHooks.registration()
+               ).()
     end
 
     exact = draft.(one, %{}, "exact")
@@ -859,11 +869,10 @@ defmodule NovelApplication.WorkDecisionsTest do
     mixed = draft.(one, %{"summary" => "他扔掉了旧信。"}, "mixed")
     saved = draft.(one, %{}, "saved")
     action.(saved, "accept")
-    first = WorkReviewQueue.claim()
-    second = WorkReviewQueue.claim()
-    refute hd(first.jobs).target == hd(second.jobs).target
+    assert %{jobs: [%{target: target}]} = first = WorkReviewQueue.claim()
+    assert target == "character:" <> one.id
+    refute WorkReviewQueue.claim()
     assert {:ok, _} = WorkReview.run(first)
-    assert {:ok, _} = WorkReview.run(second)
     inbox = AdoptionRepository.delivery_history(work)
 
     assert Enum.sort(

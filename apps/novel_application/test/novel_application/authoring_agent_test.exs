@@ -15,7 +15,7 @@ defmodule NovelApplication.AuthoringAgentTest do
   alias NovelPersistence.{AuthoringSessionLog, Repo}
 
   import NovelPersistence.DataCase,
-    only: [adopt_fixture: 2, initial_prose_fixture: 3, initial_prose_args: 3]
+    only: [initial_prose_fixture: 3, initial_prose_args: 3]
 
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
@@ -33,6 +33,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, _} = AuthoringAgent.subscribe(work.id)
     %{work: work}
   end
+
+  defp adopt_fixture(work, artifact),
+    do:
+      NovelPersistence.DataCase.adopt_fixture(
+        work,
+        artifact,
+        NovelApplication.AuthoringHooks.registration()
+      )
 
   test "single character delivery opens one real question and applies the edited profile exactly once",
        %{work: work} do
@@ -1035,7 +1043,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkArchiveRepo}
     original = "渡口每逢月末停船。"
     base = %{"category" => "world_rule", "content" => original, "material_basis" => []}
-    assert {:ok, _} = adopt_fixture(work.id, %{artifact_type: "world_setting", payload: base})
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{artifact_type: "world_setting", payload: base})
+
     [anchor] = WorkArchiveRepo.rules(work.id)
 
     basis = %{
@@ -1050,7 +1061,10 @@ defmodule NovelApplication.AuthoringAgentTest do
       revised = Map.merge(base, %{"content" => "渡口每逢月末照常开船。", "replacement" => replacement})
 
       assert {:ok, _} =
-               adopt_fixture(work.id, %{artifact_type: "world_setting", payload: revised})
+               adopt_fixture(work.id, %{
+                 artifact_type: "world_setting",
+                 payload: revised
+               })
     end
 
     Stub.set_handler(fn ir ->
@@ -5827,7 +5841,10 @@ defmodule NovelApplication.AuthoringAgentTest do
   defp assert_ordinary_design_edit(work, mode) do
     alias NovelApplication.AgentTools
     alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
-    assert {:ok, _} = adopt_fixture(work.id, initial_prose_fixture(work.id, "正式第一章", "桥下红灯未灭。"))
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "正式第一章", "桥下红灯未灭。"))
+
     directory = ReadingProjectionService.chapter_directory(work.id)
     assert [_] = directory
     assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "桥下红灯未灭。"
@@ -7372,7 +7389,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     # 后增正文不是两份新人资料的写入前置。即使文学上有疑点也不能拦截。
     if path in [:both, :one] do
       body = if path == :both, do: "徐弦说，陈时从来没有进过钟铺。", else: "雨在渡口停了。"
-      assert {:ok, _} = adopt_fixture(work.id, initial_prose_fixture(work.id, "雨过", body))
+
+      assert {:ok, _} =
+               adopt_fixture(work.id, initial_prose_fixture(work.id, "雨过", body))
     end
 
     winner =
@@ -9675,7 +9694,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelApplication.WorkReview
 
     assert {:ok, %{"chapter_id" => id}} =
-             adopt_fixture(work.id, initial_prose_fixture(work.id, "岸", "沈砚走了。\n他把旧信收进口袋。"))
+             adopt_fixture(
+               work.id,
+               initial_prose_fixture(work.id, "岸", "沈砚走了。\n他把旧信收进口袋。")
+             )
 
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
     Queue.resume()
@@ -9795,7 +9817,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
     first = "沈砚收信。"
     last = "柳娘关门。"
-    body = first <> "\n" <> String.duplicate("长街寂静。", 1300) <> "\n" <> last
+    body = first <> "\n阿禾抬头。\n" <> String.duplicate("长街寂静。", 1300) <> "\n" <> last
 
     assert {:ok, %{"chapter_id" => id}} =
              adopt_fixture(work.id, initial_prose_fixture(work.id, "长街", body))
@@ -9816,7 +9838,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
     parent = self()
 
-    Stub.set_handler(fn ir ->
+    review_handler = fn ir ->
       assert %{"chapter_id" => ^id, "segments" => segments, "ref" => material_ref} =
                ReviewAnalysis.supplied_material(ir)
 
@@ -9837,7 +9859,9 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{name: "submit_review", id: "page-submit", arguments: %{"passages" => notes}}
          ]
        }}
-    end)
+    end
+
+    Stub.set_handler(review_handler)
 
     execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
     assert {:ok, :continue} = WorkReview.run(batch, execute)
@@ -9846,6 +9870,45 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert %{basis: %{"next_offset" => 6000}, result: %{"passages" => [%{"quote" => ^first}]}} =
              NovelPersistence.ReviewFindings.for_target(work.id, "chapter:" <> id)
+
+    # A real foreground selection between background pages must not erase
+    # the already committed continuation of the same chapter.
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "cp3-front-select" in ids ->
+            []
+
+          "cp3-front-read" in ids ->
+            [
+              %{
+                name: "record_character_passage",
+                id: "cp3-front-select",
+                arguments: %{
+                  "observation_ref" => "observation:cp3-front-read",
+                  "name" => "阿禾",
+                  "event" => "阿禾抬头。",
+                  "segment_ref" => "t2"
+                }
+              }
+            ]
+
+          true ->
+            [%{read | id: "cp3-front-read"}]
+        end
+
+      {:ok, %{content: if(calls == [], do: "已整理阿禾的动作。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, front} = run_turn(%{work_id: work.id, session_id: fresh.id, text: "帮我整理阿禾刚才的动作。"})
+    await_idle({work.id, front.session_id})
+    assert {:ok, rows} = WorkArchiveService.character_passages(work.id)
+    assert Enum.any?(rows, &(&1["quote"] == "阿禾抬头。"))
+    Stub.set_handler(review_handler)
 
     assert %{jobs: [%{target: "chapter:" <> ^id, attempts: 0}]} = next = Queue.claim()
     assert {:ok, :updated} = WorkReview.run(next, execute)
@@ -9860,6 +9923,120 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert Enum.map(passages, & &1["source_observation"]) == [first_ref, second_ref]
     refute Queue.claim()
     refute_receive {:review_page, _, _}
+  end
+
+  test "旧章读回在正文换版后才提交，不能激活新版补查", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.{ReadingProjectionService, SessionHistory, WorkReview}
+    alias NovelPersistence.{WorkReviewQueue, ReviewFindings}
+    alias NovelFoundation.ID
+
+    assert {:ok, %{"chapter_id" => id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", "阿禾开门。"))
+
+    {:ok, old_session} = NovelApplication.WorkSessionService.create(work.id)
+    args = %{"chapter_id" => id}
+
+    assert {:ok, old, _} =
+             ReadingProjectionService.authoring_chapter_observation(work.id, args, "old-read")
+
+    assert {:ok, base} = ReadingProjectionService.chapter_content(id, work.id)
+
+    # A real read result is produced now; its canonical append is delayed until
+    # after the author has accepted a different, source-bound text.
+    old_scope = %{
+      work_id: work.id,
+      session_id: old_session.id,
+      run_id: ID.unique("run"),
+      parent_turn_ref: ID.unique("turn")
+    }
+
+    old_call =
+      RequestIR.message(:assistant, :model, [
+        RequestIR.tool_call_block("read_chapter", args, "old-read")
+      ])
+
+    assert {:ok, 1} = SessionHistory.persist_messages(old_scope, [old_call], %{status: "running"})
+
+    assert {:ok, replacement} =
+             NovelDomain.ProseCandidate.build(
+               %{
+                 "mode" => "replace_segments",
+                 "chapter_id" => id,
+                 "base_hash" => base.base_hash,
+                 "observation_refs" => ["observation:old-read"],
+                 "items" => [
+                   %{
+                     "item_id" => "item-1",
+                     "operation" => "replace_text",
+                     "target_segment_refs" => ["t1"],
+                     "before" => "阿禾开门。",
+                     "body" => "柳娘关门。"
+                   }
+                 ]
+               },
+               []
+             )
+
+    assert {:ok, %{"chapter_id" => ^id}} =
+             adopt_fixture(work.id, %{
+               artifact_type: "prose_fragment",
+               payload: replacement
+             })
+
+    response =
+      RequestIR.message(:tool, :tool_result, [RequestIR.Observation.block("old-read", old)])
+
+    assert {:ok, 1} =
+             SessionHistory.persist_messages(old_scope, [response], %{status: "completed"})
+
+    refute WorkReviewQueue.claim()
+    assert nil == ReviewFindings.for_target(work.id, "chapter:" <> id)
+
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+
+    Stub.set_handler(fn ir ->
+      calls =
+        if "cp3-new" in RequestIR.call_ids(ir.messages),
+          do: [],
+          else: [%{name: "read_chapter", id: "cp3-new", arguments: args}]
+
+      {:ok, %{content: if(calls == [], do: "我看到了新的一版。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, run} = run_turn(%{work_id: work.id, session_id: fresh.id, text: "看看现在的第一章。"})
+    await_idle({work.id, run.session_id})
+    assert %{jobs: [_, _]} = batch = WorkReviewQueue.claim()
+
+    Stub.set_handler(fn ir ->
+      assert %{"segments" => segments} = NovelApplication.ReviewAnalysis.supplied_material(ir)
+      assert Enum.map_join(segments, & &1["text"]) == "柳娘关门。"
+
+      {:ok,
+       %{
+         content: "",
+         tool_calls: [
+           %{
+             name: "submit_review",
+             id: "cp3-new-note",
+             arguments: %{
+               "passages" => [%{"name" => "柳娘", "event" => "柳娘关门。", "segment_ref" => "t1"}]
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, :updated} =
+             WorkReview.run(
+               batch,
+               &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+             )
+
+    assert {:ok, [%{"name" => "柳娘", "quote" => "柳娘关门。"}]} =
+             WorkArchiveService.character_passages(work.id)
+
+    refute WorkReviewQueue.claim()
   end
 
   test "长章定点经历分页完整后才允许纠正实际引用", %{work: work} do

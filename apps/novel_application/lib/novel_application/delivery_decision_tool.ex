@@ -467,7 +467,8 @@ defmodule NovelApplication.DeliveryDecisionTool do
               binding.origin,
               binding.type,
               binding.source.text,
-              hash
+              hash,
+              NovelApplication.AuthoringHooks.registration()
             )
 
           :question ->
@@ -478,12 +479,16 @@ defmodule NovelApplication.DeliveryDecisionTool do
               id,
               binding.type,
               binding.question,
-              hash
+              hash,
+              NovelApplication.AuthoringHooks.registration()
             )
         end
 
       case result do
         {:ok, receipt} ->
+          {ready, receipt} = Map.pop(receipt, "review_ready", false)
+          if ready and not receipt["duplicate"], do: NovelApplication.ReviewDispatch.wake()
+
           {:ok,
            receipt
            |> Map.delete("target_artifact_ref")

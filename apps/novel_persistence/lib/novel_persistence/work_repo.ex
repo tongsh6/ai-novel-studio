@@ -64,16 +64,16 @@ defmodule NovelPersistence.WorkRepo do
   end
 
   @doc "沿作者操作的即时写事务更新当前资料并记录对应版本。"
-  def edit_profile(%{status: "ACTIVE"} = session, input) do
+  def edit_profile(%{status: "ACTIVE"} = session, input, hooks) do
     with {:ok, edit} <- WorkProfileEdit.prepare(input) do
       case InteractionRepo.profile_submission(session.work_id, session.id, edit.key) do
-        nil -> commit_edit(session, edit)
+        nil -> commit_edit(session, edit, hooks)
         row -> replay_edit(row, edit)
       end
     end
   end
 
-  def edit_profile(_, _), do: {:error, :session_read_only}
+  def edit_profile(_, _, _), do: {:error, :session_read_only}
 
   defp replay_edit(row, edit) do
     if get_in(row.content, ["author_decision", "fingerprint"]) == edit.fingerprint,
@@ -81,7 +81,7 @@ defmodule NovelPersistence.WorkRepo do
       else: {:error, :submission_conflict}
   end
 
-  defp commit_edit(session, edit) do
+  defp commit_edit(session, edit, hooks) do
     query =
       if Map.has_key?(edit.changes, :cover),
         do: select_merge(Work, [w], %{cover: w.cover}),
@@ -93,8 +93,10 @@ defmodule NovelPersistence.WorkRepo do
            work
            |> Work.changeset(edit.changes)
            |> Repo.update(stale_error_field: :revision, log: false),
-         {:ok, row} <- InteractionRepo.record_profile_edit(session, edit, work, updated) do
-      saved(row, false)
+         {:ok, row, ready} <-
+           InteractionRepo.record_profile_edit(session, edit, work, updated, hooks) do
+      {:ok, receipt} = saved(row, false)
+      {:ok, Map.put(receipt, :review_ready, ready)}
     else
       nil -> {:error, :work_not_found}
       {:error, %Ecto.Changeset{}} -> {:error, :invalid_work_profile}

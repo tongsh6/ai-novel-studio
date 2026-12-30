@@ -8,13 +8,14 @@ defmodule NovelPersistence.AuthoringSessionLog do
   alias NovelPersistence.{InteractionRepo, Repo}
   alias NovelPersistence.Schemas.{AuthoringRunSegment, AuthoringSessionMessage, WorkSession}
 
+  @passage_tool NovelDomain.CharacterPassage.tool()
   @message_format_version "authoring-session-message/v2"
   @segment_format_version "authoring-run-segment/v2"
 
   @doc "真实消息、执行段状态及本次作者可见交互在同一短事务中提交。"
-  @spec append_messages(map(), [map()], map(), term(), atom() | nil) ::
+  @spec append_messages(map(), [map()], map(), term(), map()) ::
           {:ok, map()} | {:error, term()}
-  def append_messages(scope, messages, header, interaction \\ nil, person_job \\ nil) do
+  def append_messages(scope, messages, header, interaction \\ nil, hooks \\ %{}) do
     %{work_id: work_id, session_id: session_id, run_id: run_id, parent_turn_ref: parent_turn_ref} =
       scope
 
@@ -85,7 +86,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> written()
           end)
 
-        review_ready = NovelPersistence.WorkReviewQueue.observed(work_id, inserted)
+        review_ready = observed_chapters(work_id, inserted, hooks)
         last_seq = if inserted != [], do: List.last(inserted).sequence, else: nil
 
         case segment do
@@ -125,7 +126,12 @@ defmodule NovelPersistence.AuthoringSessionLog do
               []
 
             {:work_decisions, items} ->
-              NovelPersistence.WorkDecisionRepo.commit!(work_id, session_id, items, person_job)
+              NovelPersistence.WorkDecisionRepo.commit!(
+                work_id,
+                session_id,
+                items,
+                hooks[:person]
+              )
 
             {:author, attrs} ->
               attrs |> InteractionRepo.record_user_message() |> written()
@@ -161,15 +167,71 @@ defmodule NovelPersistence.AuthoringSessionLog do
               []
 
             {:question_resolutions, attrs} ->
-              attrs |> NovelPersistence.AuthorQuestionResolution.commit() |> written()
-              []
+              {_records, ready} =
+                NovelPersistence.AuthorQuestionResolution.commit(attrs, hooks) |> written()
+
+              if ready, do: [:review_ready], else: []
           end)
 
-        %{inserted: length(inserted), committed_decisions: changes, review_ready: review_ready}
+        %{
+          inserted: length(inserted),
+          committed_decisions: Enum.reject(changes, &(&1 == :review_ready)),
+          review_ready: review_ready or :review_ready in changes
+        }
       end,
       mode: :immediate
     )
   end
+
+  # Only actual successful main-creator observations committed in this very
+  # transaction can activate a waiting chapter. A stale tool response cannot
+  # activate a later manuscript version.
+  defp observed_chapters(work, messages, %{chapter: ready, chapter_wait: waiting}) do
+    alias NovelPersistence.{ReadingProjectionRepo, ReviewFindings, WorkReviewQueue}
+
+    results =
+      for %{role: "tool", message: %{"provenance" => "tool_result", "blocks" => blocks}} <-
+            messages,
+          %{"type" => "observation", "status" => status, "content" => content} <- blocks,
+          status in ["ok", "partial", "truncated"] do
+        case content do
+          %{
+            "tool" => "read_chapter",
+            "chapter_id" => id,
+            "reachable" => true,
+            "prose_version" => version
+          } ->
+            with {:ok, %{reachable: true, has_prose: true} = chapter} <-
+                   ReadingProjectionRepo.chapter_content(id, work),
+                 true <- NovelDomain.ProseRevision.material_version(chapter) == version do
+              WorkReviewQueue.activate(work, "chapter:" <> id, waiting, ready)
+            else
+              _ -> false
+            end
+
+          %{"tool" => @passage_tool, "chapter_id" => id, "source_hash" => hash} = note
+          when status == "ok" and not is_map_key(note, "operation") ->
+            target = "chapter:" <> id
+
+            # Existing foreground reuse applies to unstarted work only.
+            # It cannot certify or erase a previously committed partial scan.
+            with {:ok, %{reachable: true, source_hash: ^hash}} <-
+                   ReadingProjectionRepo.chapter_content(id, work),
+                 nil <- ReviewFindings.for_target(work, target) do
+              WorkReviewQueue.discharge_unclaimed(work, target, ready)
+            end
+
+            false
+
+          _ ->
+            false
+        end
+      end
+
+    Enum.any?(results, & &1)
+  end
+
+  defp observed_chapters(_, _, _), do: false
 
   @doc "按原会话回查工具记录及其记录时间，不把回查元数据带入创作请求。"
   @spec fetch_tool_records(String.t(), [String.t()]) :: %{String.t() => [map()]}

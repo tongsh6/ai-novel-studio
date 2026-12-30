@@ -12,13 +12,16 @@ defmodule NovelPersistence.AuthorQuestionResolution do
   @defer WorkDecision.defer_operation()
 
   @doc "Resolve the exact delivered question records inside the owner's existing commit transaction."
-  def commit(%{
-        work_id: work_id,
-        session_id: session_id,
-        run_id: run_id,
-        parent_turn_ref: turn_id,
-        resolutions: resolutions
-      }) do
+  def commit(
+        %{
+          work_id: work_id,
+          session_id: session_id,
+          run_id: run_id,
+          parent_turn_ref: turn_id,
+          resolutions: resolutions
+        },
+        hooks
+      ) do
     by_ref = Map.new(resolutions, &{&1["question_ref"], &1})
 
     rows =
@@ -45,15 +48,21 @@ defmodule NovelPersistence.AuthorQuestionResolution do
          MapSet.new(Map.keys(by_ref)) do
       {:error, :question_changed}
     else
-      Enum.reduce_while(matched, {:ok, []}, fn {row, result, question, resolution},
-                                               {:ok, saved} ->
+      Enum.reduce_while(matched, {:ok, {[], false}}, fn {row, result, question, resolution},
+                                                        {:ok, {saved, ready}} ->
         committed_effect =
           AdoptionRepository.commit_question_effect!(
             work_id,
             session_id,
             question,
-            resolution
+            resolution,
+            hooks
           )
+
+        {effect_ready, committed_effect} =
+          if committed_effect,
+            do: pop_in(committed_effect, ["receipt", "review_ready"]),
+            else: {false, nil}
 
         question =
           if committed_effect,
@@ -75,7 +84,7 @@ defmodule NovelPersistence.AuthorQuestionResolution do
         case row
              |> Ecto.Changeset.change(content: Map.put(row.content, "turn_result", updated))
              |> Repo.update() do
-          {:ok, record} -> {:cont, {:ok, [record | saved]}}
+          {:ok, record} -> {:cont, {:ok, {[record | saved], ready or effect_ready == true}}}
           {:error, reason} -> {:halt, {:error, reason}}
         end
       end)

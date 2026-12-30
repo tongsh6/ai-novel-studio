@@ -65,7 +65,7 @@ defmodule NovelApplication.SessionHistory do
              stripped,
              header,
              interaction,
-             NovelApplication.AuthoringHooks.person_job()
+             NovelApplication.AuthoringHooks.registration()
            ) do
       review_ready =
         NovelApplication.AuthoringHooks.publish_committed(

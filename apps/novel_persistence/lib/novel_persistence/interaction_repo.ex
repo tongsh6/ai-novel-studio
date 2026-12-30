@@ -206,7 +206,8 @@ defmodule NovelPersistence.InteractionRepo do
         action_id,
         action_type,
         status,
-        extra
+        extra,
+        hooks
       ) do
     fact =
       adoption_resolution_fact(
@@ -221,7 +222,17 @@ defmodule NovelPersistence.InteractionRepo do
         "action_type" => action_type
       })
 
-    record_author_decision(work_id, session_id, action_id, "artifact", fact["artifact_ref"], fact)
+    with {:ok, row} <-
+           record_author_decision(
+             work_id,
+             session_id,
+             action_id,
+             "artifact",
+             fact["artifact_ref"],
+             fact
+           ) do
+      {:ok, row, register_work_changes(row, fact, hooks)}
+    end
   end
 
   @doc "The exact committed deterministic action, for idempotent resubmission."
@@ -310,17 +321,20 @@ defmodule NovelPersistence.InteractionRepo do
     )
   end
 
-  def record_profile_edit(session, edit, before, updated) do
+  def record_profile_edit(session, edit, before, updated, hooks) do
     fact = NovelDomain.WorkProfileEdit.record(edit, before, updated)
 
-    record_author_decision(
-      session.work_id,
-      session.id,
-      edit.key,
-      "audit_event",
-      "work:" <> session.work_id,
-      fact
-    )
+    with {:ok, row} <-
+           record_author_decision(
+             session.work_id,
+             session.id,
+             edit.key,
+             "audit_event",
+             "work:" <> session.work_id,
+             fact
+           ) do
+      {:ok, row, register_work_changes(row, fact, hooks)}
+    end
   end
 
   defp record_author_decision(work_id, session_id, action_id, source_type, source_ref, fact) do
@@ -335,7 +349,41 @@ defmodule NovelPersistence.InteractionRepo do
       content: %{"author_decision" => fact}
     })
     |> Repo.insert()
-    |> NovelPersistence.WorkReviewQueue.record()
+  end
+
+  # Original source and invalidation are owned by this transaction, not by the dispatcher.
+  defp register_work_changes(row, fact, hooks) do
+    alias NovelPersistence.{ReviewFindings, WorkReviewQueue}
+
+    case fact["adopted_effect"] do
+      %{"kind" => "character", "character_id" => id} ->
+        ReviewFindings.clear(row.work_id, "character:" <> id)
+
+      %{"kind" => "prose", "chapter_id" => id} ->
+        target = "chapter:" <> id
+        ReviewFindings.clear(row.work_id, target)
+
+        if hooks[:chapter] && hooks[:chapter_wait] do
+          WorkReviewQueue.reset_chapter(row.work_id, target, hooks.chapter, hooks.chapter_wait)
+          WorkReviewQueue.enqueue(row, hooks.chapter_wait, target)
+        end
+
+      _ ->
+        :ok
+    end
+
+    case NovelDomain.FulfilledProposal.change(fact) do
+      {:profile, _} when is_map_key(hooks, :profile) ->
+        WorkReviewQueue.enqueue(row, hooks.profile, "profile")
+        true
+
+      {{:character, id}, _} when is_map_key(hooks, :character) ->
+        WorkReviewQueue.enqueue(row, hooks.character, "character:" <> id)
+        true
+
+      _ ->
+        false
+    end
   end
 
   @resolution_fields ~w(edited_content edited_chapter_title edited_design_fields edited_volume_plan edited_items profile_edit adopted_effect confirmation_ref author_input_ref)

@@ -794,7 +794,7 @@ defmodule NovelPersistence.AdoptionRepository do
        fact["source_tool_result_ref"]}
 
   @doc "正式资产的作者直接操作；稿件取舍或讨论只通过主对话及统一问答。"
-  def decide(work_id, session_id, action, person_job \\ nil)
+  def decide(work_id, session_id, action, hooks \\ %{})
       when is_binary(work_id) and is_binary(session_id) and is_map(action) do
     if field(action, :action_type) in (@decision_actions ++
                                          ["discuss_candidate", "close_candidate"]) do
@@ -802,7 +802,7 @@ defmodule NovelPersistence.AdoptionRepository do
     else
       Repo.transaction(
         fn ->
-          case decide_current(work_id, session_id, action, :standalone, person_job) do
+          case decide_current(work_id, session_id, action, :standalone, hooks) do
             {:ok, receipt} -> receipt
             {:error, reason} -> Repo.rollback(reason)
           end
@@ -812,7 +812,7 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  def commit_question_effect!(work_id, session_id, question, resolution) do
+  def commit_question_effect!(work_id, session_id, question, resolution, hooks) do
     choice = resolution["candidate_ref"]
 
     effect =
@@ -844,7 +844,7 @@ defmodule NovelPersistence.AdoptionRepository do
             submitted["content_edit"] || submitted["outline_edit"] || submitted["profile_edit"]
           )
 
-        commit_bound_answer!(work_id, session_id, action, resolution["submission_id"])
+        commit_bound_answer!(work_id, session_id, action, resolution["submission_id"], hooks)
       else
         _ -> Repo.rollback(:question_changed)
       end
@@ -944,11 +944,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
   defp question_action!(_, _, _), do: Repo.rollback(:question_changed)
 
-  defp commit_bound_answer!(work_id, session_id, effect, submission) do
+  defp commit_bound_answer!(work_id, session_id, effect, submission, hooks) do
     expected =
       if effect["action_type"] in ["accept", "edit_then_accept"], do: "adopted", else: "discarded"
 
-    case decide_current(work_id, session_id, effect, :answer) do
+    case decide_current(work_id, session_id, effect, :answer, hooks) do
       {:ok, %{action_status: ^expected} = receipt} ->
         Map.merge(effect, %{
           "receipt" => InteractionRepo.stringify_keys(receipt),
@@ -1092,7 +1092,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
   # 自然语言决定只引用已收到的版本。工具不能提交替换内容，手改仍走题内修改后确认的动作。
 
-  defp commit_dialogue!(work, session, action, row, hash, entry) do
+  defp commit_dialogue!(work, session, action, row, hash, entry, hooks) do
     id = action["target_ref"]
     type = action["action_type"]
 
@@ -1142,7 +1142,7 @@ defmodule NovelPersistence.AdoptionRepository do
       end
 
     effect = question_action!(work, action, edit)
-    committed = commit_bound_answer!(work, session, effect, row.turn_id)
+    committed = commit_bound_answer!(work, session, effect, row.turn_id, hooks)
     Map.put(committed, "candidate_base_hash", hash)
   end
 
@@ -1241,7 +1241,8 @@ defmodule NovelPersistence.AdoptionRepository do
         origin,
         type,
         quote,
-        hash
+        hash,
+        hooks \\ %{}
       )
       when type in ["accept", "discard"] do
     Repo.transaction(
@@ -1278,7 +1279,8 @@ defmodule NovelPersistence.AdoptionRepository do
                     )
 
                 if is_nil(effect), do: Repo.rollback(:adoption_action_unavailable)
-                committed = commit_dialogue!(work, session, effect, row, hash, offered)
+                committed = commit_dialogue!(work, session, effect, row, hash, offered, hooks)
+                {ready, committed} = pop_in(committed, ["receipt", "review_ready"])
 
                 updated =
                   Map.put(
@@ -1288,7 +1290,10 @@ defmodule NovelPersistence.AdoptionRepository do
                   )
 
                 row |> Ecto.Changeset.change(content: updated) |> Repo.update!()
-                committed["receipt"]
+
+                if ready == true,
+                  do: Map.put(committed["receipt"], "review_ready", true),
+                  else: committed["receipt"]
               else
                 _ -> Repo.rollback(:adoption_action_unavailable)
               end
@@ -1346,7 +1351,8 @@ defmodule NovelPersistence.AdoptionRepository do
         artifact_id,
         type,
         visible_ref,
-        hash
+        hash,
+        hooks \\ %{}
       )
       when type in ["accept", "discard"] do
     Repo.transaction(
@@ -1392,7 +1398,10 @@ defmodule NovelPersistence.AdoptionRepository do
               if is_nil(entry) or not delivery_precedes?(entry, author, type),
                 do: Repo.rollback(:adoption_action_unavailable)
 
-              committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
+              committed =
+                commit_dialogue!(work_id, session_id, effect, author, hash, entry, hooks)
+
+              {ready, committed} = pop_in(committed, ["receipt", "review_ready"])
 
               result =
                 Map.merge(question, %{
@@ -1410,8 +1419,13 @@ defmodule NovelPersistence.AdoptionRepository do
                 end)
 
               case row |> Ecto.Changeset.change(content: content) |> Repo.update() do
-                {:ok, _} -> committed["receipt"]
-                {:error, reason} -> Repo.rollback(reason)
+                {:ok, _} ->
+                  if ready == true,
+                    do: Map.put(committed["receipt"], "review_ready", true),
+                    else: committed["receipt"]
+
+                {:error, reason} ->
+                  Repo.rollback(reason)
               end
 
             _ ->
@@ -1484,22 +1498,26 @@ defmodule NovelPersistence.AdoptionRepository do
     WorkDecisionRepo.current_version?(work_id, question)
   end
 
-  defp decide_current(work_id, session_id, action, origin, person_job \\ nil) do
+  defp decide_current(work_id, session_id, action, origin, hooks) do
     with {:ok, session} <- author_session(work_id, session_id) do
       type = field(action, :action_type)
 
       cond do
         type == NovelDomain.WorkProfileEdit.type() ->
-          NovelPersistence.WorkRepo.edit_profile(session, InteractionRepo.stringify_keys(action))
+          NovelPersistence.WorkRepo.edit_profile(
+            session,
+            InteractionRepo.stringify_keys(action),
+            hooks
+          )
 
         NovelDomain.WorkDecisionAction.supports?(type) ->
-          WorkDecisionRepo.act(session, InteractionRepo.stringify_keys(action), person_job)
+          WorkDecisionRepo.act(session, InteractionRepo.stringify_keys(action), hooks[:person])
 
         type == AuthorActionInput.remove_empty_chapter_type() ->
           correct_empty_chapter(session, InteractionRepo.stringify_keys(action))
 
         origin == :answer ->
-          decide_artifact(work_id, session_id, action)
+          decide_artifact(work_id, session_id, action, hooks)
 
         true ->
           {:error, :unsupported_action_type}
@@ -1571,7 +1589,7 @@ defmodule NovelPersistence.AdoptionRepository do
     }
   end
 
-  defp decide_artifact(work_id, session_id, action) do
+  defp decide_artifact(work_id, session_id, action, hooks) do
     artifact_id = field(action, :target_ref)
     source_turn_ref = field(action, :source_turn_ref)
     action_id = field(action, :action_id)
@@ -1613,7 +1631,8 @@ defmodule NovelPersistence.AdoptionRepository do
             action_type,
             AdoptionStatus.discarded(),
             %{},
-            Map.merge(receipt, %{action_status: "discarded", duplicate: false})
+            Map.merge(receipt, %{action_status: "discarded", duplicate: false}),
+            hooks
           )
 
         true ->
@@ -1634,7 +1653,8 @@ defmodule NovelPersistence.AdoptionRepository do
               action_type,
               status,
               Map.put(extra, "adopted_effect", effect),
-              Map.merge(receipt, %{action_status: "adopted", duplicate: false, effect: effect})
+              Map.merge(receipt, %{action_status: "adopted", duplicate: false, effect: effect}),
+              hooks
             )
           end
       end
@@ -1715,9 +1735,10 @@ defmodule NovelPersistence.AdoptionRepository do
          action_type,
          status,
          extra,
-         receipt
+         receipt,
+         hooks
        ) do
-    with {:ok, decision} <-
+    with {:ok, decision, ready} <-
            InteractionRepo.record_adoption_decision(
              work_id,
              session_id,
@@ -1726,11 +1747,12 @@ defmodule NovelPersistence.AdoptionRepository do
              action_id,
              action_type,
              status,
-             extra
+             extra,
+             hooks
            ) do
       saved = Map.put(receipt, :decision_ref, "interaction:#{decision.id}")
       WorkDecisionRepo.settle_candidate!(work_id, session_id, action_id, saved)
-      {:ok, saved}
+      {:ok, if(ready, do: Map.put(saved, :review_ready, true), else: saved)}
     end
   end
 
@@ -1743,7 +1765,9 @@ defmodule NovelPersistence.AdoptionRepository do
           ],
           do: {object, fields, row}
 
-    if relevant == [], do: [], else: match_changes(work, relevant)
+    relevant
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.flat_map(fn {_object, changes} -> match_changes(work, changes) end)
   end
 
   defp match_changes(work, relevant) do
@@ -1760,7 +1784,10 @@ defmodule NovelPersistence.AdoptionRepository do
           {key, Character.profile_values(character)}
       end)
 
-    for {row, entry} <- delivery_records(work),
+    {object, _, _} = hd(relevant)
+    cutoff = relevant |> Enum.map(fn {_, _, row} -> row.inserted_at end) |> Enum.max(DateTime)
+
+    for {row, entry} <- delivery_records(work, {:fulfillment, object, cutoff}),
         AuthorActionInput.pending_delivery?(entry),
         Enum.any?(entry["eligible_effects"], &(&1["action_type"] == "accept")),
         effect = matched_effect(row, entry, relevant, current),
@@ -1966,6 +1993,31 @@ defmodule NovelPersistence.AdoptionRepository do
         nil ->
           query
 
+        {:fulfillment, :profile, cutoff} ->
+          where(
+            query,
+            [i],
+            i.inserted_at < ^cutoff and
+              fragment(
+                "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.deliveries') WHERE json_extract(value, '$.artifact_type') = 'work_profile')",
+                i.content
+              )
+          )
+
+        {:fulfillment, {:character, id}, cutoff} ->
+          ref = "character:" <> id
+
+          where(
+            query,
+            [i],
+            i.inserted_at < ^cutoff and
+              fragment(
+                "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.deliveries') WHERE json_extract(value, '$.artifact_type') = 'character_seed' AND json_extract(value, '$.payload.mode') = 'revise' AND json_extract(value, '$.payload.revision.basis.ref') = ?)",
+                i.content,
+                ^ref
+              )
+          )
+
         {:artifact, id} ->
           where(
             query,
@@ -1989,6 +2041,7 @@ defmodule NovelPersistence.AdoptionRepository do
     originals =
       for row <- rows,
           entry <- get_in(row.content, ["turn_result", "deliveries"]) || [],
+          delivery_in_scope?(entry, turn_refs),
           do: {row, entry}
 
     refs = Enum.map(originals, fn {_, entry} -> "artifact:#{entry["artifact_id"]}" end)
@@ -2031,6 +2084,16 @@ defmodule NovelPersistence.AdoptionRepository do
     |> Enum.sort_by(fn {_, entry} -> entry["pending"] end)
     |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
   end
+
+  defp delivery_in_scope?(entry, {:fulfillment, :profile, _}),
+    do: entry["artifact_type"] == "work_profile"
+
+  defp delivery_in_scope?(entry, {:fulfillment, {:character, id}, _}) do
+    entry["artifact_type"] == "character_seed" and get_in(entry, ["payload", "mode"]) == "revise" and
+      get_in(entry, ["payload", "revision", "basis", "ref"]) == "character:" <> id
+  end
+
+  defp delivery_in_scope?(_, _), do: true
 
   # Resolve the exact target of an offered write once per archive, including
   # competing drafts from different sessions. A change elsewhere is not proof.
@@ -2392,7 +2455,11 @@ defmodule NovelPersistence.AdoptionRepository do
          kind: :work_profile,
          work_id: updated.id,
          title: updated.title,
-         profile: Map.take(updated, Map.keys(changes))
+         profile: Map.take(updated, Map.keys(changes)),
+         changes: %{
+           before: Map.take(work, Map.keys(changes)),
+           after: Map.take(updated, Map.keys(changes))
+         }
        }}
     end
   end

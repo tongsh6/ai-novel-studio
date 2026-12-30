@@ -598,9 +598,6 @@ defmodule NovelApplication.AuthoringAgent do
       chosen_effects != [] or deferred or
         Enum.any?(replies, &Map.has_key?(&1.question, "later_ref"))
 
-    adopted? =
-      Enum.any?(chosen_effects, &(get_in(&1, ["candidate_effect", "action_type"]) == "accept"))
-
     semantic_reply? =
       Enum.any?(replies, &(&1.action["response_kind"] == "free_text")) or
         QuestionAnswers.interleaved?(replies)
@@ -621,7 +618,6 @@ defmodule NovelApplication.AuthoringAgent do
         case persist_facts(target, messages, effects, wait_reason(target)) do
           {:ok, _} ->
             if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
-            if adopted?, do: NovelApplication.ReviewDispatch.wake()
             broadcast(state.work_id, {:session_facts_changed, state.session_id})
             saved = broadcast_run_state(target)
             {:reply, {:ok, answer_receipt(saved)}, saved}
@@ -643,7 +639,6 @@ defmodule NovelApplication.AuthoringAgent do
              ) do
           {:ok, finished} ->
             if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
-            if adopted?, do: NovelApplication.ReviewDispatch.wake()
             {:stop, :normal, {:ok, answer_receipt(finished)}, finished}
 
           {:error, reason} ->
@@ -651,7 +646,7 @@ defmodule NovelApplication.AuthoringAgent do
         end
 
       true ->
-        resume_answers(state, next, messages, effects, notify, adopted?)
+        resume_answers(state, next, messages, effects, notify)
     end
   end
 
@@ -692,7 +687,7 @@ defmodule NovelApplication.AuthoringAgent do
     |> Map.merge(Map.take(reply.metadata, ~w(submission_id answer_scope)))
   end
 
-  defp resume_answers(state, next, messages, effects, notify, adopted?) do
+  defp resume_answers(state, next, messages, effects, notify) do
     resume? = state.status == "awaiting_author"
     target = if resume?, do: %{next | status: "running", phase: "thinking"}, else: next
 
@@ -700,7 +695,6 @@ defmodule NovelApplication.AuthoringAgent do
       {:ok, _} ->
         broadcast(state.work_id, {:session_facts_changed, state.session_id})
         if notify, do: broadcast(state.work_id, {:work_decisions_changed, state.work_id})
-        if adopted?, do: NovelApplication.ReviewDispatch.wake()
 
         saved =
           if resume? do

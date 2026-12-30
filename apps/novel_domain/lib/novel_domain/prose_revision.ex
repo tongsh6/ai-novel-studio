@@ -435,4 +435,16 @@ defmodule NovelDomain.ProseRevision do
   end
 
   defp field(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
+  @doc "当前章实际正文、位置及结构版本，与读取和后台激活共用。"
+  def material_version(chapter) do
+    material =
+      {chapter.base_hash, chapter.seq, Map.get(chapter, :chapter_seq_complete),
+       Map.get(chapter, :slot_ref), Map.get(chapter, :volume_ref),
+       Map.get(chapter, :scene_positions), chapter.title, chapter.summary,
+       Map.get(chapter, :design_presence), Enum.map(chapter.scenes, &{&1.id, &1.seq})}
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
+    |> Base.encode16(case: :lower)
+  end
 end

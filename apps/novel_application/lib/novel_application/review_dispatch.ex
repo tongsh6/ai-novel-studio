@@ -7,7 +7,6 @@ defmodule NovelApplication.ReviewDispatch do
   alias NovelPersistence.WorkReviewQueue, as: Queue
 
   @merge_ms 800
-  @direct_kinds [:profile, :character]
   defstruct [:timer, running: %{}]
 
   def start_link(_) do
@@ -55,13 +54,14 @@ defmodule NovelApplication.ReviewDispatch do
 
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
-  defp model_kinds, do: [:chapter, AuthoringHooks.person_job()]
+  defp model_kinds, do: AuthoringHooks.kinds(:model)
+  defp direct_kinds, do: AuthoringHooks.kinds(:direct)
 
   # The application may prepare one background item for each conflicting frozen route.
   # Only the transport grants model use. Direct work neither waits for nor owns a model.
   defp take(state) do
     now = System.system_time(:millisecond)
-    state = launch(state, Queue.claim(now, @direct_kinds), nil)
+    state = launch(state, Queue.claim(now, direct_kinds()), nil)
     selection = Gateway.select_route()
 
     state =
@@ -71,8 +71,8 @@ defmodule NovelApplication.ReviewDispatch do
 
     kinds =
       if model_available?(state, selection.resource),
-        do: @direct_kinds ++ model_kinds(),
-        else: @direct_kinds
+        do: direct_kinds() ++ model_kinds(),
+        else: direct_kinds()
 
     case Queue.next_time(now, kinds) do
       nil -> state
