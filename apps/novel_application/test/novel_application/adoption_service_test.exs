@@ -1328,10 +1328,9 @@ defmodule NovelApplication.AdoptionServiceTest do
       if n == 1 do
         call = %{
           id: "late-letter",
-          name: "propose_character",
+          name: "propose_new_character",
           arguments: %{
-            "name" => "阿芦",
-            "summary" => "每天搭船送信。",
+            "changes" => %{"name" => "阿芦", "summary" => "每天搭船送信。"},
             "used_materials" => [],
             "request_confirmation" => false
           }
@@ -1502,10 +1501,9 @@ defmodule NovelApplication.AdoptionServiceTest do
                first_prose_call(work.id, "call-p1", "雨夜", "AI 原稿。"),
                %{
                  id: "call-c1",
-                 name: "propose_character",
+                 name: "propose_new_character",
                  arguments: %{
-                   "name" => "舍弃角色",
-                   "summary" => "不会入库",
+                   "changes" => %{"name" => "舍弃角色", "summary" => "不会入库"},
                    "used_materials" => [],
                    "request_confirmation" => false
                  }
@@ -1610,10 +1608,9 @@ defmodule NovelApplication.AdoptionServiceTest do
              tool_calls: [
                %{
                  id: "candidate-a",
-                 name: "propose_character",
+                 name: "propose_new_character",
                  arguments: %{
-                   "name" => "沈砚",
-                   "summary" => "第一版人物",
+                   "changes" => %{"name" => "沈砚", "summary" => "第一版人物"},
                    "used_materials" => [],
                    "request_confirmation" => false
                  }
@@ -1636,10 +1633,9 @@ defmodule NovelApplication.AdoptionServiceTest do
              tool_calls: [
                %{
                  id: "candidate-b",
-                 name: "propose_character",
+                 name: "propose_new_character",
                  arguments: %{
-                   "name" => "沈砚",
-                   "summary" => "第二版人物",
+                   "changes" => %{"name" => "沈砚", "summary" => "第二版人物"},
                    "used_materials" => [],
                    "request_confirmation" => false
                  }

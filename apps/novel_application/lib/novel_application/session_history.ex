@@ -236,6 +236,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: tool} when tool in ["find_characters", "read_character_profile"] ->
           [NovelApplication.CharacterRead.spec(tool, request)]
 
+        %{name: "propose_existing_character_profile"} = spec ->
+          NovelApplication.CharacterProposal.supply(spec, request.run.work_id, material)
+
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]
 

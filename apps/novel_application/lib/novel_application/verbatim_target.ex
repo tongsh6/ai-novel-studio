@@ -1,9 +1,9 @@
 defmodule NovelApplication.VerbatimTarget do
   @moduledoc "具体原文稿去向复用现有正文、人物、设定、概况的业务资格，不凭作者原句猜目标。"
-  alias NovelApplication.{CreativeMaterialBasis, MaterialPage, ProseInput}
+  alias NovelApplication.{CharacterProposal, CreativeMaterialBasis, MaterialPage, ProseInput}
   alias NovelCommon.RequestIR
-  alias NovelDomain.{ProseCreation, WorkDecisionSubject, WorkProfile, WorldSetting}
-  alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo, WorkDecisionRepo}
+  alias NovelDomain.{ProseCreation, WorkProfile, WorldSetting}
+  alias NovelPersistence.CreativeMaterialRepo
 
   @setting_labels %{
     "world_rule" => "世界规则",
@@ -28,7 +28,7 @@ defmodule NovelApplication.VerbatimTarget do
 
     entries =
       prose(request, ordinary_prose, receipts, target) ++
-        if("propose_character" in tools, do: characters(run.work_id, material), else: []) ++
+        if("propose_new_character" in tools, do: characters(run.work_id, material), else: []) ++
         if("propose_world_setting" in tools, do: settings(run.work_id, material), else: []) ++
         if("propose_work_profile" in tools, do: [profile()], else: [])
 
@@ -91,15 +91,12 @@ defmodule NovelApplication.VerbatimTarget do
         ~w(role summary aliases)
       )
 
+    targets = CharacterProposal.targets(work, materials)
+
     revisions =
-      for %{
-            basis: %{"kind" => "character"} = basis,
-            selection: %{"observation_ref" => _} = selection
-          } <-
-            unique_materials(materials, "character"),
-          {:ok, old} <- [CreativeMaterialRepo.character_target(work, basis)] do
-        # The ordinary revision currently replaces the alias list. Do not offer additive
-        # literal aliases until the old values and their distinct proof can be retained.
+      for {_, %{old: old, selection: selection}} <- targets do
+        # Literal selections still resolve through the separately verified source.
+        # Existing alias additions are not offered until each original value can be preserved.
         option(
           "character_seed",
           %{"revision" => selection},
@@ -109,18 +106,8 @@ defmodule NovelApplication.VerbatimTarget do
         )
       end
 
-    decisions =
-      for {key, %{basis: %{"kind" => kind}, subject_ref: "character:" <> _}} = item <- materials,
-          kind == NovelDomain.WorkDecision.facet(),
-          do: {key, elem(item, 1)}
-
-    people =
-      WorkDecisionRepo.profile_sources(work, Enum.map(decisions, fn {_, item} -> item.basis end))
-
     first =
-      for {ref, person} <- people,
-          WorkArchiveRepo.characters(work, WorkDecisionSubject.character_id(ref)) == [],
-          {key, _} <- [Enum.find(decisions, fn {_, item} -> item.subject_ref == ref end)] do
+      for {ref, %{person: person, material_key: key}} <- targets do
         option(
           "character_seed",
           %{"profile_for" => ref, "name" => person["name"]},

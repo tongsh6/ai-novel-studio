@@ -427,10 +427,9 @@ defmodule NovelApplication.SessionHistoryTest do
 
     proposal =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         %{
-          "name" => "沈砚",
-          "summary" => "第二版",
+          "changes" => %{"name" => "沈砚", "summary" => "第二版"},
           "used_materials" => [],
           "request_confirmation" => false
         },
@@ -440,10 +439,9 @@ defmodule NovelApplication.SessionHistoryTest do
 
     proposal_call =
       RequestIR.tool_call_block(
-        "propose_character",
+        "propose_new_character",
         %{
-          "name" => "沈砚",
-          "summary" => "第二版",
+          "changes" => %{"name" => "沈砚", "summary" => "第二版"},
           "used_materials" => [],
           "request_confirmation" => false
         },
@@ -498,10 +496,9 @@ defmodule NovelApplication.SessionHistoryTest do
 
     result =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         %{
-          "name" => "沈砚",
-          "summary" => "原话：ref 与 UUID",
+          "changes" => %{"name" => "沈砚", "summary" => "原话：ref 与 UUID"},
           "used_materials" => [],
           "request_confirmation" => false
         },
@@ -561,14 +558,13 @@ defmodule NovelApplication.SessionHistoryTest do
     }
 
     args = %{
-      "name" => "沈砚",
-      "summary" => "35岁",
+      "changes" => %{"name" => "沈砚", "summary" => "35岁"},
       "used_materials" => [],
       "request_confirmation" => false
     }
 
     proposal =
-      AgentTools.execute("propose_character", args, "proposal", %{
+      AgentTools.execute("propose_new_character", args, "proposal", %{
         work_id: "work-1",
         turn_id: "turn-a"
       })
@@ -579,7 +575,7 @@ defmodule NovelApplication.SessionHistoryTest do
     {source, messages} =
       history_source(run, "讨论人物", [
         RequestIR.message(:assistant, :model, [
-          RequestIR.tool_call_block("propose_character", args, "proposal")
+          RequestIR.tool_call_block("propose_new_character", args, "proposal")
         ]),
         RequestIR.message(:tool, :tool_result, [
           RequestIR.Observation.block("proposal", proposal.observation)
@@ -1096,8 +1092,7 @@ defmodule NovelApplication.SessionHistoryTest do
     end
 
     args = %{
-      "name" => "新角色",
-      "summary" => "未采纳构想",
+      "changes" => %{"name" => "新角色", "summary" => "未采纳构想"},
       "used_materials" => [],
       "request_confirmation" => false
     }
@@ -1109,7 +1104,7 @@ defmodule NovelApplication.SessionHistoryTest do
       actual_request: actual
     }
 
-    result = AgentTools.execute("propose_character", args, "call-new-character", context)
+    result = AgentTools.execute("propose_new_character", args, "call-new-character", context)
     assert result.observation.status == "ok"
     assert result.artifact["formal_context_basis"] == bound
     refute Map.has_key?(result.artifact, "delivery_status")
@@ -1172,18 +1167,20 @@ defmodule NovelApplication.SessionHistoryTest do
     }
 
     args = %{
-      "name" => "甲",
-      "summary" => "一个尚未确认的构想",
+      "changes" => %{"name" => "甲", "summary" => "一个尚未确认的构想"},
       "used_materials" => [],
       "request_confirmation" => false
     }
 
-    first = AgentTools.execute("propose_character", args, "first-proposal", context)
+    first = AgentTools.execute("propose_new_character", args, "first-proposal", context)
     assert first.observation.content["status"] == "delivered"
     id = first.artifact["artifact_id"]
 
     repeated_context = Map.put(context, :new_artifacts, [first.artifact])
-    repeated = AgentTools.execute("propose_character", args, "repeat-proposal", repeated_context)
+
+    repeated =
+      AgentTools.execute("propose_new_character", args, "repeat-proposal", repeated_context)
+
     assert repeated.artifact == nil
     assert repeated.observation.content["status"] == "proposal_reused"
     assert repeated.observation.content["artifact_id"] == id
@@ -1191,8 +1188,8 @@ defmodule NovelApplication.SessionHistoryTest do
 
     different =
       AgentTools.execute(
-        "propose_character",
-        Map.put(args, "summary", "独立构想"),
+        "propose_new_character",
+        put_in(args, ["changes", "summary"], "独立构想"),
         "different-proposal",
         repeated_context
       )
@@ -1203,7 +1200,7 @@ defmodule NovelApplication.SessionHistoryTest do
     {:ok, no_basis} = RequestIR.Transcript.select_supply(source)
     unavailable = put_in(repeated_context.actual_request, no_basis)
 
-    fresh = AgentTools.execute("propose_character", args, "missing-basis", unavailable)
+    fresh = AgentTools.execute("propose_new_character", args, "missing-basis", unavailable)
     assert fresh.artifact["artifact_id"] != id
     assert fresh.artifact["formal_context_basis"] == nil
 
@@ -1222,14 +1219,14 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert_receive {:repeat_basis_commit, 4, _}
     changed_context = put_in(repeated_context.actual_request, changed_actual)
-    changed = AgentTools.execute("propose_character", args, "changed-basis", changed_context)
+    changed = AgentTools.execute("propose_new_character", args, "changed-basis", changed_context)
     assert changed.artifact["artifact_id"] != id
     assert Map.delete(changed.artifact["formal_context_basis"], "source") == changed_basis
 
     # The actual goal receipt limits persisted reuse to proposals after that author input.
     exchange = [
       RequestIR.message(:assistant, :model, [
-        RequestIR.tool_call_block("propose_character", args, "first-proposal")
+        RequestIR.tool_call_block("propose_new_character", args, "first-proposal")
       ]),
       RequestIR.message(:tool, :tool_result, [
         RequestIR.Observation.block("first-proposal", first.observation)

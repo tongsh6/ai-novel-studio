@@ -40,11 +40,11 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
   test "a single person delivery requests the same confirmation as prose without creating a second artifact" do
     alias NovelApplication.AgentTools
     context = %{work_id: "work", turn_id: "turn"}
-    args = %{"name" => "陈九", "profile_for" => "new", "used_materials" => []}
+    args = %{"changes" => %{"name" => "陈九"}, "used_materials" => []}
 
     direct =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         Map.put(args, "request_confirmation", false),
         "deliver",
         context
@@ -55,7 +55,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert direct.artifact["payload"]["name"] == "陈九"
 
     wanted = Map.merge(args, %{"request_confirmation" => true, "after_answer" => "finish"})
-    result = AgentTools.execute("propose_character", wanted, "confirm", context)
+    result = AgentTools.execute("propose_new_character", wanted, "confirm", context)
     ref = "artifact:" <> result.artifact["artifact_id"]
     assert result.observation.status == "ok"
     assert result.question["material_refs"] == [ref]
@@ -69,13 +69,13 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     refute Map.has_key?(result.artifact["payload"], "request_confirmation")
     refute Map.has_key?(result.artifact["payload"], "after_answer")
 
-    invalid = AgentTools.execute("propose_character", args, "missing-choice", context)
+    invalid = AgentTools.execute("propose_new_character", args, "missing-choice", context)
     assert invalid.artifact == nil
     assert invalid.observation.content["error_code"] == "invalid_delivery_confirmation"
 
     busy =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         wanted,
         "busy",
         Map.put(context, :open_questions, [%{}])
@@ -534,8 +534,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     create =
       AgentTools.execute(
-        "propose_character",
-        %{"name" => "沈砚", "used_materials" => [], "request_confirmation" => false},
+        "propose_new_character",
+        %{
+          "changes" => %{"name" => "沈砚"},
+          "used_materials" => [],
+          "request_confirmation" => false
+        },
         "new",
         context
       )
@@ -548,9 +552,9 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     wrong =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         %{
-          "name" => "沈砚",
+          "changes" => %{"name" => "沈砚"},
           "character_id" => "invented",
           "used_materials" => [],
           "request_confirmation" => false
@@ -563,15 +567,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
     revise =
       AgentTools.execute(
-        "propose_character",
+        "propose_existing_character_profile",
         %{
-          "summary" => "修订",
+          "changes" => %{"summary" => "修订"},
           "request_confirmation" => false,
           "used_materials" => [],
-          "revision" => %{
-            "observation_ref" => "observation:missing",
-            "source_ref" => "character:missing"
-          }
+          "character_ref" => "character:missing"
         },
         "revise",
         context
@@ -583,7 +584,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
   test "all non-prose deliveries share explicit confirmation intent, without leaking it to domain payloads" do
     names =
-      ~w(propose_character propose_world_setting propose_work_profile propose_outline propose_structure)
+      ~w(propose_new_character propose_existing_character_profile propose_world_setting propose_work_profile propose_outline propose_structure)
 
     context = %{work_id: "work", turn_id: "turn"}
 
@@ -685,8 +686,11 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     context = %{work_id: "work", turn_id: "turn"}
 
     for {tool, payload} <- [
-          {"propose_character",
-           %{"name" => "陆远", "summary" => "离乡多年的船匠", "request_confirmation" => false}},
+          {"propose_new_character",
+           %{
+             "changes" => %{"name" => "陆远", "summary" => "离乡多年的船匠"},
+             "request_confirmation" => false
+           }},
           {"propose_world_setting",
            %{
              "title" => "送桨",

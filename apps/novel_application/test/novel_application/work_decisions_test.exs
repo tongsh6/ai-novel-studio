@@ -819,25 +819,15 @@ defmodule NovelApplication.WorkDecisionsTest do
     )
 
     revise = fn who, attrs, id ->
-      target = %{
-        "observation_ref" =>
-          if(who.id == one.id, do: "observation:one-profile", else: "observation:other-profile"),
-        "source_ref" => "character:" <> who.id
-      }
-
       %{
-        name: "propose_character",
+        name: "propose_existing_character_profile",
         id: id,
-        arguments:
-          Map.merge(
-            %{
-              "revision" => target,
-              "used_materials" => [],
-              "role" => "捕快",
-              "request_confirmation" => false
-            },
-            attrs
-          )
+        arguments: %{
+          "character_ref" => "character:" <> who.id,
+          "used_materials" => [],
+          "changes" => Map.merge(%{"role" => "捕快"}, attrs),
+          "request_confirmation" => false
+        }
       }
     end
 
@@ -1212,12 +1202,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     offer = fn ref, summary, key, used ->
       %{
         id: key,
-        name: "propose_character",
+        name: "propose_existing_character_profile",
         arguments: %{
-          "name" => "柳娘子",
-          "summary" => summary,
+          "changes" => %{"name" => "柳娘子", "summary" => summary},
           "request_confirmation" => false,
-          "profile_for" => ref,
+          "character_ref" => ref,
           "used_materials" => used
         }
       }
@@ -2353,11 +2342,10 @@ defmodule NovelApplication.WorkDecisionsTest do
 
           call = %{
             id: "direct-profile",
-            name: "propose_character",
+            name: "propose_existing_character_profile",
             arguments: %{
-              "name" => "阿禾",
-              "summary" => "走村卖药。",
-              "profile_for" => fact["subject"]["ref"],
+              "changes" => %{"summary" => "走村卖药。"},
+              "character_ref" => fact["subject"]["ref"],
               "used_materials" => [key],
               "request_confirmation" => false
             }
@@ -2375,7 +2363,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert_receive {:receipt_basis, ir, selection, key, fact}
     assert map_size(CreativeMaterialBasis.choices(ir)) == 1
 
-    tool = Enum.find(ir.tools, &(&1.name == "propose_character"))
+    tool = Enum.find(ir.tools, &(&1.name == "propose_existing_character_profile"))
     assert get_in(tool, [:input_schema, "properties", "used_materials", "items", "enum"]) == [key]
     assert {:ok, [basis]} = CreativeMaterialBasis.bind(work, ir, [selection])
     assert basis["version"] == fact["revision_ref"]
@@ -2721,16 +2709,13 @@ defmodule NovelApplication.WorkDecisionsTest do
       used = [material_source(ir, "read-for-two", item["decision_ref"])]
 
       for {name, materials} <- [{"沈怀舟", used}, {"周先生", []}] do
-        %{
-          id: "create-" <> name,
-          name: "propose_character",
-          arguments: %{
-            "name" => name,
-            "summary" => "渡口的故人",
-            "used_materials" => materials,
-            "request_confirmation" => false
-          }
+        args = %{
+          "changes" => %{"name" => name, "summary" => "渡口的故人"},
+          "used_materials" => materials,
+          "request_confirmation" => false
         }
+
+        %{id: "create-" <> name, name: "propose_new_character", arguments: args}
       end
     end
 

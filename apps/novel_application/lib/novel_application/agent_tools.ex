@@ -207,7 +207,8 @@ defmodule NovelApplication.AgentTools do
       OutlineTool.spec(can_confirm, state),
       OutlineTool.working_spec(),
       StructureTool.spec(can_confirm_new),
-      CharacterProposal.spec(can_confirm_new),
+      CharacterProposal.spec("propose_new_character", can_confirm_new),
+      CharacterProposal.spec("propose_existing_character_profile", can_confirm_new),
       %{
         name: "propose_world_setting",
         schema_version: "propose_world_setting/v4",
@@ -486,7 +487,7 @@ defmodule NovelApplication.AgentTools do
         true
 
       %{name: name, arguments: %{"request_confirmation" => true}}
-      when name in ~w(propose_prose propose_character propose_world_setting propose_work_profile propose_outline propose_structure) ->
+      when name in ~w(propose_prose propose_new_character propose_existing_character_profile propose_world_setting propose_work_profile propose_outline propose_structure) ->
         true
 
       _ ->
@@ -654,9 +655,9 @@ defmodule NovelApplication.AgentTools do
           exec_propose_structure(input, call_id, context)
         end)
 
-      "propose_character" ->
+      tool when tool in ["propose_new_character", "propose_existing_character_profile"] ->
         with_delivery_confirmation(args, call_id, context, fn input, _mode ->
-          exec_material_proposal("character_seed", input, call_id, context)
+          exec_material_proposal(tool, input, call_id, context)
         end)
 
       "propose_world_setting" ->
@@ -1615,6 +1616,9 @@ defmodule NovelApplication.AgentTools do
                   artifact_type == "prose_fragment" and is_nil(source) ->
                     "正文「#{title}」已交付供作者阅读，尚未写入作品，也未登记确认题。此稿为 artifact:#{artifact_id}。作者能直接阅读这一版，通常无需在聊天重抄。此回执只证明实际交稿，可说明已提交的修改；若要断言合成后某处原文或文意已核对，用 read_delivery 读取本次新原件，不以修改参数或旧稿代替。只有实际稿件位置及操作与本次委托一致时，才说明该项交稿完成；单纯交稿、读稿或继续修改无需追加确认问题。只有当前委托仍明确需要作者决定是否写入时，才用 ask_author 引用此稿，不重交。"
 
+                  artifact_type == "character_seed" ->
+                    CharacterProposal.receipt_text(args, title)
+
                   true ->
                     "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要让作者寻找其它按钮。原件按需回读。"
                 end
@@ -1710,8 +1714,16 @@ defmodule NovelApplication.AgentTools do
            CreativeMaterialBasis.bind_used(context.work_id, context[:actual_request], selected),
          :ok <- CreativeMaterialRepo.verify(context.work_id, materials) do
       case type do
-        "character_seed" -> exec_propose_character(args, call_id, context, source, materials)
-        "world_setting" -> exec_propose_world_setting(args, call_id, context, source, materials)
+        tool
+        when tool in [
+               "propose_new_character",
+               "propose_existing_character_profile",
+               "character_seed"
+             ] ->
+          exec_propose_character(tool, args, call_id, context, source, materials)
+
+        "world_setting" ->
+          exec_propose_world_setting(args, call_id, context, source, materials)
       end
     else
       {:error, reason} ->
@@ -1720,8 +1732,13 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_propose_character(args, call_id, context, source, materials) do
-    case CharacterProposal.prepare(args, materials, context) do
+  defp exec_propose_character(tool, args, call_id, context, source, materials) do
+    proposal =
+      if tool == "character_seed" and source != nil,
+        do: CharacterProposal.prepare_verbatim(args, materials, context),
+        else: CharacterProposal.prepare(tool, args, materials, context)
+
+    case proposal do
       {:ok, payload} -> exec_propose("character_seed", payload, call_id, context, source)
       {:error, code, message} -> error_result(call_id, message, code)
     end

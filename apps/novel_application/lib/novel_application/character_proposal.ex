@@ -1,113 +1,395 @@
 defmodule NovelApplication.CharacterProposal do
-  @moduledoc "区分新人物、给已知人物补第一份小传、修订已有小传。目标来自这次真正读过的资料。"
+  @moduledoc "另创新人与已有身份补传/修订的独立交付入口，共用人物资料及正式采用机制。"
   alias NovelApplication.{CreativeMaterialBasis, QuestionInput}
-  alias NovelPersistence.{CreativeMaterialRepo, WorkDecisionRepo}
+  alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo, WorkDecisionRepo}
   alias NovelPersistence.Schemas.Character
 
-  def spec(can_confirm) do
+  @new "propose_new_character"
+  @existing "propose_existing_character_profile"
+  @common "每次只交一份能让作者单独取舍的稿。只想讨论、查证或整理已有言行时不交提案。只用本书本次提供且仍有效的目标和材料。分清作者已定、书中已写、你的解释和这次新拟的内容，保留限定、否定与留白。用正文作依据先读有关原文。要求逐字保留作者文字时走原文登记。沿指定稿修改时先读准那一版，保留作者手改和未要求改变的内容。只看稿就交稿。确需作者决定时才请求确认，已有问题或明确决定不要重复询问。交稿不代表已经入书。根据实际回执说明结果，目标或依据失效就重查，结果未知先查原件，不要重复提交或改换对象。"
+
+  def spec(@new, can_confirm) do
+    proposal_spec(
+      @new,
+      can_confirm,
+      %{
+        "changes" => changes_schema(nil, true)
+      },
+      ["changes"],
+      "为本书另创一个独立人物，交一份可供作者阅读和继续修改的人物资料稿。让作者看得出这个人有什么特点、为什么值得写。作者要看新人物方案，或当前创作委托确有必要提出一个独立人物时使用。已有身份即使没有小传，也用已有人物资料工具。只需要让一个人在正文里出场，可以直接写戏。找不到旧档、同名没分清或修订失败，都不能据此另创新人。有重名或已有身份的可能时，先查人物和有关出处。确定另一个同名人物时，写出能分辨两人的身份或经历。首稿给出姓名或稳定称呼，只写已有依据或这次真正想提议的部分。可以从一个鲜明细节开始，不补满所有资料。看交付原件、拟用姓名和辨认线索。已经交付新人稿，只表示作者有了这份稿，不能说已建立正式人物、合并身份、确认关系或安排出场。若实际已有这个人的身份，核实后沿原人处理。"
+    )
+  end
+
+  def spec(@existing, can_confirm) do
+    proposal_spec(
+      @existing,
+      can_confirm,
+      %{
+        "character_ref" => text_schema("选本次读准的已有身份，不能用姓名、原文称呼、材料引用或待定稿件代替。"),
+        "changes" => changes_schema(nil, false)
+      },
+      ~w(character_ref changes),
+      "沿用本书已经确认的人物身份，给他补第一份人物资料稿，或交一份对现有长期资料的修改稿。一次只处理这个人。已认准人物，作者想看一版资料，或你在委托中发现值得交付的人物方案时使用。只调整作者说定的事项，按作者决定处理。改正文、改一处言行归属、改变两人关系，各走相应入口。一次受伤、改口或临场反应不自动改写长期人设。先核对人物及当前资料。只有身份、尚无正式档案时，沿用已定身份和姓名，选能指明此人的有效作者取舍作依据。已有正式档案时，即使小传正文为空，也先读全同版资料，核对原值，只交要改的部分。增删别名要核对完整旧名单，改名沿用原人。目标状态或版本不符时重查原对象，不能换人或转为新建。核对回执中的人物、首次补传或修订、实际拟改范围和原件。补传不会另建一个人，改名不会替换身份；已交修改稿不表示旧档、作者取舍或正文已经改变。"
+    )
+  end
+
+  defp proposal_spec(name, confirm, props, required, description) do
     %{
-      name: "propose_character",
-      schema_version: "propose_character/v4",
-      description:
-        "交付人物资料。确认意图按本次实际 request_confirmation 参数声明填写。多份需要逐项确认时先交付，再使用之后实际提供的问答参数。作者仅在主对话表达明确决定或回答当前问题，不需要另行操作。给已有设定的人物首次拟小传时，profile_for 填实际已供应取舍的 subject.ref，在 used_materials 选对应决定的材料短引用。本轮刚记住的决定可直接选，缺少材料时用 read_author_decisions。另创新人时 profile_for 填 new。首次小传和新人均提供 name。修改必须先 read_character_profile 读取完整目标，revision 选择实际 observation_ref 与 character:source_ref，只提交作者要求改变的字段。未提供的字段保持不变；role、summary、narrative_role 的 null 或 aliases 的空数组明确清除对应字段。不能仅凭同名更新、目标不明先查证或问作者；故事中的时间演化不是全局身份修订。逐字登记使用 propose_verbatim_content。依据正文提炼须读取实际原文，摘要、未写入的交付稿不授予正式正文依据。used_materials 只填本次实际采用的材料短引用。",
+      name: name,
+      schema_version: name <> "/v1",
+      description: description <> "\n" <> @common,
       input_schema:
         %{
           "type" => "object",
-          "properties" => %{
-            "profile_for" => %{
-              "type" => "string",
-              "description" =>
-                "首次小传选所采用取舍中的 subject.ref（character:编号，不是材料短引用或决定编号），独立新人填 new。只在尚无小传时使用。"
-            },
-            "revision" =>
-              CreativeMaterialBasis.target_schema("实际 read_character_profile 观察供应的 character:ref"),
-            "name" => %{"type" => "string"},
-            "used_materials" => CreativeMaterialBasis.selection_schema(),
-            "role" => %{"type" => ["string", "null"]},
-            "narrative_role" => %{
-              "enum" => NovelFoundation.Enums.NarrativeRole.values() ++ [nil]
-            },
-            "summary" => %{"type" => ["string", "null"]},
-            "aliases" => %{"type" => "array", "items" => %{"type" => "string"}}
-          },
-          "required" => ["used_materials"],
+          "properties" =>
+            Map.put(props, "used_materials", CreativeMaterialBasis.selection_schema()),
+          "required" => required ++ ["used_materials"],
           "additionalProperties" => false
         }
-        |> QuestionInput.with_confirmation(can_confirm)
+        |> QuestionInput.with_confirmation(confirm)
     }
   end
 
-  def prepare(args, materials, context) do
-    with true <- Map.keys(args) -- (Character.profile_keys() ++ ~w(revision profile_for)) == [],
-         {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),
-         true <- map_size(patch) > 0,
-         {:ok, payload} <- target(args, patch, materials, context) do
-      {:ok, Map.put(payload, "material_basis", materials)}
+  # Only current complete profile evidence or current identity decisions qualify.
+  # Directory hits and material numbers alone never grant the right to revise.
+  def supply(spec, work, material) do
+    targets = targets(work, material || %{})
+
+    if targets == %{} do
+      []
     else
-      {:error, _, _} = error -> error
-      _ -> {:error, :invalid_character_fields, "人物提案字段不符合当前契约，请明确新建或真实来源修订。"}
+      branches =
+        for {ref, target} <- targets do
+          %{
+            "properties" => %{
+              "character_ref" => %{"enum" => [ref]},
+              "changes" => changes_schema(target[:old], false)
+            }
+          }
+          |> then(fn branch ->
+            if target[:person],
+              do: put_in(branch, ["properties", "used_materials"], %{"minItems" => 1}),
+              else: branch
+          end)
+        end
+
+      labels =
+        Map.new(targets, fn {ref, target} ->
+          {ref,
+           if(target[:old], do: "修订 " <> target.old.name, else: "首次补传 " <> target.person["name"])}
+        end)
+
+      [
+        spec
+        |> put_in([:input_schema, "properties", "character_ref", "enum"], Map.keys(targets))
+        |> update_in(
+          [:input_schema, "properties", "character_ref", "description"],
+          &(&1 <> " 可选人物（数据）" <> Jason.encode!(labels))
+        )
+        |> put_in([:input_schema, "properties", "changes"], common_changes_schema())
+        |> put_in([:input_schema, "anyOf"], branches)
+      ]
     end
   end
 
-  defp target(%{"revision" => choice} = args, patch, _, context) do
+  @doc "业务目标资格由真实完整资料或有效作者取舍建立；普通提案和作者原文稿共用。"
+  def targets(work, material) do
+    formal =
+      for {_,
+           %{
+             basis: %{"kind" => "character", "ref" => ref} = basis,
+             selection: %{"observation_ref" => _} = selection
+           }} <- Enum.sort(material),
+          {:ok, old} <- [CreativeMaterialRepo.character_target(work, basis)],
+          into: %{},
+          do: {ref, %{old: old, basis: basis, selection: selection}}
+
+    decisions =
+      for {key, %{basis: %{"kind" => kind}, subject_ref: "character:" <> _}} = item <-
+            Enum.sort(material),
+          kind == NovelDomain.WorkDecision.facet(),
+          do: {key, elem(item, 1)}
+
+    people =
+      WorkDecisionRepo.profile_sources(work, Enum.map(decisions, fn {_, item} -> item.basis end))
+
+    Enum.reduce(people, formal, fn {ref, person}, acc ->
+      if WorkArchiveRepo.characters(work, NovelDomain.WorkDecisionSubject.character_id(ref)) == [] do
+        key =
+          Enum.find_value(decisions, fn {key, item} ->
+            if item.subject_ref == ref and :ok == CreativeMaterialRepo.verify(work, [item.basis]),
+              do: key
+          end)
+
+        if key, do: Map.put(acc, ref, %{person: person, material_key: key}), else: acc
+      else
+        acc
+      end
+    end)
+  end
+
+  @doc "回执来自实际稿件目标与变化字段，不把交付当作已写入。"
+  def receipt_text(payload, title) do
+    intent =
+      case payload do
+        %{"mode" => "revise", "revision" => %{"basis" => %{"ref" => ref}}} -> "修订已有角色 #{ref}"
+        %{"profile_for" => %{"ref" => ref}} -> "为已有身份 #{ref} 首次补传"
+        _ -> "另创新人物方案，未建立正式身份"
+      end
+
+    fields =
+      payload |> Map.take(Character.profile_keys()) |> Map.keys() |> Enum.sort() |> Enum.join("、")
+
+    "「#{title}」#{intent}；拟变更字段：#{fields}。已交稿，尚未写入作品，未登记确认题。只需看稿就停在交付；确需决定时沿实际原件办理。具体旧值与新值按 read_delivery 回读。"
+  end
+
+  defp text_schema(description),
+    do: %{"type" => "string", "minLength" => 1, "description" => description}
+
+  defp common_changes_schema do
+    %{
+      "type" => "object",
+      "minProperties" => 1,
+      "description" => "只交这次要提出或修改的人物资料；未提及的保持不变。"
+    }
+  end
+
+  defp changes_schema(old, new?) do
+    fields = %{
+      "name" => text_schema("姓名或稳定称呼；只在需要改名时改已有姓名。"),
+      "role" => nullable("role", text_schema("人物的身份、职业或长期职责。"), old),
+      "narrative_role" =>
+        nullable("narrative_role", %{"enum" => NovelFoundation.Enums.NarrativeRole.values()}, old),
+      "summary" => nullable("summary", text_schema("拟定的小传全文；沿旧文修改先读全，保留未涉及文字和手改。"), old),
+      "aliases" => alias_schema(old)
+    }
+
+    common_changes_schema()
+    |> Map.merge(%{
+      "properties" => fields,
+      "required" => if(new?, do: ["name"], else: []),
+      "additionalProperties" => false
+    })
+  end
+
+  defp nullable(key, schema, old) do
+    if old && not is_nil(Character.profile_values(old)[key]) do
+      case schema do
+        %{"enum" => values} ->
+          %{schema | "enum" => values ++ [nil]}
+
+        %{"type" => "string"} ->
+          schema
+          |> Map.put("type", ["string", "null"])
+          |> Map.update!("description", &(&1 <> " 只有作者明确要求清除才填 null。"))
+      end
+    else
+      schema
+    end
+  end
+
+  defp alias_schema(old) do
+    items = %{
+      "type" => "array",
+      "minItems" => 1,
+      "uniqueItems" => true,
+      "items" => %{"type" => "string", "minLength" => 1}
+    }
+
+    add = %{"add" => Map.put(items, "description", "只填本次增加的长期别名，未提及的保留。")}
+    old_aliases = if old, do: Character.profile_values(old)["aliases"], else: []
+
+    props =
+      if old_aliases == [],
+        do: add,
+        else:
+          Map.merge(add, %{
+            "remove" => put_in(items, ["items", "enum"], old_aliases),
+            "clear" => %{"enum" => [true], "description" => "作者明确要求清除全部长期别名才用，不与增删并用。"}
+          })
+
+    %{
+      "type" => "object",
+      "minProperties" => 1,
+      "properties" => props,
+      "additionalProperties" => false
+    }
+    |> then(fn schema ->
+      if old_aliases == [],
+        do: schema,
+        else:
+          Map.put(schema, "not", %{
+            "required" => ["clear"],
+            "anyOf" => [%{"required" => ["add"]}, %{"required" => ["remove"]}]
+          })
+    end)
+  end
+
+  def prepare(@new, %{"changes" => changes} = args, materials, _) when map_size(args) == 1 do
+    with {:ok, %{"name" => _} = patch} <- patch(changes, nil) do
+      {:ok, patch |> Map.put("mode", "create") |> Map.put("material_basis", materials)}
+    else
+      _ -> invalid()
+    end
+  end
+
+  def prepare(
+        @existing,
+        %{"character_ref" => ref, "changes" => changes} = args,
+        materials,
+        context
+      )
+      when map_size(args) == 2 and is_binary(ref) do
+    request = context[:actual_request]
+    choices = if request, do: CreativeMaterialBasis.choices(request), else: %{}
+
+    case Map.get(targets(context.work_id, choices), ref) do
+      %{old: old, basis: basis} ->
+        with {:ok, patch} <- patch(changes, old),
+             {:ok, payload} <- revision(old, basis, patch) do
+          {:ok, Map.put(payload, "material_basis", materials)}
+        else
+          {:error, _, _} = error -> error
+          _ -> invalid()
+        end
+
+      %{person: _} ->
+        with {:ok, patch} <- patch(changes, nil),
+             {:ok, person} <- first_profile(context.work_id, materials, ref) do
+          {:ok,
+           patch
+           |> Map.put_new("name", person["name"])
+           |> Map.put("mode", "create")
+           |> Map.put("profile_for", person)
+           |> Map.put("material_basis", materials)}
+        else
+          {:error, _, _} = error -> error
+          _ -> identity_error()
+        end
+
+      _ ->
+        revision_error()
+    end
+  end
+
+  def prepare(_, _, _, _), do: invalid()
+
+  # 26 already supplies an explicit target verified by the original-author selection
+  # contract. Its internal route is not an alternative model-facing tool.
+  def prepare_verbatim(args, materials, context) do
+    with true <- Map.keys(args) -- (Character.profile_keys() ++ ~w(revision profile_for)) == [],
+         {:ok, patch} <- Character.profile_patch(Map.take(args, Character.profile_keys())),
+         true <- map_size(patch) > 0,
+         {:ok, payload} <- verbatim_target(args, patch, materials, context) do
+      {:ok, Map.put(payload, "material_basis", materials)}
+    else
+      {:error, _, _} = error -> error
+      _ -> invalid()
+    end
+  end
+
+  defp verbatim_target(%{"revision" => choice} = args, patch, _, context) do
     with false <- Map.has_key?(args, "profile_for"),
          {:ok, [basis]} <-
            CreativeMaterialBasis.bind(context.work_id, context[:actual_request], [choice]),
          {:ok, old} <- CreativeMaterialRepo.character_target(context.work_id, basis) do
-      before = Map.take(Character.profile_values(old), Map.keys(patch))
-
-      if before == patch do
-        {:error, :character_revision_unchanged, "人物档案已是该内容，无需修改。"}
-      else
-        revision = %{"basis" => basis, "before" => before, "target_name" => old.name}
-        {:ok, Map.merge(patch, %{"mode" => "revise", "revision" => revision})}
-      end
+      revision(old, basis, patch)
     else
-      _ ->
-        {:error, :character_revision_source_required, "请先读取已有小传，revision 选实际人物观察和人物编号，只提交要改的字段。"}
+      _ -> revision_error()
     end
   end
 
-  defp target(args, %{"name" => _} = patch, materials, context) do
-    payload = Map.put(patch, "mode", "create")
+  defp verbatim_target(%{"profile_for" => "new"}, %{"name" => _} = patch, _, _),
+    do: {:ok, Map.put(patch, "mode", "create")}
 
-    case first_profile(context.work_id, materials, args["profile_for"]) do
-      :new ->
-        {:ok, payload}
-
-      {:ok, person} ->
-        {:ok, Map.put(payload, "profile_for", person)}
-
-      :missing ->
-        {:error, :character_identity_required,
-         "请用已供应取舍的 subject.ref 填 profile_for，在 used_materials 选该决定的材料短引用；若缺少依据再读 decisions。确实另创新人才填 new。"}
-
-      :exists ->
-        {:error, :character_revision_source_required,
-         "该人物已有小传。请用 read_character_profile 核实当前档案，用 revision 选择原人物。"}
+  defp verbatim_target(%{"profile_for" => ref}, %{"name" => _} = patch, materials, context) do
+    with {:ok, person} <- first_profile(context.work_id, materials, ref) do
+      {:ok, Map.merge(patch, %{"mode" => "create", "profile_for" => person})}
     end
   end
 
-  defp target(_, _, _, _), do: {:error, :character_name_required, "新建人物必须有名称。已有角色请绑定实际人物来源。"}
+  defp verbatim_target(_, _, _, _), do: invalid()
 
-  defp first_profile(_, _, "new"), do: :new
+  defp revision(old, basis, patch) do
+    before = Map.take(Character.profile_values(old), Map.keys(patch))
 
-  defp first_profile(work, materials, selected) do
-    people = WorkDecisionRepo.profile_sources(work, materials)
-
-    case Map.fetch(people, selected) do
-      :error when is_nil(selected) and map_size(people) == 0 ->
-        :new
-
-      :error ->
-        :missing
-
-      {:ok, person} ->
-        id = NovelDomain.WorkDecisionSubject.character_id(selected)
-
-        if NovelPersistence.WorkArchiveRepo.characters(work, id) == [],
-          do: {:ok, person},
-          else: :exists
+    if before == patch do
+      {:error, :character_revision_unchanged, "人物档案已是该内容，无需修改。"}
+    else
+      {:ok,
+       Map.merge(patch, %{
+         "mode" => "revise",
+         "revision" => %{"basis" => basis, "before" => before, "target_name" => old.name}
+       })}
     end
   end
+
+  defp first_profile(work, materials, ref) do
+    with {:ok, person} <- Map.fetch(WorkDecisionRepo.profile_sources(work, materials), ref),
+         [] <- WorkArchiveRepo.characters(work, NovelDomain.WorkDecisionSubject.character_id(ref)) do
+      {:ok, person}
+    else
+      _ -> identity_error()
+    end
+  end
+
+  defp patch(changes, old) when is_map(changes) and map_size(changes) > 0 do
+    values = if old, do: Character.profile_values(old), else: %{}
+    {aliases, fields} = Map.pop(changes, "aliases")
+
+    with true <-
+           Enum.all?(fields, fn
+             {key, nil} -> key in ~w(role narrative_role summary) and not is_nil(values[key])
+             {_, value} -> is_binary(value) and String.trim(value) != ""
+           end),
+         {:ok, fields} <- Character.profile_patch(fields),
+         {:ok, fields} <-
+           alias_patch(fields, Map.has_key?(changes, "aliases"), aliases, values["aliases"] || []) do
+      {:ok, fields}
+    else
+      _ -> invalid()
+    end
+  end
+
+  defp patch(_, _), do: invalid()
+  defp alias_patch(fields, false, _, _), do: {:ok, fields}
+
+  defp alias_patch(fields, true, %{"clear" => true} = aliases, old)
+       when map_size(aliases) == 1 and old != [],
+       do: {:ok, Map.put(fields, "aliases", [])}
+
+  defp alias_patch(fields, true, aliases, old) when is_map(aliases) and map_size(aliases) > 0 do
+    add = Map.get(aliases, "add", [])
+    remove = Map.get(aliases, "remove", [])
+
+    with true <- Map.keys(aliases) -- ~w(add remove) == [],
+         true <- valid_aliases?(add, Map.has_key?(aliases, "add")),
+         true <- valid_aliases?(remove, Map.has_key?(aliases, "remove")),
+         true <- remove -- old == [],
+         true <- Enum.all?(add, &(&1 not in remove)) do
+      {:ok, Map.put(fields, "aliases", Enum.uniq((old -- remove) ++ add))}
+    else
+      _ -> invalid()
+    end
+  end
+
+  defp alias_patch(_, _, _, _), do: invalid()
+
+  defp valid_aliases?(list, present) when is_list(list),
+    do:
+      (not present or list != []) and
+        Enum.all?(list, &(is_binary(&1) and String.trim(&1) == &1 and &1 != "")) and
+        Enum.uniq(list) == list
+
+  defp valid_aliases?(_, _), do: false
+
+  defp invalid, do: {:error, :invalid_character_fields, "人物提案字段不符合当前契约；仅提交实际允许的变更。"}
+
+  defp identity_error,
+    do:
+      {:error, :character_identity_required,
+       "首次补传须选本次有效且指向该人的作者取舍；若缺少依据，再读 read_author_decisions，不另建人物。"}
+
+  defp revision_error,
+    do: {:error, :character_revision_source_required, "请认准同一人物并读取完整当前资料，或核实尚无小传身份的有效取舍，不改换目标。"}
 end

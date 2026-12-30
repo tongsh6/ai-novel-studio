@@ -274,10 +274,9 @@ defmodule NovelWeb.WorkspaceChannelTest do
                  tool_calls: [
                    %{
                      id: "obsolete-proposal",
-                     name: "propose_character",
+                     name: "propose_new_character",
                      arguments: %{
-                       "name" => "过期人物",
-                       "summary" => "不应被执行",
+                       "changes" => %{"name" => "过期人物", "summary" => "不应被执行"},
                        "used_materials" => [],
                        "request_confirmation" => false
                      }

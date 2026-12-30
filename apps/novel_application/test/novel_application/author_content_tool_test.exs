@@ -352,9 +352,9 @@ defmodule NovelApplication.AuthorContentToolTest do
 
     generated =
       AgentTools.execute(
-        "propose_character",
+        "propose_new_character",
         %{
-          "name" => "生成",
+          "changes" => %{"name" => "生成"},
           "request_confirmation" => false,
           "origin" => "author_verbatim",
           "author_source" => %{"version" => 1},

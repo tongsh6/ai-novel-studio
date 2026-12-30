@@ -1278,32 +1278,13 @@ defmodule NovelApplication.OutlineIntegrationTest do
             ])
 
       args =
-        if id do
-          ref = "character:" <> id
-
-          observation =
-            Enum.find(RequestIR.Observation.usable_observations(request), fn obs ->
-              obs.content["tool"] == "read_character_profile" and
-                Enum.any?(
-                  List.wrap(obs.content["facts"]),
-                  &match?(%{"ref" => ^ref, "material_version" => _}, &1)
-                )
-            end)
-
-          %{
-            "summary" => summary,
-            "revision" => %{
-              "source_ref" => ref,
-              "observation_ref" => RequestIR.Observation.identity(observation)
-            }
-          }
-        else
-          %{"name" => name, "summary" => summary}
-        end
+        if id,
+          do: %{"character_ref" => "character:" <> id, "changes" => %{"summary" => summary}},
+          else: %{"changes" => %{"name" => name, "summary" => summary}}
 
       proposal =
         AgentTools.execute(
-          "propose_character",
+          if(id, do: "propose_existing_character_profile", else: "propose_new_character"),
           Map.merge(args, %{"used_materials" => [], "request_confirmation" => false}),
           ID.unique("call"),
           %{

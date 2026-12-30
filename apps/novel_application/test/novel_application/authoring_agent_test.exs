@@ -43,11 +43,9 @@ defmodule NovelApplication.AuthoringAgentTest do
          tool_calls: [
            %{
              id: "single-character",
-             name: "propose_character",
+             name: "propose_new_character",
              arguments: %{
-               "profile_for" => "new",
-               "name" => "陈九",
-               "role" => "卖药人",
+               "changes" => %{"name" => "陈九", "role" => "卖药人"},
                "used_materials" => [],
                "request_confirmation" => true,
                "after_answer" => "finish"
@@ -443,6 +441,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  "name" => "陈九",
                  "role" => "卖药人",
                  "summary" => "行走江湖。",
+                 "aliases" => ["药郎", "陈郎中"],
                  "material_basis" => []
                }
              })
@@ -470,17 +469,17 @@ defmodule NovelApplication.AuthoringAgentTest do
               [%{name: "find_characters", id: "find-existing", arguments: %{"query" => "陈九"}}]
             end
 
-          observation ->
+          _observation ->
             [
               %{
-                name: "propose_character",
+                name: "propose_existing_character_profile",
                 id: "revise-existing",
                 arguments: %{
-                  "revision" => %{
-                    "source_ref" => ref,
-                    "observation_ref" => RequestIR.Observation.identity(observation)
+                  "character_ref" => ref,
+                  "changes" => %{
+                    "summary" => "走水路行医。",
+                    "aliases" => %{"add" => ["水上郎中"], "remove" => ["药郎"]}
                   },
-                  "summary" => "走水路行医。",
                   "used_materials" => [],
                   "request_confirmation" => true,
                   "after_answer" => "finish"
@@ -493,7 +492,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, started} =
-             AuthoringAgent.start_turn(%{work_id: work.id, text: "修订陈九的小传，让我改后确认。"})
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               text: "修订陈九的小传，别叫药郎了，增加水上郎中的别名，让我改后确认。"
+             })
 
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"author_question" => q}}, 3000
@@ -517,7 +519,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
     await_idle(scope)
 
-    assert [%{id: ^id, name: "陈九", role: "卖药人", summary: ^edited}] =
+    assert [%{id: ^id, name: "陈九", role: "卖药人", summary: ^edited, aliases: ["陈郎中", "水上郎中"]}] =
              WorkArchiveService.characters(work.id)
   end
 
@@ -616,12 +618,10 @@ defmodule NovelApplication.AuthoringAgentTest do
            content: "",
            tool_calls: [
              %{
-               name: "propose_character",
+               name: "propose_new_character",
                id: "deliver-person",
                arguments: %{
-                 "profile_for" => "new",
-                 "name" => "陈九",
-                 "role" => "卖药人",
+                 "changes" => %{"name" => "陈九", "role" => "卖药人"},
                  "used_materials" => [],
                  "request_confirmation" => false
                }
@@ -742,11 +742,9 @@ defmodule NovelApplication.AuthoringAgentTest do
             [
               %{
                 id: "independent-person",
-                name: "propose_character",
+                name: "propose_new_character",
                 arguments: %{
-                  "profile_for" => "new",
-                  "name" => "陈九",
-                  "role" => "药商",
+                  "changes" => %{"name" => "陈九", "role" => "药商"},
                   "used_materials" => [],
                   "request_confirmation" => false
                 }
@@ -1011,10 +1009,9 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "before-repeat",
-                 name: "propose_character",
+                 name: "propose_new_character",
                  arguments: %{
-                   "name" => "沈砚",
-                   "summary" => "已交付候选",
+                   "changes" => %{"name" => "沈砚", "summary" => "已交付候选"},
                    "used_materials" => [],
                    "request_confirmation" => false
                  }
@@ -1732,7 +1729,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [] == NovelApplication.QuestionWait.supply(wait, %{before_reply | messages: []})
     names = Enum.map(before_reply.tools, & &1.name)
     assert "wait_for_author" in names and "ask_author" in names
-    assert "propose_character" in names
+    assert "propose_new_character" in names
 
     assert {:ok, _} =
              AuthoringAgent.answer_question(started.run_id, choose(q, "job", answer), scope)
@@ -1741,7 +1738,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert Enum.any?(ir.tools, &(&1.name == "ask_author"))
 
-    assert Enum.any?(ir.tools, &(&1.name == "propose_character"))
+    assert Enum.any?(ir.tools, &(&1.name == "propose_new_character"))
     refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
 
     assert List.last(Enum.filter(ir.messages, &(&1.role == "user"))).blocks
@@ -3351,7 +3348,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           "dir" ->
             materials =
               for spec <- ir.tools,
-                  spec.name in ~w(propose_prose propose_character propose_world_setting),
+                  spec.name in ~w(propose_prose propose_new_character propose_world_setting),
                   do: spec.input_schema["properties"]["used_materials"]
 
             assert [schema, schema, schema] = materials
@@ -6589,11 +6586,8 @@ defmodule NovelApplication.AuthoringAgentTest do
           })
 
         true ->
-          call.("old-draft", "propose_character", %{
-            "profile_for" => "new",
-            "name" => "阿禾",
-            "role" => "卖药人",
-            "summary" => "扩写的未确认背景。",
+          call.("old-draft", "propose_new_character", %{
+            "changes" => %{"name" => "阿禾", "role" => "卖药人", "summary" => "扩写的未确认背景。"},
             "used_materials" => [],
             "request_confirmation" => true,
             "after_answer" => "continue"
@@ -6917,24 +6911,28 @@ defmodule NovelApplication.AuthoringAgentTest do
             for {name, role} <- [{"陈钟", "钟匠"}, {"徐弦", "学徒"}] do
               {person, materials} =
                 if target && name == "徐弦" do
-                  spec = Enum.find(ir.tools, &(&1.name == "propose_character"))
+                  spec = Enum.find(ir.tools, &(&1.name == "propose_existing_character_profile"))
                   [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
                   {target["subject"]["ref"], [key]}
                 else
                   {"new", []}
                 end
 
+              args = %{
+                "request_confirmation" => false,
+                "used_materials" => materials,
+                "changes" => %{"name" => name, "role" => role, "summary" => "留在旧钟铺。"}
+              }
+
               %{
                 id: "profile-" <> role,
-                name: "propose_character",
-                arguments: %{
-                  "profile_for" => person,
-                  "request_confirmation" => false,
-                  "used_materials" => materials,
-                  "name" => name,
-                  "role" => role,
-                  "summary" => "留在旧钟铺。"
-                }
+                name:
+                  if(person == "new",
+                    do: "propose_new_character",
+                    else: "propose_existing_character_profile"
+                  ),
+                arguments:
+                  if(person == "new", do: args, else: Map.put(args, "character_ref", person))
               }
             end
 
@@ -8359,11 +8357,10 @@ defmodule NovelApplication.AuthoringAgentTest do
                  tool_calls: [
                    %{
                      id: "stale-question-proposal",
-                     name: "propose_character",
+                     name: "propose_new_character",
                      arguments: %{
-                       "name" => "过期内容",
+                       "changes" => %{"name" => "过期内容", "summary" => "有效但已过期的提案"},
                        "request_confirmation" => false,
-                       "summary" => "有效但已过期的提案",
                        "used_materials" => []
                      }
                    }
@@ -8445,10 +8442,9 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{id: "call-history-1", name: "read_archive", arguments: %{"facet" => "profile"}},
              %{
                id: "call-history-proposal",
-               name: "propose_character",
+               name: "propose_new_character",
                arguments: %{
-                 "name" => "沈砚",
-                 "summary" => "已经交付的暂定人物",
+                 "changes" => %{"name" => "沈砚", "summary" => "已经交付的暂定人物"},
                  "used_materials" => [],
                  "request_confirmation" => false
                }
@@ -8603,11 +8599,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "late-proposal",
-                 name: "propose_character",
+                 name: "propose_new_character",
                  arguments: %{
-                   "name" => "不能执行的旧候选",
+                   "changes" => %{"name" => "不能执行的旧候选", "summary" => "有效但已过期的提案"},
                    "request_confirmation" => false,
-                   "summary" => "有效但已过期的提案",
                    "used_materials" => []
                  }
                }
@@ -8705,10 +8700,9 @@ defmodule NovelApplication.AuthoringAgentTest do
                tool_calls: [
                  %{
                    id: "stale-call",
-                   name: "propose_character",
+                   name: "propose_new_character",
                    arguments: %{
-                     "name" => "旧目标",
-                     "summary" => "有效但已过期的提案",
+                     "changes" => %{"name" => "旧目标", "summary" => "有效但已过期的提案"},
                      "used_materials" => [],
                      "request_confirmation" => false
                    }
