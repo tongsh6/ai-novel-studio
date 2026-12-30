@@ -111,14 +111,6 @@ defmodule NovelApplication.ReviewDispatch do
 
     GenServer.stop(token)
 
-    Registry.dispatch(
-      NovelApplication.AgentEventRegistry,
-      {:workspace, batch.work_id},
-      fn entries ->
-        for {pid, _} <- entries, do: send(pid, {:work_reviewed, batch.work_id})
-      end
-    )
-
     schedule(%{state | running: nil}, @merge_ms)
   end
 

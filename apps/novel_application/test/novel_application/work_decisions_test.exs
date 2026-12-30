@@ -897,6 +897,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     play(work, "柳三娘在渡口长大，早年离乡。沈砚在府城长大，从未离乡。", [identify("pair", items)], "pair")
     assert %{jobs: [_, _, _, _]} = batch = Queue.claim()
     assert {:ok, [:offline, :offline]} = WorkReview.run(batch)
+    refute_received {:work_reviewed, ^work}
     refute Queue.claim()
     Queue.resume()
     batch = Queue.claim()
@@ -928,6 +929,8 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, [:updated, :retry]} =
              WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
 
+    assert_received {:work_reviewed, ^work}
+    refute_received {:work_reviewed, ^work}
     refute Queue.claim()
 
     assert [%{sketch: summary}] =
