@@ -728,7 +728,9 @@ defmodule NovelApplication.AgentTools do
     sources = %{
       receipts: SessionHistory.proposal_receipts(request),
       drafts: SessionHistory.prose_drafts(request),
-      project: fn source, offset, id -> project_delivery(source, offset, id, context) end
+      project: fn source, view, offset, id ->
+        project_delivery(source, view, offset, id, context)
+      end
     }
 
     NovelApplication.DeliveryRead.read(args, call_id, context, sources)
@@ -738,17 +740,37 @@ defmodule NovelApplication.AgentTools do
   defp exec_read_delivery(_, call_id, _),
     do: error_result(call_id, "本次没有实际供给的原件查阅入口，请先查找原稿。", :invalid_delivery_read)
 
-  defp project_delivery({:draft, ref}, offset, call_id, context),
-    do: ProseTool.read_candidate(%{"draft_ref" => ref, "offset" => offset}, call_id, context)
+  defp project_delivery({:draft, ref}, view, offset, call_id, context),
+    do:
+      ProseTool.read_candidate(
+        %{"draft_ref" => ref, "offset" => offset, "view" => view},
+        call_id,
+        context
+      )
+
+  defp project_delivery({:original, entry}, view, offset, call_id, _context)
+       when view in ["sources", "result"],
+       do: NovelApplication.DeliveryRead.history_observation(entry, view, offset, call_id)
 
   defp project_delivery(
          {:original, %{"artifact_type" => "prose_fragment"} = entry},
+         "selection",
          offset,
          call_id,
          context
-       ) do
+       ),
+       do: ProseTool.selection_observation(entry, context[:material_reference], call_id, offset)
+
+  defp project_delivery(
+         {:original, %{"artifact_type" => "prose_fragment"} = entry},
+         view,
+         offset,
+         call_id,
+         context
+       )
+       when view in ["content", "ending"] do
     # Only annotate the bound version; a comparison must never change its target.
-    with {:ok, observation} <- ProseTool.candidate_observation(entry, call_id, offset) do
+    with {:ok, observation} <- ProseTool.candidate_observation(entry, call_id, offset, view) do
       review = context[:material_reference]
 
       if is_map(review) and review["version"] == observation.content["base_hash"],
@@ -757,7 +779,7 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp project_delivery({:original, entry}, offset, call_id, context),
+  defp project_delivery({:original, entry}, "content", offset, call_id, context),
     do:
       structured_delivery_observation(
         entry,
@@ -765,6 +787,8 @@ defmodule NovelApplication.AgentTools do
         context.actual_request,
         call_id
       )
+
+  defp project_delivery(_, _, _, _, _), do: {:error, :invalid_delivery_read}
 
   @doc "Project the selected structured original without author action controls."
   def structured_delivery_observation(entry, args, request, call_id) do

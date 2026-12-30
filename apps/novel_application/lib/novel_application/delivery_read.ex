@@ -20,6 +20,22 @@ defmodule NovelApplication.DeliveryRead do
     entries = entries(request, receipts, material)
     pages = cursor_pages(request)
 
+    shapes =
+      Enum.flat_map(entries, fn {ref, item} -> artifact_shapes(ref, item) end) ++
+        if(drafts == [],
+          do: [],
+          else: [shape(%{"draft_ref" => enum(drafts)}, ["draft_ref"], ["content", "ending"])]
+        ) ++
+        if(pages == [],
+          do: [],
+          else: [shape(%{"cursor" => enum(Enum.map(pages, &elem(&1, 0)))}, ["cursor"], [])]
+        )
+
+    views =
+      shapes
+      |> Enum.flat_map(&(get_in(&1, ["properties", "view", "enum"]) || []))
+      |> Enum.uniq()
+
     properties =
       %{}
       |> option(
@@ -34,37 +50,7 @@ defmodule NovelApplication.DeliveryRead do
         Map.new(pages, fn {cursor, selector, _, _} -> {cursor, selector} end),
         "续读只传上页标记。"
       )
-
-    shapes =
-      Enum.map(entries, fn {ref, item} ->
-        versions = Map.keys(item.versions)
-        require_version = length(versions) > 1 and is_nil(item.default)
-
-        base = %{
-          "type" => "object",
-          "properties" => %{"artifact_ref" => %{"type" => "string", "enum" => [ref]}},
-          "required" => ["artifact_ref"],
-          "additionalProperties" => false
-        }
-
-        if length(versions) > 1 do
-          base
-          |> put_in(["properties", "version_ref"], %{"type" => "string", "enum" => versions})
-          |> Map.update!("required", fn fields ->
-            if require_version, do: fields ++ ["version_ref"], else: fields
-          end)
-        else
-          base
-        end
-      end) ++
-        for field <- ~w(draft_ref cursor), Map.has_key?(properties, field) do
-          %{
-            "type" => "object",
-            "properties" => %{field => Map.fetch!(properties, field)},
-            "required" => [field],
-            "additionalProperties" => false
-          }
-        end
+      |> view_property(views)
 
     if shapes == [] do
       []
@@ -79,7 +65,7 @@ defmodule NovelApplication.DeliveryRead do
                   else: ""
                 ) <>
                 if(Map.has_key?(properties, "draft_ref"), do: "可另选本次委托内可读回的内部稿；它尚未交付。", else: "") <>
-                "如回执有 next_cursor，续读只传 cursor，不拼接不同稿或版本。",
+                "sources 和 result 只沿实际交付编号，不带 version_ref；历史依据与处置仅供回查，不代替当前有效材料或原件读稿。按需查，不自动要求看完各种读法。如回执有 next_cursor，续读只传 cursor，不拼接不同稿、版本或读法。",
             input_schema: %{
               "type" => "object",
               "properties" => properties,
@@ -89,6 +75,71 @@ defmodule NovelApplication.DeliveryRead do
         }
       ]
     end
+  end
+
+  defp enum(values), do: %{"type" => "string", "enum" => Enum.sort(values)}
+
+  defp shape(properties, required, views) do
+    properties = if views == [], do: properties, else: Map.put(properties, "view", enum(views))
+
+    %{
+      "type" => "object",
+      "properties" => properties,
+      "required" => required,
+      "additionalProperties" => false
+    }
+  end
+
+  defp view_property(properties, views) do
+    if Enum.any?(views, &(&1 != "content")) do
+      words = %{
+        "content" => "普通正文或资料（省略 view 即可）",
+        "ending" => "只读连续正文实际末尾，不能算整稿读全",
+        "selection" => "已提交选段和相邻原文，不扩大修改范围",
+        "sources" => "回查该稿交付时的实际历史依据",
+        "result" => "核该稿实际处置与当时落点"
+      }
+
+      option(properties, "view", Map.take(words, views), "按需要选择查阅范围。")
+    else
+      properties
+    end
+  end
+
+  defp artifact_shapes(ref, item) do
+    fields = %{"artifact_ref" => enum([ref])}
+
+    default =
+      if map_size(item.versions) == 0 or item.default do
+        [shape(fields, ["artifact_ref"], content_views(item, item.default))]
+      else
+        []
+      end
+
+    explicit =
+      if map_size(item.versions) > 1 do
+        item.versions
+        |> Map.keys()
+        |> Enum.group_by(&content_views(item, &1))
+        |> Enum.map(fn {views, versions} ->
+          shape(
+            Map.put(fields, "version_ref", enum(versions)),
+            ~w(artifact_ref version_ref),
+            views
+          )
+        end)
+      else
+        []
+      end
+
+    # Metadata belongs to the actual delivery, not a selected text version.
+    default ++ explicit ++ [shape(fields, ["artifact_ref", "view"], ["sources", "result"])]
+  end
+
+  defp content_views(item, version) do
+    ["content"] ++
+      if(item.continuous, do: ["ending"], else: []) ++
+      if(is_binary(version) and item.selection_version == version, do: ["selection"], else: [])
   end
 
   def version_ref(ref, hash),
@@ -210,7 +261,22 @@ defmodule NovelApplication.DeliveryRead do
         (entry["title"] || entry["artifact_type"] || "交付") <>
           if(default && map_size(versions) > 1, do: "（本次默认所指版本：" <> default <> "）", else: "")
 
-      {ref, %{entry: entry, versions: versions, default: default, label: label}}
+      continuous = match?({:ok, _}, NovelDomain.ProseCandidate.revision_body(entry["payload"]))
+
+      selection_version =
+        if continuous and is_binary(selected) and Map.has_key?(versions, selected) and
+             is_map(material["selection"]),
+           do: selected
+
+      {ref,
+       %{
+         entry: entry,
+         versions: versions,
+         default: default,
+         label: label,
+         continuous: continuous,
+         selection_version: selection_version
+       }}
     end
   end
 
@@ -235,7 +301,7 @@ defmodule NovelApplication.DeliveryRead do
   defp cursor_pages(%RequestIR{supply: %{}} = request) do
     for obs <- Observation.usable_observations(request),
         %{"tool" => @tool, "next_cursor" => cursor} <- [obs.content],
-        selector = Map.take(obs.content, ~w(artifact_ref draft_ref version_ref)),
+        selector = Map.take(obs.content, ~w(artifact_ref draft_ref version_ref view)),
         is_integer(obs.next_offset),
         version = Observation.source_version(obs),
         cursor == cursor_ref(request, selector, version, obs.next_offset),
@@ -260,7 +326,7 @@ defmodule NovelApplication.DeliveryRead do
            ),
          {:ok, selector, offset, prior} <- select(args, request),
          {:ok, source, selected} <- resolve_selected(selector, request, context, receipts, drafts),
-         {:ok, observation} <- project.(source, offset, call_id),
+         {:ok, observation} <- project.(source, selected["view"], offset, call_id),
          source_version = Observation.source_version(Map.put(observation, :type, "observation")),
          true <- is_nil(prior) or prior == source_version do
       content = Map.merge(observation.content, selected)
@@ -292,14 +358,14 @@ defmodule NovelApplication.DeliveryRead do
   end
 
   defp select(%{"artifact_ref" => ref} = args, _request)
-       when is_binary(ref) and map_size(args) in [1, 2] do
-    if Map.keys(args) -- ~w(artifact_ref version_ref) == [],
-      do: {:ok, args, 0, nil},
+       when is_binary(ref) and map_size(args) in [1, 2, 3] do
+    if Map.keys(args) -- ~w(artifact_ref version_ref view) == [],
+      do: {:ok, Map.put_new(args, "view", "content"), 0, nil},
       else: {:error, :invalid_delivery_read}
   end
 
-  defp select(%{"draft_ref" => ref} = args, _) when is_binary(ref) and map_size(args) == 1,
-    do: {:ok, args, 0, nil}
+  defp select(%{"draft_ref" => ref} = args, _) when is_binary(ref) and map_size(args) in [1, 2],
+    do: {:ok, Map.put_new(args, "view", "content"), 0, nil}
 
   defp select(_, _), do: {:error, :invalid_delivery_read}
 
@@ -314,12 +380,22 @@ defmodule NovelApplication.DeliveryRead do
 
     with %{entry: %{"artifact_id" => id}} = item <- Map.get(entries, ref),
          {:ok, original} <- AdoptionRepository.delivery_original(context.work_id, id),
-         {:ok, entry, selected} <- read_version(%{item | entry: original}, selector, context) do
+         {:ok, entry, selected} <- read_version(%{item | entry: original}, selector, context),
+         true <-
+           selected["view"] in ~w(sources result) or
+             selected["view"] in content_views(item, selected["version_ref"]) do
       {:ok, {:original, entry}, selected}
     else
       {:error, _} = error -> error
       _ -> {:error, :candidate_detail_unavailable}
     end
+  end
+
+  defp read_version(%{entry: entry}, %{"view" => view} = selector, _)
+       when view in ~w(sources result) do
+    if Map.has_key?(selector, "version_ref"),
+      do: {:error, :invalid_delivery_read},
+      else: {:ok, entry, selector}
   end
 
   defp read_version(%{entry: entry, versions: versions}, selector, _)
@@ -341,4 +417,174 @@ defmodule NovelApplication.DeliveryRead do
       _ -> {:error, :stale_candidate_base}
     end
   end
+
+  # Historical evidence is intentionally not a current material qualification.
+  # Only the actual recorded scope is supplied, never the original prose body.
+  def history_observation(entry, view, offset, call_id) do
+    ref = "artifact:" <> entry["artifact_id"]
+    {data, omissions, summary} = delivery_history_data(entry, view)
+    facts = [%{"ref" => ref, "data" => data}]
+
+    with {:ok, page} <- MaterialPage.page(facts, offset) do
+      {:ok,
+       %{
+         call_id: call_id,
+         status: if(omissions != [], do: "partial", else: page.status),
+         source_refs: [],
+         versions:
+           RequestIR.Observation.version_binding(
+             call_id,
+             MaterialPage.version({view, facts, omissions})
+           ),
+         coverage: %{
+           "kind" => "delivery_history_range",
+           "offset" => page.offset,
+           "returned" => page.returned,
+           "total" => page.total
+         },
+         next_offset: page.next_offset,
+         omissions: omissions,
+         content: %{
+           "tool" => "read_delivery",
+           "artifact_ref" => ref,
+           "view" => view,
+           "material_kind" => "delivery_history_" <> view,
+           "facts" => page.entries,
+           "summary" => summary
+         }
+       }}
+    end
+  end
+
+  defp delivery_history_data(entry, "sources") do
+    payload = entry["payload"] || %{}
+    basis = payload["material_basis"]
+
+    data =
+      Map.take(
+        entry,
+        ~w(title artifact_type source_session_id source_turn_ref source_tool_result_ref revision_source)
+      )
+      |> Map.merge(Map.take(payload, ~w(material_basis working_design)))
+
+    omissions =
+      cond do
+        not is_list(basis) or basis == [] ->
+          [%{"reason" => "historical_material_detail_unavailable"}]
+
+        is_map(entry["revision_source"]) ->
+          [%{"reason" => "inherited_vs_new_selection_not_separately_recorded"}]
+
+        true ->
+          []
+      end
+
+    {data, omissions, "仅是交付时实际登记的历史依据及工作设计。不能作为本次新的取材或现行事实；没有记录不等于创作时没有参考。"}
+  end
+
+  defp delivery_history_data(entry, "result") do
+    effect = entry["adopted_effect"] || %{}
+
+    data =
+      Map.take(
+        entry,
+        ~w(title artifact_type pending outcome source_session_id source_turn_ref source_tool_result_ref source_interaction_id source_delivered_at confirmation_ref author_input_ref discussion_reason discussion_only_reason changed_scopes)
+      )
+
+    effect_scope =
+      Map.take(
+        effect,
+        ~w(kind mode chapter_id chapter_title draft_ids source_hash character_id memory_id work_id name title type material_versions fulfilled_by changes structure_changes created_objects updated_objects before_version after_version)
+      )
+
+    effect_scope =
+      Enum.reduce(~w(profile), effect_scope, fn field, acc ->
+        if is_map(effect[field]),
+          do: Map.put(acc, field <> "_fields", Map.keys(effect[field])),
+          else: acc
+      end)
+
+    effect_scope =
+      if is_map(effect["structure_effect"]) do
+        Map.put(
+          effect_scope,
+          "structure_effect",
+          Map.take(
+            effect["structure_effect"],
+            ~w(kind structure_changes created_objects updated_objects before_version after_version)
+          )
+        )
+      else
+        effect_scope
+      end
+
+    version = adopted_delivery_version(entry)
+    state = if(entry["pending"] == true, do: "pending", else: entry["outcome"] || "unknown")
+
+    data =
+      data
+      |> Map.put("decision_state", state)
+      |> Map.put("effect_scope", effect_scope)
+      |> Map.put("adopted_version", version)
+
+    missing =
+      entry["pending"] != true and entry["outcome"] not in ~w(accepted edited_accepted discarded)
+
+    omissions = if missing, do: [%{"reason" => "delivery_disposition_unavailable"}], else: []
+
+    summary =
+      cond do
+        is_binary(effect["fulfilled_by"]) -> "另有真实提交兑现本稿全部效果；不代表作者采用该原稿。不要重复办理。"
+        entry["pending"] == true -> "尚未采用或舍弃，不代表正在等待作者决定。此处不办理任何决定。"
+        entry["outcome"] == "discarded" -> "该原稿已舍弃，历史原件保留，不因此回滚正式内容。"
+        entry["outcome"] == "edited_accepted" -> "实际采用的是手改版；所列正式落点是当时结果，现行内容另查。"
+        entry["outcome"] == "accepted" -> "已按原件采用；所列正式落点是当时结果，现行内容另查。"
+        true -> "尚未核实该稿实际处置，不能重做决定。"
+      end
+
+    {data, omissions, summary}
+  end
+
+  defp adopted_delivery_version(
+         %{"artifact_id" => id, "outcome" => "edited_accepted", "edited_content" => body} = entry
+       )
+       when is_binary(body) do
+    if entry["artifact_type"] == "prose_fragment" do
+      hash =
+        NovelDomain.ProseCandidate.edit_hash(
+          Map.take(entry, ~w(edited_content edited_chapter_title))
+        )
+
+      %{
+        "kind" => "submitted_edit",
+        "version_ref" => version_ref("artifact:" <> id, hash)
+      }
+    else
+      %{"kind" => "edited"}
+    end
+  end
+
+  defp adopted_delivery_version(%{"outcome" => "edited_accepted"}),
+    do: %{"kind" => "edited", "version_status" => "detail_unverified"}
+
+  defp adopted_delivery_version(%{"adopted_effect" => %{"fulfilled_by" => source}}),
+    do: %{"kind" => "fulfilled_elsewhere", "source" => source}
+
+  defp adopted_delivery_version(%{
+         "artifact_id" => id,
+         "outcome" => "accepted",
+         "payload" => %{"body" => body}
+       })
+       when is_binary(body),
+       do: %{
+         "kind" => "original",
+         "version_ref" =>
+           version_ref(
+             "artifact:" <> id,
+             NovelDomain.ProseCandidate.body_hash(body)
+           )
+       }
+
+  defp adopted_delivery_version(%{"outcome" => "accepted"}), do: %{"kind" => "original"}
+  defp adopted_delivery_version(_), do: nil
 end

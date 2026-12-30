@@ -250,16 +250,19 @@ defmodule NovelApplication.ProseTool do
   defp revise_trial(_, body, _), do: {:ok, body}
 
   def read_candidate(%{"draft_ref" => ref} = args, call_id, context) do
-    with true <- Map.keys(args) -- ["draft_ref", "offset"] == [] || {:error, :invalid_prose_input},
+    with true <-
+           Map.keys(args) -- ["draft_ref", "offset", "view"] == [] ||
+             {:error, :invalid_prose_input},
          {:ok, payload} <- restore_trial(ref, context),
          {:ok, body} <- ProseCandidate.revision_body(payload),
          hash = ProseCandidate.body_hash(body),
          {:ok, page, content} <-
-           candidate_page(
+           read_page(
              {:body, body},
              Map.get(args, "offset", 0),
              hash,
-             payload["chapter_title"]
+             payload["chapter_title"],
+             Map.get(args, "view", "content")
            ) do
       {:ok,
        Map.merge(page, %{
@@ -271,16 +274,18 @@ defmodule NovelApplication.ProseTool do
              "tool" => "read_delivery",
              "material_kind" => "internal_prose_page",
              "draft_ref" => ref,
-             "summary" => "本次内部稿，尚未交付。只用 reuse_draft 沿这份稿子修改或交付。"
+             "summary" =>
+               "本次内部稿，尚未交付。只用 reuse_draft 沿这份稿子修改或交付。" <>
+                 if(args["view"] == "ending", do: "这里只是实际末尾，不算读全。", else: "")
            })
        })}
     end
   end
 
   @doc "Read the original proposal without inventing a chapter or granting write coordinates."
-  def candidate_observation(entry, call_id, offset) do
+  def candidate_observation(entry, call_id, offset, view \\ "content") do
     with {:ok, material, version} <- MaterialSource.candidate_material(entry),
-         {:ok, page, content} <- candidate_page(material, offset, version, entry["title"]) do
+         {:ok, page, content} <- read_page(material, offset, version, entry["title"], view) do
       ref = "artifact:" <> entry["artifact_id"]
 
       {:ok,
@@ -292,6 +297,7 @@ defmodule NovelApplication.ProseTool do
            Map.merge(content, %{
              "tool" => "read_delivery",
              "artifact_ref" => ref,
+             "view" => view,
              "decision_state" =>
                if(entry["pending"] == false,
                  do: entry["outcome"] || "historical",
@@ -301,8 +307,6 @@ defmodule NovelApplication.ProseTool do
              "chapter_title" => entry["payload"]["chapter_title"],
              "editable_chapter_title" =>
                if(entry["pending"] == true, do: ProseCreation.new_chapter_title(entry["payload"])),
-             "working_design" =>
-               if(offset == 0, do: entry["payload"]["working_design"], else: nil),
              "edit_source" => entry["edit_source"],
              "source_session_id" => entry["source_session_id"],
              "source_turn_ref" => entry["source_turn_ref"],
@@ -312,6 +316,66 @@ defmodule NovelApplication.ProseTool do
        })}
     end
   end
+
+  # Selection is a separate bounded read, never a page of the entire body.
+  # Actual editable range stays in ManuscriptContext's author-source proof.
+  def selection_observation(entry, review, call_id, offset) do
+    ref = "artifact:" <> entry["artifact_id"]
+
+    with %{"candidate_ref" => ^ref, "version" => hash, "selection" => %{} = range} <- review,
+         {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
+         true <- ProseCandidate.version_hash(entry) == hash,
+         :ok <- DraftDiscussion.validate_selection(body, range),
+         {:ok, page} <- ProseRevision.page(range["selected_text"], offset) do
+      span = ProseRevision.selection(body, range)
+
+      version =
+        MaterialPage.version({hash, Map.take(range, ~w(start_byte end_byte selected_text))})
+
+      text = Enum.map_join(page.segments, & &1.text)
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: if(offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
+         source_refs: [],
+         versions: RequestIR.Observation.version_binding(call_id, version),
+         coverage: %{
+           "kind" => "selection_character_range",
+           "offset" => offset,
+           "returned" => (page.next_offset || page.total_chars) - offset,
+           "total" => page.total_chars
+         },
+         next_offset: page.next_offset,
+         content: %{
+           "tool" => "read_delivery",
+           "artifact_ref" => ref,
+           "view" => "selection",
+           "material_kind" => "delivery_selection",
+           "title" => entry["title"],
+           "selected_range" => Map.take(range, ~w(start_byte end_byte)),
+           "selected_text" => text,
+           "prefix" => if(offset == 0, do: span.prefix, else: nil),
+           "suffix" => if(is_nil(page.next_offset), do: span.suffix, else: nil),
+           "summary" => "作者圈定的实际原字。prefix、suffix 仅供理解，不扩大修改范围；不是整稿读页。"
+         }
+       }}
+    else
+      _ -> {:error, :outside_review_selection}
+    end
+  end
+
+  defp read_page(material, offset, version, title, "content"),
+    do: candidate_page(material, offset, version, title)
+
+  defp read_page({:body, body} = material, 0, version, title, "ending") do
+    with {:ok, page, content} <-
+           candidate_page(material, ProseRevision.ending_offset(body), version, title) do
+      {:ok, page, Map.put(content, "summary", "读到《#{title}》的实际末尾，不作为整稿阅读覆盖。")}
+    end
+  end
+
+  defp read_page(_, _, _, _, _), do: {:error, :invalid_delivery_read}
 
   defp candidate_page(_, offset, _, _) when not is_integer(offset) or offset < 0,
     do: {:error, :invalid_prose_offset}
@@ -397,7 +461,7 @@ defmodule NovelApplication.ProseTool do
          {:ok, original} <- ProseCandidate.revision_body(payload),
          hash = ProseCandidate.version_hash(entry),
          true <- hash == args["candidate_base_hash"] || {:error, :stale_candidate_base},
-         seen = supplied_candidate_refs(request, entry, hash),
+         seen = supplied_candidate_refs(request, entry, hash, args["mode"]),
          true <-
            (args["mode"] != "retitle_candidate" or basis == []) || {:error, :invalid_prose_input},
          {:ok, revised, refs} <- candidate_change(args, payload, original, seen, selection) do
@@ -505,7 +569,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp supplied_candidate_refs(request, entry, hash) do
+  defp supplied_candidate_refs(request, entry, hash, mode) do
     ref = "artifact:" <> entry["artifact_id"]
 
     request
@@ -526,7 +590,9 @@ defmodule NovelApplication.ProseTool do
       when status in ["ok", "partial"] ->
         if session == entry["source_session_id"] and turn == entry["source_turn_ref"] and
              result == entry["source_tool_result_ref"] and
-             RequestIR.Observation.source_version(observation) == hash do
+             RequestIR.Observation.source_version(observation) == hash and
+             (mode != "replace_candidate" or
+                Map.get(observation.content, "view", "content") == "content") do
           for %{"ref" => segment} <- parts,
               is_binary(segment),
               do: {segment, RequestIR.Observation.identity(observation)}

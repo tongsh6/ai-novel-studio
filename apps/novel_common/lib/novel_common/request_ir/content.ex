@@ -264,6 +264,20 @@ defmodule NovelCommon.RequestIR.Content do
       else: data
   end
 
+  # The native delivery contracts expose only the actual continuation token.
+  # Canonical offsets and material coverage remain available to qualification.
+  defp result_data(%{"content" => %{"tool" => tool} = content} = block)
+       when tool in ~w(search_deliveries read_delivery) do
+    data =
+      block
+      |> Map.drop(~w(call_id retryable budget_after next_offset))
+      |> Map.put("content", Map.drop(content, ~w(next_offset next_cursor)))
+
+    if is_binary(content["next_cursor"]),
+      do: Map.put(data, "next_cursor", content["next_cursor"]),
+      else: data
+  end
+
   defp result_data(block), do: Map.drop(block, ~w(call_id retryable budget_after))
 
   defp result_text(value, key) when is_map(value) do

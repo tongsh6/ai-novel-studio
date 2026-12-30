@@ -2519,6 +2519,16 @@ defmodule NovelApplication.WorkDecisionsTest do
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
 
       cond do
+        "read-historical-basis" in ids ->
+          observed = NovelCommon.RequestIR.Observation.usable_observations(ir)
+
+          send(
+            parent,
+            {:historical_basis, Enum.find(observed, &(&1.call_id == "read-historical-basis"))}
+          )
+
+          {:ok, %{content: "原稿保留。", tool_calls: []}}
+
         "read-revision-source" in ids ->
           send(
             parent,
@@ -2529,7 +2539,19 @@ defmodule NovelApplication.WorkDecisionsTest do
              )}
           )
 
-          {:ok, %{content: "原稿保留。", tool_calls: []}}
+          [receipt] = NovelApplication.SessionHistory.current_goal_proposals(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "read-historical-basis",
+                 name: "read_delivery",
+                 arguments: %{"artifact_ref" => receipt.artifact_ref, "view" => "sources"}
+               }
+             ]
+           }}
 
         rewrite.id in ids ->
           [receipt] = NovelApplication.SessionHistory.current_goal_proposals(ir)
@@ -2579,6 +2601,15 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert original["payload"] == first["payload"]
 
     assert_receive {:revision_source, %{status: "ok"} = read}, 5000
+    assert_receive {:historical_basis, %{status: "partial"} = material}, 5000
+    assert [%{"data" => %{"material_basis" => [^independent]}}] = material.content["facts"]
+
+    assert material.omissions == [
+             %{"reason" => "inherited_vs_new_selection_not_separately_recorded"}
+           ]
+
+    assert material.source_refs == [] and NovelApplication.MaterialSource.key(material) == nil
+    refute Map.has_key?(material.content, "segments")
 
     assert read.content["revision_source"] == revised["revision_source"]
     refute Map.has_key?(read.content, "discussion_source")

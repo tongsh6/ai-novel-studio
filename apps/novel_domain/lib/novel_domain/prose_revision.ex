@@ -17,6 +17,9 @@ defmodule NovelDomain.ProseRevision do
 
   def page(_, _), do: {:error, :invalid_prose_offset}
 
+  @doc "Locate a bounded actual suffix by the same grapheme budget as ordinary pages."
+  def ending_offset(body) when is_binary(body), do: max(String.length(body) - @page_chars, 0)
+
   defp page_source(source, content, offset) when is_integer(offset) and offset >= 0 do
     total = String.length(content)
 

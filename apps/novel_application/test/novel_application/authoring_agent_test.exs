@@ -2705,6 +2705,104 @@ defmodule NovelApplication.AuthoringAgentTest do
            )
   end
 
+  test "末尾视图即使确实包含短稿全文，也不得作为整稿改写资格", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.{AgentTools, ProseTool}
+    original = "她离开渡口。\n他望着船。"
+
+    {_, action} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "短稿", original),
+          :source_tool_result_ref,
+          "call:ending-fixture"
+        )
+      )
+
+    ref = "artifact:" <> action["target_ref"]
+    hash = NovelDomain.ProseCandidate.body_hash(original)
+
+    rewrite = %{
+      id: "rewrite",
+      name: "propose_prose",
+      arguments: %{
+        "mode" => "replace_candidate",
+        "purpose" => "deliver",
+        "request_confirmation" => false,
+        "candidate_ref" => ref,
+        "candidate_base_hash" => hash,
+        "body" => "两人一起上了船。",
+        "used_materials" => []
+      }
+    }
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "rewrite" in ids ->
+            []
+
+          "whole" in ids ->
+            assert AgentTools.rejected_calls(ir, [
+                     %{name: rewrite.name, call_id: rewrite.id, arguments: rewrite.arguments}
+                   ]) == %{}
+
+            [rewrite]
+
+          "ending" in ids ->
+            page =
+              Enum.find(RequestIR.Observation.usable_observations(ir), &(&1.call_id == "ending"))
+
+            assert Enum.map_join(page.content["segments"], & &1["text"]) == original
+            assert page.content["view"] == "ending"
+            refute NovelApplication.ProseInput.manuscript_read_coverage(ir, ref, hash)
+
+            assert Map.has_key?(
+                     AgentTools.rejected_calls(ir, [
+                       %{name: rewrite.name, call_id: rewrite.id, arguments: rewrite.arguments}
+                     ]),
+                     rewrite.id
+                   )
+
+            context = %{work_id: work.id, session_id: ir.run.session_id, actual_request: ir}
+
+            assert {:error, :candidate_read_required} =
+                     ProseTool.prepare(
+                       Map.drop(rewrite.arguments, ["purpose", "request_confirmation"]),
+                       context
+                     )
+
+            [%{id: "whole", name: "read_delivery", arguments: %{"artifact_ref" => ref}}]
+
+          "find" in ids ->
+            [
+              %{
+                id: "ending",
+                name: "read_delivery",
+                arguments: %{"artifact_ref" => ref, "view" => "ending"}
+              }
+            ]
+
+          true ->
+            [%{id: "find", name: "search_deliveries", arguments: %{"query" => "短稿"}}]
+        end
+
+      {:ok, %{content: if(calls == [], do: "新稿写好了。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, result} = run_turn(%{work_id: work.id, text: "看看这稿结尾，然后整篇重新写一下。"})
+    assert result.turn_result["status"] == "completed"
+
+    assert Enum.any?(
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+             &(&1["payload"]["body"] == "两人一起上了船。" and
+                 &1["revision_source"]["artifact_ref"] == ref)
+           )
+  end
+
   # A direct native read test must use a real supplied search observation, not
   # a server-only artifact ID that the authoring model has never seen.
   defp lookup_delivery_context(work, session, query) do
@@ -3824,11 +3922,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
-  for read_first <- [true, false] do
-    test "作者划定范围时由应用绑定段落和字节，只交选段新写法（先读原页=#{read_first}）", %{work: work} do
+  for read_first <- [:content, :selection, false] do
+    @tag read_first: read_first
+    test "作者划定范围时由应用绑定段落和字节，只交选段新写法（先读原页=#{read_first}）", %{work: work, read_first: read_first} do
       alias NovelCommon.RequestIR
       alias NovelApplication.{DraftDiscussion, ManuscriptContext, ProseTool}
-      read_first = unquote(read_first)
       original = "最初一稿。\r\n还给他。\r\n完。"
       edited = "纸。\r\n还给他。\r\n还给他。\r\n完。"
 
@@ -3873,11 +3971,26 @@ defmodule NovelApplication.AuthoringAgentTest do
             {:ok, %{content: "已交付新稿。", tool_calls: []}}
 
           "body" in ids ->
-            [%{content: %{"segments" => segments}}] =
-              RequestIR.Observation.usable_observations(ir)
+            [page] = RequestIR.Observation.usable_observations(ir)
 
-            assert [%{"ref" => "t3", "selected_text" => "给他"}] =
-                     Enum.filter(segments, &Map.has_key?(&1, "selected_text"))
+            if read_first == :selection do
+              assert page.content["view"] == "selection"
+              assert page.content["selected_text"] == "给他"
+              assert page.content["prefix"] == "还"
+              assert page.content["suffix"] == "。"
+              assert page.content["selected_range"]["start_byte"] == start
+              refute Map.has_key?(page.content, "segments")
+              assert NovelApplication.MaterialSource.key(page) == nil
+
+              assert NovelApplication.ProseInput.manuscript_read_coverage(
+                       ir,
+                       ref,
+                       NovelDomain.ProseCandidate.body_hash(edited)
+                     ) == nil
+            else
+              assert [%{"ref" => "t3", "selected_text" => "给他"}] =
+                       Enum.filter(page.content["segments"], &Map.has_key?(&1, "selected_text"))
+            end
 
             {:ok, %{content: "", tool_calls: [update]}}
 
@@ -3975,11 +4088,36 @@ defmodule NovelApplication.AuthoringAgentTest do
                      {:error, :outside_review_selection}
 
             if read_first do
+              if read_first == :selection do
+                wrong = %{
+                  name: "read_delivery",
+                  call_id: "wrong-selection",
+                  arguments: %{
+                    "artifact_ref" => ref,
+                    "view" => "selection",
+                    "version_ref" =>
+                      NovelApplication.DeliveryRead.version_ref(
+                        ref,
+                        NovelDomain.ProseCandidate.body_hash(original)
+                      )
+                  }
+                }
+
+                assert Map.has_key?(
+                         NovelApplication.AgentTools.rejected_calls(ir, [wrong]),
+                         "wrong-selection"
+                       )
+              end
+
               {:ok,
                %{
                  content: "",
                  tool_calls: [
-                   %{id: "body", name: "read_delivery", arguments: %{"artifact_ref" => ref}}
+                   %{
+                     id: "body",
+                     name: "read_delivery",
+                     arguments: %{"artifact_ref" => ref, "view" => Atom.to_string(read_first)}
+                   }
                  ]
                }}
             else
@@ -4036,7 +4174,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert revision["base_hash"] == NovelDomain.ProseCandidate.body_hash(edited)
       assert "author_input:" <> _ = revision["author_selection"]["author_source_ref"]
 
-      if read_first do
+      if read_first == :content do
         assert revision["observation_refs"] == ["observation:body"]
       else
         assert revision["observation_refs"] == []
@@ -5565,9 +5703,32 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       calls =
         cond do
+          "read-result" in ids ->
+            page =
+              Enum.find(
+                RequestIR.Observation.usable_observations(ir),
+                &(&1.call_id == "read-result")
+              )
+
+            assert page.content["view"] == "result"
+
+            assert [
+                     %{
+                       "data" => %{
+                         "adopted_version" => %{"version_ref" => result_version},
+                         "effect_scope" => %{"chapter_id" => _}
+                       }
+                     }
+                   ] = page.content["facts"]
+
+            assert result_version == NovelApplication.DeliveryRead.version_ref(ref, hash)
+            assert NovelApplication.MaterialSource.key(page) == nil
+            refute Jason.encode!(page.content) =~ edited
+            []
+
           "commit" in ids ->
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
-            []
+            call.("read-result", "read_delivery", %{"artifact_ref" => ref, "view" => "result"})
 
           "read" in ids ->
             assert Enum.any?(RequestIR.Observation.usable_observations(ir), fn obs ->

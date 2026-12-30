@@ -344,7 +344,7 @@ defmodule NovelApplication.ProseInput do
       &{&1["tool"], &1["chapter_id"] || &1["artifact_ref"], &1["base_hash"], &1["total_chars"]}
     )
     |> Enum.flat_map(fn {{tool, ref, hash, total}, group} ->
-      full = complete?(group, total)
+      full = complete?(Enum.filter(group, &(Map.get(&1, "view", "content") == "content")), total)
       segments = Enum.flat_map(group, & &1["segments"]) |> Enum.uniq_by(& &1["ref"])
       item_scope = segment_scope(segments)
 
@@ -484,7 +484,8 @@ defmodule NovelApplication.ProseInput do
   def manuscript_read_coverage(request, ref, version) when is_binary(version) do
     matches = fn obs ->
       obs.content["tool"] == "read_delivery" and obs.content["artifact_ref"] == ref and
-        obs.content["base_hash"] == version and Observation.source_version(obs) == version
+        obs.content["base_hash"] == version and Observation.source_version(obs) == version and
+        Map.get(obs.content, "view", "content") == "content"
     end
 
     visible = Enum.filter(Observation.usable_observations(request), matches)

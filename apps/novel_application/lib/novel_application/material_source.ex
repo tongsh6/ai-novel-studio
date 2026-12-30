@@ -44,6 +44,9 @@ defmodule NovelApplication.MaterialSource do
 
   def key(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}), do: {:chapter, id}
 
+  def key(%{content: %{"tool" => "read_delivery", "view" => view}})
+      when view in ~w(selection sources result), do: nil
+
   def key(%{content: %{"tool" => "read_delivery", "decision_state" => state}})
       when state != "pending",
       do: nil

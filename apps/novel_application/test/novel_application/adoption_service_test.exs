@@ -133,6 +133,15 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert is_binary(cursor)
     assert is_integer(first_page.next_offset)
 
+    wire =
+      NovelCommon.RequestIR.Observation.block(first_page.call_id, first_page)
+      |> NovelCommon.RequestIR.Content.structured_content()
+      |> Jason.decode!()
+
+    assert wire["data"]["next_cursor"] == cursor
+    refute Map.has_key?(wire["data"], "next_offset")
+    refute Map.has_key?(wire["data"]["content"], "next_offset")
+
     next = %{
       context
       | actual_request: delivery_request(work, session, matched ++ [{selector, first_page}])
@@ -143,6 +152,47 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert second_page.content["artifact_ref"] == first_ref
     assert second_page.content["version_ref"] == first_page.content["version_ref"]
     assert second_page.coverage["offset"] == first_page.next_offset
+
+    for ref <- [first_ref, second_ref] do
+      ending_args = %{"artifact_ref" => ref, "view" => "ending"}
+
+      assert %{observation: %{content: %{"view" => "ending"} = content} = ending} =
+               read.(ending_args, ready)
+
+      assert ending.next_offset == nil
+
+      assert String.ends_with?(
+               Enum.map_join(content["segments"], & &1["text"]),
+               if(ref == first_ref, do: "最后一行。", else: "另一稿。")
+             )
+
+      if ref == first_ref, do: assert(ending.coverage["offset"] > 0)
+      scoped = delivery_request(work, session, matched ++ [{ending_args, ending}])
+
+      assert NovelApplication.ProseInput.manuscript_read_coverage(
+               scoped,
+               ref,
+               content["base_hash"]
+             ) == nil
+    end
+
+    assert %{observation: %{status: "partial"} = sources} =
+             read.(%{"artifact_ref" => first_ref, "view" => "sources"}, ready)
+
+    assert sources.source_refs == [] and NovelApplication.MaterialSource.key(sources) == nil
+    assert sources.omissions == [%{"reason" => "historical_material_detail_unavailable"}]
+    refute Jason.encode!(sources.content) =~ "旧稿的渡口。"
+
+    for args <- [
+          %{"artifact_ref" => second_ref, "view" => "selection"},
+          %{
+            "artifact_ref" => second_ref,
+            "view" => "sources",
+            "version_ref" => first_page.content["version_ref"]
+          },
+          %{"cursor" => cursor, "view" => "ending"}
+        ],
+        do: assert(%{observation: %{status: "unavailable"}} = read.(args, next))
 
     for invalid <- [
           %{"cursor" => cursor, "artifact_ref" => second_ref},
@@ -561,6 +611,31 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert current.content["source_session_id"] == second_session.id
     assert [%{"data" => %{"payload" => %{"content" => "雾灯只在茶铺亮起。"}}}] = current.content["facts"]
     assert {:delivery, ^second_ref} = MaterialSource.key(current)
+
+    for {ref, state} <- [{first_ref, "accepted"}, {second_ref, "pending"}] do
+      assert %{observation: %{status: "ok"} = history} =
+               AgentTools.execute(
+                 "read_delivery",
+                 %{"artifact_ref" => ref, "view" => "result"},
+                 "result-check",
+                 context
+               )
+
+      assert [%{"data" => %{"decision_state" => ^state}}] = history.content["facts"]
+      assert history.source_refs == [] and MaterialSource.key(history) == nil
+      refute Jason.encode!(history.content) =~ "雾灯照旧渡口。"
+      refute Jason.encode!(history.content) =~ "雾灯只在茶铺亮起。"
+      refute Map.has_key?(history.content, "version_ref")
+
+      assert %{observation: %{status: "unavailable"}} =
+               AgentTools.execute(
+                 "read_delivery",
+                 %{"artifact_ref" => ref, "view" => "ending"},
+                 "wrong-view",
+                 context
+               )
+    end
+
     assert [%{content: "雾灯照旧渡口。"}] = NovelPersistence.WorkArchiveRepo.rules(work.id)
 
     assert [still_pending] =

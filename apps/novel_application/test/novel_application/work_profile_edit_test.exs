@@ -266,6 +266,25 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert read.content["decision_state"] == "accepted"
     assert read.content["fulfilled_by"] == receipt
 
+    assert {:ok, %{status: "ok"} = history} =
+             NovelApplication.DeliveryRead.history_observation(
+               original,
+               "result",
+               0,
+               "historical-result"
+             )
+
+    assert [
+             %{
+               "data" => %{
+                 "adopted_version" => %{"kind" => "fulfilled_elsewhere", "source" => ^receipt}
+               }
+             }
+           ] = history.content["facts"]
+
+    assert history.source_refs == [] and NovelApplication.MaterialSource.key(history) == nil
+    refute Jason.encode!(history.content) =~ "雨落南岸。"
+
     assert %{
              observation: %{
                status: "ok",
