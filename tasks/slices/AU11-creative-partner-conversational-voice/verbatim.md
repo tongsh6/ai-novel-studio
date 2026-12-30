@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo
+**本步状态**　todo（G1 内 26 首个代码 checkpoint；BUG-035 声明/领域/Stub 正式读回已修，目标与短引用迁移及实窗待继续）
 
 **本步结果**　26 核原样登记及BUG-035。混合稿用“原信照录、前后重写”对照，不能按整份照录直接入书。
 
@@ -11,7 +11,7 @@
 <a id="bug-035"></a>
 
 - [ ] **BUG-035** 作品概况的原文标签按设定标签数组供给，概况却只收一段文字。2026-12-28 在 AU11-4 复核 26 时确认，源码基线 `e24314b7`。本机 `log/llm-calls/dev/2026-12-24.jsonl` 第 11 行实际 `register_author_content/v11` 声明中，`work_profile.source_fields.tags` 和 `world_setting.source_fields.tags` 都要求数组。沿[模型字段声明](../../../apps/novel_application/lib/novel_application/author_content_tool.ex#L53-L70)、[选段数组转换](../../../apps/novel_domain/lib/novel_domain/author_literal.ex#L50-L69)、[列表校验](../../../apps/novel_domain/lib/novel_domain/author_literal.ex#L113-L130)、[概况交付](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L1844-L1852)及[概况字段类型](../../../apps/novel_domain/lib/novel_domain/work_profile.ex#L89-L108)，按声明选取的概况标签会成为列表，无法通过概况文本校验。实发形状与生产消费不相容已核实，未据此认定样本有作者提交该字段失败，更不能把 40 次调用中的其他拒绝算到本项。
-  - 区别于已关闭的 [BUG-030](../VS00D-G-GAP-RECONCILIATION.md#bug-030) 的人物操作参数。由 AU11-4 在 26 落地时按对象与字段共同核定，不只改描述。作品概况 tags 按[02 定稿](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#L1406-L1410)选单段标签文字，保留原标点、空格和顺序。设定 tags 仍逐一选择。不能拆词或拼接改变作者原文。用真实 Tauri 的两类原样委托、实发声明、交付和正式回读核实，分别验证只看稿与明确采用。当前未修复，不改变 G1 顺序。
+  - 区别于已关闭的 [BUG-030](../VS00D-G-GAP-RECONCILIATION.md#bug-030) 的人物操作参数。由 AU11-4 在 26 落地时按对象与字段共同核定，不只改描述。作品概况 tags 按[02 定稿](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#L1406-L1410)选单段标签文字，保留原标点、空格和顺序。设定 tags 仍逐一选择。不能拆词或拼接改变作者原文。用真实 Tauri 的两类原样委托、实发声明、交付和正式回读核实，分别验证只看稿与明确采用。2026-12-30 已修声明和业务选字，真实 Agent Stub 的交稿→同句明确采用→正式概况读回与原文完全一致；真实 Tauri 验收尚未完成，不改变 G1 顺序。
 
 <a id="verbatim-review"></a>
 
@@ -29,6 +29,9 @@
 **[实窗验收](../../../docs/engineering/scenario-acceptance.md)**　按 BUG-035 对照概况、重复片段、混合换行和改写。比原始提交、交付原件与正式读回，核信内字节和前后范围。
 
 **事实与定稿。** 基线 `e24314b7`，见 [26 指令及条件反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#propose-verbatim-content)和[实发样本、三种方案与声明示例](../../../docs/design/notes/2026-12-28-delivery-and-formal-work-tools.md#verbatim-examples)。40 次调用均在 24 日，18 次交付，22 次被拒，不能推广为日常创作成功率。作者确认方案 C，由主创选登记要求、具体去向和原文范围，应用复用真实作者输入取字。保留完整来源和作者主权，代价是按实际请求准确提供定位、目标和版本。工具级指令、动态选项和反馈已整体定稿。[BUG-035](#bug-035) 未修复，未实施或签收，不改 G1 排期，不重开历史原文登记范围。
+
+**2026-12-30 26 首个代码 checkpoint（基线 4fe02823）。** 以 [G1](../VS-00G-fact-inventory-run/G1.md#g1-verbatim-source-checkpoint) 记录实际复验：概况标签单段选择、设定标签逐项选择的 cardinality 由 AuthorLiteral 同一字段契约供给并用于选字与列表保真校验。包含重复标签、全角分隔及空格的实际作者原文进入真实 Stub 交付和同句明确采用后字节相同；旧错误形状拒绝。把实体作者输入恢复（直接原话/完整实际历史页）移入 AuthorInput 单一 owner，SessionHistory 不再拥有第二处取字，Question/Decision/登记共用。仅枚举当前实际可复现的作者来源，拒绝冲突同身份、未完整历史及模型转述；单一来源查询仍限指定引用。没有额外数据、工具调用或新持久化。295 应用回归 291 通过（4 既有），66 RequestIR 与 10 领域全过，最终专项 16 通过，严格编译/架构/资源边界验证。下一截面才统一新工具名、动态 request_ref/content source/target、短片段和恢复回执，当前唯一现役 register_author_content/v12 未并行发布第二个工具。实窗与实模待验。
+
 
 1. 复核 [BUG-035](#bug-035)、[旧声明修正与首章实证](../VS00D-G-GAP-RECONCILIATION.md#L3106-L3109)、[逐字登记纠偏](../VS00D-G-GAP-RECONCILIATION.md#L3679-L3681)。对照作者讨论、允许整理、明确逐字照录、已交手改、原句与新增内容混合。核同一发言或较早同会话完整来源、精确重复片段与 CRLF、来源不全、不同作品及会话隔离。验证无须作者代查编号、重发整段或重复批准。
 2. 随 02、04、05、07、08、10、11、12、17–18 和 [25B](find-manuscript.md#delivery-read-review) 核空书开篇和已读正文、两处局改、真实章位与来路、人物同名和已有身份、别名保全、世界规则与其他设定分工、概况标签及数字。只开放声明、领域和后续使用都能承接的组合。同步核正文局部修改与新稿内原句的保真复用，混合稿不套同句直接写入例外。

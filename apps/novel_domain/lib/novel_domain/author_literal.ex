@@ -16,6 +16,12 @@ defmodule NovelDomain.AuthorLiteral do
   @doc "各类原文字段与操作元数据由同一业务契约提供。"
   def fields(type), do: Map.fetch!(@contracts, type)
 
+  @doc "Only actual list-valued author content uses a selection list; profile tags are a single text field."
+  def multiple_selectors?("prose_fragment", "items"), do: true
+  def multiple_selectors?("character_seed", "aliases"), do: true
+  def multiple_selectors?("world_setting", "tags"), do: true
+  def multiple_selectors?(_, _), do: false
+
   @doc "The same current fields drive tool admission; routing metadata cannot supply author text."
   def materialize(type, metadata, fields, text)
       when is_map(metadata) and is_map(fields) and is_binary(text) do
@@ -24,7 +30,7 @@ defmodule NovelDomain.AuthorLiteral do
            map_size(fields) > 0 and Map.keys(fields) -- allowed == [] and
              Map.keys(metadata) -- routing == [],
          true <- String.valid?(text),
-         {:ok, values, spans} <- select_fields(fields, text),
+         {:ok, values, spans} <- select_fields(type, fields, text),
          {:ok, payload} <- compose(type, metadata, values),
          :ok <- required_fields(type, payload),
          :ok <- canonical_names(type, payload) do
@@ -37,18 +43,18 @@ defmodule NovelDomain.AuthorLiteral do
 
   def materialize(_, _, _, _), do: {:error, :invalid_author_selection}
 
-  defp select_fields(fields, text) do
+  defp select_fields(type, fields, text) do
     Enum.reduce_while(Enum.sort(fields), {:ok, %{}, []}, fn {key, selector},
                                                             {:ok, values, proof} ->
-      case select_field(key, selector, text) do
+      case select_field(key, selector, text, multiple_selectors?(type, key)) do
         {:ok, value, spans} -> {:cont, {:ok, Map.put(values, key, value), proof ++ spans}}
         {:error, _} = error -> {:halt, error}
       end
     end)
   end
 
-  defp select_field(key, selectors, text)
-       when key in ["aliases", "tags", "items"] and is_list(selectors) and selectors != [] do
+  defp select_field(key, selectors, text, true)
+       when is_list(selectors) and selectors != [] do
     selectors
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, [], []}, fn {selector, index}, {:ok, values, spans} ->
@@ -61,12 +67,12 @@ defmodule NovelDomain.AuthorLiteral do
     end)
   end
 
-  defp select_field(key, selector, text) when key not in ["aliases", "tags", "items"] do
+  defp select_field(key, selector, text, false) do
     with {:ok, value, proof} <- NovelDomain.AuthorSelection.select(text, selector, [key]),
          do: {:ok, value, [proof]}
   end
 
-  defp select_field(_, _, _), do: {:error, :invalid_author_selection}
+  defp select_field(_, _, _, _), do: {:error, :invalid_author_selection}
 
   defp compose(
          "prose_fragment",
@@ -121,7 +127,10 @@ defmodule NovelDomain.AuthorLiteral do
         _ -> []
       end
 
-    lists = for key <- ["aliases", "tags"], do: Map.get(payload, key, [])
+    lists =
+      for key <- ["aliases", "tags"],
+          multiple_selectors?(type, key),
+          do: Map.get(payload, key, [])
 
     if Enum.all?(names, &(String.trim(&1) == &1)) and
          Enum.all?(lists, &(Enum.uniq(&1) == &1)),

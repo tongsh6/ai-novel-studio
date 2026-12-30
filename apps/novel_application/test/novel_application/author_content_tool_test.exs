@@ -1,7 +1,7 @@
 defmodule NovelApplication.AuthorContentToolTest do
   use ExUnit.Case, async: true
 
-  alias NovelApplication.{AgentTools, AuthorContentTool, SessionHistory}
+  alias NovelApplication.{AgentTools, AuthorContentTool, AuthorInput, SessionHistory}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelDomain.AuthorLiteral
@@ -101,6 +101,77 @@ defmodule NovelApplication.AuthorContentToolTest do
     assert :ok = AuthorLiteral.verify(payload, text, proof)
   end
 
+  test "概况标签是原样的一段文字，只有设定标签才是多项选择" do
+    tags = "奇幻、  江湖 / 奇幻"
+    text = "把这些标签原样登记：" <> tags
+    profile = args("work_profile", %{"tags" => %{"quote" => tags}})
+    instruction = %{"source_ref" => @ref, "quote" => text}
+
+    literal = %{
+      name: "register_author_content",
+      arguments: Map.put(profile, "registration_request", instruction)
+    }
+
+    assert :ok = NovelCommon.Contracts.ToolArgumentSchema.validate(literal, AgentTools.specs())
+    array = put_in(profile, ["source_fields", "tags"], [%{"quote" => tags}])
+
+    assert {:error, _} =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{literal | arguments: Map.put(array, "registration_request", instruction)},
+               AgentTools.specs()
+             )
+
+    assert {:error, :invalid_author_selection} =
+             AuthorContentTool.materialize(
+               array,
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+
+    assert {:ok, %{"tags" => ^tags} = payload, proof} =
+             AuthorContentTool.materialize(
+               profile,
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+
+    assert :ok = AuthorLiteral.verify(payload, text, proof)
+    assert {:ok, %{tags: ^tags}} = NovelDomain.WorkProfile.changes(payload, :author)
+
+    setting =
+      args("world_setting", %{"content" => %{"quote" => tags}, "tags" => [%{"quote" => "江湖"}]}, %{
+        "category" => "world_rule"
+      })
+
+    assert :ok =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{literal | arguments: Map.put(setting, "registration_request", instruction)},
+               AgentTools.specs()
+             )
+
+    assert {:ok, %{"tags" => ["江湖"]}, _} =
+             AuthorContentTool.materialize(
+               setting,
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+
+    assert {:error, :invalid_author_selection} =
+             AuthorContentTool.materialize(
+               put_in(setting, ["source_fields", "tags"], %{"quote" => tags}),
+               %{ref: @ref, text: text},
+               text,
+               "work",
+               "session"
+             )
+  end
+
   test "全书规划保留作者数字原文，非法或混入未声明字段的提案不交付" do
     text = "我打算写3卷。"
     input = args("work_profile", %{"planned_volumes" => %{"quote" => "3"}}, %{})
@@ -139,8 +210,11 @@ defmodule NovelApplication.AuthorContentToolTest do
   test "materialize exact distinct chapter spans including CRLF, whitespace and the original last line" do
     text = "请登记两章\r\n  第一章正文🙂  \r\n\r\n第二章正文。\r\n末行 "
     {unsupplied, selected} = request([author(text)])
-    assert {:error, :author_source_required} = AuthorContentTool.supplied_source(unsupplied, @ref)
-    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+
+    assert {:error, :author_source_required} =
+             AuthorInput.supplied_author_source(unsupplied, @ref)
+
+    assert {:ok, source} = AuthorInput.supplied_author_source(selected, @ref)
     assert source.text == text
 
     for {range, expected} <- [{[2, 3], "  第一章正文🙂  \r\n\r\n"}, {[4, 5], "第二章正文。\r\n末行 "}] do
@@ -192,10 +266,10 @@ defmodule NovelApplication.AuthorContentToolTest do
   test "a free generated body, wrong author source and ambiguous or invalid byte selection cannot register" do
     text = "甲甲甲\r\n设定原文"
     {_, selected} = request([author(text)])
-    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+    assert {:ok, source} = AuthorInput.supplied_author_source(selected, @ref)
 
     assert {:error, :author_source_required} =
-             AuthorContentTool.supplied_source(selected, "author_input:missing")
+             AuthorInput.supplied_author_source(selected, "author_input:missing")
 
     assert {:error, :invalid_author_selection} =
              AuthorLiteral.materialize(
@@ -270,7 +344,7 @@ defmodule NovelApplication.AuthorContentToolTest do
   test "a rule replacement can select literal new text without treating its target as author prose" do
     text = "请替代原规则：钟响  两声。"
     {_, selected} = request([author(text)])
-    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+    assert {:ok, source} = AuthorInput.supplied_author_source(selected, @ref)
     target = %{"observation_ref" => "observation:rule", "source_ref" => "memory:rule"}
 
     input =
@@ -298,7 +372,7 @@ defmodule NovelApplication.AuthorContentToolTest do
   test "literal character revision selects only changed author text and keeps target routing separate" do
     text = "将沈砚的简介改为：热心  掌柜。"
     {_, selected} = request([author(text)])
-    assert {:ok, source} = AuthorContentTool.supplied_source(selected, @ref)
+    assert {:ok, source} = AuthorInput.supplied_author_source(selected, @ref)
     target = %{"observation_ref" => "observation:person", "source_ref" => "character:person"}
 
     input =
@@ -415,9 +489,12 @@ defmodule NovelApplication.AuthorContentToolTest do
       end)
 
     {_, partial} = request([author("登记先前原文") | Enum.take(exchanges, 2)])
-    assert {:error, :author_source_required} = AuthorContentTool.supplied_source(partial, ref)
+    assert {:error, :author_source_required} = AuthorInput.supplied_author_source(partial, ref)
     {_, complete} = request([author("登记先前原文") | exchanges])
-    assert {:ok, %{ref: ^ref, text: ^text}} = AuthorContentTool.supplied_source(complete, ref)
+    assert {:ok, %{ref: ^ref, text: ^text}} = AuthorInput.supplied_author_source(complete, ref)
+    assert Map.has_key?(AuthorInput.supplied_sources(complete), @ref)
+    assert AuthorInput.supplied_sources(complete)[ref] == %{ref: ref, text: text}
+    refute Map.has_key?(AuthorInput.supplied_sources(partial), ref)
 
     {_, quoted} =
       request([
@@ -427,6 +504,7 @@ defmodule NovelApplication.AuthorContentToolTest do
         })
       ])
 
-    assert {:error, :author_source_required} = AuthorContentTool.supplied_source(quoted, ref)
+    assert {:error, :author_source_required} = AuthorInput.supplied_author_source(quoted, ref)
+    refute Map.has_key?(AuthorInput.supplied_sources(quoted), ref)
   end
 end

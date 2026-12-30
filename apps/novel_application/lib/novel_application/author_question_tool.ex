@@ -14,7 +14,7 @@ defmodule NovelApplication.AuthorQuestionTool do
     ref = get_in(run, [:goal, "source_ref"])
 
     Enum.any?(request.tools, &(RequestIR.Tools.name(&1) == @name)) and
-      match?({:ok, _}, SessionHistory.supplied_author_source(request, ref))
+      match?({:ok, _}, AuthorInput.supplied_author_source(request, ref))
   end
 
   defp current_goal?(_), do: false

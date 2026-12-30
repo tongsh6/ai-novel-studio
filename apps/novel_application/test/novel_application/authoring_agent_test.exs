@@ -1763,6 +1763,71 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert rule["content"] == quote
   end
 
+  test "概况原文标签沿真实工具交稿并按同一授权写入，原分隔与重复项保持", %{work: work} do
+    alias NovelCommon.RequestIR
+    tags = "奇幻、  江湖 / 奇幻"
+    text = "把下面这段标签原样写进作品概况：" <> tags
+    ref = "author_input:literal-profile-tags"
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "tag-accept" in ids ->
+            []
+
+          "tag-register" in ids ->
+            [entry] =
+              Enum.filter(
+                NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+                & &1["pending"]
+              )
+
+            assert entry["payload"]["tags"] == tags
+            assert NovelApplication.WorkArchiveService.profile(work.id).tags != tags
+
+            [
+              %{
+                id: "tag-accept",
+                name: "apply_author_answer",
+                arguments: %{
+                  "action_type" => "accept",
+                  "artifact_ref" => "artifact:" <> entry["artifact_id"],
+                  "author_input_ref" => ref,
+                  "decision_quote" => text
+                }
+              }
+            ]
+
+          true ->
+            [
+              %{
+                id: "tag-register",
+                name: "register_author_content",
+                arguments: %{
+                  "artifact_type" => "work_profile",
+                  "author_content_source_ref" => ref,
+                  "registration_request" => %{"source_ref" => ref, "quote" => text},
+                  "source_fields" => %{"tags" => %{"quote" => tags}},
+                  "payload" => %{}
+                }
+              }
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "已经写好了。", else: ""), tool_calls: calls}}
+    end)
+
+    assert {:ok, run} = run_turn(%{work_id: work.id, turn_id: "literal-profile-tags", text: text})
+    await_idle({work.id, run.session_id})
+    assert run.turn_result["status"] == "completed"
+    assert WorkArchiveService.profile(work.id).tags == tags
+
+    assert [%{"outcome" => "accepted", "payload" => %{"tags" => ^tags}}] =
+             NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
+  end
+
   test "同一输入的普通模型提案不能凭同一句话直接采纳", %{work: work} do
     alias NovelCommon.RequestIR
 
@@ -6876,7 +6941,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
             # 按钮执行的是已绑定的操作。续行能看到裁决，不能再拿标签登记另一条取舍。
             assert {:error, :author_source_required} =
-                     SessionHistory.supplied_author_source(ir, "author_input:answer-draft")
+                     NovelApplication.AuthorInput.supplied_author_source(
+                       ir,
+                       "author_input:answer-draft"
+                     )
 
             assert [receipt.artifact_ref] ==
                      for(
