@@ -528,6 +528,7 @@ describe("ComposerDock live questions", () => {
               artifact_type: "character_seed",
               edited_profile_fields: submitted,
               title: "陈钟",
+              proposal_note: "他为何只修午夜的钟暂时留白。",
               payload: {
                 mode: "create",
                 name: "陈钟",
@@ -570,6 +571,8 @@ describe("ComposerDock live questions", () => {
     expect(pastProfile).toContain("查看手改资料");
     expect(pastProfile).toContain("陈钟");
     expect(pastProfile).toContain("钟匠");
+    expect(pastProfile).toContain("稿外说明（不入档）");
+    expect(pastProfile).toContain("他为何只修午夜的钟暂时留白。");
 
     const missing = render(null, false, props);
     expect(missing).not.toContain("沈砚站在渡口，望着江面。");

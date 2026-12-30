@@ -6,7 +6,7 @@ defmodule NovelApplication.CharacterProposal do
 
   @new "propose_new_character"
   @existing "propose_existing_character_profile"
-  @common "每次只交一份能让作者单独取舍的稿。只想讨论、查证或整理已有言行时不交提案。只用本书本次提供且仍有效的目标和材料。分清作者已定、书中已写、你的解释和这次新拟的内容，保留限定、否定与留白。用正文作依据先读有关原文。要求逐字保留作者文字时走原文登记。沿指定稿修改时先读准那一版，保留作者手改和未要求改变的内容。只看稿就交稿。确需作者决定时才请求确认，已有问题或明确决定不要重复询问。交稿不代表已经入书。根据实际回执说明结果，目标或依据失效就重查，结果未知先查原件，不要重复提交或改换对象。"
+  @common "每次只交一份能让作者单独取舍的稿。只想讨论、查证或整理已有言行时不交提案。只用本书本次提供且仍有效的目标和材料。分清作者已定、书中已写、你的解释和这次新拟的内容，保留限定、否定与留白。用正文作依据先读有关原文。要求逐字保留作者文字时走原文登记。当前未采用人物稿可以回读和沿已有的作者手改选择版本，本工具尚不能沿指定未采用稿交付新版本；不要把沿稿委托当作另创新人或修改正式档案。只看稿就交稿。确需作者决定时才请求确认，已有问题或明确决定不要重复询问。交稿不代表已经入书。根据实际回执说明结果，目标或依据失效就重查，结果未知先查原件，不要重复提交或改换对象。"
 
   def spec(@new, can_confirm) do
     proposal_spec(
@@ -36,13 +36,18 @@ defmodule NovelApplication.CharacterProposal do
   defp proposal_spec(name, confirm, props, required, description) do
     %{
       name: name,
-      schema_version: name <> "/v1",
+      schema_version: name <> "/v2",
       description: description <> "\n" <> @common,
       input_schema:
         %{
           "type" => "object",
           "properties" =>
-            Map.put(props, "used_materials", CreativeMaterialBasis.selection_schema()),
+            props
+            |> Map.put("used_materials", CreativeMaterialBasis.selection_schema())
+            |> Map.put(
+              "proposal_note",
+              text_schema("仅在有区分价值时填写：哪些沿用已有内容、哪些是本次解释或建议、哪些仍未确定。说明留在稿外，不写入正式人物资料。")
+            ),
           "required" => required ++ ["used_materials"],
           "additionalProperties" => false
         }
@@ -225,7 +230,22 @@ defmodule NovelApplication.CharacterProposal do
     end)
   end
 
-  def prepare(@new, %{"changes" => changes} = args, materials, _) when map_size(args) == 1 do
+  def prepare(tool, args, materials, context) when is_map(args) do
+    {note, fields} = Map.pop(args, "proposal_note")
+
+    with true <-
+           not Map.has_key?(args, "proposal_note") or
+             (is_binary(note) and String.trim(note) != ""),
+         {:ok, payload} <- prepare_profile(tool, fields, materials, context) do
+      {:ok, if(note, do: Map.put(payload, "proposal_note", note), else: payload)}
+    else
+      {:error, _, _} = error -> error
+      _ -> invalid()
+    end
+  end
+
+  defp prepare_profile(@new, %{"changes" => changes} = args, materials, _)
+       when map_size(args) == 1 do
     with {:ok, %{"name" => _} = patch} <- patch(changes, nil) do
       {:ok, patch |> Map.put("mode", "create") |> Map.put("material_basis", materials)}
     else
@@ -233,13 +253,13 @@ defmodule NovelApplication.CharacterProposal do
     end
   end
 
-  def prepare(
-        @existing,
-        %{"character_ref" => ref, "changes" => changes} = args,
-        materials,
-        context
-      )
-      when map_size(args) == 2 and is_binary(ref) do
+  defp prepare_profile(
+         @existing,
+         %{"character_ref" => ref, "changes" => changes} = args,
+         materials,
+         context
+       )
+       when map_size(args) == 2 and is_binary(ref) do
     request = context[:actual_request]
     choices = if request, do: CreativeMaterialBasis.choices(request), else: %{}
 
@@ -272,7 +292,7 @@ defmodule NovelApplication.CharacterProposal do
     end
   end
 
-  def prepare(_, _, _, _), do: invalid()
+  defp prepare_profile(_, _, _, _), do: invalid()
 
   # 26 already supplies an explicit target verified by the original-author selection
   # contract. Its internal route is not an alternative model-facing tool.

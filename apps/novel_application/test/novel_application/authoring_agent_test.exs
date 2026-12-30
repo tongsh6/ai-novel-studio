@@ -46,6 +46,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              name: "propose_new_character",
              arguments: %{
                "changes" => %{"name" => "陈九", "role" => "卖药人"},
+               "proposal_note" => "来历暂时留白。",
                "used_materials" => [],
                "request_confirmation" => true,
                "after_answer" => "finish"
@@ -62,7 +63,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"author_question" => question}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     assert WorkArchiveService.characters(work.id) == []
-    assert [_] = question["material_refs"]
+    assert ["artifact:" <> draft_id] = question["material_refs"]
+    assert {:ok, draft} = NovelPersistence.AdoptionRepository.delivery_original(work.id, draft_id)
+    assert draft["proposal_note"] == "来历暂时留白。"
+    refute Map.has_key?(draft["payload"], "proposal_note")
+    assert {:ok, page} = WorkArchiveService.delivery_detail_page(draft, 0)
+    assert Enum.any?(page.facts, &(get_in(&1, ["data", "proposal_note"]) == "来历暂时留白。"))
     refute Map.has_key?(question, "confirmation_ref")
     accept = hd(question["options"])
     original = accept["candidate_effect"]
@@ -86,8 +92,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
     await_idle(scope)
 
-    assert [%{name: "陈时", role: "卖药人", summary: "走街串巷。"}] =
+    assert [%{name: "陈时", role: "卖药人", summary: "走街串巷。"} = person] =
              WorkArchiveService.characters(work.id)
+
+    refute Map.has_key?(person, :proposal_note)
+
+    assert {:ok, accepted} =
+             NovelPersistence.AdoptionRepository.delivery_original(work.id, draft_id)
+
+    assert accepted["proposal_note"] == draft["proposal_note"]
 
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
     assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
@@ -480,6 +493,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                     "summary" => "走水路行医。",
                     "aliases" => %{"add" => ["水上郎中"], "remove" => ["药郎"]}
                   },
+                  "proposal_note" => "保留原职业，不改他此前的经历。",
                   "used_materials" => [],
                   "request_confirmation" => true,
                   "after_answer" => "finish"

@@ -131,6 +131,7 @@ function AdoptionCard({
     characterFields,
     characterBefore,
     characterEffect,
+    proposalNote,
     replacement,
     body,
     items,
@@ -216,6 +217,12 @@ function AdoptionCard({
             );
           })}
         </div>
+      )}
+      {proposalNote && (
+        <aside className={styles.body} aria-label={WORKBENCH.proposalNote}>
+          <div className={styles.revisionLabel}>{WORKBENCH.proposalNote}</div>
+          <div className={styles.proseText}>{proposalNote}</div>
+        </aside>
       )}
       {!characterFields && (
         <div className={styles.body}>

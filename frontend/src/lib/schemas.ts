@@ -23,6 +23,7 @@ const ArtifactAdoptionEntrySchema = z
     artifact_type: z.string(),
     title: z.string().optional(),
     payload: z.record(z.string(), z.unknown()).optional(),
+    proposal_note: z.string().min(1).optional(),
     adopted_effect: z.record(z.string(), z.unknown()).nullable().optional(),
     source_turn_ref: z.string().nullable().optional(),
     source_tool_result_ref: z.string().nullable().optional(),

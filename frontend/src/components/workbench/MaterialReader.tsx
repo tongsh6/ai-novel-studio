@@ -109,7 +109,7 @@ function Reading({
   allowQuote,
   heading,
 }: Pick<ReaderProps, "context" | "sources" | "allowQuote"> & { entry: Entry; heading: ReactNode }) {
-  const { body, materials } = candidateDecision(entry);
+  const { body, materials, proposalNote } = candidateDecision(entry);
   const controller = context?.controller;
   const [comparison, setComparison] = useState<string>();
   const [edited, setEdited] = useState(false);
@@ -291,6 +291,12 @@ function Reading({
             manuscript(entry)
           )}
         </div>
+        {!compare && proposalNote && (
+          <aside aria-label={WORKBENCH.proposalNote}>
+            <strong>{WORKBENCH.proposalNote}</strong>
+            <p>{proposalNote}</p>
+          </aside>
+        )}
       </div>
     </>
   );

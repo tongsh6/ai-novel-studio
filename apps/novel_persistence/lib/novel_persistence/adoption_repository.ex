@@ -329,7 +329,7 @@ defmodule NovelPersistence.AdoptionRepository do
         {:ok,
          Map.take(
            entry,
-           ~w(artifact_id artifact_type title pending outcome payload edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_reason discussion_only_reason revision_source edited_profile_fields edit_author_input_refs)
+           ~w(artifact_id artifact_type title pending outcome payload proposal_note edited_volume_plan editable_design_fields edited_design_fields formal_context_basis changed_scopes source_interaction_id source_session_id source_turn_ref source_tool_result_ref source_delivered_at eligible_effects discussion_reason discussion_only_reason revision_source edited_profile_fields edit_author_input_refs)
          )}
 
       _ ->

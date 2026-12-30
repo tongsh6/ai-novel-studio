@@ -1566,6 +1566,7 @@ defmodule NovelApplication.AgentTools do
 
   defp deliver_proposal(artifact_type, args, call_id, context, source) do
     args = Map.drop(args, ["origin", "author_source"])
+    {note, args} = Map.pop(args, "proposal_note")
 
     args =
       if source,
@@ -1583,6 +1584,8 @@ defmodule NovelApplication.AgentTools do
       "source_tool_result_ref" => call_id,
       "payload" => args
     }
+
+    artifact = if is_binary(note), do: Map.put(artifact, "proposal_note", note), else: artifact
 
     artifact =
       if artifact_type == "work_profile" or
@@ -1617,7 +1620,8 @@ defmodule NovelApplication.AgentTools do
                     "正文「#{title}」已交付供作者阅读，尚未写入作品，也未登记确认题。此稿为 artifact:#{artifact_id}。作者能直接阅读这一版，通常无需在聊天重抄。此回执只证明实际交稿，可说明已提交的修改；若要断言合成后某处原文或文意已核对，用 read_delivery 读取本次新原件，不以修改参数或旧稿代替。只有实际稿件位置及操作与本次委托一致时，才说明该项交稿完成；单纯交稿、读稿或继续修改无需追加确认问题。只有当前委托仍明确需要作者决定是否写入时，才用 ask_author 引用此稿，不重交。"
 
                   artifact_type == "character_seed" ->
-                    CharacterProposal.receipt_text(args, title)
+                    CharacterProposal.receipt_text(args, title) <>
+                      if(note, do: "稿外说明已随稿交付，不进入正式人物资料。", else: "")
 
                   true ->
                     "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要让作者寻找其它按钮。原件按需回读。"

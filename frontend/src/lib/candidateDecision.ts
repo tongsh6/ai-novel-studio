@@ -276,6 +276,7 @@ export function candidateDecision(entry: AdoptionInboxEntry) {
     characterFields,
     characterBefore,
     characterEffect,
+    proposalNote: entry.proposal_note,
     replacement,
     body,
     items,

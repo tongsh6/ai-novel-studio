@@ -340,6 +340,7 @@ export const WORKBENCH = {
     ["aliases", "别名"],
   ] as const,
   characterFieldEmpty: "未设置",
+  proposalNote: "稿外说明（不入档）",
   settingEffect: (category: unknown, receipt: Record<string, unknown> | null | undefined) => {
     if (receipt) {
       const name = settingTypeName(receipt.type);

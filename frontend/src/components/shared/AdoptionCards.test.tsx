@@ -218,6 +218,7 @@ describe("AdoptionCards", () => {
       artifact_type: "character_seed",
       title: "阿芦",
       payload: { name: "阿芦", mode: "create", summary: "她还欠着一条命。" },
+      proposal_note: "欠谁的命仍未确定。",
       available_actions: ["accept", "edit_then_accept"].map((action_type) => ({
         action_type,
         action_id: action_type + ":art-1",
@@ -225,6 +226,8 @@ describe("AdoptionCards", () => {
     });
     const html = markup([old]);
     expect(html).toContain("她还欠着一条命。");
+    expect(html).toContain("稿外说明（不入档）");
+    expect(html).toContain("欠谁的命仍未确定。");
     expect(html).not.toContain("修改后采纳");
     expect(html).not.toContain(">采纳</button>");
     expect(html).not.toContain("<button");
