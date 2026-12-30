@@ -61,30 +61,10 @@ defmodule NovelApplication.AuthorContentToolTest do
         },
         %{"narrative_role" => "PROTAGONIST"}
       )
-      |> Map.put("registration_request", %{"source_ref" => @ref, "quote" => "原样登记这四项到正式人物档案"})
-
-    spec = AgentTools.specs()
-    call = %{name: "register_author_content", arguments: input}
-    assert :ok = NovelCommon.Contracts.ToolArgumentSchema.validate(call, spec)
-
-    invalid = %{call | arguments: put_in(input, ["payload", "mode"], "create")}
-    assert {:error, issues} = NovelCommon.Contracts.ToolArgumentSchema.validate(invalid, spec)
-
-    assert Enum.any?(
-             issues,
-             &(&1["path"] == ["payload", "mode"] and &1["rule"] == "additionalProperties")
-           )
-
-    invalid = %{
-      call
-      | arguments: put_in(input, ["source_fields", "narrative_role"], %{"quote" => "主角"})
-    }
-
-    assert {:error, _} = NovelCommon.Contracts.ToolArgumentSchema.validate(invalid, spec)
 
     assert {:ok, payload, proof} =
              AuthorContentTool.materialize(
-               Map.delete(input, "registration_request"),
+               input,
                %{ref: @ref, text: text},
                text,
                "work",
@@ -105,21 +85,7 @@ defmodule NovelApplication.AuthorContentToolTest do
     tags = "奇幻、  江湖 / 奇幻"
     text = "把这些标签原样登记：" <> tags
     profile = args("work_profile", %{"tags" => %{"quote" => tags}})
-    instruction = %{"source_ref" => @ref, "quote" => text}
-
-    literal = %{
-      name: "register_author_content",
-      arguments: Map.put(profile, "registration_request", instruction)
-    }
-
-    assert :ok = NovelCommon.Contracts.ToolArgumentSchema.validate(literal, AgentTools.specs())
     array = put_in(profile, ["source_fields", "tags"], [%{"quote" => tags}])
-
-    assert {:error, _} =
-             NovelCommon.Contracts.ToolArgumentSchema.validate(
-               %{literal | arguments: Map.put(array, "registration_request", instruction)},
-               AgentTools.specs()
-             )
 
     assert {:error, :invalid_author_selection} =
              AuthorContentTool.materialize(
@@ -146,12 +112,6 @@ defmodule NovelApplication.AuthorContentToolTest do
       args("world_setting", %{"content" => %{"quote" => tags}, "tags" => [%{"quote" => "江湖"}]}, %{
         "category" => "world_rule"
       })
-
-    assert :ok =
-             NovelCommon.Contracts.ToolArgumentSchema.validate(
-               %{literal | arguments: Map.put(setting, "registration_request", instruction)},
-               AgentTools.specs()
-             )
 
     assert {:ok, %{"tags" => ["江湖"]}, _} =
              AuthorContentTool.materialize(
@@ -377,14 +337,18 @@ defmodule NovelApplication.AuthorContentToolTest do
 
     result =
       AgentTools.execute(
-        "register_author_content",
-        args("world_setting", %{"content" => %{"whole" => true}}, %{}, "author_input:missing"),
+        "propose_verbatim_content",
+        %{
+          "request_ref" => "R-invented",
+          "target" => "T-invented",
+          "source_fields" => %{"content" => %{"whole" => true}}
+        },
         "bad",
         %{work_id: "work", session_id: "session", turn_id: "turn", actual_request: selected}
       )
 
     assert result.artifact == nil
-    assert result.observation.content["error_code"] == "author_source_required"
+    assert result.observation.content["error_code"] == "invalid_author_selection"
 
     generated =
       AgentTools.execute(

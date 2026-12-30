@@ -12,22 +12,29 @@ defmodule NovelApplication.VerbatimSource do
     sources =
       for {ref, {input, row}} <- AuthorInput.committed_sources(request),
           key = short("S", {run.work_id, run.session_id, run[:goal], ref, row.id, input.text}),
-          into: %{} do
-        {key, %{input: input, row: row}}
-      end
+          do: {key, %{input: input, row: row}}
+
+    sources = unique(sources)
 
     requests =
       for {key, %{row: row, input: input}} <- sources,
           is_map(run[:goal]),
           AuthorInput.for_goal?(row.content, run, answers),
           is_nil(row.content["candidate_ref"]),
-          into: %{},
           do: {short("R", key), %{key: key, input: input}}
+
+    requests = unique(requests)
 
     %{requests: requests, sources: sources}
   end
 
   def catalog(_, _), do: %{requests: %{}, sources: %{}}
+
+  defp unique(entries) do
+    for {key, [value]} <- Enum.group_by(Enum.uniq(entries), &elem(&1, 0), &elem(&1, 1)),
+        into: %{},
+        do: {key, value}
+  end
 
   @doc "Resolve explicit request and content independently; omission is allowed only for one source."
   def resolve(%{requests: requests, sources: sources}, request_ref, source_ref) do
@@ -38,8 +45,9 @@ defmodule NovelApplication.VerbatimSource do
 
     with %{key: instruction_key, input: instruction} <- Map.get(requests, request_ref),
          source when is_map(source) <- Map.get(sources, source_ref) do
-      {:ok, Map.put(source, :parts, parts(source_ref, source.input.text)), instruction,
-       source_ref != instruction_key}
+      {:ok,
+       Map.merge(source, %{key: source_ref, parts: bounded_parts(source_ref, source.input.text)}),
+       instruction, source_ref != instruction_key}
     else
       _ -> {:error, :author_source_required}
     end
@@ -52,7 +60,7 @@ defmodule NovelApplication.VerbatimSource do
         String.trim(original) != "",
         into: %{} do
       {key <> "P" <> Integer.to_string(index),
-       %{range: [start, start + length], label: preview(original)}}
+       %{range: [start, start + length], label: preview(original) <> line_ending(original)}}
     end
   end
 
@@ -90,6 +98,74 @@ defmodule NovelApplication.VerbatimSource do
     do: {:ok, selected}
 
   defp translate(_, _, _), do: {:error, :invalid_author_selection}
+
+  @doc "Bounded labels for real supplied source parts, plus actual earlier ambiguous matches."
+  def options(catalog, request) do
+    Enum.map_join(Enum.sort(catalog.sources), "\n", fn {key, source} ->
+      bounded =
+        parts(key, source.input.text)
+        |> Enum.sort_by(fn {_, value} -> hd(value.range) end)
+        |> Enum.take(64)
+        |> Map.new()
+
+      source = recover(Map.merge(source, %{key: key, parts: bounded}), request)
+
+      key <>
+        " (" <>
+        preview(source.input.text) <>
+        ")\n" <>
+        Enum.map_join(Enum.sort(source.parts), "\n", fn {ref, value} ->
+          ref <> " " <> value.label
+        end)
+    end)
+  end
+
+  @doc "Repeated quotes use only recovery observations supplied in this actual request."
+  def recover(%{key: key, input: input, parts: base} = source, request) do
+    available =
+      for observation <- RequestIR.Observation.visible_observations(request),
+          %{
+            "error_code" => "ambiguous_author_selection",
+            "verbatim_ambiguity" => %{"source_ref" => ^key, "quote" => quote}
+          } <- [observation.content],
+          is_binary(quote),
+          reduce: base do
+        acc -> Map.merge(acc, matches(key, input.text, quote).matches)
+      end
+
+    Map.put(source, :parts, available)
+  end
+
+  def ambiguity(%{key: key, input: input}, quote, field) do
+    result = matches(key, input.text, quote)
+
+    %{
+      "source_ref" => key,
+      "quote" => quote,
+      "field" => field,
+      "matches" =>
+        Enum.map(Enum.sort(result.matches), fn {ref, value} ->
+          %{"ref" => ref, "label" => value.label}
+        end),
+      "truncated" => result.truncated
+    }
+  end
+
+  defp line_ending(text) do
+    cond do
+      String.ends_with?(text, "\r\n") -> "〔含CRLF〕"
+      String.ends_with?(text, "\n") -> "〔含LF〕"
+      String.ends_with?(text, "\r") -> "〔含CR〕"
+      true -> "〔无尾换行〕"
+    end
+  end
+
+  defp bounded_parts(key, text),
+    do:
+      parts(key, text)
+      |> Enum.sort_by(fn {_, value} -> hd(value.range) end)
+      |> Enum.take(64)
+      |> Map.new()
 
   @doc "Bounded actual matching positions and neighboring original text; never pick one arbitrarily."
   def matches(key, text, quote) do

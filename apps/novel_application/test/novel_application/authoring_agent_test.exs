@@ -311,6 +311,158 @@ defmodule NovelApplication.AuthoringAgentTest do
              Enum.filter(targets, &(&1.payload["mode"] == "replace_segments"))
   end
 
+  test "原文交付真实覆盖人物修订、规则替换、局部正文及原件复用，不直接写入", %{work: work} do
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "character_seed",
+               payload: %{
+                 "mode" => "create",
+                 "name" => "阿禾",
+                 "summary" => "住在渡口。",
+                 "aliases" => ["小禾"],
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "world_rule",
+                 "title" => "渡口",
+                 "content" => "每月停船。",
+                 "tags" => ["旧规则"],
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, %{"chapter_id" => chapter}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "初稿", "他过桥。\n她回头。"))
+
+    turn = "exact-four"
+    ref = "author_input:" <> turn
+    text = "原字不改，给我看稿：阿禾小传：故乡在海边。规则：每月停船。另拟替换规则：每月初一停船。把她回头那句换成：她没有回头。"
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+      observations = NovelCommon.RequestIR.Observation.visible_observations(ir)
+      call = fn id, args -> %{id: id, name: "propose_verbatim_content", arguments: args} end
+
+      cond do
+        "literal-repeat" in ids ->
+          send(parent, {:literal_receipts, observations})
+          {:ok, %{content: "原文稿已交给你看。", tool_calls: []}}
+
+        "literal-char" in ids ->
+          args =
+            verbatim_args(
+              ir,
+              &Map.has_key?(&1.payload, "revision"),
+              %{"summary" => %{"quote" => "故乡在海边。"}},
+              ref
+            )
+
+          {:ok, %{content: "", tool_calls: [call.("literal-repeat", args)]}}
+
+        "exact-chapter" in ids ->
+          [%{"ref" => position}] =
+            for observation <- observations,
+                observation.call_id == "exact-chapter",
+                segment <- observation.content["segments"],
+                segment["text"] == "她回头。",
+                do: segment
+
+          person =
+            verbatim_args(
+              ir,
+              &Map.has_key?(&1.payload, "revision"),
+              %{"summary" => %{"quote" => "故乡在海边。"}},
+              ref
+            )
+
+          rule =
+            verbatim_args(
+              ir,
+              &Map.has_key?(&1.payload, "replacement"),
+              %{"content" => %{"quote" => "每月初一停船。"}},
+              ref
+            )
+
+          unchanged = put_in(rule, ["source_fields", "content"], %{"quote" => "每月停船。"})
+
+          prose =
+            verbatim_args(
+              ir,
+              &(&1.payload["mode"] == "replace_segments"),
+              %{"items" => [%{"ref" => position, "body" => %{"quote" => "她没有回头。"}}]},
+              ref
+            )
+
+          forbidden = put_in(person, ["source_fields", "aliases"], [%{"quote" => "阿禾"}])
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               call.("literal-char", person),
+               call.("literal-same-rule", unchanged),
+               call.("literal-rule", rule),
+               call.("literal-local", prose),
+               call.("literal-bad-alias", forbidden)
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "exact-people", name: "read_archive", arguments: %{"facet" => "characters"}},
+               %{id: "exact-rules", name: "read_archive", arguments: %{"facet" => "rules"}},
+               %{id: "exact-chapter", name: "read_chapter", arguments: %{"chapter_id" => chapter}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, run} = run_turn(%{work_id: work.id, turn_id: turn, text: text})
+    await_idle({work.id, run.session_id})
+    assert_receive {:literal_receipts, observations}
+    receipts = Map.new(observations, &{&1.call_id, &1.content})
+
+    for key <- ~w(literal-char literal-rule literal-local) do
+      assert receipts[key]["status"] == "delivered"
+      assert receipts[key]["origin"] == "author_verbatim"
+      assert receipts[key]["production_write_performed"] == false
+    end
+
+    assert receipts["literal-same-rule"]["status"] == "no_change"
+    assert receipts["literal-bad-alias"]["status"] == "not_done"
+    assert receipts["literal-repeat"]["status"] == "reused"
+    assert receipts["literal-repeat"]["artifact_ref"] == receipts["literal-char"]["artifact_ref"]
+
+    pending =
+      Enum.filter(
+        NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+        & &1["pending"]
+      )
+
+    assert length(pending) == 3
+
+    assert %{"payload" => %{"summary" => "故乡在海边。", "mode" => "revise"}} =
+             Enum.find(pending, &(&1["artifact_type"] == "character_seed"))
+
+    assert %{"payload" => %{"content" => "每月初一停船。", "title" => "渡口", "tags" => ["旧规则"]}} =
+             Enum.find(pending, &(&1["artifact_type"] == "world_setting"))
+
+    assert %{"payload" => %{"mode" => "replace_segments", "items" => [%{"body" => "她没有回头。"}]}} =
+             Enum.find(pending, &(&1["artifact_type"] == "prose_fragment"))
+
+    assert [%{summary: "住在渡口。", aliases: ["小禾"]}] = WorkArchiveService.characters(work.id)
+    assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "他过桥。\n她回头。"
+  end
+
   test "character revision hand edit preserves identity and untouched profile fields", %{
     work: work
   } do
@@ -1658,7 +1810,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = AuthoringAgent.answer_question(run.run_id, reply_to(q, "yes", "去。"), scope)
     assert_receive {:next, ir}, 3000
     assert Enum.any?(ir.tools, &(&1.name == "ask_author"))
-    assert Enum.any?(ir.tools, &(&1.name == "register_author_content"))
+    assert Enum.any?(ir.tools, &(&1.name == "propose_verbatim_content"))
     assert_receive {:turn_result, %{"author_question" => next}}, 3000
     assert next["question"] == "那坐哪趟车？"
     refute next["answer_scope"]
@@ -1676,26 +1828,54 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
   end
 
+  # Use the real short source and target references from this actual model request.
+  defp verbatim_args(ir, predicate, fields, source_ref) do
+    catalog = NovelApplication.VerbatimSource.catalog(ir, [])
+    [{request_ref, _}] = Map.to_list(catalog.requests)
+    ordinary = Enum.filter(ir.tools, &(&1.name == "propose_prose"))
+    target = SessionHistory.supplied_creation_target(ir, ir)
+
+    targets =
+      NovelApplication.VerbatimTarget.catalog(
+        ir,
+        ordinary,
+        SessionHistory.proposal_receipts(ir),
+        target
+      )
+
+    [{target_ref, _}] = Enum.filter(targets, fn {_, option} -> predicate.(option) end)
+    spec = Enum.find(ir.tools, &(&1.name == "propose_verbatim_content"))
+    assert target_ref in spec.input_schema["properties"]["target"]["enum"]
+    assert request_ref in spec.input_schema["properties"]["request_ref"]["enum"]
+    input = %{"request_ref" => request_ref, "target" => target_ref, "source_fields" => fields}
+
+    if map_size(catalog.sources) > 1 do
+      [{key, _}] =
+        Enum.filter(catalog.sources, fn {_, source} -> source.input.ref == source_ref end)
+
+      Map.put(input, "author_content_source_ref", key)
+    else
+      input
+    end
+  end
+
+  defp verbatim_character(ir, fields, source_ref) do
+    verbatim_args(
+      ir,
+      &(&1.type == "character_seed" and &1.payload["profile_for"] == "new"),
+      fields,
+      source_ref
+    )
+  end
+
   test "作者原文字节真实也要核对登记要求，明确要求后可登记同会话原句", %{work: work} do
     alias NovelCommon.RequestIR
     text = "店主叫闻竹，柜上放一本旧书。"
     goal = "把刚才店主的名字按我说的原样登记。"
     ref = "author_input:story"
 
-    cmd = fn id, request ->
-      args = %{
-        "artifact_type" => "character_seed",
-        "author_content_source_ref" => ref,
-        "source_fields" => %{"name" => %{"quote" => "闻竹"}},
-        "payload" => %{}
-      }
-
-      %{
-        name: "register_author_content",
-        id: id,
-        arguments: if(request, do: Map.put(args, "registration_request", request), else: args)
-      }
-    end
+    cmd = fn id, args -> %{name: "propose_verbatim_content", id: id, arguments: args} end
+    fields = %{"name" => %{"quote" => "闻竹"}}
 
     parent = self()
 
@@ -1712,8 +1892,14 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                content: "",
                tool_calls: [
-                 cmd.("no-instruction", nil),
-                 cmd.("invented", %{"source_ref" => ref, "quote" => "登记名字"})
+                 cmd.(
+                   "no-instruction",
+                   Map.delete(verbatim_character(ir, fields, ref), "request_ref")
+                 ),
+                 cmd.(
+                   "invented",
+                   Map.put(verbatim_character(ir, fields, ref), "request_ref", "R-invented")
+                 )
                ]
              }}
           end
@@ -1742,8 +1928,11 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                content: "",
                tool_calls: [
-                 cmd.("expired", %{"source_ref" => ref, "quote" => text}),
-                 cmd.("authorized", %{"source_ref" => "author_input:register", "quote" => goal})
+                 cmd.(
+                   "expired",
+                   Map.put(verbatim_character(ir, fields, ref), "request_ref", "R-expired")
+                 ),
+                 cmd.("authorized", verbatim_character(ir, fields, ref))
                ]
              }}
           end
@@ -1758,10 +1947,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                call_id: "no-instruction",
                content: %{
-                 "errors" => [%{"path" => ["registration_request"], "rule" => "required"}]
+                 "errors" => [%{"path" => ["request_ref"], "rule" => "required"}]
                }
              },
-             %{call_id: "invented", content: %{"error_code" => "registration_request_required"}}
+             %{call_id: "invented", content: %{"error_code" => "invalid_tool_arguments"}}
            ] = RequestIR.Observation.visible_observations(ir)
 
     assert Enum.filter(
@@ -1783,9 +1972,8 @@ defmodule NovelApplication.AuthoringAgentTest do
                    "error_code" => "invalid_tool_arguments",
                    "errors" => [
                      %{
-                       "path" => ["registration_request", "source_ref"],
-                       "rule" => "enum",
-                       "expected" => ["author_input:register"]
+                       "path" => ["request_ref"],
+                       "rule" => "enum"
                      }
                    ]
                  }
@@ -1852,14 +2040,14 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "verbatim-register",
-                 name: "register_author_content",
-                 arguments: %{
-                   "artifact_type" => "world_setting",
-                   "author_content_source_ref" => ref,
-                   "registration_request" => %{"source_ref" => ref, "quote" => text},
-                   "source_fields" => %{"content" => %{"quote" => quote}},
-                   "payload" => %{"category" => "world_rule"}
-                 }
+                 name: "propose_verbatim_content",
+                 arguments:
+                   verbatim_args(
+                     ir,
+                     &(&1.type == "world_setting" and &1.payload["category"] == "world_rule"),
+                     %{"content" => %{"quote" => quote}},
+                     ref
+                   )
                }
              ]
            }}
@@ -1936,13 +2124,14 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert Map.keys(catalog.sources) == [source_ref]
 
             [spec] =
-              Enum.filter(RequestIR.Tools.tool_specs(ir), &(&1.name == "register_author_content"))
+              Enum.filter(
+                RequestIR.Tools.tool_specs(ir),
+                &(&1.name == "propose_verbatim_content")
+              )
 
-            assert spec.input_schema["properties"]["author_content_source_ref"]["enum"] == [ref]
-
-            assert spec.input_schema["properties"]["registration_request"]["properties"][
-                     "source_ref"
-                   ]["enum"] == [ref]
+            refute Map.has_key?(spec.input_schema["properties"], "author_content_source_ref")
+            assert spec.input_schema["properties"]["request_ref"]["enum"] == [request_ref]
+            refute Map.has_key?(spec.input_schema["properties"], "payload")
 
             assert source.input.text == text
 
@@ -1969,17 +2158,70 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert {:ok, %{"quote" => ^tags}} =
                      NovelApplication.VerbatimSource.selector(source, %{"quote" => tags}, false)
 
+            validate = fn input ->
+              NovelCommon.Contracts.ToolArgumentSchema.validate(
+                %{name: "propose_verbatim_content", arguments: input},
+                [spec]
+              )
+            end
+
+            input =
+              verbatim_args(
+                ir,
+                &(&1.type == "work_profile"),
+                %{"tags" => %{"quote" => tags}},
+                ref
+              )
+
+            assert :ok = validate.(input)
+
+            assert {:error, _} =
+                     validate.(put_in(input, ["source_fields", "tags"], [%{"quote" => tags}]))
+
+            assert {:error, _} = validate.(Map.put(input, "payload", %{}))
+            assert {:error, _} = validate.(Map.put(input, "narrative_role", "PROTAGONIST"))
+
+            assert {:error, _} =
+                     validate.(
+                       put_in(input, ["source_fields", "tags"], %{
+                         "quote" => tags,
+                         "occurrence" => 1
+                       })
+                     )
+
+            assert {:error, _} =
+                     validate.(
+                       put_in(input, ["source_fields", "tags"], %{"byte_range" => [0, 2]})
+                     )
+
+            setting =
+              verbatim_args(
+                ir,
+                &(&1.type == "world_setting" and &1.payload["category"] == "world_rule"),
+                %{"content" => %{"quote" => tags}, "tags" => [%{"quote" => "江湖"}]},
+                ref
+              )
+
+            assert :ok = validate.(setting)
+            character = verbatim_character(ir, %{"name" => %{"quote" => "江湖"}}, ref)
+            assert :ok = validate.(Map.put(character, "narrative_role", "PROTAGONIST"))
+
+            assert {:error, _} =
+                     validate.(
+                       put_in(character, ["source_fields", "narrative_role"], %{"quote" => "江湖"})
+                     )
+
             [
               %{
                 id: "tag-register",
-                name: "register_author_content",
-                arguments: %{
-                  "artifact_type" => "work_profile",
-                  "author_content_source_ref" => ref,
-                  "registration_request" => %{"source_ref" => ref, "quote" => text},
-                  "source_fields" => %{"tags" => %{"quote" => tags}},
-                  "payload" => %{}
-                }
+                name: "propose_verbatim_content",
+                arguments:
+                  verbatim_args(
+                    ir,
+                    &(&1.type == "work_profile"),
+                    %{"tags" => %{"quote" => tags}},
+                    ref
+                  )
               }
             ]
         end
@@ -2082,18 +2324,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     bio = "闻竹在书铺守了二十年。"
     ref = "author_input:literal"
 
-    submit = fn id, fields ->
-      %{
-        id: id,
-        name: "register_author_content",
-        arguments: %{
-          "registration_request" => %{"source_ref" => ref, "quote" => request},
-          "author_content_source_ref" => ref,
-          "artifact_type" => "character_seed",
-          "source_fields" => fields,
-          "payload" => %{}
-        }
-      }
+    submit = fn ir, id, fields ->
+      %{id: id, name: "propose_verbatim_content", arguments: verbatim_character(ir, fields, ref)}
     end
 
     fields = %{"name" => %{"quote" => "闻竹"}, "summary" => %{"quote" => bio}}
@@ -2107,12 +2339,27 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "原稿已交付。", tool_calls: []}}
 
         "duplicate" in ids ->
-          send(parent, {:feedback, RequestIR.Observation.visible_observations(ir)})
+          feedback = RequestIR.Observation.visible_observations(ir)
+          send(parent, {:feedback, feedback})
+          ambiguous = Enum.find(feedback, &(&1.call_id == "duplicate"))
+
+          match =
+            Enum.find(
+              ambiguous.content["verbatim_ambiguity"]["matches"],
+              &String.contains?(&1["label"], "姓名是闻竹")
+            )
+
+          assert match
+
+          assert Enum.find(ir.tools, &(&1.name == "propose_verbatim_content")).description =~
+                   match["ref"]
 
           {:ok,
            %{
              content: "",
-             tool_calls: [submit.("fixed", put_in(fields, ["name", "occurrence"], 1))]
+             tool_calls: [
+               submit.(ir, "fixed", put_in(fields, ["name"], %{"ref" => match["ref"]}))
+             ]
            }}
 
         true ->
@@ -2120,8 +2367,8 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               submit.("duplicate", fields),
-               submit.("overlap", %{"name" => %{"whole" => true}})
+               submit.(ir, "duplicate", fields),
+               submit.(ir, "overlap", %{"name" => %{"quote" => request <> "姓名是闻竹。小传是" <> bio}})
              ]
            }}
       end
@@ -6227,7 +6474,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     alias NovelCommon.RequestIR
 
     body = "雨停了。\r\n\r\n阿禾把铃收进怀里。"
-    instruction = "第一章就用下面这段，别改。"
+    instruction = "第一卷，章名药铃。第一章就用下面这段，别改。"
     goal = instruction <> "\r\n" <> body
     ref = "author_input:my-first-chapter"
 
@@ -6238,8 +6485,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
       obs = RequestIR.Observation.visible_observations(ir)
-      literal = Enum.find(ir.tools, &(&1.name == "register_author_content"))
-      types = literal.input_schema["properties"]["artifact_type"]["enum"]
+      literal = Enum.find(ir.tools, &(&1.name == "propose_verbatim_content"))
+
+      targets =
+        NovelApplication.VerbatimTarget.catalog(
+          ir,
+          Enum.filter(ir.tools, &(&1.name == "propose_prose")),
+          SessionHistory.proposal_receipts(ir),
+          SessionHistory.supplied_creation_target(ir, ir)
+        )
 
       cond do
         "write-literal" in ids ->
@@ -6261,33 +6515,41 @@ defmodule NovelApplication.AuthoringAgentTest do
           })
 
         "directory" in ids ->
-          assert "prose_fragment" in types
+          [{target_ref, _}] =
+            Enum.filter(targets, fn {_, option} ->
+              option.type == "prose_fragment" and
+                get_in(option.payload, ["target", "kind"]) == "opening"
+            end)
 
           branch =
             Enum.find(
               literal.input_schema["oneOf"],
-              &(get_in(&1, ["properties", "artifact_type", "enum"]) == ["prose_fragment"])
+              &(get_in(&1, ["properties", "target", "enum"]) == [target_ref])
             )
 
-          fields = get_in(branch, ["properties", "payload", "properties"])
-          assert fields["mode"]["enum"] == ["create"]
-          refute Map.has_key?(fields, "chapter_ref")
-          refute Map.has_key?(fields, "scene_ref")
-          refute Map.has_key?(fields, "structure")
+          assert Enum.sort(get_in(branch, ["properties", "source_fields", "required"])) ==
+                   ~w(body chapter_title volume_title)
 
-          call.("literal-prose", "register_author_content", %{
-            "artifact_type" => "prose_fragment",
-            "author_content_source_ref" => ref,
-            "registration_request" => %{"source_ref" => ref, "quote" => instruction},
-            "source_fields" => %{"body" => %{"quote" => body}},
-            "payload" => %{
-              "mode" => "create",
-              "target" => %{"kind" => "opening", "volume_title" => "第一卷", "chapter_title" => "药铃"}
-            }
-          })
+          refute Map.has_key?(literal.input_schema["properties"], "payload")
+
+          call.(
+            "literal-prose",
+            "propose_verbatim_content",
+            verbatim_args(
+              ir,
+              &(&1.type == "prose_fragment" and
+                  get_in(&1.payload, ["target", "kind"]) == "opening"),
+              %{
+                "body" => %{"quote" => body},
+                "volume_title" => %{"quote" => "第一卷"},
+                "chapter_title" => %{"quote" => "药铃"}
+              },
+              ref
+            )
+          )
 
         true ->
-          refute "prose_fragment" in types
+          refute Enum.any?(targets, fn {_, option} -> option.type == "prose_fragment" end)
           call.("directory", "read_archive", %{"facet" => "structure"})
       end
     end)
@@ -6354,20 +6616,23 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert ir.run.goal["source_ref"] == ref
           assert ir.run.goal["text"] == goal
           assert ir.run.goal["version"] == 2
-          assert Enum.any?(ir.tools, &(&1.name == "register_author_content"))
+          assert Enum.any?(ir.tools, &(&1.name == "propose_verbatim_content"))
           assert [] == WorkArchiveRepo.characters(work.id)
 
-          call.("literal", "register_author_content", %{
-            "artifact_type" => "character_seed",
-            "author_content_source_ref" => ref,
-            "registration_request" => %{"source_ref" => ref, "quote" => "按我的原话正式登记"},
-            "source_fields" => %{
-              "name" => %{"quote" => "阿禾"},
-              "role" => %{"quote" => "卖药人"},
-              "summary" => %{"quote" => "父亲三年前入山失踪。"}
-            },
-            "payload" => %{"narrative_role" => "PROTAGONIST"}
-          })
+          call.(
+            "literal",
+            "propose_verbatim_content",
+            verbatim_character(
+              ir,
+              %{
+                "name" => %{"quote" => "阿禾"},
+                "role" => %{"quote" => "卖药人"},
+                "summary" => %{"quote" => "父亲三年前入山失踪。"}
+              },
+              ref
+            )
+            |> Map.put("narrative_role", "PROTAGONIST")
+          )
 
         "close-old" in ids ->
           assert ir.run.goal["source_ref"] == ref
@@ -6603,6 +6868,111 @@ defmodule NovelApplication.AuthoringAgentTest do
       await_idle(scope)
       assert length(WorkArchiveService.characters(work.id)) == 2
     end
+  end
+
+  test "已有身份首次原文小传沿真实取舍建立并采用，不另造人物", %{work: work} do
+    person = known_apprentice(work)["subject"]["ref"]
+    text = "给徐弦补小传并按原字正式登记：留在旧钟铺。"
+    ref = "author_input:exact-first-profile"
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      cond do
+        "first-accept" in ids ->
+          send(
+            parent,
+            {:first_profile_effect, NovelCommon.RequestIR.Observation.visible_observations(ir)}
+          )
+
+          {:ok, %{content: "已入档。", tool_calls: []}}
+
+        "first-propose" in ids ->
+          [entry] =
+            Enum.filter(
+              NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+              & &1["pending"]
+            )
+
+          payload = entry["payload"]
+          assert payload["name"] == "徐弦"
+          assert payload["profile_for"]["ref"] == person
+          assert payload["material_basis"] != []
+          assert [%{"path" => ["summary"]}] = payload["author_source"]["spans"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "first-accept",
+                 name: "apply_author_answer",
+                 arguments: %{
+                   "action_type" => "accept",
+                   "artifact_ref" => "artifact:" <> entry["artifact_id"],
+                   "author_input_ref" => ref,
+                   "decision_quote" => text
+                 }
+               }
+             ]
+           }}
+
+        "first-decisions" in ids ->
+          args =
+            verbatim_args(
+              ir,
+              &(&1.type == "character_seed" and &1.payload["profile_for"] == person),
+              %{"summary" => %{"quote" => "留在旧钟铺。"}},
+              ref
+            )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "first-propose", name: "propose_verbatim_content", arguments: args}
+             ]
+           }}
+
+        "first-directory" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "first-decisions",
+                 name: "read_author_decisions",
+                 arguments: %{"view" => "decisions", "target_ref" => person}
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "first-directory",
+                 name: "read_archive",
+                 arguments: %{"facet" => "characters"}
+               }
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, run} = run_turn(%{work_id: work.id, turn_id: "exact-first-profile", text: text})
+    await_idle({work.id, run.session_id})
+    assert_receive {:first_profile_effect, observations}
+
+    assert Enum.any?(
+             observations,
+             &(&1.call_id == "first-accept" and &1.content["action_status"] == "adopted")
+           )
+
+    assert [%{name: "徐弦", summary: "留在旧钟铺。"}] = WorkArchiveService.characters(work.id)
   end
 
   defp start_characters(work, path) do

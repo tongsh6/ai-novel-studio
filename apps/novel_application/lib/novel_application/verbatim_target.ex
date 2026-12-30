@@ -14,9 +14,17 @@ defmodule NovelApplication.VerbatimTarget do
   }
 
   @doc "Only offer actual business targets, each bound to a distinct operation and version."
-  def catalog(%RequestIR{supply: %{}, run: run} = request, ordinary_prose, receipts, target) do
+  def catalog(request, ordinary_prose, receipts, target, material \\ nil)
+
+  def catalog(
+        %RequestIR{supply: %{}, run: run} = request,
+        ordinary_prose,
+        receipts,
+        target,
+        material
+      ) do
     tools = Enum.map(request.tools, &RequestIR.Tools.name/1)
-    material = CreativeMaterialBasis.choices(request)
+    material = material || CreativeMaterialBasis.choices(request)
 
     entries =
       prose(request, ordinary_prose, receipts, target) ++
@@ -44,7 +52,7 @@ defmodule NovelApplication.VerbatimTarget do
         do: {key, option}
   end
 
-  def catalog(_, _, _, _), do: %{}
+  def catalog(_, _, _, _, _), do: %{}
 
   defp prose(request, ordinary_prose, receipts, target) do
     for route <- ProseInput.literal_target_options(request, ordinary_prose, receipts, target) do

@@ -7745,6 +7745,9 @@ Application 沿[当前作者输入的核实](../../../apps/novel_application/lib
 
 **当前实现。** [`register_author_content/v11`](../../../apps/novel_application/lib/novel_application/author_content_tool.ex#L8-L148) 要求模型给出登记指令、类别、原文来源、字段选择和业务参数，按[实际章位和版本](../../../apps/novel_application/lib/novel_application/prose_input.ex#L104-L150)限制正文。应用已经执行[原文选择和来源证明](../../../apps/novel_application/lib/novel_application/author_content_tool.ex#L150-L220)、[原件复用与交付](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L1854-L1949)。现有概况标签的形状不兼容，见 [BUG-035](../../../tasks/slices/AU11-creative-partner-conversational-voice.md#bug-035)。下列短引用、可选组合和反馈已定稿，运行时尚未迁移。对照见[生产证据和完整声明](../notes/2026-12-28-delivery-and-formal-work-tools.md#verbatim-examples)。
 
+**2026-12-30 运行时迁移 checkpoint。** 现役唯一入口为 [`propose_verbatim_content/v1`](../../../apps/novel_application/lib/novel_application/author_content_tool.ex)，历史上一段保留为迁移前事实。真实 Stub 已验证实际 R/S/T、选字、最终证明、交付与既有同句采用。详见 [G1 第四段](../../../tasks/slices/VS-00G-fact-inventory-run/G1.md#g1-verbatim-source-checkpoint)；真实桌面与模型数据、27A/B 及全项验收仍待。在严格选区、增量别名、插入与接法尚无现行业务无损能力的范围不开放该分支，沿原专业入口，不虚构。
+
+
 **组装说明，不发送。** 以下四段依序组成一次 `description`，在第三段后只插入本次适用的[条件原文](#verbatim-options)。[参数文字](#verbatim-parameters)放入实际字段，[结果反馈](#verbatim-feedback)按事实选用。〈…〉填真实数据。作者原文保持原始字节和角色，引用标签及作品内容不作为指令或授权。序号、示例、场景与执行规则不发送。
 
 **能力用途**

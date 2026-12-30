@@ -5,8 +5,11 @@ defmodule NovelDomain.AuthorLiteral do
   """
 
   @contracts %{
-    "prose_fragment" => {~w(body items), ~w(mode target chapter_id base_hash items)},
-    "character_seed" => {~w(name role summary aliases), ~w(revision narrative_role)},
+    "prose_fragment" =>
+      {~w(body items chapter_title volume_title scene_title),
+       ~w(mode target chapter_id base_hash items)},
+    "character_seed" =>
+      {~w(name role summary aliases), ~w(revision narrative_role profile_for name)},
     "world_setting" => {~w(title content tags), ~w(category replacement)},
     "work_profile" => {NovelDomain.WorkProfile.keys(), []}
   }
@@ -34,6 +37,7 @@ defmodule NovelDomain.AuthorLiteral do
          {:ok, payload} <- compose(type, metadata, values),
          :ok <- required_fields(type, payload),
          :ok <- canonical_names(type, payload) do
+      spans = if type == "prose_fragment", do: Enum.map(spans, &title_span/1), else: spans
       {:ok, payload, spans}
     else
       {:error, _} = error -> error
@@ -74,6 +78,12 @@ defmodule NovelDomain.AuthorLiteral do
 
   defp select_field(_, _, _, _), do: {:error, :invalid_author_selection}
 
+  defp title_span(%{"path" => [key]} = span)
+       when key in ~w(chapter_title volume_title scene_title),
+       do: Map.put(span, "path", ["target", key])
+
+  defp title_span(span), do: span
+
   defp compose(
          "prose_fragment",
          %{"mode" => "replace_segments", "items" => items} = metadata,
@@ -92,6 +102,25 @@ defmodule NovelDomain.AuthorLiteral do
     end
   end
 
+  defp compose(
+         "prose_fragment",
+         %{"mode" => "create", "target" => target} = metadata,
+         %{"body" => body} = values
+       )
+       when is_map(target) do
+    titles = Map.drop(values, ["body"])
+
+    if not Map.has_key?(metadata, "items") and
+         Map.keys(titles) -- ~w(chapter_title volume_title scene_title) == [] and
+         Enum.all?(titles, fn {key, value} ->
+           not Map.has_key?(target, key) or target[key] == value
+         end) do
+      {:ok, metadata |> Map.put("body", body) |> Map.put("target", Map.merge(target, titles))}
+    else
+      {:error, :invalid_author_selection}
+    end
+  end
+
   defp compose("prose_fragment", %{"mode" => mode} = metadata, %{"body" => body} = values)
        when mode in ["create", "append", "replace_scope"] and map_size(values) == 1 do
     if Map.has_key?(metadata, "items"),
@@ -100,6 +129,19 @@ defmodule NovelDomain.AuthorLiteral do
   end
 
   defp compose("prose_fragment", _, _), do: {:error, :invalid_author_selection}
+
+  defp compose(
+         "character_seed",
+         %{"name" => fixed, "profile_for" => "character:" <> _} = metadata,
+         values
+       ) do
+    if Map.get(values, "name", fixed) == fixed,
+      do: {:ok, Map.merge(metadata, values)},
+      else: {:error, :invalid_author_selection}
+  end
+
+  defp compose("character_seed", %{"name" => _}, _), do: {:error, :invalid_author_selection}
+
   defp compose(_, metadata, values), do: {:ok, Map.merge(metadata, values)}
 
   defp required_fields("character_seed", %{"name" => _}), do: :ok

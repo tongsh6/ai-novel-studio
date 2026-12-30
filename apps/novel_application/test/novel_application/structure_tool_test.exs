@@ -1118,12 +1118,16 @@ defmodule NovelApplication.StructureToolTest do
              artifact: nil,
              observation: %{
                status: "unavailable",
-               content: %{"error_code" => "structure_source_required"}
+               content: %{"error_code" => "author_source_required"}
              }
            } =
              AgentTools.execute(
-               "register_author_content",
-               %{"artifact_type" => "structure", "payload" => %{}},
+               "propose_verbatim_content",
+               %{
+                 "request_ref" => "R-madeup",
+                 "target" => "T-structure",
+                 "source_fields" => %{"structure" => %{"quote" => "候选"}}
+               },
                "call-register",
                context
              )

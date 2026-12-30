@@ -211,6 +211,13 @@ defmodule NovelApplication.SessionHistory do
 
     resolved = decision_refs(RequestIR.supplied_messages(request))
 
+    material =
+      if Enum.any?(request.tools, fn spec ->
+           spec[:requires] == :prose_target or spec[:name] == "propose_verbatim_content" or
+             Map.has_key?(get_in(spec, [:input_schema, "properties"]) || %{}, "used_materials")
+         end),
+         do: NovelApplication.CreativeMaterialBasis.choices(request)
+
     ordinary_prose =
       case Enum.find(request.tools, &match?(%{requires: :prose_target}, &1)) do
         nil ->
@@ -253,12 +260,15 @@ defmodule NovelApplication.SessionHistory do
         %{name: "propose_prose"} = spec ->
           [offer_prose(spec, request)]
 
-        %{name: "register_author_content"} = spec ->
+        %{name: "propose_verbatim_content"} = spec ->
           NovelApplication.AuthorContentTool.supply(
             spec,
             request,
             ordinary_prose,
-            manuscript[:answer_refs] || []
+            receipts,
+            target,
+            manuscript[:answer_refs] || [],
+            material
           )
 
         %{name: "prepare_chapter_work"} = spec ->
@@ -278,7 +288,7 @@ defmodule NovelApplication.SessionHistory do
 
     request = %{
       request
-      | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request)
+      | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request, material)
     }
 
     NovelApplication.ManuscriptContext.supply(request, target, manuscript)

@@ -25,11 +25,11 @@ defmodule NovelApplication.CreativeMaterialBasis do
   end
 
   @doc "在实际窗口确定后，共用同一份取材声明。没有取材工具时不构建清单。"
-  def offer_materials(tools, request) do
+  def offer_materials(tools, request, material \\ nil) do
     {tools, _} =
       Enum.map_reduce(tools, nil, fn
         %{input_schema: %{"properties" => %{"used_materials" => _}}} = spec, schema ->
-          schema = schema || selection_schema(choices(request))
+          schema = schema || selection_schema(material || choices(request))
           {put_in(spec, [:input_schema, "properties", "used_materials"], schema), schema}
 
         spec, schema ->

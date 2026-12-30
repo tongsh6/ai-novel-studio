@@ -210,7 +210,7 @@ defmodule NovelApplication.AgentTools do
         name: "propose_world_setting",
         schema_version: "propose_world_setting/v4",
         description:
-          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已写入作品的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 register_author_content。依据正文提炼须读实际原文，不把目录、摘要或尚未入书的交付原稿当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
+          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已写入作品的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 propose_verbatim_content。依据正文提炼须读实际原文，不把目录、摘要或尚未入书的交付原稿当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
         input_schema:
           %{
             "type" => "object",
@@ -252,7 +252,7 @@ defmodule NovelApplication.AgentTools do
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       NovelApplication.CharacterPassageCorrection.spec(),
-      AuthorContentTool.spec(setting_metadata),
+      AuthorContentTool.spec(),
       NovelApplication.QuestionInput.spec([], can_wait),
       AuthorQuestionTool.answer_effect_spec()
     ] ++ QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
@@ -359,7 +359,7 @@ defmodule NovelApplication.AgentTools do
           result = NovelCommon.Contracts.ToolArgumentSchema.validate(call, specs),
           result != :ok,
           into: %{},
-          do: {call.call_id, rejection(call, result, permitted, request)}
+          do: {call.call_id, rejected_tool(call, result, permitted, request)}
 
     rejected = reject_conflicting_answers(calls, rejected)
 
@@ -376,6 +376,12 @@ defmodule NovelApplication.AgentTools do
       rejected
     end
   end
+
+  defp rejected_tool(%{name: "propose_verbatim_content"} = call, reason, permitted, request),
+    do: rejection(call, reason, permitted, request) |> verbatim_receipt(%{})
+
+  defp rejected_tool(call, reason, permitted, request),
+    do: rejection(call, reason, permitted, request)
 
   # 同一句原话可以办理多个原件。只拦截对同一原件互相冲突的指令。
   defp reject_conflicting_answers(calls, rejected) do
@@ -625,8 +631,8 @@ defmodule NovelApplication.AgentTools do
           propose_profile(input, call_id, context, nil)
         end)
 
-      "register_author_content" ->
-        exec_register_author_content(args, call_id, context)
+      "propose_verbatim_content" ->
+        exec_propose_verbatim_content(args, call_id, context) |> verbatim_receipt(args)
 
       "ask_author" ->
         exec_ask_author(args, call_id, context)
@@ -1496,6 +1502,17 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_propose(artifact_type, args, call_id, context, source \\ nil) do
+    if is_nil(source) do
+      deliver_proposal(artifact_type, args, call_id, context, nil)
+    else
+      case AuthorContentTool.verify_delivery(args, source, context) do
+        {:ok, proof} -> deliver_proposal(artifact_type, args, call_id, context, proof)
+        {:error, reason} -> error_result(call_id, "准备后的稿件不再逐字匹配作者原文，未交付。", reason)
+      end
+    end
+  end
+
+  defp deliver_proposal(artifact_type, args, call_id, context, source) do
     args = Map.drop(args, ["origin", "author_source"])
 
     args =
@@ -1674,29 +1691,33 @@ defmodule NovelApplication.AgentTools do
                ]),
              {:ok, old} <- CreativeMaterialRepo.world_rule_target(context.work_id, basis),
              content when is_binary(content) <- args["content"],
-             true <- String.trim(content) != "" and content != old.content,
+             true <- String.trim(content) != "",
              true <- Map.get(args, "category", "world_rule") == "world_rule",
              true <- Map.get(args, "title", old.summary) == old.summary,
              true <- Map.get(args, "tags", old.tags || []) == (old.tags || []) do
-          payload = %{
-            "title" => old.summary,
-            "content" => content,
-            "category" => "world_rule",
-            "tags" => old.tags || [],
-            "replacement" => %{
-              "basis" => basis,
-              "before" => old.content,
-              "version" => old.version
+          if content == old.content do
+            error_result(call_id, "当前这条世界规则已经是所选内容，没有产生新稿或正式写入。", :setting_revision_unchanged)
+          else
+            payload = %{
+              "title" => old.summary,
+              "content" => content,
+              "category" => "world_rule",
+              "tags" => old.tags || [],
+              "replacement" => %{
+                "basis" => basis,
+                "before" => old.content,
+                "version" => old.version
+              }
             }
-          }
 
-          exec_propose(
-            "world_setting",
-            Map.put(payload, "material_basis", materials),
-            call_id,
-            context,
-            source
-          )
+            exec_propose(
+              "world_setting",
+              Map.put(payload, "material_basis", materials),
+              call_id,
+              context,
+              source
+            )
+          end
         else
           _ ->
             error_result(
@@ -1923,80 +1944,97 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_register_author_content(args, call_id, context) do
-    type = args["artifact_type"]
+  defp exec_propose_verbatim_content(
+         args,
+         call_id,
+         %{actual_request: %RequestIR{} = request} = context
+       ) do
+    ordinary = Enum.filter(request.tools, &(RequestIR.Tools.name(&1) == "propose_prose"))
+    receipts = SessionHistory.proposal_receipts(request)
+    target = SessionHistory.supplied_creation_target(request, request)
 
-    cond do
-      type == "structure" ->
-        error_result(call_id, "结构变更不能登记为作者原文，请使用明确结构提案。", :structure_source_required)
+    case AuthorContentTool.prepare(args, context, ordinary, receipts, target) do
+      {:ok, type, payload, source, materials} ->
+        key = source["registration_key"]
 
-      type == "outline" ->
-        error_result(call_id, "大纲的结构化提炼请使用 propose_outline，并保留原作者消息。", :outline_source_required)
+        existing =
+          Enum.find(context[:new_artifacts] || [], fn artifact ->
+            get_in(artifact, ["payload", "author_source", "registration_key"]) == key
+          end) || NovelPersistence.AdoptionRepository.author_registration(context.work_id, key)
 
-      true ->
-        case AuthorContentTool.prepare(args, context) do
-          {:ok, payload, source} ->
-            key = source["registration_key"]
+        cond do
+          existing != nil ->
+            existing_registration(existing, call_id)
 
-            existing =
-              Enum.find(context[:new_artifacts] || [], fn artifact ->
-                get_in(artifact, ["payload", "author_source", "registration_key"]) == key
-              end) ||
-                NovelPersistence.AdoptionRepository.author_registration(context.work_id, key)
-
-            cond do
-              existing != nil ->
-                existing_registration(existing, call_id)
-
-              type == "prose_fragment" ->
-                exec_propose_prose(
-                  Map.put(payload, "used_materials", []),
-                  call_id,
-                  context,
-                  source
-                )
-
-              type in ["character_seed", "world_setting"] ->
-                exec_material_proposal(
-                  type,
-                  Map.put(payload, "used_materials", []),
-                  call_id,
-                  context,
-                  source
-                )
-
-              type == "work_profile" ->
-                propose_profile(payload, call_id, context, source)
-            end
-
-          {:error, {:ambiguous_author_selection, path}} ->
-            error_result(
+          type == "prose_fragment" ->
+            exec_propose_prose(
+              Map.put(payload, "used_materials", materials),
               call_id,
-              "source_fields.#{Enum.join(path, ".")} 的引文在原文里出现多次。保留相同 quote，增加 occurrence 指定第几处，从 1 起。不要扩大选区或让作者处理定位。",
-              :ambiguous_author_selection
+              context,
+              source
             )
 
-          {:error, :instruction_in_content = reason} ->
-            error_result(call_id, "作品内容包含了整条登记指令。请只选实际要登记的正文或字段。", reason)
-
-          {:error, :registration_request_required = reason} ->
-            error_result(
+          type in ["character_seed", "world_setting"] ->
+            exec_material_proposal(
+              type,
+              Map.put(payload, "used_materials", materials),
               call_id,
-              "未找到本次明确要求原样登记的作者原话。一般问答只按原任务处理，明确取舍沿 identify_author_decisions 选择原句，不要为了登记另问作者。确有登记委托时请引用 registration_request。",
-              reason
+              context,
+              source
             )
 
-          {:error, :invalid_author_registration_fields = reason} ->
-            error_result(
-              call_id,
-              "登记字段位置有误。顶层只接受 registration_request、artifact_type、author_content_source_ref、source_fields 与 payload。原文选择放在 source_fields，目标和类别放在 payload。",
-              reason
-            )
-
-          {:error, reason} ->
-            error_result(call_id, "原文登记未完成：请提供本次实际供应的作者消息来源及明确的原文范围，不能以模型生成内容代替原文。", reason)
+          type == "work_profile" ->
+            propose_profile(payload, call_id, context, source)
         end
+
+      {:error, {:ambiguous_author_selection, details}} ->
+        result =
+          error_result(call_id, "原文引文出现多次，请使用本次返回的实际片段引用选定，不猜顺序。", :ambiguous_author_selection)
+
+        put_in(result.observation.content["verbatim_ambiguity"], details)
+
+      {:error, :instruction_in_content = reason} ->
+        error_result(call_id, "作品内容包含整条登记指令。请只选实际要交付的作品内容。", reason)
+
+      _ ->
+        error_result(
+          call_id,
+          "原文交付未完成。请核对本次实际委托、原文引用、具体目标与字段，不以模型文字代替。",
+          :invalid_author_selection
+        )
     end
+  end
+
+  defp exec_propose_verbatim_content(_, call_id, _),
+    do: error_result(call_id, "本次没有实际原文交稿契约。", :author_source_required)
+
+  defp verbatim_receipt(result, args) do
+    update_in(result, [:observation, :content], fn content ->
+      status =
+        cond do
+          content["status"] in ~w(delivered reused) ->
+            content["status"]
+
+          content["error_code"] in ~w(character_revision_unchanged setting_revision_unchanged candidate_revision_no_change) ->
+            "no_change"
+
+          true ->
+            "not_done"
+        end
+
+      content = Map.merge(content, %{"status" => status, "production_write_performed" => false})
+
+      if status in ~w(delivered reused) do
+        Map.merge(content, %{
+          "origin" => "author_verbatim",
+          "artifact_ref" => "artifact:" <> content["artifact_id"],
+          "target" => args["target"],
+          "selected_fields" => Map.keys(args["source_fields"]) |> Enum.sort()
+        })
+      else
+        content
+      end
+    end)
   end
 
   defp existing_registration(entry, call_id) do
@@ -2011,8 +2049,11 @@ defmodule NovelApplication.AgentTools do
         source_refs: [%{ref: "artifact:#{id}", label: entry["title"]}],
         content: %{
           "material_kind" => "proposal_receipt",
-          "status" => "already_registered",
+          "status" => "reused",
+          "artifact_ref" => "artifact:#{id}",
+          "production_write_performed" => false,
           "artifact_id" => id,
+          "artifact_type" => entry["artifact_type"],
           "pending" => entry["pending"] == true,
           "outcome" => entry["outcome"],
           "summary" => "此原文与目标已经登记，保留实际原件及决定记录，不重复生成。"
