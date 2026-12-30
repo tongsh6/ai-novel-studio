@@ -41,7 +41,7 @@ defmodule NovelApplication.AgentTools do
   @decision_tool NovelDomain.WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @correction_tool NovelApplication.CharacterPassageCorrection.tool()
-  @archive_version "read_archive/v14"
+  @archive_version "read_archive/v15"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
@@ -62,18 +62,20 @@ defmodule NovelApplication.AgentTools do
     }
 
     [
+      NovelApplication.CharacterRead.spec("find_characters"),
+      NovelApplication.CharacterRead.spec("read_character_profile"),
       NovelApplication.AuthorDecisionRead.spec(),
       %{
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号用 read_author_decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。人物识别和长期资料分别用 find_characters 与 read_character_profile。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
             "facet" => %{
               "type" => "string",
-              "enum" => WorkArchiveService.facets() -- ~w(decisions later),
+              "enum" => WorkArchiveService.facets() -- ~w(decisions later characters),
               "description" => "要查阅的档案类别"
             },
             "target_ref" => %{
@@ -586,6 +588,24 @@ defmodule NovelApplication.AgentTools do
             error_result(call_id, "未读取。请核对本次作者取舍查阅参数及有效范围。", reason)
         end
 
+      tool when tool in ["find_characters", "read_character_profile"] ->
+        case NovelApplication.CharacterRead.read(
+               tool,
+               work_id,
+               args,
+               context[:actual_request],
+               call_id
+             ) do
+          {:ok, observation} ->
+            %{observation: observation, artifact: nil, question: nil}
+
+          {:error, :character_read_changed} ->
+            error_result(call_id, "人物资料版本已变化，请按原条件重新定位，不要拼接两版。", :character_read_changed)
+
+          {:error, reason} ->
+            error_result(call_id, "本次未能读取人物资料。请核对当前人物引用或续读标记，不要按同名替换。", reason)
+        end
+
       "read_archive" ->
         exec_declared_archive(work_id, args, call_id, context)
 
@@ -1052,7 +1072,7 @@ defmodule NovelApplication.AgentTools do
     extra = Map.keys(args) -- ~w(facet target_ref offset)
 
     cond do
-      facet in ~w(pending decisions later) ->
+      facet in ~w(pending decisions later characters) ->
         {:error, :invalid_archive_target}
 
       extra -- ~w(for_operation expected_chapter_seq) != [] ->

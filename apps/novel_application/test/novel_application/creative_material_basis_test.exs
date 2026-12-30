@@ -816,12 +816,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     }
 
     other = %{row | id: "b", summary: "独立人物"}
-    entries = WorkArchiveService.asset_entries("characters", [row, other])
-    assert {:ok, page} = WorkArchiveService.fact_page(entries, 0)
-    assert page.facts == entries
-    assert page.refs == Enum.map(entries, &Map.take(&1, ["ref", "material_version"]))
-    refute Map.has_key?(page, :text)
-    assert [a, b] = page.facts
+    alias NovelApplication.{CharacterRead, MaterialPage}
+    [a, b] = Enum.map([row, other], &CharacterRead.profile_fact(&1, nil, true))
+    a = Map.delete(a, "kind")
+    b = Map.delete(b, "kind")
     assert a["ref"] == "character:a"
     assert b["ref"] == "character:b"
     assert a["data"]["summary"] == original
@@ -830,12 +828,30 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     refute Map.has_key?(a["data"], "updated_at")
     assert a["material_version"] == CreativeMaterialRepo.version("character", row)
 
-    args = %{"facet" => "characters"}
-    page = Map.merge(page, %{facet: "characters", work_id: "work"})
-    assert {:ok, obs} = AgentTools.archive_observation(page, args, nil, "assets")
-    refute Map.has_key?(obs.content, "summary")
-    assert obs.coverage["kind"] == "archive_fact_range"
-    {_, actual} = request([{"read_archive", args, "read_archive/v12", obs}])
+    {_, initial} = request([])
+    entries = [a, b]
+
+    reads =
+      for {fact, call} <- [{a, "assets"}, {b, "other"}] do
+        args = %{"character_ref" => fact["ref"]}
+        assert {:ok, page} = MaterialPage.page([fact], 0)
+
+        observation =
+          CharacterRead.observation(
+            "read_character_profile",
+            page,
+            args,
+            MaterialPage.version([fact]),
+            initial,
+            call
+          )
+
+        assert observation.coverage["kind"] == "character_read_range"
+        {"read_character_profile", args, "read_character_profile/v1", observation}
+      end
+
+    obs = elem(hd(reads), 3)
+    {_, actual} = request(reads)
 
     assert {:ok, [basis]} =
              CreativeMaterialBasis.bind("work", actual, [selection("assets", "character:a")])
@@ -874,8 +890,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
             for %{type: "function_call_output", output: text} <- wire.input, do: text
         end
 
-      assert [body] = wire_results
-      assert Jason.decode!(body)["data"]["content"]["facts"] == entries
+      assert length(wire_results) == 2
+
+      assert Enum.flat_map(wire_results, &Jason.decode!(&1)["data"]["content"]["facts"]) ==
+               entries
     end
 
     record = %{
@@ -904,55 +922,81 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       aliases: [alias_value, "短名"]
     }
 
-    small = %{row | id: "small", summary: "不相干", aliases: []}
-    entries = WorkArchiveService.asset_entries("characters", [row, small])
-    args = %{"facet" => "characters"}
+    alias NovelApplication.{CharacterRead, MaterialPage}
+    entries = [CharacterRead.profile_fact(row, nil, true)]
+    args = %{"character_ref" => "character:long"}
+    {_, initial} = request([])
 
     page_read = fn offset, selected, entries ->
-      assert {:ok, page} = WorkArchiveService.fact_page(entries, offset)
-      assert byte_size(Jason.encode!(page.facts)) <= 18_000
-      page = Map.merge(page, %{facet: "characters", work_id: "work"})
+      assert {:ok, page} = MaterialPage.page(entries, offset)
+      assert byte_size(Jason.encode!(page.entries)) <= 18_000
       call = "page-" <> Integer.to_string(offset)
 
-      {page,
-       AgentTools.archive_observation(page, Map.put(args, "offset", offset), selected, call)}
+      observation =
+        CharacterRead.observation(
+          "read_character_profile",
+          page,
+          args,
+          MaterialPage.version(entries),
+          selected,
+          call
+        )
+
+      {page, observation}
     end
 
-    {first, {:ok, obs}} = page_read.(0, nil, entries)
+    {first, obs} = page_read.(0, initial, entries)
     assert first.next_offset > 0
-    assert first.refs == []
-    {_, first_selected} = request([{"read_archive", args, "read_archive/v12", obs}])
+    assert obs.source_refs == []
+    first_read = {"read_character_profile", args, "read_character_profile/v1", obs}
+    {_, first_selected} = request([first_read])
 
     assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
              CreativeMaterialBasis.bind("work", first_selected, [
                selection(obs.call_id, "character:long")
              ])
 
-    assert {_, {:error, :archive_continuation_unavailable}} =
-             page_read.(first.next_offset, nil, entries)
+    assert {:error, :invalid_character_cursor} =
+             CharacterRead.read(
+               "read_character_profile",
+               "work",
+               %{"cursor" => obs.content["next_cursor"]},
+               initial,
+               "unknown-cursor"
+             )
 
-    modified = WorkArchiveService.asset_entries("characters", [%{row | name: "变化"}, small])
+    modified = [CharacterRead.profile_fact(%{row | name: "变化"}, nil, true)]
+    {_, changed} = page_read.(first.next_offset, first_selected, modified)
 
-    assert {_, {:error, :archive_continuation_unavailable}} =
-             page_read.(first.next_offset, first_selected, modified)
+    {_, mixed} =
+      request([
+        first_read,
+        {"read_character_profile", %{"cursor" => obs.content["next_cursor"]},
+         "read_character_profile/v1", changed}
+      ])
+
+    assert {:error, {:creative_material_required, [{0, :asset_incomplete}]}} =
+             CreativeMaterialBasis.bind("work", mixed, [selection(obs.call_id, "character:long")])
 
     reads =
-      Stream.unfold({first.next_offset, [{"read_archive", args, "read_archive/v12", obs}]}, fn
+      Stream.unfold({first.next_offset, [first_read]}, fn
         {nil, _} ->
           nil
 
         {offset, previous} ->
           {_, selected} = request(previous)
-          {page, {:ok, observation}} = page_read.(offset, selected, entries)
+          prior = previous |> List.last() |> elem(3)
+          {page, observation} = page_read.(offset, selected, entries)
 
           read =
-            {"read_archive", Map.put(args, "offset", offset), "read_archive/v12", observation}
+            {"read_character_profile", %{"cursor" => prior.content["next_cursor"]},
+             "read_character_profile/v1", observation}
 
           {read, {page.next_offset, previous ++ [read]}}
       end)
       |> Enum.to_list()
 
-    all = [{"read_archive", args, "read_archive/v12", obs} | reads]
+    all = [first_read | reads]
     facts = Enum.flat_map(all, fn {_, _, _, observation} -> observation.content["facts"] end)
     parts = Enum.filter(facts, &(&1["ref"] == "character:long"))
     assert Enum.map(parts, & &1["part_index"]) == Enum.to_list(0..(length(parts) - 1))
@@ -964,7 +1008,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
     assert Enum.filter(parts, &(&1["path"] == ["aliases", 0])) |> Enum.map_join(& &1["value"]) ==
              alias_value
 
-    assert Enum.count(facts, &(&1["ref"] == "character:small" and is_map(&1["data"]))) == 1
+    assert Enum.all?(facts, &(&1["ref"] == "character:long"))
 
     {_, complete} = request(all)
 

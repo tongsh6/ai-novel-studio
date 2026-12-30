@@ -1116,6 +1116,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
       selected
       | tools:
           Enum.flat_map(selected.tools, fn
+            %{name: tool} when tool in ["find_characters", "read_character_profile"] ->
+              [NovelApplication.CharacterRead.spec(tool, selected)]
+
             %{name: "search_deliveries"} ->
               [NovelApplication.DeliverySearch.spec(selected)]
 
@@ -1203,7 +1206,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       nil ->
         current
 
-      _offset when name == "read_delivery" ->
+      _offset when name in ["read_delivery", "find_characters", "read_character_profile"] ->
         read_pages(
           work,
           session,
@@ -1229,7 +1232,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
     work: work,
     session: session
   } do
-    alias NovelCommon.RequestIR.MessageCoverage
     alias NovelFoundation.Enums.{AdoptionStatus, StructureStatus}
     alias NovelPersistence.WorkStructureRepo
 
@@ -1268,7 +1270,12 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     character = fn name, summary, id ->
       request =
-        if id, do: read_request(work, session, [{"read_archive", %{"facet" => "characters"}}])
+        if id,
+          do:
+            read_request(work, session, [
+              {"find_characters", %{}},
+              {"read_character_profile", %{"character_ref" => "character:" <> id}}
+            ])
 
       args =
         if id do
@@ -1276,7 +1283,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
           observation =
             Enum.find(RequestIR.Observation.usable_observations(request), fn obs ->
-              Enum.any?(RequestIR.json_value(obs.source_refs), &(&1["ref"] == ref))
+              obs.content["tool"] == "read_character_profile" and
+                Enum.any?(
+                  List.wrap(obs.content["facts"]),
+                  &match?(%{"ref" => ^ref, "material_version" => _}, &1)
+                )
             end)
 
           %{
@@ -1314,63 +1325,27 @@ defmodule NovelApplication.OutlineIntegrationTest do
       actual
     end
 
-    a = character.("船夫", "不愿夜航", nil)
+    a = character.("船夫", String.duplicate("不愿夜航。", 1500), nil)
     b = character.("客栈掌柜", "收留旅人", nil)
 
     propose_prose = fn text ->
-      turn = ID.unique("turn")
+      selected =
+        read_request(work, session, [
+          {"read_chapter", %{"chapter_id" => chapter.id}},
+          {"find_characters", %{}},
+          {"read_character_profile", %{"character_ref" => "character:" <> a}},
+          {"read_character_profile", %{"character_ref" => "character:" <> b}}
+        ])
 
-      run = %{
-        work_id: work.id,
-        session_id: session.id,
-        run_id: ID.unique("run"),
-        parent_turn_ref: turn
-      }
+      context = %{work_id: work.id, session_id: session.id, turn_id: selected.run.parent_turn_ref}
 
-      context = %{work_id: work.id, session_id: session.id, turn_id: turn}
-      read_args = %{"chapter_id" => chapter.id}
-      archive_args = %{"facet" => "characters"}
-      read = AgentTools.execute("read_chapter", read_args, ID.unique("call"), context).observation
+      read =
+        Enum.find(
+          RequestIR.Observation.usable_observations(selected),
+          &(&1.content["tool"] == "read_chapter")
+        )
 
-      archive =
-        AgentTools.execute("read_archive", archive_args, ID.unique("call"), context).observation
-
-      assert read.status == "ok" and archive.status == "ok"
-
-      messages =
-        [
-          RequestIR.message(:application_base, :application, [RequestIR.text_block("当前作品")]),
-          RequestIR.message(:user, :author, [RequestIR.text_block("续写渡口")])
-        ] ++
-          Enum.flat_map(
-            [
-              {"read_chapter", read_args, "tools/v1", read},
-              {"read_archive", archive_args, "read_archive/v12", archive}
-            ],
-            fn {name, args, version, obs} ->
-              [
-                RequestIR.message(:assistant, :model, [
-                  RequestIR.tool_call_block(name, args, obs.call_id, version)
-                ]),
-                RequestIR.message(:tool, :tool_result, [
-                  RequestIR.Observation.block(obs.call_id, obs)
-                ])
-              ]
-            end
-          )
-
-      source =
-        RequestIR.new(%{
-          context_scope: :session,
-          run: run,
-          system: RequestIR.system_envelope("基于真实材料续写"),
-          messages: MessageCoverage.annotate(messages, run),
-          tools: AgentTools.specs()
-        })
-
-      assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
-
-      assert [chosen] =
+      assert [chosen | _] =
                for(
                  {key, %{selection: %{"source_ref" => "character:" <> ^a}}} <-
                    NovelApplication.CreativeMaterialBasis.choices(selected),
@@ -1398,10 +1373,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
       assert [%{"kind" => "character", "ref" => "character:" <> ^a}] =
                result.artifact["payload"]["material_basis"]
 
-      {result.artifact["artifact_id"], persist(work, session, result.artifact)}
+      {result.artifact["artifact_id"], persist(work, session, result.artifact), selected}
     end
 
-    {_first, action} = propose_prose.("船夫摇头。")
+    {_first, action, _} = propose_prose.("船夫摇头。")
     assert ^b = character.("客栈掌柜", "决定离开客栈", b)
 
     assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
@@ -1409,8 +1384,28 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert {:ok, %{content: "他到达渡口。\n\n船夫摇头。"} = committed} =
              ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
-    {second, action} = propose_prose.("他只好等到天亮。")
+    {second, action, prior} = propose_prose.("他只好等到天亮。")
+
+    old =
+      Enum.find(RequestIR.Observation.usable_observations(prior), fn obs ->
+        obs.content["tool"] == "read_character_profile" and
+          get_in(obs.content, ["selector", "character_ref"]) == "character:" <> a and
+          is_binary(obs.content["next_cursor"])
+      end)
+
+    assert old
     assert ^a = character.("船夫", "愿意夜航", a)
+
+    stale_cursor =
+      AgentTools.execute(
+        "read_character_profile",
+        %{"cursor" => old.content["next_cursor"]},
+        "stale-person-cursor",
+        %{work_id: work.id, session_id: session.id, actual_request: prior}
+      )
+
+    assert stale_cursor.observation.status == "unavailable"
+    assert stale_cursor.observation.content["error_code"] == "character_read_changed"
 
     assert {:error, :creative_material_stale} = approve_prose(work, session, action)
 

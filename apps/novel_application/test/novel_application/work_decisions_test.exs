@@ -796,12 +796,34 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "核对两个人的档案。",
-        [%{name: "read_archive", arguments: %{"facet" => "characters"}, id: "two"}],
+        [%{name: "find_characters", arguments: %{"query" => "沈砚"}, id: "two"}],
         "people"
       )
 
+    play(
+      work,
+      "查这两个人各自的小传。",
+      [
+        %{
+          name: "read_character_profile",
+          id: "one-profile",
+          arguments: %{"character_ref" => "character:" <> one.id}
+        },
+        %{
+          name: "read_character_profile",
+          id: "other-profile",
+          arguments: %{"character_ref" => "character:" <> other.id}
+        }
+      ],
+      "two-profiles"
+    )
+
     revise = fn who, attrs, id ->
-      target = %{"observation_ref" => "observation:two", "source_ref" => "character:" <> who.id}
+      target = %{
+        "observation_ref" =>
+          if(who.id == one.id, do: "observation:one-profile", else: "observation:other-profile"),
+        "source_ref" => "character:" <> who.id
+      }
 
       %{
         name: "propose_character",
@@ -981,8 +1003,10 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert first["decision_ref"] in Enum.map(refs, & &1["ref"])
     assert [%{sketch: ^text}] = WorkArchiveService.character_directory(work).settings
 
-    assert {:ok, %{facts: [%{"data" => %{"derived_summary" => ^text}}]}} =
-             WorkArchiveService.read(work, "characters")
+    [setting] = WorkArchiveService.character_directory(work).settings
+
+    assert %{"data" => %{"derived_summary" => ^text}} =
+             NovelApplication.CharacterRead.profile_fact(nil, setting, true)
 
     assert {:ok, after_review} = WorkSessionService.show(work, s)
     assert before.transcript == after_review.transcript
@@ -1146,22 +1170,28 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert [%{"statement" => ^b}] = person_rows(work, s, south)
     assert %{profiles: [], settings: [_, _]} = WorkArchiveService.character_directory(work)
     assert {:ok, %{characters: 2}} = NovelPersistence.WorkArchiveRepo.creation_overview(work)
-    assert {:ok, %{facts: people}} = WorkArchiveService.read(work, "characters")
+    {:ok, fresh} = WorkSessionService.create(work)
+
+    {_, actual} =
+      play(
+        work,
+        "看看人物名单",
+        [%{id: "catalog-north", name: "find_characters", arguments: %{}}],
+        "lookup-catalog-north"
+      )
+
+    people =
+      Enum.find(
+        NovelCommon.RequestIR.Observation.usable_observations(actual),
+        &(&1.call_id == "catalog-north")
+      ).content["facts"]
+
     assert Enum.sort(Enum.map(people, & &1["ref"])) == Enum.sort([north, south])
 
     for fact <- people do
       assert fact["data"]["profile_state"] == "unwritten"
       refute Map.has_key?(fact, "material_version")
     end
-
-    {:ok, fresh} = WorkSessionService.create(work)
-
-    play(
-      work,
-      "看看人物名单",
-      [%{id: "catalog-north", name: "read_archive", arguments: %{"facet" => "characters"}}],
-      "lookup-catalog-north"
-    )
 
     {session, _} =
       play(
@@ -1230,7 +1260,21 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert [%{id: ^id, name: "柳娘子"}] = WorkArchiveService.characters(work)
     assert {:ok, %{characters: 2}} = NovelPersistence.WorkArchiveRepo.creation_overview(work)
-    assert {:ok, %{facts: after_adopt}} = WorkArchiveService.read(work, "characters")
+
+    {_, latest} =
+      play(
+        work,
+        "再查看本书名单",
+        [%{id: "after-adopt-directory", name: "find_characters", arguments: %{}}],
+        "after-adopt"
+      )
+
+    after_adopt =
+      Enum.find(
+        NovelCommon.RequestIR.Observation.usable_observations(latest),
+        &(&1.call_id == "after-adopt-directory")
+      ).content["facts"]
+
     assert [_, _] = after_adopt
     assert Enum.find(after_adopt, &(&1["ref"] == north))["data"]["name"] == "柳娘子"
     assert [%{"statement" => ^a}] = person_rows(work, session, north)
@@ -1255,12 +1299,43 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "看看人物",
-        [%{id: "catalog", name: "read_archive", arguments: %{"facet" => "characters"}}],
+        [%{id: "catalog", name: "find_characters", arguments: %{}}],
         "people"
       )
 
     selected = %{"source_ref" => ref, "observation_ref" => "observation:catalog"}
     assert {:error, _} = NovelApplication.CreativeMaterialBasis.bind(work, ir, [selected])
+
+    {^s, profile} =
+      play(
+        work,
+        "看看这个人的长期资料。",
+        [
+          %{
+            name: "read_character_profile",
+            id: "unwritten-profile",
+            arguments: %{"character_ref" => ref}
+          }
+        ],
+        "unwritten-read"
+      )
+
+    observation =
+      Enum.find(
+        NovelCommon.RequestIR.Observation.usable_observations(profile),
+        &(&1.call_id == "unwritten-profile")
+      )
+
+    assert [%{"ref" => ^ref, "data" => %{"profile_state" => "unwritten"}} = fact] =
+             observation.content["facts"]
+
+    refute Map.has_key?(fact, "material_version")
+
+    assert {:error, _} =
+             NovelApplication.CreativeMaterialBasis.bind(work, profile, [
+               %{"source_ref" => ref, "observation_ref" => "observation:unwritten-profile"}
+             ])
+
     add = "他怕水"
 
     {^s, _} =
@@ -1302,7 +1377,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "核对两位柳三娘",
-        [%{id: "people", name: "read_archive", arguments: %{"facet" => "characters"}}],
+        [%{id: "people", name: "find_characters", arguments: %{}}],
         "people"
       )
 

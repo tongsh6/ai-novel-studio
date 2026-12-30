@@ -745,8 +745,10 @@ defmodule NovelApplication.SessionHistoryTest do
     }
 
     reads = [
-      {"old", "read_archive", %{"facet" => "characters"}, "v1", "旧年龄35", "partial"},
-      {"fresh", "read_archive", %{"facet" => "characters"}, "v2", "当前年龄42", "ok"},
+      {"old", "read_character_profile", %{"character_ref" => "character:person"}, "v1", "旧年龄35",
+       "partial"},
+      {"fresh", "read_character_profile", %{"character_ref" => "character:person"}, "v2",
+       "当前年龄42", "ok"},
       {"missing", "read_chapter", %{"chapter_id" => "chapter-1"}, nil, "无版本正文", "ok"},
       {"search", "search_prose", %{"query" => "某人"}, "index-v1", "没有命中", "ok"},
       {"history", "session_message_read", %{"run_id" => "older", "run_sequence" => 1}, nil,
@@ -762,13 +764,26 @@ defmodule NovelApplication.SessionHistoryTest do
               status: status,
               source_refs: [],
               versions: if(version, do: %{"observation:#{id}" => version}, else: %{}),
-              content: Map.merge(args, %{"tool" => tool, "summary" => summary})
+              content:
+                Map.merge(
+                  if(tool == "read_character_profile", do: %{"selector" => args}, else: args),
+                  %{"tool" => tool, "summary" => summary}
+                )
             })
           ])
         ]
       end)
 
     {source, messages} = history_source(run, "继续讨论", pairs)
+
+    source = %{
+      source
+      | tools:
+          Enum.filter(
+            source.tools,
+            &(&1.name in ~w(read_character_profile read_chapter search_prose session_message_read))
+          )
+    }
 
     {_refs, versions} =
       RequestIR.Compaction.evidence(source.messages, %{
@@ -789,9 +804,14 @@ defmodule NovelApplication.SessionHistoryTest do
       send(parent, {:resolve, key})
 
       case key do
-        {:archive, "characters"} -> {:ok, "v2"}
-        :prose_search -> {:ok, "index-v2"}
-        other -> flunk("unexpected source lookup #{inspect(other)}")
+        {:character_read, "read_character_profile", %{"character_ref" => "character:person"}} ->
+          {:ok, "v2"}
+
+        :prose_search ->
+          {:ok, "index-v2"}
+
+        other ->
+          flunk("unexpected source lookup #{inspect(other)}")
       end
     end
 
@@ -812,7 +832,11 @@ defmodule NovelApplication.SessionHistoryTest do
              )
 
     assert is_function(preflight, 1)
-    assert_receive {:resolve, {:archive, "characters"}}
+
+    assert_receive {:resolve,
+                    {:character_read, "read_character_profile",
+                     %{"character_ref" => "character:person"}}}
+
     assert_receive {:resolve, :prose_search}
     refute_receive {:resolve, _}, 0
     assert_receive {:commit, ^tail, qualifier}
@@ -862,7 +886,10 @@ defmodule NovelApplication.SessionHistoryTest do
                fn work, _ -> fixed_formal_basis(work) end
              )
 
-    assert_receive {:resolve, {:archive, "characters"}}
+    assert_receive {:resolve,
+                    {:character_read, "read_character_profile",
+                     %{"character_ref" => "character:person"}}}
+
     refute_receive {:resolve, _}, 0
     refute_receive {:commit, _, _}, 0
 

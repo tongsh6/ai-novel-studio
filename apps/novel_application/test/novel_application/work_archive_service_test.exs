@@ -207,7 +207,12 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
     assert profile["title"] == "档案测试"
 
-    assert {:ok, %{facts: [%{"ref" => ref, "data" => character}]}} =
+    [row] = WorkArchiveService.characters(work.id)
+
+    %{"ref" => ref, "data" => character} =
+      NovelApplication.CharacterRead.profile_fact(row, nil, true)
+
+    assert {:error, {:unknown_facet, "characters", _}} =
              WorkArchiveService.read(work.id, "characters")
 
     assert character["name"] == "周明"
@@ -222,10 +227,16 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert rejected.observation.content["error_code"] == "invalid_archive_target"
     refute rejected.observation.content["summary"] =~ "outline"
 
-    corrected =
+    rejected_list =
       AgentTools.execute("read_archive", %{"facet" => "characters"}, "page", %{work_id: work.id})
 
-    assert [%{"ref" => ^ref, "data" => ^character}] = corrected.observation.content["facts"]
+    assert rejected_list.observation.status == "unavailable"
+
+    tools = AgentTools.specs()
+    archive = Enum.find(tools, &(&1.name == "read_archive"))
+    refute "characters" in archive.input_schema["properties"]["facet"]["enum"]
+    assert Enum.any?(tools, &(&1.name == "find_characters"))
+    assert Enum.any?(tools, &(&1.name == "read_character_profile"))
 
     assert {:ok, %{facts: [%{"data" => foreshadowing}]}} =
              WorkArchiveService.read(work.id, "foreshadowing")

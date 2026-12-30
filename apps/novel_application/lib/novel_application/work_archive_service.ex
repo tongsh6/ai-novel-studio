@@ -6,7 +6,6 @@ defmodule NovelApplication.WorkArchiveService do
   alias NovelApplication.{MaterialPage, ReadingProjectionService, StructureMaterial}
   alias NovelDomain.Outline
   alias NovelCommon.RequestIR
-  alias NovelPersistence.Schemas.Character
 
   alias NovelPersistence.{
     CreativeMaterialRepo,
@@ -24,9 +23,9 @@ defmodule NovelApplication.WorkArchiveService do
     @later,
     @passages,
     @decisions
-    | ~w(profile structure chapters characters foreshadowing rules stats outline)
+    | ~w(profile structure chapters foreshadowing rules stats outline)
   ]
-  @asset_facets ~w(characters rules foreshadowing)
+  @asset_facets ~w(rules foreshadowing)
 
   @spec facets() :: [String.t()]
   def facets, do: @facets
@@ -311,7 +310,6 @@ defmodule NovelApplication.WorkArchiveService do
       f when f in @asset_facets ->
         entries =
           case f do
-            "characters" -> character_entries(character_directory(work_id))
             "rules" -> asset_entries(f, rules(work_id))
             "foreshadowing" -> asset_entries(f, foreshadowing(work_id))
           end
@@ -396,35 +394,6 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   defp fact(ref, data), do: %{"ref" => ref, "data" => RequestIR.json_value(data)}
-
-  defp character_entries(%{profiles: profiles, settings: settings}) do
-    profiled = MapSet.new(profiles, & &1.id)
-
-    identities =
-      for row <- settings, not MapSet.member?(profiled, row.id) do
-        data = %{
-          "name" => row.name,
-          "profile_state" => "unwritten",
-          "decision_count" => row.count
-        }
-
-        data = if row.sketch, do: Map.put(data, "derived_summary", row.sketch), else: data
-        fact(NovelDomain.WorkDecisionSubject.character_ref(row.id), data)
-      end
-
-    asset_entries("characters", profiles) ++ identities
-  end
-
-  @doc "Project the actual approved asset fields and their existing literary versions."
-  def asset_entries("characters", rows) do
-    Enum.map(rows, fn row ->
-      %{
-        "ref" => "character:" <> row.id,
-        "material_version" => CreativeMaterialRepo.version("character", row),
-        "data" => Character.profile_values(row)
-      }
-    end)
-  end
 
   def asset_entries(facet, rows) when facet in ["rules", "foreshadowing"] do
     Enum.map(rows, fn row ->

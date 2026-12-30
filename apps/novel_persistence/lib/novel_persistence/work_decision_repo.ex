@@ -401,11 +401,38 @@ defmodule NovelPersistence.WorkDecisionRepo do
   end
 
   @doc "按人物编号读取有效作者设定。姓名用来提示作者，不参与归属。"
-  def person_settings(work) do
-    sketches = NovelPersistence.ReviewFindings.sketches(work)
+  def person_settings(work, id \\ nil, view \\ :profile) do
+    ref = if is_binary(id), do: NovelDomain.WorkDecisionSubject.character_ref(id)
+
+    sketches =
+      cond do
+        view == :directory ->
+          %{}
+
+        ref ->
+          case NovelPersistence.ReviewFindings.for_target(work, ref) do
+            %{result: %{"summary" => summary}} -> %{ref => summary}
+            _ -> %{}
+          end
+
+        true ->
+          NovelPersistence.ReviewFindings.sketches(work)
+      end
+
+    scope = named_people(current(work))
+
+    scope =
+      if ref,
+        do:
+          where(
+            scope,
+            [i],
+            fragment("json_extract(?, '$.author_decision.subject.ref')", i.content) == ^ref
+          ),
+        else: scope
 
     rows =
-      from(i in named_people(current(work)),
+      from(i in scope,
         select:
           {fragment("json_extract(?, '$.author_decision.subject.ref')", i.content),
            fragment("json_extract(?, '$.author_decision.subject.name')", i.content),

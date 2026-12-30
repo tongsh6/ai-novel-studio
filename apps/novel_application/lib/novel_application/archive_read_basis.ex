@@ -15,7 +15,8 @@ defmodule NovelApplication.ArchiveReadBasis do
 
     facts =
       case observation do
-        %{content: %{"tool" => "read_archive", "facet" => "characters", "facts" => facts}} ->
+        %{content: %{"tool" => tool, "facts" => facts}}
+        when tool in ["find_characters", "read_character_profile"] ->
           facts
 
         _ ->
@@ -73,6 +74,12 @@ defmodule NovelApplication.ArchiveReadBasis do
   end
 
   defp material_scope(%{
+         content: %{"tool" => "read_character_profile", "selector" => selector},
+         coverage: %{"kind" => "character_read_range"}
+       }),
+       do: {:character_profile, selector}
+
+  defp material_scope(%{
          content: %{"tool" => "read_author_decisions", "selector" => selector},
          coverage: %{"kind" => "author_decision_range"}
        }),
@@ -86,6 +93,9 @@ defmodule NovelApplication.ArchiveReadBasis do
        do: {:archive, facet, content["target_ref"]}
 
   defp material_scope(_), do: nil
+
+  defp material_facts(%{content: %{"tool" => "read_character_profile", "facts" => facts}}),
+    do: facts
 
   defp material_facts(%{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}})
        when facet not in ~w(decisions later), do: facts

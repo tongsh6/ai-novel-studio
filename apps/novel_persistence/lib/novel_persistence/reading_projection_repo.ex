@@ -112,6 +112,44 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     end)
   end
 
+  @doc "只重核命中现有选段称呼的章；原文称呼并非人物身份，不把纠正后的归属当成原字。"
+  def character_name_clues(_, nil), do: {:ok, []}
+
+  def character_name_clues(work, query) when is_binary(query) do
+    read_transaction(fn ->
+      notes = recorded_passages(work, nil) ++ background_passages(work, nil)
+
+      by_chapter =
+        notes
+        |> Enum.group_by(& &1["chapter_id"])
+        |> Map.filter(fn {_chapter, items} ->
+          Enum.any?(items, fn note ->
+            is_binary(note["name"]) and String.contains?(note["name"], query)
+          end)
+        end)
+
+      with {:ok, records} <- current_passages(work, by_chapter) do
+        clues =
+          for %{passage: passage} <- records,
+              name = passage["source_name"] || passage["name"],
+              is_binary(name) and String.contains?(name, query) do
+            %{
+              "ref" => passage["ref"],
+              "data" => %{
+                "name" => name,
+                "chapter_ref" => "chapter:" <> passage["chapter_id"],
+                "title" => passage["title"],
+                "position_label" => passage["position_label"],
+                "source_hash" => passage["source_hash"]
+              }
+            }
+          end
+
+        {:ok, Enum.uniq_by(clues, & &1["ref"])}
+      end
+    end)
+  end
+
   @doc "指定正式章的当前经历，不扫描其他章的归属。"
   def character_passage_records(work_id, chapter_id) do
     with {:ok, {%{reachable: true}, records}} <- chapter_with_passages(chapter_id, work_id) do

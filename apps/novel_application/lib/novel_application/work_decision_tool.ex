@@ -13,7 +13,7 @@ defmodule NovelApplication.WorkDecisionTool do
   @edits [@adjust, WorkDecision.withdraw_operation()]
 
   def subject_help do
-    "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 read_archive/characters 或 read_author_decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
+    "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 find_characters、read_character_profile 或 read_author_decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
   end
 
   def spec do
@@ -21,7 +21,7 @@ defmodule NovelApplication.WorkDecisionTool do
 
     selection =
       CreativeMaterialBasis.target_schema(
-        "从同一读取的 source_refs 选实际对象 ref。档案须已读完整或收齐同版片段。作者取舍先通过 read_author_decisions 核实，操作回执不授权使用。"
+        "从同一读取的 source_refs 选实际对象 ref。人物目录仅用于身份定位；文学档案须已读完整或收齐同版片段。作者取舍先通过 read_author_decisions 核实，操作回执不授权使用。"
       )
 
     person =

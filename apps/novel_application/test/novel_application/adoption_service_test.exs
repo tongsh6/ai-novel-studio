@@ -1664,8 +1664,8 @@ defmodule NovelApplication.AdoptionServiceTest do
              tool_calls: [
                %{
                  id: "read-after-decision",
-                 name: "read_archive",
-                 arguments: %{"facet" => "characters"}
+                 name: "find_characters",
+                 arguments: %{}
                }
              ]
            }}

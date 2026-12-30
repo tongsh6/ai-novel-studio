@@ -86,25 +86,47 @@ defmodule NovelPersistence.WorkArchiveRepo do
   end
 
   @spec characters(String.t(), String.t() | nil) :: [map()]
-  def characters(work_id, id \\ nil) when is_binary(work_id) do
+  def characters(work_id, id \\ nil), do: character_rows(work_id, id, :profile)
+
+  defp character_rows(work_id, id, view) do
+    fields = [:id, :name, :role, :narrative_role, :aliases, :status, :updated_at]
+    fields = if view == :profile, do: fields ++ [:summary], else: fields
+
     with_uuid(work_id, [], fn uuid ->
       Character
       |> where([c], c.work_id == ^uuid and c.status in ^@accepted_statuses)
       |> filter_id(id)
-      |> order_by([c], asc: c.name, asc: c.inserted_at)
-      |> select([c], %{
-        id: c.id,
-        name: c.name,
-        role: c.role,
-        narrative_role: c.narrative_role,
-        summary: c.summary,
-        aliases: c.aliases,
-        status: c.status,
-        updated_at: c.updated_at
-      })
+      |> order_by([c], asc: c.name, asc: c.inserted_at, asc: c.id)
+      |> select([c], map(c, ^fields))
       |> Repo.all()
       |> Enum.map(fn c -> %{c | aliases: c.aliases || []} end)
     end)
+  end
+
+  @doc "人物目录和指定人物原件共用身份来源，目录不读取小传正文；按查询词仅核已有称呼线索。"
+  def character_read_snapshot(work, id, query) do
+    read = fn ->
+      view = if is_binary(id), do: :profile, else: :directory
+
+      with {:ok, clues} <- ReadingProjectionRepo.character_name_clues(work, query) do
+        {:ok,
+         %{
+           profiles: character_rows(work, id, view),
+           settings: NovelPersistence.WorkDecisionRepo.person_settings(work, id, view),
+           clues: clues
+         }}
+      end
+    end
+
+    if Repo.in_transaction?(),
+      do: read.(),
+      else:
+        Repo.transaction(fn ->
+          case read.() do
+            {:ok, snapshot} -> snapshot
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
   end
 
   @spec foreshadowing(String.t(), String.t() | nil) :: [map()]

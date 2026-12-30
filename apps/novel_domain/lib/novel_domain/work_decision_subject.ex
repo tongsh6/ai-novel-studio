@@ -55,6 +55,9 @@ defmodule NovelDomain.WorkDecisionSubject do
   def identity(%{"ref" => ref, "data" => %{"name" => name, "profile_state" => "unwritten"}}, ref),
     do: %{"kind" => @character, "ref" => ref, "name" => name}
 
+  def identity(%{"ref" => ref, "data" => %{"profile_state" => "written", "name" => _}}, ref),
+    do: linked(ref)
+
   def identity(%{"data" => %{"subject" => %{"ref" => ref} = subject}}, ref), do: subject
   def identity(_, _), do: nil
 end

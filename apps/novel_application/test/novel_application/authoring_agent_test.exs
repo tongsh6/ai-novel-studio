@@ -360,6 +360,23 @@ defmodule NovelApplication.AuthoringAgentTest do
              ]
            }}
 
+        "exact-find" in ids ->
+          [person] = Enum.find(observations, &(&1.call_id == "exact-find")).content["facts"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "exact-people",
+                 name: "read_character_profile",
+                 arguments: %{"character_ref" => person["ref"]}
+               },
+               %{id: "exact-rules", name: "read_archive", arguments: %{"facet" => "rules"}},
+               %{id: "exact-chapter", name: "read_chapter", arguments: %{"chapter_id" => chapter}}
+             ]
+           }}
+
         true ->
           refute Enum.any?(
                    targets,
@@ -371,9 +388,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "exact-people", name: "read_archive", arguments: %{"facet" => "characters"}},
-               %{id: "exact-rules", name: "read_archive", arguments: %{"facet" => "rules"}},
-               %{id: "exact-chapter", name: "read_chapter", arguments: %{"chapter_id" => chapter}}
+               %{id: "exact-find", name: "find_characters", arguments: %{"query" => "小禾"}}
              ]
            }}
       end
@@ -443,7 +458,17 @@ defmodule NovelApplication.AuthoringAgentTest do
                &(&1.call_id == "read-existing")
              ) do
           nil ->
-            [%{name: "read_archive", id: "read-existing", arguments: %{"facet" => "characters"}}]
+            if "find-existing" in RequestIR.call_ids(ir.messages) do
+              [
+                %{
+                  name: "read_character_profile",
+                  id: "read-existing",
+                  arguments: %{"character_ref" => ref}
+                }
+              ]
+            else
+              [%{name: "find_characters", id: "find-existing", arguments: %{"query" => "陈九"}}]
+            end
 
           observation ->
             [
@@ -1461,11 +1486,33 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "call-read-1", name: "read_archive", arguments: %{"facet" => "characters"}}
+               %{id: "call-find-1", name: "find_characters", arguments: %{"query" => "沈砚"}}
              ]
            }}
 
         2 ->
+          [person] =
+            Enum.find(
+              NovelCommon.RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "call-find-1")
+            ).content["facts"]
+
+          refute Map.has_key?(person, "material_version")
+          assert person["data"]["name"] == "沈砚"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "call-read-1",
+                 name: "read_character_profile",
+                 arguments: %{"character_ref" => person["ref"]}
+               }
+             ]
+           }}
+
+        3 ->
           encoded = Jason.encode!(ir.messages)
           assert encoded =~ "沈砚"
           spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
@@ -1488,7 +1535,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert [character] =
                    Enum.filter(
                      NovelCommon.RequestIR.Observation.usable_observations(ir),
-                     &(&1.content["facet"] == "characters")
+                     &(&1.content["tool"] == "read_character_profile")
                    )
 
           assert [source] = character.source_refs
@@ -6817,8 +6864,8 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "first-directory",
-                 name: "read_archive",
-                 arguments: %{"facet" => "characters"}
+                 name: "find_characters",
+                 arguments: %{}
                }
              ]
            }}
@@ -6850,8 +6897,8 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "apprentice-directory",
-                 name: "read_archive",
-                 arguments: %{"facet" => "characters"}
+                 name: "find_characters",
+                 arguments: %{}
                }
              ]
            }}
@@ -8789,7 +8836,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              )
 
     assert block.covers.message_refs == []
-    assert block.covers.call_ids == ["compact-old-read"]
+    assert block.covers.call_ids == ["compact-find", "compact-old-read"]
 
     assert counts == %{
              tool_exchanges: length(block.covers.call_ids),
@@ -8861,10 +8908,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     sources =
       for %{"kind" => "covered_source", "data" => data} <- directory.content["entries"], do: data
 
-    old_observation = Enum.find(original, &(&1.role == "tool"))
+    old_observation =
+      Enum.find(original, fn message ->
+        message.role == "tool" and Enum.any?(message.blocks, &(&1.call_id == "compact-old-read"))
+      end)
+
     ref = old_observation.canonical_ref
 
-    assert %{"locator" => locator} = Enum.find(sources, &(&1["role"] == "tool"))
+    expected = %{"run_id" => ref.run_id, "run_sequence" => ref.run_sequence}
+    assert %{"locator" => locator} = Enum.find(sources, &(&1["locator"] == expected))
     assert locator == %{"run_id" => ref.run_id, "run_sequence" => ref.run_sequence}
 
     assert %{observation: page, artifact: nil, question: nil} =
@@ -8995,20 +9047,37 @@ defmodule NovelApplication.AuthoringAgentTest do
       })
 
     Stub.set_handler(fn ir ->
-      if "compact-old-read" in NovelCommon.RequestIR.call_ids(ir.messages) do
-        {:ok, %{content: "人物档案已查阅。", tool_calls: []}}
-      else
-        {:ok,
-         %{
-           content: "",
-           tool_calls: [
-             %{
-               id: "compact-old-read",
-               name: "read_archive",
-               arguments: %{"facet" => "characters"}
-             }
-           ]
-         }}
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      cond do
+        "compact-old-read" in ids ->
+          {:ok, %{content: "人物档案已查阅。", tool_calls: []}}
+
+        "compact-find" in ids ->
+          [person] =
+            Enum.find(
+              NovelCommon.RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "compact-find")
+            ).content["facts"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "compact-old-read",
+                 name: "read_character_profile",
+                 arguments: %{"character_ref" => person["ref"]}
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{id: "compact-find", name: "find_characters", arguments: %{}}]
+           }}
       end
     end)
 
@@ -9666,6 +9735,55 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     {:ok, new_session} = NovelApplication.WorkSessionService.create(work.id)
     refute new_session.id == turn.session_id
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      cond do
+        "clue-not-person" in ids ->
+          send(
+            parent,
+            {:name_clue_results, NovelCommon.RequestIR.Observation.visible_observations(ir)}
+          )
+
+          {:ok, %{content: "只有原文称呼，不能确定身份。", tool_calls: []}}
+
+        "find-name-clue" in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 name: "read_character_profile",
+                 id: "clue-not-person",
+                 arguments: %{"character_ref" => "chapter:" <> id}
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "find_characters", id: "find-name-clue", arguments: %{"query" => "沈砚"}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, search} =
+             run_turn(%{work_id: work.id, session_id: new_session.id, text: "看看有没有沈砚这个人物。"})
+
+    await_idle({work.id, search.session_id})
+    assert_receive {:name_clue_results, reads}
+    clue = Enum.find(reads, &(&1.call_id == "find-name-clue"))
+    assert clue.content["facts"] == []
+    assert clue.source_refs == []
+    assert [%{"name" => "沈砚", "chapter_ref" => ref}] = clue.content["clues"]
+    assert ref == "chapter:" <> id
+    assert Enum.find(reads, &(&1.call_id == "clue-not-person")).status == "unavailable"
+    assert WorkArchiveService.characters(work.id) == []
 
     assert {:ok, %{facts: [%{"ref" => source, "data" => chapter_notes}]}} =
              WorkArchiveService.read(work.id, "character_passages")

@@ -233,6 +233,9 @@ defmodule NovelApplication.SessionHistory do
 
     tools =
       Enum.flat_map(request.tools, fn
+        %{name: tool} when tool in ["find_characters", "read_character_profile"] ->
+          [NovelApplication.CharacterRead.spec(tool, request)]
+
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]
 

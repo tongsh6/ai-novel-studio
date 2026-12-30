@@ -203,7 +203,11 @@ defmodule NovelCommon.RequestIRTest do
           g2_messages() ++
             [
               message(:assistant, :model, [
-                RequestIR.tool_call_block("read_archive", %{"facet" => "characters"}, "read-page")
+                RequestIR.tool_call_block(
+                  "read_character_profile",
+                  %{"character_ref" => "character:actual"},
+                  "read-page"
+                )
               ]),
               message(:tool, :tool_result, [
                 RequestIR.Observation.block("read-page", %{

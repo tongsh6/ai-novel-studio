@@ -18,6 +18,10 @@ defmodule NovelApplication.MaterialSource do
   @adjust WorkDecision.adjust_operation()
 
   @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
+  def key(%{content: %{"tool" => tool, "selector" => selector}})
+      when tool in ["find_characters", "read_character_profile"],
+      do: {:character_read, tool, selector}
+
   def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
     do: {:author_decisions, selector}
 
@@ -29,7 +33,7 @@ defmodule NovelApplication.MaterialSource do
       do: {:archive, facet, content["target_ref"]}
 
   def key(%{content: %{"tool" => "read_archive", "facet" => facet}})
-      when facet not in ~w(decisions later),
+      when facet not in ~w(decisions later characters),
       do: {:archive, facet}
 
   def key(%{content: %{"tool" => @passage_tool, "operation" => _}}), do: nil
@@ -94,6 +98,9 @@ defmodule NovelApplication.MaterialSource do
   def key(_), do: nil
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
+  def version(work_id, {:character_read, tool, selector}),
+    do: NovelApplication.CharacterRead.version(work_id, tool, selector)
+
   def version(work_id, {:author_decisions, selector}),
     do: NovelApplication.AuthorDecisionRead.version(work_id, selector)
 
@@ -278,6 +285,8 @@ defmodule NovelApplication.MaterialSource do
   def guide(fact), do: fact
 
   def chapter_path(id), do: path("read_chapter", %{"chapter_id" => id})
+
+  defp reread({:character_read, tool, selector}, _), do: [path(tool, selector)]
 
   defp reread({:author_decisions, selector}, _),
     do: [NovelApplication.AuthorDecisionRead.path(selector)]
