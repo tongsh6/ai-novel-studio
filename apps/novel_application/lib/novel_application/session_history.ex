@@ -144,25 +144,35 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "选择本次窗口，在实际发送前核定可变材料及正式事实变化依据。"
-  def prepare_execution(source, commit) do
+  def prepare_execution(source, commit, manuscript \\ %{}) do
     prepare_execution(
       source,
       commit,
       &NovelApplication.MaterialSource.version/2,
       &NovelPersistence.AdoptionRepository.decision_materials/4,
-      &NovelApplication.WorkDirectionContext.authoring_context/2
+      &NovelApplication.WorkDirectionContext.authoring_context/2,
+      manuscript
     )
   end
 
-  def prepare_execution(%RequestIR{supply: nil} = source, commit, resolve, decisions, read_basis) do
+  def prepare_execution(source, commit, resolve, decisions, read_basis, manuscript \\ %{})
+
+  def prepare_execution(
+        %RequestIR{supply: nil} = source,
+        commit,
+        resolve,
+        decisions,
+        read_basis,
+        manuscript
+      ) do
     with {:ok, selected} <- RequestIR.Transcript.select_supply(source),
          {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
          {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
          {direction, basis} <- current_basis(source, selected, read_basis),
          {:ok, source, selected} <-
            supply_formal_context_basis(source, selected, commit, basis, direction) do
-      selected = supply_tools(source, selected)
-      {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
+      selected = supply_tools(source, selected, manuscript)
+      {:ok, selected, fn run -> preflight(source, selected, run, commit, manuscript) end}
     end
   end
 
@@ -189,7 +199,7 @@ defmodule NovelApplication.SessionHistory do
   defp chapter_target_ref(_), do: nil
 
   # 工具和读章指引共用同一有效目标。历史中有过的材料未必进入本次实际窗口。
-  defp supply_tools(source, request) do
+  defp supply_tools(source, request, manuscript \\ %{}) do
     target = current_creation_target(source, request)
 
     request =
@@ -247,7 +257,12 @@ defmodule NovelApplication.SessionHistory do
           [spec]
       end)
 
-    %{request | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request)}
+    request = %{
+      request
+      | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request)
+    }
+
+    NovelApplication.ManuscriptContext.supply(request, target, manuscript)
   end
 
   defp structure_read?(request) do
@@ -662,7 +677,7 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  defp preflight(source, selected, run, adopt) do
+  defp preflight(source, selected, run, adopt, manuscript) do
     case ContextPressure.prepared(run) do
       :unavailable ->
         {:ok, %{}}
@@ -678,7 +693,7 @@ defmodule NovelApplication.SessionHistory do
                  (policy.maintenance_due? == true or policy.hard_status == :exceeded),
              {:ok, before} <- exact_count(run) do
           case readonly_checkpoint(source, selected) do
-            {:ok, block} -> prepare_replacement(source, block, before, policy, adopt)
+            {:ok, block} -> prepare_replacement(source, block, before, policy, adopt, manuscript)
             :none -> use_current(policy)
             {:error, reason} -> {:error, reason}
           end
@@ -696,13 +711,13 @@ defmodule NovelApplication.SessionHistory do
   defp use_current(%{hard_status: :exceeded}), do: {:error, :context_capacity_exceeded}
   defp use_current(policy), do: {:ok, %{context_pressure: policy}}
 
-  defp prepare_replacement(source, block, before, policy, adopt) do
+  defp prepare_replacement(source, block, before, policy, adopt, manuscript) do
     # The active owner already persisted its author input. Its snapshot tail
     # belongs to that run, so no repeated owner lookup is necessary.
     tail = List.last(source.messages).canonical_ref
     ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
 
-    with {:ok, message, candidate} <- replacement(source, block, ref) do
+    with {:ok, message, candidate} <- replacement(source, block, ref, manuscript) do
       {:reprepare, candidate,
        fn measured ->
          case replacement_policy(before, measured) do
@@ -721,12 +736,12 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
-  defp replacement(source, block, ref) do
+  defp replacement(source, block, ref, manuscript \\ %{}) do
     message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
 
     with {:ok, candidate_source, candidate} <-
            RequestIR.Transcript.extend_supply(source, message),
-         do: {:ok, message, supply_tools(candidate_source, candidate)}
+         do: {:ok, message, supply_tools(candidate_source, candidate, manuscript)}
   end
 
   defp exact_count(%{metadata: %{request_capacity: %{quality: :exact, input_tokens: count}}})

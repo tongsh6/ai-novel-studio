@@ -466,6 +466,17 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute Enum.any?(actual.tools, &(&1.name == "propose_prose"))
     assert actual.refs == select_reads(source).refs
 
+    manuscript = fn request ->
+      for %{role: "scope_update", blocks: blocks} <- request.messages,
+          %{content: %{"current_manuscript_text" => text}} <- blocks,
+          do: text
+    end
+
+    assert [context] = manuscript.(actual)
+    assert context =~ "已核拟写位置"
+    assert context =~ "第2章"
+    assert context =~ "查参考章不改变这个位置"
+
     readonly = %{source | tools: Enum.reject(source.tools, &(&1.name == "propose_prose"))}
     direction = fn request -> RequestIR.Scope.current_work_direction(request.messages) end
     assert direction.(actual)["text"] =~ "当前拟写章 · 现行记录　" <> local
@@ -496,6 +507,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     ordinary = read_source(work, session, [{"read_archive", browse}])
     assert paths.(prepare.(ordinary)) == [neutral]
     refute direction.(prepare.(ordinary))["text"] =~ local
+    assert manuscript.(prepare.(ordinary)) == []
     switched = prepare.(read_source(work, session, [choose, earlier]))
     assert direction.(switched)["text"] =~ elsewhere
     refute direction.(switched)["text"] =~ local
@@ -527,6 +539,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
     write_existing_chapter(work, session, second.id, "天亮了。")
     changed = prepare.(source)
     assert %{"stale" => true} = SessionHistory.supplied_creation_target(source, changed)
+    assert [stale] = manuscript.(changed)
+    assert stale =~ "原拟写位置资格已失效"
+    refute stale =~ "已核拟写位置"
     refute hint in paths.(changed)
     refute direction.(changed)["text"] =~ local
     refute direction.(changed)["text"] =~ later

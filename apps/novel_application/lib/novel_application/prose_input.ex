@@ -268,6 +268,42 @@ defmodule NovelApplication.ProseInput do
     end)
   end
 
+  @doc "Exact read coverage of a bound delivery in the actual selected window, without granting edit eligibility."
+  def manuscript_read_coverage(request, ref, version) when is_binary(version) do
+    matches = fn obs ->
+      obs.content["tool"] == "read_delivery" and obs.content["candidate_ref"] == ref and
+        obs.content["base_hash"] == version and Observation.source_version(obs) == version
+    end
+
+    visible = Enum.filter(Observation.usable_observations(request), matches)
+
+    current =
+      for obs <- Observation.current_turn_observations(request),
+          Observation.usable?(obs) and matches.(obs),
+          do: obs.content
+
+    pages = Enum.map(visible, & &1.content)
+
+    case pages do
+      [] ->
+        nil
+
+      [first | _] ->
+        total = first["total_chars"]
+
+        timing =
+          cond do
+            current == [] -> :none
+            complete?(current, total) -> :complete
+            true -> :partial
+          end
+
+        %{complete: complete?(pages, total), current: timing}
+    end
+  end
+
+  def manuscript_read_coverage(_, _, _), do: nil
+
   defp complete?(pages, total) do
     is_integer(total) and total > 0 and
       pages

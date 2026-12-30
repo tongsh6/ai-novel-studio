@@ -277,6 +277,42 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Resolve only the bound delivery and its known direct parent for per-request context. Do not load or number the full delivery history."
+  def delivery_context(work, id) do
+    read = fn ->
+      case exact_delivery(work, id) do
+        %{"payload" => payload} = entry when is_map(payload) ->
+          # The exact original is enough to describe actual state. A direct
+          # parent needs its own real record and domain lineage check.
+          parent =
+            case get_in(payload, ["revision_of", "artifact_ref"]) do
+              "artifact:" <> parent_id -> exact_delivery(work, parent_id)
+              _ -> nil
+            end
+
+          {versions, lineage} = delivery_lineage(Enum.reject([entry, parent], &is_nil/1))
+          selected = CandidateLineage.describe(lineage, hd(versions), entry)
+          {:ok, Map.put(selected, "work_id", work)}
+
+        _ ->
+          {:error, :candidate_detail_unavailable}
+      end
+    end
+
+    if Repo.in_transaction?() do
+      read.()
+    else
+      {:ok, result} = Repo.transaction(read)
+      result
+    end
+  end
+
+  defp exact_delivery(work, id) do
+    Enum.find_value(delivery_records(work, {:artifact, id}), fn {_, entry} ->
+      if entry["artifact_id"] == id, do: entry
+    end)
+  end
+
   @doc "Read the real pending structured idea, without granting it canon or execution qualification."
   def pending_creative_candidate(work_id, artifact_id) do
     case delivery_original(work_id, artifact_id) do

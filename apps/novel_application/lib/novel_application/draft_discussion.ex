@@ -123,12 +123,19 @@ defmodule NovelApplication.DraftDiscussion do
   def consulting?(_), do: false
 
   # 原件查阅允许已决定的历史材料；修订仍单独核对当前可写底稿。
-  def original(context, "artifact:" <> id = ref, hash) when id != "" do
+  def original(context, ref, hash),
+    do: original(context, ref, hash, &AdoptionRepository.delivery_original/2)
+
+  @doc "Same bound-version check, but only the exact delivery context, without whole-history numbering."
+  def context_original(context, ref, hash),
+    do: original(context, ref, hash, &AdoptionRepository.delivery_context/2)
+
+  defp original(context, "artifact:" <> id = ref, hash, read) when id != "" do
     review = context[:material_reference]
     bound = if review && review["candidate_ref"] == ref, do: review["version"]
 
     with true <- (is_nil(bound) or is_nil(hash) or hash == bound) || {:error, :wrong_review_base},
-         {:ok, entry} <- AdoptionRepository.delivery_original(context.work_id, id) do
+         {:ok, entry} <- read.(context.work_id, id) do
       # 回查原会话的实际版本；只在有明确哈希时优先核对当前会话手改。
       version = bound || hash
       source_session = entry["source_session_id"]
@@ -144,7 +151,7 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
-  def original(_, _, _), do: @unavailable
+  defp original(_, _, _, _), do: @unavailable
 
   def candidate(context, ref, hash) do
     review = context[:material_reference]

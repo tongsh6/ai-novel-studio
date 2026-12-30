@@ -102,13 +102,15 @@ defmodule NovelCommon.RequestIR.Content do
           is_map(fact),
           do: Map.take(fact, ["ref", "material_version"])
 
+    manuscript = content["current_manuscript_text"]
+
     content =
       content
-      |> Map.delete("current_work_direction")
+      |> Map.drop(["current_work_direction", "current_manuscript_text"])
       |> Map.put("current_work_direction_sources", sources)
       |> Map.put("same_version_observations", Map.get(direction, "already_supplied", []))
 
-    Jason.encode!(content) <> "\n\n" <> text
+    Enum.join(Enum.reject([Jason.encode!(content), text, manuscript], &is_nil/1), "\n\n")
   end
 
   defp scope_body([%{type: "scope", content: content}]), do: Jason.encode!(content)
@@ -127,6 +129,11 @@ defmodule NovelCommon.RequestIR.Content do
 
   defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
     do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"
+
+  defp scope_header(%{
+         blocks: [%{content: %{"context" => %{"material" => %{"candidate_ref" => _}}}}]
+       }),
+       do: "【应用数据 · 作者实际提交的附稿 · 当时范围，不等于当前委托或新授权】\n"
 
   defp scope_header(message) do
     if get_in(message, [:versions, "change_reason"]) == MessageCoverage.question_progress() do

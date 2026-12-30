@@ -2421,6 +2421,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = run_turn(params)
     assert_receive {:read_only, ir}
     refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+    assert [context] = manuscript_contexts(ir)
+    assert context =~ "仅查证、讨论或试读"
+    assert context =~ ref
+    assert context =~ "选段原字已随本次附稿提供"
+    refute context =~ "他拿走布。"
+    assert {:ok, wire} = NovelCommon.RequestIR.Projection.project(ir, "chat_completions")
+    assert Jason.encode!(wire) =~ "【应用数据 · 当前稿件及版本】"
 
     assert Enum.any?(ir.messages, fn message ->
              Enum.any?(
@@ -2447,6 +2454,73 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:error, :submission_conflict} =
              AuthoringAgent.start_turn(%{params | material: Map.delete(review, "byte_range")})
+
+    assert {:ok, _} = run_turn(%{work_id: work.id, text: "聊聊人物性格。", turn_id: "unrelated"})
+    assert_receive {:read_only, unrelated}
+    assert manuscript_contexts(unrelated) == []
+  end
+
+  test "同名两稿，先选乙再读甲不会切换所指或把甲的已读覆盖算给乙", %{work: work} do
+    alias NovelCommon.RequestIR
+
+    {_, first} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        initial_prose_fixture(work.id, "船票", "她留在码头。")
+      )
+
+    {row, second} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        initial_prose_fixture(work.id, "船票", "她跟着姐姐上船。")
+      )
+
+    a = "artifact:" <> first["target_ref"]
+    b = "artifact:" <> second["target_ref"]
+    material = %{"candidate_ref" => b, "source_turn_ref" => row.turn_id}
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      assert [context] = manuscript_contexts(ir)
+      assert context =~ b
+      refute context =~ a
+
+      cond do
+        "read-b" in ids ->
+          assert context =~ "最新作者发言后已读全同版原文"
+          {:ok, %{content: "乙稿比较好。", tool_calls: []}}
+
+        "read-a" in ids ->
+          refute context =~ "同版原文已实际读全"
+          assert context =~ "尚未供给所指稿的完整原件"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "read_delivery", id: "read-b", arguments: %{"candidate_ref" => b}}
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "read_delivery", id: "read-a", arguments: %{"candidate_ref" => a}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, _} =
+             run_turn(%{work_id: work.id, text: "我想沿第二稿写，先看看第一稿的收尾。", material: material})
+  end
+
+  defp manuscript_contexts(ir) do
+    for %{role: "scope_update", blocks: blocks} <- ir.messages,
+        %{content: %{"current_manuscript_text" => text}} <- blocks,
+        do: text
   end
 
   test "未取得章位时，主 Agent 能按拒绝回执自行补读再交稿，不要求作者处理工具权限", %{work: work} do
@@ -3558,6 +3632,12 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           refute Map.has_key?(material, "edited_content")
           assert material["version"] == NovelDomain.ProseCandidate.body_hash(edited)
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "作者已提交的手改版"
+          assert context =~ ref
+          assert context =~ material["version"]
+          assert context =~ "只替换该连续选区"
+          refute context =~ edited
 
           {:ok,
            %{
@@ -4846,6 +4926,13 @@ defmodule NovelApplication.AuthoringAgentTest do
                    &(&1.content["base_hash"] == hash)
                  )
 
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "作者已提交的手改版"
+          assert context =~ "最新作者发言后已读全同版原文"
+          assert context =~ ref
+          assert context =~ hash
+          refute context =~ edit
+
           call.(
             "new-draft",
             "propose_prose",
@@ -4866,6 +4953,10 @@ defmodule NovelApplication.AuthoringAgentTest do
           )
 
         "first-draft" in ids ->
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "作者已提交的手改版"
+          assert context =~ "关联实际原件"
+          assert context =~ ref
           call.("read-edited", "read_delivery", %{"candidate_ref" => ref})
 
         "locate" in ids ->
@@ -4959,6 +5050,14 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert fresh["material_refs"] == ["artifact:" <> latest["artifact_id"]]
     assert latest["payload"]["body"] == "铜铃响了。\n她收起伞。\n雾更浓了。"
     assert latest["revision_source"]["artifact_ref"] == ref
+
+    assert {:ok, direct} =
+             NovelPersistence.AdoptionRepository.delivery_context(work.id, latest["artifact_id"])
+
+    assert direct["revision_source"] == latest["revision_source"]
+    assert direct["pending"] == true
+    assert direct["payload"]["body"] == latest["payload"]["body"]
+
     assert latest["editable_chapter_title"] == "归铃"
     assert old["payload"]["chapter_title"] == "渡口"
 

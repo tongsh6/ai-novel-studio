@@ -1008,7 +1008,17 @@ defmodule NovelApplication.AuthoringAgent do
 
       ir = SessionHistory.build_request_ir(scope, messages, tools)
 
-      call_provider(ir, scope, token, owner)
+      manuscript = %{
+        material: request.material_reference,
+        source_ref:
+          if(state.supplement && is_map(state.supplement.material),
+            do: "author_input:" <> state.supplement.turn_id,
+            else: state.goal_source_ref
+          ),
+        questions: QuestionAnswers.visible(request)
+      }
+
+      call_provider(ir, scope, token, owner, manuscript)
     end)
   end
 
@@ -1145,7 +1155,7 @@ defmodule NovelApplication.AuthoringAgent do
   defp consume_execution(state, {:error, %{error: reason}}),
     do: {:done, finalize_failed(state, reason)}
 
-  defp call_provider(ir, scope, token, owner) do
+  defp call_provider(ir, scope, token, owner, manuscript) do
     worker = self()
 
     event_sink = fn
@@ -1173,7 +1183,7 @@ defmodule NovelApplication.AuthoringAgent do
       GenServer.call(owner, {:commit_preparation_message, tail, message}, :infinity)
     end
 
-    with {:ok, selected, preflight} <- SessionHistory.prepare_execution(ir, adopt),
+    with {:ok, selected, preflight} <- SessionHistory.prepare_execution(ir, adopt, manuscript),
          target <- SessionHistory.supplied_creation_target(ir, selected),
          :ok <- GenServer.call(owner, {:supplied_creation_target, target}, :infinity),
          {:ok, %{result: result, actual_request: actual_request} = execution} <-
