@@ -81,7 +81,7 @@ B95 是 B94 转出的**自动安全替代历史作者原文及长历史有界性
 
 **[实窗验收](../../docs/engineering/scenario-acceptance.md)**　以第 94、100 章记录定位中断点，在获准场景重开。核原件、已保存操作、续接请求及成稿，记录仍需作者补给的具体缺口。无须调大窗口。
 
-**todo，沿 [NEXT](../NEXT.md) 已有顺位。** [百章复盘](VS00D-G-GAP-RECONCILIATION.md#L4894-L4904)记录 425 个运行片段中有 40 次容量拒绝。只承接已经影响普通作者继续创作的部分。原 CP0–CP2 的规模与成本优化仍为 deferred。此处不调整顺序，不改变窗口阈值，不授权建库、修改作品或实施。
+**doing，沿 [NEXT](../NEXT.md) 已有顺位。** [百章复盘](VS00D-G-GAP-RECONCILIATION.md#L4894-L4904)记录 425 个运行片段中有 40 次容量拒绝。只承接已经影响普通作者继续创作的部分。原 CP0–CP2 的规模与成本优化仍为 deferred。此处不调整顺序，不改变窗口阈值，不授权建库、修改作品或扩大实施。
 
 1. [第 94 章](VS00D-G-GAP-RECONCILIATION.md#L4790-L4795)和[第 100 章](VS00D-G-GAP-RECONCILIATION.md#L4837-L4845)分别从已有稿、初次起稿被打断处核事实。对照最后成功请求、被拒阶段、原交付和作者后来的重述。区分没发到模型、已交稿后才中断和正式结果待核。先看作者究竟重复提供了哪些仍可合法找回的信息。
 2. 沿 [SessionHistory](../../apps/novel_application/lib/novel_application/session_history.ex#L143-L156) 的真实供给、[发送前容量核对](../../apps/novel_application/lib/novel_application/session_history.ex#L627-L654)和[已有只读整理](../../apps/novel_common/lib/novel_common/request_ir/compaction.ex#L16-L54)，核能安全退出哪些旧页、怎样重新发现原文。保留当前委托、仍有效的限制、未解问题、实际底稿与作者手改。不能直接截历史、复活旧选项，或把作者亲自另开会话视为原会话已自动恢复。
@@ -89,3 +89,5 @@ B95 是 B94 转出的**自动安全替代历史作者原文及长历史有界性
 4. 与 [B71](B71-provider-message-fidelity.md#instruction-wire)、[B42](B42-model-behavior-evidence-tier.md#instruction-consumption) 对照真实桌面、实际后继请求与成稿。作者不靠观察技术窗口提前换会话，原件能找回，已办不重做，未办不虚报，下一章能依据仍有效的要求继续。未获得必要材料时保留缺证。只完成安全拒绝、只统计消耗或仅在另一个会话写出正文都不足以证明本项完成。
 
 5. 随 [AU11-4 同版交付](AU11-creative-partner-conversational-voice.md#handoff-integration) 核[待交长章的真实范围](../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#review-coverage)。对照同名两稿、中页缺失、已有末页和上一版已读。先从本次工作继续供给同版原文，查证已有游标能否续到缺口。已发送但退出窗口的引用、已收且仍有效的判断与当前可用依据分开核。重开保留原委托、未解问题与实际自修轮次。无权或无法恢复时只停受影响交付，不把试稿、正式原章或前次交稿当作合并版。
+
+**2026-12-30 第一处独立实现（doing，非实窗签收）。** 基线 `471a8837`。核第 94 章第二份稿 3,564 字符已交付后容量拒绝，第 100 章首次 13 次物理请求后未交付便拒绝，后续另有已交稿后再拒绝。现行 `SessionHistory.preflight` 在发送前按真实计量尝试合法只读整理，候选须不超硬界且实际减少 tokens 才提交；`Compaction.readonly_checkpoint` 保留原作者输入、近期回合、失败/活动/待答及含提案交换；`SessionHistory.read_history` 查原会话原件，`search_deliveries/read_delivery` 查真实交付，不得用摘要或旧授权代替原件。现行终态此前只有通用容量告警和正式采用/舍弃回执，不能区分上述两个真实中断位置。沿 `AuthoringAgent.stopped_message`、`InteractionRepo.run_delivered?`、`Presenter` 补该缺口：只核本作品、本会话、本轮已持久化实际可见交付，按有/无交付说明；正式决定回执独立保留，不重复交稿，不读取全书或完整稿件；提示尝试现有整理和其它合法接续选择。复用原失败后接续、采纳后停止和 Presenter 用例，共 8 项针对性测试通过，含已交稿容量失败、同会话后继请求可读原始交换、同会话再失败无新交付不计旧稿。容量错误由测试替身注入，不是实模容量触发。严格编译、格式、依赖无环和架构检查通过。未调整模型容量、压缩策略、跨会话隐私边界，无新库、工作树或测试用例。仍待真实桌面同场核自动整理触发、有余地时续原会话、无余地由作者选择新会话后的实际取材及正文是否减少重述；不宣称 B95 §6 完成，原 CP0–CP2 继续延期。

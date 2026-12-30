@@ -54,7 +54,7 @@ defmodule NovelApplication.AuthorVisible.PresenterTest do
              reason: :context_capacity_exceeded,
              message: "当前请求的输入或预留输出超过模型声明的容量限制。"
            }) ==
-             "本轮创作所需的资料和预期回复超出当前模型可处理的长度。可以缩小讨论范围，或更换支持更长内容的模型。"
+             "本轮创作所需的资料和预期回复超过当前模型能处理的长度，尚未完成。可以尝试整理当前会话、缩小讨论范围，或更换支持更长内容的模型。也可新开会话，从已保存的作品资料和稿件接续。"
   end
 
   test "回复尚未开始和途中中断的超时反馈不同" do

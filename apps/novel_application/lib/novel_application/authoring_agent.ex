@@ -1650,7 +1650,17 @@ defmodule NovelApplication.AuthoringAgent do
           []
       end
 
-    Presenter.stopped_message(reason, receipts)
+    delivered =
+      if transition_reason(reason)["code"] == "context_capacity_exceeded" do
+        InteractionRepo.run_delivered?(
+          state.work_id,
+          state.session_id,
+          state.turn_id,
+          state.run_id
+        )
+      end
+
+    Presenter.stopped_message(reason, receipts, delivered)
   end
 
   # ── Helpers ───────────────────────────────────────────────────

@@ -120,7 +120,7 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   end
 
   def error_message(:context_capacity_exceeded),
-    do: "本轮创作所需的资料和预期回复超出当前模型可处理的长度。可以缩小讨论范围，或更换支持更长内容的模型。"
+    do: "本轮创作所需的资料和预期回复超过当前模型能处理的长度，尚未完成。可以尝试整理当前会话、缩小讨论范围，或更换支持更长内容的模型。也可新开会话，从已保存的作品资料和稿件接续。"
 
   def error_message(:checkpoint_turn_range_unavailable),
     do: "较早的讨论记录暂时无法整理，本轮创作未能继续。"
@@ -131,8 +131,8 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   def error_message(_reason),
     do: "本轮创作未能完成。你可以在当前会话继续讨论。"
 
-  @doc "终态与已办结的作者决定分开表达；失败不撤销实际回执。"
-  def stopped_message(reason, receipts) do
+  @doc "终态、已经保存的交付与已办结的作者决定分开表达；失败不撤销实际回执。"
+  def stopped_message(reason, receipts, delivered) do
     adopted = Enum.count(receipts, &(&1["action_status"] == "adopted"))
     discarded = Enum.count(receipts, &(&1["action_status"] == "discarded"))
 
@@ -143,9 +143,19 @@ defmodule NovelApplication.AuthorVisible.Presenter do
       ]
       |> Enum.reject(&is_nil/1)
 
-    case effects do
-      [] -> error_message(reason)
-      _ -> Enum.join(effects, "，") <> "。这些决定已生效，无需重复操作。\n\n" <> error_message(reason)
-    end
+    saved =
+      case delivered do
+        true -> "本轮已经交出的稿件或资料仍保留，可在当前对话查阅。"
+        false -> "本轮尚未交出新的稿件或资料。"
+        nil -> nil
+      end
+
+    decisions =
+      if effects != [],
+        do: Enum.join(effects, "，") <> "。这些决定已生效，无需重复操作。"
+
+    [saved, decisions, error_message(reason)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n\n")
   end
 end

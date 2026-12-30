@@ -181,6 +181,22 @@ defmodule NovelPersistence.InteractionRepo do
     |> Repo.insert()
   end
 
+  @doc "本次运行是否已实际保存可见交付；只核当前运行，不读取稿件正文。"
+  def run_delivered?(work, session, turn, run) do
+    from(i in Interaction,
+      where:
+        i.work_id == ^work and i.session_id == ^session and i.turn_id == ^turn and
+          i.role == "assistant",
+      where: fragment("json_extract(?, '$.turn_result.agent_run.run_id')", i.content) == ^run,
+      where:
+        fragment(
+          "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.deliveries') WHERE json_extract(value, '$.artifact_id') IS NOT NULL)",
+          i.content
+        )
+    )
+    |> Repo.exists?()
+  end
+
   @doc "Record a real committed author decision in the action's session, not a fictional dialogue turn."
   def record_adoption_decision(
         work_id,

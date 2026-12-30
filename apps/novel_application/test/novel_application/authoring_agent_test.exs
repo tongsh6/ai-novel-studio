@@ -8409,7 +8409,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            ]
          }}
       else
-        {:error, %{type: :provider_internal, message: "本地模型临时失败"}}
+        {:error, %{type: :provider_execution_not_admitted, reason: :context_capacity_exceeded}}
       end
     end)
 
@@ -8419,6 +8419,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     Agent.stop(step_counter)
     assert first.turn_result["status"] == "failed"
     assert first.turn_result["deliveries"] == []
+    assert first.turn_result["assistant_message"]["text"] =~ "本轮已经交出的稿件或资料仍保留"
 
     assert [pending] =
              Enum.filter(
@@ -8429,7 +8430,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert pending["source_tool_result_ref"] == "call-history-proposal"
     assert pending["pending"] == true
     assert WorkArchiveService.characters(work.id) == []
-    assert first.turn_result["agent_run"]["transition_reason"] == %{"code" => "provider_internal"}
+
+    assert first.turn_result["agent_run"]["transition_reason"] == %{
+             "code" => "context_capacity_exceeded"
+           }
 
     assert AuthoringSessionLog.fetch_segment(first.run_id).header["transition_reason"] ==
              first.turn_result["agent_run"]["transition_reason"]
@@ -8445,7 +8449,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                message.role == "scope_update" and
                  Enum.any?(message.blocks, fn block ->
                    get_in(block, [:content, "run_transition", "reason", "code"]) ==
-                     "provider_internal"
+                     "context_capacity_exceeded"
                  end)
              end)
 
@@ -8478,6 +8482,20 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{"kind" => "record", "data" => %{"role" => "user", "provenance" => "author"}},
              %{"kind" => "block", "data" => %{"type" => "text", "text" => "查一下概况并给出人物候选"}}
            ] = entries
+
+    await_idle({work.id, first.session_id})
+
+    Stub.set_handler(fn _ ->
+      {:error, %{type: :provider_execution_not_admitted, reason: :context_capacity_exceeded}}
+    end)
+
+    assert {:ok, stopped} =
+             run_turn(%{work_id: work.id, session_id: first.session_id, text: "再写一份新的资料"})
+
+    assert stopped.turn_result["status"] == "failed"
+    assert stopped.turn_result["assistant_message"]["text"] =~ "本轮尚未交出新的稿件或资料"
+    refute stopped.turn_result["assistant_message"]["text"] =~ "本轮已经交出的"
+    assert stopped.turn_result["deliveries"] == []
   end
 
   test "provider output truncation keeps the actual partial reply and ends with a separate system failure",
