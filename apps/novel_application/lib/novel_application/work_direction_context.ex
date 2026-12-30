@@ -4,7 +4,7 @@ defmodule NovelApplication.WorkDirectionContext do
   按本次实际可见范围呈现；不授予操作授权、不改变拟写位置。
   """
 
-  alias NovelApplication.WorkArchiveService
+  alias NovelApplication.{MaterialPage, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelDomain.{Outline, WorkDecision}
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
@@ -24,6 +24,11 @@ defmodule NovelApplication.WorkDirectionContext do
     direction_fields =
       ~w(title genre premise main_goal core_selling_point theme target_reader tone_preference style_summary)a
 
+    decisions = Enum.map(snapshot.work_decisions, &WorkDecision.material/1)
+    later = Enum.map(snapshot.work_later, &WorkDecision.later_entry/1)
+    decisions = if MaterialPage.fits?(decisions), do: decisions, else: []
+    later = if MaterialPage.fits?(decisions ++ later), do: later, else: []
+
     direction = %{
       "profile" => %{
         "ref" => "archive:profile",
@@ -34,8 +39,15 @@ defmodule NovelApplication.WorkDirectionContext do
       "rules" =>
         WorkArchiveService.asset_entries("rules", rules)
         |> Enum.sort_by(&{&1["data"]["type"], &1["ref"]}),
-      "decisions" =>
-        snapshot |> Map.get(:work_decisions, []) |> Enum.map(&WorkDecision.material/1),
+      "decisions" => decisions,
+      "later" => later,
+      "decision_coverage" => %{
+        "decisions" => %{
+          "supplied" => length(decisions),
+          "total" => snapshot.work_decisions_total
+        },
+        "later" => %{"supplied" => length(later), "total" => snapshot.work_later_total}
+      },
       "outline" => %{
         "ref" => main_outline.ref,
         "material_version" => main_outline.version,
@@ -109,23 +121,41 @@ defmodule NovelApplication.WorkDirectionContext do
               do: Map.put(view, "outline_read", true),
               else: view
 
-          if covered == [] do
+          # A deferred item has a revision, not a creative material version or read authority.
+          later_reads =
+            for %{content: %{"tool" => "read_archive", "facet" => "later", "facts" => facts}} <-
+                  observations,
+                fact <- facts,
+                do: fact
+
+          view = Map.update!(view, "later", &Enum.reject(&1, fn item -> item in later_reads end))
+          duplicate? = covered != [] or view["later"] != direction["later"]
+
+          text = render_direction(view)
+
+          text =
+            if duplicate?,
+              do: text <> "\n\n同版原文已由本次有效查阅提供，不再重复正文。",
+              else: text
+
+          text =
+            if decision_gap?(view) and Enum.any?(request.tools, &(&1.name == "read_archive")),
+              do: text <> "\n按需使用 read_archive 的 decisions 或 later 范围查阅其他原项及续页。",
+              else: text
+
+          actual_direction = Map.put(direction, "text", text)
+
+          actual_direction =
+            if covered != [],
+              do: Map.put(actual_direction, "already_supplied", RequestIR.json_value(covered)),
+              else: actual_direction
+
+          %{
             message
-          else
-            text = render_direction(view) <> "\n\n同版原文已由本次有效查阅提供，不再重复正文。"
-
-            actual_direction =
-              direction
-              |> Map.put("text", text)
-              |> Map.put("already_supplied", RequestIR.json_value(covered))
-
-            %{
-              message
-              | blocks: [
-                  %{block | content: Map.put(content, "current_work_direction", actual_direction)}
-                ]
-            }
-          end
+            | blocks: [
+                %{block | content: Map.put(content, "current_work_direction", actual_direction)}
+              ]
+          }
 
         message ->
           message
@@ -139,7 +169,6 @@ defmodule NovelApplication.WorkDirectionContext do
            "profile" => profile,
            "progress" => progress,
            "rules" => rules,
-           "decisions" => decisions,
            "outline" => outline
          } = direction
        ) do
@@ -201,15 +230,46 @@ defmodule NovelApplication.WorkDirectionContext do
           true -> plan_lines
         end
       ),
-      direction_section(
-        "【相关线索 · 按来源区分】",
-        Enum.map(decisions, fn %{"data" => decision} ->
-          direction_line("有效取舍 · 本书", decision["statement"])
-        end)
-      )
+      render_decisions(direction)
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join("\n\n")
+  end
+
+  defp render_decisions(direction) do
+    decisions =
+      for %{"data" => decision} <- direction["decisions"] do
+        [
+          direction_line("本书 · 现行记录", decision["statement"]),
+          direction_line("原题", decision["question"])
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.join("\n")
+      end
+
+    later =
+      for %{"data" => item} <- direction["later"] do
+        direction_line("本书 · 未定事项", item["statement"])
+      end
+
+    gaps =
+      for {facet, label} <- [{"decisions", "已定取舍"}, {"later", "明确暂缓"}],
+          %{"supplied" => supplied, "total" => total} = direction["decision_coverage"][facet],
+          supplied < total do
+        "#{label}：主动选择 #{supplied}/#{total} 项，还有其他范围未主动提供；不能据此认为没有其他约定。"
+      end
+
+    direction_section("【应用数据 · 当前有效取舍】", [
+      direction_section("【已定取舍】", decisions),
+      direction_section("【明确暂缓 · 答案未定】", later),
+      direction_section("【范围与缺口】", gaps)
+    ])
+  end
+
+  defp decision_gap?(direction) do
+    Enum.any?(direction["decision_coverage"], fn {_, %{"supplied" => supplied, "total" => total}} ->
+      supplied < total
+    end)
   end
 
   defp progress_line(%{"chapters_with_prose" => 0}), do: "正式进展　尚无正式正文。"

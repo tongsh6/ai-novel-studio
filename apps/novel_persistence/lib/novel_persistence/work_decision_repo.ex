@@ -92,6 +92,15 @@ defmodule NovelPersistence.WorkDecisionRepo do
     |> for_reading(work)
   end
 
+  @doc "Current work-wide unresolved choices for discovery only."
+  def direction_later(work) do
+    from(i in later(work),
+      where: fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work"
+    )
+    |> Repo.all()
+    |> Enum.map(&restore/1)
+  end
+
   # 题面仅解释原话所指。已绑定原题的稍后决定保留自己的题面，不取重提时的改写。
   defp for_reading(rows, work), do: rows |> Enum.map(&restore/1) |> with_topics(work)
 

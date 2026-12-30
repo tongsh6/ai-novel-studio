@@ -54,11 +54,12 @@ defmodule NovelPersistence.CreativeMaterialRepo do
 
         snapshot =
           if mode == :direction do
-            Map.put(
-              snapshot,
-              :work_decisions,
-              NovelPersistence.WorkDecisionRepo.direction_decisions(work_id)
-            )
+            Map.merge(snapshot, %{
+              work_decisions: NovelPersistence.WorkDecisionRepo.direction_decisions(work_id),
+              work_decisions_total: NovelPersistence.WorkDecisionRepo.count(work_id),
+              work_later: NovelPersistence.WorkDecisionRepo.direction_later(work_id),
+              work_later_total: NovelPersistence.WorkDecisionRepo.later_count(work_id)
+            })
           else
             snapshot
           end

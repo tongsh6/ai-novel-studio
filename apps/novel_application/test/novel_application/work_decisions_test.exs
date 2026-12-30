@@ -103,6 +103,17 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert [%{statement: ^statement, version: version}] =
              WorkDecisionRepo.direction_decisions(work)
 
+    pending = "妹妹是否离岛，暂时不决定。"
+
+    play(
+      work,
+      pending,
+      [identify("direction-later", [Map.put(choice(pending), "operation", "defer")])],
+      "direction-later"
+    )
+
+    assert [%{statement: ^pending}] = WorkDecisionRepo.direction_later(work)
+
     {:ok, fresh} = WorkSessionService.create(work)
     assert fresh.id != session
     parent = self()
@@ -122,9 +133,13 @@ defmodule NovelApplication.WorkDecisionsTest do
              direction["decisions"]
 
     assert {:ok, wire} = RequestIR.Projection.project(request, "chat_completions")
-    assert Jason.encode!(wire) =~ "有效取舍 · 本书　结尾保留开放式选择。"
+    assert Jason.encode!(wire) =~ "本书 · 现行记录　结尾保留开放式选择。"
+    assert Jason.encode!(wire) =~ "【明确暂缓 · 答案未定】"
+    assert Jason.encode!(wire) =~ pending
+    assert [%{"data" => %{"statement" => ^pending}}] = direction["later"]
 
     choices = NovelApplication.CreativeMaterialBasis.choices(request)
+    refute Enum.any?(choices, fn {_, choice} -> choice.label =~ pending end)
 
     assert [{key, _}] =
              Enum.filter(choices, fn {_, choice} ->
@@ -158,9 +173,27 @@ defmodule NovelApplication.WorkDecisionsTest do
              Map.has_key?(choice.selection, "scope_ref") and choice.label =~ statement
            end)
 
+    {_, after_later_read} =
+      play(
+        work,
+        "还有什么没定？",
+        [%{id: "lookup-later", name: "read_archive", arguments: %{"facet" => "later"}}],
+        "direction-later-read"
+      )
+
+    supplied_later = RequestIR.Scope.current_work_direction(after_later_read.messages)
+    refute supplied_later["text"] =~ pending
+
+    refute Enum.any?(NovelApplication.CreativeMaterialBasis.choices(after_later_read), fn {_,
+                                                                                           choice} ->
+             choice.label =~ pending
+           end)
+
     {:ok, other} = WorkService.create(%{title: "灯下"})
     assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(other.id)
     assert context["current_work_direction"]["decisions"] == []
+    assert context["current_work_direction"]["later"] == []
+    refute context["current_work_direction"]["text"] =~ pending
     refute context["current_work_direction"]["text"] =~ statement
   end
 
@@ -1327,6 +1360,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     unchosen = "父亲其实从没上过船"
 
     first = answer_direction(work, "direction", topic, unchosen, answer, choice(statement))
+
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work)
+    direction_text = context["current_work_direction"]["text"]
+    assert direction_text =~ "原题　" <> topic
+    assert direction_text =~ "本书 · 现行记录　" <> statement
+    refute direction_text =~ unchosen
 
     {:ok, fresh} = WorkSessionService.create(work)
     read = %{id: "direction-read", name: "read_archive", arguments: %{"facet" => "decisions"}}

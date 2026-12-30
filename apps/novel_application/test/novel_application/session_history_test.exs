@@ -30,6 +30,9 @@ defmodule NovelApplication.SessionHistoryTest do
         }
       ],
       foreshadowing: [],
+      work_decisions_total: 1,
+      work_later: [],
+      work_later_total: 0,
       work_decisions: [
         %{
           ref: "decision:direction",
@@ -78,10 +81,28 @@ defmodule NovelApplication.SessionHistoryTest do
       assert length(String.split(text, "全书目标　找到父亲遗信")) == 2
       assert text =~ "第二遍钟响后封桥。"
       assert text =~ "全书大纲　尚未建立。"
-      assert text =~ "有效取舍 · 本书　姐妹先同行。"
+      assert text =~ "【应用数据 · 当前有效取舍】"
+      assert text =~ "本书 · 现行记录　姐妹先同行。"
 
       refute text =~ "读者简介，不是大纲"
     end
+
+    large = String.duplicate("不可省略。", 8_000)
+
+    large_snapshot = %{
+      snapshot
+      | work_decisions: [%{hd(snapshot.work_decisions) | statement: large}]
+    }
+
+    bounded =
+      NovelApplication.WorkDirectionContext.authoring_context(large_snapshot)[
+        "current_work_direction"
+      ]
+
+    assert bounded["decisions"] == []
+    assert bounded["decision_coverage"]["decisions"] == %{"supplied" => 0, "total" => 1}
+    assert bounded["text"] =~ "主动选择 0/1 项"
+    refute bounded["text"] =~ large
 
     next = %{source | messages: messages ++ [first_message]}
 
@@ -131,7 +152,7 @@ defmodule NovelApplication.SessionHistoryTest do
 
     assert RequestIR.Scope.current_work_direction([first_message]) == first_direction
 
-    decision_only = %{changed_snapshot | work_decisions: []}
+    decision_only = %{changed_snapshot | work_decisions: [], work_decisions_total: 0}
     decision_source = %{source | messages: messages ++ [first_message, changed_message]}
 
     assert {:ok, revoked, _} =
