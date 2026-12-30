@@ -9,6 +9,7 @@ defmodule NovelApplication.ProseTool do
   alias NovelApplication.{
     MaterialPage,
     MaterialSource,
+    ManuscriptContext,
     ChapterWork,
     ProseCreationTool,
     ProseInput,
@@ -35,8 +36,9 @@ defmodule NovelApplication.ProseTool do
     with :ok <- ProseInput.validate_selection(args),
          true <- is_binary(args["body"]) || {:error, :outside_review_selection},
          {:ok, entry} <- DraftDiscussion.candidate(context, ref, hash),
-         body = entry["payload"]["body"],
-         true <- ProseCandidate.version_hash(entry) == hash || {:error, :stale_candidate_base} do
+         {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
+         true <- ProseCandidate.version_hash(entry) == hash || {:error, :stale_candidate_base},
+         :ok <- DraftDiscussion.validate_selection(body, range) do
       span = ProseRevision.selection(body, range)
 
       item = %{
@@ -54,7 +56,8 @@ defmodule NovelApplication.ProseTool do
           "candidate_base_hash" => hash
         },
         context,
-        entry
+        entry,
+        ManuscriptContext.selection_source(context[:actual_request], context.material_reference)
       )
     end
   end
@@ -114,7 +117,7 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp prepare_bound(args, context, entry) do
+  defp prepare_bound(args, context, entry, selection \\ nil) do
     with :ok <- DraftDiscussion.check_base(context, args),
          :ok <- ProseInput.validate_input(args),
          {:ok, basis} <-
@@ -124,7 +127,7 @@ defmodule NovelApplication.ProseTool do
              args["used_materials"]
            ),
          {:ok, candidate} <-
-           prepare_candidate_revision(args, entry, context[:actual_request], basis),
+           prepare_candidate_revision(args, entry, context[:actual_request], basis, selection),
          :ok <- CreativeMaterialRepo.verify(context.work_id, candidate["material_basis"]),
          :ok <-
            ReadingProjectionService.verify_prose_position(
@@ -235,7 +238,8 @@ defmodule NovelApplication.ProseTool do
     case candidate_replacement(
            %{"mode" => "revise_candidate_segments", "items" => args["items"]},
            body,
-           seen
+           seen,
+           nil
          ) do
       {:ok, revised, _} -> {:ok, revised}
       {:error, :candidate_read_required} -> {:error, :trial_read_required}
@@ -376,7 +380,16 @@ defmodule NovelApplication.ProseTool do
   end
 
   @doc "Derive a candidate using current source, actual selected observation pages and the unchanged execution plan."
-  def prepare_candidate_revision(args, entry, %RequestIR{supply: %{}} = request, basis) do
+  def prepare_candidate_revision(args, entry, request, basis),
+    do: prepare_candidate_revision(args, entry, request, basis, nil)
+
+  defp prepare_candidate_revision(
+         args,
+         entry,
+         %RequestIR{supply: %{}} = request,
+         basis,
+         selection
+       ) do
     with :ok <- ProseInput.validate_input(args),
          true <-
            entry["work_id"] == request.run[:work_id] || {:error, :candidate_revision_unavailable},
@@ -393,19 +406,23 @@ defmodule NovelApplication.ProseTool do
          seen = supplied_candidate_refs(request, entry, hash),
          true <-
            (args["mode"] != "retitle_candidate" or basis == []) || {:error, :invalid_prose_input},
-         {:ok, revised, refs} <- candidate_change(args, payload, original, seen) do
+         {:ok, revised, refs} <- candidate_change(args, payload, original, seen, selection) do
       plan =
         revised
         |> Map.drop(["origin", "author_source"])
-        |> Map.put("revision_of", %{
-          "artifact_ref" => args["candidate_ref"],
-          "edit_source" => entry["edit_source"],
-          "base_hash" => hash,
-          "source_session_id" => entry["source_session_id"],
-          "source_turn_ref" => entry["source_turn_ref"],
-          "source_tool_result_ref" => entry["source_tool_result_ref"],
-          "observation_refs" => refs
-        })
+        |> Map.put(
+          "revision_of",
+          %{
+            "artifact_ref" => args["candidate_ref"],
+            "edit_source" => entry["edit_source"],
+            "base_hash" => hash,
+            "source_session_id" => entry["source_session_id"],
+            "source_turn_ref" => entry["source_turn_ref"],
+            "source_tool_result_ref" => entry["source_tool_result_ref"],
+            "observation_refs" => refs
+          }
+          |> with_selection_source(selection)
+        )
 
       materials =
         if args["mode"] == "retitle_candidate" do
@@ -423,7 +440,17 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def prepare_candidate_revision(_, _, _, _), do: {:error, :candidate_read_required}
+  defp prepare_candidate_revision(_, _, _, _, _), do: {:error, :candidate_read_required}
+
+  defp with_selection_source(revision, nil), do: revision
+
+  defp with_selection_source(revision, source),
+    do:
+      Map.put(
+        revision,
+        "author_selection",
+        Map.take(source, ~w(author_source_ref start_byte end_byte))
+      )
 
   # 只改新章题名不要求逐字重读或重传正文。读取任一实际原件页提供精确身份与版本，
   # 领域函数核定确实是本稿创建的章；其他字段与原始依据不变。
@@ -431,7 +458,8 @@ defmodule NovelApplication.ProseTool do
          %{"mode" => "retitle_candidate", "chapter_title" => title},
          payload,
          _original,
-         seen
+         seen,
+         nil
        ) do
     with true <- map_size(seen) > 0 || {:error, :candidate_read_required},
          true <- title != payload["chapter_title"] || {:error, :candidate_revision_no_change},
@@ -440,8 +468,8 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp candidate_change(args, payload, original, seen) do
-    with {:ok, body, refs} <- candidate_replacement(args, original, seen),
+  defp candidate_change(args, payload, original, seen, selection) do
+    with {:ok, body, refs} <- candidate_replacement(args, original, seen, selection),
          true <- body != original || {:error, :candidate_revision_no_change} do
       {:ok, Map.put(payload, "body", body), refs}
     end
@@ -450,17 +478,30 @@ defmodule NovelApplication.ProseTool do
   defp candidate_replacement(
          %{"mode" => "revise_candidate_segments", "items" => items},
          original,
-         seen
+         seen,
+         selection
        ) do
+    required = Enum.flat_map(items, & &1["target_segment_refs"])
+    read = Enum.filter(required, &Map.has_key?(seen, &1))
+
+    # A selection is supplied exclusively by prepare/3's strict, application
+    # calculated range. Ordinary segment revisions still require real pages.
+    qualified =
+      read == required or
+        (match?(%{"author_source_ref" => "author_input:" <> _}, selection) and length(items) == 1)
+
     with {:ok, body} <- ProseRevision.apply(original, items),
-         required = Enum.flat_map(items, & &1["target_segment_refs"]),
-         true <-
-           Enum.all?(required, &Map.has_key?(seen, &1)) || {:error, :candidate_read_required} do
-      {:ok, body, read_refs(seen, required)}
+         true <- qualified || {:error, :candidate_read_required} do
+      {:ok, body, read_refs(seen, read)}
     end
   end
 
-  defp candidate_replacement(%{"mode" => "replace_candidate", "body" => body}, original, seen) do
+  defp candidate_replacement(
+         %{"mode" => "replace_candidate", "body" => body},
+         original,
+         seen,
+         nil
+       ) do
     required = ProseRevision.references(original)
 
     with true <- ProseText.present?(body) || {:error, :empty_prose},

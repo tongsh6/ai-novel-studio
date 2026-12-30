@@ -3739,101 +3739,224 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
-  test "作者划定范围时由应用绑定段落和字节，模型只交选段的新写法", %{work: work} do
-    alias NovelCommon.RequestIR
-    original = "最初一稿。\r\n还给他。\r\n完。"
-    edited = "纸。\r\n还给他。\r\n还给他。\r\n完。"
+  for read_first <- [true, false] do
+    test "作者划定范围时由应用绑定段落和字节，只交选段新写法（先读原页=#{read_first}）", %{work: work} do
+      alias NovelCommon.RequestIR
+      alias NovelApplication.{DraftDiscussion, ManuscriptContext, ProseTool}
+      read_first = unquote(read_first)
+      original = "最初一稿。\r\n还给他。\r\n完。"
+      edited = "纸。\r\n还给他。\r\n还给他。\r\n完。"
 
-    {row, action} =
-      NovelPersistence.DataCase.propose_fixture(
-        work.id,
-        Map.put(
-          initial_prose_fixture(work.id, "秤", original),
-          :source_tool_result_ref,
-          "call:prose"
+      {row, action} =
+        NovelPersistence.DataCase.propose_fixture(
+          work.id,
+          Map.put(
+            initial_prose_fixture(work.id, "秤", original),
+            :source_tool_result_ref,
+            "call:prose"
+          )
         )
-      )
 
-    ref = "artifact:" <> action["target_ref"]
-    start = byte_size("纸。\r\n还给他。\r\n还")
+      ref = "artifact:" <> action["target_ref"]
+      start = byte_size("纸。\r\n还给他。\r\n还")
 
-    review = %{
-      "candidate_ref" => ref,
-      "source_turn_ref" => row.turn_id,
-      "read_only" => false,
-      "edited_content" => edited,
-      "byte_range" => [start, start + byte_size("给他")]
-    }
+      review = %{
+        "candidate_ref" => ref,
+        "source_turn_ref" => row.turn_id,
+        "read_only" => false,
+        "edited_content" => edited,
+        "byte_range" => [start, start + byte_size("给他")]
+      }
 
-    Stub.set_handler(fn ir ->
-      ids = RequestIR.call_ids(ir.messages)
+      update = %{
+        id: "update",
+        name: "propose_prose",
+        arguments: %{
+          "mode" => "replace_selection",
+          "purpose" => "deliver",
+          "request_confirmation" => false,
+          "body" => "给她",
+          "used_materials" => []
+        }
+      }
 
-      cond do
-        "update" in ids ->
-          {:ok, %{content: "已交付新稿。", tool_calls: []}}
+      Stub.set_handler(fn ir ->
+        ids = RequestIR.call_ids(ir.messages)
 
-        "body" in ids ->
-          [%{content: %{"segments" => segments}}] = RequestIR.Observation.usable_observations(ir)
+        cond do
+          "update" in ids ->
+            {:ok, %{content: "已交付新稿。", tool_calls: []}}
 
-          assert [%{"ref" => "t3", "selected_text" => "给他"}] =
-                   Enum.filter(segments, &Map.has_key?(&1, "selected_text"))
+          "body" in ids ->
+            [%{content: %{"segments" => segments}}] =
+              RequestIR.Observation.usable_observations(ir)
 
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
+            assert [%{"ref" => "t3", "selected_text" => "给他"}] =
+                     Enum.filter(segments, &Map.has_key?(&1, "selected_text"))
+
+            {:ok, %{content: "", tool_calls: [update]}}
+
+          true ->
+            assert [
+                     %{"selection" => %{"start_byte" => ^start, "selected_text" => "给他"}} =
+                       material
+                   ] =
+                     for(
+                       %{role: "scope_update", blocks: blocks} <- RequestIR.supplied_messages(ir),
+                       %{content: %{"context" => %{"material" => m}}} <- blocks,
+                       do: m
+                     )
+
+            refute Map.has_key?(material, "edited_content")
+            assert material["version"] == NovelDomain.ProseCandidate.body_hash(edited)
+            assert [context] = manuscript_contexts(ir)
+            assert context =~ "作者已提交的手改版"
+            assert context =~ ref
+            assert context =~ material["version"]
+            assert context =~ "只替换该连续选区"
+            refute context =~ edited
+
+            assert %{
+                     "author_source_ref" => "author_input:" <> _ = source_ref,
+                     "version" => version,
+                     "start_byte" => ^start
+                   } =
+                     ManuscriptContext.selection_source(ir, material)
+
+            assert version == material["version"]
+
+            # The provenance is internal; the original selected bytes are sent
+            # once in the actual author attachment, not duplicated in the scope.
+            assert [current_scope] =
+                     Enum.filter(ir.messages, fn
+                       %{
+                         role: "scope_update",
+                         blocks: [%{content: %{"current_manuscript_selection" => _}}]
+                       } ->
+                         true
+
+                       _ ->
+                         false
+                     end)
+
+            wire = RequestIR.Content.scope_update_text(current_scope)
+            refute wire =~ "current_manuscript_selection"
+            refute wire =~ "选段原字（来自实际提交版本）"
+
+            # A later selected window without the old attachment is replayed
+            # from the same actual bound version, not from another candidate.
+            reduced =
+              update_in(ir.messages, fn messages ->
+                Enum.reject(messages, fn
+                  %{
+                    role: "scope_update",
+                    blocks: [%{content: %{"context" => %{"material" => _}}}]
+                  } ->
+                    true
+
+                  _ ->
+                    false
+                end)
+              end)
+
+            reoffered =
+              ManuscriptContext.supply(reduced, nil, %{material: material, source_ref: source_ref})
+
+            assert [reoffered_text] = manuscript_contexts(reoffered)
+            assert reoffered_text =~ "选段原字（来自实际提交版本）\n给他\n"
+
+            assert ManuscriptContext.selection_source(reoffered, material)["author_source_ref"] ==
+                     source_ref
+
+            cleared = ManuscriptContext.supply(reoffered, nil, %{})
+            assert manuscript_contexts(cleared) == []
+            assert ManuscriptContext.selection_source(cleared, material) == nil
+
+            for bad <- [
+                  Map.put(material, "candidate_ref", "artifact:wrong"),
+                  Map.put(material, "version", "wrong"),
+                  Map.put(material, "read_only", true),
+                  put_in(material["selection"]["start_byte"], 0)
+                ] do
+              assert ManuscriptContext.selection_source(ir, bad) == nil
+            end
+
+            assert DraftDiscussion.validate_selection(edited, material["selection"]) == :ok
+
+            assert DraftDiscussion.validate_selection(
+                     edited,
+                     put_in(material["selection"]["selected_text"], "别的字")
+                   ) ==
+                     {:error, :outside_review_selection}
+
+            if read_first do
+              {:ok,
                %{
-                 id: "update",
-                 name: "propose_prose",
-                 arguments: %{
-                   "mode" => "replace_selection",
-                   "purpose" => "deliver",
-                   "request_confirmation" => false,
-                   "body" => "给她",
-                   "used_materials" => []
-                 }
-               }
-             ]
-           }}
+                 content: "",
+                 tool_calls: [
+                   %{id: "body", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
+                 ]
+               }}
+            else
+              # Without the actual request's bound selection or a real read,
+              # the same write is not qualified.
+              no_source =
+                update_in(ir.messages, fn messages ->
+                  Enum.map(messages, fn message ->
+                    update_in(message.blocks, fn blocks ->
+                      Enum.map(blocks, fn
+                        %{type: "scope", content: content} = block ->
+                          %{block | content: Map.delete(content, "current_manuscript_selection")}
 
-        true ->
-          assert [%{"selection" => %{"start_byte" => ^start, "selected_text" => "给他"}} = material] =
-                   for(
-                     %{role: "scope_update", blocks: blocks} <- RequestIR.supplied_messages(ir),
-                     %{content: %{"context" => %{"material" => m}}} <- blocks,
-                     do: m
-                   )
+                        block ->
+                          block
+                      end)
+                    end)
+                  end)
+                end)
 
-          refute Map.has_key?(material, "edited_content")
-          assert material["version"] == NovelDomain.ProseCandidate.body_hash(edited)
-          assert [context] = manuscript_contexts(ir)
-          assert context =~ "作者已提交的手改版"
-          assert context =~ ref
-          assert context =~ material["version"]
-          assert context =~ "只替换该连续选区"
-          refute context =~ edited
+              binding = %{
+                work_id: work.id,
+                session_id: ir.run.session_id,
+                material_reference: material,
+                actual_request: no_source
+              }
 
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{id: "body", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
-             ]
-           }}
+              assert {:error, :candidate_read_required} =
+                       ProseTool.prepare(
+                         Map.drop(update.arguments, ["purpose", "request_confirmation"]),
+                         binding
+                       )
+
+              {:ok, %{content: "", tool_calls: [update]}}
+            end
+        end
+      end)
+
+      assert {:ok, _} = run_turn(%{work_id: work.id, text: "改成她。", material: review})
+
+      assert [revised, first] =
+               Enum.filter(
+                 NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
+                 & &1["pending"]
+               )
+
+      assert first["payload"]["body"] == original
+      assert revised["payload"]["body"] == "纸。\r\n还给他。\r\n还给她。\r\n完。"
+      assert revised["revision_source"]["artifact_ref"] == ref
+      revision = revised["payload"]["revision_of"]
+      assert revision["author_selection"]["start_byte"] == start
+      assert revision["author_selection"]["end_byte"] == start + byte_size("给他")
+
+      assert revision["base_hash"] == NovelDomain.ProseCandidate.body_hash(edited)
+      assert "author_input:" <> _ = revision["author_selection"]["author_source_ref"]
+
+      if read_first do
+        assert revision["observation_refs"] == ["observation:body"]
+      else
+        assert revision["observation_refs"] == []
       end
-    end)
-
-    assert {:ok, _} = run_turn(%{work_id: work.id, text: "改成她。", material: review})
-
-    assert [revised, first] =
-             Enum.filter(
-               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
-               & &1["pending"]
-             )
-
-    assert first["payload"]["body"] == original
-    assert revised["payload"]["body"] == "纸。\r\n还给他。\r\n还给她。\r\n完。"
-    assert revised["revision_source"]["artifact_ref"] == ref
+    end
   end
 
   test "同一组选稿只暂缓一次，跨会话重提后只采用明确选定的一稿", %{work: work} do

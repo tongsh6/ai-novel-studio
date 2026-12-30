@@ -106,7 +106,11 @@ defmodule NovelCommon.RequestIR.Content do
 
     content =
       content
-      |> Map.drop(["current_work_direction", "current_manuscript_text"])
+      |> Map.drop([
+        "current_work_direction",
+        "current_manuscript_text",
+        "current_manuscript_selection"
+      ])
       |> Map.put("current_work_direction_sources", sources)
       |> Map.put("same_version_observations", Map.get(direction, "already_supplied", []))
 

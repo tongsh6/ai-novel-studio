@@ -5,43 +5,100 @@ defmodule NovelApplication.ManuscriptContext do
   """
   alias NovelApplication.{DraftDiscussion, ProseInput}
   alias NovelCommon.RequestIR
+  alias NovelDomain.ProseCandidate
   alias NovelCommon.RequestIR.MessageCoverage
 
   def supply(%RequestIR{supply: %{}} = request, target, binding) do
     # Recompute from the selected request, including after context maintenance.
     # The canonical formal snapshot stays unchanged.
-    lines =
-      attachment(request, binding[:material], binding[:source_ref]) ++
-        position(target) ++ question_materials(binding[:questions] || [])
+    {attachment_lines, selection} = attachment(request, binding[:material], binding[:source_ref])
+    lines = attachment_lines ++ position(target) ++ question_materials(binding[:questions] || [])
 
-    if lines == [] do
-      request
-    else
-      text = Enum.join(["【应用数据 · 当前稿件及版本】" | lines], "\n")
+    messages =
+      Enum.map(request.messages, fn
+        %{
+          role: "scope_update",
+          provenance: "application",
+          blocks: [
+            %{type: "scope", content: %{"current_work_direction" => _} = content} = block
+          ]
+        } = message ->
+          content = Map.drop(content, ~w(current_manuscript_text current_manuscript_selection))
 
-      messages =
-        Enum.map(request.messages, fn
+          content =
+            if lines == [] do
+              content
+            else
+              text = Enum.join(["【应用数据 · 当前稿件及版本】" | lines], "\n")
+              content = Map.put(content, "current_manuscript_text", text)
+
+              if selection,
+                do: Map.put(content, "current_manuscript_selection", selection),
+                else: content
+            end
+
+          %{message | blocks: [%{block | content: content}]}
+
+        message ->
+          message
+      end)
+
+    %{request | messages: messages}
+  end
+
+  # Metadata for the exact selection already rendered in this request. It is
+  # not an observation page and cannot grant ordinary whole-segment editing.
+  def selection_source(
+        %RequestIR{supply: %{}} = request,
+        %{"read_only" => false, "selection" => range} = material
+      )
+      when is_map(range) do
+    expected = selection_identity(material)
+
+    Enum.find_value(request.messages, fn
+      %{
+        role: "scope_update",
+        provenance: "application",
+        blocks: [
           %{
-            role: "scope_update",
-            provenance: "application",
-            blocks: [
-              %{type: "scope", content: %{"current_work_direction" => _} = content} = block
-            ]
-          } = message ->
-            %{
-              message
-              | blocks: [%{block | content: Map.put(content, "current_manuscript_text", text)}]
-            }
+            type: "scope",
+            content: %{"current_work_direction" => _, "current_manuscript_selection" => selection}
+          }
+        ]
+      } ->
+        if is_map(selection) and Map.drop(selection, ["author_source_ref"]) == expected,
+          do: selection
 
-          message ->
-            message
-        end)
+      _ ->
+        nil
+    end)
+  end
 
-      %{request | messages: messages}
+  def selection_source(_, _), do: nil
+
+  defp selection_identity(material) do
+    Map.take(material, ~w(candidate_ref version source_turn_ref))
+    |> Map.merge(Map.take(material["selection"] || %{}, ~w(start_byte end_byte)))
+  end
+
+  defp selected_source(
+         %{"read_only" => false, "selection" => range} = material,
+         "author_input:" <> _ = source,
+         %{"pending" => true} = entry
+       )
+       when is_map(range) do
+    with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
+         true <- ProseCandidate.version_hash(entry) == material["version"],
+         :ok <- DraftDiscussion.validate_selection(body, range) do
+      Map.put(selection_identity(material), "author_source_ref", source)
+    else
+      _ -> nil
     end
   end
 
-  defp attachment(_request, nil, _source), do: []
+  defp selected_source(_, _, _), do: nil
+
+  defp attachment(_request, nil, _source), do: {[], nil}
 
   defp attachment(
          request,
@@ -56,14 +113,15 @@ defmodule NovelApplication.ManuscriptContext do
 
     case DraftDiscussion.context_original(context, ref, material["version"]) do
       {:ok, %{"source_turn_ref" => ^turn} = entry} ->
-        describes_attachment(request, material, source, entry)
+        {describes_attachment(request, material, source, entry),
+         selected_source(material, source, entry)}
 
       _ ->
-        [
-          "【本次所指】　作者明确引用 " <> ref <> "。",
-          "【变化与缺口】　所提交版本尚无法核实；不改投其他稿，不将失效选区套到新版本。" <>
-            read_path(request, material)
-        ]
+        {[
+           "【本次所指】　作者明确引用 " <> ref <> "。",
+           "【变化与缺口】　所提交版本尚无法核实；不改投其他稿，不将失效选区套到新版本。" <>
+             read_path(request, material)
+         ], nil}
     end
   end
 

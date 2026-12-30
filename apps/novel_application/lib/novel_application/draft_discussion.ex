@@ -79,6 +79,20 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
+  @doc "Recheck the submitted byte range against the exact original version before it can be edited."
+  def validate_selection(body, %{
+        "start_byte" => start,
+        "end_byte" => finish,
+        "selected_text" => text
+      }) do
+    case AuthorSelection.excerpt(body, %{"byte_range" => [start, finish]}) do
+      {:ok, ^text, _} -> :ok
+      _ -> {:error, :outside_review_selection}
+    end
+  end
+
+  def validate_selection(_, _), do: {:error, :outside_review_selection}
+
   def scope(_, nil), do: []
 
   def scope(work, review) do
