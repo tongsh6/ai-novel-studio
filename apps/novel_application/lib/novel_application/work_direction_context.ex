@@ -193,7 +193,7 @@ defmodule NovelApplication.WorkDirectionContext do
 
           covered =
             for obs <- observations,
-                obs.content["tool"] == "read_archive",
+                obs.content["tool"] in ["read_archive", "read_author_decisions"],
                 fact <- sources,
                 {:ok, version, reads} <- [
                   NovelApplication.ArchiveReadBasis.asset_refs(request, obs, fact["ref"])
@@ -231,13 +231,16 @@ defmodule NovelApplication.WorkDirectionContext do
               else: view
 
           # A deferred item has a revision, not a creative material version or read authority.
-          later_reads =
-            for %{content: %{"tool" => "read_archive", "facet" => "later", "facts" => facts}} <-
+          view =
+            Map.update!(view, "later", fn items ->
+              Enum.reject(items, fn item ->
+                Enum.any?(
                   observations,
-                fact <- facts,
-                do: fact
+                  &NovelApplication.AuthorDecisionRead.supplies_later?(&1, item)
+                )
+              end)
+            end)
 
-          view = Map.update!(view, "later", &Enum.reject(&1, fn item -> item in later_reads end))
           duplicate? = covered != [] or view["later"] != direction["later"]
 
           view = Map.put(view, "decision_source_labels", origin_labels(view, request))
@@ -249,9 +252,10 @@ defmodule NovelApplication.WorkDirectionContext do
               else: text
 
           text =
-            if decision_gap?(view) and Enum.any?(request.tools, &(&1.name == "read_archive")),
-              do: text <> "\n按需使用 read_archive 的 decisions 或 later 范围查阅其他原项及续页。",
-              else: text
+            if decision_gap?(view) and
+                 Enum.any?(request.tools, &(&1.name == "read_author_decisions")),
+               do: text <> "\n按需使用 read_author_decisions 查阅其他原项及续页。",
+               else: text
 
           actual_direction = Map.put(direction, "text", text)
 

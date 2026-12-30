@@ -3,7 +3,6 @@ defmodule NovelApplication.LaterQuestion do
   alias NovelCommon.RequestIR
   alias NovelDomain.WorkDecision
   alias NovelApplication.WorkArchiveService
-  @facet WorkDecision.later_facet()
   @defer WorkDecision.defer_operation()
 
   @inquire "inquire"
@@ -17,7 +16,7 @@ defmodule NovelApplication.LaterQuestion do
   def scope_answer(link, _), do: link
 
   @new "new"
-  @read_tools ~w(read_archive read_chapter search_prose session_message_read read_delivery analyze_story_time)
+  @read_tools ~w(read_archive read_author_decisions read_chapter search_prose session_message_read read_delivery analyze_story_time)
   def inquiry, do: @inquire
 
   @dialogue_tools ["ask_author", "wait_for_author", "resolve_author_question" | @read_tools]
@@ -173,29 +172,17 @@ defmodule NovelApplication.LaterQuestion do
     if WorkArchiveService.later_entries(work) != [], do: :missing_origin, else: {:ok, %{}}
   end
 
-  defp read_current?(work, %RequestIR{run: %{work_id: work}} = request) do
-    {:ok, version} = NovelApplication.WorkArchiveService.source_version(work, @facet)
-
-    Enum.any?(RequestIR.Observation.usable_observations(request), fn
-      %{content: %{"tool" => "read_archive", "facet" => @facet}} = obs ->
-        RequestIR.Observation.source_version(obs) == version
-
-      _ ->
-        false
-    end)
-  end
+  defp read_current?(work, %RequestIR{run: %{work_id: work}} = request),
+    do: NovelApplication.AuthorDecisionRead.complete_later?(work, request)
 
   defp read_current?(_, _), do: false
 
-  defp supplied?(request, entry) do
-    Enum.any?(RequestIR.Observation.usable_observations(request), fn
-      %{content: %{"tool" => "read_archive", "facet" => @facet, "facts" => facts}} ->
-        entry in facts
-
-      _ ->
-        false
-    end)
-  end
+  defp supplied?(request, entry),
+    do:
+      Enum.any?(
+        RequestIR.Observation.usable_observations(request),
+        &NovelApplication.AuthorDecisionRead.supplies_later?(&1, entry)
+      )
 
   # 已经提交到本组的同一原项不能重复出现。
   def available?(%{"later_ref" => ref}, questions),

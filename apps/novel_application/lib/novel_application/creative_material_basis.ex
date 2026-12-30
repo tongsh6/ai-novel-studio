@@ -46,7 +46,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
       "type" => "array",
       "maxItems" => 0,
       "items" => %{"type" => "string"},
-      "description" => "当前可用依据 []。采用已有材料先读取。作者取舍查 read_archive 的 decisions。独立创作填 []。"
+      "description" => "当前可用依据 []。采用已有材料先读取。作者取舍用 read_author_decisions 查阅。独立创作填 []。"
     }
   end
 
@@ -190,6 +190,13 @@ defmodule NovelApplication.CreativeMaterialBasis do
   # 长档案的单页可能只有分片，没有独立来源。资格仍由 asset_refs 按同版完整供给核实。
   defp sources(%{content: %{"tool" => "read_archive", "facts" => facts}}),
     do: facts |> Enum.with_index(1) |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
+
+  defp sources(%{content: %{"tool" => "read_author_decisions"}} = obs),
+    do:
+      obs
+      |> NovelApplication.AuthorDecisionRead.facts("decisions")
+      |> Enum.with_index(1)
+      |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
 
   defp sources(%{content: %{"tool" => @decision_tool} = content, source_refs: refs}),
     do: content |> receipt_materials(refs) |> Enum.with_index(1)
@@ -525,9 +532,14 @@ defmodule NovelApplication.CreativeMaterialBasis do
         {:error, :outline_target_required}
 
       %{content: %{"tool" => "read_archive", "facet" => facet}} = observation
-      when facet in ["characters", "rules", "foreshadowing", "profile", @decision_facet] ->
+      when facet in ["characters", "rules", "foreshadowing", "profile"] ->
         with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
           {:ok, basis(material_kind(observation.content), source, version, refs)}
+        end
+
+      %{content: %{"tool" => "read_author_decisions"}} = observation ->
+        with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
+          {:ok, basis(@decision_facet, source, version, refs)}
         end
 
       %{content: %{"tool" => @decision_tool} = content, source_refs: refs} ->
@@ -575,8 +587,10 @@ defmodule NovelApplication.CreativeMaterialBasis do
   defp material_kind(%{"tool" => "read_archive", "facet" => "characters"}), do: "character"
 
   defp material_kind(%{"tool" => "read_archive", "facet" => facet})
-       when facet in ["profile", "rules", "foreshadowing", @decision_facet],
+       when facet in ["profile", "rules", "foreshadowing"],
        do: facet
+
+  defp material_kind(%{"tool" => "read_author_decisions"}), do: @decision_facet
 
   defp material_kind(%{"tool" => @decision_tool}), do: @decision_facet
   defp material_kind(_), do: nil

@@ -10,30 +10,31 @@ defmodule NovelApplication.ArchiveReadBasis do
         %{"source_ref" => "character:" <> _ = ref, "observation_ref" => origin} = choice
       )
       when map_size(choice) == 2 do
-    with %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}}
-         when facet in ["decisions", "characters"] <-
-           Enum.find(
-             RequestIR.Observation.usable_observations(request),
-             &(Observation.identity(&1) == origin)
-           ) do
-      Enum.find_value(facts, &NovelDomain.WorkDecisionSubject.identity(&1, ref))
-    else
-      _ -> nil
-    end
+    observation =
+      Enum.find(Observation.usable_observations(request), &(Observation.identity(&1) == origin))
+
+    facts =
+      case observation do
+        %{content: %{"tool" => "read_archive", "facet" => "characters", "facts" => facts}} ->
+          facts
+
+        _ ->
+          NovelApplication.AuthorDecisionRead.facts(observation, "decisions")
+      end
+
+    Enum.find_value(facts, &NovelDomain.WorkDecisionSubject.identity(&1, ref))
   end
 
   def person(_, _, _), do: nil
 
   @doc "Resolve an actual whole asset or all its supplied same-snapshot field fragments."
   def asset_refs(%RequestIR{supply: %{}} = request, selected, source) do
-    content = selected.content
-    facet = content["facet"]
+    scope = material_scope(selected)
     snapshot = Observation.source_version(selected)
 
-    with true <- is_binary(snapshot),
-         "archive_fact_range" <- selected.coverage["kind"],
+    with true <- is_binary(snapshot) and not is_nil(scope),
          %{"material_version" => version} = fact <-
-           Enum.find(content["facts"] || [], &(&1["ref"] == source)),
+           Enum.find(material_facts(selected), &(&1["ref"] == source)),
          true <- is_binary(version) do
       case fact do
         %{"data" => data} when is_map(data) ->
@@ -44,17 +45,14 @@ defmodule NovelApplication.ArchiveReadBasis do
 
           parts =
             for obs <- observations,
-                obs.content["tool"] == "read_archive",
-                obs.content["facet"] == facet,
-                obs.content["target_ref"] == content["target_ref"],
-                obs.coverage["kind"] == "archive_fact_range",
+                material_scope(obs) == scope,
                 Observation.source_version(obs) == snapshot,
                 %{
                   "ref" => ^source,
                   "material_version" => ^version,
                   "part_count" => ^count,
                   "part_index" => index
-                } <- obs.content["facts"] || [],
+                } <- material_facts(obs),
                 is_integer(index) and index >= 0 and index < count,
                 do: {index, Observation.identity(obs)}
 
@@ -73,6 +71,26 @@ defmodule NovelApplication.ArchiveReadBasis do
       _ -> {:error, :source_ref_unavailable}
     end
   end
+
+  defp material_scope(%{
+         content: %{"tool" => "read_author_decisions", "selector" => selector},
+         coverage: %{"kind" => "author_decision_range"}
+       }),
+       do: {:author_decisions, selector}
+
+  defp material_scope(%{
+         content: %{"tool" => "read_archive", "facet" => facet} = content,
+         coverage: %{"kind" => "archive_fact_range"}
+       })
+       when facet not in ~w(decisions later),
+       do: {:archive, facet, content["target_ref"]}
+
+  defp material_scope(_), do: nil
+
+  defp material_facts(%{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}})
+       when facet not in ~w(decisions later), do: facts
+
+  defp material_facts(obs), do: NovelApplication.AuthorDecisionRead.facts(obs, "decisions")
 
   def refs(%RequestIR{supply: %{}} = request, work_id, facet, target, %{total: total} = page) do
     if request.run[:work_id] == work_id do

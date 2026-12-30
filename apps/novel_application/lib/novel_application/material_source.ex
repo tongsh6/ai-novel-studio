@@ -18,15 +18,19 @@ defmodule NovelApplication.MaterialSource do
   @adjust WorkDecision.adjust_operation()
 
   @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
+  def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
+    do: {:author_decisions, selector}
+
   def key(%{content: %{"tool" => @decision_tool}, source_refs: [_ | _] = refs}),
     do: {:work_decisions, Enum.map(refs, & &1["ref"])}
 
   def key(%{content: %{"tool" => "read_archive", "facet" => facet} = content})
-      when facet in ["outline", "structure", "chapters", @decision_facet, @passage_facet],
+      when facet in ["outline", "structure", "chapters", @passage_facet],
       do: {:archive, facet, content["target_ref"]}
 
-  def key(%{content: %{"tool" => "read_archive", "facet" => facet}}),
-    do: {:archive, facet}
+  def key(%{content: %{"tool" => "read_archive", "facet" => facet}})
+      when facet not in ~w(decisions later),
+      do: {:archive, facet}
 
   def key(%{content: %{"tool" => @passage_tool, "operation" => _}}), do: nil
 
@@ -75,6 +79,9 @@ defmodule NovelApplication.MaterialSource do
   def key(_), do: nil
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
+  def version(work_id, {:author_decisions, selector}),
+    do: NovelApplication.AuthorDecisionRead.version(work_id, selector)
+
   def version(work_id, {:work_decisions, ids}) do
     refs =
       for id <- ids,
@@ -84,6 +91,7 @@ defmodule NovelApplication.MaterialSource do
     {:ok, MaterialPage.version(refs)}
   end
 
+  # Background review still reads the internal archive snapshot by exact person reference.
   def version(work_id, {:archive, facet, target_ref})
       when facet in ["outline", "structure", "chapters", @decision_facet, @passage_facet],
       do: WorkArchiveService.source_version(work_id, facet, target_ref)
@@ -231,6 +239,9 @@ defmodule NovelApplication.MaterialSource do
   def guide(fact), do: fact
 
   def chapter_path(id), do: path("read_chapter", %{"chapter_id" => id})
+
+  defp reread({:author_decisions, selector}, _),
+    do: [NovelApplication.AuthorDecisionRead.path(selector)]
 
   defp reread({:archive, facet}, _), do: [archive(facet)]
   defp reread({:archive, facet, nil}, _), do: [archive(facet)]

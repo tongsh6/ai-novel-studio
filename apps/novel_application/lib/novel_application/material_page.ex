@@ -7,6 +7,10 @@ defmodule NovelApplication.MaterialPage do
   @doc "Whether one complete structured material value fits the existing supply byte budget."
   def fits?(value), do: byte_size(Jason.encode!(value)) <= @page_bytes
 
+  @doc "Count precisely the same whole facts and field fragments used for pagination."
+  def unit_count(entries),
+    do: Enum.reduce(entries, 0, fn entry, count -> count + length(units(entry)) end)
+
   def page(entries, offset) when is_integer(offset) and offset >= 0 do
     units = Enum.flat_map(entries, &units/1)
     total = length(units)

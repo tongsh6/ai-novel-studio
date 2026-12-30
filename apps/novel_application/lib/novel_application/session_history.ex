@@ -203,6 +203,9 @@ defmodule NovelApplication.SessionHistory do
 
     tools =
       Enum.flat_map(request.tools, fn
+        %{name: "read_author_decisions"} ->
+          [NovelApplication.AuthorDecisionRead.spec(request)]
+
         %{name: "read_delivery"} ->
           deliveries =
             for r <- receipts, r.source_session_id == request.run[:session_id], do: r

@@ -169,7 +169,13 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "我之前定了什么？",
-        [%{id: "lookup-direction", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [
+          %{
+            id: "lookup-direction",
+            name: "read_author_decisions",
+            arguments: %{"view" => "decisions"}
+          }
+        ],
         "direction-read"
       )
 
@@ -186,7 +192,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "还有什么没定？",
-        [%{id: "lookup-later", name: "read_archive", arguments: %{"facet" => "later"}}],
+        [%{id: "lookup-later", name: "read_author_decisions", arguments: %{"view" => "later"}}],
         "direction-later-read"
       )
 
@@ -282,7 +288,12 @@ defmodule NovelApplication.WorkDecisionsTest do
           {:ok, %{content: "", tool_calls: [ask]}}
 
         true ->
-          read = %{name: "read_archive", id: "music-question", arguments: %{"facet" => "later"}}
+          read = %{
+            name: "read_author_decisions",
+            id: "music-question",
+            arguments: %{"view" => "later"}
+          }
+
           {:ok, %{content: "", tool_calls: [read]}}
       end
     end)
@@ -339,7 +350,9 @@ defmodule NovelApplication.WorkDecisionsTest do
         {:ok,
          %{
            content: "",
-           tool_calls: [%{id: "lookup", name: "read_archive", arguments: %{"facet" => "later"}}]
+           tool_calls: [
+             %{id: "lookup", name: "read_author_decisions", arguments: %{"view" => "later"}}
+           ]
          }}
       end
     end)
@@ -433,7 +446,7 @@ defmodule NovelApplication.WorkDecisionsTest do
             [ask.("boat", a.ref, "她上船吗？", "不同行。")]
 
           true ->
-            [%{id: "lookup", name: "read_archive", arguments: %{"facet" => "later"}}]
+            [%{id: "lookup", name: "read_author_decisions", arguments: %{"view" => "later"}}]
         end
 
       {:ok, %{content: if(calls == [], do: "他独自上船，过河后把当票交给掌柜。", else: ""), tool_calls: calls}}
@@ -1066,7 +1079,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "核对刚才的决定",
-        [%{name: "read_archive", id: "verify-age", arguments: %{"facet" => "decisions"}}],
+        [%{name: "read_author_decisions", id: "verify-age", arguments: %{"view" => "decisions"}}],
         "verify-age"
       )
 
@@ -1143,6 +1156,13 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     {:ok, fresh} = WorkSessionService.create(work)
 
+    play(
+      work,
+      "看看人物名单",
+      [%{id: "catalog-north", name: "read_archive", arguments: %{"facet" => "characters"}}],
+      "lookup-catalog-north"
+    )
+
     {session, _} =
       play(
         work,
@@ -1150,8 +1170,8 @@ defmodule NovelApplication.WorkDecisionsTest do
         [
           %{
             id: "north",
-            name: "read_archive",
-            arguments: %{"facet" => "decisions", "target_ref" => north}
+            name: "read_author_decisions",
+            arguments: %{"view" => "decisions", "target_ref" => north}
           }
         ],
         "lookup-north"
@@ -1252,7 +1272,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "查一查已定事项",
-        [%{id: "notes", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [%{id: "notes", name: "read_author_decisions", arguments: %{"view" => "decisions"}}],
         "notes"
       )
 
@@ -1303,7 +1323,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "核对年龄",
-        [%{id: "ages", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [%{id: "ages", name: "read_author_decisions", arguments: %{"view" => "decisions"}}],
         "ages"
       )
 
@@ -1407,7 +1427,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute direction_text =~ unchosen
 
     {:ok, fresh} = WorkSessionService.create(work)
-    read = %{id: "direction-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+
+    read = %{
+      id: "direction-read",
+      name: "read_author_decisions",
+      arguments: %{"view" => "decisions"}
+    }
+
     {session, next} = play(work, "按之前认可的方向写。", [read], "continue-direction")
     assert session == fresh.id and session != first
 
@@ -1418,7 +1444,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert [%{"question" => ^topic, "statement" => ^statement} = row] = visible(work, session)
     refute Jason.encode!(next.messages) =~ unchosen
     refute Jason.encode!(next.messages) =~ answer
-    assert {:ok, %{facts: [^fact]}} = WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+
+    assert {:ok, %{facts: [archive_fact]}} =
+             WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+
+    assert Map.drop(fact, ["view"]) |> put_in(["data"], Map.delete(fact["data"], "source")) ==
+             archive_fact
+
     assert {:ok, original} = WorkArchiveService.decision_source(work, fact["material_version"])
     assert original == answer
     assert {:ok, snapshot} = NovelPersistence.WorkArchiveRepo.outline_snapshot(work)
@@ -1456,8 +1488,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute Jason.encode!(again.messages) =~ statement
     refute Jason.encode!(again.messages) =~ revised
 
-    assert {:ok, %{facts: [^after_edit]}} =
+    assert {:ok, %{facts: [archive_after_edit]}} =
              WorkArchiveService.read(work, "decisions", 0, fact["ref"])
+
+    assert Map.drop(after_edit, ["view"])
+           |> put_in(["data"], Map.delete(after_edit["data"], "source")) == archive_after_edit
 
     withdraw =
       List.last(current["available_actions"]) |> Map.put("submission_id", "drop-direction")
@@ -1472,7 +1507,7 @@ defmodule NovelApplication.WorkDecisionsTest do
   test "改口对应新问题时只用新题，多道题都可能是背景时不猜", %{work: work} do
     first = "她是替父亲渡船吗？"
     session = answer_direction(work, "boat", first, "弃船", "对，替他。", choice("对，替他。"))
-    read = %{id: "boat-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    read = %{id: "boat-read", name: "read_author_decisions", arguments: %{"view" => "decisions"}}
     {^session, _} = play(work, "核对先前的决定。", [read], "boat-read")
     [row] = visible(work, session)
     assert row["question"] == first
@@ -1502,11 +1537,218 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute Map.has_key?(fact["data"], "question")
   end
 
+  test "合查区分现行取舍、暂缓与历史，真实目标可重查但历史不是取材", %{work: work} do
+    alias NovelApplication.AuthorDecisionRead
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+
+    active = "结尾不要替她决定去留。"
+    later = "父亲的来历先不定。"
+
+    {session, _} =
+      play(
+        work,
+        active <> later,
+        [
+          identify("combined-setup", [
+            choice(active),
+            Map.put(choice(later), "operation", "defer")
+          ])
+        ],
+        "combined-setup"
+      )
+
+    {:ok, fresh} = WorkSessionService.create(work)
+    assert fresh.id != session
+
+    {_, combined} =
+      play(
+        work,
+        "之前定了哪些，还有哪些没定？",
+        [
+          %{id: "combined-read", name: "read_author_decisions", arguments: %{}}
+        ],
+        "combined-read-turn"
+      )
+
+    obs = Enum.find(Observation.usable_observations(combined), &(&1.call_id == "combined-read"))
+
+    assert [%{"ref" => ref, "material_version" => _, "data" => %{"statement" => ^active}}] =
+             AuthorDecisionRead.facts(obs, "decisions")
+
+    assert [%{"data" => %{"statement" => ^later}} = deferred] =
+             AuthorDecisionRead.facts(obs, "later")
+
+    refute Map.has_key?(deferred, "material_version")
+    assert obs.coverage["views"]["decisions"]["status"] == "complete"
+    assert obs.coverage["views"]["later"]["status"] == "complete"
+    assert obs.coverage["views"]["history"]["status"] == "not_queried"
+    assert AuthorDecisionRead.complete_later?(work, combined)
+
+    assert {:ok, wire} = RequestIR.Projection.project(combined, "chat_completions")
+
+    raw =
+      Enum.find(wire["messages"] || wire[:messages], fn m ->
+        (m["tool_call_id"] || m[:tool_call_id]) == "combined-read"
+      end)
+
+    assert is_map(raw)
+    result = Jason.decode!(raw["content"] || raw[:content])
+    assert result["data"]["content"]["decisions"] != []
+    assert result["data"]["content"]["later"] != []
+    refute Map.has_key?(result["data"]["content"], "history")
+    refute Map.has_key?(result["data"]["content"], "facts")
+
+    {_, history} =
+      play(
+        work,
+        "这个去留的决定怎么来的？",
+        [
+          %{
+            id: "history-read",
+            name: "read_author_decisions",
+            arguments: %{"view" => "history", "target_ref" => ref}
+          }
+        ],
+        "history-read-turn"
+      )
+
+    history_obs =
+      Enum.find(Observation.usable_observations(history), &(&1.call_id == "history-read"))
+
+    assert [%{"ref" => ^ref, "data" => %{"statement" => ^active}} = old] =
+             AuthorDecisionRead.facts(history_obs, "history")
+
+    refute Map.has_key?(old, "material_version")
+    assert history_obs.source_refs == []
+    assert AuthorDecisionRead.facts(history_obs, "decisions") == []
+    assert history_obs.coverage["views"]["decisions"]["status"] == "not_queried"
+  end
+
+  test "合查续页绑定同书同条件同版本，完整暂缓范围只在读完后成立", %{work: work} do
+    alias NovelApplication.AuthorDecisionRead
+    alias NovelCommon.RequestIR.Observation
+    alias NovelDomain.WorkDecision
+
+    {:ok, session} = WorkSessionService.create(work)
+    active = String.duplicate("甲", 4500)
+    later = String.duplicate("乙", 4500)
+
+    source = fn n, text ->
+      %{
+        "input_id" => "author_input:page-fixture-#{n}",
+        "start_byte" => 0,
+        "end_byte" => byte_size(text)
+      }
+    end
+
+    scope = %{"kind" => "work"}
+
+    commit = fn items ->
+      assert {:ok, _} =
+               Repo.transaction(fn -> WorkDecisionRepo.commit!(work, session.id, items) end)
+    end
+
+    commit.([
+      WorkDecision.record(active, nil, scope, source.(1, active)),
+      WorkDecision.defer(later, scope, source.(2, later))
+    ])
+
+    {_, first} =
+      play(
+        work,
+        "之前的取舍和没定的事有哪些？",
+        [
+          %{id: "page-first", name: "read_author_decisions", arguments: %{}}
+        ],
+        "page-first-turn"
+      )
+
+    obs = Enum.find(Observation.usable_observations(first), &(&1.call_id == "page-first"))
+    assert obs.coverage["views"]["decisions"]["status"] == "complete"
+    assert obs.coverage["views"]["later"]["status"] == "not_reached"
+    refute AuthorDecisionRead.complete_later?(work, first)
+    cursor = obs.content["next_cursor"]
+    assert is_binary(cursor)
+
+    assert cursor in Enum.find(first.tools, &(&1.name == "read_author_decisions")).input_schema[
+             "properties"
+           ]["cursor"]["enum"]
+
+    {_, continued} =
+      play(
+        work,
+        "接着看刚才没看完的。",
+        [
+          %{id: "page-next", name: "read_author_decisions", arguments: %{"cursor" => cursor}}
+        ],
+        "page-next-turn"
+      )
+
+    next = Enum.find(Observation.usable_observations(continued), &(&1.call_id == "page-next"))
+    assert [%{"data" => %{"statement" => ^later}}] = AuthorDecisionRead.facts(next, "later")
+    assert Observation.source_version(next) == Observation.source_version(obs)
+    assert AuthorDecisionRead.complete_later?(work, continued)
+
+    changed = "妹妹不认这个师父。"
+    commit.([WorkDecision.record(changed, nil, scope, source.(3, changed))])
+
+    {_, stale} =
+      play(
+        work,
+        "还按刚才那一页继续查。",
+        [
+          %{id: "page-old", name: "read_author_decisions", arguments: %{"cursor" => cursor}}
+        ],
+        "page-old-turn"
+      )
+
+    refute Enum.any?(Observation.usable_observations(stale), &(&1.call_id == "page-old"))
+    refute AuthorDecisionRead.complete_later?(work, stale)
+  end
+
+  test "未供应的目标不能猜测，旧档案分域不再是模型入口", %{work: work} do
+    alias NovelCommon.RequestIR.Observation
+    target = "character:" <> Ecto.UUID.generate()
+
+    {_, wrong} =
+      play(
+        work,
+        "查这个人的安排。",
+        [
+          %{
+            id: "unseen-target",
+            name: "read_author_decisions",
+            arguments: %{"target_ref" => target}
+          }
+        ],
+        "unseen-target-turn"
+      )
+
+    refute Enum.any?(Observation.usable_observations(wrong), &(&1.call_id == "unseen-target"))
+
+    archive = Enum.find(wrong.tools, &(&1.name == "read_archive"))
+    refute "decisions" in archive.input_schema["properties"]["facet"]["enum"]
+    refute "later" in archive.input_schema["properties"]["facet"]["enum"]
+
+    {_, retired} =
+      play(
+        work,
+        "查之前的决定。",
+        [
+          %{id: "retired-facet", name: "read_archive", arguments: %{"facet" => "decisions"}}
+        ],
+        "retired-facet-turn"
+      )
+
+    refute Enum.any?(Observation.usable_observations(retired), &(&1.call_id == "retired-facet"))
+  end
+
   defp read_decisions(work, id) do
     play(
       work,
       "查一下已定取舍",
-      [%{name: "read_archive", id: id, arguments: %{"facet" => "decisions"}}],
+      [%{name: "read_author_decisions", id: id, arguments: %{"view" => "decisions"}}],
       id
     )
   end
@@ -1689,7 +1931,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "父亲如何写？",
-        [%{id: "lookup", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [%{id: "lookup", name: "read_author_decisions", arguments: %{"view" => "decisions"}}],
         "new"
       )
 
@@ -1697,7 +1939,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     [obs] =
       NovelCommon.RequestIR.Observation.usable_observations(next)
-      |> Enum.filter(&(&1.content["facet"] == "decisions"))
+      |> Enum.filter(&(&1.content["tool"] == "read_author_decisions"))
 
     assert Enum.sort(Enum.map(obs.content["facts"], & &1["data"]["statement"])) ==
              Enum.sort(@clauses)
@@ -1717,7 +1959,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert WorkDecisionRepo.count(work) == 3
     [_, %{blocks: [base]}] = NovelApplication.SessionHistory.minimal_base_messages(work, "new")
 
-    assert [%{"tool" => "read_archive", "arguments" => %{"facet" => "decisions"}, "count" => 3}] =
+    assert [
+             %{
+               "tool" => "read_author_decisions",
+               "arguments" => %{"view" => "decisions"},
+               "count" => 3
+             }
+           ] =
              base.content["facts"]["work"]["overview"]["decision_sources"]
 
     refute inspect(base) =~ "沈怀舟"
@@ -1865,7 +2113,13 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     partial = put_in(adjust.("identify-old"), ["statement", "quote"], "三十六岁")
     attempt = identify(turn, [partial, person(extra, "不存在的称呼")])
-    verify = %{id: "check-current", name: "read_archive", arguments: %{"facet" => "decisions"}}
+
+    verify = %{
+      id: "check-current",
+      name: "read_author_decisions",
+      arguments: %{"view" => "decisions"}
+    }
+
     retry = %{identify(turn, [adjust.(verify.id)]) | id: "try-again"}
 
     Stub.set_handler(fn ir ->
@@ -1949,7 +2203,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "再查一遍",
-        [%{id: "again", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [%{id: "again", name: "read_author_decisions", arguments: %{"view" => "decisions"}}],
         "offer"
       )
 
@@ -2056,7 +2310,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert historical["material_version"] == fact["revision_ref"]
     assert historical["data"]["statement"] == statement
 
-    next_read = %{id: "other", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    next_read = %{id: "other", name: "read_author_decisions", arguments: %{"view" => "decisions"}}
     {session, next} = play(work, "再查设定", [next_read], "new-turn")
     assert session == started.session_id
     refute Map.has_key?(CreativeMaterialBasis.choices(next), key)
@@ -2079,7 +2333,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     {s, _} =
       play(work, old <> "，" <> keep, [identify("plan", [choice(old), choice(keep)])], "plan")
 
-    read = %{id: "plan-read", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    read = %{id: "plan-read", name: "read_author_decisions", arguments: %{"view" => "decisions"}}
 
     structure = %{
       id: "structure-read",
@@ -2125,7 +2379,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     alias NovelPersistence.AdoptionRepository
 
     {first, changed, start, passage, tail} = draft_with_two_decisions(work)
-    read = %{id: "before", name: "read_archive", arguments: %{"facet" => "decisions"}}
+    read = %{id: "before", name: "read_author_decisions", arguments: %{"view" => "decisions"}}
     [prior, untouched] = first["payload"]["material_basis"]
     ref = "artifact:" <> first["artifact_id"]
     {:ok, fresh} = WorkSessionService.create(work)
@@ -2306,7 +2560,13 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(
         work,
         "先核对",
-        [%{id: "read-for-two", name: "read_archive", arguments: %{"facet" => "decisions"}}],
+        [
+          %{
+            id: "read-for-two",
+            name: "read_author_decisions",
+            arguments: %{"view" => "decisions"}
+          }
+        ],
         "lookup-two"
       )
 
@@ -2391,8 +2651,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert %{"operation" => op} = fact = List.last(decisions)
     assert op == if(is_nil(expected), do: "withdraw", else: "adjust")
     refute Map.has_key?(fact, "statement")
-    assert fact["reread"]["tool"] == "read_archive"
-    assert fact["reread"]["arguments"]["facet"] == "decisions"
+    assert fact["reread"]["tool"] == "read_author_decisions"
+
+    if op == "adjust" do
+      assert fact["reread"]["arguments"]["target_ref"] == fact["target_ref"]
+    else
+      assert fact["reread"]["arguments"]["view"] == "decisions"
+    end
   end
 
   defp run_read(work, text) do

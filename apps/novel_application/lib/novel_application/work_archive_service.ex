@@ -92,7 +92,13 @@ defmodule NovelApplication.WorkArchiveService do
   def stats(work_id) when is_binary(work_id), do: WorkArchiveRepo.stats(work_id)
 
   @doc "档案导航入口，读取新材料与提示重新核对共用。"
+  def archive_path(facet) when facet in [@decisions, @later],
+    do: NovelApplication.AuthorDecisionRead.path(%{"view" => facet})
+
   def archive_path(facet), do: %{"tool" => "read_archive", "arguments" => %{"facet" => facet}}
+
+  def archive_path(@decisions, "work_decision:" <> _ = ref),
+    do: NovelApplication.AuthorDecisionRead.path(%{"target_ref" => ref})
 
   def archive_path(facet, ref), do: put_in(archive_path(facet), ["arguments", "target_ref"], ref)
 

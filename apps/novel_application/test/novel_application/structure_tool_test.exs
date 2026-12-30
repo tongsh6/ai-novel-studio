@@ -352,7 +352,7 @@ defmodule NovelApplication.StructureToolTest do
               "read_archive",
               selection_args,
               "next-position",
-              "read_archive/v13"
+              "read_archive/v14"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [observed])
@@ -1036,12 +1036,13 @@ defmodule NovelApplication.StructureToolTest do
     assert Enum.count(AgentTools.specs(), &(&1.name == "propose_structure")) == 1
 
     assert %{
-             schema_version: "read_archive/v13",
+             schema_version: "read_archive/v14",
              input_schema: %{"properties" => %{"facet" => %{"enum" => facets}}}
            } =
              Enum.find(AgentTools.specs(), &(&1.name == "read_archive"))
 
-    assert "structure" in facets and "chapters" in facets and "later" in facets
+    assert "structure" in facets and "chapters" in facets and "later" not in facets and
+             "decisions" not in facets
 
     assert %{
              artifact: nil,

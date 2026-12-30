@@ -82,6 +82,152 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def all(work), do: current(work) |> Repo.all() |> for_reading(work)
 
+  @doc "One consistent snapshot of the requested author-decision categories, with historical facts isolated from live material."
+  def authoring_entries(work, selector) do
+    read = fn ->
+      views =
+        case selector["view"] do
+          nil -> ["decisions", "later"]
+          view -> [view]
+        end
+
+      Enum.flat_map(views, fn view ->
+        rows =
+          case view do
+            "decisions" -> current(work)
+            "later" -> later(work)
+            "history" -> records(work) |> order_by([i], asc: i.inserted_at, asc: i.id)
+          end
+
+        heads =
+          if view == "history",
+            do: heads(work) |> Repo.all() |> Map.new(&{&1.scope_ref, &1.id}),
+            else: %{}
+
+        items =
+          rows
+          |> Repo.all()
+          |> for_reading(work)
+          |> Enum.filter(&authoring_match?(&1, work, selector))
+
+        origins = authoring_origins(work, items)
+        Enum.map(items, &authoring_entry(&1, view, heads, origins))
+      end)
+    end
+
+    if Repo.in_transaction?(), do: {:ok, read.()}, else: Repo.transaction(read)
+  end
+
+  defp authoring_match?(item, work, %{"target_ref" => target}) do
+    cond do
+      target == "work:" <> work -> item.scope["kind"] == "work"
+      WorkDecision.reference?(target) -> item.ref == target
+      true -> item.scope["ref"] == target or get_in(item.subject, ["ref"]) == target
+    end
+  end
+
+  defp authoring_match?(item, _work, %{"query" => text}) do
+    needle = String.downcase(text)
+
+    Enum.any?([item.statement, get_in(item.subject, ["name"]), item.source["question"]], fn
+      value when is_binary(value) -> String.contains?(String.downcase(value), needle)
+      _ -> false
+    end)
+  end
+
+  defp authoring_match?(_item, _work, _selector), do: true
+
+  defp authoring_entry(item, "decisions", _, origins),
+    do: item |> WorkDecision.material() |> authoring_source(item, "decisions", origins)
+
+  defp authoring_entry(item, "later", _, origins),
+    do: item |> WorkDecision.later_entry() |> authoring_source(item, "later", origins)
+
+  defp authoring_entry(item, "history", heads, origins) do
+    data =
+      WorkDecision.fact(item)
+      |> Map.take(~w(statement subject scope question options operation previous_ref))
+
+    data =
+      Map.put(
+        data,
+        "state",
+        if(heads[item.ref] == item.version, do: "latest_revision", else: "historical_revision")
+      )
+
+    %{"ref" => item.ref, "revision_ref" => item.version, "data" => data}
+    |> authoring_source(item, "history", origins)
+  end
+
+  # Source coordinates explain provenance, not a permission to read arbitrary old messages.
+  # A stored original or question does not by itself prove the method of the author's response.
+  defp authoring_origins(work, items) do
+    ids =
+      for item <- items,
+          {:ok, id} <- [Ecto.UUID.cast(item.source["input_id"])],
+          uniq: true,
+          do: id
+
+    if ids == [] do
+      %{}
+    else
+      from(i in Interaction,
+        where: i.work_id == ^work and i.role == "user" and i.id in ^ids,
+        select: {i.id, i.content}
+      )
+      |> Repo.all()
+      |> Map.new()
+    end
+  end
+
+  defp authoring_source(entry, item, view, origins) do
+    source = item.source |> Map.take(~w(input_ref question_ref start_byte end_byte))
+    response_method = authoring_response(item, origins[item.source["input_id"]])
+    source = Map.put(source, "response_method", response_method)
+
+    entry
+    |> Map.put("view", view)
+    |> put_in(["data", "source"], source)
+    |> then(fn value ->
+      if item.operation == @withdraw,
+        do: put_in(value, ["data", "statement_meaning"], "withdrawn_previous_content"),
+        else: value
+    end)
+  end
+
+  defp authoring_response(item, %{"text" => text, "submission" => %{"kind" => kind}} = row)
+       when is_binary(text) do
+    first = item.source["start_byte"]
+    last = item.source["end_byte"]
+
+    verified =
+      is_integer(first) and is_integer(last) and first >= 0 and last >= first and
+        last <= byte_size(text) and
+        NovelDomain.AuthorLiteral.hash(text) == item.source["message_hash"] and
+        binary_part(text, first, last - first) == item.statement
+
+    if verified do
+      case {kind, row["author_question_ref"], row["action_id"]} do
+        {kind, _, _} when kind in ["start", "steer"] ->
+          "written"
+
+        {"answer", ref, action} when is_binary(ref) and is_binary(action) ->
+          cond do
+            action == "reply:" <> ref -> "free_text"
+            String.starts_with?(action, "choice:" <> ref <> ":") -> "choice"
+            true -> "unverified"
+          end
+
+        _ ->
+          "unverified"
+      end
+    else
+      "unverified"
+    end
+  end
+
+  defp authoring_response(_, _), do: "unverified"
+
   @doc "Current unbound work-wide decisions and decisions linked to the exact qualified chapter."
   def direction_decisions(work, target_ref) do
     broad =

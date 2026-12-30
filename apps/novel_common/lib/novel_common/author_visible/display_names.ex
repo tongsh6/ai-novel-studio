@@ -45,6 +45,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "propose_work_profile" => "交付作品概况",
       "propose_world_setting" => "交付世界设定",
       "read_archive" => "查阅作品档案",
+      "read_author_decisions" => "查阅作者取舍",
       "read_chapter" => "阅读章节正文",
       "read_delivery" => "阅读交付原件",
       "record_character_passage" => "整理人物经历",

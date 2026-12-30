@@ -70,12 +70,9 @@ defmodule NovelApplication.QuestionInput do
     from_receipts = for r <- receipts, r.artifact_ref not in resolved, do: r.artifact_ref
 
     from_reads =
-      for %{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}} <-
-            RequestIR.Observation.usable_observations(request),
-          facet == "later",
-          is_list(facts),
-          fact <- facts,
-          "artifact:" <> _ = ref <- materials(facet, fact),
+      for observation <- RequestIR.Observation.usable_observations(request),
+          fact <- NovelApplication.AuthorDecisionRead.facts(observation, "later"),
+          "artifact:" <> _ = ref <- materials("later", fact),
           ref not in resolved,
           do: ref
 
@@ -146,7 +143,7 @@ defmodule NovelApplication.QuestionInput do
       },
       "later_ref" => %{
         "type" => "string",
-        "description" => "有稍后决定时，先读 read_archive 的 later。重提原问题填其 ref，独立新问题填 new。"
+        "description" => "有稍后决定时，先用 read_author_decisions 查 later。重提原问题填其 ref，独立新问题填 new。"
       },
       "question" => %{
         "type" => "string",

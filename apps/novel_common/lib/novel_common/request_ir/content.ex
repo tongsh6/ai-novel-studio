@@ -219,7 +219,7 @@ defmodule NovelCommon.RequestIR.Content do
   defp result_envelope(block, ok?, error_code, message, observation_ref) do
     %{
       ok: ok?,
-      data: Map.drop(block, ["call_id", "retryable", "budget_after"]),
+      data: result_data(block),
       error_code: error_code,
       message: message,
       retryable: block["retryable"],
@@ -227,6 +227,33 @@ defmodule NovelCommon.RequestIR.Content do
       budget_after: block["budget_after"]
     }
   end
+
+  # Each author-decision fact is sent once, in its actual category, with the cursor as the only continuation coordinate.
+  defp result_data(
+         %{"content" => %{"tool" => "read_author_decisions", "facts" => facts} = content} = block
+       ) do
+    categories =
+      for view <- ~w(decisions later history),
+          get_in(block, ["coverage", "views", view, "status"]) != "not_queried",
+          into: %{} do
+        {view, for(fact <- facts, fact["view"] == view, do: Map.delete(fact, "view"))}
+      end
+
+    data = block |> Map.drop(~w(call_id retryable budget_after next_offset))
+
+    data =
+      Map.put(
+        data,
+        "content",
+        content |> Map.drop(~w(facts next_cursor)) |> Map.merge(categories)
+      )
+
+    if is_binary(content["next_cursor"]),
+      do: Map.put(data, "next_cursor", content["next_cursor"]),
+      else: data
+  end
+
+  defp result_data(block), do: Map.drop(block, ~w(call_id retryable budget_after))
 
   defp result_text(value, key) when is_map(value) do
     case Map.get(value, key) do

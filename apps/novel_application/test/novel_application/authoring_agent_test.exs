@@ -2555,7 +2555,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           _ ->
             [
-              %{id: "source", name: "read_archive", arguments: %{"facet" => "decisions"}},
+              %{id: "source", name: "read_author_decisions", arguments: %{"view" => "decisions"}},
               %{id: "dir", name: "read_archive", arguments: %{"facet" => "structure"}}
             ]
         end
@@ -3628,7 +3628,11 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{id: "inspect-#{i}", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
             end)
           else
-            [%{id: "inspect", name: "read_archive", arguments: %{"facet" => mode}}]
+            if mode == "later" do
+              [%{id: "inspect", name: "read_author_decisions", arguments: %{"view" => "later"}}]
+            else
+              [%{id: "inspect", name: "read_archive", arguments: %{"facet" => mode}}]
+            end
           end
 
         case Enum.find(reads, &(&1.id not in call_ids)) do
@@ -3927,7 +3931,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, fresh} = WorkSessionService.create(work.id)
     scope = {work.id, fresh.id}
     parent = self()
-    read = %{id: "lookup", name: "read_archive", arguments: %{"facet" => "later"}}
+    read = %{id: "lookup", name: "read_author_decisions", arguments: %{"view" => "later"}}
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
@@ -3947,12 +3951,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert quiet.turn_result["status"] == "completed"
     await_idle(scope)
     assert_receive {:navigation, base}
-    refute inspect(base) =~ topic
+    assert NovelCommon.RequestIR.Scope.current_work_direction(base)["text"] =~ topic
 
     assert Enum.any?(base, fn m ->
              Enum.any?(m.blocks, fn b ->
                match?(
-                 [%{"arguments" => %{"facet" => "later"}, "count" => 1}],
+                 [%{"arguments" => %{"view" => "later"}, "count" => 1}],
                  get_in(b, [:content, "facts", "work", "overview", "decision_sources"])
                )
              end)
@@ -4011,7 +4015,15 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert separate.question["question"] == "哪一种视角？"
           refute Map.has_key?(separate.question, "later_ref")
 
-          assert [%{content: %{"facet" => "later", "facts" => [%{"ref" => ^ref}]}}] =
+          assert [
+                   %{
+                     content: %{
+                       "tool" => "read_author_decisions",
+                       "selector" => %{"view" => "later"},
+                       "facts" => [%{"ref" => ^ref}]
+                     }
+                   }
+                 ] =
                    RequestIR.Observation.usable_observations(ir)
 
           ask = %{
@@ -5581,15 +5593,28 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   defp start_characters(work, path) do
     target = if path == :external, do: known_apprentice(work)
-    {:ok, counter} = Agent.start_link(fn -> if target, do: -1, else: 0 end)
+    {:ok, counter} = Agent.start_link(fn -> if target, do: -2, else: 0 end)
 
     Stub.set_handler(fn ir ->
       case Agent.get_and_update(counter, &{&1, &1 + 1}) do
+        -2 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "apprentice-directory",
+                 name: "read_archive",
+                 arguments: %{"facet" => "characters"}
+               }
+             ]
+           }}
+
         -1 ->
           call = %{
             id: "apprentice",
-            name: "read_archive",
-            arguments: %{"facet" => "decisions", "target_ref" => target["subject"]["ref"]}
+            name: "read_author_decisions",
+            arguments: %{"view" => "decisions", "target_ref" => target["subject"]["ref"]}
           }
 
           {:ok, %{content: "", tool_calls: [call]}}
