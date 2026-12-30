@@ -546,6 +546,11 @@ defmodule NovelPersistence.AdoptionRepository do
           Map.put_new(versions, hash, %{
             hash: hash,
             session: session,
+            source: %{
+              "kind" => "submitted_edit",
+              "session_id" => session,
+              "author_input_ref" => "author_input:" <> input
+            },
             label:
               "已提交手改 " <>
                 (edit["edited_chapter_title"] || entry["title"] || "") <>
@@ -557,6 +562,7 @@ defmodule NovelPersistence.AdoptionRepository do
     Map.put(edits, original_hash, %{
       hash: original_hash,
       session: entry["source_session_id"],
+      source: %{"kind" => "original"},
       label: "交付原文"
     })
   end
@@ -712,7 +718,9 @@ defmodule NovelPersistence.AdoptionRepository do
   defp submitted_prose_edits(work, session, ref, turn, original_hash, payload) do
     InteractionRepo.content_edits(work, session, ref, turn)
     |> Enum.filter(fn {_, edit} -> match?({:ok, _}, ProseCandidate.edit(payload, edit)) end)
-    |> Map.new(fn {input, edit} -> {ProseCandidate.edit_hash(edit), {input, edit}} end)
+    |> Enum.reduce(%{}, fn {input, edit}, acc ->
+      Map.put_new(acc, ProseCandidate.edit_hash(edit), {input, edit})
+    end)
     |> Map.delete(original_hash)
   end
 
@@ -960,79 +968,181 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  @doc "Only versions of this exact delivery existing when this author submission was made."
+  def decision_version_options(work, session, entry, %Interaction{} = author) do
+    sessions = Enum.uniq([session, entry["source_session_id"]])
+    versions = prose_version_choices(work, sessions, entry)
+
+    versions =
+      if versions == %{}, do: structured_version_choices(work, sessions, entry), else: versions
+
+    versions =
+      if versions == %{},
+        do: %{nil => %{hash: nil, label: "交付原件", source: %{"kind" => "original"}}},
+        else: versions
+
+    rows =
+      versions
+      |> Map.values()
+      |> Enum.flat_map(fn choice ->
+        case choice.source do
+          %{"session_id" => s, "author_input_ref" => "author_input:" <> ref} -> [{s, ref}]
+          _ -> []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {s, refs} -> {s, InteractionRepo.author_submissions({work, s}, refs)} end)
+
+    prior = Map.filter(versions, fn {_, choice} -> version_available?(choice, rows, author) end)
+
+    available =
+      Map.filter(prior, fn {_, choice} ->
+        choice.source["kind"] == "original" or choice.session == session
+      end)
+
+    material = author.content["submission"]["material"]
+    bound = bound_decision_version(material, entry, prior)
+
+    options =
+      case bound do
+        :unbound -> available
+        {:bound, hash} -> Map.take(available, [hash])
+        :invalid -> %{}
+      end
+
+    %{
+      versions: options,
+      required: bound == :unbound and map_size(prior) > 1,
+      unavailable_versions: map_size(prior) > map_size(available),
+      later_versions: map_size(prior) < map_size(versions)
+    }
+  end
+
+  defp version_available?(%{source: %{"kind" => "original"}}, _, _), do: true
+
+  defp version_available?(
+         %{source: %{"session_id" => s, "author_input_ref" => "author_input:" <> ref}},
+         rows,
+         author
+       ) do
+    case get_in(rows, [s, ref]) do
+      %Interaction{} = source ->
+        (source.session_id == author.session_id and source.turn_id == author.turn_id) or
+          DateTime.compare(source.inserted_at, author.inserted_at) == :lt
+
+      _ ->
+        false
+    end
+  end
+
+  defp version_available?(_, _, _), do: false
+
+  defp bound_decision_version(
+         %{"candidate_ref" => "artifact:" <> id} = material,
+         %{"artifact_id" => id, "artifact_type" => type},
+         choices
+       ) do
+    cond do
+      material["read_only"] == true or is_map(material["selection"]) or
+          not is_nil(material["byte_range"]) ->
+        :invalid
+
+      is_binary(material["version"]) ->
+        if Map.has_key?(choices, material["version"]),
+          do: {:bound, material["version"]},
+          else: :invalid
+
+      type == "prose_fragment" and is_binary(material["edited_content"]) ->
+        hash =
+          ProseCandidate.edit_hash(Map.take(material, ~w(edited_content edited_chapter_title)))
+
+        if Map.has_key?(choices, hash), do: {:bound, hash}, else: :invalid
+
+      edit = structured_edit_input(material) ->
+        selected = for {hash, %{edit: ^edit}} <- choices, do: hash
+
+        case selected do
+          [hash] -> {:bound, hash}
+          _ -> :invalid
+        end
+
+      true ->
+        :unbound
+    end
+  end
+
+  defp bound_decision_version(_, _, _), do: :unbound
+
+  defp resolve_decision_version!(work, session, entry, author, hash) do
+    %{versions: choices, required: required} =
+      decision_version_options(work, session, entry, author)
+
+    cond do
+      is_binary(hash) and Map.has_key?(choices, hash) ->
+        Map.fetch!(choices, hash)
+
+      is_nil(hash) and not required and map_size(choices) == 1 ->
+        choices |> Map.values() |> hd()
+
+      is_nil(hash) and required ->
+        Repo.rollback(
+          {:candidate_version_required, Enum.map(choices, fn {_, choice} -> choice.label end)}
+        )
+
+      true ->
+        Repo.rollback(:stale_candidate_base)
+    end
+  end
+
   # 自然语言决定只引用已收到的版本。工具不能提交替换内容，手改仍走题内修改后确认的动作。
 
   defp commit_dialogue!(work, session, action, row, hash, entry) do
     id = action["target_ref"]
     type = action["action_type"]
-    material = row.content["submission"]["material"]
 
     edit =
-      cond do
-        type == "accept" and AuthorActionInput.editable_field(entry) == "volume_plan" ->
-          if session != entry["source_session_id"],
-            do: Repo.rollback(:adoption_action_unavailable)
+      case type do
+        "discard" ->
+          if hash != nil or decision_version_options(work, session, entry, row).later_versions,
+            do: Repo.rollback(:stale_candidate_base)
 
-          if plan = (material && material["volume_plan"]) || entry["edited_volume_plan"] do
-            %{
-              "artifact_ref" => "artifact:" <> id,
-              "source_turn_ref" => entry["source_turn_ref"],
-              "volume_plan" => plan
-            }
-          end
-
-        type == "accept" and AuthorActionInput.profile_editable?(entry) ->
-          if fields = entry["edited_profile_fields"] do
-            if session != entry["source_session_id"],
-              do: Repo.rollback(:adoption_action_unavailable)
-
-            %{
-              "artifact_ref" => "artifact:" <> id,
-              "source_turn_ref" => entry["source_turn_ref"],
-              "fields" => fields
-            }
-          end
-
-        type == "accept" and AuthorActionInput.design_fields(entry) != [] ->
-          if fields = entry["edited_design_fields"] do
-            if session != entry["source_session_id"],
-              do: Repo.rollback(:adoption_action_unavailable)
-
-            %{
-              "artifact_ref" => "artifact:" <> id,
-              "source_turn_ref" => entry["source_turn_ref"],
-              "design_fields" => fields
-            }
-          end
-
-        type == "accept" and entry["artifact_type"] == "prose_fragment" ->
-          version =
-            case prose_version(work, session, entry, hash) do
-              {:ok, value} -> value
-              {:error, reason} -> Repo.rollback(reason)
-            end
-
-          body = version["payload"]["body"]
-
-          if material && is_binary(body) &&
-               ProseCandidate.edit_hash(
-                 Map.put_new(material, "edited_content", entry["payload"]["body"])
-               ) != ProseCandidate.version_hash(version),
-             do: Repo.rollback(:stale_candidate_base)
-
-          if material && not is_binary(body) && Map.has_key?(material, "edited_content"),
-            do: Repo.rollback(:adoption_edit_unavailable)
-
-          if source = version["edit_source"] do
-            Map.merge(Map.take(source, ["edited_chapter_title"]), %{
-              "artifact_ref" => "artifact:" <> id,
-              "source_turn_ref" => entry["source_turn_ref"],
-              "edited_content" => body
-            })
-          end
-
-        true ->
           nil
+
+        "accept" ->
+          choice = resolve_decision_version!(work, session, entry, row, hash)
+
+          if entry["artifact_type"] == "prose_fragment" do
+            case prose_version(work, session, entry, choice.hash) do
+              {:ok, version} ->
+                if source = version["edit_source"] do
+                  Map.merge(Map.take(source, ["edited_chapter_title"]), %{
+                    "artifact_ref" => "artifact:" <> id,
+                    "source_turn_ref" => entry["source_turn_ref"],
+                    "edited_content" => version["payload"]["body"]
+                  })
+                end
+
+              {:error, reason} ->
+                Repo.rollback(reason)
+            end
+          else
+            case choice[:edit] do
+              nil ->
+                nil
+
+              chosen ->
+                changed =
+                  case chosen do
+                    %{"profile_edit" => fields} -> %{"fields" => fields}
+                    other -> other
+                  end
+
+                Map.merge(changed, %{
+                  "artifact_ref" => "artifact:" <> id,
+                  "source_turn_ref" => entry["source_turn_ref"]
+                })
+            end
+          end
       end
 
     effect = question_action!(work, action, edit)
@@ -1110,6 +1220,22 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp dialogue_material_allows?(submission, id) do
+    ref = "artifact:" <> id
+
+    case submission["material"] do
+      nil ->
+        submission["visible_material_ref"] != ref
+
+      %{"candidate_ref" => ^ref} = material ->
+        material["read_only"] != true and is_nil(material["byte_range"]) and
+          not is_map(material["selection"]) and submission["visible_material_ref"] != ref
+
+      _ ->
+        false
+    end
+  end
+
   @doc "普通对话按作者输入与交付身份核对回执。首次办理时复核交付时间和当前资格。"
   def apply_dialogue_decision(
         work,
@@ -1129,7 +1255,8 @@ defmodule NovelPersistence.AdoptionRepository do
                InteractionRepo.author_submission({work, session}, submission),
              true <-
                kind in ["start", "steer"] and is_binary(quote) and
-                 String.trim(quote) != "" and String.trim(content["text"]) == String.trim(quote) do
+                 String.trim(quote) != "" and String.trim(content["text"]) == String.trim(quote),
+             true <- dialogue_material_allows?(content["submission"], id) do
           committed_effects = dialogue_committed_effects(content)
 
           case Map.get(committed_effects, id) do
@@ -1138,15 +1265,11 @@ defmodule NovelPersistence.AdoptionRepository do
 
             nil ->
               with %{
-                     "source_delivered_at" => time,
                      "eligible_effects" => actions
                    } = offered <-
                      pending_delivery(work, id),
                    true <- matches_source?(origin, offered, committed_effects),
-                   {:ok, delivered, _} <- DateTime.from_iso8601(time),
-                   true <-
-                     DateTime.compare(delivered, row.inserted_at) == :lt or
-                       author_verbatim_accept?(offered, type) do
+                   true <- delivery_precedes?(offered, row, type) do
                 effect =
                   Enum.find(actions, &(&1["action_type"] == type and &1["enabled"] == true))
 
@@ -1185,16 +1308,39 @@ defmodule NovelPersistence.AdoptionRepository do
     )
   end
 
-  # 作者明确要求原样登记的作品原话由应用从作者输入复制（origin=author_verbatim）。
-  # 所指内容就是作者原话，原话里的写入授权可直接采用，不受候选须先于输入交付的限制。
-  # 其余候选仍须先交付、后决定。
-  defp author_verbatim_accept?(
-         %{"payload" => %{"origin" => "author_verbatim"}},
-         "accept"
-       ),
-       do: true
+  @doc "同句原文例外必须是这次实际登记委托本身；origin 标志不授予写权。"
+  def delivery_precedes?(entry, %Interaction{} = author, type) do
+    case DateTime.from_iso8601(entry["source_delivered_at"] || "") do
+      {:ok, delivered, _} ->
+        DateTime.compare(delivered, author.inserted_at) == :lt or
+          same_verbatim_request?(entry, author, type)
 
-  defp author_verbatim_accept?(_, _), do: false
+      _ ->
+        false
+    end
+  end
+
+  defp same_verbatim_request?(
+         %{"payload" => %{"origin" => "author_verbatim", "author_source" => proof}} = entry,
+         author,
+         "accept"
+       ) do
+    request = proof["request"]
+    text = author.content["text"]
+
+    is_binary(text) and proof["work_id"] == author.work_id and
+      proof["session_id"] == author.session_id and
+      entry["source_session_id"] == author.session_id and
+      request == %{
+        "ref" => "author_input:" <> author.turn_id,
+        "start_byte" => 0,
+        "end_byte" => byte_size(text),
+        "message_hash" => AuthorLiteral.hash(text)
+      } and
+      verify_author_source(author.work_id, entry) == :ok
+  end
+
+  defp same_verbatim_request?(_, _, _), do: false
 
   @doc "Apply only an effect bound to an actually answered question, preserving its author source."
   def apply_question_answer(
@@ -1247,7 +1393,9 @@ defmodule NovelPersistence.AdoptionRepository do
 
               entry = pending_delivery(work_id, artifact_id)
 
-              if is_nil(entry), do: Repo.rollback(:adoption_action_unavailable)
+              if is_nil(entry) or not delivery_precedes?(entry, author, type),
+                do: Repo.rollback(:adoption_action_unavailable)
+
               committed = commit_dialogue!(work_id, session_id, effect, author, hash, entry)
 
               result =

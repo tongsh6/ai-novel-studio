@@ -253,9 +253,10 @@ defmodule NovelApplication.AgentTools do
       NovelApplication.CharacterPassageTool.spec(),
       NovelApplication.CharacterPassageCorrection.spec(),
       AuthorContentTool.spec(),
-      NovelApplication.QuestionInput.spec([], can_wait),
-      AuthorQuestionTool.answer_effect_spec()
-    ] ++ QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
+      NovelApplication.QuestionInput.spec([], can_wait)
+    ] ++
+      NovelApplication.DeliveryDecisionTool.specs() ++
+      QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
   end
 
   @doc "校验原始调用后，只在执行批次还原补正。题数与实际授权按还原后的请求核对。"
@@ -363,6 +364,19 @@ defmodule NovelApplication.AgentTools do
 
     rejected = reject_conflicting_answers(calls, rejected)
 
+    rejected =
+      Enum.reduce(
+        NovelApplication.DeliveryDecisionTool.conflicting_accepts(
+          request.run[:work_id],
+          calls,
+          rejected
+        ),
+        rejected,
+        fn call, acc ->
+          Map.put(acc, call.call_id, rejection(call, :conflicting_answer) |> decision_feedback())
+        end
+      )
+
     # 同批登记的创作方向可能竞争同一原话，保留对登记工具的完整性检查。
     decisions = for %{name: @decision_tool, call_id: id} <- calls, do: id
 
@@ -380,23 +394,27 @@ defmodule NovelApplication.AgentTools do
   defp rejected_tool(%{name: "propose_verbatim_content"} = call, reason, permitted, request),
     do: rejection(call, reason, permitted, request) |> verbatim_receipt(%{})
 
+  defp rejected_tool(%{name: name} = call, reason, permitted, request)
+       when name in ["accept_delivery", "discard_delivery"],
+       do: rejection(call, reason, permitted, request) |> decision_feedback()
+
   defp rejected_tool(call, reason, permitted, request),
     do: rejection(call, reason, permitted, request)
 
   # 同一句原话可以办理多个原件。只拦截对同一原件互相冲突的指令。
   defp reject_conflicting_answers(calls, rejected) do
     calls
-    |> Enum.filter(&(&1.name == "apply_author_answer" and is_map(&1.arguments)))
-    |> Enum.group_by(&{&1.arguments["author_input_ref"], &1.arguments["artifact_ref"]})
+    |> Enum.filter(&(&1.name in ["accept_delivery", "discard_delivery"] and is_map(&1.arguments)))
+    |> Enum.group_by(& &1.arguments["artifact_ref"])
     |> Enum.reduce(rejected, fn {_, group}, errors ->
-      case Enum.uniq_by(group, & &1.arguments) do
+      case Enum.uniq_by(group, &{&1.name, &1.arguments}) do
         [_] ->
           errors
 
         _ ->
           Enum.reduce(group, errors, fn call, acc ->
             Map.put_new_lazy(acc, call.call_id, fn ->
-              rejection(call, :conflicting_answer)
+              rejection(call, :conflicting_answer) |> decision_feedback()
             end)
           end)
       end
@@ -643,70 +661,83 @@ defmodule NovelApplication.AgentTools do
           result -> result
         end
 
-      "apply_author_answer" ->
-        case AuthorQuestionTool.apply_answer(args, context) do
-          {:ok, receipt} ->
-            if receipt["action_status"] == "adopted" and not receipt["duplicate"],
-              do: NovelApplication.ReviewDispatch.wake()
+      delivery_tool when delivery_tool in ["accept_delivery", "discard_delivery"] ->
+        result =
+          case NovelApplication.DeliveryDecisionTool.apply(
+                 delivery_tool,
+                 args,
+                 context,
+                 if(match?(%RequestIR{supply: %{}}, context[:actual_request]),
+                   do: SessionHistory.proposal_receipts(context.actual_request),
+                   else: []
+                 )
+               ) do
+            {:ok, receipt} ->
+              if receipt["action_status"] == "adopted" and not receipt["duplicate"],
+                do: NovelApplication.ReviewDispatch.wake()
 
-            %{
-              author_effect_committed: not receipt["duplicate"],
-              observation: %{
-                call_id: call_id,
-                status: "ok",
-                source_refs: [%{ref: args["artifact_ref"]}],
-                content: Map.merge(receipt, %{tool: name})
-              },
-              artifact: nil,
-              question: nil
-            }
+              %{
+                author_effect_committed:
+                  receipt["action_status"] in ["adopted", "discarded"] and
+                    not receipt["duplicate"],
+                observation: %{
+                  call_id: call_id,
+                  status: "ok",
+                  source_refs: [%{ref: args["artifact_ref"]}],
+                  content: Map.merge(receipt, %{tool: name})
+                },
+                artifact: nil,
+                question: nil
+              }
 
-          {:error, {:candidate_version_required, _} = reason} ->
-            error_result(call_id, ProseTool.error_message(reason), :candidate_version_required)
+            {:error, {:candidate_version_required, _} = reason} ->
+              error_result(call_id, ProseTool.error_message(reason), :candidate_version_required)
 
-          {:error, :creative_material_stale} ->
-            error_result(
-              call_id,
-              ProseTool.error_message(:creative_material_stale),
-              :creative_material_stale
-            )
+            {:error, :creative_material_stale} ->
+              error_result(
+                call_id,
+                ProseTool.error_message(:creative_material_stale),
+                :creative_material_stale
+              )
 
-          {:error, :stale_candidate_base} ->
-            error_result(call_id, "未写入。所选正文与提交时的版本不一致，请核对作者所指底稿。", :stale_candidate_base)
+            {:error, :stale_candidate_base} ->
+              error_result(call_id, "未写入。所选正文与提交时的版本不一致，请核对作者所指底稿。", :stale_candidate_base)
 
-          {:error, {:adoption_action_unavailable, review}} ->
-            ref = args["artifact_ref"]
+            {:error, {:adoption_action_unavailable, review}} ->
+              ref = args["artifact_ref"]
 
-            error_result(
-              call_id,
-              "这份原稿须重议，未写入。用 read_delivery 的 artifact_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
-              :adoption_action_unavailable
-            )
-            |> update_in([:observation, :content], fn content ->
-              content |> Map.merge(review) |> Map.put("artifact_ref", ref)
-            end)
+              error_result(
+                call_id,
+                "这份原稿须重议，未写入。用 read_delivery 的 artifact_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
+                :adoption_action_unavailable
+              )
+              |> update_in([:observation, :content], fn content ->
+                content |> Map.merge(review) |> Map.put("artifact_ref", ref)
+              end)
 
-          {:error, :question_effect_not_offered} ->
-            error_result(
-              call_id,
-              "未写入。原题没有提供对该稿的这项操作，读取原件不能补授权。核对原题的稿件和效果，不要原样重试。若当时只附稿讨论，向作者说明实际状态。",
-              :question_effect_not_offered
-            )
+            {:error, :question_effect_not_offered} ->
+              error_result(
+                call_id,
+                "未写入。原题没有提供对该稿的这项操作，读取原件不能补授权。核对原题的稿件和效果，不要原样重试。若当时只附稿讨论，向作者说明实际状态。",
+                :question_effect_not_offered
+              )
 
-          {:error, :adoption_action_unavailable} ->
-            error_result(
-              call_id,
-              "该稿当前不能执行这项操作，本次未写入。用 read_delivery 核对实际原件与重议原因，必要时查现行档案。不要原样重试，也不要让作者点击只读交付卡。",
-              :adoption_action_unavailable
-            )
+            {:error, :adoption_action_unavailable} ->
+              error_result(
+                call_id,
+                "该稿当前不能执行这项操作，本次未写入。用 read_delivery 核对实际原件与重议原因，必要时查现行档案。不要原样重试，也不要让作者点击只读交付卡。",
+                :adoption_action_unavailable
+              )
 
-          {:error, reason} ->
-            error_result(
-              call_id,
-              "未执行正式效果。核对当前作者原话、实际稿件和当下资格。普通对话如缺交付依据先用 read_delivery 查实际原件，保留原 author_input: 引用及完整原话再试。原题答复仅对应已展示的效果。工具参数错误不应让作者再确认。",
-              reason
-            )
-        end
+            {:error, reason} ->
+              error_result(
+                call_id,
+                "本次未执行正式处置。核对当前作者原话及实际原件/版本；缺依据先查原件。原题仅办理实际提供的效果，不重复询问。",
+                reason
+              )
+          end
+
+        decision_feedback(result)
 
       "wait_for_author" ->
         case QuestionWait.request(args, call_id, context) do
@@ -2084,6 +2115,17 @@ defmodule NovelApplication.AgentTools do
           :later_question_unavailable
         )
     end
+  end
+
+  defp decision_feedback(result) do
+    if result.observation.status == "ok",
+      do: result,
+      else:
+        update_in(
+          result,
+          [:observation, :content],
+          &Map.merge(&1, %{"action_status" => "not_done", "production_write_performed" => false})
+        )
   end
 
   defp error_result(call_id, message, code \\ nil) do

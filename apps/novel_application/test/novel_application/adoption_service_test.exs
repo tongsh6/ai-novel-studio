@@ -876,13 +876,8 @@ defmodule NovelApplication.AdoptionServiceTest do
     decision = fn id ->
       %{
         id: id,
-        name: "apply_author_answer",
-        arguments: %{
-          "author_input_ref" => "author_input:use-old-rule",
-          "artifact_ref" => second_ref,
-          "action_type" => "accept",
-          "decision_quote" => text
-        }
+        name: "accept_delivery",
+        arguments: %{"artifact_ref" => second_ref}
       }
     end
 
@@ -934,7 +929,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert_receive {:receipt, observations}, 5_000
 
     assert Enum.find(observations, &(&1.call_id == "before-read")).content["error_code"] ==
-             "author_source_required"
+             "tool_not_offered"
 
     assert Enum.find(observations, &(&1.call_id == "after-read")).content["action_status"] ==
              "adopted"
@@ -1116,19 +1111,32 @@ defmodule NovelApplication.AdoptionServiceTest do
         }
       })
 
+    old_theme = WorkArchiveService.profile(work.id).theme
+
+    overlapping =
+      if mode == :conflict do
+        for {title, theme} <- [{"概况冲突甲", "雾港"}, {"概况冲突乙", "雪原"}] do
+          {_, target} =
+            DataCase.propose_fixture(work.id, %{
+              artifact_type: "work_profile",
+              title: title,
+              payload: %{"theme" => theme}
+            })
+
+          target
+        end
+      else
+        []
+      end
+
     author = self()
-    text = "许棠小传和雾灯规则都按原稿采用，正文不动。"
+    text = "许棠小传和雾灯规则都按原稿采用，正文不动。" <> if(mode == :conflict, do: "概况甲乙两稿也都采用。", else: "")
 
     decide = fn id, target, type ->
       %{
         id: id,
-        name: "apply_author_answer",
-        arguments: %{
-          "author_input_ref" => "author_input:adopt",
-          "artifact_ref" => "artifact:" <> target["target_ref"],
-          "action_type" => type,
-          "decision_quote" => text
-        }
+        name: if(type == "accept", do: "accept_delivery", else: "discard_delivery"),
+        arguments: %{"artifact_ref" => "artifact:" <> target["target_ref"]}
       }
     end
 
@@ -1150,10 +1158,23 @@ defmodule NovelApplication.AdoptionServiceTest do
         "rule-original" in ids ->
           calls =
             case mode do
-              :together -> [a, b]
-              :sequential -> [a]
-              :conflict -> [a, b, decide.("against", action, "discard")]
-              :invalid -> [a, %{b | arguments: Map.put(b.arguments, "action_type", "unknown")}]
+              :together ->
+                [a, b]
+
+              :sequential ->
+                [a]
+
+              :conflict ->
+                ([a, b, decide.("against", action, "discard")] ++ Enum.with_index(overlapping, 1))
+                |> then(fn calls ->
+                  Enum.map(calls, fn
+                    {target, index} -> decide.("overlap-#{index}", target, "accept")
+                    call -> call
+                  end)
+                end)
+
+              :invalid ->
+                [a, %{b | arguments: Map.put(b.arguments, "action_type", "unknown")}]
             end
 
           {:ok, %{content: "", tool_calls: calls}}
@@ -1162,25 +1183,50 @@ defmodule NovelApplication.AdoptionServiceTest do
           {:ok,
            %{
              content: "",
-             tool_calls: [
-               %{id: "find-person", name: "search_deliveries", arguments: %{"query" => "许棠"}},
-               %{id: "find-rule", name: "search_deliveries", arguments: %{"query" => "雾灯"}}
-             ]
+             tool_calls:
+               [
+                 %{id: "find-person", name: "search_deliveries", arguments: %{"query" => "许棠"}},
+                 %{id: "find-rule", name: "search_deliveries", arguments: %{"query" => "雾灯"}}
+               ] ++
+                 if(overlapping == [],
+                   do: [],
+                   else: [
+                     %{
+                       id: "find-overlaps",
+                       name: "search_deliveries",
+                       arguments: %{"query" => "概况冲突"}
+                     }
+                   ]
+                 )
            }}
 
         true ->
-          calls = [
-            %{
-              id: "person-original",
-              name: "read_delivery",
-              arguments: %{"artifact_ref" => "artifact:" <> person["target_ref"]}
-            },
-            %{
-              id: "rule-original",
-              name: "read_delivery",
-              arguments: %{"artifact_ref" => "artifact:" <> action["target_ref"]}
-            }
-          ]
+          calls =
+            ([
+               %{
+                 id: "person-original",
+                 name: "read_delivery",
+                 arguments: %{"artifact_ref" => "artifact:" <> person["target_ref"]}
+               },
+               %{
+                 id: "rule-original",
+                 name: "read_delivery",
+                 arguments: %{"artifact_ref" => "artifact:" <> action["target_ref"]}
+               }
+             ] ++ Enum.with_index(overlapping, 1))
+            |> then(fn calls ->
+              Enum.map(calls, fn
+                {target, index} ->
+                  %{
+                    id: "profile-original-#{index}",
+                    name: "read_delivery",
+                    arguments: %{"artifact_ref" => "artifact:" <> target["target_ref"]}
+                  }
+
+                call ->
+                  call
+              end)
+            end)
 
           {:ok, %{content: "", tool_calls: calls}}
       end
@@ -1191,26 +1237,35 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert_receive {:reply, observations}
     result = fn id -> Enum.find(observations, &(&1.call_id == id)).content end
     assert result.("person")["action_status"] == "adopted"
-    assert result.("person")["target_artifact_ref"] == person["target_ref"]
+    assert result.("person")["artifact_ref"] == "artifact:" <> person["target_ref"]
+    refute Map.has_key?(result.("person"), "target_artifact_ref")
     assert [%{name: "许棠"}] = WorkArchiveService.characters(work.id)
 
     if mode in [:invalid, :conflict] do
       assert result.("rule")["error_code"] ==
                if(mode == :invalid, do: "invalid_tool_arguments", else: "submission_conflict")
 
-      if mode == :conflict,
-        do: assert(result.("against")["error_code"] == "submission_conflict")
+      if mode == :conflict do
+        assert result.("against")["error_code"] == "submission_conflict"
+
+        for id <- ~w(overlap-1 overlap-2),
+            do: assert(result.(id)["error_code"] == "submission_conflict")
+
+        assert WorkArchiveService.profile(work.id).theme == old_theme
+      end
 
       assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "rules")
 
-      assert [_] =
+      assert length(
                Enum.filter(
                  NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
                  & &1["pending"]
                )
+             ) == 1 + length(overlapping)
     else
       assert %{"action_status" => "adopted"} = result.("rule")
-      assert result.("rule")["target_artifact_ref"] == action["target_ref"]
+      assert result.("rule")["artifact_ref"] == "artifact:" <> action["target_ref"]
+      refute Map.has_key?(result.("rule"), "target_artifact_ref")
       refute result.("rule")["decision_ref"] == result.("person")["decision_ref"]
       assert {:ok, %{facts: [_]}} = WorkArchiveService.read(work.id, "rules")
 

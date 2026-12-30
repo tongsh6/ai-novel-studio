@@ -234,6 +234,11 @@ defmodule NovelApplication.SessionHistory do
           )
       end
 
+    delivery_decisions =
+      if Enum.any?(request.tools, &(&1.name in ["accept_delivery", "discard_delivery"])),
+        do: NovelApplication.DeliveryDecisionTool.catalog(request, receipts, manuscript),
+        else: %{}
+
     tools =
       Enum.flat_map(request.tools, fn
         %{name: "read_author_decisions"} ->
@@ -259,6 +264,9 @@ defmodule NovelApplication.SessionHistory do
 
         %{name: "propose_prose"} = spec ->
           [offer_prose(spec, request)]
+
+        %{name: name} = spec when name in ["accept_delivery", "discard_delivery"] ->
+          NovelApplication.DeliveryDecisionTool.supply(spec, delivery_decisions)
 
         %{name: "propose_verbatim_content"} = spec ->
           NovelApplication.AuthorContentTool.supply(

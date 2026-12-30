@@ -34,7 +34,8 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     },
     "tool" => %{
       "ask_author" => "向作者确认",
-      "apply_author_answer" => "执行作者决定",
+      "accept_delivery" => "正式采用指定稿",
+      "discard_delivery" => "舍弃指定稿",
       "resolve_author_question" => "核对作者答复",
       "wait_for_author" => "等待作者答复",
       "propose_character" => "交付人物资料",

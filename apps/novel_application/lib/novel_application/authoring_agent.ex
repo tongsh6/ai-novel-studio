@@ -673,7 +673,7 @@ defmodule NovelApplication.AuthoringAgent do
               }
             end),
           "effect" =>
-            "核对作者原话全文与原题。明确授权某一项才调用 apply_author_answer；含糊、条件、评价、改稿均不能视为正式采用。按实际回执回应，无需重复确认。"
+            "核对作者原话全文与原题。明确授权某一项才调用 accept_delivery 或 discard_delivery；含糊、条件、评价、改稿均不能视为正式采用。按实际回执回应，无需重复确认。"
         })
       ]
     else
@@ -1016,7 +1016,10 @@ defmodule NovelApplication.AuthoringAgent do
             else: state.goal_source_ref
           ),
         questions: QuestionAnswers.visible(request),
-        answer_refs: state.answer_refs
+        answer_refs: state.answer_refs,
+        supplement: state.supplement && state.supplement.turn_id,
+        saved_answers: state.saved_answers,
+        preview_only: state.preview_only || request.preview_only
       }
 
       call_provider(ir, scope, token, owner, manuscript)

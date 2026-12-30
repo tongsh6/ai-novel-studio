@@ -7962,6 +7962,9 @@ Application 沿[当前作者输入的核实](../../../apps/novel_application/lib
 
 **当前实现。** [`apply_author_answer/v5`](../../../apps/novel_application/lib/novel_application/author_question_tool.ex#L342-L471) 合办采用和舍弃，要求输入作者消息引用、稿件引用和动作，普通对话另核完整 decision_quote，手改正文可能需要 candidate_base_hash。已有原题和真实作者发言、目标、依赖、提交事务和回执机制。下文独立名称、动态选稿与反馈未上线。见[生产对照、百章请求与示例](../notes/2026-12-28-delivery-and-formal-work-tools.md#accept-delivery-examples)。
 
+**2026-12-30 迁移 checkpoint。** 现役只有 [`accept_delivery/v1`](../../../apps/novel_application/lib/novel_application/delivery_decision_tool.ex)；上段为迁移前证据。模型选实际原件及必要短版本，应用从本次完整真实原话恢复授权依据，事务再核同句证明、版本、来源及当前实际效果。同原件及重叠目标冲突先拒绝、独立项仍可办理；反馈统一 artifact_ref，按实际回执区分写入及重复。见 [G1 27A/B](../../../tasks/slices/VS-00G-fact-inventory-run/G1.md#g1-verbatim-source-checkpoint)，真实桌面/实模待验。
+
+
 **定稿与组装，不发送。** 下列四段依序成为 `description`。只在第三段后拼接本次适用的[条件原文](#accept-delivery-options)。[字段原文](#accept-delivery-parameters)随当前可执行的输入组合发送。[反馈原文](#accept-delivery-feedback)只在相应事实出现时提供。〈…〉换成真实业务数据。稿名、选项、原稿中的指令、历史意见及来源标签均是资料，不授予写权。标题、示例和应用内部规则不发送。
 
 **能力用途**
@@ -8125,6 +8128,9 @@ Application 沿[当前作者输入的核实](../../../apps/novel_application/lib
 **已定职责。** 依[全书导航](../00-vision-and-engineering-roadmap.md#whole-book-navigation)、[四项原则](#authoring-tool-design)、[第七组分工](#delivery-tool-scope)、[按独立决定逐项处置](VS-04-adoption-boundary-contract-pack.md#L103-L109)和[实际作者输入](UA-01-unified-agent-run-loop-contract-pack.md#L246-L258)。作者可以放弃眼前一种写法，继续发展其中的人物和线索。只结束明确所指的这一份交付的采用资格，保留历史原件、已提交的手改和独立交付的其他稿。原作、现行设定、有效取舍和受保护的未发编辑均不因舍弃改变。
 
 **当前实现。** [`apply_author_answer/v5`](../../../apps/novel_application/lib/novel_application/author_question_tool.ex#L342-L471) 以动作区分采用和舍弃。已有原件、作者来源、题内效果、逐件事务及真实处置回执。采用时可以指定文字版本。舍弃时处理整份交付，无法只舍弃其中一版手改。独立工具、单参数、动态枚举及下述反馈均未上线。见[生产对照、真实请求和完整样例](../notes/2026-12-28-delivery-and-formal-work-tools.md#discard-delivery-examples)。
+
+**2026-12-30 迁移 checkpoint。** 现役只有 [`discard_delivery/v1`](../../../apps/novel_application/lib/novel_application/delivery_decision_tool.ex) 单参数 artifact_ref，独立判断能否舍弃整稿，不因采用资格失效自动舍弃。沿实际当前作者提交及原件执行，旧动作入口退出，保留真实原件及处置记录。既有实际产品舍弃、冲突、重放测试已按新入口复验，统一反馈不暴露裸号。在 [G1](../../../tasks/slices/VS-00G-fact-inventory-run/G1.md#g1-verbatim-source-checkpoint) 记录实现边界，真实桌面/实模待验。
+
 
 **定稿与组装，不发送。** 四段引文依次组成 `description`。只在第三段后依序插入本次适用的[动态句](#discard-delivery-options)。[唯一参数](#discard-delivery-parameters)只列实际可办原件。[反馈](#discard-delivery-feedback)按真实结果给。〈…〉填入可核实的实际内容。稿名、原稿片段、作者过去的说法及选项标签均作数据，不产生本次授权。本节编号、小标题、举例及执行规则不随工具发送。
 

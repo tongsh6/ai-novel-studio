@@ -491,13 +491,8 @@ defmodule NovelWeb.WorkspaceChannelTest do
              tool_calls: [
                %{
                  id: "adopt-opening",
-                 name: "apply_author_answer",
-                 arguments: %{
-                   "author_input_ref" => ir.run.goal["source_ref"],
-                   "decision_quote" => decision,
-                   "action_type" => "accept",
-                   "artifact_ref" => draft.artifact_ref
-                 }
+                 name: "accept_delivery",
+                 arguments: %{"artifact_ref" => draft.artifact_ref}
                }
              ]
            }}

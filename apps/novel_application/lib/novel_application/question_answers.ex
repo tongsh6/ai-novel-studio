@@ -148,7 +148,7 @@ defmodule NovelApplication.QuestionAnswers do
         "material_refs" => refs,
         "artifact_ref" => visible,
         "effect" =>
-          "当前显示第一份，其他原件已交付、未决定。作者只确认眼前一份时仅办理这一份。明确授权多份时按原顺序对各原件分别调用 apply_author_answer，使用本次完整原话，每次核对实际回执。没有明确授权的保持待定。"
+          "当前显示第一份，其他原件已交付、未决定。作者只确认眼前一份时仅办理这一份。明确授权多份时按原顺序对各原件分别调用 accept_delivery 或 discard_delivery，核对本次完整原话，每次核对实际回执。没有明确授权的保持待定。"
       })
     ]
   end
