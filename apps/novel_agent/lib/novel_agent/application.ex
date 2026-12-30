@@ -12,7 +12,8 @@ defmodule NovelAgent.Application do
     NovelAgent.Telemetry.attach_all()
 
     children = [
-      NovelAgent.Provider.RuntimeConfig
+      NovelAgent.Provider.RuntimeConfig,
+      NovelAgent.Provider.ModelAdmission
     ]
 
     opts = [strategy: :one_for_one, name: NovelAgent.Supervisor]

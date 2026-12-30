@@ -32,6 +32,8 @@ defmodule NovelAgent.Provider.HTTPTest do
       purpose: :conversation,
       owner_refs: %{},
       cancellation_token: token,
+      model_resource: {{"http", URI.parse(server.url).port}, "fixture"},
+      resource_priority: :foreground,
       event_sink: fn {_, facts} ->
         if Enum.any?(facts.events, &(&1.event_type == :chunk)), do: send(parent, :audit_chunk)
       end
@@ -601,27 +603,60 @@ defmodule NovelAgent.Provider.HTTPTest do
     end
   end
 
-  test "caller death closes its actual socket and removes its subscription" do
+  test "caller death closes its actual socket, then releases the same model to the next request" do
     server = silent_server()
     {:ok, token} = CancellationToken.start_link()
-    request = stream_task(server, token)
+    {:ok, next_token} = CancellationToken.start_link()
+    resource = {{"http", URI.parse(server.url).port}, "fixture"}
+
+    request_for = fn token ->
+      Task.async(fn ->
+        NovelAgent.Provider.ModelAdmission.with_resource(
+          %{model_resource: resource, resource_priority: :foreground, cancellation_token: token},
+          fn lease ->
+            HTTP.post_event_stream(
+              server.url,
+              %{stream: true},
+              [receive_timeout: 30_000, cancellation_token: token, model_lease: lease],
+              fn _ -> :cont end
+            )
+          end
+        )
+      end)
+    end
+
+    request = request_for.(token)
     Process.unlink(request.pid)
+    first_id = server.id
+    assert_receive {:accepted, ^first_id}, 2_000
+    peer = silent_connection(server.listener, nil, false)
+    next_id = peer.id
+    next = request_for.(next_token)
 
     try do
-      assert_receive {:accepted, _}, 2_000
+      refute_receive {:accepted, ^next_id}, 100
       Process.exit(request.pid, :kill)
 
       assert_receive {:DOWN, ref, :process, pid, :killed}
                      when ref == request.ref and pid == request.pid
 
-      assert_receive {:closed, _, {:error, :closed}}, 500
-      # The same token remains usable; DOWN is ordered before this call from the monitor.
+      assert_receive {:closed, ^first_id, {:error, :closed}}, 500
+      assert_receive {:accepted, ^next_id}, 2_000
+      CancellationToken.cancel(next_token)
+      assert {:ok, {:error, :cancelled, 0, _}} = Task.yield(next, 500)
+      assert_receive {:closed, ^next_id, {:error, :closed}}, 500
+
       assert {:ok, ref} = CancellationToken.subscribe(token)
       CancellationToken.unsubscribe(token, ref)
       assert :sys.get_state(token).subscribers == %{}
+      assert :sys.get_state(next_token).subscribers == %{}
     after
+      Task.shutdown(request, :brutal_kill)
+      Task.shutdown(next, :brutal_kill)
+      Task.shutdown(peer.task, :brutal_kill)
       stop_server(server)
       GenServer.stop(token)
+      GenServer.stop(next_token)
     end
   end
 
@@ -765,6 +800,10 @@ defmodule NovelAgent.Provider.HTTPTest do
 
   defp silent_server(frame \\ nil, complete? \\ false) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    silent_connection(listener, frame, complete?)
+  end
+
+  defp silent_connection(listener, frame, complete?) do
     {:ok, {_, port}} = :inet.sockname(listener)
     owner = self()
     id = make_ref()

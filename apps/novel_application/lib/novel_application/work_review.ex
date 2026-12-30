@@ -35,6 +35,7 @@ defmodule NovelApplication.WorkReview do
     result =
       Execution.execute(ir,
         local_only: true,
+        resource_priority: :background,
         purpose: :tool,
         cancellation_token: token,
         owner_refs: Map.take(ir.run, [:work_id, :run_id])

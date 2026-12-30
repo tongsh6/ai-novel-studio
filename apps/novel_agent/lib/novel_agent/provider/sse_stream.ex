@@ -93,10 +93,33 @@ defmodule NovelAgent.Provider.SSEStream do
 
   defp dispatch_prepared(%{state: state} = opts, decoder, ctx) do
     with :ok <- AdapterExecution.check_cancelled(ctx),
-         :ok <- RequestCapacity.check(ctx),
-         {:ok, ctx} <- AdapterExecution.admit(ctx),
-         :ok <- AdapterExecution.check_cancelled(ctx) do
-      execute_uncancelled(%{opts | ctx: ctx}, decoder, state)
+         :ok <- RequestCapacity.check(ctx) do
+      case NovelAgent.Provider.ModelAdmission.with_resource(ctx, fn lease ->
+             with :ok <- AdapterExecution.check_cancelled(ctx),
+                  {:ok, ctx} <- AdapterExecution.admit(ctx),
+                  :ok <- AdapterExecution.check_cancelled(ctx) do
+               execute_uncancelled(
+                 %{opts | ctx: Map.put(ctx, :model_lease, lease)},
+                 decoder,
+                 state
+               )
+             end
+           end) do
+        :not_admitted ->
+          case AdapterExecution.check_cancelled(ctx) do
+            :ok ->
+              AdapterExecution.reject_admission(
+                AdapterExecution.initialized_run(ctx),
+                :provider_run_interrupted
+              )
+
+            error ->
+              error
+          end
+
+        result ->
+          result
+      end
     end
   end
 
@@ -110,7 +133,8 @@ defmodule NovelAgent.Provider.SSEStream do
       Keyword.merge(request_opts,
         connect_timeout: connect_ms,
         receive_timeout: response_ms,
-        cancellation_token: Map.get(ctx, :cancellation_token)
+        cancellation_token: Map.get(ctx, :cancellation_token),
+        model_lease: Map.get(ctx, :model_lease)
       )
 
     started = System.monotonic_time(:millisecond)

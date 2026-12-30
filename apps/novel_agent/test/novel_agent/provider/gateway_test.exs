@@ -122,6 +122,103 @@ defmodule NovelAgent.Provider.GatewayTest do
     end)
   end
 
+  test "foreground waits for conflicting local transport to finish yielding while another service proceeds" do
+    alias NovelAgent.Provider.CancellationToken
+
+    parent = self()
+    {:ok, background_token} = CancellationToken.start_link()
+    {:ok, cancellation} = CancellationToken.subscribe(background_token)
+
+    wire = fn url, body, opts, on_data ->
+      token = Keyword.get(opts, :cancellation_token)
+      send(parent, {:opened, self(), url, Map.get(body, :model)})
+
+      receive do
+        :finish ->
+          send(parent, {:closed, self()})
+
+          if CancellationToken.cancelled?(token) do
+            {:error, :cancelled, 0, "yield"}
+          else
+            on_data.(sse_delta("完成", Map.get(body, :model) || "selected"))
+            on_data.("data: [DONE]\n\n")
+            {:ok, 200, ""}
+          end
+      end
+    end
+
+    RuntimeConfig.put_provider_config(:splash,
+      endpoint: "http://localhost:9989/v1",
+      model: nil,
+      eventsource_fn: wire,
+      log_fn: nil
+    )
+
+    RuntimeConfig.put_provider_config(:lmstudio,
+      endpoint: "http://127.0.0.1:9989/v1",
+      model: "selected",
+      eventsource_fn: wire,
+      log_fn: nil
+    )
+
+    RuntimeConfig.put_provider_config(:strata,
+      endpoint: "http://127.0.0.1:9988/v1",
+      model: nil,
+      eventsource_fn: wire,
+      log_fn: nil
+    )
+
+    request = TestRequestIR.selected(op_ir("继续写"))
+
+    background =
+      Task.async(fn ->
+        Gateway.execute(request, nil, InferenceParams.new(),
+          provider: :splash,
+          resource_priority: :background,
+          cancellation_token: background_token
+        )
+      end)
+
+    assert_receive {:opened, background_pid, "http://localhost:9989/v1/chat/completions", nil},
+                   2_000
+
+    foreground =
+      Task.async(fn ->
+        Gateway.execute(request, nil, InferenceParams.new(), provider: :lmstudio)
+      end)
+
+    independent =
+      Task.async(fn ->
+        Gateway.execute(request, nil, InferenceParams.new(), provider: :strata)
+      end)
+
+    try do
+      assert_receive {:provider_cancelled, ^cancellation}, 2_000
+      assert CancellationToken.reason(background_token) == :foreground
+
+      assert_receive {:opened, independent_pid, "http://127.0.0.1:9988/v1/chat/completions", nil},
+                     2_000
+
+      refute_receive {:opened, _, "http://127.0.0.1:9989/v1/chat/completions", _}, 100
+
+      send(independent_pid, :finish)
+      assert {:ok, _} = Task.await(independent)
+      send(background_pid, :finish)
+      assert_receive {:closed, ^background_pid}, 2_000
+
+      assert_receive {:opened, foreground_pid, "http://127.0.0.1:9989/v1/chat/completions",
+                      "selected"},
+                     2_000
+
+      send(foreground_pid, :finish)
+      assert {:error, %{provider_run: %{status: :cancelled}}} = Task.await(background)
+      assert {:ok, _} = Task.await(foreground)
+    after
+      for task <- [background, foreground, independent], do: Task.shutdown(task, :brutal_kill)
+      GenServer.stop(background_token)
+    end
+  end
+
   test "count-only comparison freezes the real Splash route and never dispatches generation" do
     provider = NovelAgent.Provider.Splash
     old = Application.get_env(:novel_agent, provider)

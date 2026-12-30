@@ -117,6 +117,12 @@ defmodule NovelAgent.Provider.HTTP do
     exit_ref = Process.monitor(task.pid)
 
     try do
+      :ok =
+        NovelAgent.Provider.ModelAdmission.bind_transport(
+          Keyword.get(opts, :model_lease),
+          task.pid
+        )
+
       unless CancellationToken.cancelled?(token), do: send(task.pid, {call_ref, owner, :start})
       await_stream(task, call_ref, on_data, token, subscription, on_attempt)
     after

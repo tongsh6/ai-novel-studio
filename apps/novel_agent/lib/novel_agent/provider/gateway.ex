@@ -234,6 +234,18 @@ defmodule NovelAgent.Provider.Gateway do
 
   defp local_route?(_, _), do: false
 
+  # Same frozen local service and selected model share admission across adapter names.
+  # A server-selected model (nil) conservatively conflicts with every model on that service.
+  defp model_resource(provider, {:ok, %{state: %{endpoint: url} = state}} = route) do
+    if local_route?(provider, route) do
+      uri = URI.parse(url)
+      model = Map.get(state, :model)
+      {{uri.scheme, uri.port}, if(is_binary(model) and model != "", do: model)}
+    end
+  end
+
+  defp model_resource(_, _), do: nil
+
   defp dispatch(provider_name, route, ir, params, opts) do
     ctx = request_context(provider_name, route, ir, opts)
     started = System.monotonic_time(:millisecond)
@@ -296,6 +308,8 @@ defmodule NovelAgent.Provider.Gateway do
       owner_refs: owner_refs,
       event_sink: Keyword.get(opts, :event_sink),
       cancellation_token: Keyword.get(opts, :cancellation_token),
+      model_resource: model_resource(provider_name, route),
+      resource_priority: Keyword.get(opts, :resource_priority, :foreground),
       system_identity_ref: SystemIdentity.identity_ref(),
       finite_mode: Map.get(ir.projection, :finite_mode)
     }
