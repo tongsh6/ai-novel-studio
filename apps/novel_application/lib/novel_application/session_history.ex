@@ -254,6 +254,13 @@ defmodule NovelApplication.SessionHistory do
         when tool in ["propose_new_character", "propose_existing_character_profile"] ->
           NovelApplication.CharacterProposal.supply(spec, request, material, character_bases)
 
+        %{name: "apply_author_attribution"} = spec ->
+          NovelApplication.CharacterPassageCorrection.supply_author(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]
 

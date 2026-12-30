@@ -9938,13 +9938,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       correction = fn call_id ->
         %{
-          name: "correct_character_passage",
+          name: "apply_author_attribution",
           id: call_id,
           arguments: %{
             "operation" => "retract",
             "target_ref" => target,
-            "observation_ref" => "observation:long-archive",
-            "author_content_source_ref" => ir.run.goal["source_ref"],
             "statement" => %{"quote" => statement}
           }
         }
@@ -10171,6 +10169,10 @@ defmodule NovelApplication.AuthoringAgentTest do
              "position_label" => "第1章",
              "passages" => [
                Map.take(row, ~w(ref name quote event quote_ordinal event_source summary_editable))
+               |> Map.merge(%{
+                 "authority" => "agent",
+                 "author_operations" => ["retract", "replace"]
+               })
              ]
            }
 
@@ -10451,6 +10453,125 @@ defmodule NovelApplication.AuthoringAgentTest do
              })
   end
 
+  test "AI 仅凭同章原文撤下自己的误归，不新增人物或改正文", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+
+    original = "阿禾和柳娘走到后院。\n柳娘锁上门。\n阿禾走到前院。\n她锁上门。"
+
+    assert {:ok, %{"chapter_id" => id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "门", original))
+
+    call = fn name, ref, args -> %{name: name, id: ref, arguments: args} end
+    read = fn ref -> call.("read_chapter", ref, %{"chapter_id" => id}) end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "b48-front" in ids ->
+          {:ok, %{content: "已整理。", tool_calls: []}}
+
+        "b48-source" in ids ->
+          calls =
+            for {ref, segment, name_ref} <- [{"b48-wrong", "t2", "t1"}, {"b48-front", "t4", "t3"}] do
+              call.("record_character_passage", ref, %{
+                "observation_ref" => "observation:b48-source",
+                "name" => "阿禾",
+                "event" => "阿禾锁门。",
+                "segment_ref" => segment,
+                "name_ref" => name_ref
+              })
+            end
+
+          {:ok, %{content: "", tool_calls: calls}}
+
+        true ->
+          {:ok, %{content: "", tool_calls: [read.("b48-source")]}}
+      end
+    end)
+
+    {:ok, initial} = run_turn(%{work_id: work.id, text: "整理一下阿禾锁门的经历。"})
+    await_idle({work.id, initial.session_id})
+    assert {:ok, rows} = WorkArchiveService.character_passages(work.id)
+    wrong = Enum.find(rows, &(&1["quote"] == "柳娘锁上门。"))
+    independent = Enum.find(rows, &(&1["quote"] == "她锁上门。"))
+    assert wrong && independent
+
+    {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
+
+    correct = fn ref ->
+      call.("retract_ai_attribution", ref, %{
+        "target_ref" => wrong["ref"],
+        "chapter_observation_ref" => "observation:b48-current",
+        "correction" => "原文明确写柳娘锁门，阿禾只在此前并列出现。"
+      })
+    end
+
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      assert RequestIR.Tools.schema_version(ir, "retract_ai_attribution") ==
+               "retract_ai_attribution/v1"
+
+      refute RequestIR.Tools.schema_version(ir, "correct_character_passage")
+
+      calls =
+        cond do
+          "b48-retract" in ids ->
+            assert Enum.any?(
+                     Observation.usable_observations(ir),
+                     &(&1.call_id == "b48-retract" and &1.content["operation"] == "retract" and
+                         is_nil(&1.content["author_source"]))
+                   )
+
+            []
+
+          "b48-current" in ids ->
+            [correct.("b48-retract")]
+
+          "b48-no-source" in ids ->
+            early =
+              Enum.find(Observation.visible_observations(ir), &(&1.call_id == "b48-no-source"))
+
+            send(parent, {:b48_early, early.status})
+            [read.("b48-current")]
+
+          "b48-read" in ids ->
+            [correct.("b48-no-source")]
+
+          true ->
+            [
+              call.("read_character_experiences", "b48-read", %{"chapter_ref" => "chapter:" <> id})
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "原文是柳娘，已撤下误归。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, corrected} =
+      run_turn(%{work_id: work.id, session_id: fresh.id, text: "看看她锁门的两次经历是不是准确。"})
+
+    await_idle({work.id, corrected.session_id})
+    assert_receive {:b48_early, "unavailable"}
+    assert {:ok, [^independent]} = WorkArchiveService.character_passages(work.id)
+    assert {:ok, %{content: ^original}} = ReadingProjectionService.chapter_content(id, work.id)
+    assert [] = WorkArchiveService.characters(work.id)
+
+    assert {:ok, {records, _}} =
+             NovelApplication.CharacterRead.experience_snapshot(work.id, %{
+               "chapter_ref" => "chapter:" <> id
+             })
+
+    assert Enum.any?(
+             records,
+             &(&1.state == :rejected and &1.passage["ref"] == wrong["ref"] and
+                 is_nil(&1.basis["author_source"]))
+           )
+  end
+
   test "作者纠正一处归属后迟到的后台整理不能复活；跨会话材料与原文一致", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelCommon.RequestIR.Observation
@@ -10562,13 +10683,11 @@ defmodule NovelApplication.AuthoringAgentTest do
              content: "",
              tool_calls: [
                %{
-                 name: "correct_character_passage",
+                 name: "apply_author_attribution",
                  id: "r18-correct",
                  arguments: %{
                    "operation" => "retract",
                    "target_ref" => first["ref"],
-                   "observation_ref" => "observation:r18-archive",
-                   "author_content_source_ref" => ir.run.goal["source_ref"],
                    "statement" => %{"quote" => statement}
                  }
                }
@@ -10687,13 +10806,11 @@ defmodule NovelApplication.AuthoringAgentTest do
              content: "",
              tool_calls: [
                %{
-                 name: "correct_character_passage",
+                 name: "apply_author_attribution",
                  id: "r19-replace",
                  arguments: %{
                    "operation" => "replace",
                    "target_ref" => first["ref"],
-                   "observation_ref" => "observation:r19-before",
-                   "author_content_source_ref" => ir.run.goal["source_ref"],
                    "statement" => %{"quote" => replace_text},
                    "replacement_name" => "柳娘"
                  }
@@ -10757,6 +10874,112 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     await_idle({work.id, queried.session_id})
     assert queried.turn_result["status"] == "completed"
+
+    # Read filtering cannot hide an effective replacement from the mutation boundary.
+    # An AI read of the original name must also never override an author's correction.
+    replacement = Enum.find(active, &(&1["name"] == "柳娘"))
+    {:ok, check_session} = NovelApplication.WorkSessionService.create(work.id)
+    call = fn name, ref, args -> %{name: name, id: ref, arguments: args} end
+    restore_text = "我撤回前面的否定，后院锁门的确实是阿禾。"
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "b48-restore-old" in ids and "b48-all" not in ids ->
+            invalid =
+              Enum.find(Observation.visible_observations(ir), &(&1.call_id == "b48-restore-old"))
+
+            assert invalid.status == "unavailable"
+            [call.("read_character_experiences", "b48-all", %{"chapter_ref" => "chapter:" <> id})]
+
+          "b48-replace-current" in ids ->
+            assert Enum.any?(
+                     Observation.usable_observations(ir),
+                     &(&1.call_id == "b48-replace-current" and
+                         &1.content["operation"] == "replace")
+                   )
+
+            []
+
+          "b48-protected" in ids ->
+            invalid =
+              Enum.find(Observation.visible_observations(ir), &(&1.call_id == "b48-protected"))
+
+            assert invalid.status == "unavailable"
+
+            [
+              call.("apply_author_attribution", "b48-replace-current", %{
+                "target_ref" => replacement["ref"],
+                "operation" => "replace",
+                "statement" => %{"quote" => restore_text},
+                "replacement_name" => "阿禾"
+              })
+            ]
+
+          "b48-check-chapter" in ids ->
+            [
+              call.("retract_ai_attribution", "b48-protected", %{
+                "target_ref" => replacement["ref"],
+                "chapter_observation_ref" => "observation:b48-check-chapter",
+                "correction" => "原文称呼是阿禾。"
+              })
+            ]
+
+          "b48-all" in ids ->
+            [call.("read_chapter", "b48-check-chapter", %{"chapter_id" => id})]
+
+          "b48-filter" in ids ->
+            observation =
+              Enum.find(Observation.usable_observations(ir), &(&1.call_id == "b48-filter"))
+
+            assert [%{"data" => filtered}] = observation.content["facts"]
+
+            assert [%{"ref" => ref, "author_operations" => []}] =
+                     filtered["rejected_attributions"]
+
+            assert ref == first["ref"]
+            refute Enum.any?(filtered["passages"], &(&1["ref"] == replacement["ref"]))
+
+            spec =
+              Enum.find(RequestIR.Tools.tool_specs(ir), &(&1.name == "apply_author_attribution"))
+
+            refute Map.has_key?(spec.input_schema["properties"], "author_content_source_ref")
+
+            [
+              call.("apply_author_attribution", "b48-restore-old", %{
+                "target_ref" => first["ref"],
+                "operation" => "restore",
+                "statement" => %{"quote" => restore_text}
+              })
+            ]
+
+          true ->
+            [
+              call.("read_character_experiences", "b48-filter", %{
+                "chapter_ref" => "chapter:" <> id,
+                "query" => "她锁门。"
+              })
+            ]
+        end
+
+      {:ok, %{content: if(calls == [], do: "按你这次的纠正确认为阿禾。", else: ""), tool_calls: calls}}
+    end)
+
+    {:ok, corrected_again} =
+      run_turn(%{work_id: work.id, session_id: check_session.id, text: restore_text})
+
+    await_idle({work.id, corrected_again.session_id})
+    assert corrected_again.turn_result["status"] == "completed"
+    assert {:ok, final_rows} = WorkArchiveService.character_passages(work.id)
+
+    assert Enum.sort(Enum.map(final_rows, &{&1["name"], &1["quote_ordinal"]})) == [
+             {"阿禾", 0},
+             {"阿禾", 1}
+           ]
+
+    assert {:ok, %{content: ^original}} = ReadingProjectionService.chapter_content(id, work.id)
   end
 
   test "讨论时读过原文，下一轮改稿仍须读取实际底稿并用本轮坐标", %{work: work} do

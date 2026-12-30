@@ -135,6 +135,22 @@ defmodule NovelDomain.CharacterPassage do
 
   def adjudicate(_, _), do: []
 
+  @doc "同一归属链的有效操作，与当前完整章的裁决结果一起计算，不能用搜索过滤结果授权。"
+  def author_operations(%{state: :active}, _), do: ~w(retract replace)
+
+  def author_operations(%{state: :rejected} = record, records) do
+    related_active? =
+      Enum.any?(records, fn other ->
+        other.state == :active and other.location == record.location and
+          other.passage["chapter_id"] == record.passage["chapter_id"] and
+          other.basis["name"] == record.basis["name"] and
+          other.passage["ref"] != record.passage["ref"]
+      end)
+
+    if(is_nil(record.basis["author_source"]), do: ["retract"], else: []) ++
+      if related_active?, do: [], else: ~w(replace restore)
+  end
+
   # 一次替换只有一个真实回执；读取时投影旧归属的否定和作者确认的新归属。
   # 两端都沿用原段和原语境，而非用新名字伪造正文中的名称出处。
   defp attribution_effects(

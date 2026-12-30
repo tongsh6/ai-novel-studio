@@ -12,7 +12,7 @@ defmodule NovelApplication.CharacterPassageTool do
       name: @tool,
       schema_version: @tool <> "/v1",
       description:
-        "按需整理已写正文里的人物经历。选 read_chapter 的真实言行段；若人物以代词或承接对白出现，可再选同一观察中已有姓名或称呼的依据段。由你结合中间语境判断实际所指；不能仅凭同名、邻近或猜测。语境不足不提交确定归属。应用保存真实原段和版本，不新建小传、不认定身份或别名、不能猜动机。已有同一处无需重复。归属有误用 correct_character_passage；人物和出处正确但独立 AI 概括失真时用 correct_character_passage_summary，不重复选段。",
+        "按需整理已写正文里的人物经历。选 read_chapter 的真实言行段；若人物以代词或承接对白出现，可再选同一观察中已有姓名或称呼的依据段。由你结合中间语境判断实际所指；不能仅凭同名、邻近或猜测。语境不足不提交确定归属。应用保存真实原段和版本，不新建小传、不认定身份或别名、不能猜动机。已有同一处无需重复。AI 误归用 retract_ai_attribution，作者纠正用 apply_author_attribution；人物和出处正确但独立 AI 概括失真时用 correct_character_passage_summary，不重复选段。",
       input_schema: %{
         "type" => "object",
         "additionalProperties" => false,

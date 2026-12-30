@@ -56,7 +56,8 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "read_character_experiences" => "查阅人物经历",
       "record_character_passage" => "整理人物经历",
       "correct_character_passage_summary" => "更正人物经历概括",
-      "correct_character_passage" => "纠正人物经历归属",
+      "retract_ai_attribution" => "撤下 AI 人物误归",
+      "apply_author_attribution" => "按作者纠正人物归属",
       "identify_author_decisions" => "核对作者取舍",
       "propose_verbatim_content" => "交付作者原文",
       "search_prose" => "检索正式正文"

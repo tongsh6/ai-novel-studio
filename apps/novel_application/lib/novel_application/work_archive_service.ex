@@ -341,10 +341,11 @@ defmodule NovelApplication.WorkArchiveService do
 
   def passage_snapshot(_, _, _), do: {:error, :invalid_archive_target}
 
-  defp passage_entries(records, nil), do: group_passages(records)
+  defp passage_entries(records, nil), do: group_passages(with_attribution_operations(records))
 
   defp passage_entries(records, query) when is_binary(query) do
     records
+    |> with_attribution_operations()
     |> Enum.filter(fn record ->
       fields =
         Map.take(record.passage, ~w(name source_name event quote anchor_quote author_correction))
@@ -353,6 +354,19 @@ defmodule NovelApplication.WorkArchiveService do
       Enum.any?(values, &(is_binary(&1) and String.contains?(&1, query)))
     end)
     |> group_passages()
+  end
+
+  defp with_attribution_operations(records) do
+    records
+    |> Enum.chunk_by(& &1.passage["chapter_id"])
+    |> Enum.flat_map(fn chapter ->
+      Enum.map(chapter, fn record ->
+        put_in(
+          record.passage["author_operations"],
+          NovelDomain.CharacterPassage.author_operations(record, chapter)
+        )
+      end)
+    end)
   end
 
   defp group_passages(records),
@@ -366,11 +380,13 @@ defmodule NovelApplication.WorkArchiveService do
     passage = first.passage
 
     fields =
-      ~w(ref name event event_source summary_editable quote anchor_quote quote_ordinal source_name)
+      ~w(ref name event event_source summary_editable quote anchor_quote quote_ordinal source_name author_operations)
 
     active =
-      for %{state: :active, passage: row} <- records,
-          do: Map.take(row, fields ++ ["author_correction"])
+      for %{state: :active, passage: row, basis: basis} <- records do
+        Map.take(row, fields ++ ["author_correction"])
+        |> Map.put("authority", if(basis["author_source"], do: "author", else: "agent"))
+      end
 
     rejected =
       for %{state: :rejected, passage: row, basis: basis} <- records do

@@ -319,22 +319,26 @@ defmodule NovelApplication.AuthorInput do
   end
 
   @doc "一次只取明确的一处原文。重复引文可按出现次序或实际字节范围消歧。"
+  def quote_schema do
+    %{
+      "type" => "object",
+      "properties" => %{
+        "quote" => %{"type" => "string", "minLength" => 1},
+        "occurrence" => %{
+          "type" => "integer",
+          "minimum" => 1,
+          "description" => "引文重复时选择第几次出现，从 1 开始，重叠也计入。"
+        }
+      },
+      "required" => ["quote"],
+      "additionalProperties" => false
+    }
+  end
+
   def excerpt_schema do
     %{
       "anyOf" => [
-        %{
-          "type" => "object",
-          "properties" => %{
-            "quote" => %{"type" => "string", "minLength" => 1},
-            "occurrence" => %{
-              "type" => "integer",
-              "minimum" => 1,
-              "description" => "引文重复时选择第几次出现，从 1 开始，重叠也计入。"
-            }
-          },
-          "required" => ["quote"],
-          "additionalProperties" => false
-        },
+        quote_schema(),
         %{
           "type" => "object",
           "properties" => %{"byte_range" => range_schema(0)},

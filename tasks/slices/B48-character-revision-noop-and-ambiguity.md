@@ -242,7 +242,7 @@ B29 主业务 done 不能重开，T2 也不能记 PASS。任何硬化都不能�
 
 ## 人物经历归属纠正的两个入口（2026-12-27）
 
-**todo，承接 [36 经历](../../docs/design/domain/36-character-experiences.md) 和 [14A、14B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#character-passage-instructions)。** 复用第 18、19 轮已验证的单处归属与原子改指。先对照当前合并入口和[09C 实际读回目标](VS-00G-fact-inventory-run.md#experience-implementation-scope)，再让 Application 分开提供仅能依据同版原文撤下 AI 误认的入口，以及凭本次作者原话撤下、恢复或改指的入口。原文称呼与作者所指分别保留。改指和恢复只对当前允许的记录开放。
+**doing，承接 [36 经历](../../docs/design/domain/36-character-experiences.md) 和 [14A、14B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#character-passage-instructions)。** 复用第 18、19 轮已验证的单处归属与原子改指。先对照当前合并入口和[09C 实际读回目标](VS-00G-fact-inventory-run.md#experience-implementation-scope)，再让 Application 分开提供仅能依据同版原文撤下 AI 误认的入口，以及凭本次作者原话撤下、恢复或改指的入口。原文称呼与作者所指分别保留。改指和恢复只对当前允许的记录开放。
 
 实窗走同名两人、同句两处、作者先否定再改指再改口。只处理后院那一处，前院原句不动。重开和后台迟到后核作者纠正仍有效、不能从旧项恢复双重归属。人物正确但概括错误回 VS-00G 的 14C。旧合并入口的证据不替代新分工验证。
 
@@ -256,3 +256,11 @@ B29 主业务 done 不能重开，T2 也不能记 PASS。任何硬化都不能�
 | [应用执行机制](../../docs/design/notes/2026-12-29-author-authorization-checks.md#principles) | 按指定位置和授权更新，保护其他位置和作者原文。 | 改指共同生效，旧后台结果不复活错误，重复提交可查真实结果。 |
 
 **[实窗验收](../../docs/engineering/scenario-acceptance.md)**　让作者先否定、再改指、再改口，查两人经历、同章原文和重整后的读回，确认只有目标位置发生变化。
+
+
+### 2026-12-30 · 14A / 14B 实现记录
+
+- 按 VS-00M 两个独立工具提供：`retract_ai_attribution` 仅用于有效 AI 归属、同版完整原言行及称呼依据；`apply_author_attribution` 绑定实际本次有效作者发言，唯一来源不填 ref，多条时只可从应用提供的真实 ref 中选择，按原话连续引文办理撤下、改指、恢复。14C 独立概括不变。合并工具、执行分派、活跃工具说明和显示名已退役，无兼容执行入口。
+- 延续原回执及单一归属投影，不增库表、作者取舍、人物身份或原文写入。09C 提供归属权威 `authority` 与当前允许的 `author_operations`，概括权威仍独立。拒绝旧记录恢复/再改指时核完整当前章的同源有效替代，不以筛选结果作授权（避免只搜旧 AI 概括时隐藏现行替代而复活两份归属）。
+- 实际请求/工具/库投影集成：AI 无当前原文先拒绝，读原言行后可撤错，独立原段不动；作者先否定、后台晚到、再改指；按旧概括搜索时旧项无可用动作，旧项恢复拒绝；AI 不可推翻作者裁定；作者再次明确改口选现行归属，原文完整、另一出处保留。沿用既有分页、同源、跨会话和原文测试。
+- 现役相关测试 29/29 通过（4 domain、25 application），严格编译、格式、编译依赖无环、架构、diff 检查通过。使用现有开发库 Sandbox 回滚验证，不申请/新建库，不新建工作树，不新增测试驱动。真实模型桌面验收尚未代签，等 G2/G3/B48 与 B105 CP2/CP3 相关研发合批集中验证。

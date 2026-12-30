@@ -40,7 +40,8 @@ defmodule NovelApplication.AgentTools do
   alias NovelApplication.{WorkDecisionBatch, WorkDecisionTool}
   @decision_tool NovelDomain.WorkDecision.tool()
   @passage_tool NovelDomain.CharacterPassage.tool()
-  @correction_tool NovelApplication.CharacterPassageCorrection.tool()
+  @retract_attribution_tool NovelApplication.CharacterPassageCorrection.retract_tool()
+  @author_attribution_tool NovelApplication.CharacterPassageCorrection.author_tool()
   @summary_correction_tool NovelApplication.CharacterPassageCorrection.summary_tool()
   @archive_version "read_archive/v16"
 
@@ -256,7 +257,8 @@ defmodule NovelApplication.AgentTools do
       },
       WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
-      NovelApplication.CharacterPassageCorrection.spec(),
+      NovelApplication.CharacterPassageCorrection.retract_spec(),
+      NovelApplication.CharacterPassageCorrection.author_spec(),
       NovelApplication.CharacterPassageCorrection.summary_spec(),
       AuthorContentTool.spec(),
       NovelApplication.QuestionInput.spec([], can_wait)
@@ -536,27 +538,40 @@ defmodule NovelApplication.AgentTools do
           :rejected ->
             error_result(
               call_id,
-              "这处已被作者纠正。用 correct_character_passage 办理明确归属纠正，不要重复选段或登记独立取舍。",
+              "这处已被作者纠正。用 apply_author_attribution 办理明确归属纠正，不要重复选段或登记独立取舍。",
               :passage_rejected
             )
 
           :invalid ->
             error_result(
               call_id,
-              "未整理此处。新增选段须从当前 read_chapter 选择原段和真实姓名依据。若是纠正已整理的一处归属，请读 read_character_experiences，再用 correct_character_passage；概括有误用 correct_character_passage_summary；作者明确指出另一人物时不要求正文含新称呼。",
+              "未整理此处。新增选段须从当前 read_chapter 选择原段和真实姓名依据。若是纠正已整理的一处归属，请读 read_character_experiences，再按来源使用 retract_ai_attribution 或 apply_author_attribution；概括有误用 correct_character_passage_summary；作者明确指出另一人物时不要求正文含新称呼。",
               :passage_unavailable
             )
         end
 
-      @correction_tool ->
-        case NovelApplication.CharacterPassageCorrection.correct(args, context, call_id) do
+      @retract_attribution_tool ->
+        case NovelApplication.CharacterPassageCorrection.retract_ai(args, context, call_id) do
           {:ok, observation} ->
             %{observation: observation, artifact: nil, question: nil}
 
           :invalid ->
             error_result(
               call_id,
-              "未纠正此处。先读最新 read_character_experiences，选择具体归属 ref。replace/restore 须引用本轮作者实际原话；replace 的 replacement_name 仅填写新人物称呼。已有有效替代时改口选择当前归属。",
+              "未撤下此处。只有有效 AI 误归且当前原文与称呼依据已核实才能撤下；作者归属用 apply_author_attribution。",
+              :passage_unavailable
+            )
+        end
+
+      @author_attribution_tool ->
+        case NovelApplication.CharacterPassageCorrection.apply_author(args, context, call_id) do
+          {:ok, observation} ->
+            %{observation: observation, artifact: nil, question: nil}
+
+          :invalid ->
+            error_result(
+              call_id,
+              "未纠正此处。先读最新 read_character_experiences，选择具体归属 ref。须引用本轮作者实际原话；replace 的 replacement_name 仅填写新人物称呼。已有有效替代时改口选择当前归属。",
               :passage_unavailable
             )
         end

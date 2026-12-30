@@ -39,7 +39,7 @@ defmodule NovelApplication.CharacterRead do
                "description" => "可选：原称、原句、概括或纠正文字中的一个词句，仅查已有整理。"
              }
            }, [],
-           "查本书已有的人物经历及言行出处。facts 按章列出有效 passages 和已撤下的 rejected_attributions。event_source 区分 AI 概括与作者原话，summary_editable 表明是否有独立可更正的 AI 概括。按章或整理文字查，不凭姓名认定正式身份、同章推定共同参与或以目录顺序代替故事先后。只有现有记录、不是全书覆盖；核实际动作、听闻、条件和进展时回读原章。归属有误用对应纠正工具，概括失真且仍可独立改动时用 correct_character_passage_summary。"}
+           "查本书已有的人物经历及言行出处。facts 按章列出有效 passages 和已撤下的 rejected_attributions。authority 区分归属裁决来自 AI 或作者，event_source 区分 AI 概括与作者原话，author_operations 表明该处当前允许的作者归属操作，summary_editable 表明是否有独立可更正的 AI 概括。按章或整理文字查，不凭姓名认定正式身份、同章推定共同参与或以目录顺序代替故事先后。只有现有记录、不是全书覆盖；核实际动作、听闻、条件和进展时回读原章。AI 误归用 retract_ai_attribution，作者纠正用 apply_author_attribution，概括失真且仍可独立改动时用 correct_character_passage_summary。"}
 
         @profile ->
           targets = targets(request)

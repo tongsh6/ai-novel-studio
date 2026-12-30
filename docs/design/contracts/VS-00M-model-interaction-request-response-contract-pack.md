@@ -1283,7 +1283,7 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 | `propose_world_setting` | 拆为 11、12 | 11 接 world_rule、style_rule、constraint，12 接 plot_fact、foreshadowing。长期规则、已经写出的事、将来可能回应的线索不能互相替代。 |
 | `identify_author_decisions` | 拆为 21A–21C、22A–22B，另补 22C | 分开新增、修订、撤回有效取舍与记录、撤下暂缓事项。只调整何时再谈归 22C，原问题仍未解决。只改眼前这稿通常不登记。 |
 | `record_character_passage` | 保留 13 | 按原文整理，不与作者纠正共用写入权限。 |
-| `correct_character_passage` | 保留 14 | 纠正既有关联，需要指定原归属及独立的更正依据。 |
+| `correct_character_passage` | 拆为 [14A](#retract-ai-attribution)、[14B](#apply-author-attribution) | 原合并入口退役；自纠与作者纠正分别核正文和原话，另以 [14C](#correct-character-passage-summary) 独立更正概括。 |
 | `register_author_content` | 按[第七组定稿](#delivery-tool-scope)保留 26 | 明确产生原文提案。模型选择要保留的内容，应用负责真实复制和来源核对。 |
 | `ask_author` | 分为 23A、23B | 普通创作选择与已有稿正式确认分开提供，复用统一作者问答。 |
 | `wait_for_author` | 等待交给应用 | 普通单题随问等答，多题核齐真实登记回执后沿 23A 接续。23B 沿已核原件顺序办理。原有义务完整承接后才收回独立等待入口。 |
@@ -3346,7 +3346,7 @@ M12 是作者要求拟定的终止条件，尚无货物交清的依据。只交�
 
 | 参数 | 类型与使用条件 | 发给模型的参数说明 |
 |---|---|---|
-| `target_ref` | 必填，已读且可自纠的有效归属引用 | 选 `read_character_experiences` 中认错人的那条有效记录的 `ref`。不要选人物、整章、正文段或已撤下的记录。 |
+| `target_ref` | 必填，已读且可自纠的有效归属引用 | 选 `read_character_experiences` 中认错人的那条有效记录（`authority=agent`）的 `ref`。不要选人物、整章、正文段或已撤下的记录。 |
 | `chapter_observation_ref` | 必填，正式读章结果引用 | 选当前同一章的 `read_chapter` 正文页。该页要同时包含原言行段和原称呼依据段，两者可以是同一段。 |
 | `correction` | 必填，非空文本 | 简要说明原文哪里表明这次归错了人。只写能核实的依据，不把自己的解释冒充作者原话。 |
 
@@ -3381,7 +3381,7 @@ M12 是作者要求拟定的终止条件，尚无货物交清的依据。只交�
 | 参数 | 类型与使用条件 | 发给模型的参数说明 |
 |---|---|---|
 | `target_ref` | 必填，已读的具体归属引用 | 从 `read_character_experiences` 选择这处归属的 `ref`。有效归属看 `passages`，已撤下归属看 `rejected_attributions`。已有有效替代时不要从旧记录另起一条。 |
-| `operation` | 必填，按目标状态提供有效枚举 | `retract` 只撤下所选归属。`replace` 按作者明确指出的人改指。`restore` 在作者明确撤回先前的否定时恢复所选原归属。 |
+| `operation` | 必填，按目标状态提供有效枚举 | 从该记录的 `author_operations` 选择实际允许的动作。`retract` 只撤下所选归属。`replace` 按作者明确指出的人改指。`restore` 在作者明确撤回先前的否定时恢复所选原归属。 |
 | `author_content_source_ref` | 有多条合格来源可选时必填，唯一来源已明示绑定时省略 | 选作者在本次委托中亲自作出这项纠正的发言。历史讨论或别人的转述不能代替。 |
 | `statement` | 必填对象 | 选择足以说明这一处纠正的连续作者原话，保留否定、条件、地点及所指范围。 |
 | `statement.quote` | 必填，非空原文 | 从所选作者发言中原样摘取，不改写。改指时包含新称呼和能说明纠正意图的上下文。 |
