@@ -429,7 +429,12 @@ defmodule NovelApplication.AgentTools do
           {:incomplete_decision_batch, "同批取舍参数有误，尚未登记。请核对后一起重提。", []}
 
         {:error, issues} ->
-          {:invalid_tool_arguments, "未执行。请按本次工具声明修正参数，数组下标从零开始。", issues}
+          message =
+            if call.name == "propose_prose",
+              do: ProseInput.argument_feedback(issues),
+              else: "未执行。请按本次工具声明修正参数，数组下标从零开始。"
+
+          {:invalid_tool_arguments, message, issues}
       end
 
     error_result(call.call_id, message, code)

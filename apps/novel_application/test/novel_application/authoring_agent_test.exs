@@ -2488,9 +2488,37 @@ defmodule NovelApplication.AuthoringAgentTest do
       cond do
         "read-b" in ids ->
           assert context =~ "最新作者发言后已读全同版原文"
+          assert prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+          refute "create" in prose.input_schema["properties"]["mode"]["enum"]
+
+          [page] =
+            Enum.filter(RequestIR.Observation.usable_observations(ir), &(&1.call_id == "read-b"))
+
+          hash = page.content["base_hash"]
+
+          args = %{
+            "mode" => "replace_candidate",
+            "candidate_ref" => b,
+            "candidate_base_hash" => hash,
+            "body" => "改好的一稿。",
+            "used_materials" => [],
+            "purpose" => "deliver",
+            "request_confirmation" => false
+          }
+
+          allowed = %{name: "propose_prose", call_id: "check-bound", arguments: args}
+          assert NovelApplication.AgentTools.rejected_calls(ir, [allowed]) == %{}
+          wrong = put_in(allowed.arguments["candidate_ref"], a)
+
+          assert Map.has_key?(
+                   NovelApplication.AgentTools.rejected_calls(ir, [wrong]),
+                   "check-bound"
+                 )
+
           {:ok, %{content: "乙稿比较好。", tool_calls: []}}
 
         "read-a" in ids ->
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
           refute context =~ "同版原文已实际读全"
           assert context =~ "尚未供给所指稿的完整原件"
 
@@ -2515,6 +2543,148 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, _} =
              run_turn(%{work_id: work.id, text: "我想沿第二稿写，先看看第一稿的收尾。", material: material})
+  end
+
+  test "不同稿件完整与局部阅读的可改操作绑定实际版本和片段", %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.Contracts.ToolArgumentSchema
+
+    long = String.duplicate("她望向窗外。\n", 1400)
+    short = "她收了伞。\n他站在门口。"
+
+    {_, a} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(initial_prose_fixture(work.id, "船票", long), :source_tool_result_ref, "call:long")
+      )
+
+    {_, b} =
+      NovelPersistence.DataCase.propose_fixture(
+        work.id,
+        Map.put(
+          initial_prose_fixture(work.id, "船票", short),
+          :source_tool_result_ref,
+          "call:short"
+        )
+      )
+
+    a_ref = "artifact:" <> a["target_ref"]
+    b_ref = "artifact:" <> b["target_ref"]
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "rewrite-b" in ids ->
+          assert Enum.any?(
+                   SessionHistory.proposal_receipts(ir),
+                   &(&1.content["status"] == "delivered")
+                 )
+
+          {:ok, %{content: "乙稿重写好了。", tool_calls: []}}
+
+        "partial-a" in ids and "complete-b" in ids ->
+          [apage] =
+            Enum.filter(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "partial-a")
+            )
+
+          [bpage] =
+            Enum.filter(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "complete-b")
+            )
+
+          assert is_integer(apage.next_offset)
+          assert is_nil(bpage.next_offset)
+          ahash = apage.content["base_hash"]
+          bhash = bpage.content["base_hash"]
+          a_segments = for %{"kind" => "text", "ref" => ref} <- apage.content["segments"], do: ref
+          b_segments = for %{"kind" => "text", "ref" => ref} <- bpage.content["segments"], do: ref
+          [a_only | _] = a_segments -- b_segments
+          spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+
+          common = %{
+            "used_materials" => [],
+            "purpose" => "deliver",
+            "request_confirmation" => false
+          }
+
+          rewrite =
+            Map.merge(common, %{
+              "mode" => "replace_candidate",
+              "candidate_ref" => b_ref,
+              "candidate_base_hash" => bhash,
+              "body" => "她把伞递给妹妹。"
+            })
+
+          local =
+            Map.merge(common, %{
+              "mode" => "revise_candidate_segments",
+              "candidate_ref" => a_ref,
+              "candidate_base_hash" => ahash,
+              "items" => [
+                %{
+                  "operation" => "replace_text",
+                  "target_segment_refs" => [a_only],
+                  "body" => "她回头。"
+                }
+              ]
+            })
+
+          valid = fn args ->
+            ToolArgumentSchema.validate(%{name: "propose_prose", arguments: args}, [spec])
+          end
+
+          assert :ok = valid.(rewrite)
+          assert :ok = valid.(local)
+
+          assert {:error, _} =
+                   valid.(
+                     Map.merge(rewrite, %{
+                       "candidate_ref" => a_ref,
+                       "candidate_base_hash" => ahash
+                     })
+                   )
+
+          assert {:error, _} = valid.(Map.put(rewrite, "candidate_base_hash", ahash))
+
+          assert {:error, _} =
+                   valid.(
+                     Map.merge(local, %{"candidate_ref" => b_ref, "candidate_base_hash" => bhash})
+                   )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{name: "propose_prose", id: "rewrite-b", arguments: rewrite}]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "read_delivery", id: "partial-a", arguments: %{"candidate_ref" => a_ref}},
+               %{name: "read_delivery", id: "complete-b", arguments: %{"candidate_ref" => b_ref}}
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, finished} = run_turn(%{work_id: work.id, text: "甲稿先留着，乙稿重新写一个短些的结尾。"})
+    assert finished.turn_result["status"] == "completed"
+    deliveries = NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries
+
+    assert Enum.find(deliveries, &(&1["artifact_id"] == a["target_ref"]))["payload"]["body"] ==
+             long
+
+    assert Enum.any?(
+             deliveries,
+             &(&1["payload"]["body"] == "她把伞递给妹妹。" and
+                 &1["revision_source"]["artifact_ref"] == b_ref)
+           )
   end
 
   defp manuscript_contexts(ir) do
@@ -3164,11 +3334,12 @@ defmodule NovelApplication.AuthoringAgentTest do
           call.("position-before", "read_archive", %{"facet" => "structure"})
 
         "position-before" ->
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
           call.("premature", "propose_prose", initial_prose_args(work.id, "错位", continuation))
 
         "premature" ->
           assert last.status == "unavailable"
-          assert last.content["error_code"] == "wrong_review_base"
+          assert last.content["error_code"] == "tool_not_offered"
           assert ReadingProjectionService.chapter_directory(work.id) == []
 
           call.("accept-original", "apply_author_answer", %{
@@ -3355,10 +3526,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "wrong" ->
           assert last.status == "unavailable"
-          assert last.content["error_code"] == "stale_candidate_base"
+          assert last.content["error_code"] == "invalid_tool_arguments"
+          assert last.content["summary"] =~ "身份与版本不在本次合法组合"
 
-          assert last.content["summary"] ==
-                   "未能核实所指候选正文版本。请重新读取 read_delivery，核对作者所指底稿及实际版本后再提交。"
+          assert Enum.any?(last.content["errors"], fn issue ->
+                   issue["path"] == ["candidate_base_hash"] and issue["rule"] == "enum" and
+                     hash in issue["expected"]
+                 end)
 
           assert [] == SessionHistory.proposal_receipts(ir)
 

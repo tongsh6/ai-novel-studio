@@ -67,12 +67,12 @@ defmodule NovelApplication.ProseInput do
     do: ProseCreation.target_fields() ++ [{"chapter_seq", ~w(chapter_seq chapter_title)}]
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil)
-  def supply(_, _, _, _, %{"stale" => true}), do: []
+  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil, review \\ nil)
+  def supply(_, _, _, _, %{"stale" => true}, _), do: []
 
-  def supply(request, receipts, can_confirm, drafts, target) do
+  def supply(request, receipts, can_confirm, drafts, target, review) do
     selected = selected_chapter(target)
-    {kinds, _} = position_basis(request, receipts, selected)
+    {kinds, chapters} = position_basis(request, receipts, selected)
     prospective = if is_map(target), do: target["chapter_target"]
 
     kinds =
@@ -80,40 +80,132 @@ defmodule NovelApplication.ProseInput do
         do: Enum.filter(kinds, &(&1 in [prospective["kind"], "chapter_seq"])),
         else: kinds
 
-    targets = Enum.filter(target_fields(), fn {kind, _} -> kind in kinds end)
-    edits = revision_modes(Observation.current_turn_observations(request), selected)
+    context = %{
+      material_reference: review,
+      actual_request: request,
+      work_id: request.run[:work_id],
+      session_id: request.run[:session_id]
+    }
+
+    targets =
+      if NovelApplication.DraftDiscussion.check_base(context, %{"mode" => "create"}) == :ok,
+        do: Enum.filter(target_fields(), fn {kind, _} -> kind in kinds end),
+        else: []
+
+    observations = Observation.current_turn_observations(request)
+    edits = revision_options(observations, selected, review)
 
     edits =
       if is_map(prospective),
         do:
           Enum.filter(
             edits,
-            &(&1 in ~w(revise_candidate_segments replace_candidate retitle_candidate))
+            &(&1.mode in ~w(revise_candidate_segments replace_candidate retitle_candidate))
           ),
         else: edits
 
     modes =
       Enum.filter(@mode_fields, fn
         {"create", _, _} -> targets != []
-        {mode, _, _} -> mode in edits
+        {mode, _, _} -> Enum.any?(edits, &(&1.mode == mode))
       end)
 
-    if modes == [] and drafts == [], do: [], else: [proposal(modes, targets, can_confirm, drafts)]
+    if modes == [] and drafts == [] do
+      []
+    else
+      options = edits ++ draft_options(observations, drafts)
+
+      [
+        proposal(modes, targets, can_confirm, drafts)
+        |> restrict_options(options)
+        |> restrict_creation_targets(chapters, receipts, request.run[:session_id])
+      ]
+    end
+  end
+
+  # Only positions that require an actual prior read/receipt are enumeration
+  # bound. Explicit chapter ordinals remain application-resolved selectors.
+  defp restrict_creation_targets(
+         %{input_schema: %{"properties" => %{"target" => _}}} = spec,
+         chapters,
+         receipts,
+         session
+       ) do
+    chapters = Enum.uniq_by(chapters, &{&1["chapter_id"], &1["base_hash"]})
+
+    slots =
+      for r <- receipts,
+          r.source_session_id == session,
+          r.content["artifact_type"] == "structure",
+          %{"slot_ref" => slot} <- r.content["reserved_chapters"] || [],
+          do: slot
+
+    update_in(spec.input_schema["properties"]["target"]["anyOf"], fn variants ->
+      Enum.flat_map(variants, fn variant ->
+        [kind] = variant["properties"]["kind"]["enum"]
+
+        case kind do
+          "empty_chapter" ->
+            for %{"reachable" => true, "scene_positions" => [], "owner_path" => [_ | _]} = ch <-
+                  chapters,
+                do: bind_chapter_target(variant, ch)
+
+          "existing_scene" ->
+            for %{"reachable" => true, "empty_scene_refs" => [_ | _] = refs} = ch <- chapters do
+              variant
+              |> bind_chapter_target(ch)
+              |> put_in(["properties", "scene_ref"], enum(refs))
+            end
+
+          "reserved_chapter" ->
+            if slots == [],
+              do: [],
+              else: [put_in(variant, ["properties", "slot_ref"], enum(slots))]
+
+          _ ->
+            [variant]
+        end
+      end)
+    end)
+  end
+
+  defp restrict_creation_targets(spec, _, _, _), do: spec
+
+  defp bind_chapter_target(variant, ch) do
+    variant
+    |> put_in(["properties", "chapter_ref"], enum(["chapter:" <> ch["chapter_id"]]))
+    |> put_in(["properties", "base_hash"], enum([ch["base_hash"]]))
   end
 
   @doc "原文登记使用与正文创作相同的实际位置、章版本与操作范围，不因作者提供文字绕开。"
-  def supply_literal(spec, request, receipts, target) do
-    props =
-      case supply(request, receipts, false, [], target) do
-        [prose] -> prose.input_schema["properties"]
+  def supply_literal(spec, ordinary_prose) do
+    prose =
+      case ordinary_prose do
+        [tool] -> tool.input_schema
         [] -> %{}
       end
 
-    literal_modes =
-      Enum.filter(
-        get_in(props, ["mode", "enum"]) || [],
-        &(&1 in ~w(create append replace_scope replace_segments))
-      )
+    # Raw author registration has the same routing qualifications, but text is
+    # filled by the application. It never gains multi-body or candidate editing.
+    routes =
+      for variant <- prose["anyOf"] || [],
+          [mode] <- [get_in(variant, ["properties", "mode", "enum"])],
+          mode in ~w(create append replace_scope replace_segments),
+          "scene_replacements" not in variant["required"] do
+        required =
+          Enum.filter(variant["required"], &(&1 in ~w(mode target chapter_id base_hash items)))
+
+        fields = Map.take(variant["properties"], required)
+
+        fields =
+          if mode == "create",
+            do: Map.put(fields, "target", prose["properties"]["target"]),
+            else: fields
+
+        object(fields, required)
+      end
+
+    literal_modes = routes |> Enum.map(&hd(&1["properties"]["mode"]["enum"])) |> Enum.uniq()
 
     schema = spec.input_schema
 
@@ -123,16 +215,22 @@ defmodule NovelApplication.ProseInput do
           if literal_modes == [] do
             []
           else
-            path = ["properties", "payload", "properties"]
-            routing = get_in(branch, path)
-            routing = put_in(routing, ["mode", "enum"], literal_modes)
+            path = ["properties", "payload"]
+            payload = get_in(branch, path)
+            routing = put_in(payload["properties"], ["mode", "enum"], literal_modes)
 
             routing =
               if "create" in literal_modes,
-                do: Map.put(routing, "target", props["target"]),
+                do: Map.put(routing, "target", prose["properties"]["target"]),
                 else: Map.delete(routing, "target")
 
-            [put_in(branch, path, routing)]
+            [
+              put_in(
+                branch,
+                path,
+                Map.merge(payload, %{"properties" => routing, "anyOf" => routes})
+              )
+            ]
           end
         else
           [branch]
@@ -225,7 +323,7 @@ defmodule NovelApplication.ProseInput do
   defp selected_chapter(_), do: nil
 
   # 本章追加要有末页，整稿替换要读全同一版，局部修订只绑定实际读过的段落。
-  defp revision_modes(observations, selected) do
+  defp revision_options(observations, selected, review) do
     pages =
       for %{
             status: status,
@@ -237,34 +335,147 @@ defmodule NovelApplication.ProseInput do
           c["mode"] != "format_only" and is_nil(c["draft_ref"]),
           tool == "read_chapter" or
             (c["decision_state"] == "pending" and Observation.source_version(obs) == hash),
+          review_allows?(review, c),
           do: c
 
     pages
     |> Enum.group_by(
       &{&1["tool"], &1["chapter_id"] || &1["candidate_ref"], &1["base_hash"], &1["total_chars"]}
     )
-    |> Enum.flat_map(fn {{tool, _, _, total}, group} ->
+    |> Enum.flat_map(fn {{tool, ref, hash, total}, group} ->
       full = complete?(group, total)
+      segments = Enum.flat_map(group, & &1["segments"]) |> Enum.uniq_by(& &1["ref"])
+      item_scope = segment_scope(segments)
 
       case tool do
         "read_delivery" ->
-          modes =
-            if full,
-              do: ~w(revise_candidate_segments replace_candidate),
-              else: ["revise_candidate_segments"]
+          base = %{"candidate_ref" => enum([ref]), "candidate_base_hash" => enum([hash])}
 
-          if Enum.any?(group, &is_binary(&1["editable_chapter_title"])),
-            do: ["retitle_candidate" | modes],
-            else: modes
+          [option("revise_candidate_segments", Map.put(base, "items", item_scope))] ++
+            if(full, do: [option("replace_candidate", base)], else: []) ++
+            if(Enum.any?(group, &is_binary(&1["editable_chapter_title"])),
+              do: [option("retitle_candidate", base)],
+              else: []
+            )
 
         "read_chapter" ->
-          ["replace_segments"] ++
-            if(Enum.any?(group, &is_nil(&1["next_offset"])), do: ["append"], else: []) ++
-            if(full, do: ["replace_scope"], else: []) ++
-            if full and Enum.any?(group, &is_list(&1["formatting_boundaries"])),
-              do: ["format_only"],
+          base = %{"chapter_id" => enum([ref]), "base_hash" => enum([hash])}
+          sections = hd(group)["prose_sections"] || []
+
+          boundaries =
+            for page <- group, b <- page["formatting_boundaries"] || [], do: b["boundary_id"]
+
+          [option("replace_segments", Map.put(base, "items", item_scope))] ++
+            if(Enum.any?(group, &is_nil(&1["next_offset"])),
+              do: [option("append", base)],
               else: []
+            ) ++
+            whole_scope_options(full, sections, base) ++
+            if(full and boundaries != [],
+              do: [
+                option(
+                  "format_only",
+                  Map.put(base, "line_break_changes", %{
+                    "items" => %{"properties" => %{"boundary_id" => enum(boundaries)}}
+                  })
+                )
+              ],
+              else: []
+            )
       end
+    end)
+  end
+
+  # A real submitted reference narrows ordinary revisions; a reference read alone does not select a draft.
+  defp review_allows?(nil, _), do: true
+
+  defp review_allows?(
+         %{"read_only" => false, "selection" => nil, "candidate_ref" => ref, "version" => hash},
+         c
+       ),
+       do: c["tool"] == "read_delivery" and c["candidate_ref"] == ref and c["base_hash"] == hash
+
+  defp review_allows?(_, _), do: false
+
+  defp option(mode, fields, form \\ nil), do: %{mode: mode, fields: fields, form: form}
+
+  defp enum(values), do: %{"enum" => Enum.uniq(values)}
+
+  defp segment_scope(segments) do
+    all = Enum.map(segments, & &1["ref"])
+    text = for %{"kind" => "text", "ref" => ref} <- segments, do: ref
+
+    variants =
+      for {operation, refs} <- [{"replace_text", text}, {"replace_range", all}], refs != [] do
+        %{
+          "properties" => %{
+            "operation" => enum([operation]),
+            "target_segment_refs" => %{"items" => enum(refs)}
+          }
+        }
+      end
+
+    %{"items" => %{"anyOf" => variants}}
+  end
+
+  defp whole_scope_options(true, [_], base), do: [option("replace_scope", base, "body")]
+
+  defp whole_scope_options(true, [_, _ | _] = sections, base) do
+    refs = Enum.map(sections, & &1["scene_ref"])
+
+    scope = %{
+      "minItems" => length(refs),
+      "maxItems" => length(refs),
+      "items" => %{"properties" => %{"scene_ref" => enum(refs)}}
+    }
+
+    [option("replace_scope", Map.put(base, "scene_replacements", scope), "scene_replacements")]
+  end
+
+  defp whole_scope_options(_, _, _), do: []
+
+  defp draft_options(observations, drafts) do
+    for ref <- drafts do
+      segments =
+        for obs <- observations,
+            Observation.usable?(obs),
+            obs.content["draft_ref"] == ref,
+            is_list(obs.content["segments"]),
+            segment <- obs.content["segments"],
+            do: segment
+
+      fields = %{"draft_ref" => enum([ref])}
+
+      option(
+        "reuse_draft",
+        if(segments == [], do: fields, else: Map.put(fields, "items", segment_scope(segments)))
+      )
+    end
+  end
+
+  # The existing mode branches are the contract, not a parallel capability list.
+  # Pair exact identity, version and available ranges in the same branch.
+  defp restrict_options(spec, options) do
+    update_in(spec.input_schema["anyOf"], fn variants ->
+      Enum.flat_map(variants, fn variant ->
+        [mode] = variant["properties"]["mode"]["enum"]
+
+        if mode == "create" do
+          [variant]
+        else
+          for %{mode: ^mode, fields: fields, form: form} <- options,
+              is_nil(form) or form in variant["required"] do
+            update_in(variant["properties"], fn props ->
+              props =
+                if mode == "reuse_draft" and not Map.has_key?(fields, "items"),
+                  do: Map.delete(props, "items"),
+                  else: props
+
+              Map.merge(props, fields)
+            end)
+          end
+        end
+      end)
     end)
   end
 
@@ -454,7 +665,7 @@ defmodule NovelApplication.ProseInput do
     %{
       name: "propose_prose",
       requires: :prose_target,
-      schema_version: "propose_prose/v17",
+      schema_version: "propose_prose/v18",
       description:
         "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，可用 target.kind=chapter_seq 表达明确章序，或按真实相邻位置表达；应用核定位置，不要求读全底层目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
@@ -518,7 +729,29 @@ defmodule NovelApplication.ProseInput do
     end
   end
 
-  @target_help "本次未交稿，尚缺正文目标依据。写新章使用 create，按明确章序或实际相邻位置定位；位置不确定可先查 chapters。改已交草稿先用 read_delivery 读原件，改正式章先用 read_chapter。按补读后实际提供的操作继续。"
+  @target_help "本次未交稿，未提供该正文操作。沿当前作者所指目标继续；改已交草稿用 read_delivery 读实际版本，改正式章用 read_chapter。只有确实要独立新写且具备实际条件时才使用 create，不以另起一稿绕开原目标。"
+
+  @doc "Explain which qualification was absent from the actual offered schema, not that a source necessarily changed."
+  def argument_feedback(issues) do
+    cond do
+      Enum.any?(
+        issues,
+        &(&1["path"] in [["candidate_ref"], ["candidate_base_hash"]] and &1["rule"] == "enum")
+      ) ->
+        "未执行。交付稿身份与版本不在本次合法组合内。按作者所指原件用 read_delivery 核对，不改投其他稿。"
+
+      Enum.any?(issues, &(&1["path"] in [["chapter_id"], ["base_hash"]] and &1["rule"] == "enum")) ->
+        "未执行。正式章及版本不在本次合法组合内。按拟写目标用 read_chapter 核对，不改投参考章。"
+
+      Enum.any?(issues, fn issue ->
+        "target_segment_refs" in issue["path"] or "boundary_id" in issue["path"]
+      end) ->
+        "未执行。核对所指版本中实际读过的片段或换行位置；只补需要的原文范围。"
+
+      true ->
+        "未执行。请按本次工具声明修正参数，数组下标从零开始。"
+    end
+  end
 
   @doc "只有原章写作缺底稿时才指向该章。未采纳稿和内部试稿有各自的读取入口。"
   def target_help(_, _, %{"stale" => true}),

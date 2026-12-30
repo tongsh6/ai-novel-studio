@@ -804,6 +804,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     for mode <- ["append", "replace_scope"] do
       edit = Map.merge(common, %{"mode" => mode, "chapter_id" => empty.id, "base_hash" => hash})
+
+      assert {:error, issues} =
+               NovelCommon.Contracts.ToolArgumentSchema.validate(
+                 %{name: "propose_prose", arguments: edit},
+                 [spec]
+               )
+
+      assert Enum.any?(issues, &(&1["path"] in [["chapter_id"], ["base_hash"]]))
       rejected = propose(work, session, "propose_prose", edit, request)
       assert is_nil(rejected.artifact)
       assert rejected.observation.content["error_code"] == "prose_creation_required"
@@ -825,6 +833,19 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert is_nil(propose(work, session, "propose_prose", args, unread).artifact)
 
     stale = put_in(args, ["target", "base_hash"], "stale")
+
+    assert {:error, _} =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{name: "propose_prose", arguments: stale},
+               [spec]
+             )
+
+    assert :ok =
+             NovelCommon.Contracts.ToolArgumentSchema.validate(
+               %{name: "propose_prose", arguments: args},
+               [spec]
+             )
+
     assert is_nil(propose(work, session, "propose_prose", stale, request).artifact)
 
     result = propose(work, session, "propose_prose", args, request)

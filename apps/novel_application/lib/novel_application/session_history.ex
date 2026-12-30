@@ -211,6 +211,22 @@ defmodule NovelApplication.SessionHistory do
 
     resolved = decision_refs(RequestIR.supplied_messages(request))
 
+    ordinary_prose =
+      case Enum.find(request.tools, &match?(%{requires: :prose_target}, &1)) do
+        nil ->
+          []
+
+        spec ->
+          NovelApplication.ProseInput.supply(
+            request,
+            receipts,
+            offers_wait?(spec),
+            internal,
+            target,
+            manuscript[:material]
+          )
+      end
+
     tools =
       Enum.flat_map(request.tools, fn
         %{name: "read_author_decisions"} ->
@@ -231,16 +247,14 @@ defmodule NovelApplication.SessionHistory do
         %{name: "wait_for_author"} = spec ->
           NovelApplication.QuestionWait.supply(spec, request)
 
-        %{requires: :prose_target} = spec ->
-          request
-          |> NovelApplication.ProseInput.supply(receipts, offers_wait?(spec), internal, target)
-          |> Enum.map(&offer_prose(&1, request))
+        %{requires: :prose_target} ->
+          Enum.map(ordinary_prose, &offer_prose(&1, request))
 
         %{name: "propose_prose"} = spec ->
           [offer_prose(spec, request)]
 
         %{name: "register_author_content"} = spec ->
-          [NovelApplication.ProseInput.supply_literal(spec, request, receipts, target)]
+          [NovelApplication.ProseInput.supply_literal(spec, ordinary_prose)]
 
         %{name: "prepare_chapter_work"} = spec ->
           NovelApplication.ProseInput.supply_working(spec, request, receipts, target)
