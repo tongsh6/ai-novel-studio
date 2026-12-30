@@ -1424,10 +1424,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            ] = exchanges
   end
 
-  test "executes native read_archive & propose_prose loop while enforcing tentative-first gate",
-       %{
-         work: work
-       } do
+  test "同书实际取材后直接起稿，未正式采用前不写入章节", %{work: work} do
     {:ok, other_work} = WorkService.create(%{title: "隔壁作品"})
 
     {:ok, _} =
@@ -1464,12 +1461,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{id: "call-read-1", name: "read_archive", arguments: %{"facet" => "characters"}},
-               %{
-                 id: "call-read-structure",
-                 name: "read_archive",
-                 arguments: %{"facet" => "structure"}
-               }
+               %{id: "call-read-1", name: "read_archive", arguments: %{"facet" => "characters"}}
              ]
            }}
 
@@ -1479,8 +1471,16 @@ defmodule NovelApplication.AuthoringAgentTest do
           spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
           props = spec.input_schema["properties"]
           assert props["mode"]["enum"] == ["create"]
-          assert [opening] = props["target"]["anyOf"]
-          assert opening["properties"]["kind"]["enum"] == ["opening"]
+          kinds = Enum.flat_map(props["target"]["anyOf"], & &1["properties"]["kind"]["enum"])
+          assert "opening" in kinds
+          assert "chapter_seq" in kinds
+          refute "empty_chapter" in kinds
+
+          refute Enum.any?(
+                   NovelCommon.RequestIR.Observation.usable_observations(ir),
+                   &(&1.content["facet"] == "structure")
+                 )
+
           refute Map.has_key?(props, "chapter_id")
 
           refute encoded =~ "他作机密人物"
@@ -1514,7 +1514,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            }}
 
         _ ->
-          {:ok, %{content: "已为你起草第一章候选正文，请决定是否采纳。", tool_calls: []}}
+          {:ok, %{content: "第一章的开头写好了，请看看。", tool_calls: []}}
       end
     end)
 
@@ -3286,52 +3286,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     for %{role: "scope_update", blocks: blocks} <- ir.messages,
         %{content: %{"current_manuscript_text" => text}} <- blocks,
         do: text
-  end
-
-  test "未取得章位时，主 Agent 能按拒绝回执自行补读再交稿，不要求作者处理工具权限", %{work: work} do
-    alias NovelCommon.RequestIR
-
-    args = initial_prose_args(work.id, "雨脚", "雨从檐角落下来。")
-
-    call = fn id, name, input ->
-      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: input}]}}
-    end
-
-    Stub.set_handler(fn ir ->
-      last = List.last(RequestIR.Observation.visible_observations(ir))
-
-      case last && last.call_id do
-        nil ->
-          call.("early", "propose_prose", args)
-
-        "early" ->
-          assert last.content["error_code"] == "tool_not_offered"
-          assert last.content["summary"] =~ "read_archive(facet=structure)"
-          assert SessionHistory.proposal_receipts(ir) == []
-          call.("directory", "read_archive", %{"facet" => "structure"})
-
-        "directory" ->
-          call.("retry", "propose_prose", args)
-
-        "retry" ->
-          assert last.status == "ok", inspect(last.content)
-          assert last.content["summary"] =~ "read_delivery"
-          assert [%{content: %{"artifact_id" => _}}] = SessionHistory.proposal_receipts(ir)
-          {:ok, %{content: "请读这一稿。", tool_calls: []}}
-      end
-    end)
-
-    assert {:ok, res} = run_turn(%{work_id: work.id, text: "给我看一稿开头。"})
-    assert res.turn_result["status"] == "completed"
-
-    assert [draft] =
-             Enum.filter(
-               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
-               & &1["pending"]
-             )
-
-    assert draft["payload"]["body"] == args["body"]
-    assert [] == ReadingProjectionService.chapter_directory(work.id)
   end
 
   test "三类提案共用实际取材，只补交付选择时保留原稿与材料", %{work: work} do

@@ -547,79 +547,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute direction.(changed)["text"] =~ later
   end
 
-  test "未提供交稿时只指向本轮仍有效的拟写章，补读前不受理原稿", %{work: work, session: session} do
-    seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
-    [first, second] = toc_chapters(work)
-
-    choose = fn chapter ->
-      {"read_archive",
-       %{
-         "facet" => "chapters",
-         "target_ref" => "chapter:" <> chapter.id,
-         "for_operation" => "propose_prose"
-       }}
-    end
-
-    request = read_request(work, session, [choose.(first), choose.(second)])
-
-    call = %{
-      name: "propose_prose",
-      call_id: "early",
-      arguments: %{"mode" => "create", "purpose" => "draft"}
-    }
-
-    # 两章都未读，只能从有效拟写位置恢复，不能从失败参数或浏览历史推断。
-    reject = fn request, call, permitted ->
-      target = NovelApplication.SessionHistory.supplied_creation_target(request, request)
-      assert NovelApplication.ProseInput.supply(request, [], true, [], target) == []
-      tools = Enum.reject(request.tools, &(&1.name == "propose_prose"))
-
-      %{"early" => result} =
-        AgentTools.rejected_calls(%{request | tools: tools}, [call], permitted)
-
-      assert is_nil(result.artifact)
-
-      assert %{
-               status: "unavailable",
-               source_refs: [],
-               content: %{"error_code" => "tool_not_offered"}
-             } =
-               result.observation
-
-      result.observation.content
-    end
-
-    id = second.id
-
-    # 工具未声明时，失败调用可能连 mode 都没有。以本次生效的章位为准。
-    for args <- [call.arguments, %{"target_ref" => "chapter:" <> first.id}] do
-      assert %{
-               "chapter_source" => %{
-                 "tool" => "read_chapter",
-                 "arguments" => %{"chapter_id" => ^id}
-               }
-             } = reject.(request, %{call | arguments: args}, :all)
-    end
-
-    candidate = %{call | arguments: %{"mode" => "replace_candidate"}}
-    steered = put_in(request.run.goal["version"], 2)
-
-    browse =
-      read_request(work, session, [
-        {"read_archive", %{"facet" => "chapters", "target_ref" => "chapter:" <> id}}
-      ])
-
-    refute reject.(request, call, ["read_chapter"])["chapter_source"]
-    refute reject.(request, candidate, :all)["chapter_source"]
-
-    refute reject.(request, %{call | arguments: %{"candidate_ref" => "artifact:draft"}}, :all)[
-             "chapter_source"
-           ]
-
-    refute reject.(steered, call, :all)["chapter_source"]
-    refute reject.(browse, call, :all)["chapter_source"]
-  end
-
   test "已定拟写位置后，另一章的有效底稿不能交稿，同批选章也不能提前授权", %{
     work: work,
     session: session
@@ -634,6 +561,30 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "target_ref" => second_ref,
       "for_operation" => "propose_prose"
     }
+
+    # 章序可直接交由应用核定，但选择已有章不等于读过其底稿。
+    unread = read_request(work, session, [{"read_archive", select}])
+
+    early =
+      propose(
+        work,
+        session,
+        "propose_prose",
+        %{
+          "mode" => "create",
+          "purpose" => "deliver",
+          "request_confirmation" => false,
+          "target" => %{"kind" => "chapter_seq", "chapter_seq" => 2, "chapter_title" => "账簿"},
+          "body" => "橹声停了。",
+          "used_materials" => []
+        },
+        unread
+      )
+
+    refute early.artifact
+    refute early.question
+    assert early.observation.content["error_code"] == "prose_read_required"
+    assert early.observation.content["summary"] =~ "read_chapter"
 
     reads = [
       {"read_chapter", %{"chapter_id" => first.id}},
