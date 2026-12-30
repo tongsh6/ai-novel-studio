@@ -476,7 +476,7 @@ defmodule NovelApplication.StoryTimeToolTest do
         {:ok, 1}
       end
 
-      basis = fn work ->
+      basis = fn work, _ ->
         {:ok,
          NovelPersistence.CreativeMaterialRepo.formal_context_basis(%{
            positions: %{volumes: []},

@@ -10,8 +10,9 @@ defmodule NovelApplication.WorkDirectionContext do
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
 
   @doc "Current direction and formal version evidence selected together from one actual snapshot."
-  def authoring_context(work_id) when is_binary(work_id) do
-    with {:ok, snapshot} <- CreativeMaterialRepo.formal_context_snapshot(work_id, :direction),
+  def authoring_context(work_id, target_ref) when is_binary(work_id) do
+    with {:ok, snapshot} <-
+           CreativeMaterialRepo.formal_context_snapshot(work_id, {:direction, target_ref}),
          do: {:ok, authoring_context(snapshot)}
   end
 
@@ -24,10 +25,7 @@ defmodule NovelApplication.WorkDirectionContext do
     direction_fields =
       ~w(title genre premise main_goal core_selling_point theme target_reader tone_preference style_summary)a
 
-    decisions = Enum.map(snapshot.work_decisions, &WorkDecision.material/1)
-    later = Enum.map(snapshot.work_later, &WorkDecision.later_entry/1)
-    decisions = if MaterialPage.fits?(decisions), do: decisions, else: []
-    later = if MaterialPage.fits?(decisions ++ later), do: later, else: []
+    %{"decisions" => decisions, "later" => later} = select_decisions(snapshot)
 
     direction = %{
       "profile" => %{
@@ -62,8 +60,52 @@ defmodule NovelApplication.WorkDirectionContext do
     )
   end
 
+  # Preserve entire originals, prioritizing the exact qualified chapter before broad discovery.
+  defp select_decisions(snapshot) do
+    {local_decisions, broad_decisions} =
+      snapshot.work_decisions
+      |> Enum.map(&WorkDecision.material/1)
+      |> Enum.split_with(&chapter_scoped?/1)
+
+    {local_later, broad_later} =
+      snapshot.work_later
+      |> Enum.map(&WorkDecision.later_entry/1)
+      |> Enum.split_with(&chapter_scoped?/1)
+
+    [
+      {"decisions", local_decisions},
+      {"later", local_later},
+      {"decisions", broad_decisions},
+      {"later", broad_later}
+    ]
+    |> Enum.reduce(%{"decisions" => [], "later" => []}, fn {facet, items}, acc ->
+      if MaterialPage.fits?(acc["decisions"] ++ acc["later"] ++ items),
+        do: Map.update!(acc, facet, &(&1 ++ items)),
+        else: acc
+    end)
+  end
+
+  defp chapter_scoped?(%{"data" => %{"scope" => %{"kind" => "chapter"}}}), do: true
+  defp chapter_scoped?(_), do: false
+
+  # A reduced window (e.g. compaction) cannot turn a historical selected chapter
+  # into the current target. Drop its offered facts as well as their rendered text.
+  defp restrict_target(direction, target_ref) do
+    Enum.reduce(["decisions", "later"], direction, fn facet, acc ->
+      items =
+        Enum.filter(acc[facet], fn
+          %{"data" => %{"scope" => %{"kind" => "chapter", "ref" => ref}}} -> ref == target_ref
+          _ -> true
+        end)
+
+      acc
+      |> Map.put(facet, items)
+      |> put_in(["decision_coverage", facet, "supplied"], length(items))
+    end)
+  end
+
   @doc "Render the current snapshot once in the actual supplied window; complete same-version reads already contain their original."
-  def supply_direction(%RequestIR{supply: %{}} = request) do
+  def supply_direction(%RequestIR{supply: %{}} = request, target_ref) do
     observations = RequestIR.Observation.usable_observations(request)
 
     messages =
@@ -78,6 +120,8 @@ defmodule NovelApplication.WorkDirectionContext do
             } = block
           ]
         } = message ->
+          direction = restrict_target(direction, target_ref)
+
           sources =
             [direction["profile"], direction["outline"]] ++
               direction["rules"] ++ direction["decisions"]
@@ -240,7 +284,10 @@ defmodule NovelApplication.WorkDirectionContext do
     decisions =
       for %{"data" => decision} <- direction["decisions"] do
         [
-          direction_line("本书 · 现行记录", decision["statement"]),
+          direction_line(
+            if(chapter_scoped?(%{"data" => decision}), do: "当前拟写章 · 现行记录", else: "本书 · 现行记录"),
+            decision["statement"]
+          ),
           direction_line("原题", decision["question"])
         ]
         |> Enum.reject(&is_nil/1)
@@ -249,7 +296,10 @@ defmodule NovelApplication.WorkDirectionContext do
 
     later =
       for %{"data" => item} <- direction["later"] do
-        direction_line("本书 · 未定事项", item["statement"])
+        direction_line(
+          if(chapter_scoped?(%{"data" => item}), do: "当前拟写章 · 未定事项", else: "本书 · 未定事项"),
+          item["statement"]
+        )
       end
 
     gaps =

@@ -82,23 +82,47 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def all(work), do: current(work) |> Repo.all() |> for_reading(work)
 
-  @doc "Current unbound work-wide decisions; chapter-specific and named-person material remains discoverable."
-  def direction_decisions(work) do
-    from(i in current(work),
-      where: fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work",
-      where: is_nil(fragment("json_extract(?, '$.author_decision.subject.ref')", i.content))
-    )
+  @doc "Current unbound work-wide decisions and decisions linked to the exact qualified chapter."
+  def direction_decisions(work, target_ref) do
+    broad =
+      dynamic(
+        [i],
+        fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work" and
+          is_nil(fragment("json_extract(?, '$.author_decision.subject.ref')", i.content))
+      )
+
+    current(work)
+    |> direction_scope(broad, target_ref)
     |> Repo.all()
     |> for_reading(work)
   end
 
-  @doc "Current work-wide unresolved choices for discovery only."
-  def direction_later(work) do
-    from(i in later(work),
-      where: fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work"
-    )
+  @doc "Current unresolved work-wide and directly linked chapter choices for discovery only."
+  def direction_later(work, target_ref) do
+    broad =
+      dynamic(
+        [i],
+        fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "work"
+      )
+
+    later(work)
+    |> direction_scope(broad, target_ref)
     |> Repo.all()
     |> Enum.map(&restore/1)
+  end
+
+  defp direction_scope(query, broad, nil), do: where(query, ^broad)
+
+  defp direction_scope(query, broad, "chapter:" <> _ = ref) do
+    match =
+      dynamic(
+        [i],
+        ^broad or
+          (fragment("json_extract(?, '$.author_decision.scope.kind')", i.content) == "chapter" and
+             fragment("json_extract(?, '$.author_decision.scope.ref')", i.content) == ^ref)
+      )
+
+    where(query, ^match)
   end
 
   # 题面仅解释原话所指。已绑定原题的稍后决定保留自己的题面，不取重提时的改写。

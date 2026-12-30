@@ -66,7 +66,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &read.(&1, snapshot)
+               fn work, _ -> read.(work, snapshot) end
              )
 
     assert_receive {:direction_commit, 3, first_message}
@@ -112,7 +112,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &read.(&1, snapshot)
+               fn work, _ -> read.(work, snapshot) end
              )
 
     refute_receive {:direction_commit, _, _}
@@ -131,7 +131,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &read.(&1, changed_snapshot)
+               fn work, _ -> read.(work, changed_snapshot) end
              )
 
     assert_receive {:direction_commit, 4, changed_message}
@@ -161,7 +161,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &read.(&1, decision_only)
+               fn work, _ -> read.(work, decision_only) end
              )
 
     assert_receive {:direction_commit, 5, revoked_message}
@@ -180,7 +180,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               fn _ -> {:error, :unavailable} end
+               fn _, _ -> {:error, :unavailable} end
              )
 
     assert_receive {:direction_commit, 6, _}
@@ -634,7 +634,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                no_mutable,
                read,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:decision_read, []}
@@ -671,7 +671,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                no_mutable,
                read,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:decision_read, [^ref]}
@@ -709,7 +709,7 @@ defmodule NovelApplication.SessionHistoryTest do
                fn _, _, _, _ ->
                  {:ok, [recorded]}
                end,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:decision_commit, 5, stored_resolution}
@@ -732,7 +732,7 @@ defmodule NovelApplication.SessionHistoryTest do
                fn _, _ -> {:error, :session_history_changed} end,
                no_mutable,
                read,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
   end
 
@@ -808,7 +808,7 @@ defmodule NovelApplication.SessionHistoryTest do
                fn _, _, _, _ ->
                  {:ok, []}
                end,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert is_function(preflight, 1)
@@ -859,7 +859,7 @@ defmodule NovelApplication.SessionHistoryTest do
                fn _, _, _, _ ->
                  {:ok, []}
                end,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:resolve, {:archive, "characters"}}
@@ -877,7 +877,7 @@ defmodule NovelApplication.SessionHistoryTest do
                fn _, _ -> {:error, :session_history_changed} end,
                resolve,
                fn _, _, _, _ -> {:ok, []} end,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
   end
 
@@ -1047,7 +1047,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:basis_commit, 3, basis_message}
@@ -1091,7 +1091,7 @@ defmodule NovelApplication.SessionHistoryTest do
     next = %{source | messages: messages ++ [basis_message]}
 
     assert {:ok, unknown, _} =
-             SessionHistory.prepare_execution(next, commit, resolve, decisions, fn _ ->
+             SessionHistory.prepare_execution(next, commit, resolve, decisions, fn _, _ ->
                {:error, :unavailable}
              end)
 
@@ -1132,7 +1132,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               &fixed_formal_basis/1
+               fn work, _ -> fixed_formal_basis(work) end
              )
 
     assert_receive {:repeat_basis_commit, 3, original_basis_message}
@@ -1190,7 +1190,7 @@ defmodule NovelApplication.SessionHistoryTest do
                commit,
                resolve,
                decisions,
-               fn _ -> {:ok, changed_basis} end
+               fn _, _ -> {:ok, changed_basis} end
              )
 
     assert_receive {:repeat_basis_commit, 4, _}

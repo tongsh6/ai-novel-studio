@@ -101,7 +101,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(work, statement, [identify("direction-setup", [choice(statement)])], "direction-setup")
 
     assert [%{statement: ^statement, version: version}] =
-             WorkDecisionRepo.direction_decisions(work)
+             WorkDecisionRepo.direction_decisions(work, nil)
 
     pending = "妹妹是否离岛，暂时不决定。"
 
@@ -112,7 +112,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       "direction-later"
     )
 
-    assert [%{statement: ^pending}] = WorkDecisionRepo.direction_later(work)
+    assert [%{statement: ^pending}] = WorkDecisionRepo.direction_later(work, nil)
 
     {:ok, fresh} = WorkSessionService.create(work)
     assert fresh.id != session
@@ -190,7 +190,7 @@ defmodule NovelApplication.WorkDecisionsTest do
            end)
 
     {:ok, other} = WorkService.create(%{title: "灯下"})
-    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(other.id)
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(other.id, nil)
     assert context["current_work_direction"]["decisions"] == []
     assert context["current_work_direction"]["later"] == []
     refute context["current_work_direction"]["text"] =~ pending
@@ -1361,7 +1361,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     first = answer_direction(work, "direction", topic, unchosen, answer, choice(statement))
 
-    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work)
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work, nil)
     direction_text = context["current_work_direction"]["text"]
     assert direction_text =~ "原题　" <> topic
     assert direction_text =~ "本书 · 现行记录　" <> statement

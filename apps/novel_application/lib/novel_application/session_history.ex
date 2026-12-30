@@ -150,22 +150,15 @@ defmodule NovelApplication.SessionHistory do
       commit,
       &NovelApplication.MaterialSource.version/2,
       &NovelPersistence.AdoptionRepository.decision_materials/4,
-      &NovelApplication.WorkDirectionContext.authoring_context/1
+      &NovelApplication.WorkDirectionContext.authoring_context/2
     )
   end
 
   def prepare_execution(%RequestIR{supply: nil} = source, commit, resolve, decisions, read_basis) do
-    basis =
-      case read_basis.(source.run.work_id) do
-        {:ok, value} -> value
-        {:error, _} -> %{"schema_version" => "formal-context/v1", "status" => "unavailable"}
-      end
-
-    {direction, basis} = Map.pop(basis, "current_work_direction", %{"status" => "unavailable"})
-
     with {:ok, selected} <- RequestIR.Transcript.select_supply(source),
          {:ok, source, selected} <- supply_decisions(source, selected, commit, decisions),
          {:ok, source, selected} <- qualify_request(source, selected, commit, resolve),
+         {direction, basis} <- current_basis(source, selected, read_basis),
          {:ok, source, selected} <-
            supply_formal_context_basis(source, selected, commit, basis, direction) do
       selected = supply_tools(source, selected)
@@ -173,13 +166,34 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
+  defp current_basis(source, selected, read_basis) do
+    target = current_creation_target(source, selected)
+
+    basis =
+      case read_basis.(source.run.work_id, chapter_target_ref(target)) do
+        {:ok, value} -> value
+        {:error, _} -> %{"schema_version" => "formal-context/v1", "status" => "unavailable"}
+      end
+
+    Map.pop(basis, "current_work_direction", %{"status" => "unavailable"})
+  end
+
+  defp current_creation_target(source, request) do
+    if Enum.any?(request.tools, &match?(%{requires: :prose_target}, &1)),
+      do: supplied_creation_target(source, request)
+  end
+
+  # Only an actually qualified existing chapter, not a reference chapter or a prospective slot.
+  defp chapter_target_ref(%{"stale" => true}), do: nil
+  defp chapter_target_ref(%{"basis" => %{"object_ref" => "chapter:" <> _ = ref}}), do: ref
+  defp chapter_target_ref(_), do: nil
+
   # 工具和读章指引共用同一有效目标。历史中有过的材料未必进入本次实际窗口。
   defp supply_tools(source, request) do
-    request = NovelApplication.WorkDirectionContext.supply_direction(request)
+    target = current_creation_target(source, request)
 
-    target =
-      if Enum.any?(request.tools, &match?(%{requires: :prose_target}, &1)),
-        do: supplied_creation_target(source, request)
+    request =
+      NovelApplication.WorkDirectionContext.supply_direction(request, chapter_target_ref(target))
 
     request = NovelApplication.ProseInput.guide_chapter_source(request, target)
     receipts = proposal_receipts(request)

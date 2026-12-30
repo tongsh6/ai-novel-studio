@@ -394,6 +394,43 @@ defmodule NovelApplication.OutlineIntegrationTest do
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, second] = toc_chapters(work)
     ref = "chapter:" <> second.id
+    local = "第二章先让姐姐解释账簿。"
+    elsewhere = "第一章只写渡口。"
+    later = "第二章是否下雨仍未定。"
+
+    # Synthetic current decisions in the existing owner; request construction and
+    # qualification below use the actual archive read path.
+    alias NovelDomain.WorkDecision
+
+    source_for = fn n, text ->
+      %{
+        "input_id" => "author_input:fixture-#{n}",
+        "start_byte" => 0,
+        "end_byte" => byte_size(text)
+      }
+    end
+
+    items = [
+      WorkDecision.record(
+        local,
+        nil,
+        %{"kind" => "chapter", "ref" => ref},
+        source_for.(1, local)
+      ),
+      WorkDecision.record(
+        elsewhere,
+        nil,
+        %{"kind" => "chapter", "ref" => "chapter:" <> first.id},
+        source_for.(2, elsewhere)
+      ),
+      WorkDecision.defer(later, %{"kind" => "chapter", "ref" => ref}, source_for.(3, later))
+    ]
+
+    assert {:ok, _} =
+             Repo.transaction(fn ->
+               NovelPersistence.WorkDecisionRepo.commit!(work.id, session.id, items)
+             end)
+
     browse = %{"facet" => "chapters", "target_ref" => ref}
     choose = {"read_archive", Map.put(browse, "for_operation", "propose_prose")}
     read = {"read_chapter", %{"chapter_id" => second.id}}
@@ -430,10 +467,38 @@ defmodule NovelApplication.OutlineIntegrationTest do
     assert actual.refs == select_reads(source).refs
 
     readonly = %{source | tools: Enum.reject(source.tools, &(&1.name == "propose_prose"))}
+    direction = fn request -> RequestIR.Scope.current_work_direction(request.messages) end
+    assert direction.(actual)["text"] =~ "当前拟写章 · 现行记录　" <> local
+    assert direction.(actual)["text"] =~ "当前拟写章 · 未定事项　" <> later
+    refute direction.(actual)["text"] =~ elsewhere
+
+    assert Enum.any?(NovelApplication.CreativeMaterialBasis.choices(actual), fn {_, choice} ->
+             choice.label =~ local
+           end)
+
+    refute Enum.any?(NovelApplication.CreativeMaterialBasis.choices(actual), fn {_, choice} ->
+             choice.label =~ later
+           end)
+
+    reduced = NovelApplication.WorkDirectionContext.supply_direction(actual, nil)
+    refute direction.(reduced)["text"] =~ local
+    refute direction.(reduced)["text"] =~ later
+
+    refute Enum.any?(NovelApplication.CreativeMaterialBasis.choices(reduced), fn {_, choice} ->
+             choice.label =~ local
+           end)
+
+    refute direction.(prepare.(readonly))["text"] =~ local
+    refute direction.(prepare.(put_in(source.run.goal["version"], 2)))["text"] =~ local
+
     assert paths.(prepare.(readonly)) == [other, neutral]
     assert paths.(prepare.(put_in(source.run.goal["version"], 2))) == [other, neutral]
     ordinary = read_source(work, session, [{"read_archive", browse}])
     assert paths.(prepare.(ordinary)) == [neutral]
+    refute direction.(prepare.(ordinary))["text"] =~ local
+    switched = prepare.(read_source(work, session, [choose, earlier]))
+    assert direction.(switched)["text"] =~ elsewhere
+    refute direction.(switched)["text"] =~ local
 
     loaded = read_source(work, session, [choose, read])
     [base, author, a, result, b, chapter] = loaded.messages
@@ -461,8 +526,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     write_existing_chapter(work, session, second.id, "天亮了。")
     changed = prepare.(source)
-    refute SessionHistory.supplied_creation_target(source, changed)
+    assert %{"stale" => true} = SessionHistory.supplied_creation_target(source, changed)
     refute hint in paths.(changed)
+    refute direction.(changed)["text"] =~ local
+    refute direction.(changed)["text"] =~ later
   end
 
   test "未提供交稿时只指向本轮仍有效的拟写章，补读前不受理原稿", %{work: work, session: session} do
@@ -1537,16 +1604,16 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute Map.has_key?(pending, :outline_source)
 
     assert {:ok, pending_context} =
-             NovelApplication.WorkDirectionContext.authoring_context(work.id)
+             NovelApplication.WorkDirectionContext.authoring_context(work.id, nil)
 
     assert pending_context["current_work_direction"]["outline"]["data"] == %{}
 
     accept(work, session, result)
-    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work.id)
+    assert {:ok, context} = NovelApplication.WorkDirectionContext.authoring_context(work.id, nil)
     assert context["current_work_direction"]["outline"]["data"]["ending"] == text
 
     assert {:ok, other_context} =
-             NovelApplication.WorkDirectionContext.authoring_context(other.id)
+             NovelApplication.WorkDirectionContext.authoring_context(other.id, nil)
 
     assert other_context["current_work_direction"]["outline"]["data"] == %{}
     [_, scope] = NovelApplication.SessionHistory.minimal_base_messages(work.id, "next-turn")
