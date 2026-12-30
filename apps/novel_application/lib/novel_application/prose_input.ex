@@ -177,6 +177,122 @@ defmodule NovelApplication.ProseInput do
     |> put_in(["properties", "base_hash"], enum([ch["base_hash"]]))
   end
 
+  @doc "Concrete business destinations for author-original prose, using the ordinary actual routes."
+  def literal_target_options(request, [%{input_schema: schema}], receipts, target) do
+    selected = selected_chapter(target)
+    visible = Observation.usable_observations(request)
+    chapters = chapter_bases(visible, selected)
+    pages = if selected, do: %{}, else: ArchiveReadBasis.complete_pages(visible, "structure")
+    prospective = if is_map(target), do: target["chapter_target"]
+
+    creation =
+      cond do
+        is_map(prospective) ->
+          [%{target: prospective, label: target["position_label"]}]
+
+        true ->
+          positions = StructureMaterial.prose_target_options(pages, chapters)
+
+          # A partial root read cannot prove there are no detached objects.
+          positions =
+            Enum.reject(positions, fn
+              %{target: %{"kind" => "opening"}} ->
+                not match?([%{"data" => %{"object_ref" => "work:" <> _}}], pages[nil])
+
+              _ ->
+                false
+            end)
+
+          reservations =
+            for receipt <- receipts,
+                receipt.source_session_id == request.run[:session_id],
+                receipt.content["artifact_type"] == "structure",
+                %{"slot_ref" => slot} = reserved <- receipt.content["reserved_chapters"] || [] do
+              %{
+                target: %{"kind" => "reserved_chapter", "slot_ref" => slot},
+                label: "已预留章位 #{reserved["position"]}"
+              }
+            end
+
+          positions ++ reservations
+      end
+
+    creation =
+      for %{target: t, label: label} <- creation,
+          allowed_creation?(schema, t),
+          do: %{payload: %{"mode" => "create", "target" => t}, label: label}
+
+    current =
+      request
+      |> Observation.current_turn_observations()
+      |> Enum.filter(&Observation.usable?/1)
+      |> chapter_bases(selected)
+
+    revisions =
+      for variant <- schema["anyOf"] || [],
+          [mode] <- [get_in(variant, ["properties", "mode", "enum"])],
+          mode in ~w(append replace_scope replace_segments),
+          "scene_replacements" not in variant["required"],
+          [chapter] <- [get_in(variant, ["properties", "chapter_id", "enum"])],
+          [hash] <- [get_in(variant, ["properties", "base_hash", "enum"])],
+          reads = Enum.filter(current, &(&1["chapter_id"] == chapter and &1["base_hash"] == hash)),
+          reads != [] do
+        label = hd(reads)["chapter_title"] || "已读章"
+
+        action =
+          %{"append" => "章末追加", "replace_scope" => "整章替换", "replace_segments" => "局部替换"}[mode]
+
+        fields = %{"mode" => mode, "chapter_id" => chapter, "base_hash" => hash}
+        segments = if mode == "replace_segments", do: literal_segments(reads), else: []
+        %{payload: fields, label: "《#{label}》#{action}", segments: segments}
+      end
+
+    (creation ++ revisions)
+    |> Enum.uniq_by(& &1.payload)
+    |> Enum.reject(&(&1.payload["mode"] == "replace_segments" and &1.segments == []))
+  end
+
+  def literal_target_options(_, _, _, _), do: []
+
+  defp allowed_creation?(schema, target) do
+    allowed =
+      Enum.any?(
+        schema["anyOf"] || [],
+        &(get_in(&1, ["properties", "mode", "enum"]) == ["create"])
+      )
+
+    allowed and
+      Enum.any?(get_in(schema, ["properties", "target", "anyOf"]) || [], fn variant ->
+        fields = variant["properties"]
+
+        target["kind"] in (get_in(fields, ["kind", "enum"]) || []) and
+          Enum.all?(target, fn {key, value} ->
+            Map.has_key?(fields, key) and
+              (is_nil(fields[key]["enum"]) or value in fields[key]["enum"])
+          end)
+      end)
+  end
+
+  # Each supplied contiguous run retains order and scene identity. A split or unread
+  # segment is a fence, not an invitation to expand a range over unseen text.
+  defp literal_segments(reads) do
+    reads
+    |> Enum.sort_by(& &1["offset"])
+    |> Enum.reduce({[], nil}, fn page, {acc, prior_end} ->
+      segments = page["segments"] || []
+      join = prior_end == page["offset"] and prior_end != nil
+      {acc ++ if(join, do: segments, else: [nil | segments]), page["next_offset"]}
+    end)
+    |> elem(0)
+    |> Enum.chunk_by(fn
+      %{"ref" => ref, "scene_seq" => seq} when is_binary(ref) -> {:scene, seq}
+      _ -> :unavailable
+    end)
+    |> Enum.filter(fn run -> match?([%{"ref" => ref} | _] when is_binary(ref), run) end)
+    |> Enum.map(fn run -> Enum.map(run, &Map.take(&1, ~w(ref kind text))) end)
+    |> Enum.uniq()
+  end
+
   @doc "原文登记使用与正文创作相同的实际位置、章版本与操作范围，不因作者提供文字绕开。"
   def supply_literal(spec, ordinary_prose) do
     prose =
@@ -312,11 +428,19 @@ defmodule NovelApplication.ProseInput do
 
   defp chapter_bases(visible, selected) do
     for %{
-          content: %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter
+          content: %{"tool" => "read_chapter", "chapter_id" => id, "base_hash" => hash} = chapter,
+          source_refs: refs
         } <- visible,
         is_binary(id) and is_binary(hash),
-        is_nil(selected) or selected == id,
-        do: chapter
+        is_nil(selected) or selected == id do
+      label =
+        Enum.find_value(RequestIR.json_value(refs), fn
+          %{"ref" => "chapter:" <> ^id, "label" => title} -> title
+          _ -> nil
+        end)
+
+      Map.put(chapter, "chapter_title", label)
+    end
   end
 
   defp selected_chapter(%{"basis" => %{"object_ref" => "chapter:" <> id}}), do: id

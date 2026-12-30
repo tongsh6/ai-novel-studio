@@ -455,6 +455,59 @@ defmodule NovelApplication.StructureToolTest do
     assert {:error, :prose_target_required, _} = NovelApplication.ProseInput.delivery(args, nil)
   end
 
+  test "literal destinations name exact position rather than a generic creation kind" do
+    alias NovelApplication.ProseInput
+    state = blank()
+    actual = request(state, nil)
+    prose = ProseInput.supply(actual, [])
+
+    assert [%{payload: %{"mode" => "create", "target" => %{"kind" => "opening"}}}] =
+             ProseInput.literal_target_options(actual, prose, [], nil)
+
+    {:ok, first} = single(state, open_book())
+    {:ok, %{next: state}} = StructureProposal.replay(state, first["structure"])
+    [volume] = state.volumes
+    a = "chapter:" <> first["chapter_id"]
+
+    {:ok, second} =
+      single(state, %{
+        "kind" => "after_chapter",
+        "after_chapter_ref" => a,
+        "chapter_title" => "第二章"
+      })
+
+    {:ok, %{next: pair}} = StructureProposal.replay(state, second["structure"])
+    b = "chapter:" <> second["chapter_id"]
+    actual = request(pair, nil)
+    options = ProseInput.literal_target_options(actual, ProseInput.supply(actual, []), [], nil)
+
+    assert MapSet.new(Enum.map(options, & &1.payload["target"])) ==
+             MapSet.new([
+               %{
+                 "kind" => "between_chapters",
+                 "after_chapter_ref" => a,
+                 "before_chapter_ref" => b
+               },
+               %{"kind" => "after_chapter", "after_chapter_ref" => b},
+               %{"kind" => "after_volume", "after_volume_ref" => "volume:" <> volume.id}
+             ])
+
+    partial = request(pair, nil, returned: 1)
+
+    assert [] ==
+             ProseInput.literal_target_options(partial, ProseInput.supply(partial, []), [], nil)
+
+    stale = %{"stale" => true}
+
+    assert [] ==
+             ProseInput.literal_target_options(
+               actual,
+               ProseInput.supply(actual, [], true, [], stale),
+               [],
+               stale
+             )
+  end
+
   test "one opening uses only the actual blank structure, retains the prose and rejects a race" do
     state = blank()
 

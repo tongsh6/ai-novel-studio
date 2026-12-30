@@ -2268,6 +2268,12 @@ defmodule NovelApplication.WorkDecisionsTest do
           [fact] = Enum.filter(obs.content["facts"], &(&1["active"] == true))
           selection = decision_material(source.id, fact["decision_ref"])
           key = material_source(ir, source.id, fact["decision_ref"])
+          targets = NovelApplication.VerbatimTarget.catalog(ir, [], [], nil) |> Map.values()
+          identity = fact["subject"]["ref"]
+
+          assert [%{payload: %{"profile_for" => ^identity, "name" => "阿禾"}, materials: [^key]}] =
+                   Enum.filter(targets, &(&1.payload["profile_for"] == identity))
+
           send(parent, {:receipt_basis, ir, selection, key, fact})
 
           call = %{

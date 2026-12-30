@@ -10,7 +10,11 @@ defmodule NovelApplication.StructureMaterial do
   @parent %{volume: :work, chapter: :volume, scene: :chapter}
 
   @doc "根据已供应的完整目录或定点读取，列出有实际定位依据的正文位置类型。"
-  def prose_targets(pages, chapters) do
+  def prose_targets(pages, chapters),
+    do: prose_target_options(pages, chapters) |> Enum.map(& &1.target["kind"]) |> Enum.uniq()
+
+  @doc "Project the concrete positions behind the same supplied structure qualification."
+  def prose_target_options(pages, chapters) do
     whole = Map.has_key?(pages, nil)
 
     facts =
@@ -25,53 +29,112 @@ defmodule NovelApplication.StructureMaterial do
       |> Enum.group_by(& &1["owner_ref"])
 
     objects =
-      for %{"material_kind" => "structure_object", "object_ref" => ref} <- facts,
+      for %{"material_kind" => "structure_object", "object_ref" => ref} = object <- facts,
           whole or Map.has_key?(pages, ref),
-          do: ref
+          do: object
 
     ordered =
-      Enum.flat_map(objects, fn owner ->
-        slots = Map.get(by_owner, owner, []) |> Enum.sort_by(& &1["local_seq"])
-        positions(owner, slots, whole, pages)
+      Enum.flat_map(objects, fn object ->
+        slots = Map.get(by_owner, object["object_ref"], []) |> Enum.sort_by(& &1["local_seq"])
+        positions(object, slots, whole, pages)
       end)
 
     holes =
-      for %{"slot_ref" => "slot:chapter:" <> _ = slot, "occupancy" => "empty"} <- facts,
+      for %{"slot_ref" => "slot:chapter:" <> _ = slot, "occupancy" => "empty"} = fact <- facts,
           whole or Map.has_key?(pages, slot),
-          do: "chapter_slot"
+          do: position("chapter_slot", %{"slot_ref" => slot}, chapter_label(fact) <> "空章位")
 
     existing =
       Enum.flat_map(chapters, fn
-        %{"reachable" => true, "scene_positions" => [], "owner_path" => [_ | _]} ->
-          ["empty_chapter"]
+        %{"reachable" => true, "scene_positions" => [], "owner_path" => [_ | _]} = ch ->
+          [chapter_position("empty_chapter", ch, %{}, chapter_label(ch) <> "空章首次写入")]
 
-        %{"reachable" => true, "empty_scene_refs" => [_ | _]} ->
-          ["existing_scene"]
+        %{"reachable" => true, "empty_scene_refs" => [_ | _] = refs} = ch ->
+          for "scene:" <> id = ref <- refs do
+            scene = Enum.find(ch["scene_positions"] || [], &(&1["object_id"] == id))
+            label = if scene, do: "第#{scene["seq"]}场", else: "未写场 #{ref}"
+
+            chapter_position(
+              "existing_scene",
+              ch,
+              %{"scene_ref" => ref},
+              chapter_label(ch) <> label <> "首次写入"
+            )
+          end
 
         _ ->
           []
       end)
 
-    Enum.uniq(ordered ++ holes ++ existing)
+    Enum.uniq_by(ordered ++ holes ++ existing, & &1.target)
   end
 
-  defp positions("work:" <> _, [], _, _), do: ["opening"]
-  defp positions("volume:" <> _, [], _, _), do: ["empty_volume"]
+  defp position(kind, fields, label),
+    do: %{target: Map.put(fields, "kind", kind), label: label}
 
-  defp positions(owner, slots, whole, pages) do
+  defp chapter_position(kind, ch, fields, label) do
+    position(
+      kind,
+      Map.merge(fields, %{
+        "chapter_ref" => "chapter:" <> ch["chapter_id"],
+        "base_hash" => ch["base_hash"]
+      }),
+      label
+    )
+  end
+
+  defp chapter_label(fact) do
+    seq = fact["chapter_seq"]
+    label = fact["chapter_title"] || fact["title"] || fact["label"] || ""
+
+    cond do
+      fact["chapter_seq_complete"] == true and is_integer(seq) -> "第#{seq}章《#{label}》"
+      is_integer(fact["local_seq"]) -> "卷内第#{fact["local_seq"]}章《#{label}》"
+      true -> "《#{label}》"
+    end
+  end
+
+  defp positions(%{"object_ref" => "work:" <> _}, [], _, _),
+    do: [position("opening", %{}, "空书开篇")]
+
+  defp positions(%{"object_ref" => "volume:" <> _ = volume} = object, [], _, _),
+    do: [position("empty_volume", %{"volume_ref" => volume}, "《#{object["label"]}》空卷首章")]
+
+  defp positions(object, slots, whole, pages) do
+    owner = object["object_ref"]
+
     slots
     |> Enum.chunk_every(2, 1, [])
     |> Enum.flat_map(fn [slot | rest] ->
       if whole or Map.has_key?(pages, slot["slot_ref"]) do
         case {owner, slot["object_ref"], rest} do
-          {"work:" <> _, "volume:" <> _, []} ->
-            ["after_volume"]
+          {"work:" <> _, "volume:" <> _ = volume, []} ->
+            [
+              position(
+                "after_volume",
+                %{"after_volume_ref" => volume},
+                "《#{slot["label"]}》之后另开新卷"
+              )
+            ]
 
-          {"volume:" <> _, "chapter:" <> _, []} ->
-            ["after_chapter"]
+          {"volume:" <> _, "chapter:" <> _ = left, []} ->
+            [
+              position(
+                "after_chapter",
+                %{"after_chapter_ref" => left},
+                chapter_label(slot) <> "之后新章"
+              )
+            ]
 
-          {"volume:" <> _, "chapter:" <> _, [%{"object_ref" => "chapter:" <> _}]} ->
-            ["between_chapters"]
+          {"volume:" <> _, "chapter:" <> _ = left,
+           [%{"object_ref" => "chapter:" <> _ = right} = next]} ->
+            [
+              position(
+                "between_chapters",
+                %{"after_chapter_ref" => left, "before_chapter_ref" => right},
+                chapter_label(slot) <> "与" <> chapter_label(next) <> "之间新章"
+              )
+            ]
 
           _ ->
             []

@@ -216,6 +216,101 @@ defmodule NovelApplication.AuthoringAgentTest do
              WorkArchiveService.read(work.id, "rules")
   end
 
+  test "原文目标只沿真实人物、规则和正文读取开放各自的具体操作", %{work: work} do
+    alias NovelApplication.VerbatimTarget
+    alias NovelCommon.RequestIR
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "character_seed",
+               title: "阿禾",
+               payload: %{
+                 "mode" => "create",
+                 "name" => "阿禾",
+                 "aliases" => ["小禾"],
+                 "summary" => "住在渡口。",
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "world_rule",
+                 "content" => "每月停船。",
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "style_rule",
+                 "content" => "句子简洁。",
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, %{"chapter_id" => chapter}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "初稿", "他过桥。\n她回头。"))
+
+    parent = self()
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      ordinary = Enum.filter(ir.tools, &(&1.name == "propose_prose"))
+
+      targets =
+        VerbatimTarget.catalog(ir, ordinary, SessionHistory.proposal_receipts(ir), nil)
+        |> Map.values()
+
+      if "target-chapter" in ids do
+        send(parent, {:actual_verbatim_targets, targets})
+        {:ok, %{content: "已核对这些资料。", tool_calls: []}}
+      else
+        refute Enum.any?(
+                 targets,
+                 &(Map.has_key?(&1.payload, "revision") or Map.has_key?(&1.payload, "replacement"))
+               )
+
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{id: "target-people", name: "read_archive", arguments: %{"facet" => "characters"}},
+             %{id: "target-rules", name: "read_archive", arguments: %{"facet" => "rules"}},
+             %{id: "target-chapter", name: "read_chapter", arguments: %{"chapter_id" => chapter}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, run} = run_turn(%{work_id: work.id, text: "看看原来的阿禾、规则和这章。"})
+    await_idle({work.id, run.session_id})
+    assert_receive {:actual_verbatim_targets, targets}
+
+    assert [%{optional: fields, payload: %{"revision" => %{"source_ref" => "character:" <> _}}}] =
+             Enum.filter(targets, &Map.has_key?(&1.payload, "revision"))
+
+    refute "aliases" in fields
+
+    assert [%{required: ["content"], optional: []}] =
+             Enum.filter(targets, &Map.has_key?(&1.payload, "replacement"))
+
+    assert MapSet.new(
+             Enum.map(
+               Enum.filter(targets, &(&1.payload["chapter_id"] == chapter)),
+               & &1.payload["mode"]
+             )
+           ) ==
+             MapSet.new(~w(append replace_scope replace_segments))
+
+    assert [%{segments: [_ | _]}] =
+             Enum.filter(targets, &(&1.payload["mode"] == "replace_segments"))
+  end
+
   test "character revision hand edit preserves identity and untouched profile fields", %{
     work: work
   } do
@@ -1850,6 +1945,23 @@ defmodule NovelApplication.AuthoringAgentTest do
                    ]["enum"] == [ref]
 
             assert source.input.text == text
+
+            ordinary = Enum.filter(ir.tools, &(&1.name == "propose_prose"))
+
+            targets =
+              NovelApplication.VerbatimTarget.catalog(ir, ordinary, [], nil) |> Map.values()
+
+            assert [%{optional: fields}] = Enum.filter(targets, &(&1.type == "work_profile"))
+            assert "reader_blurb" in fields and "synopsis" not in fields
+            settings = Enum.filter(targets, &(&1.type == "world_setting"))
+
+            assert Enum.sort(Enum.map(settings, & &1.payload["category"])) ==
+                     Enum.sort(NovelDomain.WorldSetting.categories())
+
+            assert [%{required: ["name"], payload: %{"profile_for" => "new"}}] =
+                     Enum.filter(targets, &(&1.type == "character_seed"))
+
+            refute Enum.any?(targets, &(&1.type == "prose_fragment"))
 
             assert {:error, :invalid_author_selection} =
                      NovelApplication.VerbatimSource.selector(source, %{"whole" => true}, false)

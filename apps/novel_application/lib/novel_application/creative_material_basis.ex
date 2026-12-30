@@ -80,7 +80,13 @@ defmodule NovelApplication.CreativeMaterialBasis do
         key = "M" <> Base.encode16(digest)
 
         {key,
-         %{selection: selection, label: label(obs, item, basis["kind"], "#{position}.#{ordinal}")}}
+         %{
+           selection: selection,
+           basis: basis,
+           data_type: get_in(item, ["data", "type"]),
+           subject_ref: get_in(item, ["data", "subject", "ref"]),
+           label: label(obs, item, basis["kind"], "#{position}.#{ordinal}")
+         }}
       end
 
     # 主动供给是真实应用材料，不冒充工具观察。同一作品/会话/原件版本稳定短号。
@@ -99,8 +105,22 @@ defmodule NovelApplication.CreativeMaterialBasis do
         data = fact["data"]
         title = data["statement"] || data["summary"] || data["title"] || source
 
+        basis = %{
+          "kind" => kind,
+          "ref" => source,
+          "version" => fact["material_version"],
+          "scope_ref" => coordinate,
+          "observation_refs" => []
+        }
+
         {"M" <> Base.encode16(digest),
-         %{selection: selection, label: "当前作品方向 #{kind} " <> String.slice(title, 0, 40)}}
+         %{
+           selection: selection,
+           basis: basis,
+           data_type: data["type"],
+           subject_ref: get_in(data, ["subject", "ref"]),
+           label: "当前作品方向 #{kind} " <> String.slice(title, 0, 40)
+         }}
       end
 
     # 同码多义就不供应，也不允许在执行时挑其中一个。
