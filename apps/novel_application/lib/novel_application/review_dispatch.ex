@@ -1,13 +1,14 @@
 defmodule NovelApplication.ReviewDispatch do
-  @moduledoc "作品核对的本机调度。事务已保存工作，通知只负责唤醒。前台创作随时可取回模型。"
+  @moduledoc "已提交的作品核对按处理范围独立领取；真实模型资源由传输准入协调。"
   use GenServer
   require Logger
-  alias NovelAgent.Provider.CancellationToken
-  alias NovelApplication.WorkReview
+  alias NovelAgent.Provider.{CancellationToken, Gateway, ModelAdmission}
+  alias NovelApplication.{AuthoringHooks, WorkReview}
   alias NovelPersistence.WorkReviewQueue, as: Queue
 
   @merge_ms 800
-  defstruct [:timer, :running, owners: %{}]
+  @direct_kinds [:profile, :character]
+  defstruct [:timer, running: %{}]
 
   def start_link(_) do
     if Application.get_env(:novel_application, :review_dispatch, :automatic) == :automatic,
@@ -17,8 +18,6 @@ defmodule NovelApplication.ReviewDispatch do
 
   def wake, do: GenServer.cast(__MODULE__, :wake)
   def configured, do: GenServer.cast(__MODULE__, :configured)
-  def foreground, do: GenServer.cast(__MODULE__, {:busy, self()})
-  def waiting, do: GenServer.cast(__MODULE__, {:idle, self()})
 
   @impl true
   def init(_) do
@@ -34,71 +33,94 @@ defmodule NovelApplication.ReviewDispatch do
     {:noreply, schedule(state, @merge_ms)}
   end
 
-  def handle_cast({:busy, pid}, state) do
-    if state.running, do: CancellationToken.cancel(state.running.token, :foreground)
-    owners = Map.put_new_lazy(state.owners, pid, fn -> Process.monitor(pid) end)
-    {:noreply, %{state | owners: owners}}
-  end
-
-  def handle_cast({:idle, pid}, state), do: {:noreply, release_owner(state, pid)}
-
-  defp release_owner(state, pid) do
-    {monitor, owners} = Map.pop(state.owners, pid)
-    if monitor, do: Process.demonitor(monitor, [:flush])
-    schedule(%{state | owners: owners}, @merge_ms)
-  end
-
-  defp schedule(%{running: running, owners: owners} = state, _)
-       when not is_nil(running) or map_size(owners) > 0, do: state
-
   defp schedule(state, ms) do
     if state.timer, do: Process.cancel_timer(state.timer)
     %{state | timer: :erlang.start_timer(ms, self(), :poll)}
   end
 
   @impl true
-  def handle_info({:timeout, timer, :poll}, %{timer: timer} = state) do
-    state = %{state | timer: nil}
-    if map_size(state.owners) == 0, do: {:noreply, take(state)}, else: {:noreply, state}
-  end
+  def handle_info({:timeout, timer, :poll}, %{timer: timer} = state),
+    do: {:noreply, take(%{state | timer: nil})}
 
   def handle_info({:timeout, _, :poll}, state), do: {:noreply, state}
 
-  def handle_info({ref, result}, %{running: %{task: %Task{ref: ref}}} = state) do
+  def handle_info({ref, result}, %{running: running} = state) when is_map_key(running, ref) do
     Process.demonitor(ref, [:flush])
-    {:noreply, completed(state, result)}
+    {:noreply, completed(state, ref, result)}
   end
 
-  def handle_info({:DOWN, ref, :process, _, _}, %{running: %{task: %Task{ref: ref}}} = state),
-    do: {:noreply, completed(state, {:error, :retry})}
+  def handle_info({:DOWN, ref, :process, _, _}, %{running: running} = state)
+      when is_map_key(running, ref),
+      do: {:noreply, completed(state, ref, {:error, :retry})}
 
-  def handle_info({:DOWN, _, :process, pid, _}, state), do: {:noreply, release_owner(state, pid)}
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
+  defp model_kinds, do: [:chapter, AuthoringHooks.person_job()]
+
+  # The application may prepare one background item for each conflicting frozen route.
+  # Only the transport grants model use. Direct work neither waits for nor owns a model.
   defp take(state) do
-    case Queue.claim() do
-      nil ->
-        case Queue.next_time() do
-          nil -> state
-          at -> schedule(state, max(at - System.system_time(:millisecond), @merge_ms))
-        end
+    now = System.system_time(:millisecond)
+    state = launch(state, Queue.claim(now, @direct_kinds), nil)
+    selection = Gateway.select_route()
 
-      batch ->
-        {:ok, token} = CancellationToken.start_link()
+    state =
+      if model_available?(state, selection.resource),
+        do: launch(state, Queue.claim(now, model_kinds()), selection),
+        else: state
 
-        task =
-          Task.Supervisor.async_nolink(NovelApplication.BackgroundTaskSupervisor, fn ->
-            WorkReview.run(batch, &WorkReview.local_request(&1, token))
-          end)
+    kinds =
+      if model_available?(state, selection.resource),
+        do: @direct_kinds ++ model_kinds(),
+        else: @direct_kinds
 
-        %{state | running: %{token: token, task: task, batch: batch}}
+    case Queue.next_time(now, kinds) do
+      nil -> state
+      at -> schedule(state, max(at - now, @merge_ms))
     end
   end
 
-  defp completed(%{running: %{batch: batch, token: token}} = state, result) do
+  defp model_available?(state, resource) do
+    Enum.all?(state.running, fn
+      {_, %{selection: nil}} ->
+        true
+
+      {_, %{selection: %{resource: other}}} ->
+        not (resource == nil and other == nil) and not ModelAdmission.conflict?(resource, other)
+    end)
+  end
+
+  defp launch(state, nil, _selection), do: state
+
+  defp launch(state, batch, selection) do
+    token =
+      if selection do
+        {:ok, token} = CancellationToken.start_link()
+        token
+      end
+
+    task =
+      Task.Supervisor.async_nolink(NovelApplication.BackgroundTaskSupervisor, fn ->
+        WorkReview.run(batch, &WorkReview.local_request(&1, token, &2, selection))
+      end)
+
+    put_in(state.running[task.ref], %{
+      token: token,
+      task: task,
+      batch: batch,
+      selection: selection
+    })
+  end
+
+  defp completed(state, ref, result) do
+    {%{batch: batch, token: token}, running} = Map.pop(state.running, ref)
+
     case result do
-      {:ok, outcomes} ->
-        if :retry in outcomes, do: Logger.warning("部分作品整理未完成，将单独重试")
+      {:ok, :retry} ->
+        Logger.warning("作品整理未完成，将单独重试")
+
+      {:ok, _} ->
+        :ok
 
       {:error, :lease_lost} ->
         Queue.release(batch, :yield)
@@ -109,18 +131,20 @@ defmodule NovelApplication.ReviewDispatch do
         if disposition == :retry, do: Logger.warning("作品整理未完成，将按重试策略恢复")
     end
 
-    GenServer.stop(token)
-
-    schedule(%{state | running: nil}, @merge_ms)
+    if token, do: GenServer.stop(token)
+    schedule(%{state | running: running}, @merge_ms)
   end
 
   @impl true
-  def terminate(_, %{running: nil}), do: :ok
+  def terminate(_, %{running: running}) do
+    for {_, active} <- running, do: CancellationToken.cancel(active.token, :shutdown)
 
-  def terminate(_, %{running: active}) do
-    CancellationToken.cancel(active.token, :shutdown)
-    Task.shutdown(active.task, :brutal_kill)
-    Queue.release(active.batch, :yield)
-    GenServer.stop(active.token)
+    for {_, active} <- running do
+      Task.shutdown(active.task, :brutal_kill)
+      Queue.release(active.batch, :yield)
+      if active.token, do: GenServer.stop(active.token)
+    end
+
+    :ok
   end
 end

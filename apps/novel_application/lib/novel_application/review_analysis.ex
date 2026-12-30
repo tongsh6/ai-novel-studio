@@ -92,13 +92,14 @@ defmodule NovelApplication.ReviewAnalysis do
     end
   end
 
-  def analyze(work, {kind, ref, offset}, execute) do
+  def analyze(work, {kind, ref, offset}, execute, guard) do
     id = ID.unique("review")
 
     with {:ok, material, source, version, refs, coverage, next_offset} <-
            read_source(work, kind, ref, offset, id),
          ir = request(work, id, kind, material),
-         {:ok, %{name: @submit, arguments: result}, supplied} <- step(ir, execute),
+         {:ok, %{name: @submit, arguments: result}, supplied} <-
+           step(ir, execute, fn _ -> guard.(source, version) end),
          ^material <- supplied_material(supplied),
          {:ok, content} <- interpret(kind, result, material, supplied) do
       {:ok,
@@ -115,9 +116,21 @@ defmodule NovelApplication.ReviewAnalysis do
          content: content
        }}
     else
-      {:error, :yield} -> {:error, :yield}
-      {:error, %{error: %{type: :local_provider_required}}} -> {:error, :offline}
-      _ -> {:error, :retry}
+      {:error, :yield} ->
+        {:error, :yield}
+
+      {:error, %{error: %{type: :local_provider_required}}} ->
+        {:error, :offline}
+
+      {:error, %{error: %{type: :provider_execution_not_admitted, reason: reason}}}
+      when reason in [:lease_lost, :review_source_changed] ->
+        {:error, reason}
+
+      :skip ->
+        {:error, :review_source_changed}
+
+      _ ->
+        {:error, :retry}
     end
   end
 
@@ -167,9 +180,9 @@ defmodule NovelApplication.ReviewAnalysis do
     end
   end
 
-  defp step(ir, execute) do
+  defp step(ir, execute, admission) do
     with {:ok, selected} <- RequestIR.Transcript.select_supply(ir),
-         {:ok, %{result: result, actual_request: actual}} <- execute.(selected),
+         {:ok, %{result: result, actual_request: actual}} <- execute.(selected, admission),
          [call] <- ToolCalls.blocks(actual, RequestIR.call_ids(ir.messages), result.tool_calls),
          :ok <-
            NovelCommon.Contracts.ToolArgumentSchema.validate(

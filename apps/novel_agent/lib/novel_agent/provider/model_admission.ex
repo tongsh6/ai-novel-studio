@@ -136,10 +136,10 @@ defmodule NovelAgent.Provider.ModelAdmission do
     %{state | active: active, waiting: blocked}
   end
 
-  defp conflict?({service, left}, {service, right}),
+  def conflict?({service, left}, {service, right}),
     do: is_nil(left) or is_nil(right) or left == right
 
-  defp conflict?(_, _), do: false
+  def conflict?(_, _), do: false
 
   defp flush(ref, subscription) do
     receive do

@@ -10,36 +10,33 @@ defmodule NovelApplication.WorkReview do
 
   alias NovelAgent.Provider.{CancellationToken, Execution}
 
-  def run(batch, execute \\ &local_request(&1, nil)) do
-    groups = batch.jobs |> Enum.group_by(&scope/1) |> Enum.sort_by(fn {k, _} -> k end)
+  def run(batch, execute \\ &local_request(&1, nil, &2)) do
+    case process(batch, scope(hd(batch.jobs)), execute) do
+      {:ok, outcome} = result ->
+        NovelApplication.AuthoringHooks.publish_result(batch.work_id, outcome)
+        result
 
-    Enum.reduce_while(groups, {:ok, []}, fn {target, jobs}, {:ok, done} ->
-      scope = %{batch | jobs: jobs}
+      {:error, reason} when reason in [:retry, :offline] ->
+        WorkReviewQueue.release(batch, reason)
+        {:ok, reason}
 
-      case process(scope, target, execute) do
-        {:ok, outcome} ->
-          NovelApplication.AuthoringHooks.publish_result(batch.work_id, outcome)
-          {:cont, {:ok, [outcome | done]}}
-
-        {:error, reason} when reason in [:retry, :offline] ->
-          WorkReviewQueue.release(scope, reason)
-          {:cont, {:ok, [reason | done]}}
-
-        error ->
-          {:halt, error}
-      end
-    end)
+      error ->
+        error
+    end
   end
 
-  def local_request(ir, token) do
-    result =
-      Execution.execute(ir,
-        local_only: true,
-        resource_priority: :background,
-        purpose: :tool,
-        cancellation_token: token,
-        owner_refs: Map.take(ir.run, [:work_id, :run_id])
-      )
+  def local_request(ir, token, admission, selected_route \\ nil) do
+    opts = [
+      local_only: true,
+      resource_priority: :background,
+      purpose: :tool,
+      cancellation_token: token,
+      execution_admission: admission,
+      owner_refs: Map.take(ir.run, [:work_id, :run_id])
+    ]
+
+    opts = if selected_route, do: Keyword.put(opts, :selected_route, selected_route), else: opts
+    result = Execution.execute(ir, opts)
 
     if CancellationToken.cancelled?(token), do: {:error, :yield}, else: result
   end
@@ -60,15 +57,40 @@ defmodule NovelApplication.WorkReview do
         WorkReviewQueue.finish(batch, fn -> :unchanged end)
 
       {:read, offset} ->
-        with {:ok, analysis} <- ReviewAnalysis.analyze(work, {kind, ref, offset}, execute) do
-          WorkReviewQueue.finish(batch, fn -> save_if_current(work, target, analysis) end)
+        guard = fn source, version ->
+          cond do
+            not WorkReviewQueue.owned?(batch) ->
+              {:error, :lease_lost}
+
+            MaterialSource.version(work, source) != {:ok, version} ->
+              {:error, :review_source_changed}
+
+            kind == :person and not person_eligible?(work, ref) ->
+              {:error, :review_source_changed}
+
+            true ->
+              :ok
+          end
+        end
+
+        case ReviewAnalysis.analyze(work, {kind, ref, offset}, execute, guard) do
+          {:ok, analysis} ->
+            WorkReviewQueue.finish(batch, fn -> save_if_current(work, target, analysis) end)
+
+          {:error, :review_source_changed} ->
+            WorkReviewQueue.finish(batch, fn -> :stale end)
+
+          error ->
+            error
         end
     end
   end
 
-  defp needed(work, {:person, "character:" <> id = ref}) do
-    with nil <- ReviewFindings.for_target(work, ref),
-         [] <- WorkArchiveRepo.characters(work, id),
+  defp person_eligible?(work, "character:" <> id = ref),
+    do: ReviewFindings.for_target(work, ref) == nil and WorkArchiveRepo.characters(work, id) == []
+
+  defp needed(work, {:person, ref}) do
+    with true <- person_eligible?(work, ref),
          {:ok, _} <- ReviewAnalysis.settings(work, ref) do
       {:read, 0}
     else
@@ -93,7 +115,7 @@ defmodule NovelApplication.WorkReview do
   defp save_if_current(work, {kind, ref}, analysis) do
     with {:ok, version} <- MaterialSource.version(work, analysis.source),
          true <- version == analysis.version,
-         true <- kind != :person or needed(work, {kind, ref}) != :skip do
+         true <- kind != :person or person_eligible?(work, ref) do
       result = merge(work, ref, analysis)
       basis = Map.put(analysis.evidence, "version", version)
       ReviewFindings.save(work, ref, basis, result)

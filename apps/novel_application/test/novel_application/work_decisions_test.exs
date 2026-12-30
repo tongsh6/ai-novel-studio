@@ -859,7 +859,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     mixed = draft.(one, %{"summary" => "他扔掉了旧信。"}, "mixed")
     saved = draft.(one, %{}, "saved")
     action.(saved, "accept")
-    assert {:ok, _} = WorkReview.run(WorkReviewQueue.claim())
+    first = WorkReviewQueue.claim()
+    second = WorkReviewQueue.claim()
+    refute hd(first.jobs).target == hd(second.jobs).target
+    assert {:ok, _} = WorkReview.run(first)
+    assert {:ok, _} = WorkReview.run(second)
     inbox = AdoptionRepository.delivery_history(work)
 
     assert Enum.sort(
@@ -895,13 +899,18 @@ defmodule NovelApplication.WorkDecisionsTest do
     ]
 
     play(work, "柳三娘在渡口长大，早年离乡。沈砚在府城长大，从未离乡。", [identify("pair", items)], "pair")
-    assert %{jobs: [_, _, _, _]} = batch = Queue.claim()
-    assert {:ok, [:offline, :offline]} = WorkReview.run(batch)
+    assert %{jobs: [one, _]} = batch = Queue.claim()
+    assert %{jobs: [two, _]} = independent = Queue.claim()
+    refute one.target == two.target
+    refute Queue.claim()
+    assert {:ok, :offline} = WorkReview.run(batch)
+    assert {:ok, :offline} = WorkReview.run(independent)
     refute_received {:work_reviewed, ^work}
     refute Queue.claim()
     Queue.resume()
     batch = Queue.claim()
-    first = batch.jobs |> Enum.map(& &1.target) |> Enum.min()
+    independent = Queue.claim()
+    first = hd(batch.jobs).target
     {:ok, [item | _]} = WorkDecisionRepo.selected(work, first)
     failed = item.statement
 
@@ -926,8 +935,9 @@ defmodule NovelApplication.WorkDecisionsTest do
       end
     end)
 
-    assert {:ok, [:updated, :retry]} =
-             WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+    execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+    assert {:ok, :retry} = WorkReview.run(batch, execute)
+    assert {:ok, :updated} = WorkReview.run(independent, execute)
 
     assert_received {:work_reviewed, ^work}
     refute_received {:work_reviewed, ^work}
@@ -939,6 +949,87 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute summary =~ failed
     retried = Queue.claim(Queue.next_time())
     assert [%{target: ^first, attempts: 1}, %{target: ^first, attempts: 1}] = retried.jobs
+  end
+
+  test "同书人物整理等待本机模型时，作者亲自保存的概况仍独立核对正式结果", %{work: work} do
+    alias NovelAgent.Provider.RuntimeConfig
+    alias NovelApplication.ReviewDispatch
+
+    {session, _} =
+      play(
+        work,
+        "给我一份规划参考。",
+        [
+          %{
+            name: "propose_work_profile",
+            id: "plan",
+            arguments: %{"synopsis" => "雨落南岸。", "request_confirmation" => false}
+          }
+        ],
+        "plan-turn"
+      )
+
+    age = "沈砚十六岁离家"
+    job = "他在府城当捕快"
+
+    {^session, _} =
+      play(
+        work,
+        age <> "，" <> job,
+        [identify("person", [person(age, "沈砚"), person(job, "沈砚")])],
+        "person"
+      )
+
+    parent = self()
+
+    RuntimeConfig.put_provider_config(:splash,
+      endpoint: "http://localhost:9987/v1",
+      model: nil,
+      log_fn: nil,
+      eventsource_fn: fn _, _, _, _ ->
+        send(parent, {:review_started, self()})
+
+        receive do
+          :finish -> {:error, :connection_refused, 0, "fixture closed"}
+        end
+      end
+    )
+
+    RuntimeConfig.put_current_provider(:splash)
+    old = Application.get_env(:novel_application, :review_dispatch)
+    Application.put_env(:novel_application, :review_dispatch, :automatic)
+    {:ok, dispatch} = ReviewDispatch.start_link([])
+
+    try do
+      assert_receive {:review_started, review}, 3_000
+      [action] = WorkArchiveService.overview(work, session).available_actions
+
+      assert {:ok, %{receipt_id: receipt}} =
+               AdoptionService.handle_action(
+                 work,
+                 session,
+                 Map.merge(action, %{
+                   "submission_id" => "author-profile",
+                   "fields" => %{"synopsis" => "雨落南岸。"}
+                 })
+               )
+
+      assert_receive {:work_reviewed, ^work}, 3_000
+      assert {:ok, %{deliveries: deliveries}} = WorkSessionService.show(work, session)
+
+      assert Enum.any?(
+               deliveries,
+               &(not &1["pending"] and get_in(&1, ["adopted_effect", "fulfilled_by"]) == receipt)
+             )
+
+      assert Process.alive?(review)
+      assert [%{sketch: nil}] = WorkArchiveService.character_directory(work).settings
+      send(review, :finish)
+    after
+      GenServer.stop(dispatch)
+      Application.put_env(:novel_application, :review_dispatch, old)
+      RuntimeConfig.reset()
+    end
   end
 
   test "后台只用当前人物的原话整理小传，不插入聊天或新增待选。改口使旧结果立即失效", %{work: work} do
@@ -981,7 +1072,7 @@ defmodule NovelApplication.WorkDecisionsTest do
        }}
     end)
 
-    execute = fn ir -> NovelAgent.Provider.Execution.execute(ir, purpose: :tool) end
+    execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
     assert {:ok, _} = WorkReview.run(batch, execute)
     assert_receive {:background, actual}
     refute_receive {:background, _}
@@ -1025,16 +1116,17 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute_received {:work_reviewed, ^work}
     assert %{jobs: [_]} = late = Queue.claim()
 
-    assert {:ok, _} =
-             WorkReview.run(late, fn ir ->
+    assert {:ok, :stale} =
+             WorkReview.run(late, fn ir, admission ->
                if NovelApplication.ReviewAnalysis.supplied_material(ir) do
                  new = Enum.find(visible(work, s), &(&1["decision_ref"] == first["decision_ref"]))
                  assert {:ok, _} = change.(new, "十九岁离家。", "later")
                end
 
-               execute.(ir)
+               execute.(ir, admission)
              end)
 
+    refute_receive {:background, _}
     refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
     assert_received {:work_decisions_changed, ^work}
     refute_received {:work_reviewed, ^work}

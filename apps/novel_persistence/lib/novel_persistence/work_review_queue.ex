@@ -1,5 +1,5 @@
 defmodule NovelPersistence.WorkReviewQueue do
-  @moduledoc "作品变化随原事务入队。按作品领取，消费者只能在有效领取范围内提交和确认。"
+  @moduledoc "作品变化随原事务入队。按作品、任务种类与目标领取，消费者只能在有效领取范围内提交和确认。"
   import Ecto.Query
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.WorkReviewJob, as: Job
@@ -98,34 +98,47 @@ defmodule NovelPersistence.WorkReviewQueue do
 
   defp observation(_, _), do: :ok
 
-  defp scheduled,
-    do: from(j in Job, where: j.kind != :unread_chapter and not is_nil(j.available_at))
+  @ready_kinds [:profile, :character, :decision, :chapter]
 
-  def claim(now \\ System.system_time(:millisecond)) do
+  defp scheduled(kinds),
+    do: from(j in Job, where: j.kind in ^kinds and not is_nil(j.available_at))
+
+  def claim(now \\ System.system_time(:millisecond), kinds \\ @ready_kinds) do
     {:ok, batch} =
       Repo.transaction(
         fn ->
           busy =
             from(j in Job,
               where: not is_nil(j.claim) and j.available_at > ^now,
-              select: j.work_id
+              where:
+                j.work_id == parent_as(:ready).work_id and j.kind == parent_as(:ready).kind and
+                  j.target == parent_as(:ready).target
             )
 
           ready =
-            from(j in scheduled(),
-              where: j.available_at <= ^now and j.work_id not in subquery(busy),
+            from(j in scheduled(kinds),
+              as: :ready,
+              where: j.available_at <= ^now and not exists(subquery(busy)),
               order_by: j.id
             )
 
-          case Repo.one(from(j in ready, select: j.work_id, limit: 1)) do
+          case Repo.one(from(j in ready, limit: 1)) do
             nil ->
               nil
 
-            work ->
-              jobs = Repo.all(from(j in ready, where: j.work_id == ^work, limit: @batch_size))
+            first ->
+              jobs =
+                Repo.all(
+                  from(j in ready,
+                    where:
+                      j.work_id == ^first.work_id and j.kind == ^first.kind and
+                        j.target == ^first.target,
+                    limit: @batch_size
+                  )
+                )
 
               batch = %__MODULE__{
-                work_id: work,
+                work_id: first.work_id,
                 token: ID.uuid(),
                 jobs: jobs,
                 expires_at: now + @lease_ms
@@ -156,21 +169,48 @@ defmodule NovelPersistence.WorkReviewQueue do
     |> Repo.all()
   end
 
-  def next_time, do: Repo.one(from(j in scheduled(), select: min(j.available_at)))
+  # A new source behind a live claim cannot become ready before that scope's lease.
+  def next_time(now \\ System.system_time(:millisecond), kinds \\ @ready_kinds) do
+    scopes =
+      from(j in scheduled(kinds),
+        group_by: [j.work_id, j.kind, j.target],
+        select: %{
+          at: min(j.available_at),
+          busy_until:
+            max(
+              fragment(
+                "CASE WHEN ? IS NOT NULL AND ? > ? THEN ? ELSE 0 END",
+                j.claim,
+                j.available_at,
+                ^now,
+                j.available_at
+              )
+            )
+        }
+      )
+
+    Repo.one(from(s in subquery(scopes), select: min(fragment("max(?, ?)", s.at, s.busy_until))))
+  end
+
+  def owned?(batch) do
+    System.system_time(:millisecond) < batch.expires_at and
+      Repo.aggregate(owned_jobs(batch), :count) == length(batch.jobs)
+  end
+
+  defp owned_jobs(batch) do
+    ids = Enum.map(batch.jobs, & &1.id)
+
+    from(j in Job,
+      where: j.claim == ^batch.token and j.work_id == ^batch.work_id and j.id in ^ids
+    )
+  end
 
   def finish(batch, commit) do
     Repo.transaction(
       fn ->
-        ids = Enum.map(batch.jobs, & &1.id)
+        owned = owned_jobs(batch)
 
-        owned =
-          from(j in Job,
-            where: j.claim == ^batch.token and j.work_id == ^batch.work_id and j.id in ^ids
-          )
-
-        if System.system_time(:millisecond) >= batch.expires_at or
-             Repo.aggregate(owned, :count) != length(batch.jobs),
-           do: Repo.rollback(:lease_lost)
+        unless owned?(batch), do: Repo.rollback(:lease_lost)
 
         result = commit.()
 

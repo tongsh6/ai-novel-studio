@@ -9724,8 +9724,11 @@ defmodule NovelApplication.AuthoringAgentTest do
       {:ok, %{content: "", tool_calls: [call]}}
     end)
 
-    assert {:ok, [:retry]} =
-             WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+    assert {:ok, :retry} =
+             WorkReview.run(
+               batch,
+               &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+             )
 
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
     refute Queue.claim()
@@ -9765,8 +9768,11 @@ defmodule NovelApplication.AuthoringAgentTest do
       {:ok, %{content: "", tool_calls: [call]}}
     end)
 
-    assert {:ok, [:updated]} =
-             WorkReview.run(retry, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+    assert {:ok, :updated} =
+             WorkReview.run(
+               retry,
+               &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+             )
 
     assert {:ok, notes} = WorkArchiveService.character_passages(work.id)
     assert length(notes) == 2
@@ -9833,8 +9839,8 @@ defmodule NovelApplication.AuthoringAgentTest do
        }}
     end)
 
-    execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool)
-    assert {:ok, [:continue]} = WorkReview.run(batch, execute)
+    execute = &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+    assert {:ok, :continue} = WorkReview.run(batch, execute)
     assert_receive {:review_page, first_ref, page1}
     assert page1 == String.slice(body, 0, 6000)
 
@@ -9842,7 +9848,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              NovelPersistence.ReviewFindings.for_target(work.id, "chapter:" <> id)
 
     assert %{jobs: [%{target: "chapter:" <> ^id, attempts: 0}]} = next = Queue.claim()
-    assert {:ok, [:updated]} = WorkReview.run(next, execute)
+    assert {:ok, :updated} = WorkReview.run(next, execute)
     assert_receive {:review_page, second_ref, page2}
     refute first_ref == second_ref
     assert page1 <> page2 == body
@@ -9898,8 +9904,11 @@ defmodule NovelApplication.AuthoringAgentTest do
        }}
     end)
 
-    assert {:ok, [:updated]} =
-             WorkReview.run(batch, &NovelAgent.Provider.Execution.execute(&1, purpose: :tool))
+    assert {:ok, :updated} =
+             WorkReview.run(
+               batch,
+               &NovelAgent.Provider.Execution.execute(&1, purpose: :tool, execution_admission: &2)
+             )
 
     selector = "chapter:" <> id
     assert {:ok, first} = WorkArchiveService.read(work.id, "character_passages", 0, selector)
@@ -10401,8 +10410,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       end
     end
 
-    assert {:ok, [:updated]} =
-             WorkReview.run(batch, fn ir ->
+    assert {:ok, :updated} =
+             WorkReview.run(batch, fn ir, admission ->
                if NovelApplication.ReviewAnalysis.supplied_material(ir) do
                  Stub.set_handler(correction)
                  {:ok, corrected} = run_turn(%{work_id: work.id, text: statement})
@@ -10415,7 +10424,10 @@ defmodule NovelApplication.AuthoringAgentTest do
                  Stub.set_handler(background)
                end
 
-               NovelAgent.Provider.Execution.execute(ir, purpose: :tool)
+               NovelAgent.Provider.Execution.execute(ir,
+                 purpose: :tool,
+                 execution_admission: admission
+               )
              end)
 
     assert {:ok, [%{"quote_ordinal" => 1}]} = WorkArchiveService.character_passages(work.id)

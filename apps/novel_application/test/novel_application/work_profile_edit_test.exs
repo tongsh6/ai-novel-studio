@@ -172,8 +172,11 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert [%{kind: :profile}] = first.jobs
     assert {:ok, _} = save(env, edit(env, %{"style_summary" => "隔着雨声说话"}, "later"))
     assert Queue.claim(now + 1) == nil
+    assert Queue.next_time(now + 1) == first.expires_at
+    assert Queue.owned?(first)
     next = Queue.claim(first.expires_at + 1)
     assert length(next.jobs) == 2
+    refute Queue.owned?(first)
     assert {:error, :lease_lost} = Queue.finish(first, fn -> flunk("旧任务已失效") end)
     assert {:ok, :finished} = Queue.finish(next, fn -> :finished end)
     assert Queue.claim(next.expires_at + 1) == nil

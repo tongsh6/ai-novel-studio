@@ -216,14 +216,24 @@ defmodule NovelAgent.Provider.Gateway do
         params \\ InferenceParams.new(),
         opts \\ []
       ) do
-    provider_name = Keyword.get(opts, :provider, default_provider())
-    route = execution_route(provider_name, model)
+    selection =
+      Keyword.get_lazy(opts, :selected_route, fn ->
+        select_route(Keyword.get(opts, :provider, default_provider()), model)
+      end)
+
+    %{provider: provider_name, route: route} = selection
 
     if Keyword.get(opts, :local_only, false) and not local_route?(provider_name, route) do
       {:error, %{error: %{type: :local_provider_required}}}
     else
       dispatch(provider_name, route, ir, params, opts)
     end
+  end
+
+  @doc "Freeze the selected route once for an actual dispatch; scheduler and transport use the same resource."
+  def select_route(provider \\ default_provider(), model \\ nil) do
+    route = execution_route(provider, model)
+    %{provider: provider, route: route, resource: model_resource(provider, route)}
   end
 
   # 后台整理仅借用作者选中的本机端点，与实际发送共用同一次解析结果。
