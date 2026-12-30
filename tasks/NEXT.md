@@ -51,7 +51,7 @@ G1 用现行入口先验。下列步骤按作者操作接入，首个场景需�
 
 | 顺位 | 原任务与本步目标 | 下一步与可核对的结果 |
 |---|---|---|
-| 16 | [G2 · 分清同名人物](slices/VS-00G-fact-inventory-run/G2.md#character-profile-scope) | 09A、09B、10A、10B 先查身份，再建人或补传。只改指定人物，试稿不入档。沿[作品资料步骤](slices/VS-00G-fact-inventory-run.md#knowledge-delivery)核后续取用。 |
+| 16 | [G2 · 分清同名人物](slices/VS-00G-fact-inventory-run/G2.md#character-profile-scope) | 09A、09B、10A、10B 先查身份，再建人或补传。只改指定人物，试稿不入档。沿[作品资料步骤](slices/VS-00G-fact-inventory-run.md#knowledge-delivery)核后续取用；另在 G2 原任务登记[人物小传整理规范复核](slices/VS-00G-fact-inventory-run/G2.md#character-biography-quality)，先核设计与实物再定规范，不改变当前 CP1 顺序。 |
 | 17 | [B105 CP1 · 人物改口后刷新](slices/B105-authoring-hooks/CP1.md#hook-character) | 随 G2 验住处改口。作者立即查到新决定，后台小传只在成功后刷新。保留[首期迁移范围](slices/B105-authoring-hooks.md#hook-start)。 |
 | 18 | [G3 · 经历能找到原句](slices/VS-00G-fact-inventory-run/G3.md#experience-implementation-scope) | 09C、13、14C 区分“取钱”和“已交钱”。只更正有据的概括，作者原话及独立出处不变。 |
 | 19 | [B48 · 把经历归给正确的人](slices/B48-character-revision-noop-and-ambiguity.md#passage-attribution-delivery) | 随 G2、G3 验 14A 撤误归、14B 按作者改指，保护同名者和原文，迟到重整不复活错误。 |
