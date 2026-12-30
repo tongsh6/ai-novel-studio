@@ -689,13 +689,13 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     refute Map.has_key?(page, :text)
 
     entry = Map.put(candidate, "work_id", "work")
-    args = %{"candidate_ref" => "artifact:old-setting"}
+    args = %{}
 
     assert {:ok, observation} =
              AgentTools.structured_delivery_observation(entry, args, nil, "old-read")
 
     assert observation.content["material_kind"] == "delivery_original"
-    assert observation.content["candidate_ref"] == "artifact:old-setting"
+    assert observation.content["artifact_ref"] == "artifact:old-setting"
     assert observation.content["decision_state"] == "pending"
 
     assert NovelApplication.MaterialSource.key(observation) ==

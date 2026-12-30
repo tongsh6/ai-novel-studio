@@ -80,7 +80,7 @@ defmodule NovelApplication.QuestionInput do
       for %{
             content: %{
               "tool" => "read_delivery",
-              "candidate_ref" => "artifact:" <> _ = ref,
+              "artifact_ref" => "artifact:" <> _ = ref,
               "decision_state" => "pending",
               "source_session_id" => session,
               "source_turn_ref" => turn

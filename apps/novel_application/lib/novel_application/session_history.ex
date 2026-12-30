@@ -236,10 +236,7 @@ defmodule NovelApplication.SessionHistory do
           [NovelApplication.DeliverySearch.spec(request)]
 
         %{name: "read_delivery"} ->
-          deliveries =
-            for r <- receipts, r.source_session_id == request.run[:session_id], do: r
-
-          [NovelApplication.ProseInput.candidate_read_spec(deliveries, internal)]
+          NovelApplication.DeliveryRead.supply(request, receipts, internal, manuscript[:material])
 
         %{name: "ask_author"} = spec ->
           [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]

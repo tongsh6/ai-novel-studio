@@ -477,10 +477,7 @@ defmodule NovelPersistence.AdoptionRepository do
     ref = "artifact:" <> id
     original_hash = ProseCandidate.body_hash(original)
 
-    edits =
-      InteractionRepo.content_edits(work, session, ref, turn)
-      |> Map.new(fn {input, edit} -> {ProseCandidate.edit_hash(edit), {input, edit}} end)
-      |> Map.delete(original_hash)
+    edits = submitted_prose_edits(work, session, ref, turn, original_hash, entry["payload"])
 
     cond do
       hash == original_hash or (is_nil(hash) and edits == %{}) ->
@@ -521,6 +518,57 @@ defmodule NovelPersistence.AdoptionRepository do
 
   def prose_version(_, _, entry, nil), do: {:ok, entry}
   def prose_version(_, _, _, _), do: {:error, :stale_candidate_base}
+
+  @doc "Only versions that can actually be restored from submitted content, including the original."
+  def prose_version_choices(
+        work,
+        sessions,
+        %{"artifact_id" => id, "source_turn_ref" => turn, "payload" => %{"body" => original}} =
+          entry
+      )
+      when is_binary(original) do
+    original_hash = ProseCandidate.body_hash(original)
+
+    edits =
+      sessions
+      |> Enum.uniq()
+      |> Enum.filter(&is_binary/1)
+      |> Enum.reduce(%{}, fn session, acc ->
+        submitted_prose_edits(
+          work,
+          session,
+          "artifact:" <> id,
+          turn,
+          original_hash,
+          entry["payload"]
+        )
+        |> Enum.reduce(acc, fn {hash, {input, edit}}, versions ->
+          Map.put_new(versions, hash, %{
+            hash: hash,
+            session: session,
+            label:
+              "已提交手改 " <>
+                (edit["edited_chapter_title"] || entry["title"] || "") <>
+                "（author_input:" <> input <> "）"
+          })
+        end)
+      end)
+
+    Map.put(edits, original_hash, %{
+      hash: original_hash,
+      session: entry["source_session_id"],
+      label: "交付原文"
+    })
+  end
+
+  def prose_version_choices(_, _, _), do: %{}
+
+  defp submitted_prose_edits(work, session, ref, turn, original_hash, payload) do
+    InteractionRepo.content_edits(work, session, ref, turn)
+    |> Enum.filter(fn {_, edit} -> match?({:ok, _}, ProseCandidate.edit(payload, edit)) end)
+    |> Map.new(fn {input, edit} -> {ProseCandidate.edit_hash(edit), {input, edit}} end)
+    |> Map.delete(original_hash)
+  end
 
   @doc "Read the stored basis of a real work-scoped candidate, not user-provided observation IDs."
   def candidate_materials(work_id, artifact_id) do

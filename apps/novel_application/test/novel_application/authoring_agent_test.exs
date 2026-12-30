@@ -2526,7 +2526,16 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{name: "read_delivery", id: "read-b", arguments: %{"candidate_ref" => b}}
+               %{name: "read_delivery", id: "read-b", arguments: %{"artifact_ref" => b}}
+             ]
+           }}
+
+        "find-a" not in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "search_deliveries", id: "find-a", arguments: %{"query" => "她留在码头"}}
              ]
            }}
 
@@ -2535,7 +2544,7 @@ defmodule NovelApplication.AuthoringAgentTest do
            %{
              content: "",
              tool_calls: [
-               %{name: "read_delivery", id: "read-a", arguments: %{"candidate_ref" => a}}
+               %{name: "read_delivery", id: "read-a", arguments: %{"artifact_ref" => a}}
              ]
            }}
       end
@@ -2661,13 +2670,22 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [%{name: "propose_prose", id: "rewrite-b", arguments: rewrite}]
            }}
 
+        "find-drafts" not in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{name: "search_deliveries", id: "find-drafts", arguments: %{"query" => "船票"}}
+             ]
+           }}
+
         true ->
           {:ok,
            %{
              content: "",
              tool_calls: [
-               %{name: "read_delivery", id: "partial-a", arguments: %{"candidate_ref" => a_ref}},
-               %{name: "read_delivery", id: "complete-b", arguments: %{"candidate_ref" => b_ref}}
+               %{name: "read_delivery", id: "partial-a", arguments: %{"artifact_ref" => a_ref}},
+               %{name: "read_delivery", id: "complete-b", arguments: %{"artifact_ref" => b_ref}}
              ]
            }}
       end
@@ -2685,6 +2703,67 @@ defmodule NovelApplication.AuthoringAgentTest do
              &(&1["payload"]["body"] == "她把伞递给妹妹。" and
                  &1["revision_source"]["artifact_ref"] == b_ref)
            )
+  end
+
+  # A direct native read test must use a real supplied search observation, not
+  # a server-only artifact ID that the authoring model has never seen.
+  defp lookup_delivery_context(work, session, query) do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.{AgentTools, DeliveryRead, DeliverySearch}
+
+    run = %{
+      work_id: work,
+      session_id: session,
+      run_id: "lookup-run",
+      parent_turn_ref: "lookup",
+      goal: %{"source_ref" => "author_input:lookup", "version" => 1}
+    }
+
+    messages = [
+      RequestIR.message(:user, :author, [RequestIR.text_block("找旧稿")], %{
+        source_refs: [%{ref: "author_input:lookup"}]
+      })
+    ]
+
+    build = fn messages ->
+      source =
+        RequestIR.new(%{
+          context_scope: :session,
+          run: run,
+          system: RequestIR.system_envelope("创作"),
+          messages: RequestIR.MessageCoverage.annotate(messages, run),
+          tools: AgentTools.specs()
+        })
+
+      {:ok, selected} = RequestIR.Transcript.select_supply(source)
+
+      %{
+        selected
+        | tools:
+            Enum.flat_map(selected.tools, fn
+              %{name: "search_deliveries"} -> [DeliverySearch.spec(selected)]
+              %{name: "read_delivery"} -> DeliveryRead.supply(selected, [], [], nil)
+              spec -> [spec]
+            end)
+      }
+    end
+
+    args = %{"query" => query}
+    context = %{work_id: work, session_id: session, actual_request: build.(messages)}
+
+    assert %{observation: %{status: "ok"} = result} =
+             AgentTools.execute("search_deliveries", args, "find", context)
+
+    messages =
+      messages ++
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block("search_deliveries", args, "find", "search_deliveries/v1")
+          ]),
+          RequestIR.message(:tool, :tool_result, [RequestIR.Observation.block("find", result)])
+        ]
+
+    %{context | actual_request: build.(messages)}
   end
 
   defp manuscript_contexts(ir) do
@@ -3518,7 +3597,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       case last && last.call_id do
         nil ->
-          call.("read", "read_delivery", %{"candidate_ref" => ref})
+          call.("find", "search_deliveries", %{"query" => "窗"})
+
+        "find" ->
+          call.("read", "read_delivery", %{"artifact_ref" => ref})
 
         "read" ->
           assert last.content["base_hash"] == hash
@@ -3543,7 +3625,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    )
 
           assert first["payload"]["body"] == original
-          call.("reread", "read_delivery", %{"candidate_ref" => ref})
+          call.("reread", "read_delivery", %{"artifact_ref" => ref})
 
         "reread" ->
           assert last.content["base_hash"] == hash
@@ -3602,7 +3684,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         case last && last.call_id do
           nil ->
-            call.("original", "read_delivery", %{"candidate_ref" => ref})
+            call.("find", "search_deliveries", %{"query" => "窗"})
+
+          "find" ->
+            call.("original", "read_delivery", %{"artifact_ref" => ref})
 
           "original" ->
             call.("first", "propose_prose", %{
@@ -3894,7 +3979,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  content: "",
                  tool_calls: [
-                   %{id: "body", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
+                   %{id: "body", name: "read_delivery", arguments: %{"artifact_ref" => ref}}
                  ]
                }}
             else
@@ -4001,9 +4086,16 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         reads =
           if mode == "delivery" do
-            Enum.with_index(refs, fn ref, i ->
-              %{id: "inspect-#{i}", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
-            end)
+            [
+              %{id: "find-original", name: "search_deliveries", arguments: %{"query" => "沈砚"}}
+              | Enum.with_index(refs, fn ref, i ->
+                  %{
+                    id: "inspect-#{i}",
+                    name: "read_delivery",
+                    arguments: %{"artifact_ref" => ref}
+                  }
+                end)
+            ]
           else
             if mode == "later" do
               [%{id: "inspect", name: "read_author_decisions", arguments: %{"view" => "later"}}]
@@ -4185,12 +4277,21 @@ defmodule NovelApplication.AuthoringAgentTest do
         "apply" in ids ->
           {:ok, %{content: "已处理本轮请求。", tool_calls: []}}
 
+        mode == :directory and "find-original" not in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "find-original", name: "search_deliveries", arguments: %{"query" => "渡口"}}
+             ]
+           }}
+
         mode == :directory and "check" not in ids ->
           {:ok,
            %{
              content: "",
              tool_calls: [
-               %{id: "check", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
+               %{id: "check", name: "read_delivery", arguments: %{"artifact_ref" => ref}}
              ]
            }}
 
@@ -4959,36 +5060,48 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     submit = fn call, input, options ->
       Stub.set_handler(fn ir ->
-        if input["candidate_ref"] &&
-             "read-volume" not in NovelCommon.RequestIR.call_ids(ir.messages) do
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "read-volume",
-                 name: "read_delivery",
-                 arguments: %{"candidate_ref" => input["candidate_ref"]}
-               }
-             ]
-           }}
-        else
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: call,
-                 name: "propose_outline",
-                 arguments: %{
-                   "title" => "夜钟分章稿",
-                   "volume_plan" => input,
-                   "request_confirmation" => true,
-                   "after_answer" => "finish"
+        ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+        cond do
+          input["candidate_ref"] && "find-volume" not in ids ->
+            {:ok,
+             %{
+               content: "",
+               tool_calls: [
+                 %{id: "find-volume", name: "search_deliveries", arguments: %{"query" => "夜钟"}}
+               ]
+             }}
+
+          input["candidate_ref"] && "read-volume" not in ids ->
+            {:ok,
+             %{
+               content: "",
+               tool_calls: [
+                 %{
+                   id: "read-volume",
+                   name: "read_delivery",
+                   arguments: %{"artifact_ref" => input["candidate_ref"]}
                  }
-               }
-             ]
-           }}
+               ]
+             }}
+
+          true ->
+            {:ok,
+             %{
+               content: "",
+               tool_calls: [
+                 %{
+                   id: call,
+                   name: "propose_outline",
+                   arguments: %{
+                     "title" => "夜钟分章稿",
+                     "volume_plan" => input,
+                     "request_confirmation" => true,
+                     "after_answer" => "finish"
+                   }
+                 }
+               ]
+             }}
         end
       end)
 
@@ -5088,9 +5201,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert %{observation: %{status: "ok", content: %{"facts" => facts}}} =
              NovelApplication.AgentTools.execute(
                "read_delivery",
-               %{"candidate_ref" => "artifact:" <> revised["artifact_id"]},
+               %{"artifact_ref" => "artifact:" <> revised["artifact_id"]},
                "read-volume-source",
-               %{work_id: work.id, session_id: run.session_id, turn_id: "volume-source-check"}
+               lookup_delivery_context(work.id, run.session_id, "父亲把停了十二年的钟重新挂好")
              )
 
     assert Enum.any?(facts, fn fact ->
@@ -5249,12 +5362,43 @@ defmodule NovelApplication.AuthoringAgentTest do
             })
           )
 
+        "compare-original" in ids ->
+          [page] =
+            Enum.filter(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "compare-original")
+            )
+
+          assert page.content["base_hash"] == NovelDomain.ProseCandidate.body_hash(original)
+          assert page.content["artifact_ref"] == ref
+          assert Enum.map_join(page.content["segments"], & &1["text"]) == original
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "作者已提交的手改版"
+          refute context =~ "最新作者发言后已读全同版原文"
+          refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
+          call.("read-edited", "read_delivery", %{"artifact_ref" => ref})
+
         "first-draft" in ids ->
           assert [context] = manuscript_contexts(ir)
           assert context =~ "作者已提交的手改版"
           assert context =~ "关联实际原件"
           assert context =~ ref
-          call.("read-edited", "read_delivery", %{"candidate_ref" => ref})
+          reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
+          options = reader.input_schema["properties"]["version_ref"]["enum"]
+
+          original_ref =
+            NovelApplication.DeliveryRead.version_ref(
+              ref,
+              NovelDomain.ProseCandidate.body_hash(original)
+            )
+
+          assert original_ref in options
+          assert NovelApplication.DeliveryRead.version_ref(ref, hash) in options
+
+          call.("compare-original", "read_delivery", %{
+            "artifact_ref" => ref,
+            "version_ref" => original_ref
+          })
 
         "locate" in ids ->
           call.(
@@ -5449,8 +5593,13 @@ defmodule NovelApplication.AuthoringAgentTest do
 
             assert ReadingProjectionService.chapter_directory(work.id) == []
             assert Jason.encode!(ir.messages) =~ "candidate_version_required"
-            selection = if from_main, do: %{}, else: %{"candidate_base_hash" => hash}
-            call.("read", "read_delivery", Map.put(selection, "candidate_ref", ref))
+
+            selection =
+              if from_main,
+                do: %{},
+                else: %{"version_ref" => NovelApplication.DeliveryRead.version_ref(ref, hash)}
+
+            call.("read", "read_delivery", Map.put(selection, "artifact_ref", ref))
 
           target == :follow_up and "delivery" in ids and
               ir.run.goal["source_ref"] != "author_input:decision" ->
@@ -6343,7 +6492,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         call = %{
           id: "earlier-profile",
           name: "read_delivery",
-          arguments: %{"candidate_ref" => ref}
+          arguments: %{"artifact_ref" => ref}
         }
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -6383,7 +6532,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "reread",
                 name: "read_delivery",
-                arguments: %{"candidate_ref" => second}
+                arguments: %{"artifact_ref" => second}
               }
             ]
 
@@ -6489,7 +6638,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
             reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
 
-            assert reader.input_schema["properties"]["candidate_ref"]["description"] =~
+            assert reader.input_schema["properties"]["artifact_ref"]["description"] =~
                      receipt.artifact_ref
 
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
@@ -6537,7 +6686,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             [draft] = SessionHistory.proposal_receipts(ir)
             reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
 
-            assert reader.input_schema["properties"]["candidate_ref"]["description"] =~
+            assert reader.input_schema["properties"]["artifact_ref"]["description"] =~
                      draft.artifact_ref
 
             assert Enum.any?(ir.tools, &(&1.name == "propose_prose")) == (mode == :excerpt)
@@ -6547,7 +6696,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "read-excerpt",
                 name: "read_delivery",
-                arguments: %{"candidate_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => draft.artifact_ref}
               }
             ]
 
@@ -9397,8 +9546,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, res.session_id})
     assert {:ok, other} = WorkSessionService.create(work.id)
     ref = "artifact:" <> artifact_id
-    args = %{"candidate_ref" => ref}
-    context = %{work_id: work.id, session_id: other.id}
+    args = %{"artifact_ref" => ref}
+    context = lookup_delivery_context(work.id, other.id, "新句")
     assert other.id != res.session_id
 
     assert %{observation: %{status: "ok"} = page} =

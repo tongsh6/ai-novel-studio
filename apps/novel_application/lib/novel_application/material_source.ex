@@ -52,7 +52,7 @@ defmodule NovelApplication.MaterialSource do
         content: %{
           "tool" => "read_delivery",
           "material_kind" => "delivery_original",
-          "candidate_ref" => ref
+          "artifact_ref" => ref
         }
       }),
       do: {:delivery, ref}
@@ -60,14 +60,14 @@ defmodule NovelApplication.MaterialSource do
   def key(%{
         content: %{
           "tool" => "read_delivery",
-          "candidate_ref" => ref,
+          "artifact_ref" => ref,
           "edit_source" => %{"session_id" => session},
           "base_hash" => hash
         }
       }),
       do: {:prose_edit, ref, session, hash}
 
-  def key(%{content: %{"tool" => "read_delivery", "candidate_ref" => ref}}),
+  def key(%{content: %{"tool" => "read_delivery", "artifact_ref" => ref}}),
     do: {:prose_candidate, ref}
 
   def key(%{
@@ -257,13 +257,18 @@ defmodule NovelApplication.MaterialSource do
     do: [archive(CharacterPassage.facet()), chapter_path(id)]
 
   defp reread({:delivery, ref}, _),
-    do: [path("read_delivery", %{"candidate_ref" => ref})]
+    do: [path("read_delivery", %{"artifact_ref" => ref})]
 
   defp reread({:prose_edit, ref, _, hash}, _),
-    do: [path("read_delivery", %{"candidate_ref" => ref, "candidate_base_hash" => hash})]
+    do: [
+      path("read_delivery", %{
+        "artifact_ref" => ref,
+        "version_ref" => NovelApplication.DeliveryRead.version_ref(ref, hash)
+      })
+    ]
 
   defp reread({:prose_candidate, ref}, _),
-    do: [path("read_delivery", %{"candidate_ref" => ref})]
+    do: [path("read_delivery", %{"artifact_ref" => ref})]
 
   defp reread(:prose_search, %{"query" => query}), do: [path("search_prose", %{"query" => query})]
   defp reread({:story_time, deps}, _), do: Enum.flat_map(deps, &dependency/1)

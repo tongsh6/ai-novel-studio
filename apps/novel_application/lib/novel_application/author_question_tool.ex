@@ -513,7 +513,7 @@ defmodule NovelApplication.AuthorQuestionTool do
       %{
         content: %{
           "tool" => "read_delivery",
-          "candidate_ref" => ^ref,
+          "artifact_ref" => ^ref,
           "decision_state" => "pending",
           "source_turn_ref" => turn,
           "source_tool_result_ref" => call
@@ -598,7 +598,7 @@ defmodule NovelApplication.AuthorQuestionTool do
         %{
           content: %{
             "tool" => "read_delivery",
-            "candidate_ref" => ^ref,
+            "artifact_ref" => ^ref,
             "decision_state" => "pending",
             "source_session_id" => ^session,
             "source_turn_ref" => ^turn,

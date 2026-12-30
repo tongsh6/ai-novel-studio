@@ -118,7 +118,7 @@ defmodule NovelApplication.DraftDiscussion do
   end
 
   defp effect(%{"read_only" => true}),
-    do: "只查证、讨论或按要求在对话中试读。按 candidate_ref 用 read_delivery 查这份未定稿，不交付新稿。"
+    do: "只查证、讨论或按要求在对话中试读。用 read_delivery 的 artifact_ref 查这份未定稿，不交付新稿。"
 
   defp effect(review) do
     "作者引用了这份底稿，引用本身不授权采用或修订。按原话判断是在讨论、查证、改稿还是明确要求定稿。需要原文时用 read_delivery。改稿遵循当前有效取舍，保留其他版本。" <>
@@ -136,20 +136,13 @@ defmodule NovelApplication.DraftDiscussion do
   def consulting?(%{"read_only" => true}), do: true
   def consulting?(_), do: false
 
-  # 原件查阅允许已决定的历史材料；修订仍单独核对当前可写底稿。
-  def original(context, ref, hash),
-    do: original(context, ref, hash, &AdoptionRepository.delivery_original/2)
-
-  @doc "Same bound-version check, but only the exact delivery context, without whole-history numbering."
-  def context_original(context, ref, hash),
-    do: original(context, ref, hash, &AdoptionRepository.delivery_context/2)
-
-  defp original(context, "artifact:" <> id = ref, hash, read) when id != "" do
+  @doc "The bound-version context only; the native read tool separately permits explicit comparison."
+  def context_original(context, "artifact:" <> id = ref, hash) when id != "" do
     review = context[:material_reference]
     bound = if review && review["candidate_ref"] == ref, do: review["version"]
 
     with true <- (is_nil(bound) or is_nil(hash) or hash == bound) || {:error, :wrong_review_base},
-         {:ok, entry} <- read.(context.work_id, id) do
+         {:ok, entry} <- AdoptionRepository.delivery_context(context.work_id, id) do
       # 回查原会话的实际版本；只在有明确哈希时优先核对当前会话手改。
       version = bound || hash
       source_session = entry["source_session_id"]
@@ -165,7 +158,7 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
-  defp original(_, _, _, _), do: @unavailable
+  def context_original(_, _, _), do: @unavailable
 
   def candidate(context, ref, hash) do
     review = context[:material_reference]

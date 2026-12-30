@@ -261,7 +261,7 @@ defmodule NovelApplication.StoryTimeTool do
 
   defp prose_source(%{
          "tool" => "read_delivery",
-         "candidate_ref" => "artifact:" <> id = ref
+         "artifact_ref" => "artifact:" <> id = ref
        })
        when id != "",
        do: {:ok, ref, "pending_prose"}

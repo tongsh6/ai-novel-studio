@@ -52,7 +52,7 @@ defmodule NovelApplication.StoryTimeToolTest do
 
     b =
       read("read_delivery", "second", "artifact:two", "v2", %{
-        "candidate_ref" => "artifact:two",
+        "artifact_ref" => "artifact:two",
         "material_kind" => "pending_prose",
         "segments" => [%{"kind" => "text", "ref" => "t1", "text" => "又过两周，拟将布包送出。"}]
       })
@@ -448,6 +448,8 @@ defmodule NovelApplication.StoryTimeToolTest do
   end
 
   test "actual request preparation withdraws a derived time result when either source changes or disappears" do
+    # Tool supply now checks actual delivery identity; synthetic source refs are not real delivery options.
+    :ok = Ecto.Adapters.SQL.Sandbox.checkout(NovelPersistence.Repo)
     {_, selected} = request(sources())
     {:ok, observation} = analyze(args(), selected)
     {source, _} = request(sources() ++ [{"analyze_story_time", args(), observation}])

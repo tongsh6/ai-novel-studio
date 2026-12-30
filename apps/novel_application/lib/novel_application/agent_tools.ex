@@ -67,7 +67,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号用 read_author_decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 candidate_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 candidate_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。characters 是本书人物名单。profile_state 为 unwritten 表示已有身份、尚无小传，按其人物编号用 read_author_decisions 查设定。首次拟小传沿用人物编号，姓名不证明归属。character_passages 为按原文及上下文选取的 AI 整理，仅供查找，不证明正式身份相同。已知具体章节时使用真实 chapter ref 作为 target_ref 定点读取；省略则查全书。空结果仅表示该范围当前没有整理记录，不表示正文没有人物或经历。rejected_attributions 是已撤下的局部归属，不是人物事实，也不代表确认另一个人；不要恢复作者已否定的归属。已经整理的局部归属用 correct_character_passage 纠正，不用再记录独立取舍。author_correction 是作者明确的局部归属，source_name 是原文出处中的称呼，不能由两者推定全书别名或正式身份。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -200,7 +200,7 @@ defmodule NovelApplication.AgentTools do
       },
       StoryTimeTool.spec(),
       NovelApplication.DeliverySearch.spec(),
-      ProseInput.candidate_read_spec(),
+      NovelApplication.DeliveryRead.template(),
       ProseInput.spec(review, can_confirm),
       OutlineTool.spec(can_confirm, state),
       OutlineTool.working_spec(),
@@ -404,6 +404,9 @@ defmodule NovelApplication.AgentTools do
       cond do
         permitted != :all and call.name not in permitted ->
           %{"summary" => @read_only}
+
+        call.name == "read_delivery" ->
+          %{"summary" => "还缺准确原件。可用 search_deliveries 按本书稿名、原词、当时章号或已知范围查找。"}
 
         call.name == "propose_prose" ->
           target = SessionHistory.supplied_creation_target(request, request)
@@ -670,7 +673,7 @@ defmodule NovelApplication.AgentTools do
 
             error_result(
               call_id,
-              "这份原稿须重议，未写入。用 read_delivery 的 candidate_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
+              "这份原稿须重议，未写入。用 read_delivery 的 artifact_ref=#{ref} 读原稿，核对相关档案，向作者说明实际影响。保留原件和采用意愿，不要重交、重试或要求点击采用。",
               :adoption_action_unavailable
             )
             |> update_in([:observation, :content], fn content ->
@@ -717,29 +720,51 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_read_delivery(%{"draft_ref" => _} = args, call_id, context),
-    do: prose_observation(ProseTool.read_candidate(args, call_id, context), call_id)
+  defp exec_read_delivery(
+         args,
+         call_id,
+         %{actual_request: %RequestIR{supply: %{}} = request} = context
+       ) do
+    sources = %{
+      receipts: SessionHistory.proposal_receipts(request),
+      drafts: SessionHistory.prose_drafts(request),
+      project: fn source, offset, id -> project_delivery(source, offset, id, context) end
+    }
 
-  defp exec_read_delivery(args, call_id, context) do
-    result =
-      with true <-
-             Map.keys(args) -- ~w(candidate_ref candidate_base_hash offset) == [] ||
-               {:error, :invalid_prose_input},
-           {:ok, entry} <-
-             NovelApplication.DraftDiscussion.original(
-               context,
-               args["candidate_ref"],
-               args["candidate_base_hash"]
-             ) do
-        if entry["artifact_type"] == "prose_fragment" do
-          ProseTool.read_original(entry, args, call_id, context)
-        else
-          structured_delivery_observation(entry, args, context[:actual_request], call_id)
-        end
-      end
-
-    prose_observation(result, call_id)
+    NovelApplication.DeliveryRead.read(args, call_id, context, sources)
+    |> prose_observation(call_id)
   end
+
+  defp exec_read_delivery(_, call_id, _),
+    do: error_result(call_id, "本次没有实际供给的原件查阅入口，请先查找原稿。", :invalid_delivery_read)
+
+  defp project_delivery({:draft, ref}, offset, call_id, context),
+    do: ProseTool.read_candidate(%{"draft_ref" => ref, "offset" => offset}, call_id, context)
+
+  defp project_delivery(
+         {:original, %{"artifact_type" => "prose_fragment"} = entry},
+         offset,
+         call_id,
+         context
+       ) do
+    # Only annotate the bound version; a comparison must never change its target.
+    with {:ok, observation} <- ProseTool.candidate_observation(entry, call_id, offset) do
+      review = context[:material_reference]
+
+      if is_map(review) and review["version"] == observation.content["base_hash"],
+        do: {:ok, NovelApplication.DraftDiscussion.annotate(observation, review, entry)},
+        else: {:ok, observation}
+    end
+  end
+
+  defp project_delivery({:original, entry}, offset, call_id, context),
+    do:
+      structured_delivery_observation(
+        entry,
+        %{"offset" => offset},
+        context.actual_request,
+        call_id
+      )
 
   @doc "Project the selected structured original without author action controls."
   def structured_delivery_observation(entry, args, request, call_id) do
@@ -751,7 +776,7 @@ defmodule NovelApplication.AgentTools do
          :ok <- fact_continuation(page, request) do
       content = %{
         "tool" => "read_delivery",
-        "candidate_ref" => ref,
+        "artifact_ref" => ref,
         "artifact_type" => entry["artifact_type"],
         "material_kind" => "delivery_original",
         "decision_state" =>
@@ -1032,7 +1057,7 @@ defmodule NovelApplication.AgentTools do
 
   defp fact_continuation(_, _), do: {:error, :archive_continuation_unavailable}
 
-  defp same_fact_source?(%{"tool" => "read_delivery", "candidate_ref" => ref}, %{
+  defp same_fact_source?(%{"tool" => "read_delivery", "artifact_ref" => ref}, %{
          facet: "delivery",
          target_ref: ref
        }),

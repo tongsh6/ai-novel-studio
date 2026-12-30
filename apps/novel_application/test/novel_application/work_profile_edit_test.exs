@@ -221,13 +221,18 @@ defmodule NovelApplication.WorkProfileEditTest do
     ref = "artifact:" <> partial["artifact_id"]
     context = %{work_id: w, session_id: s, turn_id: "fulfillment-read"}
 
-    assert %{observation: %{status: "ok", content: %{"decision_state" => "pending"} = pending}} =
-             NovelApplication.AgentTools.execute(
-               "read_delivery",
-               %{"candidate_ref" => ref},
-               "partial",
-               context
+    assert {:ok, original} =
+             NovelPersistence.AdoptionRepository.delivery_original(w, partial["artifact_id"])
+
+    assert {:ok, %{status: "ok", content: %{"decision_state" => "pending"} = pending}} =
+             NovelApplication.AgentTools.structured_delivery_observation(
+               original,
+               %{},
+               nil,
+               "partial"
              )
+
+    assert pending["artifact_ref"] == ref
 
     refute Map.has_key?(pending, "fulfilled_by")
 
@@ -247,12 +252,15 @@ defmodule NovelApplication.WorkProfileEditTest do
     assert [%{"artifact_id" => id, "payload" => payload}] = view.deliveries
     assert id == partial["artifact_id"] and payload == partial["payload"]
 
-    assert %{observation: %{status: "ok"} = read} =
-             NovelApplication.AgentTools.execute(
-               "read_delivery",
-               %{"candidate_ref" => ref},
-               "fulfilled",
-               context
+    assert {:ok, original} =
+             NovelPersistence.AdoptionRepository.delivery_original(w, partial["artifact_id"])
+
+    assert {:ok, %{status: "ok"} = read} =
+             NovelApplication.AgentTools.structured_delivery_observation(
+               original,
+               %{},
+               nil,
+               "fulfilled"
              )
 
     assert read.content["decision_state"] == "accepted"

@@ -49,14 +49,14 @@ defmodule NovelApplication.AdoptionServiceTest do
         })
       ] ++
         Enum.flat_map(reads, fn {args, observation} ->
+          name = observation.content["tool"]
+
+          version =
+            if name == "read_delivery", do: "read_delivery/v4", else: "search_deliveries/v1"
+
           [
             RequestIR.message(:assistant, :model, [
-              RequestIR.tool_call_block(
-                "search_deliveries",
-                args,
-                observation.call_id,
-                "search_deliveries/v1"
-              )
+              RequestIR.tool_call_block(name, args, observation.call_id, version)
             ]),
             RequestIR.message(:tool, :tool_result, [
               RequestIR.Observation.block(observation.call_id, observation)
@@ -78,11 +78,95 @@ defmodule NovelApplication.AdoptionServiceTest do
     %{
       selected
       | tools:
-          Enum.map(selected.tools, fn
-            %{name: "search_deliveries"} -> NovelApplication.DeliverySearch.spec(selected)
-            spec -> spec
+          Enum.flat_map(selected.tools, fn
+            %{name: "search_deliveries"} ->
+              [NovelApplication.DeliverySearch.spec(selected)]
+
+            %{name: "read_delivery"} ->
+              NovelApplication.DeliveryRead.supply(selected, [], [], nil)
+
+            spec ->
+              [spec]
           end)
     }
+  end
+
+  test "实际指定稿件分页只持有同一委托、同一原件与版本的续读标记", %{work: work} do
+    alias NovelApplication.{AgentTools, WorkSessionService}
+    alias NovelPersistence.DataCase
+    body = String.duplicate("旧稿的渡口。\n", 1500) <> "最后一行。"
+
+    {_, first} =
+      DataCase.propose_fixture(work.id, DataCase.initial_prose_fixture(work.id, "同名渡口", body))
+
+    {_, second} =
+      DataCase.propose_fixture(work.id, DataCase.initial_prose_fixture(work.id, "同名渡口", "另一稿。"))
+
+    {:ok, session} = WorkSessionService.create(work.id)
+    {:ok, other} = WorkSessionService.create(work.id)
+    first_ref = "artifact:" <> first["target_ref"]
+    second_ref = "artifact:" <> second["target_ref"]
+    query = %{"query" => "同名渡口"}
+
+    context = %{
+      work_id: work.id,
+      session_id: session.id,
+      actual_request: delivery_request(work, session)
+    }
+
+    read = fn args, scope -> AgentTools.execute("read_delivery", args, "read", scope) end
+    refute Enum.any?(context.actual_request.tools, &(&1.name == "read_delivery"))
+
+    assert %{observation: %{status: "unavailable"}} =
+             read.(%{"artifact_ref" => first_ref}, context)
+
+    assert %{observation: %{status: "ok"} = found} =
+             AgentTools.execute("search_deliveries", query, "find", context)
+
+    matched = [{query, found}]
+    ready = %{context | actual_request: delivery_request(work, session, matched)}
+    selector = %{"artifact_ref" => first_ref}
+    assert %{observation: %{status: "partial"} = first_page} = read.(selector, ready)
+    assert first_page.content["artifact_ref"] == first_ref
+    refute Map.has_key?(first_page.content, "candidate_ref")
+    cursor = first_page.content["next_cursor"]
+    assert is_binary(cursor)
+    assert is_integer(first_page.next_offset)
+
+    next = %{
+      context
+      | actual_request: delivery_request(work, session, matched ++ [{selector, first_page}])
+    }
+
+    assert %{observation: %{status: state} = second_page} = read.(%{"cursor" => cursor}, next)
+    assert state in ["ok", "partial"]
+    assert second_page.content["artifact_ref"] == first_ref
+    assert second_page.content["version_ref"] == first_page.content["version_ref"]
+    assert second_page.coverage["offset"] == first_page.next_offset
+
+    for invalid <- [
+          %{"cursor" => cursor, "artifact_ref" => second_ref},
+          %{"artifact_ref" => first_ref, "offset" => 1},
+          %{"candidate_ref" => first_ref},
+          %{"artifact_ref" => second_ref, "version_ref" => first_page.content["version_ref"]}
+        ] do
+      assert %{observation: %{status: "unavailable"}} = read.(invalid, next)
+    end
+
+    changed = %{
+      context
+      | actual_request: delivery_request(work, session, matched ++ [{selector, first_page}], 2)
+    }
+
+    foreign = %{
+      context
+      | session_id: other.id,
+        actual_request: delivery_request(work, other, matched ++ [{selector, first_page}])
+    }
+
+    for scope <- [changed, foreign] do
+      assert %{observation: %{status: "unavailable"}} = read.(%{"cursor" => cursor}, scope)
+    end
   end
 
   test "查找交付稿只按作者可见内容与真实交付时章号，不按内部引用和同名合并", %{work: work} do
@@ -452,8 +536,13 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert %{observation: %{status: "unavailable"}} =
              AgentTools.execute("read_archive", %{"facet" => "pending"}, "old-inventory", context)
 
+    context = %{
+      context
+      | actual_request: delivery_request(work, current_session, [{%{"query" => "雾灯"}, result}])
+    }
+
     assert %{observation: %{status: "ok"} = old} =
-             AgentTools.execute("read_delivery", %{"candidate_ref" => first_ref}, "old", context)
+             AgentTools.execute("read_delivery", %{"artifact_ref" => first_ref}, "old", context)
 
     assert old.content["decision_state"] == "accepted"
     assert old.content["source_session_id"] == source.session_id
@@ -463,7 +552,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert %{observation: %{status: "ok"} = current} =
              AgentTools.execute(
                "read_delivery",
-               %{"candidate_ref" => second_ref},
+               %{"artifact_ref" => second_ref},
                "current",
                context
              )
@@ -519,7 +608,7 @@ defmodule NovelApplication.AdoptionServiceTest do
               %{
                 id: "actual-original",
                 name: "read_delivery",
-                arguments: %{"candidate_ref" => second_ref}
+                arguments: %{"artifact_ref" => second_ref}
               }
             ]
 
@@ -529,13 +618,7 @@ defmodule NovelApplication.AdoptionServiceTest do
           true ->
             assert "search_deliveries" in Enum.map(request.tools, & &1.name)
 
-            refute Map.has_key?(
-                     Enum.find(request.tools, &(&1.name == "read_delivery")).input_schema[
-                       "properties"
-                     ],
-                     "query"
-                   )
-
+            refute Enum.any?(request.tools, &(&1.name == "read_delivery"))
             [%{id: "find-rule", name: "search_deliveries", arguments: %{"query" => "雾灯"}}]
         end
 
@@ -776,17 +859,27 @@ defmodule NovelApplication.AdoptionServiceTest do
 
           {:ok, %{content: "", tool_calls: calls}}
 
+        "find-person" not in ids ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "find-person", name: "search_deliveries", arguments: %{"query" => "许棠"}},
+               %{id: "find-rule", name: "search_deliveries", arguments: %{"query" => "雾灯"}}
+             ]
+           }}
+
         true ->
           calls = [
             %{
               id: "person-original",
               name: "read_delivery",
-              arguments: %{"candidate_ref" => "artifact:" <> person["target_ref"]}
+              arguments: %{"artifact_ref" => "artifact:" <> person["target_ref"]}
             },
             %{
               id: "rule-original",
               name: "read_delivery",
-              arguments: %{"candidate_ref" => "artifact:" <> action["target_ref"]}
+              arguments: %{"artifact_ref" => "artifact:" <> action["target_ref"]}
             }
           ]
 
@@ -960,26 +1053,33 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert WorkArchiveService.characters(work.id) == []
 
     Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
       call =
-        if "read-late-profile" in NovelCommon.RequestIR.call_ids(ir.messages) do
-          %{
-            id: "confirm-late-profile",
-            name: "ask_author",
-            arguments: %{
-              "mode" => "ask_and_wait",
-              "after_answer" => "finish",
-              "question" => "确认这一份人物资料",
-              "replies" => [],
-              "material_refs" => [ref],
-              "confirmation_mode" => "each"
+        cond do
+          "find-late-profile" not in ids ->
+            %{id: "find-late-profile", name: "search_deliveries", arguments: %{"query" => "阿芦"}}
+
+          "read-late-profile" in ids ->
+            %{
+              id: "confirm-late-profile",
+              name: "ask_author",
+              arguments: %{
+                "mode" => "ask_and_wait",
+                "after_answer" => "finish",
+                "question" => "确认这一份人物资料",
+                "replies" => [],
+                "material_refs" => [ref],
+                "confirmation_mode" => "each"
+              }
             }
-          }
-        else
-          %{
-            id: "read-late-profile",
-            name: "read_delivery",
-            arguments: %{"candidate_ref" => ref}
-          }
+
+          true ->
+            %{
+              id: "read-late-profile",
+              name: "read_delivery",
+              arguments: %{"artifact_ref" => ref}
+            }
         end
 
       {:ok, %{content: "", tool_calls: [call]}}
@@ -1441,7 +1541,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "retitle-read",
                  name: "read_delivery",
-                 arguments: %{"candidate_ref" => original_ref}
+                 arguments: %{"artifact_ref" => original_ref}
                }
              ]
            }}

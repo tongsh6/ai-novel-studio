@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo（G1 内 25A 代码已实现并专项验证，25B 定稿迁移与实窗验收尚待完成）
+**本步状态**　todo（G1 内 25A 与 25B 第一截面代码已实现并专项验证；25B 剩余读法及实窗验收尚待完成）
 
 **本步结果**　25A 找到 25B 能读的同一原件。两份同名稿不串用，BUG-034 复验内部编号不作正文命中。
 
@@ -17,7 +17,7 @@
 
 <a id="delivery-search-review"></a>
 
-#### AU11-4 · 25A 查找交付稿（2026-12-28 作者整体定稿，未实施）
+#### AU11-4 · 25A 查找交付稿（2026-12-28 作者整体定稿；2026-12-30 代码实施）
 
 **证据与定稿。** [25A 指令及动态分支](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#search-deliveries)和[生产路径、实发样本、拟发声明与回执](../../../docs/design/notes/2026-12-28-delivery-and-formal-work-tools.md#search-delivery-examples)。基线 `e24314b7`。42 次查找都只给原词，23 次同页有重名稿，21 次连题名和预览都相同。37 次包含其他会话的同书交付。作者确认保留一个线索起查，章号按交付当时核，对象按真实身份核，来源限可查交付，按需组合。分页只传 cursor。纯关键词难区分历史位置，放开库存及所有筛选又容易猜错。已知引用仍直读，应用承担版本来路、可见文字和范围核实。指令、动态可选项和结果反馈整体定稿。未实施，[BUG-034](#bug-034) 未修复，未改变 G1 排期。
 
@@ -25,11 +25,11 @@
 2. 沿 [B71](../B71-provider-message-fidelity/wire.md#instruction-wire)、[B42](../B42-model-behavior-evidence-tier/consumption.md#instruction-consumption) 核同源实发、动态对象和来源选项、同书跨会话、异书隔离、合法内部试稿边界、游标同版接续与失效、末页和部分覆盖。真实命中须可由后续 25B 读取其允许范围，不生成取材、等答或写权。迁移时清理旧 query 入口与重复模型指引，保持实际读稿、修订及作者操作的消费者。
 3. 随 [G1](../VS-00G-fact-inventory-run/G1.md#chapter100-g1-checkpoint) 与 [B92](../B92-creative-capability-effectiveness-audit/creative-value.md#revision-comparison-audit) 由外部操作真实 Tauri，核作者指定第三稿为底、第二稿为参考，已知引用不额外查找。看到搜索结果不能代替实际找回和使用。核后继实际选择、应保留的文字和最终成稿，区分曾写过与正式前情。保留 25B、26、27A、27B 的独立审定和完整验收范围。
 
-**2026-12-30 25A 实际实现（G1 内）**：`search_deliveries/v1` 唯一查找入口，已删除 `read_delivery` query 和 WorkSessionRepo 递归技术字段查找；查询、章号、实际目标/来源、组合及同一结果版本续查的代码与测试见 [G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-search-implementation)。不改变当前排期；25B 原件直读已与查询分开，尚未实现其余版本/视图/续读定稿。实窗及真实模型 25A/B 共用场景待验。
+**2026-12-30 25A 实际实现（G1 内）**：`search_deliveries/v1` 唯一查找入口，已删除 `read_delivery` query 和 WorkSessionRepo 递归技术字段查找；查询、章号、实际目标/来源、组合及同一结果版本续查的代码与测试见 [G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-search-implementation)。不改变当前排期；25B 原件直读已与查询分开，短版本身份及续读迁移见下方第一截面。实窗及真实模型 25A/B 共用场景待验。
 
 <a id="delivery-read-review"></a>
 
-#### AU11-4 · 25B 查阅指定稿件（2026-12-28 作者整体定稿，未实施）
+#### AU11-4 · 25B 查阅指定稿件（2026-12-28 作者整体定稿；2026-12-30 第一截面已实现）
 
 **四层落实与验收**　同章有两份同名稿，作者改过乙稿，主创还需参考甲稿。
 
@@ -43,6 +43,8 @@
 **[实窗验收](../../../docs/engineering/scenario-acceptance.md)**　沿 BUG-034 查作者可见片段，跨页读乙、查甲再改乙。对照原件、后续请求及交付差异，甲和另一手改版均保留。
 
 **证据与定稿。** [25B 工具级指令及条件反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-delivery)和[实发证据、选择依据、声明与回执](../../../docs/design/notes/2026-12-28-delivery-and-formal-work-tools.md#read-delivery-examples)。基线 `e24314b7`。307 次交付原件阅读和 31 次内部稿阅读中，交付原件有 79 次 partial，43 次已无后页。6 次模型响应各有两次不同稿的定点阅读。作者确认一次读一份，已知引用直读，只有无法唯一定位时明确选版。按需读结尾、选段、历史取材或实际处置。应用核当前请求同版覆盖和真实授权，不能仅按页尾、旧稿名或手改时间推定。工具级指令、参数、动态选项及结果反馈整体定稿。未实施或验收，G1 顺序不变。
+
+**2026-12-30 25B 代码第一截面**：[G1](../VS-00G-fact-inventory-run/G1.md#g1-delivery-read-implementation) 已替换原生输入、输出身份和续页合约，原稿真实版本条件供给及确切手改/旧版对照、同版分页、正式处置与影响消费者的回归通过。剩余按指定 view 实现 ending、selection、sources、result 的真实范围与资格，并核历史取材/处置结果分片及实际模型桌面场景。仍为 todo，不改变 G1 或 NEXT 顺序。
 
 1. 沿 [25A](#delivery-search-review)、[同一稿的修订与交付](local-revision.md#revision-delivery)和 [18A](append.md#append-prose-review)、[18B](local-revision.md#revise-prose-review)、[18C](rewrite.md#rewrite-prose-review)、[18D](formatting.md#format-prose-review) 核[第 30 章](../VS00D-G-GAP-RECONCILIATION.md#L4182-L4197)多原件对照、已知引用直读、同名分支、发送时手改和严格选区。对照末尾、普通翻页、只改拟建章名、缺页、资料分片、局部对照、分段预览及内部试稿。读参考稿不能改变底稿，同稿旧版不能覆盖作者新改动。保留[错版本反馈](../VS00D-G-GAP-RECONCILIATION.md#bug-020)核验。
 2. 随 [B67](../B67-revision-aware-ledger-maintenance/trace.md#source-trace-100) 核第 66、84、100 章按稿取材、沿用、新选、材料缺口与当前依据。沿 [23B](confirmation.md#delivery-confirmation-review)、[24](creative-questions.md#resolve-question-review)、B101、[B105 CP2](../B105-authoring-hooks/CP2.md#L12) 和 27A、27B 区分交付、手改、实际采用、舍弃、另行兑现和正式现值。中断回查不能造成重复办理。跨会话核原件及手改实际归属，跨作品、未发编辑和旧权限均不能串用。

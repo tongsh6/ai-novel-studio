@@ -241,13 +241,7 @@ defmodule NovelApplication.ManuscriptContext do
 
   defp read_path(request, material) do
     if Enum.any?(request.tools, &(&1.name == "read_delivery")) do
-      args = %{"candidate_ref" => material["candidate_ref"]}
-
-      args =
-        if is_binary(material["version"]),
-          do: Map.put(args, "candidate_base_hash", material["version"]),
-          else: args
-
+      args = %{"artifact_ref" => material["candidate_ref"]}
       "按 read_delivery " <> Jason.encode!(args) <> " 查回实际原件。"
     else
       "本次没有交付原件查阅能力。"

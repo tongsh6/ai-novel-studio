@@ -334,13 +334,14 @@ defmodule NovelApplication.ProseInput do
           tool != "read_chapter" or is_nil(selected) or c["chapter_id"] == selected,
           c["mode"] != "format_only" and is_nil(c["draft_ref"]),
           tool == "read_chapter" or
-            (c["decision_state"] == "pending" and Observation.source_version(obs) == hash),
+            (is_binary(c["artifact_ref"]) and c["decision_state"] == "pending" and
+               Observation.source_version(obs) == hash),
           review_allows?(review, c),
           do: c
 
     pages
     |> Enum.group_by(
-      &{&1["tool"], &1["chapter_id"] || &1["candidate_ref"], &1["base_hash"], &1["total_chars"]}
+      &{&1["tool"], &1["chapter_id"] || &1["artifact_ref"], &1["base_hash"], &1["total_chars"]}
     )
     |> Enum.flat_map(fn {{tool, ref, hash, total}, group} ->
       full = complete?(group, total)
@@ -393,7 +394,7 @@ defmodule NovelApplication.ProseInput do
          %{"read_only" => false, "selection" => nil, "candidate_ref" => ref, "version" => hash},
          c
        ),
-       do: c["tool"] == "read_delivery" and c["candidate_ref"] == ref and c["base_hash"] == hash
+       do: c["tool"] == "read_delivery" and c["artifact_ref"] == ref and c["base_hash"] == hash
 
   defp review_allows?(_, _), do: false
 
@@ -482,7 +483,7 @@ defmodule NovelApplication.ProseInput do
   @doc "Exact read coverage of a bound delivery in the actual selected window, without granting edit eligibility."
   def manuscript_read_coverage(request, ref, version) when is_binary(version) do
     matches = fn obs ->
-      obs.content["tool"] == "read_delivery" and obs.content["candidate_ref"] == ref and
+      obs.content["tool"] == "read_delivery" and obs.content["artifact_ref"] == ref and
         obs.content["base_hash"] == version and Observation.source_version(obs) == version
     end
 
@@ -978,60 +979,5 @@ defmodule NovelApplication.ProseInput do
     if missing == [] and unexpected == [],
       do: :ok,
       else: {:error, {:invalid_prose_input, %{missing: missing, unexpected: unexpected}}}
-  end
-
-  # 只列实际窗口中的交付。历史关系用于找稿，不能当作作者已指定某稿。
-  defp candidate_hint([]), do: "实际 artifact:ref，从对话交付或历史记录定位。"
-
-  defp candidate_hint(receipts) do
-    entries =
-      Enum.map_join(receipts, "、", fn %{artifact_ref: ref, content: content} ->
-        chapter = if seq = content["chapter_seq"], do: "第#{seq}章 ", else: ""
-        origin = get_in(content, ["revision_of", "artifact_ref"])
-        subject = content["title"] || content["artifact_type"] || ""
-        chapter <> subject <> " " <> ref <> if(origin, do: "（修自#{origin}）", else: "")
-      end)
-
-    "本会话的交稿记录（仅定位，非选定）：" <> entries <> "。可按实际历史交付身份查阅。"
-  end
-
-  def candidate_read_spec(receipts \\ [], drafts \\ []) do
-    properties = %{
-      "candidate_ref" => string(candidate_hint(receipts)),
-      "candidate_base_hash" => string("有手改时按作者所指版本取原文或手改，使用该版本的哈希。"),
-      "offset" => %{"type" => "integer", "minimum" => 0}
-    }
-
-    properties =
-      if drafts == [] do
-        properties
-      else
-        Map.put(properties, "draft_ref", %{
-          "type" => "string",
-          "enum" => drafts,
-          "description" => "读本次内部试稿的合成正文。"
-        })
-      end
-
-    selectors =
-      [
-        {"candidate_ref", ~w(candidate_ref candidate_base_hash offset)}
-      ] ++
-        if(drafts == [], do: [], else: [{"draft_ref", ~w(draft_ref offset)}])
-
-    choices =
-      Enum.map(selectors, fn {selector, fields} ->
-        object(Map.take(properties, fields), [selector])
-      end)
-
-    schema = object(properties, []) |> Map.put("oneOf", choices)
-
-    %{
-      name: "read_delivery",
-      schema_version: "read_delivery/v3",
-      description:
-        "只读本书指定实际交付原稿及内部试稿，一次读一份。未知原件时用 search_deliveries 定位；已有准确 candidate_ref 直接读取，不必搜索。支持正文、人物、世界设定、作品概况、大纲和目录结构；已决定的历史原稿也能按实际 artifact:ref 查阅，不代表可以再次写入正式档案。依据实际来源读取所指版本，已决稿仅供历史查阅。revision_source 是按真实原件身份核实的直接上一稿，不按同名、文字相同或时间推断版本关系；该来源不授写权，也不证明同一事项已解决。fulfilled_by 是应用核实后来真实提交已满足整份原稿的全部效果后记录的来源，不代表作者确认过该原稿，不得重复执行或要求再次确认。核对作品概况稿与当前正式作品资料的关系时，另用 read_archive(facet=profile) 读取当前值；历史原稿和版本号不能替代当前资料。正文修订需要本次实际同版原文；当前作者已提供严格选区原字时不必再读。普通局部修订读到所改部分，整稿替换读全同一版。本稿确实拟建新章时返回 editable_chapter_title；只改章名读取同一实际原件即可，不需要重传正文。segments 中 text 与 line_break 分别为文字和分隔，t 和 b 引用仅当前 base_hash 有效。排版预览 format_only 按 segments 只读对照。局部试稿 replace_segments 按 facts 逐项核对提案时的原文 before 和拟改文字 body，长项依 part_index/part_count 拼读。预览与局部试稿均不可作整稿修订来源。按 next_offset 续读同一原件版本。结构化原稿用 facts.data；读取不授予任何写入权。",
-      input_schema: schema
-    }
   end
 end

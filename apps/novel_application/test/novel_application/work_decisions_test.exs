@@ -2421,7 +2421,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
       case result && List.last(result.blocks) do
         nil ->
-          base = %{id: "base", name: "read_delivery", arguments: %{"candidate_ref" => ref}}
+          base = %{id: "base", name: "read_delivery", arguments: %{"artifact_ref" => ref}}
           {:ok, %{content: "", tool_calls: [read, base]}}
 
         %{call_id: "base"} ->
@@ -2499,7 +2499,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     reader = %{
       name: "read_delivery",
       id: "review-retracted",
-      arguments: %{"candidate_ref" => ref}
+      arguments: %{"artifact_ref" => ref}
     }
 
     args = %{
@@ -2513,14 +2513,53 @@ defmodule NovelApplication.WorkDecisionsTest do
     }
 
     rewrite = %{name: "propose_prose", id: "rewrite", arguments: args}
+    parent = self()
 
     Stub.set_handler(fn ir ->
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
 
       cond do
-        rewrite.id in ids -> {:ok, %{content: "原稿保留。", tool_calls: []}}
-        reader.id in ids -> {:ok, %{content: "", tool_calls: [rewrite]}}
-        true -> {:ok, %{content: "", tool_calls: [reader]}}
+        "read-revision-source" in ids ->
+          send(
+            parent,
+            {:revision_source,
+             Enum.find(
+               NovelCommon.RequestIR.Observation.usable_observations(ir),
+               &(&1.call_id == "read-revision-source")
+             )}
+          )
+
+          {:ok, %{content: "原稿保留。", tool_calls: []}}
+
+        rewrite.id in ids ->
+          [receipt] = NovelApplication.SessionHistory.current_goal_proposals(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "read-revision-source",
+                 name: "read_delivery",
+                 arguments: %{"artifact_ref" => receipt.artifact_ref}
+               }
+             ]
+           }}
+
+        reader.id in ids ->
+          {:ok, %{content: "", tool_calls: [rewrite]}}
+
+        "find-original" in ids ->
+          {:ok, %{content: "", tool_calls: [reader]}}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "find-original", name: "search_deliveries", arguments: %{"query" => "姐姐"}}
+             ]
+           }}
       end
     end)
 
@@ -2539,13 +2578,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert revised["payload"]["material_basis"] == [independent]
     assert original["payload"] == first["payload"]
 
-    %{observation: %{status: "ok"} = read} =
-      NovelApplication.AgentTools.execute(
-        "read_delivery",
-        %{"candidate_ref" => "artifact:" <> revised["artifact_id"]},
-        "read-revision-source",
-        %{work_id: work, session_id: session, turn_id: "source-check"}
-      )
+    assert_receive {:revision_source, %{status: "ok"} = read}, 5000
 
     assert read.content["revision_source"] == revised["revision_source"]
     refute Map.has_key?(read.content, "discussion_source")

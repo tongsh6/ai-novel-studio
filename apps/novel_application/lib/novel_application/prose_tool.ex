@@ -277,12 +277,6 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  def read_original(entry, args, call_id, context) do
-    with {:ok, observation} <- candidate_observation(entry, call_id, Map.get(args, "offset", 0)) do
-      {:ok, DraftDiscussion.annotate(observation, context[:material_reference], entry)}
-    end
-  end
-
   @doc "Read the original proposal without inventing a chapter or granting write coordinates."
   def candidate_observation(entry, call_id, offset) do
     with {:ok, material, version} <- MaterialSource.candidate_material(entry),
@@ -297,7 +291,7 @@ defmodule NovelApplication.ProseTool do
          content:
            Map.merge(content, %{
              "tool" => "read_delivery",
-             "candidate_ref" => ref,
+             "artifact_ref" => ref,
              "decision_state" =>
                if(entry["pending"] == false,
                  do: entry["outcome"] || "historical",
@@ -521,7 +515,7 @@ defmodule NovelApplication.ProseTool do
         status: status,
         content: %{
           "tool" => "read_delivery",
-          "candidate_ref" => ^ref,
+          "artifact_ref" => ^ref,
           "base_hash" => ^hash,
           "source_session_id" => session,
           "source_turn_ref" => turn,
@@ -922,6 +916,9 @@ defmodule NovelApplication.ProseTool do
 
   def error_message(:working_design_unavailable), do: "工作设计引用与本次实际供应或拟写章不符。回查对应设计/章位，或者省略引用直接交稿。"
   def error_message(:trial_unavailable), do: "本次没有可复核的这份内部稿。按当前委托、底稿和材料重新准备。"
+
+  def error_message(:invalid_delivery_read),
+    do: "未读取。请选本次提供的实际原件和版本；查找用 search_deliveries，续读只传 cursor。不能根据失败推断原稿不存在。"
 
   def error_message(:trial_read_required),
     do: "先用 read_delivery 的 draft_ref 读取这份内部稿的对应段落，再用 reuse_draft 修改。"

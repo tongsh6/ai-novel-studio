@@ -81,7 +81,7 @@ defmodule NovelApplication.DeliverySearch do
             "不知道作者指哪份稿、需要找早稿或比较不同写法时用。已有准确引用就直接用 read_delivery。找书中已写的情节查正式正文，找当前对话里的原话查会话记录。",
             "先用最能认出这份稿的一条线索。按文字找时选原题名或稿中可能连在一起的短句。按交付时章号可只填 chapter_seq。给出的条件须同时满足。" <>
               Enum.join(conditions, ""),
-            "按 matches 核对目标、交付时间、来源和版本来路。命中片段只供定位。要核实内容，把实际 artifact_ref 填入 read_delivery 的 candidate_ref 读原件。不要默认选最新稿，也不要把交付稿当成正式前情或作者授权。"
+            "按 matches 核对目标、交付时间、来源和版本来路。命中片段只供定位。要核实内容，把实际 artifact_ref 原值填入 read_delivery 的 artifact_ref 读原件。不要默认选最新稿，也不要把交付稿当成正式前情或作者授权。"
           ],
           "\n\n"
         ),

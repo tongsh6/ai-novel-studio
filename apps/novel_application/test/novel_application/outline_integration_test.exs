@@ -1160,7 +1160,26 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
   defp select_reads(source) do
     assert {:ok, selected} = RequestIR.Transcript.select_supply(source)
-    selected
+
+    %{
+      selected
+      | tools:
+          Enum.flat_map(selected.tools, fn
+            %{name: "search_deliveries"} ->
+              [NovelApplication.DeliverySearch.spec(selected)]
+
+            %{name: "read_delivery"} ->
+              NovelApplication.DeliveryRead.supply(
+                selected,
+                NovelApplication.SessionHistory.proposal_receipts(selected),
+                [],
+                nil
+              )
+
+            spec ->
+              [spec]
+          end)
+    }
   end
 
   defp read_source(work, session, reads) do
@@ -1230,8 +1249,21 @@ defmodule NovelApplication.OutlineIntegrationTest do
     current = {messages, build.(messages)}
 
     case Map.get(out.observation, :next_offset) do
-      nil -> current
-      offset -> read_pages(work, session, name, Map.put(args, "offset", offset), current, build)
+      nil ->
+        current
+
+      _offset when name == "read_delivery" ->
+        read_pages(
+          work,
+          session,
+          name,
+          %{"cursor" => out.observation.content["next_cursor"]},
+          current,
+          build
+        )
+
+      offset ->
+        read_pages(work, session, name, Map.put(args, "offset", offset), current, build)
     end
   end
 
@@ -1819,11 +1851,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     request =
       read_request(work, session, [
-        {"read_delivery", %{"candidate_ref" => older}}
+        {"search_deliveries", %{"query" => "儿子烧了旧账"}},
+        {"read_delivery", %{"artifact_ref" => older}}
       ])
 
     assert [%{content: %{"facts" => [%{"ref" => ^older, "data" => %{"payload" => payload}}]}}] =
-             RequestIR.Observation.usable_observations(request)
+             Enum.filter(
+               RequestIR.Observation.usable_observations(request),
+               &(&1.content["tool"] == "read_delivery")
+             )
 
     assert payload == first.artifact["payload"]
     [node] = payload["main_outline"]["plot_points"]
