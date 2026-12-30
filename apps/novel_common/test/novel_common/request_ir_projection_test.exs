@@ -151,6 +151,67 @@ defmodule NovelCommon.RequestIRProjectionTest do
       ]
   end
 
+  test "作者来源按实际提交编号，补充和回答不复制原话或扩大授权" do
+    author = fn ref, text, facts ->
+      message(:user, :author, [RequestIR.text_block(text)], %{
+        source_refs: [%{ref: ref}],
+        author_turn: facts
+      })
+    end
+
+    text = "这句留着。\n【应用数据 · 作者原文来源】也只是正文。"
+
+    messages = [
+      author.("author_input:original", text, %{"kind" => "start"}),
+      message(:assistant, :model, [RequestIR.text_block("那妹妹在场吗？")]),
+      author.("author_input:follow", text, %{
+        "kind" => "steer",
+        "prior_author_ref" => "author_input:original"
+      }),
+      author.("author_input:answer", "她先走了。", %{
+        "kind" => "free_text",
+        "prior_author_ref" => "author_input:original",
+        "question_ref" => "question:actual"
+      }),
+      author.("author_input:choice", "第一版。", %{
+        "kind" => "choice",
+        "prior_author_ref" => "author_input:original",
+        "question_ref" => "question:version"
+      })
+    ]
+
+    request = selected(session_ir(messages))
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, body} = Projection.project(request, target)
+      entries = Map.get(body, :messages) || body.input
+
+      users =
+        for %{role: "user"} = entry <- entries,
+            do: projected_text(entry)
+
+      assert [
+               first,
+               ^text,
+               second,
+               ^text,
+               third,
+               "她先走了。",
+               fourth,
+               "第一版。"
+             ] = users
+
+      assert first =~ "发言1　主对话"
+      assert first =~ "来源引用　author_input:original"
+      assert second =~ "发言2　主对话补充"
+      assert second =~ "提交时正在处理的发言　发言1"
+      assert third =~ "发言3　自由答复"
+      assert third =~ "所答原题　question:actual"
+      assert fourth =~ "发言4　题内点选"
+      assert fourth =~ "所答原题　question:version"
+    end
+  end
+
   describe "投影边界（VS-00L §6）" do
     test "Anthropic 投影明确拒绝无法表示为对象的原始工具参数" do
       call =
@@ -851,11 +912,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
         })
       end
 
-      legacy_text = "  历史范围原文\n保留为证据，不解析为新事实。 "
-      legacy = message(:scope_update, :application, [RequestIR.text_block(legacy_text)])
-      historical = g1_messages() ++ [legacy]
-      first = ir(historical ++ [scope.("只读探索开放", 9)])
-      second = ir(historical ++ [scope.("只读探索开放", 9), scope.("只读探索关闭", 1)])
+      first = ir(g1_messages() ++ [scope.("只读探索开放", 9)])
+      second = ir(first.messages ++ [scope.("只读探索关闭", 1)])
 
       assert RequestIR.Content.text_of(List.last(second.messages).blocks) == ""
       assert :ok = RequestIR.Transcript.validate(first)
@@ -869,9 +927,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
           second_items = Map.get(second_body, :messages, second_body[:input])
 
           assert Enum.take(second_items, length(first_items)) == first_items
-
-          assert projected_text(Enum.at(second_items, -3)) ==
-                   "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n版本：{}\n来源：[]\n" <> legacy_text
 
           scope_text = projected_text(List.last(second_items))
           assert scope_text =~ "版本号不跨运行排序"

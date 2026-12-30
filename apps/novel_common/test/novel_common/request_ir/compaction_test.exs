@@ -642,6 +642,7 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       wire = Jason.encode!(body)
       assert wire =~ "author_decision_required"
       assert wire =~ "run_transition"
+      assert wire =~ "【应用数据 · 当前作者委托】"
       assert wire =~ "模型回复结束不等于作者目标达成"
       assert wire =~ "新作品范围"
     end

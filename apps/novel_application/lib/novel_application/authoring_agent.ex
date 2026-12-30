@@ -369,7 +369,12 @@ defmodule NovelApplication.AuthoringAgent do
          next = steer_target(state, turn_id, text, review, submission["visible_material_ref"]),
          messages =
            QuestionAnswers.supplement_scope(next) ++
-             DraftDiscussion.scope(state.work_id, review) ++ [author_message(text, turn_id)],
+             DraftDiscussion.scope(state.work_id, review) ++
+             [
+               author_message(text, turn_id, "steer", %{
+                 "prior_author_ref" => state.goal_source_ref
+               })
+             ],
          {:ok, _} <-
            persist_author(next, messages, turn_id, text, [], %{"submission" => submission}) do
       next = next |> stop_wait_timer() |> steer_execution()
@@ -458,7 +463,14 @@ defmodule NovelApplication.AuthoringAgent do
       "answer_scope" => NovelApplication.AuthorInput.goal_only()
     }
 
-    messages = [author_message(text, turn_id), LaterQuestion.scope(state.work_id, q)]
+    messages = [
+      author_message(text, turn_id, "inquiry", %{
+        "prior_author_ref" => state.goal_source_ref,
+        "question_ref" => ref
+      }),
+      LaterQuestion.scope(state.work_id, q)
+    ]
+
     target = %{state | status: "running", phase: "thinking", inquiry: ref, wait_timer: nil}
 
     case persist_author(target, messages, turn_id, text, [], metadata) do
@@ -532,6 +544,9 @@ defmodule NovelApplication.AuthoringAgent do
               []
             end
 
+          %{deferred: true} ->
+            []
+
           %{action: %{"candidate_ref" => "discuss:" <> _}} ->
             [
               RequestIR.Scope.question_progress(next.work_id, %{
@@ -549,7 +564,14 @@ defmodule NovelApplication.AuthoringAgent do
 
           _ ->
             action = Map.put(reply.action, "submission_id", reply.turn)
-            [author_message(reply.text, reply.turn) | answer_continuation(reply, action, next)]
+
+            [
+              author_message(reply.text, reply.turn, action["response_kind"], %{
+                "prior_author_ref" => next.goal_source_ref,
+                "question_ref" => reply.question["question_ref"]
+              })
+              | answer_continuation(reply, action, next)
+            ]
         end
       end) ++
         QuestionAnswers.sequence(next, replies) ++ question_resolution_messages(next, resolutions)
@@ -898,7 +920,7 @@ defmodule NovelApplication.AuthoringAgent do
     messages =
       SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
         DraftDiscussion.scope(args.work_id, args.material_reference) ++
-        [author_message(args.text, args.turn_id)]
+        [author_message(args.text, args.turn_id, "start")]
 
     metadata = %{"submission" => args.submission}
 
@@ -1649,9 +1671,10 @@ defmodule NovelApplication.AuthoringAgent do
     }
   end
 
-  defp author_message(text, turn_id) do
+  defp author_message(text, turn_id, kind, relations \\ %{}) do
     RequestIR.message(:user, :author, [RequestIR.text_block(text)], %{
-      source_refs: [%{ref: "author_input:#{turn_id}"}]
+      source_refs: [%{ref: "author_input:#{turn_id}"}],
+      author_turn: Map.put(relations, "kind", kind)
     })
   end
 

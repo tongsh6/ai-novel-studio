@@ -7,15 +7,63 @@ defmodule NovelCommon.RequestIR.Content do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
 
-  @doc "Serialize the address already attached to a supplied session author message."
-  def author_source_text(message, %{context_scope: :session, run: run}) do
-    case MessageCoverage.author_source(message, run) do
-      %{ref: ref} -> "【应用数据·作者原文来源】" <> Jason.encode!(ref)
-      nil -> nil
+  @doc "Read labels from actual selected author submissions, independently of literary intent."
+  def author_source_labels(%{context_scope: :session, run: run, messages: messages}) do
+    messages
+    |> Enum.flat_map(fn message ->
+      case MessageCoverage.author_source(message, run) do
+        %{ref: ref} -> [ref]
+        nil -> []
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.with_index(1)
+    |> Map.new()
+  end
+
+  def author_source_labels(_request), do: %{}
+
+  @doc "Render the current author submission's provenance without repeating its text."
+  def author_source_text(message, %{context_scope: :session, run: run}, labels) do
+    with %{ref: ref} <- MessageCoverage.author_source(message, run),
+         {:ok, ordinal} <- Map.fetch(labels, ref) do
+      facts = Map.get(message, :author_turn, %{})
+      kind = facts["kind"]
+
+      label = Enum.join(Enum.reject(["发言#{ordinal}", author_kind(kind)], &is_nil/1), "　")
+
+      related =
+        case Map.fetch(labels, facts["prior_author_ref"]) do
+          {:ok, related_ordinal} ->
+            ["提交时正在处理的发言　发言#{related_ordinal}"]
+
+          :error ->
+            []
+        end
+
+      question =
+        if is_binary(facts["question_ref"]) do
+          label = if kind == "inquiry", do: "追问原题", else: "所答原题"
+          [label <> "　" <> facts["question_ref"]]
+        else
+          []
+        end
+
+      # Present the current business reference separately; current tools still consume its exact value.
+      Enum.join(["【应用数据 · 作者原文来源】", label, "来源引用　" <> ref] ++ related ++ question, "\n")
+    else
+      _ -> nil
     end
   end
 
-  def author_source_text(_message, _request), do: nil
+  def author_source_text(_message, _request, _labels), do: nil
+
+  defp author_kind("start"), do: "主对话"
+  defp author_kind("steer"), do: "主对话补充"
+  defp author_kind("inquiry"), do: "主对话补充"
+  defp author_kind("free_text"), do: "自由答复"
+  defp author_kind("choice"), do: "题内点选"
+  defp author_kind(_), do: nil
 
   @doc "拼接消息中的文本块（作者消息保持原字节；不插入分隔符）。"
   def text_of(blocks) when is_list(blocks) do
@@ -25,15 +73,6 @@ defmodule NovelCommon.RequestIR.Content do
   end
 
   def text_of(_blocks), do: ""
-
-  @doc "应用材料的通用块投影；原 text 证据保留原字节，结构块只由 IR 派生。"
-  def content_of(blocks) when is_list(blocks) do
-    Enum.map_join(blocks, "", fn
-      %{type: "text", text: text} -> text
-      %{type: "scope", content: content} -> Jason.encode!(content)
-      block -> structured_content(block)
-    end)
-  end
 
   @doc "非作者消息投影时的 provenance 标记（VS-00L §6.1：作者原话永远独立）。"
   def provenance_header(kind), do: "【应用数据 · #{kind} · 非作者原话】\n"
@@ -72,7 +111,7 @@ defmodule NovelCommon.RequestIR.Content do
     Jason.encode!(content) <> "\n\n" <> text
   end
 
-  defp scope_body(blocks), do: content_of(blocks)
+  defp scope_body([%{type: "scope", content: content}]), do: Jason.encode!(content)
 
   defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
@@ -81,17 +120,17 @@ defmodule NovelCommon.RequestIR.Content do
     do: "【应用数据 · 已提交的真实作者裁决 · 历史动作或已存裁决及提交时效果，不是当前作品版本或授权；未记录的操作元数据未知】\n"
 
   defp scope_header(%{versions: %{"change_reason" => "run_transition_committed"}}),
-    do: "【应用数据 · 已提交的运行状态变化 · 仅说明当时为何等待或停止；模型回复结束不等于作者目标达成，不构成新授权】\n"
+    do: "【应用数据 · 当前作者委托】\n已提交的运行状态变化：仅说明当时为何等待或停止；模型回复结束不等于作者目标达成，不构成新授权。\n"
 
   defp scope_header(%{versions: %{"change_reason" => "author_question_resolved"}}),
-    do: "【应用数据 · 已提交的问题裁决/关闭事实 · 与原问题及真实作者输入绑定，不是新授权】\n"
+    do: "【应用数据 · 当前作者委托】\n已提交的问题裁决或关闭事实，与原问题及真实提交绑定，不是新授权。\n"
 
   defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
     do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"
 
   defp scope_header(message) do
     if get_in(message, [:versions, "change_reason"]) == MessageCoverage.question_progress() do
-      "【应用数据 · 问答进度 · 仅描述当时的处理范围，不替换创作目标或新增授权】\n"
+      "【应用数据 · 当前作者委托】\n问答进度：仅描述当时的处理范围，不替换创作目标或新增授权。\n"
     else
       "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n"
     end

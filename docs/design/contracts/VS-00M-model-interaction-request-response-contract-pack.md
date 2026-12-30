@@ -239,6 +239,8 @@ Operation、text_operation、JudgmentProtocol 与 AuthoringTranscript 共用现�
 
 本批删除字符串 Scope 生产 API、判断器拼串、Operation 拼串和多形状 fetch 兼容，迁移全部现役消费者。历史 canonical 中的原 text block 按通用文本语义保留为真实证据；不解析成新事实、不重写、不静默过滤。R03/R04 的覆盖/压缩契约不在本批提前实施。
 
+**2026-12-30 G1 实施复核收口**：依据当前项目未发布、不保留无现役消费者的历史兼容约束，复核所有现役 `scope_update` 生产者均为一个结构化块，当前开发库的 1,778 条 canonical Scope 无纯文本、混合或空块。退役旧文本 Scope 的接纳、通用投影和专属兼容测试；唯一现役形状保留，不转换或删除历史记录。原字节证据不变，已归档老数据不承诺运行时重放。
+
 **2026-11-15 职责复核**：原生 Scope 的构造/校验/绑定/revision/append 统一由 `RequestIR.Scope` 承担，RequestIR 只组合该纯值 owner；这不是新 DTO 或第二事实源。独立文本请求归已有 `RequestIR.Operation.text_operation`，全部现役消费者迁移并删除旧 parent 入口。判断专属静态规则归已有 AuthoringTaskPolicy；原文登记的应用业务规则归 NovelApplication.AuthorContentRegistration，已有同名 persistence 模块继续只持有事务防重。TurnInteractionService 保留 Interaction 接收、receipt 和真实作者输入选择。存在性审计、七问、消费链与退役记录见 B87 §13.2；以上划分不改变本文的来源/作者/覆盖语义。
 
 ### 5.2.2 R03 真实反例后的判断材料责任修订（2026-11-15，先于实现）

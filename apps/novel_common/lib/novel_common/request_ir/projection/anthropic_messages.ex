@@ -13,6 +13,8 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   @spec project(struct(), keyword()) :: map() | {:error, term()}
   def project(ir, _opts \\ []) do
     with {:ok, messages} <- prepare_messages(ir.messages) do
+      author_labels = Content.author_source_labels(ir)
+
       %{
         system: [%{type: "text", text: RequestIR.SystemEnvelope.system_text(ir.system)}],
         # 不合并相邻 role；来源标识仅编码已选作者消息的既有地址，原文仍独立。
@@ -20,7 +22,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
           Enum.flat_map(messages, fn message ->
             projected = project_message(message)
 
-            case Content.author_source_text(message, ir) do
+            case Content.author_source_text(message, ir, author_labels) do
               nil -> projected
               text -> [%{role: "user", content: [%{type: "text", text: text}]} | projected]
             end

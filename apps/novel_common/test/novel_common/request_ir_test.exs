@@ -500,6 +500,7 @@ defmodule NovelCommon.RequestIRTest do
             %{valid | role: "assistant", provenance: "model"},
             %{valid | role: "tool", provenance: "tool_result"},
             %{valid | provenance: "model"},
+            %{valid | blocks: [RequestIR.text_block("非结构化范围")]},
             %{valid | blocks: valid.blocks ++ [RequestIR.text_block("旁路材料")]},
             %{valid | blocks: valid.blocks ++ valid.blocks}
           ] do
@@ -645,18 +646,6 @@ defmodule NovelCommon.RequestIRTest do
                    ir([scope_message(%{coverage: %{chapters: coverage}})])
                  )
       end
-    end
-
-    test "结构化 Scope 不改写已有原始证据" do
-      text = "  历史应用材料\n不从这段字里推定版本或权限。 "
-      historical = message(:scope_update, :application, [RequestIR.text_block(text)])
-      current = hd(scope_message().blocks).content
-      appended = ir([historical, scope_message()])
-
-      assert :ok = RequestIR.Transcript.validate(appended)
-      assert hd(appended.messages) == historical
-      assert List.last(appended.messages).blocks == [RequestIR.Scope.block(current)]
-      assert hd(hd(appended.messages).blocks).text == text
     end
   end
 end

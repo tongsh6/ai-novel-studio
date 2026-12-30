@@ -88,19 +88,10 @@ defmodule NovelCommon.RequestIR.Scope do
   end
 
   defp validate_scope_owner(role, provenance, types) do
-    cond do
-      "scope" in types and {role, provenance, types} != {"scope_update", "application", ["scope"]} ->
-        {:error, :invalid_scope_owner}
-
-      role == "scope_update" and provenance != "application" ->
-        {:error, :invalid_scope_owner}
-
-      role == "scope_update" and Enum.any?(types, &(&1 not in ["text", "scope"])) ->
-        {:error, :invalid_scope_owner}
-
-      true ->
-        :ok
-    end
+    if ("scope" in types or role == "scope_update") and
+         {role, provenance, types} != {"scope_update", "application", ["scope"]},
+       do: {:error, :invalid_scope_owner},
+       else: :ok
   end
 
   defp scope_json?(%_{}), do: false

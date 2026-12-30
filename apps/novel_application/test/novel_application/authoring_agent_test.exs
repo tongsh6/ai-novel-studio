@@ -3669,6 +3669,25 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle(scope)
     assert {:ok, _} = AuthoringAgent.answer_question(first_run.run_id, reply, scope)
 
+    history = NovelApplication.SessionHistory.load_messages(work.id, first_run.session_id)
+
+    refute Enum.any?(history, fn message ->
+             message.role == "user" and
+               Enum.any?(message.source_refs, &(&1["ref"] == "author_input:leave"))
+           end)
+
+    assert Enum.any?(history, fn message ->
+             Enum.any?(message.blocks, fn block ->
+               Enum.any?(
+                 get_in(block, [:content, "author_question_resolutions"]) || [],
+                 fn result ->
+                   result["question_ref"] == q["question_ref"] and
+                     result["close_reason"] == "deferred"
+                 end
+               )
+             end)
+           end)
+
     assert {:ok,
             %{
               facts: [
@@ -6642,6 +6661,19 @@ defmodule NovelApplication.AuthoringAgentTest do
              AuthoringAgent.answer_question(run.run_id, choose(b, "view-2", "第一人称。"), scope)
 
     assert_receive {:interleaved, ir}, 3000
+
+    sources =
+      Map.new(
+        for %{role: "user", provenance: "author", author_turn: facts, source_refs: [source]} <-
+              ir.messages,
+            do: {source["ref"] || source[:ref], facts}
+      )
+
+    assert sources["author_input:adjust-1"]["kind"] == "steer"
+    assert sources["author_input:adjust-1"]["prior_author_ref"] == ir.run.goal["source_ref"]
+    assert sources["author_input:tone-1"]["kind"] == "choice"
+    assert sources["author_input:tone-1"]["question_ref"] == a["question_ref"]
+    assert sources["author_input:view-2"]["question_ref"] == b["question_ref"]
 
     orders =
       for %{role: "scope_update", blocks: blocks} <- ir.messages,

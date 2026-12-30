@@ -13,13 +13,15 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
 
   @spec project(struct(), keyword()) :: map()
   def project(ir, _opts \\ []) do
+    author_labels = Content.author_source_labels(ir)
+
     %{
       instructions: RequestIR.SystemEnvelope.system_text(ir.system),
       input:
         Enum.flat_map(ir.messages, fn message ->
           projected = project_message(message)
 
-          case Content.author_source_text(message, ir) do
+          case Content.author_source_text(message, ir, author_labels) do
             nil ->
               projected
 

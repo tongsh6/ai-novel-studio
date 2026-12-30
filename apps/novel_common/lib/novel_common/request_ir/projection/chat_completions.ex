@@ -13,6 +13,8 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
 
   @spec project(struct(), keyword()) :: map()
   def project(ir, opts \\ []) do
+    author_labels = Content.author_source_labels(ir)
+
     %{
       messages:
         [%{role: "system", content: RequestIR.SystemEnvelope.system_text(ir.system)}] ++
@@ -25,7 +27,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
                 Keyword.get(opts, :include_provider_state, false)
               )
 
-            case Content.author_source_text(message, ir) do
+            case Content.author_source_text(message, ir, author_labels) do
               nil -> projected
               text -> [%{role: "user", content: text} | projected]
             end
