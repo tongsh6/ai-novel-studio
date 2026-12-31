@@ -35,7 +35,11 @@
 
 <a id="withdraw-deferred-choice-review"></a>
 
-#### AU11-4 · 22B 撤下暂缓事项与 22C 调整暂缓事项的再谈时机（2026-12-28 两项整体定稿，独立入口未实施）
+#### AU11-4 · 22B 撤下暂缓事项与 22C 调整暂缓事项的再谈时机（2026-12-28 两项整体定稿；2026-12-31 22B 与 22C 独立入口实施）
+
+**2026-12-31 22B 实施 checkpoint。** 独立入口 `withdraw_deferred_choice` 已实现（`NovelApplication.WorkDecisionDeferredWithdrawal`，目标来自已读的当前暂缓事项 `WorkDecisionTargets.deferred/1`）：每组 `statement` + `later_refs`（可多个，同一句授权），只撤指定的未决项，其它未决与来历保留。
+
+**2026-12-31 22C 实施 checkpoint。** 独立入口 `revise_deferred_timing` 已实现（`NovelApplication.WorkDecisionTimingRevision`，领域 `WorkDecision.retime/3`）：每组 `timing` + `later_refs`（可多个）；原问题、范围与 `options`/`material_refs` 等原件关系保留，新版本以 `previous` 接前版并写 `source.timing`；`later_entry` 数据的 `timing` 进入 20 的 later facts，重提绑定（`LaterQuestion.link`）与续接（`question_progress`）带 `later_timing`。无变化（同文本）不另建版本；`existing` 状态回执未实现。
 
 **设计已定。** [22B 说明、动态参数与反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#withdraw-deferred-choice)、[22C 说明及反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#revise-deferred-timing)及[生产对照与示例](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#deferred-withdrawal-examples)归本项。基线 `e24314b7`。现有界面可用“不再考虑”动作，模型的原 withdraw 办理已定取舍，带 later_ref 的 adjust 用于定案。重提中现有工具资格收窄。模型独立撤下及跨会话只改再谈时机未接通。保留 G1 次序和现有实施授权范围。
 

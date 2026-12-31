@@ -34,7 +34,19 @@ defmodule NovelDomain.WorkDecision do
   def revise_tool, do: "revise_author_decisions"
   def withdraw_tool, do: "withdraw_author_decisions"
   def defer_tool, do: "defer_author_choice"
-  def tools, do: [record_tool(), revise_tool(), withdraw_tool(), defer_tool()]
+  def withdraw_deferred_tool, do: "withdraw_deferred_choice"
+  def revise_deferred_timing_tool, do: "revise_deferred_timing"
+
+  def tools,
+    do: [
+      record_tool(),
+      revise_tool(),
+      withdraw_tool(),
+      defer_tool(),
+      withdraw_deferred_tool(),
+      revise_deferred_timing_tool()
+    ]
+
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record
@@ -137,6 +149,25 @@ defmodule NovelDomain.WorkDecision do
       end
     end)
   end
+
+  @doc "调整暂缓事项的再谈时机：原问题、范围和原件关系保留，记录作者这次的新约定原文与出处。"
+  def retime(%__MODULE__{operation: @defer} = decision, text, source) do
+    inherited =
+      Map.take(decision.source, ~w(question question_ref options material_refs candidate_effects))
+
+    source = inherited |> Map.merge(source) |> Map.put("timing", text)
+
+    {:ok,
+     %{
+       decision
+       | previous: decision.version,
+         version: ID.uuid(),
+         source: source,
+         key: source_key(source)
+     }}
+  end
+
+  def retime(_decision, _text, _source), do: {:error, :not_deferred}
 
   # 指明被替代的旧意，不能只取标点或空白，也不能是未定位的旧引文。
   defp replace_span(statement, selector) do
@@ -330,18 +361,19 @@ defmodule NovelDomain.WorkDecision do
 
   def current?(_, _), do: false
 
-  @doc "同一句明确撤回多项时原话只选一次；各自整项撤回不同的旧项，不因共用同一原话区间而竞争。"
-  def independent_withdrawals?(%__MODULE__{operation: @withdraw, ref: left}, %__MODULE__{
-        operation: @withdraw,
+  @doc "同一句明确约定可以对多个不同旧项分别办理整项撤回或调整再谈时机；不同目标不因共用同一原话区间而竞争。"
+  def independent_targets?(%__MODULE__{operation: op, ref: left}, %__MODULE__{
+        operation: op,
         ref: right
-      }),
+      })
+      when op in [@withdraw, @defer],
       do: left != right
 
-  def independent_withdrawals?(_, _), do: false
+  def independent_targets?(_, _), do: false
 
   def competes?(a, b),
     do:
-      not independent_withdrawals?(a, b) and
+      not independent_targets?(a, b) and
         (overlaps?(a, b) or (a.ref == b.ref and a.previous == b.previous))
 
   @doc "未决原话只供发现和重提，不提供可用作正式材料的版本。"
@@ -352,7 +384,7 @@ defmodule NovelDomain.WorkDecision do
       "data" =>
         Map.merge(
           %{"statement" => item.statement, "scope" => item.scope},
-          Map.take(item.source, ["options", "material_refs"])
+          Map.take(item.source, ["options", "material_refs", "timing"])
         )
     }
   end

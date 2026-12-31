@@ -9,6 +9,8 @@ defmodule NovelApplication.WorkDecisionTool do
   @revise_tool WorkDecision.revise_tool()
   @withdraw_tool WorkDecision.withdraw_tool()
   @defer_tool WorkDecision.defer_tool()
+  @withdraw_deferred_tool WorkDecision.withdraw_deferred_tool()
+  @revise_timing_tool WorkDecision.revise_deferred_timing_tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
   @adjust WorkDecision.adjust_operation()
@@ -94,7 +96,9 @@ defmodule NovelApplication.WorkDecisionTool do
       },
       NovelApplication.WorkDecisionRevision.spec(),
       NovelApplication.WorkDecisionWithdrawal.spec(),
-      NovelApplication.WorkDecisionDeferral.spec()
+      NovelApplication.WorkDecisionDeferral.spec(),
+      NovelApplication.WorkDecisionDeferredWithdrawal.spec(),
+      NovelApplication.WorkDecisionTimingRevision.spec()
     ]
   end
 
@@ -212,6 +216,12 @@ defmodule NovelApplication.WorkDecisionTool do
 
   def select(@defer_tool, args, context),
     do: NovelApplication.WorkDecisionDeferral.select(args, context)
+
+  def select(@withdraw_deferred_tool, args, context),
+    do: NovelApplication.WorkDecisionDeferredWithdrawal.select(args, context)
+
+  def select(@revise_timing_tool, args, context),
+    do: NovelApplication.WorkDecisionTimingRevision.select(args, context)
 
   def select(_, _, _), do: [{nil, {:error, :invalid_decision_call}}]
 

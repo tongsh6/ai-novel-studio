@@ -291,6 +291,20 @@ defmodule NovelApplication.SessionHistory do
             manuscript[:answer_refs] || []
           )
 
+        %{name: "withdraw_deferred_choice"} = spec ->
+          NovelApplication.WorkDecisionDeferredWithdrawal.supply(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
+        %{name: "revise_deferred_timing"} = spec ->
+          NovelApplication.WorkDecisionTimingRevision.supply(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
         %{name: "search_deliveries"} ->
           [NovelApplication.DeliverySearch.spec(request)]
 

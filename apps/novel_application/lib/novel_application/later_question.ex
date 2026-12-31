@@ -104,16 +104,22 @@ defmodule NovelApplication.LaterQuestion do
           "本题收到自由答复。明确说定的部分用 record_author_decisions 和对应 later_ref 登记。保留条件和否定。只试写或只改这一稿时继续原委托。"
       end
 
-    [
-      RequestIR.Scope.question_progress(state.work_id, %{
-        "continue_author_request" => state.goal_source_ref,
-        "reply_to" => question["question_ref"],
-        "later_ref" => ref,
-        "later_statement" => question["later_statement"],
-        "answer_source" => "author_input:" <> action["submission_id"],
-        "effect" => effect
-      })
-    ]
+    progress = %{
+      "continue_author_request" => state.goal_source_ref,
+      "reply_to" => question["question_ref"],
+      "later_ref" => ref,
+      "later_statement" => question["later_statement"],
+      "answer_source" => "author_input:" <> action["submission_id"],
+      "effect" => effect
+    }
+
+    progress =
+      case question["later_timing"] do
+        timing when is_binary(timing) -> Map.put(progress, "later_timing", timing)
+        _ -> progress
+      end
+
+    [RequestIR.Scope.question_progress(state.work_id, progress)]
   end
 
   def continuation(
@@ -158,8 +164,16 @@ defmodule NovelApplication.LaterQuestion do
          true <- supplied?(request, item) do
       binding = %{"later_ref" => ref, "later_version" => version}
 
+      timing =
+        case item["data"]["timing"] do
+          text when is_binary(text) -> %{"later_timing" => text}
+          _ -> %{}
+        end
+
       {:ok,
-       Map.merge(binding, %{"later_statement" => item["data"]["statement"]})
+       binding
+       |> Map.put("later_statement", item["data"]["statement"])
+       |> Map.merge(timing)
        |> Map.merge(Map.take(item["data"], ["material_refs"]))}
     else
       _ -> :unavailable

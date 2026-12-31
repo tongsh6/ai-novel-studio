@@ -63,6 +63,8 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "revise_author_decisions" => "修订作者取舍",
       "withdraw_author_decisions" => "撤回作者取舍",
       "defer_author_choice" => "记录暂缓事项",
+      "withdraw_deferred_choice" => "撤下暂缓事项",
+      "revise_deferred_timing" => "调整再谈时机",
       "propose_verbatim_content" => "交付作者原文",
       "search_prose" => "检索正式正文"
     }

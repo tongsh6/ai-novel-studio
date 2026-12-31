@@ -80,6 +80,12 @@ defmodule NovelApplication.WorkDecisionsTest do
         items != [] and Enum.all?(items, &(&1["operation"] == "defer")) ->
           {"defer_author_choice", %{"items" => Enum.map(items, &Map.delete(&1, "operation"))}}
 
+        items != [] and Enum.all?(items, &Map.has_key?(&1, "timing")) ->
+          {"revise_deferred_timing", %{"items" => items}}
+
+        items != [] and Enum.all?(items, &Map.has_key?(&1, "later_refs")) ->
+          {"withdraw_deferred_choice", %{"items" => items}}
+
         items == [] ->
           {"record_author_decisions", %{"items" => []}}
 
@@ -3176,5 +3182,131 @@ defmodule NovelApplication.WorkDecisionsTest do
     play(work, other, [bad], "defer-bad")
     assert [%{statement: ^topic}] = WorkDecisionRepo.deferred(work)
     assert visible(work, s) == []
+  end
+
+  test "撤下暂缓事项只撤指定的未决项，不替作者作答", %{work: work} do
+    first = "船家有没有答应改期，稍后再决定。"
+    second = "信要不要现在寄，以后再定。"
+    hold = fn text -> Map.put(choice(text), "operation", "defer") end
+
+    {s, _} =
+      play(work, first <> second, [identify("start", [hold.(first), hold.(second)])], "start")
+
+    deferred = WorkDecisionRepo.deferred(work)
+    one = Enum.find(deferred, &(&1.statement == first))
+    two = Enum.find(deferred, &(&1.statement == second))
+    assert one != nil and two != nil and one.ref != two.ref
+
+    play(
+      work,
+      "查一下暂缓事项",
+      [%{id: "later-read", name: "read_author_decisions", arguments: %{"view" => "later"}}],
+      "later-read"
+    )
+
+    text = "信的事不用再留着了。"
+    item = %{"statement" => %{"quote" => text}, "later_refs" => [two.ref]}
+
+    play(work, text, [identify("withdraw-later", [item])], "withdraw-later")
+    assert [%{ref: ref}] = WorkDecisionRepo.deferred(work)
+    assert ref == one.ref
+    assert visible(work, s) == []
+  end
+
+  test "同一句原话撤下多项暂缓时只选一次原话", %{work: work} do
+    first = "船家有没有答应改期，稍后再决定。"
+    second = "信要不要现在寄，以后再定。"
+    hold = fn text -> Map.put(choice(text), "operation", "defer") end
+
+    play(work, first <> second, [identify("start", [hold.(first), hold.(second)])], "start")
+    deferred = WorkDecisionRepo.deferred(work)
+    assert length(deferred) == 2
+
+    play(
+      work,
+      "查一下暂缓事项",
+      [%{id: "later-read", name: "read_author_decisions", arguments: %{"view" => "later"}}],
+      "later-read"
+    )
+
+    text = "这两件都别留了。"
+    refs = Enum.map(deferred, & &1.ref)
+    item = %{"statement" => %{"quote" => text}, "later_refs" => refs}
+
+    play(work, text, [identify("withdraw-both", [item])], "withdraw-both")
+    assert WorkDecisionRepo.deferred(work) == []
+  end
+
+  test "调整暂缓事项的再谈时机保留原问题并写回当前时机", %{work: work} do
+    topic = "船家有没有答应改期，稍后再决定。"
+    hold = Map.put(choice(topic), "operation", "defer")
+    play(work, topic, [identify("start", [hold])], "start")
+    [pending] = WorkDecisionRepo.deferred(work)
+
+    play(
+      work,
+      "查一下暂缓事项",
+      [%{id: "later-read", name: "read_author_decisions", arguments: %{"view" => "later"}}],
+      "later-read"
+    )
+
+    text = "别在返乡时问，改到母亲去世后再谈。"
+    item = %{"timing" => %{"quote" => "改到母亲去世后再谈"}, "later_refs" => [pending.ref]}
+
+    play(work, text, [identify("retime", [item])], "retime")
+    [current] = WorkDecisionRepo.deferred(work)
+    assert current.ref == pending.ref
+    assert current.version != pending.version
+    assert current.previous == pending.version
+    assert current.statement == topic
+    assert current.source["timing"] == "改到母亲去世后再谈"
+    assert NovelDomain.WorkDecision.later_entry(current)["data"]["timing"] == "改到母亲去世后再谈"
+
+    {_s, next} =
+      play(
+        work,
+        "再查一下暂缓事项",
+        [%{id: "later-read-2", name: "read_author_decisions", arguments: %{"view" => "later"}}],
+        "later-read-2"
+      )
+
+    facts =
+      for obs <- NovelCommon.RequestIR.Observation.usable_observations(next),
+          fact <- NovelApplication.AuthorDecisionRead.facts(obs, "later"),
+          do: fact
+
+    assert [
+             %{
+               "ref" => ref,
+               "revision_ref" => version,
+               "data" => %{"statement" => ^topic, "timing" => "改到母亲去世后再谈"}
+             }
+           ] = facts
+
+    assert ref == pending.ref and version == current.version
+  end
+
+  test "同一句约定明确覆盖多项暂缓时一起更新时机", %{work: work} do
+    first = "船家有没有答应改期，稍后再决定。"
+    second = "信要不要现在寄，以后再定。"
+    hold = fn text -> Map.put(choice(text), "operation", "defer") end
+    play(work, first <> second, [identify("start", [hold.(first), hold.(second)])], "start")
+    [one, two] = WorkDecisionRepo.deferred(work)
+
+    play(
+      work,
+      "查一下暂缓事项",
+      [%{id: "later-read", name: "read_author_decisions", arguments: %{"view" => "later"}}],
+      "later-read"
+    )
+
+    text = "这两件都改到回城以后再谈。"
+    item = %{"timing" => %{"quote" => "回城以后再谈"}, "later_refs" => [one.ref, two.ref]}
+
+    play(work, text, [identify("retime", [item])], "retime")
+    current = WorkDecisionRepo.deferred(work)
+    assert length(current) == 2
+    assert Enum.all?(current, &(&1.source["timing"] == "回城以后再谈"))
+    assert Enum.sort(Enum.map(current, & &1.ref)) == Enum.sort([one.ref, two.ref])
   end
 end

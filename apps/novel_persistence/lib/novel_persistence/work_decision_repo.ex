@@ -602,7 +602,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     |> Enum.any?(fn row ->
       other = restore(row)
 
-      not WorkDecision.independent_withdrawals?(item, other) and
+      not WorkDecision.independent_targets?(item, other) and
         WorkDecision.overlaps?(item, other)
     end)
   end
