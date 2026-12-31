@@ -143,7 +143,6 @@ defmodule NovelPersistence.AuthorQuestionResolution do
             "input_id" => row.id,
             "start_byte" => 0,
             "end_byte" => byte_size(text),
-            "message_hash" => NovelDomain.AuthorLiteral.hash(text),
             "question_ref" => id,
             "question" => question["question"]
           }

@@ -1106,7 +1106,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     quote = "红灯这篇采纳，白灯这篇舍弃。"
 
-    {:ok, _} =
+    {:ok, author} =
       InteractionRepo.record_user_message(%{
         work_id: work.id,
         session_id: session.id,
@@ -1119,11 +1119,10 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       AdoptionRepository.apply_dialogue_decision(
         work.id,
         session.id,
-        "same-input",
+        author,
         action["target_ref"],
         {action["source_turn_ref"], nil},
         type,
-        quote,
         nil
       )
     end

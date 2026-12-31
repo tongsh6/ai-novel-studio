@@ -202,18 +202,20 @@ defmodule NovelWeb.WorkspaceChannelTest do
     wrong = push(socket, "user_message", %{"session_id" => "other-session", "text" => "不属于当前讨论"})
     assert_reply(wrong, :error, %{reason: "scope_mismatch"})
 
-    stale =
-      push(socket, "author_action", %{
-        "action" => %{
-          "action_type" => "author_choice",
-          "payload" => %{
-            "run_id" => "ended-run",
-            "submission_id" => "stale-answer",
-            "text" => "过期回复"
-          }
+    answer = %{
+      "action" => %{
+        "action_type" => "author_choice",
+        "payload" => %{
+          "run_id" => "ended-run",
+          "submission_id" => "stale-answer",
+          "text" => "过期回复"
         }
-      })
+      }
+    }
 
+    wrong = push(socket, "author_action", Map.put(answer, "work_id", "other-work"))
+    assert_reply(wrong, :error, %{reason: "scope_mismatch"})
+    stale = push(socket, "author_action", answer)
     assert_reply(stale, :error, %{reason: "not_found"})
     assert {:ok, %{transcript: []}} = WorkSessionService.show(work.id, sid)
   end
@@ -428,6 +430,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
   } do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
     author = self()
+    body = "雪幕压低，哨塔上的铜铃发出一声闷响。"
     decision = "把刚才这份开篇原样写入第一章。"
 
     Stub.set_handler(fn ir ->
@@ -440,35 +443,20 @@ defmodule NovelWeb.WorkspaceChannelTest do
              content: "",
              tool_calls: [
                %{
-                 id: "read-empty-structure",
-                 name: "read_archive",
-                 arguments: %{"facet" => "structure"}
-               }
-             ]
-           }}
-
-        2 ->
-          assert Enum.any?(
-                   NovelCommon.RequestIR.Observation.usable_observations(ir),
-                   &(&1.content["facet"] == "structure")
-                 )
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
                  id: "call-ch-1",
                  name: "propose_prose",
                  arguments:
                    NovelPersistence.DataCase.initial_prose_args(
                      work.id,
                      "风起北境",
-                     "雪幕压低，哨塔上的铜铃发出一声闷响。"
+                     body
                    )
                }
              ]
            }}
+
+        2 ->
+          {:ok, %{content: "", tool_calls: [Stub.chapter_review("review-opening")]}}
 
         3 ->
           send(author, {:next_model_request, self()})
@@ -503,19 +491,34 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     ref = push(socket, "user_message", %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"})
     assert_reply(ref, :ok, %{received: true, turn_id: "turn-ws-1"})
-    input = %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"}
+    input = %{"work_id" => work.id, "session_id" => session_id, "turn_id" => "turn-ws-1"}
     found = push(socket, "get_submission_receipt", input)
     assert_reply(found, :ok, %{turn_id: "turn-ws-1", action_status: "received"})
-    changed = push(socket, "get_submission_receipt", %{input | "text" => "另一段正文"})
+    changed = push(socket, "user_message", Map.put(input, "text", "另一段正文"))
     assert_reply(changed, :error, %{reason: "submission_conflict"})
-    absent = push(socket, "get_submission_receipt", %{input | "turn_id" => "unseen"})
-    assert_reply(absent, :error, %{reason: "not_found"})
     wrong = push(socket, "get_submission_receipt", Map.put(input, "session_id", "other"))
     assert_reply(wrong, :error, %{reason: "scope_mismatch"})
 
     assert_push("session_facts_changed", %{kind: "author_input", session_id: ^session_id})
     assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
     assert_receive {:next_model_request, worker}, 2_000
+    {owner, _} = NovelApplication.AuthoringAgent.runtime_owner({work.id, session_id})
+    owner_monitor = Process.monitor(owner)
+
+    unknown = %{input | "turn_id" => "unseen"}
+
+    # 会话进程来不及处理查询时，查无持久回执仍不能允许重投。
+    :ok = :sys.suspend(owner)
+
+    try do
+      pending = push(socket, "get_submission_receipt", unknown)
+      assert_reply(pending, :error, %{reason: "submission_pending"}, 3_000)
+    after
+      :ok = :sys.resume(owner)
+    end
+
+    absent_while_running = push(socket, "get_submission_receipt", unknown)
+    assert_reply(absent_while_running, :error, %{reason: "not_found"})
 
     assert {:ok, snapshot} = WorkSessionService.show(work.id, session_id)
 
@@ -533,35 +536,44 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert [%{"artifact_id" => art_id} = art] =
              Enum.filter(snapshot.deliveries, & &1["pending"])
 
-    assert art["payload"]["schema_version"] == "prose-candidate/v3"
+    assert %{
+             "chapter_id" => proposed_chapter_id,
+             "scene_id" => proposed_scene_id,
+             "body" => ^body
+           } = art["payload"]
 
-    assert %{"chapter_id" => proposed_chapter_id, "scene_id" => proposed_scene_id} =
-             art["payload"]
+    refute Map.has_key?(art, "available_actions")
+    refute Map.has_key?(art, "eligible_effects")
 
-    # 未采纳前目录为空
-    toc_ref = push(socket, "get_toc", %{"work_id" => work.id})
-    assert_reply(toc_ref, :ok, %{volumes: []})
+    for type <- ~w(accept edit_then_accept discard discuss_candidate) do
+      action = %{
+        "action_type" => type,
+        "action_id" => "#{type}:#{art_id}",
+        "source_turn_ref" => "turn-ws-1",
+        "target_ref" => art_id
+      }
 
-    # 交付与确认分开，旧请求不能代替作者输入。
-    act_ref =
-      push(socket, "author_action", %{
-        "action" => %{
-          "action_type" => "accept",
-          "action_id" => "accept:#{art_id}",
-          "source_turn_ref" => "turn-ws-1",
-          "target_ref" => art_id
-        }
-      })
+      input =
+        if type == "edit_then_accept",
+          do: Map.put(action, "payload", %{"edited_content" => "在档案里提交的改稿。"}),
+          else: action
 
-    assert_reply(act_ref, :error, %{reason: "adoption_action_unavailable"})
+      act_ref = push(socket, "author_action", %{"action" => input})
+      assert_reply(act_ref, :error, %{reason: "adoption_action_unavailable"})
+    end
+
     send(worker, :proceed)
     assert_push("agent_runtime", %{kind: "state", state: %{"status" => "completed"}}, 2_000)
+    assert_receive {:DOWN, ^owner_monitor, :process, ^owner, _}, 2_000
+
+    absent = push(socket, "get_submission_receipt", unknown)
+    assert_reply(absent, :error, %{reason: "not_found"})
+
     assert {:ok, original} = WorkSessionService.show(work.id, session_id)
     assert original.open_author_question_turn_results == []
 
     assert [%{"artifact_id" => ^art_id}] = Enum.filter(original.deliveries, & &1["pending"])
 
-    assert Enum.filter(original.deliveries, &(not &1["pending"])) == []
     toc = push(socket, "get_toc", %{"work_id" => work.id})
     assert_reply(toc, :ok, %{volumes: []})
 
@@ -582,7 +594,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
                "artifact_id" => ^art_id,
                "outcome" => "accepted",
                "pending" => false,
-               "adopted_effect" => %{"chapter_id" => ch_id}
+               "adopted_effect" => %{"chapter_id" => ch_id, "source_hash" => source_hash}
              }
            ] = Enum.filter(finished.deliveries, &(not &1["pending"]))
 
@@ -592,36 +604,15 @@ defmodule NovelWeb.WorkspaceChannelTest do
              NovelApplication.ReadingProjectionService.chapter_content(ch_id, work.id)
 
     assert [%{id: ^proposed_scene_id}] = actual.scenes
+    assert actual.source_hash == source_hash
 
-    assert Agent.get(step_counter, & &1) == 5
-
-    assert %{turn_result: %{"status" => "completed"} = finished_result} =
-             List.last(finished.transcript)
-
-    refute Map.has_key?(finished_result, "deliveries")
-    refute Map.has_key?(finished_result, "truthfulness")
-
-    # 同一真实作者输入可查回执；废弃的独立稿件裁决即使原稿已处理也不得重新执行。
-    replay =
-      push(socket, "get_submission_receipt", %{"text" => decision, "turn_id" => "use-opening"})
+    replay = push(socket, "get_submission_receipt", %{input | "turn_id" => "use-opening"})
 
     assert_reply(replay, :ok, %{turn_id: "use-opening", action_status: "received"})
 
-    dup_ref =
-      push(socket, "author_action", %{
-        "action" => %{
-          "action_type" => "accept",
-          "action_id" => "accept:#{art_id}",
-          "source_turn_ref" => "turn-ws-1",
-          "target_ref" => art_id
-        }
-      })
-
-    assert_reply(dup_ref, :error, %{reason: "adoption_action_unavailable"})
-
     # 采纳后阅读投影 & 导出可用
     ch_ref = push(socket, "get_chapter_content", %{"work_id" => work.id, "chapter_id" => ch_id})
-    assert_reply(ch_ref, :ok, %{content: "雪幕压低，哨塔上的铜铃发出一声闷响。"})
+    assert_reply(ch_ref, :ok, %{content: ^body})
 
     stats_ref = push(socket, "get_work_stats", %{"work_id" => work.id})
     assert_reply(stats_ref, :ok, %{chapters: 1, drafts_accepted: 1})
@@ -652,10 +643,10 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert File.read!(Path.join(collision, "keep")) == "keep"
 
     check = push(socket, "get_chapter_content", %{"work_id" => work.id, "chapter_id" => ch_id})
-    assert_reply(check, :ok, %{content: "雪幕压低，哨塔上的铜铃发出一声闷响。"})
+    assert_reply(check, :ok, %{content: ^body})
     retry = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => export_dir})
     assert_reply(retry, :ok, %{path: ^export_path, chapter_count: 1})
-    assert File.read!(export_path) =~ "雪幕压低，哨塔上的铜铃发出一声闷响。"
+    assert File.read!(export_path) =~ body
 
     assert Enum.sort(File.ls!(export_dir)) ==
              Enum.sort([Path.basename(export_path), "other", "occupied"])

@@ -4,12 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   agentCommandErrorReason,
-  newUserMessageId,
+  createUserMessage,
   reconcileOutbox,
   sendAgentCommand,
   sendMessage,
-  sendSteerMessage,
-  sendQuestionReply,
 } from "../../lib/socket";
 import {
   archiveWorkSession,
@@ -351,7 +349,7 @@ export function WorkbenchScreen() {
     const request = navigation.current;
     setSendingScopes((prev) => [...prev, draftKey]);
     setStatusNotice(null);
-    const turnId = newUserMessageId();
+    const input = { work_id: workId, session_id: sessionId, text };
     setFollowLatestRequest((value) => value + 1);
 
     try {
@@ -362,28 +360,38 @@ export function WorkbenchScreen() {
         );
         if (!action?.idempotency_key) throw new Error("question_changed");
 
-        const receipt = await sendQuestionReply(channel, workId, sessionId, turnId, text, {
-          source_turn_ref: q.source_turn_ref,
-          action_id: answer.actionId,
-          action_type: AuthorChoiceType,
-          target_ref: q.question_ref,
-          idempotency_key: action.idempotency_key,
-          ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
-          payload: {
-            submission_id: turnId,
+        const message = createUserMessage({
+          ...input,
+          command: AuthorChoiceType,
+          run_id: q.run_id,
+          expected_goal_version: q.goal_version,
+          reply: {
+            source_turn_ref: q.source_turn_ref,
+            action_id: answer.actionId,
+            idempotency_key: action.idempotency_key,
+            candidate_ref: answer.candidateRef ?? undefined,
             content_edit: answer.contentEdit,
             profile_edit: answer.profileEdit,
             outline_edit: answer.outlineEdit,
             question_ref: q.question_ref,
-            expected_goal_version: q.goal_version,
-            run_id: q.run_id,
-            text,
           },
         });
+        const draft = manuscripts.replyDraft(
+          q.origin_ref ?? q.question_ref,
+          answer.actionId,
+          answer.contentEdit?.artifact_ref ??
+            answer.outlineEdit?.artifact_ref ??
+            answer.profileEdit?.artifact_ref ??
+            (q.material_refs?.length === 1 ? q.material_refs[0] : undefined),
+          action.response_kind === QuestionResponseKind.free_text ||
+            action.response_kind === QuestionResponseKind.inquire,
+        );
+        const receipt = await sendMessage(channel, message, draft);
+        if (receipt.turn_id) sent(receipt.turn_id);
         const discussing = action.candidate_ref?.startsWith("discuss:");
         if (answer.contentEdit && !discussing && receipt.action_status === "answered") {
           const source = draftSources.get(answer.contentEdit.artifact_ref);
-          if (source) manuscripts.clearEdit(source.artifact_id, answer.contentEdit.edited_content);
+          if (source) manuscripts.clearEdit(source.artifact_id);
         }
         if (answer.outlineEdit && receipt.action_status === "answered") {
           const source = draftSources.get(answer.outlineEdit.artifact_ref);
@@ -401,15 +409,13 @@ export function WorkbenchScreen() {
           if (source) manuscripts.clearProfileEdit(source.artifact_id);
         }
         if (discussing && navigation.current === request) composerRef.current?.focus();
-        manuscripts.answered(
-          q.origin_ref ?? q.question_ref,
-          text,
+        manuscripts.closeAnsweredPage(
           action.response_kind === QuestionResponseKind.inquire ? undefined : q.material_refs,
         );
         return;
       }
 
-      let delivery;
+      let message;
       if (runtime.agentRunState?.runtime_live === true) {
         const refs = openQuestions[0]?.result.author_question?.material_refs;
         const visible = refs?.length === 1 ? draftSources.get(refs[0]) : undefined;
@@ -422,30 +428,19 @@ export function WorkbenchScreen() {
           (page?.edit === undefined || page.edit === visible?.payload?.body);
         const visibleMaterial =
           visible && (unchanged || material?.candidate_ref === refs?.[0]) ? refs?.[0] : undefined;
-        delivery = await sendSteerMessage(
-          channel,
-          runtime.agentRunState.run_id,
-          text,
-          workId,
-          sessionId,
-          turnId,
-          runtime.agentRunState.goal.version,
-          visibleMaterial,
+        message = createUserMessage({
+          ...input,
+          command: "steer",
+          run_id: runtime.agentRunState.run_id,
+          expected_goal_version: runtime.agentRunState.goal.version,
+          visible_material_ref: visibleMaterial,
           material,
-          manuscripts,
-        );
+        });
       } else {
-        delivery = await sendMessage(
-          channel,
-          text,
-          workId,
-          sessionId,
-          turnId,
-          material,
-          manuscripts,
-        );
+        message = createUserMessage({ ...input, material });
       }
 
+      const delivery = await sendMessage(channel, message, manuscripts);
       if (delivery.turn_id) {
         sent(delivery.turn_id);
         const source = material?.volume_plan && draftSources.get(material.candidate_ref);

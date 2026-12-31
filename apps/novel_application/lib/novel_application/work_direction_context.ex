@@ -4,9 +4,9 @@ defmodule NovelApplication.WorkDirectionContext do
   按本次实际可见范围呈现；不授予操作授权、不改变拟写位置。
   """
 
-  alias NovelApplication.{MaterialPage, WorkArchiveService}
+  alias NovelApplication.{MaterialPage, MaterialSource, WorkArchiveService}
   alias NovelCommon.RequestIR
-  alias NovelDomain.{AuthorLiteral, Outline, WorkDecision}
+  alias NovelDomain.{Outline, WorkDecision}
   alias NovelPersistence.{CreativeMaterialRepo, WorkArchiveRepo}
 
   @doc "Current direction and formal version evidence selected together from one actual snapshot."
@@ -79,57 +79,49 @@ defmodule NovelApplication.WorkDirectionContext do
       {"decisions", broad_decisions},
       {"later", broad_later}
     ]
-    |> Enum.reduce(%{"decisions" => [], "later" => []}, fn {facet, items}, acc ->
-      if MaterialPage.fits?(acc["decisions"] ++ acc["later"] ++ items),
-        do: Map.update!(acc, facet, &(&1 ++ items)),
+    |> Enum.flat_map(fn {facet, items} -> Enum.map(items, &{facet, &1}) end)
+    |> Enum.reduce(%{"decisions" => [], "later" => []}, fn {facet, item}, acc ->
+      if MaterialPage.fits?([item | acc["decisions"] ++ acc["later"]]),
+        do: Map.update!(acc, facet, &[item | &1]),
         else: acc
     end)
+    |> Map.new(fn {facet, items} -> {facet, Enum.reverse(items)} end)
   end
 
-  # Persist only proven coordinates of the selected current originals, not another copy of author text.
+  # 原话选段已在提交时定位，这里只保留同一发言的出处和显示范围。
   defp decision_origins(snapshot, supplied) do
     refs = MapSet.new(supplied, & &1["ref"])
 
     for item <- snapshot.work_decisions ++ snapshot.work_later,
         MapSet.member?(refs, item.ref),
-        source =
-          Map.take(item.source, ~w(work_id session_id input_ref message_hash start_byte end_byte)),
-        map_size(source) == 6,
+        is_binary(item.source["input_ref"]),
         into: %{},
-        do: {item.ref, source}
+        do:
+          {item.ref, Map.take(item.source, ~w(work_id session_id input_ref start_byte end_byte))}
   end
 
-  # Use a visible author source only when identity, exact bytes and the whole message hash agree.
+  # 只有原发言在本次窗口中才用发言序号指引。换会话或原件已退出时直接提供有效取舍。
   defp origin_labels(direction, request) do
     labels = RequestIR.Content.author_source_labels(request)
 
     sources =
-      request.messages
-      |> Enum.flat_map(fn message ->
-        case RequestIR.MessageCoverage.author_source(message, request.run) do
-          %{ref: ref, text: text} -> [{ref, text}]
-          _ -> []
-        end
-      end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      request
+      |> RequestIR.MessageCoverage.author_sources()
+      |> Enum.group_by(& &1.ref, & &1.text)
 
-    for %{"ref" => ref, "data" => %{"statement" => statement}} <-
-          direction["decisions"] ++ direction["later"],
+    for %{"ref" => ref} <- direction["decisions"] ++ direction["later"],
         %{
           "work_id" => work,
           "session_id" => session,
           "input_ref" => input_ref,
-          "message_hash" => hash,
           "start_byte" => first,
           "end_byte" => last
         } <- [direction["decision_origins"][ref]],
         work == request.run.work_id and session == request.run.session_id,
         [text] <- [Map.get(sources, input_ref)],
         ordinal when is_integer(ordinal) <- [labels[input_ref]],
-        AuthorLiteral.hash(text) == hash,
         is_integer(first) and is_integer(last) and first >= 0 and last > first and
           last <= byte_size(text),
-        statement == binary_part(text, first, last - first),
         label when is_binary(label) <- [source_span(text, ordinal, first, last)],
         into: %{},
         do: {ref, label}
@@ -400,7 +392,17 @@ defmodule NovelApplication.WorkDirectionContext do
       |> Enum.reject(&(&1 in [nil, ""]))
       |> Enum.join(" ")
 
-    "正式进展　已有正文 #{count} 章；目录中最后有正文的位置：#{position}。不代表前面的章均已写完。"
+    readback =
+      case last["chapter_source"] do
+        %{"tool" => tool, "arguments" => arguments} ->
+          "核对该章原文可调用 #{tool}，参数为 #{Jason.encode!(arguments)}。"
+
+        nil ->
+          ""
+      end
+
+    "正式进展　已有正文 #{count} 章；目录中最后有正文的位置：#{position}。不代表前面的章均已写完。" <>
+      readback
   end
 
   defp direction_section(header, lines) do
@@ -438,7 +440,8 @@ defmodule NovelApplication.WorkDirectionContext do
               volume: volume.title,
               volume_position: volume.position_label,
               chapter: chapter.title,
-              chapter_position: chapter.position_label
+              chapter_position: chapter.position_label,
+              chapter_source: MaterialSource.chapter_path(chapter.id)
             }
       end)
 

@@ -83,9 +83,11 @@ defmodule NovelDomain.ProseRevision do
     source |> source_parts() |> Enum.filter(&(&1.kind == "text" and is_binary(&1.ref)))
   end
 
-  @doc "同一正文基线内的全部实际可编辑区间引用，按来源顺序。"
-  def references(source) do
-    for %{ref: ref} <- source_parts(source), is_binary(ref), do: ref
+  @doc "按来源顺序取实际区间，接点前的原文及跨接点区间不开放。"
+  def references(source, from_byte \\ 0) do
+    for %{ref: ref, start: start} <- source_parts(source),
+        is_binary(ref) and start >= from_byte,
+        do: ref
   end
 
   @doc "Expand an explicit whole-chapter rewrite to one full-source range per existing prose scene."
@@ -175,6 +177,32 @@ defmodule NovelDomain.ProseRevision do
         end
       end)
     end
+  end
+
+  @doc "按稿件的接法追加到最后一个有正文的场。"
+  def append(chapter, %{"body" => body} = payload) do
+    scene = chapter.scenes |> ProseText.sections() |> List.last()
+
+    existing_break =
+      String.ends_with?(scene.content, ["\r", "\n"]) or String.starts_with?(body, ["\r", "\n"])
+
+    # 已交付的历史追加稿没有接法字段，仍按该稿原有的段间分隔生效。
+    separator =
+      if payload["join"] == "paragraph" and existing_break, do: "", else: ProseText.separator()
+
+    %{scene.draft_id => ProseDocument.append(scene.document, separator, body)}
+  end
+
+  @doc "按正式场序拼合应用修改后的实际章稿。"
+  def preview(chapter, documents) do
+    chapter.scenes
+    |> Enum.map(fn scene ->
+      case Map.fetch(documents, scene.draft_id) do
+        {:ok, document} -> %{scene | content: ProseDocument.to_text(document)}
+        :error -> scene
+      end
+    end)
+    |> ProseText.join()
   end
 
   defp prepare_item(index, item, allow_empty) when is_map(item) do
@@ -289,17 +317,7 @@ defmodule NovelDomain.ProseRevision do
 
       with {:ok, documents} <- result,
            true <- map_size(documents) > 0 || {:error, :formatting_no_change} do
-        preview =
-          chapter.scenes
-          |> Enum.map(fn scene ->
-            case Map.fetch(documents, scene.draft_id) do
-              {:ok, document} -> %{scene | content: ProseDocument.to_text(document)}
-              :error -> scene
-            end
-          end)
-          |> ProseText.join()
-
-        {:ok, %{documents: documents, preview: preview}}
+        {:ok, %{documents: documents, preview: preview(chapter, documents)}}
       end
     end
   end

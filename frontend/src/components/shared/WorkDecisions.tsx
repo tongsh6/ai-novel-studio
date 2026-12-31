@@ -23,7 +23,7 @@ function DecisionEditor({
   change,
 }: LineProps & { draft: DecisionEdit; change: (draft: DecisionEdit | null) => void }) {
   const save = async () => {
-    if (await controller.submit(draft.action, draft.text)) change(null);
+    if (await controller.submit(draft)) change(null);
   };
   return (
     <div className={styles.editor}>

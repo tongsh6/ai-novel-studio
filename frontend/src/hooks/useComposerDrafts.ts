@@ -2,15 +2,14 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   EMPTY_COMPOSER_DRAFTS,
+  editInput,
+  editPage,
+  editReply,
+  settleDraft,
   readComposerDrafts,
   saveComposerDrafts,
 } from "../lib/composerDrafts";
-import {
-  type ComposerDrafts,
-  type ReadingPage,
-  type MaterialReference,
-  type AdoptionEdit,
-} from "../lib/schemas";
+import { type ComposerDrafts, type ReadingPage, type MaterialReference } from "../lib/schemas";
 type Notebook = { notes: ComposerDrafts; error?: boolean; dirty?: boolean; unreadable?: boolean };
 type Session = ComposerDrafts["sessions"][string];
 const start: Session = {};
@@ -77,42 +76,53 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     [sessionId, update],
   );
   const changePage = useCallback(
-    (id: string, change: Partial<ReadingPage>) => {
-      update((old) => ({ ...old, pages: { ...old.pages, [id]: { ...old.pages[id], ...change } } }));
-    },
+    (id: string, change: Partial<ReadingPage>) => update((old) => editPage(old, id, change)),
     [update],
   );
-  // 问题引用随重新交付而变，未发草稿只按原问题在原会话内找回。
+
   function changeReply(origin: string, text: string) {
-    setSession((old) => {
-      const replies = { ...old.replies };
-      if (text) replies[origin] = text;
-      else delete replies[origin];
-      return { ...old, replies };
-    });
+    setSession((old) => editReply(old, origin, text));
   }
-  // 回复途中切换到别的原件或继续打字，旧回执均不能清掉新内容。
-  function answered(origin: string, submitted: string, materials?: string[]) {
-    setSession((old) => {
-      const clearText = old.replies === session.replies && old.replies?.[origin] === submitted;
-      const close =
-        old.reading && old.reading === session.reading && materials?.includes(old.reading);
-      if (!clearText && !close) return old;
-      const replies = { ...old.replies };
-      if (clearText) delete replies[origin];
-      return { ...old, replies, reading: close ? undefined : old.reading };
-    });
+
+  function replyDraft(
+    origin: string,
+    actionId: string,
+    materialRef: string | undefined,
+    clearText: boolean,
+  ) {
+    const linked = session.submittedReplies?.[origin];
+    return {
+      submittedTurnId: linked?.actionId === actionId ? linked.turnId : undefined,
+      submitting: (turnId: string) =>
+        setSession((old) =>
+          old === session
+            ? {
+                ...old,
+                submittedReplies: {
+                  ...old.submittedReplies,
+                  [origin]: { turnId, actionId, materialRef, clearText },
+                },
+              }
+            : old,
+        ),
+    };
   }
-  // 一旦作者重新编辑，哪怕改回相同文字，也不再属于上次发送。
-  const setInputText = (text: string) =>
-    setSession((old) => ({ ...old, text, submittedTurnId: undefined }));
+
+  function closeAnsweredPage(materials?: string[]) {
+    setSession((old) =>
+      old.reading && old.reading === session.reading && materials?.includes(old.reading)
+        ? { ...old, reading: undefined }
+        : old,
+    );
+  }
+  const setInputText = (text: string) => setSession((old) => editInput(old, { text }));
   const open = (reading?: string) => setSession((old) => ({ ...old, reading }));
   const attach = (material?: MaterialReference) =>
-    setSession((old) => ({ ...old, material, submittedTurnId: undefined }));
-  const clearEdit = (id: string, value: AdoptionEdit) =>
+    setSession((old) => editInput(old, { material }));
+  const clearEdit = (id: string) =>
     update((old) => {
       const page = old.pages[id];
-      if (!page || page !== notes.pages[id] || page.edit !== value) return old;
+      if (!page || page !== notes.pages[id]) return old;
       return {
         ...old,
         pages: { ...old.pages, [id]: { ...page, edit: undefined, chapterTitle: undefined } },
@@ -125,15 +135,14 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
       return { ...old, pages: { ...old.pages, [id]: { ...page, [key]: undefined } } };
     });
   // 即时回执和重开后核实的回执共用原投递身份，阅读位置和题内回复独立保留。
-  const submitting = (turnId: string) =>
-    setSession((old) => (old === session ? { ...old, submittedTurnId: turnId } : old));
+  const submitting = (turnId: string, materialRef?: string) =>
+    setSession((old) =>
+      old === session
+        ? { ...old, submittedTurnId: turnId, submittedMaterialRef: materialRef }
+        : old,
+    );
   const sent = useCallback(
-    (turnId: string) =>
-      setSession((old) =>
-        old.submittedTurnId === turnId
-          ? { ...old, text: "", material: undefined, submittedTurnId: undefined }
-          : old,
-      ),
+    (turnId: string) => setSession((old) => settleDraft(old, turnId)),
     [setSession],
   );
   return {
@@ -142,7 +151,8 @@ export function useComposerDrafts(workId: string | null, sessionId: string | nul
     pages: notes.pages,
     changePage,
     changeReply,
-    answered,
+    replyDraft,
+    closeAnsweredPage,
     open,
     attach,
     clearEdit,

@@ -4,40 +4,17 @@ import type { Channel } from "phoenix";
 import { workFactQuery, refreshWorkFacts } from "../lib/works";
 import {
   changeWorkDecision,
+  getWorkDecisionReceipt,
   getWorkDecisions,
   getDecisionSource,
-  newUserMessageId,
+  createDecisionSubmission,
+  type DecisionSubmission,
   agentCommandErrorReason,
 } from "../lib/socket";
 import type { WorkDecisionAction } from "../lib/schemas";
 import type { ChatMessageFromTranscript } from "../lib/sessions";
-import { WorkDecisionBook, type DecisionSelection } from "../lib/workDecisions";
+import { WorkDecisionBook, type DecisionEdit, type DecisionSelection } from "../lib/workDecisions";
 import { WORK_DECISIONS as copy } from "../lib/copy";
-
-type Attempt = {
-  work: string;
-  session: string;
-  action: WorkDecisionAction;
-  text?: string;
-  id: string;
-};
-
-function submission(
-  previous: Attempt | null,
-  work: string,
-  session: string,
-  action: WorkDecisionAction,
-  text?: string,
-) {
-  if (
-    previous?.work === work &&
-    previous.session === session &&
-    previous.action.action_id === action.action_id &&
-    previous.text === text
-  )
-    return previous;
-  return { id: newUserMessageId(), action, work, session, text };
-}
 
 function errorText(error: unknown) {
   return agentCommandErrorReason(error) === "work_decision_changed" ? copy.conflict : copy.error;
@@ -77,28 +54,39 @@ export function useWorkDecisions(
   const reads = decisionReads(channel, work, session);
   const scope = writable && channel && work && session ? { channel, work, session } : null;
   const pending = useRef(false);
-  const attempt = useRef<Attempt | null>(null);
+  const attempt = useRef<DecisionSubmission | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const enabled = !!scope && !busy;
-  async function submit(action: WorkDecisionAction, text?: string) {
+  async function submit(choice: WorkDecisionAction | DecisionEdit) {
     if (!scope || pending.current) return false;
     const { channel, work, session } = scope;
     pending.current = true;
     setBusy(true);
     setFeedback(null);
-    attempt.current = submission(attempt.current, work, session, action, text);
-    const { id } = attempt.current;
+    const submission = createDecisionSubmission(work, session, choice, attempt.current);
+    attempt.current = submission;
     try {
-      await changeWorkDecision(channel, work, session, action, id, text);
-      attempt.current = null;
-      return true;
-    } catch (error) {
-      const message = errorText(error);
-      setFeedback({ work, session, message });
-      return false;
-    } finally {
+      let uncertain = false;
+      try {
+        await changeWorkDecision(channel, submission);
+        attempt.current = undefined;
+      } catch (error) {
+        uncertain = agentCommandErrorReason(error) === "timeout";
+        setFeedback({ work, session, message: errorText(error) });
+      }
       await refreshWorkFacts(client, work);
+      // 列表的先后和内容都无法证明这次操作是否生效。只查原编号，不自动重送。
+      if (
+        uncertain &&
+        channel.state === "joined" &&
+        (await getWorkDecisionReceipt(channel, submission).catch(() => null))
+      ) {
+        attempt.current = undefined;
+        setFeedback({ work, session, message: copy.confirmed });
+      }
+      return !attempt.current;
+    } finally {
       pending.current = false;
       setBusy(false);
     }

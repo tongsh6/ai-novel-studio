@@ -43,7 +43,8 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "propose_outline" => "交付大纲规划",
       "prepare_chapter_work" => "准备本章工作设计",
       "propose_structure" => "交付作品结构",
-      "propose_prose" => "交付正文稿",
+      "propose_prose" => "拟定正文稿",
+      "submit_chapter_self_check" => "复核待交稿",
       "propose_work_profile" => "交付作品概况",
       "propose_world_setting" => "交付世界设定",
       "find_characters" => "查找人物",
@@ -59,6 +60,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "retract_ai_attribution" => "撤下 AI 人物误归",
       "apply_author_attribution" => "按作者纠正人物归属",
       "identify_author_decisions" => "核对作者取舍",
+      "record_author_decisions" => "记下作者取舍",
       "propose_verbatim_content" => "交付作者原文",
       "search_prose" => "检索正式正文"
     }

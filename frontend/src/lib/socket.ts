@@ -1,9 +1,10 @@
 import { READING } from "./copy";
-import type { DecisionSelection } from "./workDecisions";
+import type { DecisionEdit, DecisionSelection } from "./workDecisions";
 import { Socket, Channel } from "phoenix";
 import { z } from "zod";
 import { isTauri, wsBaseUrl } from "./env";
 import {
+  AuthorChoiceType,
   UserMessageSubmissionSchema,
   StructureCorrectionReceiptSchema,
   StructureCorrectionActionSchema,
@@ -91,7 +92,61 @@ export function newUserMessageId(): string {
   return `message_${crypto.randomUUID()}`;
 }
 
-export async function saveUserMessage(message: UserMessageSubmission): Promise<void> {
+type Choice = NonNullable<UserMessageSubmission["author_action"]>;
+type Reply = Pick<Choice, "source_turn_ref" | "action_id" | "idempotency_key" | "candidate_ref"> &
+  Choice["payload"] & { question_ref: string };
+
+type AuthorMessageInput = Pick<UserMessageSubmission, "work_id" | "session_id" | "text"> &
+  (
+    | { command?: undefined; material?: MaterialReference }
+    | {
+        command: "steer";
+        run_id: string;
+        expected_goal_version: number;
+        visible_material_ref?: string;
+        material?: MaterialReference;
+      }
+    | {
+        command: typeof AuthorChoiceType;
+        run_id: string;
+        expected_goal_version: number;
+        reply: Reply;
+      }
+  );
+
+// 点击发送时确定一次提交。桌面暂存、回执查询与题内操作共用本次发言的身份。
+export function createUserMessage(input: AuthorMessageInput): UserMessageSubmission {
+  const identity = { turn_id: newUserMessageId(), created_at: new Date().toISOString() };
+  if (input.command !== AuthorChoiceType) {
+    return UserMessageSubmissionSchema.parse({ ...input, ...identity });
+  }
+
+  const { reply, ...message } = input;
+  const { source_turn_ref, action_id, idempotency_key, candidate_ref, question_ref, ...edits } =
+    reply;
+  return UserMessageSubmissionSchema.parse({
+    ...message,
+    ...identity,
+    author_action: {
+      source_turn_ref,
+      action_id,
+      idempotency_key,
+      ...(candidate_ref ? { candidate_ref } : {}),
+      target_ref: question_ref,
+      action_type: AuthorChoiceType,
+      payload: edits,
+    },
+  });
+}
+
+type SubmissionIdentity = Pick<UserMessageSubmission, "work_id" | "session_id" | "turn_id">;
+type Rejection = SubmissionIdentity & { delivery_status: "rejected"; rejection_reason: string };
+
+function identityOf({ work_id, session_id, turn_id }: SubmissionIdentity) {
+  return { work_id, session_id, turn_id };
+}
+
+async function saveUserMessage(message: UserMessageSubmission | Rejection): Promise<void> {
   if (!isTauri) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -114,12 +169,12 @@ export async function pendingUserMessages(
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
-// 重连只查投递。应用没有确认同一份原话和编辑内容时，不代作者再次执行。
-export async function checkSubmission(channel: Channel, message: UserMessageSubmission) {
+// 回执查询只带原投递身份，绝不夹带正文或手改。
+async function checkSubmission(channel: Channel, message: SubmissionIdentity) {
   return readFact(
     channel,
     "get_submission_receipt",
-    message,
+    identityOf(message),
     z.object({
       turn_id: z.literal(message.turn_id),
       action_status: z.enum(["received", "saved"]),
@@ -139,7 +194,7 @@ export async function reconcileOutbox(
     if (message.delivery_status === "rejected") continue;
     try {
       const receipt = await checkSubmission(channel, message);
-      if (message.command !== "author_choice") onReceived(receipt.turn_id);
+      onReceived(receipt.turn_id);
       await acknowledgeUserMessage(work, session, message.turn_id);
     } catch {
       unresolved = true;
@@ -158,15 +213,27 @@ export async function acknowledgeUserMessage(
   await invoke("remove_user_message", { workId, sessionId, turnId });
 }
 
-export function transmitUserMessage(
+function recordSubmissionError(
+  message: UserMessageSubmission,
+  error: unknown,
+): MessageDeliveryError {
+  const reason = commandErrorReasonFromPayload(error);
+  // 会话进程可能在回复超时或失联后才提交。保留原投递供查询。
+  if (reason === "control_timeout" || reason === "runtime_unavailable") {
+    return new MessageDeliveryError("transport", reason);
+  }
+  void saveUserMessage({
+    ...identityOf(message),
+    delivery_status: "rejected",
+    rejection_reason: reason,
+  }).catch(console.warn);
+  return new MessageDeliveryError("rejected", JSON.stringify(error));
+}
+
+function transmitUserMessage(
   channel: Channel,
   message: UserMessageSubmission,
 ): Promise<SendMessageResult> {
-  if (message.delivery_status === "rejected") {
-    return Promise.reject(
-      new MessageDeliveryError("rejected", message.rejection_reason ?? "rejected"),
-    );
-  }
   return new Promise((resolve, reject) => {
     const event =
       message.command === "author_choice"
@@ -174,8 +241,25 @@ export function transmitUserMessage(
         : message.command === "steer"
           ? "agent_command"
           : "user_message";
-    const payload =
-      message.command === "author_choice" ? { action: message.author_action } : message;
+    const action = message.author_action;
+    const payload = action
+      ? {
+          work_id: message.work_id,
+          session_id: message.session_id,
+          created_at: message.created_at,
+          action: {
+            ...action,
+            payload: {
+              ...action.payload,
+              submission_id: message.turn_id,
+              question_ref: action.target_ref,
+              text: message.text,
+              run_id: message.run_id,
+              expected_goal_version: message.expected_goal_version,
+            },
+          },
+        }
+      : message;
     channel
       .push(event, payload, message.command === "steer" ? undefined : LLM_TURN_TIMEOUT_MS)
       .receive("ok", async (response: SendMessageResult) => {
@@ -183,141 +267,69 @@ export function transmitUserMessage(
           reject(new MessageDeliveryError("transport", "message receipt identity mismatch"));
           return;
         }
-        // The matching receipt follows the actual committed author input.
-        // Outbox delivery is settled here, independent of model completion.
+        // 收讫只结清桌面投递，不表示创作或采用已完成。
         await acknowledgeUserMessage(message.work_id, message.session_id, message.turn_id).catch(
           console.warn,
         );
         resolve(response);
       })
-      .receive("error", (error) => {
-        void saveUserMessage({
-          ...message,
-          delivery_status: "rejected",
-          rejection_reason: commandErrorReasonFromPayload(error),
-        }).catch(console.warn);
-        reject(new MessageDeliveryError("rejected", JSON.stringify(error)));
-      })
+      .receive("error", (error) => reject(recordSubmissionError(message, error)))
       .receive("timeout", () => reject(new MessageDeliveryError("transport", "send timeout")));
   });
 }
 
-// 主输入由原草稿关联投递，题内提交由原问题和具体动作定位。两边均经同一
-// 严格 schema 解析，按完整载荷核对，保留版本、引用范围和手改原文。
-type MainDraft = {
+// 草稿编辑会解除原投递关联。运行切换或换题后也不能把原件发给新目标。
+type SubmissionDraft = {
   submittedTurnId?: string;
-  submitting: (id: string) => void;
+  submitting: (id: string, materialRef?: string) => void;
 };
 
-function sameSubmission(saved: UserMessageSubmission, next: UserMessageSubmission) {
-  const action = next.author_action;
-  const original = {
-    ...next,
-    turn_id: saved.turn_id,
-    created_at: saved.created_at,
-    author_action: action && {
-      ...action,
-      payload: { ...action.payload, submission_id: saved.turn_id },
-    },
-  };
-  return JSON.stringify(saved) === JSON.stringify(original);
+function sameTarget(saved: UserMessageSubmission, next: UserMessageSubmission) {
+  return (
+    saved.command === next.command &&
+    saved.run_id === next.run_id &&
+    saved.expected_goal_version === next.expected_goal_version &&
+    saved.visible_material_ref === next.visible_material_ref &&
+    saved.material?.candidate_ref === next.material?.candidate_ref
+  );
 }
 
-async function submitMessage(channel: Channel, next: UserMessageSubmission, draft?: MainDraft) {
-  if (next.author_action || draft?.submittedTurnId) {
-    const saved = await pendingUserMessages(next.work_id, next.session_id);
-    const prior = saved.find(
-      (entry) =>
-        !entry.delivery_status &&
-        (next.author_action
-          ? entry.author_action?.action_id === next.author_action.action_id
-          : entry.turn_id === draft?.submittedTurnId) &&
-        sameSubmission(entry, next),
-    );
-    if (prior) {
-      // 只在作者再次提交且后端明确查无原输入时重发。不确定或冲突不能另发。
-      const receipt = await checkSubmission(channel, prior).catch((error: unknown) => {
-        if (agentCommandErrorReason(error) !== "not_found") throw error;
-        return null;
-      });
-      if (!receipt) return transmitUserMessage(channel, prior);
-      await acknowledgeUserMessage(prior.work_id, prior.session_id, prior.turn_id);
-      return { received: true, ...receipt };
-    }
+// 只有明确查无记录才允许重送，超时或冲突继续保留原提交。
+function unreceived(error: unknown) {
+  if (agentCommandErrorReason(error) !== "not_found") throw error;
+  return null;
+}
+
+// 收讫时页面可能已从首发切到补充。先查原投递，不按当前界面重新派发。
+async function retrySubmission(channel: Channel, next: UserMessageSubmission, turn_id: string) {
+  const { work_id, session_id } = next;
+  const receipt = await checkSubmission(channel, { work_id, session_id, turn_id }).catch(
+    unreceived,
+  );
+  if (receipt) {
+    await acknowledgeUserMessage(work_id, session_id, turn_id);
+    return { received: true, ...receipt };
   }
-  draft?.submitting(next.turn_id);
-  await saveUserMessage(next);
-  return transmitUserMessage(channel, next);
+  const saved = await pendingUserMessages(work_id, session_id);
+  const prior = saved.find((entry) => entry.turn_id === turn_id);
+  if (!prior) throw new AgentCommandError("submission_pending");
+  if (prior.delivery_status === "rejected") return null;
+  if (!sameTarget(prior, next)) throw new AgentCommandError("goal_version_changed");
+  return transmitUserMessage(channel, prior);
 }
 
 export async function sendMessage(
   channel: Channel,
-  text: string,
-  workId: string,
-  sessionId: string,
-  turnId = newUserMessageId(),
-  material?: MaterialReference,
-  draft?: MainDraft,
-): Promise<SendMessageResult> {
-  const message = UserMessageSubmissionSchema.parse({
-    ...(material ? { material } : {}),
-    text,
-    work_id: workId,
-    session_id: sessionId,
-    turn_id: turnId,
-    created_at: new Date().toISOString(),
-  });
-  return submitMessage(channel, message, draft);
-}
-
-export async function sendSteerMessage(
-  channel: Channel,
-  runId: string,
-  text: string,
-  workId: string,
-  sessionId: string,
-  turnId: string,
-  expectedGoalVersion: number,
-  visibleMaterialRef?: string,
-  material?: MaterialReference,
-  draft?: MainDraft,
-): Promise<SendMessageResult> {
-  const message = UserMessageSubmissionSchema.parse({
-    text,
-    work_id: workId,
-    session_id: sessionId,
-    turn_id: turnId,
-    command: "steer",
-    run_id: runId,
-    expected_goal_version: expectedGoalVersion,
-    visible_material_ref: visibleMaterialRef,
-    ...(material ? { material } : {}),
-    created_at: new Date().toISOString(),
-  });
-  return submitMessage(channel, message, draft);
-}
-
-/** Question answers use the same persisted author-input identity and acknowledgement. */
-export async function sendQuestionReply(
-  channel: Channel,
-  workId: string,
-  sessionId: string,
-  turnId: string,
-  text: string,
-  action: NonNullable<UserMessageSubmission["author_action"]>,
-): Promise<SendMessageResult> {
-  const message = UserMessageSubmissionSchema.parse({
-    text,
-    work_id: workId,
-    session_id: sessionId,
-    turn_id: turnId,
-    command: "author_choice",
-    run_id: action.payload.run_id,
-    expected_goal_version: action.payload.expected_goal_version,
-    created_at: new Date().toISOString(),
-    author_action: action,
-  });
-  return submitMessage(channel, message);
+  next: UserMessageSubmission,
+  draft?: SubmissionDraft,
+) {
+  if (draft?.submittedTurnId) {
+    const result = await retrySubmission(channel, next, draft.submittedTurnId);
+    if (result) return result;
+  }
+  await saveUserMessage(next);
+  draft?.submitting(next.turn_id, next.material?.candidate_ref ?? next.visible_material_ref);
+  return transmitUserMessage(channel, next);
 }
 
 export interface AgentEventData {
@@ -642,26 +654,58 @@ export async function getMainOutline(channel: Channel, workId: string) {
   return outline.main_outline_text;
 }
 
-export async function changeWorkDecision(
-  channel: Channel,
-  workId: string,
-  sessionId: string,
-  action: WorkDecisionAction,
-  submissionId: string,
-  text?: string,
-) {
+export type DecisionSubmission = {
+  work_id: string;
+  session_id: string;
+  submission_id: string;
+  action: WorkDecisionAction;
+  edit?: DecisionEdit;
+  retry: boolean;
+};
+
+export function createDecisionSubmission(
+  work_id: string,
+  session_id: string,
+  choice: DecisionEdit | WorkDecisionAction,
+  previous?: DecisionSubmission,
+): DecisionSubmission {
+  const action = "action" in choice ? choice.action : choice;
+  const edit = "action" in choice ? choice : undefined;
+  if (
+    previous?.work_id === work_id &&
+    previous.session_id === session_id &&
+    previous.action.action_id === action.action_id &&
+    previous.edit === edit
+  )
+    return { ...previous, retry: true };
+  return { work_id, session_id, submission_id: newUserMessageId(), action, edit, retry: false };
+}
+
+export async function getWorkDecisionReceipt(channel: Channel, submission: DecisionSubmission) {
+  const { work_id, session_id, submission_id, action } = submission;
+  const receipt = await readFact(
+    channel,
+    "get_work_decision_receipt",
+    { work_id, session_id, submission_id },
+    WorkDecisionMutationSchema,
+  ).catch(unreceived);
+  if (receipt && receipt.decision_ref !== action.target_ref)
+    throw new AgentCommandError("scope_mismatch");
+  return receipt;
+}
+
+export async function changeWorkDecision(channel: Channel, submission: DecisionSubmission) {
   if (channel.state !== "joined") throw new AgentCommandError("connection_lost");
+  const { action, edit, retry, ...identity } = submission;
+  if (retry) {
+    const known = await getWorkDecisionReceipt(channel, submission);
+    if (known) return known;
+  }
   const result = await readFact(
     channel,
     "author_action",
     {
-      action: {
-        ...action,
-        work_id: workId,
-        session_id: sessionId,
-        submission_id: submissionId,
-        ...(text === undefined ? {} : { text }),
-      },
+      action: { ...action, ...identity, ...(edit && { text: edit.text }) },
     },
     WorkDecisionMutationSchema,
   );

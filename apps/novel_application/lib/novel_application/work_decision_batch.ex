@@ -5,14 +5,15 @@ defmodule NovelApplication.WorkDecisionBatch do
   alias NovelPersistence.WorkDecisionRepo
   alias NovelCommon.RequestIR.Observation
 
-  @tool WorkDecision.tool()
+  @tools WorkDecision.tools()
   @defer WorkDecision.defer_operation()
   defstruct by_call: %{}, receipts: [], changes: []
 
   def prepare(calls, context) do
     selected =
-      for %{name: @tool, call_id: id, arguments: args} <- calls,
-          {selection, item} <- WorkDecisionTool.select(args, context),
+      for %{name: name, call_id: id, arguments: args} <- calls,
+          name in @tools,
+          {selection, item} <- WorkDecisionTool.select(name, args, context),
           do: {id, selection, item}
 
     items = for {_, _, {:ok, item}} <- selected, do: item
@@ -80,7 +81,7 @@ defmodule NovelApplication.WorkDecisionBatch do
   def attach(result, %__MODULE__{receipts: []}), do: result
   def attach(result, batch), do: Map.put(result, "work_decisions", batch.receipts)
 
-  def tool_result(batch, id) do
+  def tool_result(batch, id, name) do
     results = Map.fetch!(batch.by_call, id)
 
     refs =
@@ -88,7 +89,15 @@ defmodule NovelApplication.WorkDecisionBatch do
           item["operation"] != @defer,
           do: %{"ref" => ref, "material_version" => version}
 
-    data = %{"tool" => @tool, "facts" => results}
+    committed = Enum.count(results, &(&1["outcome"] == "committed"))
+    reused = Enum.count(results, &(&1["outcome"] == "replayed"))
+    unresolved = length(results) - committed - reused
+
+    data = %{
+      "tool" => name,
+      "facts" => results,
+      "summary" => "实际生效 #{committed} 项，已办过 #{reused} 项，未办 #{unresolved} 项。只按分项结果说明。"
+    }
 
     data =
       cond do
@@ -99,8 +108,11 @@ defmodule NovelApplication.WorkDecisionBatch do
           Map.put(
             data,
             "summary",
-            "本次调用格式有误。顶层只填 author_content_source_ref 和 items。items 是数组，operation、scope、statement 和所指放在每个条目内。"
+            "本次调用格式有误。按当前工具声明选择实际发言，将取舍逐条放在 items。"
           )
+
+        Enum.any?(results, &(&1["reason"] == "ambiguous_author_selection")) ->
+          Map.put(data, "summary", data["summary"] <> "原话重复时，请用 occurrence 指明第几处。已经生效的项无需再提交。")
 
         Enum.any?(results, &(&1["reason"] == "invalid_kept_selection")) ->
           Map.put(data, "summary", "该项未改。keep 必填，只从目标当前原话逐项选仍有效的独立片段，不重叠、不照留整项。整项替换或撤销填 []。")

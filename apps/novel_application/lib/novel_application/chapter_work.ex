@@ -17,13 +17,36 @@ defmodule NovelApplication.ChapterWork do
 
   alias NovelPersistence.{AdoptionRepository, CreativeMaterialRepo, WorkStructureRepo}
 
-  @doc "Prepare the chapter design against the real target, without delivering or writing it."
-  def prepare(
-        work,
-        %{"target" => target, "design" => raw, "used_materials" => selected} = input,
-        %RequestIR{} = request,
-        call_id
-      ) do
+  @doc "本章工作设计直接返回实际取材和定位回执，供后续正文工具引用。"
+  def observe(input, call_id, %{work_id: work, actual_request: %RequestIR{} = request}) do
+    with {:ok, value, position} <- prepare(work, input, request, call_id) do
+      ref = Observation.identity(%{type: "observation", call_id: call_id})
+
+      {:ok,
+       %{
+         call_id: call_id,
+         status: "ok",
+         source_refs: [],
+         versions: Observation.version_binding(call_id, MaterialPage.version(value)),
+         content:
+           Map.merge(Map.merge(value, position), %{
+             "material_kind" => "chapter_working_design",
+             "working_design_ref" => ref,
+             "summary" =>
+               "已准备本章工作设计，尚未交稿或入书。写该章时可在 propose_prose 引用 working_design_ref；可先修改设计，也可直接交稿。"
+           })
+       }}
+    end
+  end
+
+  def observe(_, _, _), do: {:error, :invalid_outline_structure}
+
+  defp prepare(
+         work,
+         %{"target" => target, "design" => raw, "used_materials" => selected} = input,
+         %RequestIR{} = request,
+         call_id
+       ) do
     with true <- request.run[:work_id] == work || {:error, :invalid_creation_target},
          true <- map_size(input) == 3 || {:error, :invalid_outline_structure},
          {:ok, snapshot} <- WorkStructureRepo.slot_snapshot(work),
@@ -56,7 +79,7 @@ defmodule NovelApplication.ChapterWork do
     end
   end
 
-  def prepare(_, _, _, _), do: {:error, :invalid_outline_structure}
+  defp prepare(_, _, _, _), do: {:error, :invalid_outline_structure}
 
   defp existing_selection(work, ref, input, request, call_id) do
     with {:ok, page} <- NovelApplication.WorkArchiveService.read(work, "chapters", 0, ref),

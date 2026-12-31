@@ -43,13 +43,13 @@ defmodule NovelApplication.WorkSessionService do
          work_overview: overview,
          question_wait: NovelApplication.QuestionWait.offer(wait),
          open_author_question_turn_results: Enum.map(questions, &present_turn_result/1),
-         deliveries: present_deliveries(deliveries)
+         deliveries: present_deliveries(work_id, deliveries)
        }}
     end
   end
 
   # 在实际交付的卷稿上对照上一版（含已提交手改）和最初交付。只给界面变化处，不改原件。
-  defp present_deliveries(deliveries) do
+  defp present_deliveries(work, deliveries) do
     prior =
       deliveries
       |> Map.new(&{"artifact:" <> &1["artifact_id"], &1})
@@ -57,7 +57,7 @@ defmodule NovelApplication.WorkSessionService do
     Enum.map(deliveries, fn entry ->
       presented =
         if AuthorActionInput.pending_delivery?(entry) do
-          present_pending_entry(entry, prior)
+          present_pending_entry(work, entry, prior)
         else
           entry
         end
@@ -67,7 +67,7 @@ defmodule NovelApplication.WorkSessionService do
     end)
   end
 
-  defp present_pending_entry(entry, prior) do
+  defp present_pending_entry(work, entry, prior) do
     with %{
            "artifact_type" => "outline",
            "draft_origin" => root,
@@ -76,8 +76,7 @@ defmodule NovelApplication.WorkSessionService do
          %{"chapters" => first} <-
            NovelDomain.OutlineProposal.volume_plan(get_in(prior, [root, "payload"])),
          %{"chapters" => previous} <-
-           get_in(prior, [ref, "edited_volume_plan"]) ||
-             NovelDomain.OutlineProposal.volume_plan(get_in(prior, [ref, "payload"])),
+           volume_parent(work, prior[ref], entry["payload"]["revision_of"]),
          %{"chapters" => current} <- NovelDomain.OutlineProposal.volume_plan(entry["payload"]) do
       changes =
         for {{a, b, c}, i} <- Enum.with_index(Enum.zip([first, previous, current])),
@@ -90,6 +89,24 @@ defmodule NovelApplication.WorkSessionService do
       _ -> entry
     end
   end
+
+  # 对照修订时实际选中的底稿。编辑器后来保存的另一版不能改变历史差异。
+  defp volume_parent(work, %{} = parent, %{
+         "base_hash" => key,
+         "edit_source" => %{"session_id" => session}
+       }) do
+    case NovelPersistence.AdoptionRepository.structured_version_choices(work, [session], parent)[
+           key
+         ] do
+      %{edit: %{"volume_plan" => plan}} -> plan
+      _ -> nil
+    end
+  end
+
+  defp volume_parent(_, %{"payload" => payload}, %{"edit_source" => %{"kind" => "original"}}),
+    do: NovelDomain.OutlineProposal.volume_plan(payload)
+
+  defp volume_parent(_, _, _), do: nil
 
   defp marked_text(first, previous, current) do
     Enum.zip(insertions(first, current), insertions(previous, current))

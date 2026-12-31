@@ -42,7 +42,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
     bindings =
       for {_ref, {source, row}} <- sources,
           binding <- source_bindings(request, receipts, scope, source, row),
-          do: Map.merge(binding, %{source: source, row: row})
+          do: Map.put(binding, :row, row)
 
     originals =
       for "artifact:" <> id = ref <- Enum.uniq(Enum.map(bindings, & &1.ref)),
@@ -80,7 +80,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
 
       not is_nil(supplement) and row.turn_id == supplement and
           row.content["agent_run_id"] == run.run_id ->
-        supplement_bindings(request, receipts, scope, source, row, submission, questions)
+        supplement_bindings(request, receipts, scope, submission, questions)
 
       not AuthorInput.for_goal?(row.content, run, answers, :decision) ->
         []
@@ -91,15 +91,15 @@ defmodule NovelApplication.DeliveryDecisionTool do
 
       submission["kind"] in ["start", "steer"] and is_nil(supplement) and answers == [] and
           questions == [] ->
-        dialogue_bindings(request, receipts, source, submission)
+        dialogue_bindings(request, receipts, submission)
 
       true ->
         []
     end
   end
 
-  defp dialogue_bindings(request, receipts, source, submission) do
-    origins = origins(request, receipts, source, submission["material"])
+  defp dialogue_bindings(request, receipts, submission) do
+    origins = origins(request, receipts, submission["material"])
 
     for {ref, origin} <- origins,
         submission["visible_material_ref"] != ref,
@@ -107,7 +107,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
         do: %{ref: ref, type: type, origin: origin, question: nil, kind: :dialogue}
   end
 
-  defp supplement_bindings(request, receipts, scope, source, row, submission, questions) do
+  defp supplement_bindings(request, receipts, scope, submission, questions) do
     with %{
            "kind" => "steer",
            "visible_material_ref" => visible,
@@ -120,11 +120,10 @@ defmodule NovelApplication.DeliveryDecisionTool do
          true <-
            visible == ref or
              (is_binary(current["confirmation_ref"]) and is_nil(submission["material"]) and
-                Map.has_key?(origins(request, receipts, source, nil), ref)),
+                Map.has_key?(origins(request, receipts, nil), ref)),
          true <-
            is_nil(submission["material"]) or
-             Map.has_key?(origins(request, receipts, source, submission["material"]), ref),
-         true <- row.turn_id == scope[:supplement] do
+             Map.has_key?(origins(request, receipts, submission["material"]), ref) do
       for option <- current["options"] || [],
           %{"target_ref" => id, "action_type" => type} <- [option["candidate_effect"]],
           "artifact:" <> id == ref and type in ~w(accept discard),
@@ -161,14 +160,13 @@ defmodule NovelApplication.DeliveryDecisionTool do
   defp origins(
          _,
          _,
-         _,
          %{"candidate_ref" => "artifact:" <> _ = ref, "source_turn_ref" => turn} = material
        ) do
     if material["read_only"] != true and not is_map(material["selection"]) and
          is_nil(material["byte_range"]), do: %{ref => {turn, nil}}, else: %{}
   end
 
-  defp origins(request, receipts, _source, nil) do
+  defp origins(request, receipts, nil) do
     direct =
       for receipt <- receipts,
           receipt.source_session_id == request.run.session_id,
@@ -191,7 +189,7 @@ defmodule NovelApplication.DeliveryDecisionTool do
         do: {ref, origin}
   end
 
-  defp origins(_, _, _, _), do: %{}
+  defp origins(_, _, _), do: %{}
 
   defp valid_origin?(%{kind: :question}, _), do: true
 
@@ -462,11 +460,10 @@ defmodule NovelApplication.DeliveryDecisionTool do
             AdoptionRepository.apply_dialogue_decision(
               work,
               session,
-              binding.row.turn_id,
+              binding.row,
               id,
               binding.origin,
               binding.type,
-              binding.source.text,
               hash,
               NovelApplication.AuthoringHooks.registration()
             )

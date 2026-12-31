@@ -57,7 +57,40 @@ defmodule NovelDomain.CandidateVersion do
     }
   end
 
-  @doc "结构交付原件与真实选定手改使用同一版本算法。"
+  @doc "同一交付内按实际会话和投递辨认手改。原话、正文和题名均不参与认领。"
+  def submitted_key(id, session, turn) when is_binary(session) and is_binary(turn),
+    do: NovelFoundation.ID.derived_uuid({:submitted_edit, id, session, turn})
+
+  def submitted_source(session, turn),
+    do: %{
+      "kind" => "submitted_edit",
+      "session_id" => session,
+      "author_input_ref" => "author_input:" <> turn
+    }
+
+  def prose_hash(%{
+        "artifact_id" => id,
+        "edit_source" => %{
+          "session_id" => session,
+          "author_input_ref" => "author_input:" <> turn
+        }
+      }),
+      do: submitted_key(id, session, turn)
+
+  def prose_hash(%{"payload" => %{"body" => body}}), do: ProseCandidate.body_hash(body)
+
+  def structured_hash(
+        id,
+        _,
+        %{
+          "kind" => "submitted_edit",
+          "session_id" => session,
+          "author_input_ref" => "author_input:" <> turn
+        },
+        _
+      ),
+      do: submitted_key(id, session, turn)
+
   def structured_hash(id, payload, source, edit) do
     ProseCandidate.body_hash(
       :erlang.term_to_binary({id, source, payload, edit}, [:deterministic])

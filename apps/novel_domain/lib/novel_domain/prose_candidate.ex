@@ -65,17 +65,6 @@ defmodule NovelDomain.ProseCandidate do
     end
   end
 
-  @doc "正文相同而章名不同也是两个版本。结构化编码避免把标题拼进正文或改变选段偏移。"
-  def edit_hash(%{"edited_chapter_title" => title, "edited_content" => body}) do
-    body_hash(:erlang.term_to_binary({title, body}))
-  end
-
-  def edit_hash(%{"edited_content" => body}), do: body_hash(body)
-
-  def version_hash(%{"payload" => %{"body" => body}} = entry) do
-    edit_hash(Map.put(entry["edit_source"] || %{}, "edited_content", body))
-  end
-
   defp revision_plan?(
          %{"chapter_id" => id, "base_hash" => hash, "observation_refs" => refs, "mode" => mode} =
            candidate

@@ -42,6 +42,21 @@ defmodule NovelAgent.Provider.Stub do
     :ok
   end
 
+  @doc "供业务用例在实际收到待交稿时提交固定的同版复核结果。"
+  def chapter_review(id) do
+    elements = for n <- 1..37, do: "E" <> String.pad_leading(Integer.to_string(n), 2, "0")
+
+    %{
+      id: id,
+      name: "submit_chapter_self_check",
+      arguments: %{
+        "checks" => [
+          %{"elements" => elements, "refs" => ["本稿"], "checked" => "当前章稿和原场衔接，仍沿本次所指版本。"}
+        ]
+      }
+    }
+  end
+
   @impl true
   def execute(state, model, request_ir, %InferenceParams{} = _params, ctx) do
     with :ok <- check_cancelled_stub(ctx),

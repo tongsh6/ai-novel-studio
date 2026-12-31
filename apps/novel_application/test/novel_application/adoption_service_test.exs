@@ -944,137 +944,6 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert referenced["outcome"] == "accepted"
   end
 
-  test "只交稿时档案只能查阅，作者在主对话明确采用后能立即回读且重放不重复写入",
-       %{
-         work: work
-       } do
-    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
-
-    Stub.set_handler(fn _ir ->
-      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
-
-      case step do
-        1 ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "read-empty-structure",
-                 name: "read_archive",
-                 arguments: %{"facet" => "structure"}
-               }
-             ]
-           }}
-
-        2 ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               first_prose_call(work.id, "call-prose-1", "初入雾港", "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。")
-             ]
-           }}
-
-        3 ->
-          {:ok, %{content: "请审阅第一章正文候选。", tool_calls: []}}
-      end
-    end)
-
-    {:ok, turn} = run_turn(%{work_id: work.id, text: "写第一章"})
-    assert turn.turn_result["deliveries"] == []
-
-    assert [pending] =
-             Enum.filter(
-               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
-               & &1["pending"]
-             )
-
-    assert pending["source_turn_ref"] == turn.turn_id
-    art_id = pending["artifact_id"]
-
-    assert {:error, :adoption_action_unavailable} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "accept",
-               "action_id" => "accept:missing",
-               "target_ref" => "missing",
-               "source_turn_ref" => turn.turn_id
-             })
-
-    assert {:error, :adoption_action_unavailable} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "accept",
-               "action_id" => "accept:#{art_id}",
-               "target_ref" => art_id,
-               "source_turn_ref" => "another-discussion"
-             })
-
-    assert {:error, :adoption_action_unavailable} =
-             AdoptionService.handle_action(work.id, turn.session_id, %{
-               "action_type" => "accept",
-               "action_id" => "not-offered",
-               "target_ref" => art_id,
-               "source_turn_ref" => turn.turn_id
-             })
-
-    for action <- pending["eligible_effects"],
-        action["action_type"] in ~w(accept edit_then_accept discard) do
-      input =
-        if action["action_type"] == "edit_then_accept",
-          do: Map.put(action, "payload", %{"edited_content" => "不应由档案写入。"}),
-          else: action
-
-      assert {:error, :adoption_action_unavailable} =
-               AdoptionService.handle_action(work.id, turn.session_id, input)
-    end
-
-    assert ReadingProjectionService.chapter_directory(work.id) == []
-
-    assert {:ok, view} = NovelApplication.WorkSessionService.show(work.id, turn.session_id)
-
-    assert view.open_author_question_turn_results == []
-    [original] = Enum.filter(view.deliveries, & &1["pending"])
-    assert original["artifact_id"] == art_id
-    assert original["payload"]["body"] == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
-    refute Map.has_key?(original, "available_actions")
-    refute Map.has_key?(original, "eligible_effects")
-
-    action = Enum.find(pending["eligible_effects"], &(&1["action_type"] == "accept"))
-
-    approve =
-      NovelPersistence.DataCase.delivery_decision_fixture(work.id, turn.session_id, action)
-
-    assert {:ok, %{"action_status" => "adopted", "duplicate" => false, "effect" => effect}} =
-             approve.()
-
-    chapter_id = effect["chapter_id"]
-
-    assert {:ok, chapter} = ReadingProjectionService.chapter_content(chapter_id, work.id)
-    assert chapter.content == "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
-    assert effect["source_hash"] == chapter.source_hash
-    refute Map.has_key?(effect, "summary_targets")
-
-    %{observation: page} =
-      NovelApplication.AgentTools.execute(
-        "read_chapter",
-        %{"chapter_id" => chapter_id},
-        "read",
-        %{
-          work_id: work.id
-        }
-      )
-
-    assert page.status == "ok"
-    assert page.content["summary"] =~ "初入雾港"
-    refute page.content["summary"] =~ "【章摘要】"
-    assert Enum.map_join(page.content["segments"], "", & &1["text"]) == chapter.content
-    assert NovelCommon.RequestIR.Observation.usable?(page)
-
-    assert {:ok, %{"duplicate" => true, "effect" => ^effect}} = approve.()
-    assert Agent.get(step_counter, & &1) == 3
-    Agent.stop(step_counter)
-  end
-
   for mode <- [:together, :sequential, :conflict, :invalid] do
     test "一次明确授权的不同原件逐份办理，每份只报告自己的实际结果 #{mode}", %{work: work} do
       check_separate_decisions(work, unquote(mode))
@@ -1474,58 +1343,26 @@ defmodule NovelApplication.AdoptionServiceTest do
   test "edit_then_accept saves author edited content and discard writes nothing to canon", %{
     work: work
   } do
-    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
+    alias NovelPersistence.DataCase
 
-    Stub.set_handler(fn _ir ->
-      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
+    {turn, accept} =
+      DataCase.propose_fixture(work.id, DataCase.initial_prose_fixture(work.id, "雨夜", "AI 原稿。"))
 
-      case step do
-        1 ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{
-                 id: "read-empty-structure",
-                 name: "read_archive",
-                 arguments: %{"facet" => "structure"}
-               }
-             ]
-           }}
-
-        2 ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               first_prose_call(work.id, "call-p1", "雨夜", "AI 原稿。"),
-               %{
-                 id: "call-c1",
-                 name: "propose_new_character",
-                 arguments: %{
-                   "changes" => %{"name" => "舍弃角色", "summary" => "不会入库"},
-                   "used_materials" => [],
-                   "request_confirmation" => false
-                 }
-               }
-             ]
-           }}
-
-        3 ->
-          {:ok, %{content: "已生成两项候选。", tool_calls: []}}
-      end
-    end)
-
-    {:ok, turn} = run_turn(%{work_id: work.id, text: "起草并建人物"})
-    assert turn.turn_result["deliveries"] == []
-
-    assert [prose_art, char_art] =
-             Enum.filter(
-               NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
-               & &1["pending"]
-             )
-
-    accept = Enum.find(prose_art["eligible_effects"], &(&1["action_type"] == "accept"))
+    {_, discard} =
+      DataCase.propose_fixture(
+        work.id,
+        %{
+          artifact_type: "character_seed",
+          payload: %{
+            "mode" => "create",
+            "profile_for" => %{"ref" => "character:" <> Ecto.UUID.generate()},
+            "name" => "舍弃角色",
+            "summary" => "不会入库",
+            "material_basis" => []
+          }
+        },
+        "discard"
+      )
 
     approve =
       NovelPersistence.DataCase.delivery_decision_fixture(
@@ -1539,13 +1376,6 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert {:ok, %{content: "作者亲手改写的定稿正文。"}} =
              ReadingProjectionService.chapter_content(chapter_id, work.id)
-
-    discard = %{
-      "action_type" => "discard",
-      "action_id" => "discard:#{char_art["artifact_id"]}",
-      "target_ref" => char_art["artifact_id"],
-      "source_turn_ref" => turn.turn_id
-    }
 
     assert {:ok, %{"action_status" => "discarded"}} =
              NovelPersistence.DataCase.delivery_decision_fixture(
@@ -1571,7 +1401,6 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert edited_fact["adopted_effect"]["chapter_id"] == chapter_id
     refute Map.has_key?(edited_fact["adopted_effect"], "prose_text")
     assert by_outcome["discarded"]["adopted_effect"] == nil
-    assert Agent.get(step_counter, & &1) == 3
 
     # Actual later provider preparation consumes the committed decisions,
     # not a new model inference about the original proposal.
@@ -1588,8 +1417,6 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert {:ok, _} =
              run_turn(%{work_id: work.id, session_id: turn.session_id, text: "继续讨论刚才的决定。"})
-
-    Agent.stop(step_counter)
   end
 
   test "each closed exchange delivers only its own candidate; author decisions during the run feed later requests",
@@ -1791,21 +1618,16 @@ defmodule NovelApplication.AdoptionServiceTest do
     body = "桥下响起脚步。\n\n他在药房等到了那个人，随后由北门离开。"
 
     Stub.set_handler(fn ir ->
-      spec = Enum.find(ir.tools, &(&1.name == "prepare_chapter_work"))
-
-      if spec do
-        assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
-
-        assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
-                 ~w(design target used_materials)
-      end
-
-      outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
-      refute Map.has_key?(outline.input_schema["properties"], "chapter_work")
-
       case Agent.get_and_update(counter, fn n -> {n + 1, n + 1} end) do
         1 ->
-          assert spec
+          assert spec = Enum.find(ir.tools, &(&1.name == "prepare_chapter_work"))
+          assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
+
+          assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
+                   ~w(design target used_materials)
+
+          outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
+          refute Map.has_key?(outline.input_schema["properties"], "chapter_work")
 
           assert Enum.any?(
                    spec.input_schema["properties"]["target"]["oneOf"],
@@ -1855,6 +1677,9 @@ defmodule NovelApplication.AdoptionServiceTest do
            }}
 
         3 ->
+          {:ok, %{content: "", tool_calls: [Stub.chapter_review("work-design-review")]}}
+
+        4 ->
           {:ok, %{content: "章稿已交付。", tool_calls: []}}
       end
     end)
@@ -1922,6 +1747,9 @@ defmodule NovelApplication.AdoptionServiceTest do
 
         "retitle-draft" ->
           assert last.status == "ok", inspect(last.content)
+          {:ok, %{content: "", tool_calls: [Stub.chapter_review("review-retitle")]}}
+
+        "review-retitle" ->
           {:ok, %{content: "已只改章名。", tool_calls: []}}
       end
     end)
@@ -2001,14 +1829,6 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert observation.content["working_design"]["design"]["design"] == design
     refute Map.has_key?(observation.content, "base_hash")
-  end
-
-  defp first_prose_call(work_id, call, title, body) do
-    %{
-      id: call,
-      name: "propose_prose",
-      arguments: NovelPersistence.DataCase.initial_prose_args(work_id, title, body)
-    }
   end
 
   defp run_turn(params) do

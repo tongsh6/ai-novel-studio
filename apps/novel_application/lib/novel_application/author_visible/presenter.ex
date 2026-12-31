@@ -53,6 +53,9 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   # System notices describe the actual interruption or known service error.
   # Provider message/details remain diagnostic data, never author-facing copy.
   @spec error_message(term()) :: String.t()
+  def error_message(:prose_review_incomplete),
+    do: "这份章稿的末版复核或交付尚未办结，未交稿。"
+
   def error_message(%{type: :provider_execution_not_admitted, reason: reason}),
     do: error_message(reason)
 
@@ -132,7 +135,7 @@ defmodule NovelApplication.AuthorVisible.Presenter do
     do: "本轮创作未能完成。你可以在当前会话继续讨论。"
 
   @doc "终态、已经保存的交付与已办结的作者决定分开表达；失败不撤销实际回执。"
-  def stopped_message(reason, receipts, delivered) do
+  def stopped_message(reason, receipts, delivery_refs) do
     adopted = Enum.count(receipts, &(&1["action_status"] == "adopted"))
     discarded = Enum.count(receipts, &(&1["action_status"] == "discarded"))
 
@@ -144,10 +147,9 @@ defmodule NovelApplication.AuthorVisible.Presenter do
       |> Enum.reject(&is_nil/1)
 
     saved =
-      case delivered do
-        true -> "本轮已经交出的稿件或资料仍保留，可在当前对话查阅。"
-        false -> "本轮尚未交出新的稿件或资料。"
-        nil -> nil
+      case delivery_refs do
+        [] -> "本轮尚未交出新的稿件或资料。"
+        [_ | _] -> "本轮已经交出的稿件或资料仍保留，可在当前对话查阅。"
       end
 
     decisions =

@@ -7,21 +7,15 @@ defmodule NovelCommon.RequestIR.Content do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
 
-  @doc "Read labels from actual selected author submissions, independently of literary intent."
-  def author_source_labels(%{context_scope: :session, run: run, messages: messages}) do
-    messages
-    |> Enum.flat_map(fn message ->
-      case MessageCoverage.author_source(message, run) do
-        %{ref: ref} -> [ref]
-        nil -> []
-      end
-    end)
+  @doc "发言序号只由这一次请求实际带上的作者消息决定。"
+  def author_source_labels(request) do
+    request
+    |> MessageCoverage.author_sources()
+    |> Enum.map(& &1.ref)
     |> Enum.uniq()
     |> Enum.with_index(1)
     |> Map.new()
   end
-
-  def author_source_labels(_request), do: %{}
 
   @doc "Render the current author submission's provenance without repeating its text."
   def author_source_text(message, %{context_scope: :session, run: run}, labels) do
@@ -103,24 +97,29 @@ defmodule NovelCommon.RequestIR.Content do
           do: Map.take(fact, ["ref", "material_version"])
 
     manuscript = content["current_manuscript_text"]
+    review = get_in(content, ["current_prose_review", "text"])
 
     content =
       content
       |> Map.drop([
         "current_work_direction",
         "current_manuscript_text",
-        "current_manuscript_selection"
+        "current_manuscript_selection",
+        "current_prose_review"
       ])
       |> Map.put("current_work_direction_sources", sources)
       |> Map.put("same_version_observations", Map.get(direction, "already_supplied", []))
 
-    Enum.join(Enum.reject([Jason.encode!(content), text, manuscript], &is_nil/1), "\n\n")
+    Enum.join(Enum.reject([Jason.encode!(content), text, manuscript, review], &is_nil/1), "\n\n")
   end
 
   defp scope_body([%{type: "scope", content: content}]), do: Jason.encode!(content)
 
   defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
+
+  defp scope_header(%{versions: %{"change_reason" => "prose_delivery_committed"}}),
+    do: "【应用数据 · 同版复核后实际交付】\n作者可读这份原件。交稿不等于入书。\n"
 
   defp scope_header(%{versions: %{"change_reason" => "author_decision_committed"}} = message) do
     facts =
@@ -142,7 +141,8 @@ defmodule NovelCommon.RequestIR.Content do
   end
 
   defp scope_header(%{versions: %{"change_reason" => "run_transition_committed"}}),
-    do: "【应用数据 · 当前作者委托】\n已提交的运行状态变化：仅说明当时为何等待或停止；模型回复结束不等于作者目标达成，不构成新授权。\n"
+    do:
+      "【应用数据 · 当前作者委托】\n已提交的运行状态变化和已核实的进度，只对应所指原委托。已交稿和正式处置分别查原件及回执。模型回复结束不等于作者目标达成，本记录不授予新权限。\n"
 
   defp scope_header(%{versions: %{"change_reason" => "author_question_resolved"}}),
     do: "【应用数据 · 当前作者委托】\n已提交的问题裁决或关闭事实，与原问题及真实提交绑定，不是新授权。\n"
@@ -256,6 +256,10 @@ defmodule NovelCommon.RequestIR.Content do
   end
 
   # Each author-decision fact is sent once, in its actual category, with the cursor as the only continuation coordinate.
+  defp result_data(%{"content" => %{"prose_review_snapshot" => _} = content} = block) do
+    result_data(Map.put(block, "content", Map.delete(content, "prose_review_snapshot")))
+  end
+
   defp result_data(
          %{"content" => %{"tool" => "read_author_decisions", "facts" => facts} = content} = block
        ) do

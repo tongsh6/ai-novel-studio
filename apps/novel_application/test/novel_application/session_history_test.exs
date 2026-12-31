@@ -8,11 +8,11 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-direction",
       work_id: "work-1",
-      session_id: "session-1",
+      session_id: Ecto.UUID.generate(),
       parent_turn_ref: "turn-1"
     }
 
-    {source, messages} = history_source(run, "接着写", [])
+    {source, messages} = history_source(run, "接着写", [], [])
 
     snapshot = %{
       positions: %{volumes: [], known_chapter_positions: 0, unknown_volume_positions: 0},
@@ -91,7 +91,11 @@ defmodule NovelApplication.SessionHistoryTest do
 
     large_snapshot = %{
       snapshot
-      | work_decisions: [%{hd(snapshot.work_decisions) | statement: large}]
+      | work_decisions: [
+          %{hd(snapshot.work_decisions) | ref: "decision:large", statement: large}
+          | snapshot.work_decisions
+        ],
+        work_decisions_total: 2
     }
 
     bounded =
@@ -99,9 +103,9 @@ defmodule NovelApplication.SessionHistoryTest do
         "current_work_direction"
       ]
 
-    assert bounded["decisions"] == []
-    assert bounded["decision_coverage"]["decisions"] == %{"supplied" => 0, "total" => 1}
-    assert bounded["text"] =~ "主动选择 0/1 项"
+    assert [%{"ref" => "decision:direction"}] = bounded["decisions"]
+    assert bounded["decision_coverage"]["decisions"] == %{"supplied" => 1, "total" => 2}
+    assert bounded["text"] =~ "主动选择 1/2 项"
     refute bounded["text"] =~ large
 
     next = %{source | messages: messages ++ [first_message]}
@@ -550,10 +554,13 @@ defmodule NovelApplication.SessionHistoryTest do
   test "author decision delivery follows actual session and supplied proposal identity, preserves history and Base" do
     alias NovelApplication.AgentTools
 
+    source_session = Ecto.UUID.generate()
+    decision_session = Ecto.UUID.generate()
+
     run = %{
       run_id: "run-a",
       work_id: "work-1",
-      session_id: "session-a",
+      session_id: source_session,
       parent_turn_ref: "turn-a"
     }
 
@@ -573,20 +580,25 @@ defmodule NovelApplication.SessionHistoryTest do
     ref = "artifact:#{id}"
 
     {source, messages} =
-      history_source(run, "讨论人物", [
-        RequestIR.message(:assistant, :model, [
-          RequestIR.tool_call_block("propose_new_character", args, "proposal")
-        ]),
-        RequestIR.message(:tool, :tool_result, [
-          RequestIR.Observation.block("proposal", proposal.observation)
-        ])
-      ])
+      history_source(
+        run,
+        "讨论人物",
+        [
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block("propose_new_character", args, "proposal")
+          ]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block("proposal", proposal.observation)
+          ])
+        ],
+        []
+      )
 
     action = %{
       "decision_id" => "decision-1",
       "work_id" => "work-1",
-      "session_id" => "session-b",
-      "source_session_id" => "session-a",
+      "session_id" => decision_session,
+      "source_session_id" => source_session,
       "source_turn_ref" => "turn-a",
       "source_interaction_id" => "source-interaction",
       "source_tool_result_ref" => "proposal",
@@ -603,11 +615,11 @@ defmodule NovelApplication.SessionHistoryTest do
 
     parent = self()
 
-    read = fn "work-1", "session-a", proposals, delivered ->
+    read = fn "work-1", ^source_session, proposals, delivered ->
       assert proposals == [
                %{
                  artifact_ref: ref,
-                 source_session_id: "session-a",
+                 source_session_id: source_session,
                  source_turn_ref: "turn-a",
                  source_tool_result_ref: "proposal"
                }
@@ -656,7 +668,7 @@ defmodule NovelApplication.SessionHistoryTest do
       assert wire =~ "edited_accepted"
       assert wire =~ "42岁"
       assert wire =~ "35岁"
-      assert wire =~ "session-b"
+      assert wire =~ decision_session
     end
 
     next = %{source | messages: messages ++ [supplied, basis_message]}
@@ -683,7 +695,7 @@ defmodule NovelApplication.SessionHistoryTest do
         %{
           id: "source-interaction",
           work_id: "work-1",
-          session_id: "session-a",
+          session_id: source_session,
           turn_id: "turn-a"
         },
         proposal.artifact,
@@ -1048,11 +1060,12 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-prose-basis",
       work_id: "work-1",
-      session_id: "session-1",
+      session_id: Ecto.UUID.generate(),
       parent_turn_ref: "turn-1"
     }
 
-    {source, messages} = history_source(run, "给我一个人物构想", [])
+    tools = [NovelApplication.CharacterProposal.spec("propose_new_character", true)]
+    {source, messages} = history_source(run, "给我一个人物构想", [], tools)
     parent = self()
 
     commit = fn sequence, message ->
@@ -1132,12 +1145,13 @@ defmodule NovelApplication.SessionHistoryTest do
     run = %{
       run_id: "run-repeat",
       work_id: "work-1",
-      session_id: "session-1",
+      session_id: Ecto.UUID.generate(),
       parent_turn_ref: "turn-1",
       goal: %{text: "提出一个角色", version: 1, source_ref: "author_input:turn-1"}
     }
 
-    {source, _} = history_source(run, "提出一个角色", [])
+    tools = [NovelApplication.CharacterProposal.spec("propose_new_character", true)]
+    {source, _} = history_source(run, "提出一个角色", [], tools)
     parent = self()
 
     commit = fn sequence, message ->
@@ -1555,7 +1569,7 @@ defmodule NovelApplication.SessionHistoryTest do
      })}
   end
 
-  defp history_source(run, author_text, history) do
+  defp history_source(run, author_text, history, tools \\ NovelApplication.AgentTools.specs()) do
     work_ref = %{ref: "work:" <> run.work_id}
 
     messages =
@@ -1592,8 +1606,7 @@ defmodule NovelApplication.SessionHistoryTest do
         )
       end)
 
-    {SessionHistory.build_request_ir(run, messages, NovelApplication.AgentTools.specs()),
-     messages}
+    {SessionHistory.build_request_ir(run, messages, tools), messages}
   end
 
   defp history do

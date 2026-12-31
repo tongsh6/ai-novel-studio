@@ -7,7 +7,10 @@ defmodule NovelApplication.QuestionAnswers do
 
   @defer WorkDecision.defer_operation()
 
-  def capture(question, action, turn, text, submitted, submission) do
+  def capture(question, action, %AuthorInput{submission: submission} = input) do
+    # 按钮表达的是已绑定的动作，显示文字来自当时的问题。手写答复沿用作者提交。
+    text = if action["response_kind"] in ["choice", @defer], do: action["label"], else: input.text
+
     text =
       case {submission["profile_edit"] || submission["content_edit"] || submission["outline_edit"],
             action["candidate_ref"]} do
@@ -47,28 +50,15 @@ defmodule NovelApplication.QuestionAnswers do
     %{
       "origin" => QuestionWait.origin(question),
       "run_id" => question["run_id"],
-      "turn" => turn,
+      "turn" => input.turn_id,
+      "created_at" => input.created_at,
       "text" => text,
       "submission" => submission,
       "action" => Map.take(action, ~w(action_id response_kind candidate_ref))
     }
-    |> then(fn item ->
-      if submitted == text, do: item, else: Map.put(item, "submitted_text", submitted)
-    end)
   end
 
-  def replay(saved, run, turn, text, submission) do
-    case Enum.find(saved, &(&1["turn"] == turn)) do
-      nil ->
-        :new
-
-      %{"run_id" => ^run, "submission" => ^submission} = item ->
-        if Map.get(item, "submitted_text", item["text"]) == text, do: :saved, else: :conflict
-
-      _ ->
-        :conflict
-    end
-  end
+  def saved?(answers, turn), do: Enum.any?(answers, &(&1["turn"] == turn))
 
   # 同组暂存后，补充已经进了会话，答复尚未提交。只记录次序和实际来源，不判断有无改口。
   def note_input([], _turn), do: []
@@ -96,7 +86,7 @@ defmodule NovelApplication.QuestionAnswers do
           [
             %{
               "reply_to" => reply.question["question_ref"],
-              "answer_source" => "author_input:" <> reply.turn
+              "answer_source" => "author_input:" <> reply.input.turn_id
             }
             | Enum.map(reply.following_inputs, &%{"main_input" => "author_input:" <> &1})
           ]
@@ -173,7 +163,7 @@ defmodule NovelApplication.QuestionAnswers do
     end
   end
 
-  def resolution_specs(%{supplement: %{turn_id: turn}}, {question, ref}) do
+  def resolution_specs(%{supplement: %{input: %{turn_id: turn}}}, {question, ref}) do
     description =
       "处理主输入与眼前稿件 #{ref} 的关系。只追问或讨论本稿（包括手改）用 discuss，结束这一题并只读讨论，不写入。作者明确不再需要当前确认、另有替代委托时用 obsolete 并说明 reason，结束原题、保留原稿，下一次按补充原话继续工作。两者都不是采用或舍弃原稿，不得用于无关补充、保留确认或明确要求直接采用/舍弃时；要求修订当前确认稿则按修订契约操作。"
 
@@ -199,7 +189,7 @@ defmodule NovelApplication.QuestionAnswers do
   # 最后一题不能连带提交或清空尚在卡片中暂存的答复。
   def resolution_specs(%{saved_answers: [_ | _], waiting: %{"question_refs" => [_]}}, _), do: []
 
-  def resolution_specs(%{supplement: %{turn_id: turn, ordinary: before}} = state, nil) do
+  def resolution_specs(%{supplement: %{input: %{turn_id: turn}, ordinary: before}} = state, nil) do
     refs = Enum.filter(ordinary_refs(state), &(&1 in before))
 
     if refs == [] do
@@ -365,7 +355,7 @@ defmodule NovelApplication.QuestionAnswers do
       state.preview_only
 
     targets = if preview, do: %{}, else: editable_targets(entries)
-    replies = Enum.map(entries, fn {q, e} -> bind(q, e, targets, preview) end)
+    replies = Enum.map(entries, fn {q, e} -> bind(q, e, targets, state) end)
     closed = MapSet.new(replies, & &1.question["question_ref"])
     remaining = Enum.reject(state.open_questions, &MapSet.member?(closed, &1["question_ref"]))
 
@@ -374,7 +364,7 @@ defmodule NovelApplication.QuestionAnswers do
           not r.deferred,
           is_nil(r.effect_option),
           is_nil(r.metadata["answer_scope"]),
-          do: r.turn
+          do: r.input.turn_id
 
     next = %{
       state
@@ -397,23 +387,26 @@ defmodule NovelApplication.QuestionAnswers do
         do: {ref, version}
   end
 
-  defp bind(q, item, targets, preview) do
+  defp bind(q, item, targets, state) do
     action = item["action"]
 
-    meta =
-      Map.merge(Map.take(item, ~w(submission submitted_text)), %{
-        "submission_id" => item["turn"],
-        "submitted_run_id" => item["run_id"],
-        "author_question_ref" => q["question_ref"],
-        "action_id" => action["action_id"],
-        "candidate_ref" => action["candidate_ref"]
-      })
+    meta = %{
+      "submitted_run_id" => item["run_id"],
+      "author_question_ref" => q["question_ref"],
+      "action_id" => action["action_id"],
+      "candidate_ref" => action["candidate_ref"]
+    }
 
     meta =
       cond do
-        preview || q["answer_scope"] -> Map.put(meta, "answer_scope", AuthorInput.goal_only())
-        Map.has_key?(targets, q["later_ref"]) -> Map.put(meta, "later_targets", targets)
-        true -> meta
+        state.preview_only || q["answer_scope"] ->
+          Map.put(meta, "answer_scope", AuthorInput.goal_only())
+
+        Map.has_key?(targets, q["later_ref"]) ->
+          Map.put(meta, "later_targets", targets)
+
+        true ->
+          meta
       end
 
     effect_option =
@@ -427,9 +420,8 @@ defmodule NovelApplication.QuestionAnswers do
       question: q,
       action: action,
       effect_option: effect_option,
-      turn: item["turn"],
+      input: AuthorInput.from_reply(state, item),
       following_inputs: Map.get(item, "following_inputs", []),
-      text: item["text"],
       metadata: meta,
       deferred: action["response_kind"] == @defer
     }

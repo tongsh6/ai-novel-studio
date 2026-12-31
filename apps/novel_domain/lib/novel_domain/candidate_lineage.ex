@@ -35,9 +35,8 @@ defmodule NovelDomain.CandidateLineage do
         source = Version.description(family.versions[parent])
 
         source =
-          case version do
-            %{kind: :character_profile, revision: %{"edit_source" => %{"kind" => kind}}}
-            when kind in ["original", "submitted_edit"] ->
+          case get_in(entry, ["payload", "revision_of", "edit_source", "kind"]) do
+            kind when kind in ["original", "submitted_edit"] ->
               Map.put(source, "version_kind", kind)
 
             _ ->

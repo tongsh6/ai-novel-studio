@@ -466,7 +466,11 @@ export function ComposerDock({
                 <input
                   type="checkbox"
                   checked={includeEdit}
-                  onChange={(event) => setExcluded(event.target.checked ? undefined : ref)}
+                  onChange={(event) => {
+                    // 切换随附手改同样是编辑引用，解除上次发送的关联。
+                    controller?.attach(material);
+                    setExcluded(event.target.checked ? undefined : ref);
+                  }}
                 />
                 {MATERIALS.sendEdit}
               </label>

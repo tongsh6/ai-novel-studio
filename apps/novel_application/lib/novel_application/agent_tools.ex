@@ -20,6 +20,7 @@ defmodule NovelApplication.AgentTools do
     OutlineTool,
     ProseCorrection,
     ProseInput,
+    ProseReview,
     ProseTool,
     QuestionAnswers,
     QuestionWait,
@@ -38,7 +39,7 @@ defmodule NovelApplication.AgentTools do
   alias NovelApplication.MaterialSource
   alias NovelCommon.RequestIR.Observation
   alias NovelApplication.{WorkDecisionBatch, WorkDecisionTool}
-  @decision_tool NovelDomain.WorkDecision.tool()
+  @decision_tools NovelDomain.WorkDecision.tools()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @retract_attribution_tool NovelApplication.CharacterPassageCorrection.retract_tool()
   @author_attribution_tool NovelApplication.CharacterPassageCorrection.author_tool()
@@ -255,7 +256,6 @@ defmodule NovelApplication.AgentTools do
           }
           |> NovelApplication.QuestionInput.with_confirmation(can_confirm_new)
       },
-      WorkDecisionTool.spec(),
       NovelApplication.CharacterPassageTool.spec(),
       NovelApplication.CharacterPassageCorrection.retract_spec(),
       NovelApplication.CharacterPassageCorrection.author_spec(),
@@ -263,6 +263,8 @@ defmodule NovelApplication.AgentTools do
       AuthorContentTool.spec(),
       NovelApplication.QuestionInput.spec([], can_wait)
     ] ++
+      [ProseReview.template(), ProseInput.revision_template(can_confirm)] ++
+      WorkDecisionTool.specs() ++
       NovelApplication.DeliveryDecisionTool.specs() ++
       QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
   end
@@ -303,7 +305,35 @@ defmodule NovelApplication.AgentTools do
           {call, errors}
       end)
     end
-    |> check_batch_targets()
+    |> then(fn {effective, errors} ->
+      check_batch_targets({effective, separate_review_steps(errors, effective)})
+    end)
+  end
+
+  defp separate_review_steps(rejected, calls) do
+    steps =
+      Enum.filter(calls, fn call ->
+        not Map.has_key?(rejected, call.call_id) and
+          (call.name in ~w(revise_prose submit_chapter_self_check) or
+             match?(
+               %{name: "propose_prose", arguments: %{"purpose" => "deliver"}},
+               call
+             ))
+      end)
+
+    case steps do
+      [_, _ | _] ->
+        Enum.reduce(steps, rejected, fn call, acc ->
+          Map.put(
+            acc,
+            call.call_id,
+            error_result(call.call_id, "先完成本次稿件操作。按实际回执复核新版本。", :prose_review_step_conflict)
+          )
+        end)
+
+      _ ->
+        rejected
+    end
   end
 
   # A location selected in this batch cannot supply evidence to its sibling calls.
@@ -386,12 +416,12 @@ defmodule NovelApplication.AgentTools do
       )
 
     # 同批登记的创作方向可能竞争同一原话，保留对登记工具的完整性检查。
-    decisions = for %{name: @decision_tool, call_id: id} <- calls, do: id
+    decisions = for %{name: name} = call <- calls, name in @decision_tools, do: call
 
-    if Enum.any?(decisions, &Map.has_key?(rejected, &1)) do
-      Enum.reduce(decisions, rejected, fn id, acc ->
-        Map.put_new_lazy(acc, id, fn ->
-          rejection(%{call_id: id, name: @decision_tool}, :incomplete_batch)
+    if Enum.any?(decisions, &Map.has_key?(rejected, &1.call_id)) do
+      Enum.reduce(decisions, rejected, fn call, acc ->
+        Map.put_new_lazy(acc, call.call_id, fn ->
+          rejection(call, :incomplete_batch)
         end)
       end)
     else
@@ -589,13 +619,13 @@ defmodule NovelApplication.AgentTools do
             )
         end
 
-      @decision_tool ->
+      tool when tool in @decision_tools ->
         batch =
           Map.get_lazy(context, :decision_batch, fn ->
             WorkDecisionBatch.prepare([%{name: name, call_id: call_id, arguments: args}], context)
           end)
 
-        WorkDecisionBatch.tool_result(batch, call_id)
+        WorkDecisionBatch.tool_result(batch, call_id, tool)
 
       "read_author_decisions" ->
         case NovelApplication.AuthorDecisionRead.read(
@@ -673,6 +703,12 @@ defmodule NovelApplication.AgentTools do
 
       "propose_prose" ->
         exec_propose_prose(args, call_id, context)
+
+      "revise_prose" ->
+        exec_revise_prose(args, call_id, context)
+
+      "submit_chapter_self_check" ->
+        exec_chapter_review(args, call_id, context)
 
       "propose_outline" ->
         with_delivery_confirmation(args, call_id, context, fn input, mode ->
@@ -1508,27 +1544,199 @@ defmodule NovelApplication.AgentTools do
       {:draft, input} ->
         prose_observation(ProseTool.trial(input, call_id, context), call_id)
 
-      {:ok, input, nil} ->
-        exec_propose_prose(input, call_id, context, nil)
-
       {:ok, input, mode} ->
-        confirm_delivery(context, call_id, mode, fn ->
-          exec_propose_prose(input, call_id, context, nil)
-        end)
+        prepare_review(input, mode, call_id, context)
 
       {:error, code, message} ->
         error_result(call_id, message, code)
     end
   end
 
+  defp exec_revise_prose(%{"target_ref" => _} = args, call_id, context) do
+    input = args |> Map.delete("purpose") |> Map.put("mode", "revise_trial")
+
+    case args["purpose"] do
+      "draft" ->
+        prose_observation(ProseTool.trial(input, call_id, context), call_id)
+
+      "deliver" ->
+        case NovelApplication.QuestionInput.confirmation_intent(input) do
+          {:ok, proposal, mode} -> prepare_review(proposal, mode, call_id, context)
+          {:error, _} -> error_result(call_id, "交稿选择不完整。按实际委托核对是否需要确认。", :invalid_prose_delivery)
+        end
+    end
+  end
+
+  defp exec_revise_prose(args, call_id, context) do
+    with {:ok, %{snapshot: pending} = entry} <- ProseReview.revision(context.actual_request),
+         :ok <- verify_review_base(context, entry),
+         {:ok, payload} <- revise_pending(pending, args, context),
+         {:ok, chapter} <- ProseTool.review_body(context.work_id, payload) do
+      observation =
+        ProseReview.prepare(
+          payload,
+          chapter,
+          pending["confirmation"],
+          call_id,
+          context.actual_request,
+          pending
+        )
+
+      %{observation: observation, artifact: nil, question: nil}
+    else
+      {:error, reason} ->
+        prose_observation({:error, reason}, call_id)
+
+      _ ->
+        error_result(call_id, "当前这版没有可以自行修订的范围或轮次。按实际未解问题继续。", :prose_review_revision_unavailable)
+    end
+  end
+
+  defp revise_pending(
+         %{"payload" => %{"revision_of" => %{"author_selection" => source}} = previous},
+         args,
+         context
+       ) do
+    with {:ok, updated} <- ProseTool.prepare(Map.put(args, "mode", "replace_selection"), context),
+         true <- source == get_in(updated, ["revision_of", "author_selection"]),
+         true <- previous["body"] != updated["body"] do
+      {:ok, updated}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :candidate_revision_no_change}
+    end
+  end
+
+  defp revise_pending(pending, args, context),
+    do:
+      ProseTool.revise_reviewed(
+        pending["payload"],
+        ProseReview.revision_source(pending),
+        args,
+        context
+      )
+
+  defp prepare_review(input, mode, call_id, context) do
+    with true <- is_nil(mode) or confirmation_available?(context, mode),
+         {:ok, payload} <- ProseTool.prepare(input, context),
+         {:ok, chapter} <- ProseTool.review_body(context.work_id, payload) do
+      case existing_creative_proposal(
+             %{"artifact_type" => "prose_fragment", "payload" => payload},
+             context,
+             nil
+           ) do
+        nil ->
+          observation =
+            ProseReview.prepare(payload, chapter, mode, call_id, context.actual_request)
+
+          %{observation: observation, artifact: nil, question: nil}
+
+        existing ->
+          reused_creative_proposal(existing, call_id)
+      end
+    else
+      false ->
+        error_result(call_id, "当前交付所需的确认条件未成立，稿件未交付。", :confirmation_unavailable)
+
+      {:error, :prose_review_full_chapter_unavailable} ->
+        error_result(call_id, "当前无法还原这份稿的完整章稿供复核，原稿仍保留。", :prose_review_full_chapter_unavailable)
+
+      {:error, reason} ->
+        prose_observation({:error, reason}, call_id)
+    end
+  end
+
+  defp exec_chapter_review(%{"resume_from" => ref}, call_id, context) do
+    request = context.actual_request
+
+    manuscript = %{
+      preview_only: context[:preview_only],
+      supplement: context[:supplement],
+      questions: context[:open_questions],
+      material: context[:material_reference]
+    }
+
+    with {:ok, _, _} <-
+           NovelApplication.AuthorInput.committed(context, request.run.goal["source_ref"]),
+         {:ok, entry} <- ProseReview.resume_entry(request, manuscript, ref),
+         :ok <- verify_review_base(context, entry) do
+      {observation, ready} = ProseReview.resume(entry, call_id, request)
+      finish_review(context, observation, ready)
+    else
+      _ -> error_result(call_id, "未接回原待交稿。请核对当前委托、同一原稿和底稿版本。", :prose_review_resume_unavailable)
+    end
+  end
+
+  defp exec_chapter_review(args, call_id, context) do
+    case ProseReview.submit(args, call_id, context.actual_request) do
+      {:ok, observation, nil} ->
+        finish_review(context, observation, nil)
+
+      {:ok, observation, entry} ->
+        if verify_review_base(context, entry) == :ok,
+          do: finish_review(context, observation, entry),
+          else: unfulfilled_review(observation)
+
+      {:error, :prose_review_correction_unavailable} ->
+        error_result(
+          call_id,
+          "这条判断已更正或不属于当前待交版。请按本次提供的同版判断继续。",
+          :prose_review_correction_unavailable
+        )
+
+      {:error, _} ->
+        error_result(call_id, "当前实际请求没有这一版完整章稿，不能提交整章自检。", :prose_review_not_supplied)
+    end
+  end
+
+  defp verify_review_base(context, %{snapshot: snapshot} = entry) do
+    position = ProseReview.position_request(context.actual_request, entry)
+    ProseTool.verify_prepared(context.work_id, snapshot["payload"], position)
+  end
+
+  defp finish_review(_context, observation, nil),
+    do: %{observation: observation, artifact: nil, question: nil}
+
+  defp finish_review(context, observation, %{snapshot: snapshot}) do
+    case reviewed_delivery(context, snapshot, snapshot["payload"], snapshot["origin"]) do
+      %{artifact: %{} = artifact} = delivery ->
+        %{
+          delivery
+          | observation: observation,
+            artifact: Map.put(artifact, "reviewed_delivery", delivery.observation.content)
+        }
+
+      _ ->
+        unfulfilled_review(observation)
+    end
+  end
+
+  defp unfulfilled_review(observation) do
+    blocked = put_in(observation.content["summary"], "本版判断已收，原交付条件需要重新核对，稿件尚未交给作者。")
+    %{observation: blocked, artifact: nil, question: nil}
+  end
+
+  defp reviewed_delivery(context, pending, payload, origin) do
+    deliver = fn -> deliver_prose_payload(payload, origin, context, nil) end
+
+    case pending["confirmation"] do
+      nil ->
+        deliver.()
+
+      mode ->
+        confirm_delivery(
+          Map.update(context, :new_question_count, 1, &(&1 + 1)),
+          origin,
+          mode,
+          deliver
+        )
+    end
+  end
+
   defp confirm_delivery(context, call_id, mode, deliver) do
     replacement = context[:replacement]
-    free = context[:wait_requested] != true and Map.get(context, :open_questions, []) == []
 
-    with true <-
-           QuestionWait.valid_mode?(mode) and
-             context[:preview_only] != true and Map.get(context, :new_question_count, 1) == 1 and
-             (free or not is_nil(replacement)),
+    with true <- confirmation_available?(context, mode),
          %{artifact: %{}} = result <- deliver.(),
          %{question: %{}} = delivery <-
            AuthorQuestionTool.confirm_delivery(result, context.work_id, mode, replacement) do
@@ -1542,42 +1750,54 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
-  defp exec_propose_prose(args, call_id, context, source) do
+  defp confirmation_available?(context, mode) do
+    free = context[:wait_requested] != true and Map.get(context, :open_questions, []) == []
+
+    QuestionWait.valid_mode?(mode) and context[:preview_only] != true and
+      Map.get(context, :new_question_count, 1) == 1 and
+      (free or not is_nil(context[:replacement]))
+  end
+
+  defp deliver_author_prose(args, call_id, context, source) do
     case ProseTool.prepare(args, context, source) do
       {:ok, payload} ->
-        result = exec_propose("prose_fragment", payload, call_id, context, source)
-
-        update_in(result, [:observation, :content], fn content ->
-          # 交付时的底稿关系供后续定位。正式章仍需单独读取，不能从回执取得写入依据。
-          content =
-            Map.merge(
-              content,
-              Map.take(
-                payload,
-                ~w(mode chapter_id chapter_seq chapter_title revision_of revision_scope)
-              )
-            )
-
-          content =
-            if design = payload["working_design"] do
-              Map.put(content, "working_design", Map.take(design, ~w(ref version target)))
-            else
-              content
-            end
-
-          if payload["mode"] == "create" do
-            content
-            |> Map.put("scene_title", payload["scene_title"])
-            |> Map.put("structure_preview", get_in(payload, ["structure", "preview"]))
-          else
-            content
-          end
-        end)
+        deliver_prose_payload(payload, call_id, context, source)
 
       {:error, reason} ->
         {message, code} = ProseTool.error_feedback(reason)
         error_result(call_id, message, code)
     end
+  end
+
+  defp deliver_prose_payload(payload, call_id, context, source) do
+    result = exec_propose("prose_fragment", payload, call_id, context, source)
+
+    update_in(result, [:observation, :content], fn content ->
+      # 交付时的底稿关系供后续定位。正式章仍需单独读取，不能从回执取得写入依据。
+      content =
+        Map.merge(
+          content,
+          Map.take(
+            payload,
+            ~w(mode chapter_id chapter_seq chapter_title revision_of revision_scope)
+          )
+        )
+
+      content =
+        if design = payload["working_design"] do
+          Map.put(content, "working_design", Map.take(design, ~w(ref version target)))
+        else
+          content
+        end
+
+      if payload["mode"] == "create" do
+        content
+        |> Map.put("scene_title", payload["scene_title"])
+        |> Map.put("structure_preview", get_in(payload, ["structure", "preview"]))
+      else
+        content
+      end
+    end)
   end
 
   defp exec_propose(artifact_type, args, call_id, context, source \\ nil) do
@@ -1699,6 +1919,14 @@ defmodule NovelApplication.AgentTools do
 
   defp proposal_identity(%{"artifact_type" => "outline", "payload" => payload}),
     do: OutlineProposal.chapter_design_identity(payload)
+
+  # 同一作者选区、同一底稿和相同结果的重复执行沿用已经交付的修订稿。
+  defp proposal_identity(%{
+         "artifact_type" => "prose_fragment",
+         "payload" =>
+           %{"revision_of" => %{"author_selection" => %{"author_source_ref" => _}}} = payload
+       }),
+       do: {"prose_fragment", payload}
 
   defp proposal_identity(%{
          "artifact_type" => type,
@@ -1845,7 +2073,7 @@ defmodule NovelApplication.AgentTools do
   end
 
   defp exec_prepare_chapter_work(args, call_id, context) do
-    case OutlineTool.working(args, call_id, context) do
+    case NovelApplication.ChapterWork.observe(args, call_id, context) do
       {:ok, observation} ->
         %{observation: observation, artifact: nil, question: nil}
 
@@ -1881,7 +2109,7 @@ defmodule NovelApplication.AgentTools do
       Map.keys(args) -- ~w(title volume_plan) != [] ->
         error_result(call_id, "整卷规划只带标题和 volume_plan，不能合并其他规划或目录操作。", :invalid_volume_plan)
 
-      context[:replacement] && plan["candidate_ref"] && is_nil(mode) ->
+      context[:replacement] && plan["base_delivery_ref"] && is_nil(mode) ->
         error_result(
           call_id,
           "修订正在确认的整卷大纲时请用 request_confirmation=true 随新稿替换原题。",
@@ -2066,7 +2294,7 @@ defmodule NovelApplication.AgentTools do
             existing_registration(existing, call_id)
 
           type == "prose_fragment" ->
-            exec_propose_prose(
+            deliver_author_prose(
               Map.put(payload, "used_materials", materials),
               call_id,
               context,

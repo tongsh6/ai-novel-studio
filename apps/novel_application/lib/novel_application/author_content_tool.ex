@@ -195,12 +195,10 @@ defmodule NovelApplication.AuthorContentTool do
            materialize(
              %{
                "artifact_type" => target.type,
-               "author_content_source_ref" => source.input.ref,
                "source_fields" => fields,
                "payload" => routing
              },
              source.input,
-             source.input.text,
              work,
              session
            ),
@@ -359,28 +357,24 @@ defmodule NovelApplication.AuthorContentTool do
 
   defp registration_target(target), do: target
 
-  @doc "Exact submitted bytes, explicit selectors and the current target request form the source proof."
-  def materialize(args, %{ref: ref, text: supplied}, committed, work, session) do
+  @doc "从已选定的作者发言照录指定原字，随原文稿保留来源及范围。"
+  def materialize(args, %{ref: ref, text: text}, work, session) do
     with true <-
-           (ref == args["author_content_source_ref"] and supplied == committed) ||
-             {:error, :author_source_changed},
-         true <-
-           Map.keys(args) -- ~w(artifact_type author_content_source_ref source_fields payload) ==
-             [] ||
+           Map.keys(args) -- ~w(artifact_type source_fields payload) == [] ||
              {:error, :invalid_author_registration_fields},
          {:ok, payload, spans} <-
            AuthorLiteral.materialize(
              args["artifact_type"],
              args["payload"],
              args["source_fields"],
-             committed
+             text
            ) do
       proof = %{
         "version" => 1,
         "ref" => ref,
         "work_id" => work,
         "session_id" => session,
-        "message_hash" => AuthorLiteral.hash(committed),
+        "message_hash" => AuthorLiteral.hash(text),
         "spans" => spans
       }
 

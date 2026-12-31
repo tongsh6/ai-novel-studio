@@ -204,7 +204,9 @@ defmodule NovelApplication.SessionHistory do
 
     request = NovelApplication.ProseInput.guide_chapter_source(request, target)
     receipts = proposal_receipts(request)
-    internal = Map.keys(prose_drafts(request))
+    drafts = prose_drafts(request)
+    internal = Map.keys(drafts)
+    review = NovelApplication.ProseReview.context(request, manuscript)
 
     resolved = decision_refs(RequestIR.supplied_messages(request))
 
@@ -235,7 +237,8 @@ defmodule NovelApplication.SessionHistory do
             offers_wait?(spec),
             internal,
             target,
-            manuscript[:material]
+            manuscript[:material],
+            review.delivered_refs
           )
       end
 
@@ -264,11 +267,17 @@ defmodule NovelApplication.SessionHistory do
         %{name: "read_author_decisions"} ->
           [NovelApplication.AuthorDecisionRead.spec(request)]
 
+        %{name: "record_author_decisions"} = spec ->
+          NovelApplication.WorkDecisionTool.supply(spec, request, manuscript[:answer_refs] || [])
+
         %{name: "search_deliveries"} ->
           [NovelApplication.DeliverySearch.spec(request)]
 
         %{name: "read_delivery"} ->
           NovelApplication.DeliveryRead.supply(request, receipts, internal, manuscript[:material])
+
+        %{name: "revise_prose"} = spec when is_nil(review.current) ->
+          NovelApplication.ProseInput.supply_revision(spec, request, drafts)
 
         %{name: "ask_author"} = spec ->
           [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]
@@ -306,6 +315,8 @@ defmodule NovelApplication.SessionHistory do
           if structure_read?(request), do: [spec], else: []
 
         %{name: "propose_outline"} = spec ->
+          spec = NovelApplication.OutlineTool.supply_volume(spec, request, manuscript[:material])
+
           if structure_read?(request),
             do: [spec],
             else: [update_in(spec, [:input_schema, "properties"], &Map.delete(&1, "structure"))]
@@ -314,12 +325,16 @@ defmodule NovelApplication.SessionHistory do
           [spec]
       end)
 
-    request = %{
-      request
-      | tools: NovelApplication.CreativeMaterialBasis.offer_materials(tools, request, material)
-    }
+    request =
+      %{request | tools: tools}
+      |> NovelApplication.ManuscriptContext.supply(target, manuscript)
+      |> NovelApplication.ProseReview.supply(review, manuscript[:preview_only] != true)
 
-    NovelApplication.ManuscriptContext.supply(request, target, manuscript)
+    %{
+      request
+      | tools:
+          NovelApplication.CreativeMaterialBasis.offer_materials(request.tools, request, material)
+    }
   end
 
   defp structure_read?(request) do
@@ -532,13 +547,15 @@ defmodule NovelApplication.SessionHistory do
         b.run_sequence == a.run_sequence + 1,
         %{
           type: "tool_call",
-          name: "propose_prose",
+          name: tool,
           call_id: id,
           arguments: args
         } <- calls,
-        is_map(args),
+        tool in ~w(propose_prose revise_prose) and is_map(args),
         %{type: "observation", call_id: ^id} = obs <- results,
-        do: {a.run_sequence, args, obs}
+        do:
+          {a.run_sequence,
+           if(tool == "revise_prose", do: Map.put(args, "mode", "revise_trial"), else: args), obs}
   end
 
   @doc "Actual supplied native proposal receipts, bound to their canonical source."
@@ -546,6 +563,10 @@ defmodule NovelApplication.SessionHistory do
     do: receipts_from_messages(RequestIR.supplied_messages(request))
 
   defp receipts_from_messages(messages) do
+    native_receipts(messages) ++ reviewed_receipts(messages)
+  end
+
+  defp native_receipts(messages) do
     for %{
           role: "tool",
           provenance: "tool_result",
@@ -573,6 +594,26 @@ defmodule NovelApplication.SessionHistory do
         source_turn_ref: turn_ref,
         source_tool_result_ref: call_id,
         observation: observation,
+        content: content
+      }
+    end
+  end
+
+  defp reviewed_receipts(messages) do
+    for %{
+          role: "scope_update",
+          provenance: "application",
+          canonical_ref: %{session_id: session_id, parent_turn_ref: turn_ref},
+          versions: %{"change_reason" => "prose_delivery_committed"},
+          blocks: [%{content: %{"reviewed_delivery" => fact}}]
+        } <- messages,
+        %{"artifact_id" => id, "source_tool_result_ref" => call, "receipt" => content} <- [fact] do
+      %{
+        artifact_ref: "artifact:" <> id,
+        source_session_id: session_id,
+        source_turn_ref: turn_ref,
+        source_tool_result_ref: call,
+        observation: nil,
         content: content
       }
     end

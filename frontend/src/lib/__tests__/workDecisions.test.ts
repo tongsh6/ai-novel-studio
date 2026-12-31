@@ -1,11 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { evidenceValue } from "../candidateDecision";
-import {
-  DecisionEdit,
-  DecisionLookup,
-  WorkDecisionBook,
-  decisionReceiptsForTimeline,
-} from "../workDecisions";
+import { DecisionLookup, WorkDecisionBook, decisionReceiptsForTimeline } from "../workDecisions";
 import { WorkDecisionSchema, WorkDecisionReceiptSchema } from "../schemas";
 
 const saved = {
@@ -73,6 +68,14 @@ describe("作品取舍", () => {
     expect(DecisionLookup.character("a", "沈砚").mentionedOnly(item)).toBe(false);
   });
   it("稿件依据只展示作者能核对的取舍、对象与范围", () => {
+    expect(
+      evidenceValue("decisions", "source", {
+        response_method: "written",
+        input_ref: "author_input:turn-2",
+        start_byte: 0,
+        end_byte: 39,
+      }),
+    ).toBe("主对话发言");
     expect(evidenceValue("decisions", "scope", saved.scope)).toBe("全书");
     expect(
       evidenceValue("decisions", "scope", { kind: "chapter", ref: "chapter:123", title: "还" }),
@@ -112,22 +115,6 @@ describe("作品取舍", () => {
     expect(
       new WorkDecisionBook([{ ...current, has_original: false }]).forMessage([receipt])[0].origin,
     ).toBeUndefined();
-  });
-  it("手改只针对开始编辑的版本，不对新版本复用操作", () => {
-    const action = {
-      ...current.available_actions[0],
-      action_type: "adjust_work_decision" as const,
-    };
-    const edit = new DecisionEdit(action, "柳三娘还没定年龄");
-    expect(edit.ready(action)).toBe(false);
-    const draft = edit.update("柳三娘四十七岁");
-    expect(draft.ready(action)).toBe(true);
-    expect(draft.ready({ ...action, revision_ref: "new" })).toBe(false);
-    expect(draft.ready(undefined)).toBe(false);
-    expect(draft.ready({ ...action, target_ref: "other" })).toBe(false);
-    expect(draft.original).toBe("柳三娘还没定年龄");
-    expect(draft.update("   ").ready(action)).toBe(false);
-    expect(draft.text).toBe("柳三娘四十七岁");
   });
   it("只显示当前版本提供的操作，旧答复不恢复撤销权限", () => {
     const book = new WorkDecisionBook([current]);

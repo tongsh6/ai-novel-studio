@@ -431,7 +431,7 @@ export const WORKBENCH = {
       case "run_not_running":
         return "这轮创作暂时不能接收补充要求，请查看最新讨论记录。";
       case "submission_conflict":
-        return "这条提交身份已被其他内容使用，请查看已提交记录。";
+        return "这条消息已有提交记录，请查看当前讨论。";
       case "not_awaiting_author":
         return "这轮讨论已不再等待回复，请根据最新讨论继续提出要求。";
       case "empty_message":
@@ -610,6 +610,10 @@ export const PROFILE = {
 
 export const WORK_DECISIONS = {
   title: "已定取舍",
+  sourceWritten: "主对话发言",
+  sourceReply: "题内答复",
+  sourceChoice: "题内选择",
+  sourceUnknown: "来源未核实",
   linked: "已关联档案",
   unspecified: "未指定",
   mentioned: "按字样找到，尚未确认归属",
@@ -646,6 +650,7 @@ export const WORK_DECISIONS = {
   editLabel: "调整这项取舍",
   conflict: "这项取舍已变化，请核对最新内容。你的修改仍保留在这里。",
   error: "还无法确认是否保存，请核对最新结果。",
+  confirmed: "已查到这次取舍的保存记录。",
   scope: "本书",
   chapter: "仅限指定章节",
   empty: "尚无已记住的取舍。",
@@ -845,6 +850,7 @@ export const READING = {
 } as const;
 
 export const assetFieldLabels: Record<string, string> = {
+  source: "来源",
   statement: "作者原话",
   subject: "相关对象",
   ...Object.fromEntries(WORKBENCH.characterProfileFields),

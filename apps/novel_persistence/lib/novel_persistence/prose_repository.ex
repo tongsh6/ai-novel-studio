@@ -157,16 +157,7 @@ defmodule NovelPersistence.ProseRepository do
                do: {:ok, [draft]}
 
         "append" ->
-          scene = before.scenes |> Enum.filter(& &1.has_prose) |> List.last()
-
-          with {:ok, draft} <-
-                 replace_current_draft(
-                   work_id,
-                   scene,
-                   ProseDocument.append(scene.document, ProseText.separator(), body),
-                   status
-                 ),
-               do: {:ok, [draft]}
+          commit_revised_documents(work_id, before, ProseRevision.append(before, payload), status)
 
         "replace_scope" ->
           # A whole-body plan cannot assign text across independent source scenes.

@@ -5,7 +5,7 @@ defmodule NovelApplication.ManuscriptContext do
   """
   alias NovelApplication.{DraftDiscussion, ProseInput}
   alias NovelCommon.RequestIR
-  alias NovelDomain.ProseCandidate
+  alias NovelDomain.CandidateVersion
   alias NovelCommon.RequestIR.MessageCoverage
 
   def supply(%RequestIR{supply: %{}} = request, target, binding) do
@@ -87,12 +87,10 @@ defmodule NovelApplication.ManuscriptContext do
          %{"pending" => true} = entry
        )
        when is_map(range) do
-    with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         true <- ProseCandidate.version_hash(entry) == material["version"],
-         :ok <- DraftDiscussion.validate_selection(body, range) do
+    if CandidateVersion.prose_hash(entry) == material["version"] do
       Map.put(selection_identity(material), "author_source_ref", source)
     else
-      _ -> nil
+      nil
     end
   end
 
@@ -154,7 +152,17 @@ defmodule NovelApplication.ManuscriptContext do
         true -> "交付原稿"
       end
 
-    cursor = if is_binary(version), do: "，版本 " <> version, else: ""
+    cursor =
+      cond do
+        is_map(material["volume_plan"]) ->
+          "，版本 " <> NovelApplication.DeliveryRead.version_ref(ref, version)
+
+        is_binary(version) ->
+          "，版本 " <> version
+
+        true ->
+          ""
+      end
 
     lines = [
       "【本次所指】　#{purpose}：《#{title}》#{origin}，#{ref}#{cursor}。",
@@ -201,7 +209,8 @@ defmodule NovelApplication.ManuscriptContext do
       case ProseInput.manuscript_read_coverage(request, ref, version) do
         nil ->
           if is_map(material["selection"]) or
-               (submitted and is_binary(material["edited_content"])),
+               (submitted and
+                  (is_binary(material["edited_content"]) or is_map(material["volume_plan"]))),
              do: lines,
              else: lines ++ ["【变化与缺口】　尚未供给所指稿的完整原件；需要原文时" <> read_path(request, material)]
 
@@ -223,16 +232,14 @@ defmodule NovelApplication.ManuscriptContext do
 
   # The attachment must be in the actual window AND belong to the exact
   # author submission, not merely equal text from a previous turn.
-  defp attachment_supplied?(request, material, source) do
+  def attachment_supplied?(request, material, source) do
     Enum.any?(Enum.chunk_every(request.messages, 2, 1, :discard), fn
       [
         %{role: "scope_update", blocks: [%{content: %{"context" => %{"material" => supplied}}}]},
         author
       ] ->
         match?(%{ref: ^source}, MessageCoverage.author_source(author, request.run)) and
-          supplied["candidate_ref"] == material["candidate_ref"] and
-          supplied["version"] == material["version"] and
-          supplied["selection"] == material["selection"]
+          selection_identity(supplied) == selection_identity(material)
 
       _ ->
         false

@@ -2,38 +2,41 @@ defmodule NovelApplication.DraftDiscussion do
   @moduledoc "将会话输入附带的正文、选段和整卷规划手改与真实交付绑定。阅读位置和未发送内容留在桌面端。"
   alias NovelPersistence.AdoptionRepository
   alias NovelCommon.RequestIR
-  alias NovelDomain.{AuthorSelection, ProseCandidate}
+  alias NovelDomain.{AuthorSelection, CandidateVersion, ProseCandidate}
   @unavailable {:error, :candidate_revision_unavailable}
 
   def submission(material, kind \\ "start")
   def submission(nil, kind), do: %{"kind" => kind}
   def submission(value, kind), do: %{"kind" => kind, "material" => value}
 
-  def bind(work, %{
-        "kind" => kind,
-        "material" =>
-          %{
-            "candidate_ref" => "artifact:" <> id,
-            "source_turn_ref" => turn,
-            "volume_plan" => edit
-          } = request
-      })
-      when kind in ["start", "steer"] and map_size(request) == 3 do
+  def bind(%{work_id: work, session_id: session, turn_id: turn, submission: submission}),
+    do: bind(work, session, turn, submission)
+
+  defp bind(work, session, input, %{
+         "kind" => kind,
+         "material" =>
+           %{
+             "candidate_ref" => "artifact:" <> id,
+             "source_turn_ref" => turn,
+             "volume_plan" => edit
+           } = request
+       })
+       when kind in ["start", "steer"] and map_size(request) == 3 do
     with {:ok, %{"source_turn_ref" => ^turn, "payload" => payload}} <-
            AdoptionRepository.pending_volume_plan(work, id),
          {:ok, _} <- NovelDomain.OutlineProposal.edit_volume(payload, edit) do
-      {:ok, request}
+      {:ok, Map.put(request, "version", CandidateVersion.submitted_key(id, session, input))}
     else
       _ -> @unavailable
     end
   end
 
-  def bind(work, %{
-        "kind" => kind,
-        "material" =>
-          %{"candidate_ref" => "artifact:" <> id = ref, "source_turn_ref" => turn} = request
-      })
-      when kind in ["start", "steer"] and is_binary(turn) do
+  defp bind(work, session, input, %{
+         "kind" => kind,
+         "material" =>
+           %{"candidate_ref" => "artifact:" <> id = ref, "source_turn_ref" => turn} = request
+       })
+       when kind in ["start", "steer"] and is_binary(turn) do
     read_only = Map.get(request, "read_only", false)
 
     with true <- is_boolean(read_only),
@@ -49,7 +52,11 @@ defmodule NovelApplication.DraftDiscussion do
          "read_only" => read_only,
          "source_turn_ref" => turn,
          "selection" => selection,
-         "version" => ProseCandidate.edit_hash(Map.put(request, "edited_content", body))
+         "version" =>
+           if(Map.has_key?(request, "edited_content"),
+             do: CandidateVersion.submitted_key(id, session, input),
+             else: ProseCandidate.body_hash(original)
+           )
        }
        |> Map.merge(Map.take(request, ~w(edited_content edited_chapter_title)))}
     else
@@ -57,12 +64,12 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
-  def bind(_, %{"material" => _}), do: @unavailable
+  defp bind(_, _, _, %{"material" => _}), do: @unavailable
 
-  def bind(_, %{"kind" => kind}) when kind in ["start", "steer"],
+  defp bind(_, _, _, %{"kind" => kind}) when kind in ["start", "steer"],
     do: {:ok, nil}
 
-  def bind(_, _), do: @unavailable
+  defp bind(_, _, _, _), do: @unavailable
 
   defp validate_edit(payload, %{"edited_content" => _} = edit) do
     with {:ok, _} <- ProseCandidate.edit(payload, edit), do: :ok
@@ -79,19 +86,9 @@ defmodule NovelApplication.DraftDiscussion do
     end
   end
 
-  @doc "Recheck the submitted byte range against the exact original version before it can be edited."
-  def validate_selection(body, %{
-        "start_byte" => start,
-        "end_byte" => finish,
-        "selected_text" => text
-      }) do
-    case AuthorSelection.excerpt(body, %{"byte_range" => [start, finish]}) do
-      {:ok, ^text, _} -> :ok
-      _ -> {:error, :outside_review_selection}
-    end
-  end
-
-  def validate_selection(_, _), do: {:error, :outside_review_selection}
+  @doc "从已经选定的底稿版本按作者原范围取字。"
+  def selected_text(body, %{"start_byte" => first, "end_byte" => last}),
+    do: AuthorSelection.excerpt(body, %{"byte_range" => [first, last]})
 
   def scope(_, nil), do: []
 
@@ -110,7 +107,7 @@ defmodule NovelApplication.DraftDiscussion do
   end
 
   defp effect(%{"volume_plan" => _}),
-    do: "作者附上这份整卷大纲的手改。引用本身不授权写入。修订时沿此 candidate_ref 用 propose_outline 的 volume_plan，仅提交要改的章。"
+    do: "作者附上这份整卷大纲的手改。引用本身不授权写入。修订时沿这版的引用用 propose_outline 的 volume_plan，仅提交要改的章。"
 
   defp effect(%{"edited_content" => _} = review) do
     scope = if review["selection"], do: "本次引用手改版的选段。", else: "本次附手改全文。"
@@ -127,7 +124,7 @@ defmodule NovelApplication.DraftDiscussion do
 
   defp revision_scope(nil),
     do:
-      "仅在作者要求修改时用 propose_prose 修订这份原稿，局部用 revise_candidate_segments；只改本稿拟建章名用 retitle_candidate。交付不自动启动审稿流程；确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
+      "仅在作者要求修改时用 propose_prose 修订这份原稿，局部用 revise_candidate_segments；只改本稿拟建章名用 retitle_candidate。局改交付前沿真实合并稿复核。确需作者裁决才能推进时用统一问答展示实际材料，不重复确认。"
 
   defp revision_scope(_selection),
     do:
@@ -137,6 +134,30 @@ defmodule NovelApplication.DraftDiscussion do
   def consulting?(_), do: false
 
   @doc "The bound-version context only; the native read tool separately permits explicit comparison."
+  def context_original(
+        %{
+          material_reference: %{
+            "volume_plan" => _,
+            "candidate_ref" => "artifact:" <> id = ref,
+            "version" => key
+          }
+        } = context,
+        ref,
+        key
+      ) do
+    with {:ok, entry} <- AdoptionRepository.delivery_context(context.work_id, id),
+         %{source: %{"kind" => "submitted_edit"}} = choice <-
+           AdoptionRepository.structured_version_choices(
+             context.work_id,
+             [context.session_id],
+             entry
+           )[key] do
+      {:ok, AdoptionRepository.structured_read_version(entry, choice)}
+    else
+      _ -> @unavailable
+    end
+  end
+
   def context_original(context, "artifact:" <> id = ref, hash) when id != "" do
     review = context[:material_reference]
     bound = if review && review["candidate_ref"] == ref, do: review["version"]

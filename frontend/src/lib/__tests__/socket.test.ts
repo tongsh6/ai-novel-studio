@@ -1,13 +1,13 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import type { Channel } from "phoenix";
 import {
   agentCommandErrorReason,
   MessageDeliveryError,
   onAgentRuntime,
+  createUserMessage,
+  createDecisionSubmission,
+  changeWorkDecision,
   sendMessage,
-  sendSteerMessage,
-  sendQuestionReply,
-  checkSubmission,
   sendAgentCommand,
   sendStructureCorrection,
   getToc,
@@ -18,6 +18,8 @@ import {
   exportWork,
 } from "../socket";
 import { WORKBENCH } from "../copy";
+import { DecisionEdit } from "../workDecisions";
+import { editInput, editPage, editReply, settleDraft } from "../composerDrafts";
 import { AgentRunStateSchema } from "../schemas";
 import {
   applyAgentRuntimeFrame,
@@ -27,6 +29,7 @@ import {
 function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unknown = {}) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const pushes: Array<{ event: string; payload: unknown }> = [];
+  const off = vi.fn();
   const channel = {
     state: "joined",
     push: vi.fn((event: string, payload: unknown) => {
@@ -43,140 +46,219 @@ function mockChannel(replyStatus: "ok" | "error" | "timeout", replyPayload: unkn
       listeners.set(event, cb);
       return 1;
     }),
-    off: vi.fn(),
+    off,
   } as unknown as Channel;
-  return { channel, pushes, listeners };
+  return { channel, pushes, listeners, off };
+}
+
+function desktopSocket<T>(invoke: (cmd: string, args: T) => unknown) {
+  vi.resetModules();
+  vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
+  vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
+  onTestFinished(() => {
+    vi.doUnmock("../env");
+    vi.doUnmock("@tauri-apps/api/core");
+    vi.resetModules();
+  });
+  return import("../socket");
 }
 
 describe("socket client", () => {
-  it("重连只查原投递，其他消息的回执不能结清它", async () => {
-    const message = {
-      work_id: "w",
-      session_id: "s",
-      turn_id: "t",
-      created_at: "now",
-      text: "讨论结尾",
-    };
-    const { channel, pushes } = mockChannel("ok", { turn_id: "other", action_status: "received" });
-    await expect(checkSubmission(channel, message)).rejects.toThrow();
-    expect(pushes).toEqual([{ event: "get_submission_receipt", payload: message }]);
-    const saved = mockChannel("ok", { turn_id: "t", action_status: "saved" });
-    await expect(checkSubmission(saved.channel, message)).resolves.toMatchObject({
-      action_status: "saved",
-    });
-  });
-  it("重开只通知本会话已核实的主输入，未确认、拒绝和题内回答不清主输入", async () => {
+  it("重连只查本会话原投递，按匹配的收讫或暂存回执结清", async () => {
     const base = { work_id: "w", session_id: "s", created_at: "now", text: "讨论结尾" };
     const entries = [
       { ...base, turn_id: "main" },
-      { ...base, turn_id: "supplement", command: "steer", run_id: "run" },
-      { ...base, turn_id: "answer", command: "author_choice" },
+      {
+        ...base,
+        turn_id: "supplement",
+        command: "steer",
+        run_id: "run",
+        expected_goal_version: 1,
+      },
+      {
+        ...base,
+        turn_id: "answer",
+        text: "第三人称。",
+        command: "author_choice",
+        run_id: "run",
+        expected_goal_version: 1,
+        author_action: {
+          source_turn_ref: "question-turn",
+          action_id: "reply:q",
+          action_type: "author_choice",
+          target_ref: "question:q",
+          idempotency_key: "reply:q",
+          payload: {},
+        },
+      },
       { ...base, turn_id: "unknown" },
       { ...base, turn_id: "rejected", delivery_status: "rejected" },
       { ...base, turn_id: "other", session_id: "other" },
     ];
     const removed: string[] = [];
     const received: string[] = [];
+    const queries: Array<{ event: string; payload: unknown }> = [];
     const invoke = (cmd: string, args: { turnId: string }) => {
       if (cmd === "list_user_messages") return entries;
       if (cmd === "remove_user_message") removed.push(args.turnId);
     };
-    vi.resetModules();
-    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
-    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
-    try {
-      const { reconcileOutbox } = await import("../socket");
-      const { channel } = mockChannel("ok");
-      channel.push = (event, payload) => {
-        const { turn_id } = payload as { turn_id: string };
-        const reply = {
-          turn_id: turn_id === "unknown" ? "other" : turn_id,
-          action_status: "received",
-        };
-        return mockChannel("ok", reply).channel.push(event, payload);
+    const { reconcileOutbox } = await desktopSocket(invoke);
+    const { channel } = mockChannel("ok");
+    channel.push = (event, payload) => {
+      queries.push({ event, payload });
+      const { turn_id } = payload as { turn_id: string };
+      const reply = {
+        turn_id: turn_id === "unknown" ? "other" : turn_id,
+        action_status: turn_id === "answer" ? "saved" : "received",
       };
-      const done = await reconcileOutbox(channel, "w", "s", (id) => received.push(id));
-      expect(done).toBe(false);
-      expect(received).toEqual(["main", "supplement"]);
-      expect(removed).toEqual(["main", "supplement", "answer"]);
-    } finally {
-      vi.doUnmock("../env");
-      vi.doUnmock("@tauri-apps/api/core");
-      vi.resetModules();
-    }
+      return mockChannel("ok", reply).channel.push(event, payload);
+    };
+    const waiting = {
+      replies: { q: "第三人称。" },
+      submittedReplies: { q: { turnId: "answer", actionId: "reply:q", clearText: true } },
+    };
+    let draft = editReply(editReply(waiting, "q", "再想想。"), "q", "第三人称。");
+    const done = await reconcileOutbox(channel, "w", "s", (id) => {
+      received.push(id);
+      draft = settleDraft(draft, id);
+    });
+    expect(done).toBe(false);
+    expect(queries).toEqual(
+      ["main", "supplement", "answer", "unknown"].map((turn_id) => ({
+        event: "get_submission_receipt",
+        payload: { work_id: "w", session_id: "s", turn_id },
+      })),
+    );
+    expect(received).toEqual(["main", "supplement", "answer"]);
+    expect(removed).toEqual(["main", "supplement", "answer"]);
+    expect(draft.replies?.q).toBe("第三人称。");
+    expect(settleDraft(waiting, "answer").replies?.q).toBeUndefined();
   });
-  it("重开后只有作者再次按原操作，才用原提交重试未送达的手改；改稿后另发", async () => {
-    const action = (id: string, body: string) => ({
-      source_turn_ref: "source",
-      action_id: "confirm",
-      target_ref: "question:q",
-      action_type: "author_choice" as const,
-      idempotency_key: "confirm",
-      payload: {
-        question_ref: "question:q",
-        submission_id: id,
+  it("题内手改确认超时后保留原投递，核实未送达才能原样再发，改稿另发", async () => {
+    const answer = (body: string) =>
+      createUserMessage({
+        work_id: "w",
+        session_id: "s",
+        command: "author_choice",
         text: "采用",
         run_id: "run",
         expected_goal_version: 1,
-        content_edit: {
-          artifact_ref: "artifact:one",
+        reply: {
           source_turn_ref: "source",
-          edited_content: body,
+          action_id: "confirm",
+          idempotency_key: "confirm",
+          question_ref: "question:q",
+          content_edit: {
+            artifact_ref: "artifact:one",
+            source_turn_ref: "source",
+            edited_content: body,
+          },
         },
-      },
-    });
-    const original = {
-      work_id: "w",
-      session_id: "s",
-      turn_id: "old",
-      text: "采用",
-      command: "author_choice",
-      run_id: "run",
-      expected_goal_version: 1,
-      created_at: "before",
-      author_action: action("old", "纸船朝着来路。"),
-    };
+      });
+    const original = answer("纸船朝着来路。");
     const submitted: unknown[] = [];
     const stored: unknown[] = [];
     const invoke = (cmd: string, args: { message: unknown }) => {
-      if (cmd === "list_user_messages") return [original];
+      if (cmd === "list_user_messages") return stored.slice();
       if (cmd === "save_user_message") stored.push(args.message);
+      if (cmd === "remove_user_message") stored.shift();
     };
-    vi.resetModules();
-    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
-    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
-    try {
-      const { sendQuestionReply } = await import("../socket");
-      const { channel } = mockChannel("ok");
-      channel.push = (event, payload) => {
-        submitted.push([event, payload]);
-        const reply =
-          event === "get_submission_receipt"
-            ? mockChannel("error", { reason: "not_found" })
-            : mockChannel("ok", {
-                received: true,
-                turn_id: (payload as { action: ReturnType<typeof action> }).action.payload
-                  .submission_id,
-              });
-        return reply.channel.push(event, payload);
-      };
-      await sendQuestionReply(channel, "w", "s", "new", "采用", action("new", "纸船朝着来路。"));
-      expect(submitted).toEqual([
-        ["get_submission_receipt", original],
-        ["author_action", { action: original.author_action }],
-      ]);
-      expect(stored).toHaveLength(0);
-      const changed = action("changed", "纸船朝着车门。");
-      await sendQuestionReply(channel, "w", "s", "changed", "采用", changed);
-      expect(submitted.at(-1)).toEqual(["author_action", { action: changed }]);
-      expect(stored).toEqual([
-        expect.objectContaining({ turn_id: "changed", author_action: changed }),
-      ]);
-    } finally {
-      vi.doUnmock("../env");
-      vi.doUnmock("@tauri-apps/api/core");
-      vi.resetModules();
-    }
+    const { sendMessage } = await desktopSocket(invoke);
+    const timedOut = mockChannel("error", { reason: "control_timeout" });
+    await expect(sendMessage(timedOut.channel, original)).rejects.toMatchObject({
+      kind: "transport",
+    });
+    expect(stored).toEqual([original]);
+
+    const lookup = { work_id: "w", session_id: "s", turn_id: original.turn_id };
+    const pending = {
+      turnId: original.turn_id,
+      actionId: "confirm",
+      materialRef: "artifact:one",
+      clearText: false,
+    };
+    const notes = editPage(
+      {
+        pages: {},
+        sessions: {
+          s: {
+            submittedReplies: { q: pending },
+            submittedMaterialRef: "artifact:one",
+            submittedTurnId: "main",
+            text: "再看这稿。",
+          },
+        },
+      },
+      "one",
+      { top: 40 },
+    );
+    const retryOriginal = (channel: Channel) =>
+      sendMessage(channel, answer("纸船朝着来路。"), {
+        submittedTurnId: notes.sessions.s.submittedReplies?.q?.turnId,
+        submitting: vi.fn(),
+      });
+    const checking = mockChannel("error", { reason: "submission_pending" });
+    await expect(retryOriginal(checking.channel)).rejects.toMatchObject({
+      reason: "submission_pending",
+    });
+    expect(checking.pushes).toEqual([{ event: "get_submission_receipt", payload: lookup }]);
+
+    const { channel } = mockChannel("ok");
+    channel.push = (event, payload) => {
+      submitted.push([event, payload]);
+      const reply =
+        event === "get_submission_receipt"
+          ? mockChannel("error", { reason: "not_found" })
+          : mockChannel("ok", {
+              received: true,
+              turn_id: (payload as { action: { payload: { submission_id: string } } }).action
+                .payload.submission_id,
+            });
+      return reply.channel.push(event, payload);
+    };
+    await retryOriginal(channel);
+    expect(submitted).toMatchObject([
+      ["get_submission_receipt", lookup],
+      [
+        "author_action",
+        {
+          work_id: "w",
+          session_id: "s",
+          created_at: original.created_at,
+          action: {
+            target_ref: "question:q",
+            payload: {
+              submission_id: original.turn_id,
+              text: "采用",
+              content_edit: { edited_content: "纸船朝着来路。" },
+            },
+          },
+        },
+      ],
+    ]);
+    expect(stored).toHaveLength(0);
+    const edited = editPage(notes, "one", { edit: "纸船朝着车门。" });
+    const restored = editPage(edited, "one", { edit: "纸船朝着来路。" });
+    expect(settleDraft(restored.sessions.s, "main").text).toBe("再看这稿。");
+    const changed = answer("纸船朝着来路。");
+    await sendMessage(channel, changed, {
+      submittedTurnId: restored.sessions.s.submittedReplies?.q?.turnId,
+      submitting: vi.fn(),
+    });
+    expect(changed.turn_id).not.toBe(original.turn_id);
+    expect(submitted.slice(2)).toMatchObject([
+      [
+        "author_action",
+        {
+          action: {
+            payload: {
+              submission_id: changed.turn_id,
+              content_edit: { edited_content: "纸船朝着来路。" },
+            },
+          },
+        },
+      ],
+    ]);
   });
 
   it("主输入原样重试先查回执，超时不重派，已收仅清原投递，重新输入的同文用新编号", async () => {
@@ -188,50 +270,64 @@ describe("socket client", () => {
       text: "车票呢？",
     };
     const invoke = vi.fn((cmd: string) => (cmd === "list_user_messages" ? [pending] : undefined));
-    vi.resetModules();
-    vi.doMock("../env", () => ({ isTauri: true, wsBaseUrl: "ws://localhost" }));
-    vi.doMock("@tauri-apps/api/core", () => ({ invoke }));
-    try {
-      const { sendMessage } = await import("../socket");
-      const submitting = vi.fn();
-      const draft = { submittedTurnId: pending.turn_id, submitting };
-      const lost = mockChannel("timeout");
-      await expect(
-        sendMessage(lost.channel, pending.text, "w", "s", "retry", undefined, draft),
-      ).rejects.toMatchObject({ reason: "timeout" });
-      expect(lost.pushes).toEqual([{ event: "get_submission_receipt", payload: pending }]);
-      expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["list_user_messages"]);
-      const late = mockChannel("ok", { turn_id: "first", action_status: "received" });
-      const result = await sendMessage(
-        late.channel,
-        pending.text,
-        "w",
-        "s",
-        "retry",
-        undefined,
-        draft,
-      );
-      expect(late.pushes).toEqual(lost.pushes);
-      expect(result.turn_id).toBe("first");
-      expect(invoke).toHaveBeenCalledWith("remove_user_message", {
-        workId: "w",
-        sessionId: "s",
-        turnId: "first",
-      });
-      expect(submitting).not.toHaveBeenCalled();
+    const { sendMessage } = await desktopSocket(invoke);
+    const input = { work_id: "w", session_id: "s", text: pending.text };
+    const submitting = vi.fn();
+    const draft = { submittedTurnId: pending.turn_id, submitting };
+    const lost = mockChannel("timeout");
+    await expect(sendMessage(lost.channel, createUserMessage(input), draft)).rejects.toMatchObject({
+      reason: "timeout",
+    });
+    expect(lost.pushes).toEqual([
+      {
+        event: "get_submission_receipt",
+        payload: { work_id: "w", session_id: "s", turn_id: "first" },
+      },
+    ]);
+    expect(invoke).not.toHaveBeenCalled();
+    const late = mockChannel("ok", { turn_id: "first", action_status: "received" });
+    const result = await sendMessage(
+      late.channel,
+      createUserMessage({
+        ...input,
+        command: "steer",
+        run_id: "new-run",
+        expected_goal_version: 1,
+      }),
+      draft,
+    );
+    expect(late.pushes).toEqual(lost.pushes);
+    expect(result).toMatchObject({ received: true, turn_id: "first" });
+    expect(invoke).toHaveBeenCalledWith("remove_user_message", {
+      workId: "w",
+      sessionId: "s",
+      turnId: "first",
+    });
+    expect(submitting).not.toHaveBeenCalled();
 
-      const fresh = mockChannel("ok", { received: true, turn_id: "second" });
-      await sendMessage(fresh.channel, pending.text, "w", "s", "second", undefined, { submitting });
-      expect(submitting).toHaveBeenCalledWith("second");
-      expect(fresh.pushes[0]).toMatchObject({
-        event: "user_message",
-        payload: { turn_id: "second" },
-      });
-    } finally {
-      vi.doUnmock("../env");
-      vi.doUnmock("@tauri-apps/api/core");
-      vi.resetModules();
-    }
+    const retyped = editInput(editInput({ submittedTurnId: "first" }, { text: "票呢？" }), {
+      text: pending.text,
+    });
+    expect(settleDraft(retyped, "first").text).toBe("车票呢？");
+    const next = createUserMessage(input);
+    const wrong = mockChannel("ok", { received: true, turn_id: "first" });
+    await expect(sendMessage(wrong.channel, createUserMessage(input))).rejects.toMatchObject({
+      kind: "transport",
+    });
+    const fresh = mockChannel("ok", { received: true, turn_id: next.turn_id });
+    await expect(
+      sendMessage(fresh.channel, next, { ...retyped, submitting }),
+    ).resolves.toMatchObject({
+      received: true,
+      turn_id: next.turn_id,
+    });
+    expect(next.turn_id).not.toBe(pending.turn_id);
+    expect(submitting).toHaveBeenCalledWith(next.turn_id, undefined);
+    expect(fresh.pushes).toHaveLength(1);
+    expect(fresh.pushes[0]).toMatchObject({
+      event: "user_message",
+      payload: { work_id: "w", session_id: "s", turn_id: next.turn_id, text: pending.text },
+    });
   });
 
   it("reads only the requested candidate material and rejects mismatched responses", async () => {
@@ -336,76 +432,89 @@ describe("socket client", () => {
     expect(await getCandidateMaterials(channel, "work-1", "art-1")).toEqual(reply);
   });
 
-  it("sendMessage pushes user_message with work_id, session_id, and turn_id", async () => {
-    const { channel, pushes } = mockChannel("ok", {
+  it("调整取舍只针对原版本，未改先查回执，重新编辑同文也另发", async () => {
+    const action = {
+      action_id: "adjust:first",
+      revision_ref: "first",
+      target_ref: "age",
+      action_type: "adjust_work_decision" as const,
+    };
+    const edit = new DecisionEdit(action, "柳三娘还没定年龄");
+    expect(edit.ready(action)).toBe(false);
+    const draft = edit.update("柳三娘四十七岁");
+    const first = createDecisionSubmission("w", "s", draft);
+    const retry = createDecisionSubmission("w", "s", draft, first);
+    const receipt = {
       received: true,
-      turn_id: "turn-1",
-      run_id: "run-1",
-      runtime_live: true,
-    });
-
-    const res = await sendMessage(channel, "写第一章", "work-1", "session-1", "turn-1");
-    expect(res.received).toBe(true);
-    expect(res.turn_id).toBe("turn-1");
-    expect(pushes[0].event).toBe("user_message");
-    expect(pushes[0].payload).toMatchObject({
-      text: "写第一章",
-      work_id: "work-1",
-      session_id: "session-1",
-      turn_id: "turn-1",
-    });
+      action_status: "work_decision",
+      decision_ref: "age",
+      receipt_id: "r",
+      current: null,
+    };
+    const known = mockChannel("ok", { ...receipt, duplicate: true });
+    await changeWorkDecision(known.channel, retry);
+    expect(known.pushes).toEqual([
+      {
+        event: "get_work_decision_receipt",
+        payload: {
+          work_id: "w",
+          session_id: "s",
+          submission_id: first.submission_id,
+        },
+      },
+    ]);
+    const retyped = draft.update("柳三娘四十岁").update(draft.text);
+    const next = createDecisionSubmission("w", "s", retyped, first);
+    const fresh = mockChannel("ok", { ...receipt, duplicate: false });
+    await changeWorkDecision(fresh.channel, next);
+    expect(next.submission_id).not.toBe(first.submission_id);
+    expect(fresh.pushes).toMatchObject([
+      {
+        event: "author_action",
+        payload: { action: { text: "柳三娘四十七岁", submission_id: next.submission_id } },
+      },
+    ]);
+    expect(draft.ready(action)).toBe(true);
+    expect(draft.ready({ ...action, revision_ref: "new" })).toBe(false);
+    expect(draft.ready(undefined)).toBe(false);
+    expect(draft.ready({ ...action, target_ref: "other" })).toBe(false);
+    expect(draft.original).toBe("柳三娘还没定年龄");
+    expect(draft.update("   ").ready(action)).toBe(false);
+    expect(draft.text).toBe("柳三娘四十七岁");
   });
-
-  it("sendSteerMessage pushes agent_command with steer command", async () => {
-    const { channel, pushes } = mockChannel("ok", {
-      received: true,
-      turn_id: "turn-steer",
-      run_id: "run-1",
-    });
-
-    const res = await sendSteerMessage(
-      channel,
-      "run-1",
-      "改得更紧凑",
-      "work-1",
-      "session-1",
-      "turn-steer",
-      1,
-      "artifact:draft",
-    );
-    expect(res.received).toBe(true);
-    expect(pushes[0].event).toBe("agent_command");
-    expect(pushes[0].payload).toMatchObject({
-      command: "steer",
-      run_id: "run-1",
-      visible_material_ref: "artifact:draft",
-    });
-  });
-
   it("等答时按原投递发送选段和只读范围", async () => {
-    const { channel, pushes } = mockChannel("ok", { received: true, turn_id: "turn-quote" });
     const material = {
       candidate_ref: "artifact:draft",
       source_turn_ref: "turn-draft",
       byte_range: [9, 15] as [number, number],
       read_only: true,
     };
-    await sendSteerMessage(
-      channel,
-      "run",
-      "这里指什么？",
-      "work",
-      "session",
-      "turn-quote",
-      1,
-      undefined,
-      material,
-    );
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0].payload).toMatchObject({
+    const message = createUserMessage({
+      work_id: "work",
+      session_id: "session",
       command: "steer",
+      text: "这里指什么？",
+      run_id: "run",
       expected_goal_version: 1,
+      visible_material_ref: material.candidate_ref,
       material,
+    });
+    const { channel, pushes } = mockChannel("ok", { received: true, turn_id: message.turn_id });
+    const receipt = await sendMessage(channel, message);
+    expect(receipt).toMatchObject({ received: true, turn_id: message.turn_id });
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      event: "agent_command",
+      payload: {
+        work_id: "work",
+        session_id: "session",
+        turn_id: message.turn_id,
+        command: "steer",
+        run_id: "run",
+        expected_goal_version: 1,
+        visible_material_ref: material.candidate_ref,
+        material,
+      },
     });
   });
 
@@ -423,26 +532,6 @@ describe("socket client", () => {
       session_id: "s1",
     });
     expect(res).toEqual({ received: true, operation_id: "compact-1" });
-  });
-
-  it("rejects old standalone artifact commands before dispatch", async () => {
-    const { channel, pushes } = mockChannel("ok", {
-      received: true,
-      action_status: "corrected",
-      duplicate: false,
-      receipt_id: "receipt:corrected",
-    });
-    for (const type of ["accept", "edit_then_accept", "discard", "discuss_candidate"]) {
-      await expect(
-        sendStructureCorrection(channel, {
-          action_id: type + ":art-1",
-          action_type: type,
-          target_ref: "art-1",
-          source_turn_ref: "turn-1",
-        } as never),
-      ).rejects.toThrow();
-    }
-    expect(pushes).toEqual([]);
   });
 
   it("rejects missing directory facts and a different work or chapter rather than normalizing them into an empty view", async () => {
@@ -497,11 +586,14 @@ describe("socket client", () => {
   });
 
   it("导出写入失败及时结束等待并给作者可操作的反馈", async () => {
-    const { channel } = mockChannel("error", { reason: "export_write_failed", detail: "eacces" });
+    const { channel, off } = mockChannel("error", {
+      reason: "export_write_failed",
+      detail: "eacces",
+    });
     await expect(exportWork(channel, "w1")).rejects.toThrow(
       "无法写入导出文件，请检查目录、磁盘空间和权限后重试。",
     );
-    expect(channel.off).toHaveBeenCalledWith("task_state", 1);
+    expect(off).toHaveBeenCalledWith("task_state", 1);
   });
 
   it("getToc, getWorkStats, and exportWork resolve channel replies", async () => {
@@ -549,7 +641,17 @@ describe("创作控制的作者反馈", () => {
   it("补充要求已过时，不把内部版本号和错误码展示给作者", async () => {
     const { channel } = mockChannel("error", { reason: "goal_version_changed" });
     await expect(
-      sendSteerMessage(channel, "run-1", "改得更紧凑", "work-1", "session-1", "turn-steer", 1),
+      sendMessage(
+        channel,
+        createUserMessage({
+          work_id: "work-1",
+          session_id: "session-1",
+          command: "steer",
+          text: "改得更紧凑",
+          run_id: "run-1",
+          expected_goal_version: 1,
+        }),
+      ),
     ).rejects.toSatisfy(
       (error: unknown) =>
         WORKBENCH.creationControlNotice(agentCommandErrorReason(error), "send") ===
@@ -567,32 +669,29 @@ describe("创作控制的作者反馈", () => {
       "这份稿所依据的作品内容已变化，本次没有写入。此前已确认的内容不受影响，可以继续讨论。",
     ],
   ])("明确写入拒绝 %s 不冒充消息送达不确定", async (reason, notice) => {
-    const { channel, pushes } = mockChannel("error", { reason });
-    const action = {
-      source_turn_ref: "source",
-      action_id: "choice:question:q:1",
-      target_ref: "question:q",
-      action_type: "author_choice" as const,
-      candidate_ref: "choice:question:q:1",
-      idempotency_key: "choice:question:q:1",
-      payload: {
+    const { channel } = mockChannel("error", { reason });
+    const message = createUserMessage({
+      work_id: "work",
+      session_id: "session",
+      command: "author_choice",
+      text: "确认写入「林舟」",
+      run_id: "run",
+      expected_goal_version: 1,
+      reply: {
+        source_turn_ref: "source",
+        action_id: "choice:question:q:1",
+        candidate_ref: "choice:question:q:1",
+        idempotency_key: "choice:question:q:1",
         question_ref: "question:q",
-        submission_id: "confirm",
-        text: "确认写入「林舟」",
-        run_id: "run",
-        expected_goal_version: 1,
       },
-    };
-    await expect(
-      sendQuestionReply(channel, "work", "session", "confirm", action.payload.text, action),
-    ).rejects.toSatisfy(
+    });
+    await expect(sendMessage(channel, message)).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof MessageDeliveryError &&
         error.kind === "rejected" &&
         agentCommandErrorReason(error) === reason &&
         WORKBENCH.creationControlNotice(agentCommandErrorReason(error), "send") === notice,
     );
-    expect(pushes).toEqual([{ event: "author_action", payload: { action } }]);
   });
 
   it("停止命令未确认送达时不声称创作已经停止或已经失败", async () => {

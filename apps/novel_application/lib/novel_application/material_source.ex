@@ -11,7 +11,7 @@ defmodule NovelApplication.MaterialSource do
   alias NovelDomain.{CharacterPassage, ProseCandidate, WorkDecision}
   alias NovelCommon.RequestIR.Observation
   @profile_edit NovelDomain.WorkProfileEdit.type()
-  @decision_tool WorkDecision.tool()
+  @decision_tools WorkDecision.tools()
   @passage_tool NovelDomain.CharacterPassage.tool()
   @decision_facet WorkDecision.facet()
   @passage_facet CharacterPassage.facet()
@@ -26,8 +26,9 @@ defmodule NovelApplication.MaterialSource do
   def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
     do: {:author_decisions, selector}
 
-  def key(%{content: %{"tool" => @decision_tool}, source_refs: [_ | _] = refs}),
-    do: {:work_decisions, Enum.map(refs, & &1["ref"])}
+  def key(%{content: %{"tool" => tool}, source_refs: [_ | _] = refs})
+      when tool in @decision_tools,
+      do: {:work_decisions, Enum.map(refs, & &1["ref"])}
 
   # 历史已持久化的旧观察只提供新入口的重读定位，不再执行旧 read_archive facet。
   def key(%{content: %{"tool" => "read_archive", "facet" => @passage_facet} = content}) do
@@ -269,7 +270,7 @@ defmodule NovelApplication.MaterialSource do
 
   def candidate_material(entry) do
     with {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         do: {:ok, {:body, body}, ProseCandidate.version_hash(entry)}
+         do: {:ok, {:body, body}, NovelDomain.CandidateVersion.prose_hash(entry)}
   end
 
   @doc "已提交的作者动作只说明变化；当前内容由普通档案读取提供。"

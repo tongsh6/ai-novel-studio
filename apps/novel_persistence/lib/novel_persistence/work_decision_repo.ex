@@ -159,8 +159,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     |> authoring_source(item, "history", origins)
   end
 
-  # Source coordinates explain provenance, not a permission to read arbitrary old messages.
-  # A stored original or question does not by itself prove the method of the author's response.
+  # 来源方式取自真实提交。撤回时保留的是前版取舍，撤回操作另有自己的发言。
   defp authoring_origins(work, items) do
     ids =
       for item <- items,
@@ -173,7 +172,7 @@ defmodule NovelPersistence.WorkDecisionRepo do
     else
       from(i in Interaction,
         where: i.work_id == ^work and i.role == "user" and i.id in ^ids,
-        select: {i.id, i.content}
+        select: {{i.id, i.session_id, i.turn_id}, i.content}
       )
       |> Repo.all()
       |> Map.new()
@@ -182,7 +181,16 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   defp authoring_source(entry, item, view, origins) do
     source = item.source |> Map.take(~w(input_ref question_ref start_byte end_byte))
-    response_method = authoring_response(item, origins[item.source["input_id"]])
+
+    response_method =
+      case item.source do
+        %{"input_id" => id, "session_id" => session, "input_ref" => "author_input:" <> turn} ->
+          authoring_response(origins[{id, session, turn}])
+
+        _ ->
+          "unverified"
+      end
+
     source = Map.put(source, "response_method", response_method)
 
     entry
@@ -195,38 +203,23 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end)
   end
 
-  defp authoring_response(item, %{"text" => text, "submission" => %{"kind" => kind}} = row)
-       when is_binary(text) do
-    first = item.source["start_byte"]
-    last = item.source["end_byte"]
+  defp authoring_response(%{"submission" => %{"kind" => kind}}) when kind in ["start", "steer"],
+    do: "written"
 
-    verified =
-      is_integer(first) and is_integer(last) and first >= 0 and last >= first and
-        last <= byte_size(text) and
-        NovelDomain.AuthorLiteral.hash(text) == item.source["message_hash"] and
-        binary_part(text, first, last - first) == item.statement
-
-    if verified do
-      case {kind, row["author_question_ref"], row["action_id"]} do
-        {kind, _, _} when kind in ["start", "steer"] ->
-          "written"
-
-        {"answer", ref, action} when is_binary(ref) and is_binary(action) ->
-          cond do
-            action == "reply:" <> ref -> "free_text"
-            String.starts_with?(action, "choice:" <> ref <> ":") -> "choice"
-            true -> "unverified"
-          end
-
-        _ ->
-          "unverified"
-      end
-    else
-      "unverified"
+  defp authoring_response(%{
+         "submission" => %{"kind" => "answer"},
+         "author_question_ref" => ref,
+         "action_id" => action
+       })
+       when is_binary(ref) and is_binary(action) do
+    cond do
+      action == "reply:" <> ref -> "free_text"
+      String.starts_with?(action, "choice:" <> ref <> ":") -> "choice"
+      true -> "unverified"
     end
   end
 
-  defp authoring_response(_, _), do: "unverified"
+  defp authoring_response(_), do: "unverified"
 
   @doc "Current unbound work-wide decisions and decisions linked to the exact qualified chapter."
   def direction_decisions(work, target_ref) do
@@ -727,7 +720,20 @@ defmodule NovelPersistence.WorkDecisionRepo do
     end
   end
 
-  @doc "调用者已持有作者动作写事务。按所见版本核对动作，旧操作重放只恢复回执。"
+  @doc "按原作用域和提交号查直接调整或撤销的真实结果，不恢复旧取舍。"
+  def receipt(work, session, id) when is_binary(id) and byte_size(id) in 1..128 do
+    case previous(work, WorkDecision.action_key(session, id)) do
+      %WorkDecision{operation: operation} = saved when operation != @defer ->
+        {:ok, action_receipt(work, saved, true)}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  def receipt(_, _, _), do: {:error, :invalid_work_decision_action}
+
+  @doc "只办理新提交，调用者已持有作者动作写事务。"
   def act(
         %{status: "ACTIVE", work_id: work, id: session},
         %{"revision_ref" => version, "target_ref" => ref} = action,
@@ -738,18 +744,10 @@ defmodule NovelPersistence.WorkDecisionRepo do
          %Interaction{scope_ref: ^ref} = row <-
            records(work) |> where([i], i.id == ^uuid) |> Repo.one(),
          {:ok, item} <- WorkDecisionAction.action(restore(row), action, session),
-         {:ok, saved, status} <- prepare(work, item) do
-      changes = if status == :committed, do: [insert!(work, session, saved, person_job)], else: []
-
-      {:ok,
-       %{
-         action_status: "work_decision",
-         duplicate: status == :replayed,
-         receipt_id: saved.version,
-         decision_ref: saved.ref,
-         current: current_view(work, saved.ref),
-         committed_decisions: changes
-       }}
+         true <- is_nil(previous(work, item.key)) || {:error, :submission_conflict},
+         true <- WorkDecision.current?(item, latest(work, ref)) do
+      change = insert!(work, session, item, person_job)
+      {:ok, Map.put(action_receipt(work, item, false), :committed_decisions, [change])}
     else
       {:error, _} = error -> error
       _ -> {:error, :work_decision_changed}
@@ -758,6 +756,16 @@ defmodule NovelPersistence.WorkDecisionRepo do
 
   def act(%{status: "ACTIVE"}, _, _), do: {:error, :invalid_work_decision_action}
   def act(_, _, _), do: {:error, :session_read_only}
+
+  defp action_receipt(work, saved, duplicate) do
+    %{
+      action_status: "work_decision",
+      duplicate: duplicate,
+      receipt_id: saved.version,
+      decision_ref: saved.ref,
+      current: current_view(work, saved.ref)
+    }
+  end
 
   defp current_view(work, ref) do
     case selected(work, ref) do

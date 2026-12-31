@@ -45,6 +45,15 @@ export const MaterialKind = {
 } as const;
 
 function decisionEvidence(field: string | undefined, value: unknown) {
+  if (field === "source") {
+    // 材料保留原提交和选段坐标。作者查看依据时只展示当时的答复方式。
+    if (value && typeof value === "object" && "response_method" in value) {
+      if (value.response_method === "written") return WORK_DECISIONS.sourceWritten;
+      if (value.response_method === "free_text") return WORK_DECISIONS.sourceReply;
+      if (value.response_method === "choice") return WORK_DECISIONS.sourceChoice;
+    }
+    return WORK_DECISIONS.sourceUnknown;
+  }
   if (field === ASSET_SCOPE) {
     const scope = WorkDecisionScopeSchema.safeParse(value).data;
     if (!scope) return WORKBENCH.characterFieldEmpty;

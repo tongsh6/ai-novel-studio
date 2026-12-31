@@ -639,6 +639,18 @@ export const ComposerDraftsSchema = z.object({
       reading: z.string().optional(),
       material: MaterialReferenceSchema.optional(),
       submittedTurnId: z.string().min(1).optional(),
+      submittedMaterialRef: z.string().optional(),
+      submittedReplies: z
+        .record(
+          z.string(),
+          z.object({
+            turnId: z.string().min(1),
+            actionId: z.string().min(1),
+            materialRef: z.string().optional(),
+            clearText: z.boolean(),
+          }),
+        )
+        .optional(),
       replies: z.record(z.string(), z.string()).optional(),
     }),
   ),
@@ -679,18 +691,12 @@ export const UserMessageSubmissionSchema = z
         target_ref: z.string().min(1),
         idempotency_key: z.string().min(1),
         candidate_ref: z.string().min(1).optional(),
-        payload: z
-          .object({
-            submission_id: z.string().min(1),
-            content_edit: ContentEditSchema.optional(),
-            outline_edit: OutlineEditSchema.optional(),
-            profile_edit: ProfileEditSubmissionSchema.optional(),
-            question_ref: z.string().min(1),
-            expected_goal_version: z.number().int().gte(1),
-            text: z.string().min(1).optional(),
-            run_id: z.string().min(1).optional(),
-          })
-          .strict(),
+        // 题内动作只补充所指材料。消息身份、发言和运行由外层提交统一提供。
+        payload: z.object({
+          content_edit: ContentEditSchema.optional(),
+          outline_edit: OutlineEditSchema.optional(),
+          profile_edit: ProfileEditSubmissionSchema.optional(),
+        }),
       })
       .strict()
       .optional(),

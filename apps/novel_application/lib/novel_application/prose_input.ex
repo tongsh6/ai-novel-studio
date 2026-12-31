@@ -26,8 +26,8 @@ defmodule NovelApplication.ProseInput do
     {"retitle_candidate", ~w(candidate_ref candidate_base_hash chapter_title), []}
   ]
 
-  @reuse {"reuse_draft", ["draft_ref"], ["items"]}
-  @draft_modes ~w(create append replace_scope revise_candidate_segments replace_candidate reuse_draft)
+  @reuse {"reuse_draft", ["draft_ref"], []}
+  @draft_modes ~w(create append replace_scope revise_candidate_segments replace_candidate)
   @selection_mode "replace_selection"
   @selection_fields @common_required ++ ~w(body)
   @delivery_required ~w(purpose request_confirmation)
@@ -67,10 +67,19 @@ defmodule NovelApplication.ProseInput do
     do: ProseCreation.target_fields() ++ [{"chapter_seq", ~w(chapter_seq chapter_title)}]
 
   @doc "工具权限已经限定，按窗口进一步收窄。没有可执行操作时不提供普通交稿。"
-  def supply(request, receipts, can_confirm \\ true, drafts \\ [], target \\ nil, review \\ nil)
-  def supply(_, _, _, _, %{"stale" => true}, _), do: []
+  def supply(
+        request,
+        receipts,
+        can_confirm \\ true,
+        drafts \\ [],
+        target \\ nil,
+        review \\ nil,
+        delivered_refs \\ []
+      )
 
-  def supply(request, receipts, can_confirm, drafts, target, review) do
+  def supply(_, _, _, _, %{"stale" => true}, _, _), do: []
+
+  def supply(request, receipts, can_confirm, drafts, target, review, delivered_refs) do
     selected = selected_chapter(target)
     {kinds, chapters} = position_basis(request, receipts, selected)
     prospective = if is_map(target), do: target["chapter_target"]
@@ -92,7 +101,11 @@ defmodule NovelApplication.ProseInput do
         do: Enum.filter(target_fields(), fn {kind, _} -> kind in kinds end),
         else: []
 
-    observations = Observation.current_turn_observations(request)
+    observations =
+      request
+      |> Observation.current_turn_observations()
+      |> Enum.reject(&(&1.content["artifact_ref"] in delivered_refs))
+
     edits = revision_options(observations, selected, review)
 
     edits =
@@ -113,7 +126,7 @@ defmodule NovelApplication.ProseInput do
     if modes == [] and drafts == [] do
       []
     else
-      options = edits ++ draft_options(observations, drafts)
+      options = edits ++ Enum.map(drafts, &option("reuse_draft", %{"draft_ref" => enum([&1])}))
 
       [
         proposal(modes, targets, can_confirm, drafts)
@@ -489,23 +502,110 @@ defmodule NovelApplication.ProseInput do
 
   defp whole_scope_options(_, _, _), do: []
 
-  defp draft_options(observations, drafts) do
-    for ref <- drafts do
-      segments =
-        for obs <- observations,
-            Observation.usable?(obs),
-            obs.content["draft_ref"] == ref,
-            is_list(obs.content["segments"]),
-            segment <- obs.content["segments"],
-            do: segment
+  def revision_template(can_confirm) do
+    %{
+      name: "revise_prose",
+      schema_version: "revise_prose/v1",
+      can_confirm: can_confirm,
+      description: "修改已读的本次内部稿，只提交确实变化的片段。提交交付要求后，先核对合并后的最后一版。",
+      input_schema: object(%{}, [])
+    }
+  end
 
-      fields = %{"draft_ref" => enum([ref])}
+  def supply_revision(spec, request, drafts) do
+    seen =
+      for %{content: %{"draft_ref" => ref, "segments" => parts}} <-
+            Observation.current_turn_observations(request),
+          Map.has_key?(drafts, ref),
+          part <- parts,
+          do: {ref, part["ref"]}
 
-      option(
-        "reuse_draft",
-        if(segments == [], do: fields, else: Map.put(fields, "items", segment_scope(segments)))
-      )
+    if seen == [] do
+      []
+    else
+      refs = seen |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+      drafts = seen |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      fixed = Map.put(revision_fields(refs), "target_ref", enum(drafts))
+      required = ~w(target_ref items used_materials purpose)
+      draft = object(Map.put(fixed, "purpose", enum(["draft"])), required)
+
+      read =
+        Map.merge(fixed, %{
+          "purpose" => enum(["deliver"]),
+          "request_confirmation" => %{"const" => false}
+        })
+
+      variants = [draft, object(read, required ++ ["request_confirmation"])]
+
+      variants =
+        if spec.can_confirm do
+          confirm =
+            Map.merge(read, %{
+              "request_confirmation" => %{"const" => true},
+              "after_answer" => enum(~w(continue finish))
+            })
+
+          variants ++ [object(confirm, required ++ ~w(request_confirmation after_answer))]
+        else
+          variants
+        end
+
+      fields = Enum.reduce(variants, %{}, &Map.merge(&2, &1["properties"]))
+
+      fields =
+        Map.merge(fields, %{
+          "purpose" => enum(~w(draft deliver)),
+          "request_confirmation" => %{"type" => "boolean"}
+        })
+
+      [%{spec | input_schema: Map.put(object(fields, required), "oneOf", variants)}]
     end
+  end
+
+  def review_revision(spec, %{"revision_of" => %{"author_selection" => _}}, _refs) do
+    %{
+      spec
+      | description: "本次只修正作者原选区内的替换文字。区外保持原样。改后复核，沿用原交付要求。",
+        input_schema:
+          object(
+            %{
+              "body" => %{"type" => "string", "description" => "原选区改好后的全部文字。"},
+              "used_materials" => CreativeMaterialBasis.selection_schema()
+            },
+            ~w(body used_materials)
+          )
+    }
+  end
+
+  def review_revision(spec, payload, refs) do
+    scope =
+      if payload["mode"] == "append", do: "这份待交稿新增的段落", else: "这份待交新章"
+
+    %{
+      spec
+      | description: "只改#{scope}中已标明的可改位置。沿用原交稿要求与位置。修改后复核新版。",
+        input_schema: object(revision_fields(refs), ~w(items used_materials))
+    }
+  end
+
+  defp revision_fields(refs) do
+    %{
+      "items" => %{
+        "type" => "array",
+        "minItems" => 1,
+        "items" =>
+          object(
+            %{
+              "ref" => enum(refs),
+              "end_ref" => enum(refs),
+              "operation" => enum(~w(replace_text replace_range)),
+              "body" => %{"type" => "string"}
+            },
+            ~w(ref body)
+          )
+      },
+      "used_materials" => CreativeMaterialBasis.selection_schema()
+    }
   end
 
   # The existing mode branches are the contract, not a parallel capability list.
@@ -520,14 +620,7 @@ defmodule NovelApplication.ProseInput do
         else
           for %{mode: ^mode, fields: fields, form: form} <- options,
               is_nil(form) or form in variant["required"] do
-            update_in(variant["properties"], fn props ->
-              props =
-                if mode == "reuse_draft" and not Map.has_key?(fields, "items"),
-                  do: Map.delete(props, "items"),
-                  else: props
-
-              Map.merge(props, fields)
-            end)
+            update_in(variant["properties"], &Map.merge(&1, fields))
           end
         end
       end)
@@ -597,7 +690,7 @@ defmodule NovelApplication.ProseInput do
     choices =
       Enum.map_join(targets, "、", fn {kind, _} -> "#{kind}（#{Map.fetch!(@locations, kind)}）" end)
 
-    "create 以 target.kind 选择#{choices}，随稿准备所需目录。交完整章不必提供 scene_title；应用准备正文承载位置。"
+    "create 以 target.kind 选择#{choices}，随稿准备所需目录。交完整章不必提供 scene_title，应用准备正文承载位置。请求交稿后先读回并复核实际待交章稿，应用按原要求交付。"
   end
 
   defp help("append", _), do: "append 仅用于已有正文的章末，不用于空章或新章。"
@@ -608,7 +701,10 @@ defmodule NovelApplication.ProseInput do
 
   defp help("replace_segments", _), do: "replace_segments 局部改正式章，只提交 items。"
   defp help("format_only", _), do: "format_only 只提交 line_break_changes，按已读边界保留原文。"
-  defp help("revise_candidate_segments", _), do: "revise_candidate_segments 局部修改已读候选，只提交 items。"
+
+  defp help("revise_candidate_segments", _),
+    do: "revise_candidate_segments 局部修改已读候选，只提交 items。请求交稿时，先准备合成稿，按实际合成结果复核后再交付。"
+
   defp help("replace_candidate", _), do: "replace_candidate 仅用于作者明确要求整稿重写的已读候选。"
 
   defp help("retitle_candidate", _),
@@ -616,8 +712,7 @@ defmodule NovelApplication.ProseInput do
       "retitle_candidate 仅修改已读交付原件所拟建的新章章名，填 chapter_title、原件引用和版本；正文、章位、工作设计及取材原样保留，used_materials 填 []。不传 body 或 target，不用于已经存在的正式章。"
 
   defp help("reuse_draft", _),
-    do:
-      "沿内部稿修改或原样交付，用 reuse_draft + draft_ref。只改已读过的该稿段落时附 items，保留其余全文。沿用原取材，used_materials 只填新增来源，没有填 []。"
+    do: "原样准备交出指定内部稿用 reuse_draft，填写 draft_ref。要改内容先读稿，再用 revise_prose。交付前核对最后一版。"
 
   defp proposal(operations, targets, can_confirm, drafts \\ []) do
     operations = if drafts == [], do: operations, else: operations ++ [@reuse]
@@ -723,7 +818,7 @@ defmodule NovelApplication.ProseInput do
       requires: :prose_target,
       schema_version: "propose_prose/v18",
       description:
-        "按需内部试写或向作者交稿，不直接写入。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，可用 target.kind=chapter_seq 表达明确章序，或按真实相邻位置表达；应用核定位置，不要求读全底层目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
+        "按需内部试写或向作者交稿，不直接写入。交稿请求先准备实际成稿，读完合并稿后提交自检，应用按原要求交付。只用本次列出的操作。先分清拟写章和取材章。目录中已有拟写章，缺底稿就用 read_chapter 读该章，空章也要读。另建新章用 create，可用 target.kind=chapter_seq 表达明确章序，或按真实相邻位置表达；应用核定位置，不要求读全底层目录。不要用追加前章代替写下一章。沿交付稿修改须先 read_delivery。read_chapter 只提供正式正文，不能代替交付原稿。排版用 formatting=true。" <>
           Enum.map_join(operations, fn {mode, _, _} -> help(mode, targets) end) <>
           "跨缺口或非顺序写作，先查 chapters 并用 for_operation=propose_prose 取得前后关系。章号不是身份。" <>
           "写一整章可以先用 prepare_chapter_work 准备可选的章目标与场景设计，再引用其 working_design_ref；没有工作设计也可直接交稿。 " <>

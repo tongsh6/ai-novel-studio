@@ -22,7 +22,7 @@ defmodule NovelApplication.ProseTool do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.{ProseCandidate, ProseCreation, ProseRevision, ProseText}
-  alias NovelPersistence.{CreativeMaterialRepo, WorkDecisionRepo}
+  alias NovelPersistence.{CreativeMaterialRepo, ProseRepository, WorkDecisionRepo}
 
   def prepare(args, context, author_source \\ nil)
 
@@ -37,8 +37,9 @@ defmodule NovelApplication.ProseTool do
          true <- is_binary(args["body"]) || {:error, :outside_review_selection},
          {:ok, entry} <- DraftDiscussion.candidate(context, ref, hash),
          {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         true <- ProseCandidate.version_hash(entry) == hash || {:error, :stale_candidate_base},
-         :ok <- DraftDiscussion.validate_selection(body, range) do
+         true <-
+           NovelDomain.CandidateVersion.prose_hash(entry) == hash ||
+             {:error, :stale_candidate_base} do
       span = ProseRevision.selection(body, range)
 
       item = %{
@@ -66,21 +67,28 @@ defmodule NovelApplication.ProseTool do
     do: {:error, :outside_review_selection}
 
   def prepare(%{"mode" => "reuse_draft"} = args, context, nil) do
+    with :ok <- ProseInput.validate_input(args),
+         {:ok, payload} <- restore_trial(args["draft_ref"], context) do
+      bind_trial_materials(payload, args["used_materials"], context)
+    end
+  end
+
+  def prepare(%{"mode" => "revise_trial", "target_ref" => ref} = args, context, nil) do
     request = context.actual_request
 
-    with :ok <- ProseInput.validate_input(args),
-         {:ok, payload} <- restore_trial(args["draft_ref"], context),
-         {:ok, payload} <- bind_prose_position(payload, request),
-         :ok <- verify_position_context(context.work_id, payload, request),
-         {:ok, body} <- ProseCandidate.revision_body(payload),
-         {:ok, body} <- revise_trial(args, body, request),
-         {:ok, extra} <-
-           CreativeMaterialBasis.bind_used(context.work_id, request, args["used_materials"]),
-         :ok <- CreativeMaterialRepo.verify(context.work_id, extra) do
-      ProseCandidate.build(
-        Map.put(payload, "body", body),
-        Enum.uniq(payload["material_basis"] ++ extra)
-      )
+    with {:ok, payload} <- restore_trial(ref, context),
+         {:ok, body} <- ProseCandidate.revision_body(payload) do
+      hash = ProseCandidate.body_hash(body)
+
+      seen =
+        for %{content: %{"draft_ref" => ^ref, "segments" => segments}} = page <-
+              RequestIR.Observation.current_turn_observations(request),
+            page.status in ["ok", "partial"],
+            RequestIR.Observation.source_version(page) == hash,
+            %{"ref" => part} <- segments,
+            do: part
+
+      revise_trial(payload, args, seen, context)
     end
   end
 
@@ -158,7 +166,7 @@ defmodule NovelApplication.ProseTool do
                "draft_ref" => ref,
                "draft_goal" => goal,
                "summary" =>
-                 "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。用 propose_prose 的 reuse_draft 和该引用可原样交付，或在读后附 items 修改。"
+                 "已内部试写，尚未交稿。可用 read_delivery 的 draft_ref 读这一版。修改用 revise_prose，原样准备交出用 reuse_draft。"
              },
              trial_position(payload, goal, ref)
            )
@@ -204,7 +212,7 @@ defmodule NovelApplication.ProseTool do
     basis =
       Map.take(
         payload,
-        ~w(mode body base_hash material_basis revision_of position_basis working_design chapter_target expected_chapter_seq)
+        ~w(mode body join base_hash material_basis revision_of position_basis working_design chapter_target expected_chapter_seq)
       )
 
     MaterialPage.version({basis, get_in(payload, ["structure", "basis"])})
@@ -222,32 +230,144 @@ defmodule NovelApplication.ProseTool do
     end
   end
 
-  defp revise_trial(%{"items" => _} = args, body, request) do
-    hash = ProseCandidate.body_hash(body)
-    ref = args["draft_ref"]
+  def revise_reviewed(payload, {chapter, refs}, args, context) do
+    positions = ProseRevision.references(chapter)
 
-    seen =
-      for %{content: %{"draft_ref" => ^ref, "segments" => segments}} = page <-
-            RequestIR.Observation.current_turn_observations(request),
-          page.status in ["ok", "partial"],
-          RequestIR.Observation.source_version(page) == hash,
-          %{"ref" => part} <- segments,
-          into: %{},
-          do: {part, RequestIR.Observation.identity(page)}
-
-    case candidate_replacement(
-           %{"mode" => "revise_candidate_segments", "items" => args["items"]},
-           body,
-           seen,
-           nil
-         ) do
-      {:ok, revised, _} -> {:ok, revised}
-      {:error, :candidate_read_required} -> {:error, :trial_read_required}
-      error -> error
+    with {:ok, changes} <- revision_items(args["items"], positions, MapSet.new(refs)),
+         {:ok, revised} <- ProseRevision.apply(chapter, changes),
+         true <- revised != chapter || {:error, :candidate_revision_no_change} do
+      prefix = byte_size(chapter) - byte_size(payload["body"])
+      replacement = binary_part(revised, prefix, byte_size(revised) - prefix)
+      revised_candidate(Map.put(payload, "body", replacement), args["used_materials"], context)
     end
   end
 
-  defp revise_trial(_, body, _), do: {:ok, body}
+  def verify_prepared(work, payload, request) do
+    with :ok <- verify_position_context(work, payload, request),
+         :ok <- verify_revision_source(work, payload["revision_of"], request.run.session_id),
+         do: ProseRepository.confirmation_qualification(work, payload)
+  end
+
+  defp verify_revision_source(
+         work,
+         %{"artifact_ref" => ref, "base_hash" => hash, "source_turn_ref" => turn},
+         session
+       ) do
+    case DraftDiscussion.candidate(%{work_id: work, session_id: session}, ref, hash) do
+      {:ok, %{"pending" => true, "source_turn_ref" => ^turn}} -> :ok
+      _ -> {:error, :stale_candidate_base}
+    end
+  end
+
+  defp verify_revision_source(_, nil, _), do: :ok
+
+  def review_body(
+        work,
+        %{"mode" => "create", "body" => body, "chapter_id" => chapter, "scene_id" => scene} =
+          payload
+      ) do
+    if ("chapter:" <> chapter) in (get_in(payload, ["structure", "created_objects"]) || []) do
+      {:ok, body}
+    else
+      case ReadingProjectionService.chapter_content(chapter, work) do
+        {:ok, %{has_prose: false}} ->
+          {:ok, body}
+
+        {:ok, %{scenes: scenes}} ->
+          if Enum.any?(scenes, &(&1.id == scene and not &1.has_prose)) do
+            parts =
+              Enum.map(scenes, &if(&1.id == scene, do: Map.put(&1, :content, body), else: &1))
+
+            {:ok, ProseText.join(parts)}
+          else
+            {:error, :prose_review_full_chapter_unavailable}
+          end
+
+        _ ->
+          {:error, :prose_review_full_chapter_unavailable}
+      end
+    end
+  end
+
+  def review_body(work, %{"chapter_id" => id, "base_hash" => base} = payload) do
+    case ReadingProjectionService.chapter_content(id, work) do
+      {:ok, %{base_hash: ^base, has_prose: true} = before} ->
+        review_revision(before, payload)
+
+      _ ->
+        {:error, :prose_review_full_chapter_unavailable}
+    end
+  end
+
+  def review_body(_, _), do: {:error, :prose_review_full_chapter_unavailable}
+
+  defp review_revision(before, %{"mode" => "append"} = payload),
+    do: {:ok, ProseRevision.preview(before, ProseRevision.append(before, payload))}
+
+  defp review_revision(before, %{"mode" => "replace_segments", "items" => items}) do
+    with {:ok, documents} <- ProseRevision.apply(before, items),
+         do: {:ok, ProseRevision.preview(before, documents)}
+  end
+
+  defp review_revision(_, %{"mode" => "replace_scope", "body" => body}), do: {:ok, body}
+
+  defp review_revision(_, %{"mode" => "format_only", "formatting_preview" => preview}),
+    do: {:ok, preview}
+
+  defp bind_trial_materials(payload, sources, context) do
+    with {:ok, payload} <- bind_prose_position(payload, context.actual_request),
+         {:ok, candidate} <- revised_candidate(payload, sources, context),
+         :ok <- verify_prepared(context.work_id, candidate, context.actual_request) do
+      {:ok, candidate}
+    end
+  end
+
+  defp revised_candidate(payload, sources, context) do
+    with {:ok, extra} <-
+           CreativeMaterialBasis.bind_used(context.work_id, context.actual_request, sources),
+         do: ProseCandidate.build(payload, Enum.uniq(payload["material_basis"] ++ extra))
+  end
+
+  defp revise_trial(payload, %{"items" => items, "used_materials" => sources}, seen, context) do
+    with {:ok, body} <- ProseCandidate.revision_body(payload),
+         {:ok, changes} <- revision_items(items, ProseRevision.references(body), MapSet.new(seen)),
+         {:ok, revised} <- ProseRevision.apply(body, changes),
+         true <- revised != body || {:error, :candidate_revision_no_change} do
+      bind_trial_materials(Map.put(payload, "body", revised), sources, context)
+    end
+  end
+
+  defp revision_items(items, positions, seen) do
+    Enum.reduce_while(items, {:ok, []}, fn item, {:ok, changes} ->
+      start = Enum.find_index(positions, &(&1 == item["ref"]))
+      finish = Enum.find_index(positions, &(&1 == (item["end_ref"] || item["ref"])))
+
+      if is_integer(start) and is_integer(finish) and start <= finish do
+        refs = Enum.slice(positions, start..finish)
+
+        if Enum.all?(refs, &MapSet.member?(seen, &1)) do
+          operation =
+            item["operation"] || if(item["end_ref"], do: "replace_range", else: "replace_text")
+
+          change = %{
+            "operation" => operation,
+            "target_segment_refs" => refs,
+            "body" => item["body"]
+          }
+
+          {:cont, {:ok, [change | changes]}}
+        else
+          {:halt, {:error, :trial_read_required}}
+        end
+      else
+        {:halt, {:error, :trial_read_required}}
+      end
+    end)
+    |> case do
+      {:ok, changes} -> {:ok, Enum.reverse(changes)}
+      error -> error
+    end
+  end
 
   def read_candidate(%{"draft_ref" => ref} = args, call_id, context) do
     with true <-
@@ -275,7 +395,7 @@ defmodule NovelApplication.ProseTool do
              "material_kind" => "internal_prose_page",
              "draft_ref" => ref,
              "summary" =>
-               "本次内部稿，尚未交付。只用 reuse_draft 沿这份稿子修改或交付。" <>
+               "本次内部稿，尚未交付。修改用 revise_prose，原样准备交出用 reuse_draft。" <>
                  if(args["view"] == "ending", do: "这里只是实际末尾，不算读全。", else: "")
            })
        })}
@@ -320,13 +440,13 @@ defmodule NovelApplication.ProseTool do
 
     with %{"candidate_ref" => ^ref, "version" => hash, "selection" => %{} = range} <- review,
          {:ok, body} <- ProseCandidate.revision_body(entry["payload"]),
-         true <- ProseCandidate.version_hash(entry) == hash,
-         :ok <- DraftDiscussion.validate_selection(body, range),
-         {:ok, page} <- ProseRevision.page(range["selected_text"], offset) do
+         true <- NovelDomain.CandidateVersion.prose_hash(entry) == hash,
+         {:ok, selected, _} <- DraftDiscussion.selected_text(body, range),
+         {:ok, page} <- ProseRevision.page(selected, offset) do
       span = ProseRevision.selection(body, range)
 
       version =
-        MaterialPage.version({hash, Map.take(range, ~w(start_byte end_byte selected_text))})
+        MaterialPage.version({ref, hash, Map.take(range, ~w(start_byte end_byte))})
 
       text = Enum.map_join(page.segments, & &1.text)
 
@@ -455,7 +575,7 @@ defmodule NovelApplication.ProseTool do
              {:error, :candidate_revision_unavailable},
          payload = entry["payload"],
          {:ok, original} <- ProseCandidate.revision_body(payload),
-         hash = ProseCandidate.version_hash(entry),
+         hash = NovelDomain.CandidateVersion.prose_hash(entry),
          true <- hash == args["candidate_base_hash"] || {:error, :stale_candidate_base},
          seen = supplied_candidate_refs(request, entry, hash, args["mode"]),
          true <-
@@ -896,7 +1016,8 @@ defmodule NovelApplication.ProseTool do
         {:error, :prose_read_required}
 
       true ->
-        {:ok, %{"body" => args["body"], "observation_refs" => read_refs(seen, required)}}
+        plan = %{"body" => args["body"], "observation_refs" => read_refs(seen, required)}
+        {:ok, if(mode == "append", do: Map.put(plan, "join", "paragraph"), else: plan)}
     end
   end
 

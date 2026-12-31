@@ -39,10 +39,9 @@ defmodule NovelApplication.AuthorContentToolTest do
     {source, selected}
   end
 
-  defp args(type, fields, payload \\ %{}, ref \\ @ref) do
+  defp args(type, fields, payload \\ %{}) do
     %{
       "artifact_type" => type,
-      "author_content_source_ref" => ref,
       "source_fields" => fields,
       "payload" => payload
     }
@@ -63,13 +62,7 @@ defmodule NovelApplication.AuthorContentToolTest do
       )
 
     assert {:ok, payload, proof} =
-             AuthorContentTool.materialize(
-               input,
-               %{ref: @ref, text: text},
-               text,
-               "work",
-               "session"
-             )
+             AuthorContentTool.materialize(input, %{ref: @ref, text: text}, "work", "session")
 
     assert payload == %{
              "name" => "阿禾",
@@ -84,26 +77,15 @@ defmodule NovelApplication.AuthorContentToolTest do
   test "概况标签是原样的一段文字，只有设定标签才是多项选择" do
     tags = "奇幻、  江湖 / 奇幻"
     text = "把这些标签原样登记：" <> tags
+    source = %{ref: @ref, text: text}
     profile = args("work_profile", %{"tags" => %{"quote" => tags}})
     array = put_in(profile, ["source_fields", "tags"], [%{"quote" => tags}])
 
     assert {:error, :invalid_author_selection} =
-             AuthorContentTool.materialize(
-               array,
-               %{ref: @ref, text: text},
-               text,
-               "work",
-               "session"
-             )
+             AuthorContentTool.materialize(array, source, "work", "session")
 
     assert {:ok, %{"tags" => ^tags} = payload, proof} =
-             AuthorContentTool.materialize(
-               profile,
-               %{ref: @ref, text: text},
-               text,
-               "work",
-               "session"
-             )
+             AuthorContentTool.materialize(profile, source, "work", "session")
 
     assert :ok = AuthorLiteral.verify(payload, text, proof)
     assert {:ok, %{tags: ^tags}} = NovelDomain.WorkProfile.changes(payload, :author)
@@ -114,19 +96,12 @@ defmodule NovelApplication.AuthorContentToolTest do
       })
 
     assert {:ok, %{"tags" => ["江湖"]}, _} =
-             AuthorContentTool.materialize(
-               setting,
-               %{ref: @ref, text: text},
-               text,
-               "work",
-               "session"
-             )
+             AuthorContentTool.materialize(setting, source, "work", "session")
 
     assert {:error, :invalid_author_selection} =
              AuthorContentTool.materialize(
                put_in(setting, ["source_fields", "tags"], %{"quote" => tags}),
-               %{ref: @ref, text: text},
-               text,
+               source,
                "work",
                "session"
              )
@@ -137,13 +112,7 @@ defmodule NovelApplication.AuthorContentToolTest do
     input = args("work_profile", %{"planned_volumes" => %{"quote" => "3"}}, %{})
 
     assert {:ok, payload, proof} =
-             AuthorContentTool.materialize(
-               input,
-               %{ref: @ref, text: text},
-               text,
-               "work",
-               "session"
-             )
+             AuthorContentTool.materialize(input, %{ref: @ref, text: text}, "work", "session")
 
     assert payload == %{"planned_volumes" => "3"}
     assert :ok = AuthorLiteral.verify(payload, text, proof)
@@ -206,8 +175,13 @@ defmodule NovelApplication.AuthorContentToolTest do
              VerbatimSource.selector(source, %{"quote" => "灯灯"}, false)
 
     assert %{matches: matches, truncated: false} = VerbatimSource.matches("S1", text, "灯灯")
-    assert map_size(matches) == 2
     assert Map.values(matches) |> Enum.map(& &1.range) |> Enum.sort() == [[3, 9], [6, 12]]
+
+    assert {:ok, "灯灯", %{"start_byte" => 6, "end_byte" => 12}} =
+             AuthorSelection.excerpt(text, %{"quote" => "灯灯", "occurrence" => 2})
+
+    assert {:error, :invalid_author_selection} =
+             AuthorSelection.excerpt(text, %{"quote" => "灯灯", "occurrence" => 3})
 
     for {ref, _match} <- matches do
       assert {:error, :invalid_author_selection} =
@@ -248,7 +222,7 @@ defmodule NovelApplication.AuthorContentToolTest do
         })
 
       assert {:ok, payload, proof} =
-               AuthorContentTool.materialize(input, source, text, "work", "session")
+               AuthorContentTool.materialize(input, source, "work", "session")
 
       assert payload["body"] == expected
       assert :ok = AuthorLiteral.verify(payload, text, proof)
@@ -258,32 +232,6 @@ defmodule NovelApplication.AuthorContentToolTest do
 
       assert {:error, :author_source_changed} = AuthorLiteral.verify(payload, text <> "x", proof)
     end
-
-    assert {:error, :author_source_changed} =
-             AuthorContentTool.materialize(
-               args("world_setting", %{"content" => %{"whole" => true}}),
-               source,
-               "model replacement",
-               "work",
-               "session"
-             )
-  end
-
-  test "同一引文出现多次可指定出现次序，重叠字节也保持准确" do
-    text = "灯影。灯灯灯。"
-
-    choose = fn n ->
-      AuthorLiteral.materialize(
-        "world_setting",
-        %{},
-        %{"content" => %{"quote" => "灯灯", "occurrence" => n}},
-        text
-      )
-    end
-
-    assert {:ok, %{"content" => "灯灯"}, [%{"start_byte" => 12, "end_byte" => 18}]} = choose.(2)
-    assert {:error, :invalid_author_selection} = choose.(3)
-    assert {:error, :invalid_author_selection} = choose.(0)
   end
 
   test "a free generated body, wrong author source and ambiguous or invalid byte selection cannot register" do
@@ -330,7 +278,6 @@ defmodule NovelApplication.AuthorContentToolTest do
              AuthorContentTool.materialize(
                args("world_setting", %{"content" => %{"whole" => true}}),
                source,
-               text,
                "work",
                "session"
              )
@@ -386,10 +333,10 @@ defmodule NovelApplication.AuthorContentToolTest do
       |> Map.update!("payload", &Map.delete(&1, "replacement"))
 
     assert {:error, :invalid_author_registration_fields} =
-             AuthorContentTool.materialize(misplaced, source, text, "work", "session")
+             AuthorContentTool.materialize(misplaced, source, "work", "session")
 
     assert {:ok, payload, proof} =
-             AuthorContentTool.materialize(input, source, text, "work", "session")
+             AuthorContentTool.materialize(input, source, "work", "session")
 
     assert payload["content"] == "钟响  两声。"
     assert payload["replacement"] == target
@@ -406,7 +353,7 @@ defmodule NovelApplication.AuthorContentToolTest do
       args("character_seed", %{"summary" => %{"quote" => "热心  掌柜。"}}, %{"revision" => target})
 
     assert {:ok, payload, proof} =
-             AuthorContentTool.materialize(input, source, text, "work", "session")
+             AuthorContentTool.materialize(input, source, "work", "session")
 
     assert payload == %{"summary" => "热心  掌柜。", "revision" => target}
     assert :ok = AuthorLiteral.verify(payload, text, proof)
@@ -518,10 +465,9 @@ defmodule NovelApplication.AuthorContentToolTest do
     {_, partial} = request([author("登记先前原文") | Enum.take(exchanges, 2)])
     assert {:error, :author_source_required} = AuthorInput.supplied_author_source(partial, ref)
     {_, complete} = request([author("登记先前原文") | exchanges])
-    assert {:ok, %{ref: ^ref, text: ^text}} = AuthorInput.supplied_author_source(complete, ref)
-    assert Map.has_key?(AuthorInput.supplied_sources(complete), @ref)
-    assert AuthorInput.supplied_sources(complete)[ref] == %{ref: ref, text: text}
-    refute Map.has_key?(AuthorInput.supplied_sources(partial), ref)
+
+    assert %{@ref => _, ^ref => %{text: ^text, origin: ^locator}} =
+             AuthorInput.supplied_sources(complete)
 
     {_, quoted} =
       request([
@@ -532,6 +478,5 @@ defmodule NovelApplication.AuthorContentToolTest do
       ])
 
     assert {:error, :author_source_required} = AuthorInput.supplied_author_source(quoted, ref)
-    refute Map.has_key?(AuthorInput.supplied_sources(quoted), ref)
   end
 end

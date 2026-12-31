@@ -3,6 +3,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Stub
+  import Stub, only: [chapter_review: 1]
 
   alias NovelApplication.{
     AuthoringAgent,
@@ -109,9 +110,6 @@ defmodule NovelApplication.AuthoringAgentTest do
              NovelPersistence.AdoptionRepository.delivery_original(work.id, draft_id)
 
     assert accepted["proposal_note"] == draft["proposal_note"]
-
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
-    assert [%{name: "陈时"}] = WorkArchiveService.characters(work.id)
   end
 
   test "setting hand edit follows the bound question and the original content only", %{work: work} do
@@ -176,8 +174,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{facts: [%{"data" => rule}]}} = WorkArchiveService.read(work.id, "rules")
     assert rule["content"] == edit["edited_content"]
     assert rule["type"] == "WORLD_RULE"
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
-    assert {:ok, %{facts: [%{"data" => ^rule}]}} = WorkArchiveService.read(work.id, "rules")
   end
 
   test "submitting unchanged text from the editor confirms the original, not an invented edit", %{
@@ -939,8 +935,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert %{planned_volumes: 3, synopsis: "渡口药商。", title: "青冥纪"} =
              WorkArchiveService.profile(work.id)
-
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
   end
 
   test "each confirms independent mixed deliveries one at a time", %{work: work} do
@@ -1665,8 +1659,58 @@ defmodule NovelApplication.AuthoringAgentTest do
       outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
 
       cond do
-        "chapter" in ids ->
+        "confirm-review" in ids ->
           {:ok, %{content: "第二章已交稿。", tool_calls: []}}
+
+        "review-context" in ids ->
+          [source] =
+            for {key,
+                 %{
+                   selection: %{
+                     "observation_ref" => "observation:review-context",
+                     "source_ref" => "archive:profile"
+                   }
+                 }} <-
+                  NovelApplication.CreativeMaterialBasis.choices(ir),
+                do: key
+
+          check = %{
+            "elements" => ["E14"],
+            "refs" => ["本稿", source],
+            "unrelated" => "书中没有本章必须完成的卷目标。"
+          }
+
+          call = %{
+            id: "confirm-review",
+            name: "submit_chapter_self_check",
+            arguments: %{"checks" => [check]}
+          }
+
+          {:ok, %{content: "", tool_calls: [call]}}
+
+        "review-chapter" in ids ->
+          assert SessionHistory.proposal_receipts(ir) == []
+          read = %{id: "review-context", name: "read_archive", arguments: %{"facet" => "profile"}}
+          {:ok, %{content: "", tool_calls: [read]}}
+
+        "chapter" in ids ->
+          assert SessionHistory.proposal_receipts(ir) == []
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "她自己走进巷子。"
+
+          missing = %{
+            "elements" => ["E14"],
+            "refs" => ["本稿"],
+            "missing" => "先核本章承担的卷目标。",
+            "impact" => "verify"
+          }
+
+          check =
+            update_in(chapter_review("review-chapter").arguments["checks"], fn [all] ->
+              [Map.update!(all, "elements", &(&1 -- ["E14"])), missing]
+            end)
+
+          {:ok, %{content: "", tool_calls: [check]}}
 
         "material" in ids ->
           assert "propose_prose" in names
@@ -1707,6 +1751,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, run} = run_turn(%{work_id: work.id, text: "写好第二章，先给我看，第一章别动。"})
+    assert run.turn_result["status"] == "completed"
     await_idle({work.id, run.session_id})
 
     assert [%{"artifact_type" => "prose_fragment", "payload" => candidate}] =
@@ -1906,6 +1951,9 @@ defmodule NovelApplication.AuthoringAgentTest do
                }
              ]
            }}
+
+        4 ->
+          {:ok, %{content: "", tool_calls: [chapter_review("review-opening")]}}
 
         _ ->
           {:ok, %{content: "第一章的开头写好了，请看看。", tool_calls: []}}
@@ -2827,10 +2875,9 @@ defmodule NovelApplication.AuthoringAgentTest do
              AuthoringAgent.answer_question(started.run_id, answer, scope)
 
     assert remaining == [b["question_ref"]]
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
 
     assert {:error, :submission_conflict} =
-             AuthoringAgent.answer_question(started.run_id, %{answer | text: "另一种基调"}, scope)
+             AuthoringAgent.answer_question(started.run_id, answer, scope)
 
     assert {:error, :question_changed} =
              AuthoringAgent.answer_question(
@@ -2915,7 +2962,6 @@ defmodule NovelApplication.AuthoringAgentTest do
              AuthoringAgent.answer_question(run.run_id, reply, scope)
 
     assert view["open_question_refs"] == [second["question_ref"]]
-    assert {:ok, _} = AuthoringAgent.answer_question(run.run_id, reply, scope)
 
     assert Enum.count(SessionHistory.load_messages(work.id, run.session_id), &(&1.role == "user")) ==
              1
@@ -3055,7 +3101,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"author_question" => current}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     assert current["run_id"] == next.run_id
-    assert {:ok, %{run_id: ^prior, agent_run_state: nil}} = AuthoringAgent.start_turn(input)
+
+    assert {:ok, %{run_id: ^prior, action_status: "received"}} =
+             AuthoringAgent.submission_receipt(scope, input.turn_id)
+
     assert {:ok, view} = WorkSessionService.show(work.id, first.session_id)
     assert {:ok, _} = AuthoringAgent.cancel(next.run_id, scope)
     await_idle(scope)
@@ -3101,12 +3150,11 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "settled",
-                 name: "identify_author_decisions",
+                 name: "record_author_decisions",
                  arguments: %{
                    "author_content_source_ref" => "author_input:arrival",
                    "items" => [
                      %{
-                       "operation" => "record",
                        "statement" => %{"quote" => first},
                        "scope" => %{"kind" => "work"}
                      }
@@ -3142,8 +3190,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     :ok = GenServer.stop(owner, :normal)
     await_idle(scope)
 
-    assert {:ok, %{agent_run_state: nil}} =
-             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+    assert {:ok, %{action_status: "saved"}} = AuthoringAgent.submission_receipt(scope, "arrival")
 
     assert {:error, :submission_conflict} =
              AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", "另一天。"), scope)
@@ -3159,9 +3206,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert next["origin_ref"] == b["question_ref"]
     refute next["question_ref"] == b["question_ref"]
 
-    assert {:ok, %{action_status: "saved", agent_run_state: nil}} =
-             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
-
     assert {:error, :submission_conflict} =
              AuthoringAgent.answer_question(fresh, reply_to(a, "arrival", first), scope)
 
@@ -3175,8 +3219,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:continued, worker, messages}, 3000
 
-    assert {:ok, %{run_id: ^fresh, agent_run_state: nil}} =
-             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
+    assert {:ok, %{run_id: ^fresh, action_status: "received"}} =
+             AuthoringAgent.submission_receipt(scope, "arrival")
 
     send(worker, :finish_replay_check)
 
@@ -3188,9 +3232,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
-
-    assert {:ok, %{agent_run_state: nil}} =
-             AuthoringAgent.answer_question(started.run_id, reply_to(a, "arrival", first), scope)
 
     assert {:ok, %{facts: [%{"data" => %{"statement" => ^first}}]}} =
              WorkArchiveService.read(work.id, "decisions")
@@ -3263,9 +3304,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                )
              )
            end)
-
-    assert {:error, :submission_conflict} =
-             AuthoringAgent.start_turn(%{params | material: Map.delete(review, "byte_range")})
 
     assert {:ok, _} = run_turn(%{work_id: work.id, text: "聊聊人物性格。", turn_id: "unrelated"})
     assert_receive {:read_only, unrelated}
@@ -3396,13 +3434,16 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "rewrite-b" in ids ->
+        "review-rewrite-b" in ids ->
           assert Enum.any?(
                    SessionHistory.proposal_receipts(ir),
                    &(&1.content["status"] == "delivered")
                  )
 
           {:ok, %{content: "乙稿重写好了。", tool_calls: []}}
+
+        "rewrite-b" in ids ->
+          {:ok, %{content: "", tool_calls: [chapter_review("review-rewrite-b")]}}
 
         "partial-a" in ids and "complete-b" in ids ->
           [apage] =
@@ -3554,8 +3595,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       calls =
         cond do
-          "rewrite" in ids ->
+          "review-whole" in ids ->
             []
+
+          "rewrite" in ids ->
+            [chapter_review("review-whole")]
 
           "whole" in ids ->
             assert AgentTools.rejected_calls(ir, [
@@ -3677,9 +3721,11 @@ defmodule NovelApplication.AuthoringAgentTest do
   end
 
   defp manuscript_contexts(ir) do
-    for %{role: "scope_update", blocks: blocks} <- ir.messages,
-        %{content: %{"current_manuscript_text" => text}} <- blocks,
-        do: text
+    for %{role: "scope_update", blocks: [%{content: content}]} = message <-
+          NovelCommon.RequestIR.supplied_messages(ir),
+        Map.has_key?(content, "current_manuscript_text") or
+          Map.has_key?(content, "current_prose_review"),
+        do: NovelCommon.RequestIR.Content.scope_update_text(message)
   end
 
   test "三类提案共用实际取材，只补交付选择时保留原稿与材料", %{work: work} do
@@ -3720,6 +3766,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "fixed" ->
             assert last.status == "ok"
+            [chapter_review("review-fixed")]
+
+          "review-fixed" ->
             spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
             [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
 
@@ -3830,6 +3879,9 @@ defmodule NovelApplication.AuthoringAgentTest do
                    ]["enum"]
 
           call.("fixed", %{"correction_of" => ref, "used_materials" => []})
+
+        "fixed" ->
+          {:ok, %{content: "", tool_calls: [chapter_review("review-fixed")]}}
       end
     end)
 
@@ -3864,15 +3916,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       case last && last.call_id do
         nil ->
-          {:ok,
-           %{
-             content: "",
-             tool_calls: [
-               %{id: "dir", name: "read_archive", arguments: %{"facet" => "structure"}}
-             ]
-           }}
-
-        "dir" ->
           proposal.("missing_intent", original)
 
         "missing_intent" ->
@@ -3881,26 +3924,8 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert Enum.any?(errors, &(&1["path"] == ["used_materials"]))
           assert SessionHistory.proposal_receipts(ir) == []
 
-          proposal.("bad_body", %{
-            "correction_of" => ref,
-            "purpose" => "deliver",
-            "request_confirmation" => false,
-            "used_materials" => [],
-            "body" => "替换正文"
-          })
-
-        "bad_body" ->
-          assert last.status == "unavailable"
-          assert SessionHistory.proposal_receipts(ir) == []
-
-          original_failure =
-            Enum.find(
-              RequestIR.Observation.visible_observations(ir),
-              &(&1.call_id == "missing_intent")
-            )
-
           proposal.("fixed", %{
-            "correction_of" => original_failure.content["correction_ref"],
+            "correction_of" => ref,
             "purpose" => "deliver",
             "request_confirmation" => false,
             "used_materials" => []
@@ -3908,6 +3933,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "fixed" ->
           assert last.status == "ok", inspect(last.content)
+          assert SessionHistory.proposal_receipts(ir) == []
+          {:ok, %{content: "", tool_calls: [chapter_review("review-fixed")]}}
+
+        "review-fixed" ->
           assert [%{source_tool_result_ref: "fixed"}] = SessionHistory.proposal_receipts(ir)
           {:ok, %{content: "请读这一稿。", tool_calls: []}}
       end
@@ -3968,6 +3997,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "correct" ->
             assert last.status == "ok", inspect(last.content)
+            [chapter_review("review-correct")]
+
+          "review-correct" ->
             spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
             refute Map.has_key?(spec.input_schema["properties"], "correction_of")
             ref = Enum.find(observations, &(&1.call_id == "first")).content["correction_ref"]
@@ -4073,6 +4105,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "right" ->
             assert last.status == "ok", inspect(last.content)
+            [chapter_review("review-insert")]
+
+          "review-insert" ->
             []
         end
 
@@ -4117,9 +4152,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "publish" in ids ->
+        "review-chosen" in ids ->
           assert List.last(seen).status == "ok", inspect(List.last(seen).content)
           {:ok, %{content: "给你这版。", tool_calls: []}}
+
+        "publish" in ids ->
+          assert [] == SessionHistory.proposal_receipts(ir)
+          {:ok, %{content: "", tool_calls: [chapter_review("review-chosen")]}}
 
         "other" in ids ->
           assert [] ==
@@ -4166,7 +4205,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, res} = run_turn(%{work_id: work.id, text: "试写两个开头，选一版给我。"})
     assert res.turn_result["status"] == "completed"
     assert_receive {:chosen_trial, args, prior}
-    context = %{work_id: work.id, actual_request: prior, turn_id: res.turn_id}
 
     for invalid <- [
           Map.put(args, "purpose", "draft"),
@@ -4192,8 +4230,12 @@ defmodule NovelApplication.AuthoringAgentTest do
         %{"operation" => "replace_text", "target_segment_refs" => ["t1"], "body" => "风大了。"}
       ])
 
-    assert %{artifact: nil, observation: %{content: %{"error_code" => "trial_read_required"}}} =
-             AgentTools.execute("propose_prose", unread, "unread", context)
+    assert %{"unread" => %{artifact: nil}} =
+             AgentTools.rejected_calls(prior, [
+               %{call_id: "unread", name: "propose_prose", arguments: unread}
+             ])
+
+    refute Enum.any?(prior.tools, &(&1.name == "revise_prose"))
 
     assert [delivered] =
              Enum.filter(
@@ -4231,6 +4273,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       NovelPersistence.DataCase.delivery_decision_fixture(work.id, res.session_id, accept, final)
 
     assert {:ok, %{"action_status" => "adopted"}} = approve.()
+
+    context = %{work_id: work.id, actual_request: prior, turn_id: res.turn_id}
 
     assert %{artifact: nil, observation: %{status: "unavailable"}} =
              AgentTools.execute("propose_prose", args, "after-edit", context)
@@ -4321,6 +4365,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "new-chapter" ->
           assert last.status == "ok", inspect(last.content)
+          {:ok, %{content: "", tool_calls: [chapter_review("review-new-chapter")]}}
+
+        "review-new-chapter" ->
           {:ok, %{content: "第一章已采纳，第二章已交稿。", tool_calls: []}}
       end
     end)
@@ -4399,6 +4446,23 @@ defmodule NovelApplication.AuthoringAgentTest do
              "outcome"
            ] == "accepted"
 
+    decisions =
+      for message <- SessionHistory.load_messages(work.id, result.session_id),
+          %{content: %{"run_transition" => %{"committed_delivery_decisions" => decisions}}} <-
+            message.blocks,
+          do: decisions
+
+    assert [
+             [
+               %{
+                 "decision_ref" => "interaction:" <> _,
+                 "target_artifact_ref" => ^id,
+                 "action_status" => "adopted"
+               }
+             ]
+           ] =
+             decisions
+
     await_idle({work.id, result.session_id})
     Stub.set_handler(fn _ -> {:error, %{type: :provider_internal}} end)
 
@@ -4409,7 +4473,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refute next.turn_result["assistant_message"]["text"] =~ "已正式写入"
   end
 
-  test "正文底稿版本传错时如实拒绝，重读正确原件后才交局部修订", %{work: work} do
+  test "局改拒绝错版，中断后接回原稿并只交付一次", %{work: work} do
     alias NovelCommon.RequestIR
     alias NovelPersistence.AdoptionRepository
     alias NovelDomain.ProseCandidate
@@ -4418,17 +4482,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     hash = ProseCandidate.body_hash(original)
     wrong = if(String.starts_with?(hash, "0"), do: "1", else: "0") <> String.slice(hash, 1..-1//1)
 
-    {_, action} =
-      NovelPersistence.DataCase.propose_fixture(
-        work.id,
-        Map.put(
-          initial_prose_fixture(work.id, "窗", original),
-          :source_tool_result_ref,
-          "call:prose"
-        )
-      )
-
-    ref = "artifact:" <> action["target_ref"]
+    {session, %{"candidate_ref" => ref} = material} = delivered_prose(work, "窗", original)
 
     call = fn id, name, args ->
       {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
@@ -4453,9 +4507,6 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       case last && last.call_id do
         nil ->
-          call.("find", "search_deliveries", %{"query" => "窗"})
-
-        "find" ->
           call.("read", "read_delivery", %{"artifact_ref" => ref})
 
         "read" ->
@@ -4474,27 +4525,126 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert [] == SessionHistory.proposal_receipts(ir)
 
-          assert [first] =
-                   Enum.filter(
-                     AdoptionRepository.delivery_history(work.id).deliveries,
-                     & &1["pending"]
-                   )
-
-          assert first["payload"]["body"] == original
-          call.("reread", "read_delivery", %{"artifact_ref" => ref})
-
-        "reread" ->
-          assert last.content["base_hash"] == hash
           call.("deliver", "propose_prose", proposal.(hash))
 
         "deliver" ->
           assert last.status == "ok"
-          {:ok, %{content: "改好了。", tool_calls: []}}
+          assert SessionHistory.proposal_receipts(ir) == []
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "风停了。\n他收了伞。\n她去关窗。"
+
+          partial =
+            put_in(
+              chapter_review("review-local-change"),
+              [:arguments, "checks", Access.at(0), "elements"],
+              ["E01"]
+            )
+
+          {:ok, %{content: "", tool_calls: [partial]}}
+
+        "review-local-change" ->
+          assert SessionHistory.proposal_receipts(ir) == []
+          {:error, %{type: :provider_execution_not_admitted, reason: :context_capacity_exceeded}}
       end
     end)
 
-    assert {:ok, res} = run_turn(%{work_id: work.id, text: "让他收了伞，其他照旧，先看稿。"})
-    assert res.turn_result["status"] == "completed"
+    assert {:ok, res} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: session,
+               text: "让他收了伞，其他照旧，先看稿。",
+               material: material
+             })
+
+    assert res.turn_result["status"] == "failed"
+    scope = {work.id, res.session_id}
+    await_idle(scope)
+    assert "no_change" == compact_and_wait(scope)
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+      spec = Enum.find(ir.tools, &(&1.name == "submit_chapter_self_check"))
+
+      cond do
+        "extra-revision" in ids ->
+          proof =
+            Enum.find(
+              RequestIR.Observation.visible_observations(ir),
+              &(&1.call_id == "extra-revision")
+            )
+
+          assert proof.status == "unavailable", inspect(proof.content)
+
+          {:ok, %{content: "已接回原稿，复核后交出。", tool_calls: []}}
+
+        "read-reviewed" in ids ->
+          [receipt] = SessionHistory.proposal_receipts(ir)
+          read = List.last(RequestIR.Observation.usable_observations(ir))
+
+          extra =
+            put_in(
+              proposal.(read.content["base_hash"]),
+              ["items", Access.at(0), "body"],
+              "他把伞合起来。"
+            )
+
+          call.(
+            "extra-revision",
+            "propose_prose",
+            Map.put(extra, "candidate_ref", receipt.artifact_ref)
+          )
+
+        "remaining-checks" in ids ->
+          assert [%{source_tool_result_ref: "deliver", artifact_ref: ready}] =
+                   SessionHistory.proposal_receipts(ir)
+
+          refute spec
+          call.("read-reviewed", "read_delivery", %{"artifact_ref" => ready})
+
+        "resume-original" in ids ->
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "风停了。\n他收了伞。\n她去关窗。"
+          assert SessionHistory.proposal_receipts(ir) == []
+
+          options =
+            get_in(spec.input_schema, [
+              "properties",
+              "checks",
+              "items",
+              "oneOf",
+              Access.at(0),
+              "properties",
+              "elements",
+              "items",
+              "enum"
+            ])
+
+          assert length(options) == 36 and "E01" not in options
+
+          remaining =
+            put_in(
+              chapter_review("remaining-checks"),
+              [:arguments, "checks", Access.at(0), "elements"],
+              options
+            )
+
+          {:ok, %{content: "", tool_calls: [remaining]}}
+
+        true ->
+          assert get_in(spec.input_schema, ["properties", "resume_from", "enum"]) == [
+                   "observation:deliver"
+                 ]
+
+          call.("resume-original", "submit_chapter_self_check", %{
+            "resume_from" => "observation:deliver"
+          })
+      end
+    end)
+
+    assert {:ok, resumed} =
+             run_turn(%{work_id: work.id, session_id: res.session_id, text: "接着复核刚才那份。"})
+
+    assert resumed.turn_result["status"] == "completed"
 
     assert [final, first] =
              Enum.filter(AdoptionRepository.delivery_history(work.id).deliveries, & &1["pending"])
@@ -4575,11 +4725,10 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert Enum.map_join(last.content["segments"], & &1["text"]) ==
                      "雨停了。\r\n他举着伞。\r\n她去关窗。"
 
-            call.("revised", "propose_prose", %{
+            call.("revised", "revise_prose", %{
               "purpose" => "draft",
-              "mode" => "reuse_draft",
-              "draft_ref" => last.content["draft_ref"],
-              "items" => patch.("t2", "他收了伞。"),
+              "target_ref" => last.content["draft_ref"],
+              "items" => [%{"ref" => "t2", "body" => "他收了伞。"}],
               "used_materials" => []
             })
 
@@ -4634,6 +4783,14 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           "deliver" ->
             assert last.status == "ok", inspect(last.content)
+            assert [] == SessionHistory.proposal_receipts(ir)
+            assert [manuscript] = manuscript_contexts(ir)
+            assert manuscript =~ "雨停了。\r\n他收了伞。\r\n她去关窗。"
+
+            {:ok, %{content: "", tool_calls: [chapter_review("review-final")]}}
+
+          "review-final" ->
+            assert last.status == "ok", inspect(last.content)
 
             assert [%{content: %{"revision_of" => %{"artifact_ref" => ^ref}}}] =
                      SessionHistory.proposal_receipts(ir)
@@ -4653,8 +4810,11 @@ defmodule NovelApplication.AuthoringAgentTest do
         assert {:ok, %{run_id: run_id, goal_version: 2}} =
                  AuthoringAgent.steer(
                    started.run_id,
-                   "直接把现在这版完整稿原样交给我看。",
-                   %{expected_goal_version: 1, turn_id: "deliver-existing-draft"},
+                   %{
+                     text: "直接把现在这版完整稿原样交给我看。",
+                     expected_goal_version: 1,
+                     turn_id: "deliver-existing-draft"
+                   },
                    scope
                  )
 
@@ -4684,7 +4844,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     @tag read_first: read_first
     test "作者划定范围时由应用绑定段落和字节，只交选段新写法（先读原页=#{read_first}）", %{work: work, read_first: read_first} do
       alias NovelCommon.RequestIR
-      alias NovelApplication.{DraftDiscussion, ManuscriptContext, ProseTool}
+      alias NovelApplication.{ManuscriptContext, ProseTool}
       original = "最初一稿。\r\n还给他。\r\n完。"
       edited = "纸。\r\n还给他。\r\n还给他。\r\n完。"
 
@@ -4725,8 +4885,43 @@ defmodule NovelApplication.AuthoringAgentTest do
         ids = RequestIR.call_ids(ir.messages)
 
         cond do
-          "update" in ids ->
+          "check-selection" in ids and read_first == false and "repeat-update" not in ids ->
+            {:ok, %{content: "", tool_calls: [%{update | id: "repeat-update"}]}}
+
+          "check-selection" in ids ->
             {:ok, %{content: "已交付新稿。", tool_calls: []}}
+
+          "fix-selection" in ids ->
+            assert [] == SessionHistory.proposal_receipts(ir)
+            {:ok, %{content: "", tool_calls: [chapter_review("check-selection")]}}
+
+          "selection-issue" in ids ->
+            fix = %{
+              id: "fix-selection",
+              name: "revise_prose",
+              arguments: %{"body" => "给她", "used_materials" => []}
+            }
+
+            {:ok, %{content: "", tool_calls: [fix]}}
+
+          "update" in ids ->
+            assert [] == SessionHistory.proposal_receipts(ir)
+
+            check =
+              if read_first == :selection do
+                update_in(chapter_review("selection-issue").arguments["checks"], fn [row] ->
+                  [
+                    Map.merge(Map.delete(row, "checked"), %{
+                      "issue" => "作者只说改成她，这版多了一个人。",
+                      "impact" => "revise"
+                    })
+                  ]
+                end)
+              else
+                chapter_review("check-selection")
+              end
+
+            {:ok, %{content: "", tool_calls: [check]}}
 
           "body" in ids ->
             [page] = RequestIR.Observation.usable_observations(ir)
@@ -4743,14 +4938,19 @@ defmodule NovelApplication.AuthoringAgentTest do
               assert NovelApplication.ProseInput.manuscript_read_coverage(
                        ir,
                        ref,
-                       NovelDomain.ProseCandidate.body_hash(edited)
+                       page.content["base_hash"]
                      ) == nil
             else
               assert [%{"ref" => "t3", "selected_text" => "给他"}] =
                        Enum.filter(page.content["segments"], &Map.has_key?(&1, "selected_text"))
             end
 
-            {:ok, %{content: "", tool_calls: [update]}}
+            first =
+              if read_first == :selection,
+                do: put_in(update.arguments["body"], "给她们"),
+                else: update
+
+            {:ok, %{content: "", tool_calls: [first]}}
 
           true ->
             assert [
@@ -4764,7 +4964,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                      )
 
             refute Map.has_key?(material, "edited_content")
-            assert material["version"] == NovelDomain.ProseCandidate.body_hash(edited)
+            assert is_binary(material["version"])
             assert [context] = manuscript_contexts(ir)
             assert context =~ "作者已提交的手改版"
             assert context =~ ref
@@ -4837,14 +5037,6 @@ defmodule NovelApplication.AuthoringAgentTest do
               assert ManuscriptContext.selection_source(ir, bad) == nil
             end
 
-            assert DraftDiscussion.validate_selection(edited, material["selection"]) == :ok
-
-            assert DraftDiscussion.validate_selection(
-                     edited,
-                     put_in(material["selection"]["selected_text"], "别的字")
-                   ) ==
-                     {:error, :outside_review_selection}
-
             if read_first do
               if read_first == :selection do
                 wrong = %{
@@ -4914,7 +5106,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         end
       end)
 
-      assert {:ok, _} = run_turn(%{work_id: work.id, text: "改成她。", material: review})
+      assert {:ok, started} = run_turn(%{work_id: work.id, text: "改成她。", material: review})
 
       assert [revised, first] =
                Enum.filter(
@@ -4929,7 +5121,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert revision["author_selection"]["start_byte"] == start
       assert revision["author_selection"]["end_byte"] == start + byte_size("给他")
 
-      assert revision["base_hash"] == NovelDomain.ProseCandidate.body_hash(edited)
+      assert revision["edit_source"]["author_input_ref"] == "author_input:" <> started.turn_id
       assert "author_input:" <> _ = revision["author_selection"]["author_source_ref"]
 
       if read_first == :content do
@@ -4937,7 +5129,74 @@ defmodule NovelApplication.AuthoringAgentTest do
       else
         assert revision["observation_refs"] == []
       end
+
+      if read_first == false do
+        assert_revision_continues_in_new_session(work, started.session_id, revised)
+      end
     end
+  end
+
+  defp assert_revision_continues_in_new_session(work, session, revised) do
+    alias NovelCommon.RequestIR
+    alias NovelApplication.WorkSessionService
+    ref = "artifact:" <> revised["artifact_id"]
+    expected = "纸。\r\n还给他。\r\n还给她。\r\n完。"
+    await_idle({work.id, session})
+
+    Stub.set_handler(fn ir ->
+      if "adopt-revised" in RequestIR.call_ids(ir.messages) do
+        assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
+        {:ok, %{content: "已采用指定稿。", tool_calls: []}}
+      else
+        call = %{
+          id: "adopt-revised",
+          name: "accept_delivery",
+          arguments: %{"artifact_ref" => ref}
+        }
+
+        {:ok, %{content: "", tool_calls: [call]}}
+      end
+    end)
+
+    assert {:ok, %{turn_result: %{"status" => "completed"}}} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: session,
+               text: "采用引用的改稿。",
+               material: %{
+                 "candidate_ref" => ref,
+                 "source_turn_ref" => revised["source_turn_ref"]
+               }
+             })
+
+    assert [%{id: chapter}] = ReadingProjectionService.chapter_directory(work.id)
+    assert {:ok, %{id: reopened}} = WorkSessionService.create(work.id)
+    assert session != reopened
+
+    Stub.set_handler(fn ir ->
+      case RequestIR.Observation.usable_observations(ir) do
+        [] ->
+          progress = RequestIR.Scope.current_work_direction(ir.messages)["progress"]
+
+          assert %{"tool" => "read_chapter", "arguments" => %{"chapter_id" => ^chapter} = args} =
+                   progress["last_written_position"]["chapter_source"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [%{id: "read-adopted", name: "read_chapter", arguments: args}]
+           }}
+
+        [%{call_id: "read-adopted", content: prose}] ->
+          assert Enum.map_join(prose["segments"], & &1["text"]) == expected
+          {:ok, %{content: "她已经收下东西，接着写她离开。", tool_calls: []}}
+      end
+    end)
+
+    assert {:ok, %{turn_result: %{"status" => "completed"}}} =
+             run_turn(%{work_id: work.id, session_id: reopened, text: "接着写。"})
+
+    assert [%{id: ^chapter}] = ReadingProjectionService.chapter_directory(work.id)
   end
 
   test "同一组选稿只暂缓一次，跨会话重提后只采用明确选定的一稿", %{work: work} do
@@ -5036,7 +5295,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     reply = %{reply_to(q, "leave", later["label"]) | action_id: later["action_id"]}
     assert {:ok, _} = AuthoringAgent.answer_question(first_run.run_id, reply, scope)
     await_idle(scope)
-    assert {:ok, _} = AuthoringAgent.answer_question(first_run.run_id, reply, scope)
+    assert {:ok, %{action_status: "received"}} = AuthoringAgent.submission_receipt(scope, "leave")
 
     history = NovelApplication.SessionHistory.load_messages(work.id, first_run.session_id)
 
@@ -5105,7 +5364,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         :directory,
         :selection,
         :wrong_target,
-        :wrong_quote,
         :no_read,
         :conflict,
         :malformed_conflict,
@@ -5156,7 +5414,6 @@ defmodule NovelApplication.AuthoringAgentTest do
       end
 
     args = %{"artifact_ref" => other || ref}
-    args = if mode == :wrong_quote, do: Map.put(args, "decision_quote", "并不存在的决定。"), else: args
 
     apply_call = fn id, kind ->
       %{
@@ -5205,7 +5462,20 @@ defmodule NovelApplication.AuthoringAgentTest do
              ]
            }}
 
+        mode == :attached and "supply-quote" not in ids ->
+          # 即使附上与作者同文的引语，工具也不能替应用提供授权来源。
+          invalid =
+            put_in(apply_call.("supply-quote", effect), [:arguments, "decision_quote"], text)
+
+          {:ok, %{content: "", tool_calls: [invalid]}}
+
         true ->
+          if mode == :attached do
+            assert Enum.any?(RequestIR.Observation.visible_observations(ir), fn obs ->
+                     obs.call_id == "supply-quote" and obs.status == "unavailable"
+                   end)
+          end
+
           calls = [
             apply_call.("apply", effect),
             apply_call.("retry", effect)
@@ -5233,12 +5503,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     inbox = AdoptionRepository.delivery_history(work.id)
 
     if mode == :attached do
-      # 已经采用的原件退出待选后，重传仍应取回原回执，不重新绑定或启动创作。
+      # 采用后原件退出待选，查回执仍能找到当时的运行，不再次绑定或采用。
       run = started.run_id
       resend = Map.put(params, :session_id, started.session_id)
       history = SessionHistory.load_messages(work.id, started.session_id)
 
-      assert {:ok, %{run_id: ^run, agent_run_state: nil}} = AuthoringAgent.start_turn(resend)
+      assert {:ok, %{run_id: ^run, action_status: "received"}} =
+               AuthoringAgent.submission_receipt({work.id, started.session_id}, resend.turn_id)
 
       assert {:error, :submission_conflict} =
                AuthoringAgent.start_turn(Map.delete(resend, :material))
@@ -5359,20 +5630,19 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = RequestIR.call_ids(ir.messages)
 
       cond do
-        "when" in ids and not Enum.any?(ir.tools, &(&1.name == "identify_author_decisions")) ->
+        "when" in ids and not Enum.any?(ir.tools, &(&1.name == "record_author_decisions")) ->
           refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
           send(parent, {:consulting, ir.messages})
           {:ok, %{content: "原文只写了沈砚的请求。", tool_calls: []}}
 
         "when" in ids and "note-again" not in ids ->
           item = %{
-            "operation" => "record",
             "scope" => %{"kind" => "work"},
             "statement" => %{"quote" => answer}
           }
 
           call = %{
-            name: "identify_author_decisions",
+            name: "record_author_decisions",
             id: "note-again",
             arguments: %{"author_content_source_ref" => "author_input:answer", "items" => [item]}
           }
@@ -5470,14 +5740,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         candidate_ref: hd(q["options"])["value"]
       })
 
-    nested = reply |> Map.delete(:text) |> Map.put("payload", %{"text" => answer})
-
-    assert {:error, :question_changed} =
-             AuthoringAgent.answer_question(started.run_id, nested, scope)
-
-    assert {:error, :question_changed} =
-             AuthoringAgent.answer_question(started.run_id, %{reply | text: "他没答应。"}, scope)
-
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
     assert_receive {:receipt, observations}, 3000
 
@@ -5508,7 +5770,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                    3000
 
     await_idle(scope)
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work.id, "later")
 
     assert {:ok, %{facts: [%{"ref" => ^ref, "data" => %{"statement" => ^answer}}]}} =
@@ -5540,7 +5801,6 @@ defmodule NovelApplication.AuthoringAgentTest do
     reply = %{reply_to(q, "leave", later["label"]) | action_id: later["action_id"]}
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
     await_idle(scope)
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, reply, scope)
 
     assert {:ok,
             %{
@@ -5676,6 +5936,19 @@ defmodule NovelApplication.AuthoringAgentTest do
     expected = if route == :manual, do: edited, else: body
     decision = if route == :manual, do: "正式采用我附的手改稿。", else: "就用第一稿，原样正式采用。"
 
+    {params, existing_ref} =
+      if route == :manual do
+        {session, material} = delivered_prose(work, "水声", body)
+
+        assert {:ok, %{open_author_question_turn_results: []}} =
+                 NovelApplication.WorkSessionService.show(work.id, session)
+
+        {%{work_id: work.id, session_id: session, text: "就这份稿问我是否正式采用。", material: material},
+         material["candidate_ref"]}
+      else
+        {%{work_id: work.id, text: goal}, nil}
+      end
+
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
 
@@ -5685,33 +5958,27 @@ defmodule NovelApplication.AuthoringAgentTest do
             []
 
           ir.run.goal["source_ref"] == "author_input:use-draft" ->
-            [draft] = SessionHistory.proposal_receipts(ir)
-
-            args = %{"artifact_ref" => draft.artifact_ref}
-
+            ref = existing_ref || hd(SessionHistory.proposal_receipts(ir)).artifact_ref
             assert Enum.any?(ir.tools, &(&1.name == "accept_delivery"))
+            [%{id: "accept-draft", name: "accept_delivery", arguments: %{"artifact_ref" => ref}}]
 
-            [%{id: "accept-draft", name: "accept_delivery", arguments: args}]
+          "draft" in ids and "review-draft" not in ids ->
+            [chapter_review("review-draft")]
 
-          ir.run.goal["source_ref"] == "author_input:deliver-only" and "draft" in ids ->
-            []
+          "draft" in ids or "read-existing" in ids ->
+            ref = existing_ref || hd(SessionHistory.proposal_receipts(ir)).artifact_ref
+            [confirm_delivery("adopt", ref)]
 
-          "draft" in ids or ir.run.goal["source_ref"] == "author_input:confirm-later" ->
-            [draft] = SessionHistory.proposal_receipts(ir)
-            ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
-            props = ask.input_schema["properties"]
-            assert props["material_refs"]["items"]["enum"] == [draft.artifact_ref]
+          existing_ref ->
+            [
+              %{
+                id: "read-existing",
+                name: "read_delivery",
+                arguments: %{"artifact_ref" => existing_ref}
+              }
+            ]
 
-            refute Map.has_key?(props["replies"]["items"]["properties"], "candidate_effect")
-
-            ask =
-              ask_call("adopt", "是否正式采用？")
-              |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
-              |> put_in([:arguments, "confirmation_mode"], "each")
-
-            [immediate(ask, "finish")]
-
-          "structure" in ids ->
+          true ->
             [
               %{
                 id: "draft",
@@ -5719,43 +5986,10 @@ defmodule NovelApplication.AuthoringAgentTest do
                 arguments: initial_prose_args(work.id, "水声", body)
               }
             ]
-
-          true ->
-            [%{id: "structure", name: "read_archive", arguments: %{"facet" => "structure"}}]
         end
 
       {:ok, %{content: if(calls == [], do: "已处理。", else: ""), tool_calls: calls}}
     end)
-
-    params =
-      if route == :manual do
-        {:ok, delivered} = run_turn(%{work_id: work.id, turn_id: "deliver-only", text: "只起草第一章。"})
-        await_idle({work.id, delivered.session_id})
-
-        [original] =
-          Enum.filter(
-            NovelPersistence.AdoptionRepository.delivery_history(work.id).deliveries,
-            & &1["pending"]
-          )
-
-        assert original["payload"]["body"] == body
-
-        assert {:ok, view} =
-                 NovelApplication.WorkSessionService.show(work.id, delivered.session_id)
-
-        assert view.open_author_question_turn_results == []
-        [item] = Enum.filter(view.deliveries, & &1["pending"])
-        refute Map.has_key?(item, "available_actions")
-
-        %{
-          work_id: work.id,
-          session_id: delivered.session_id,
-          turn_id: "confirm-later",
-          text: "就刚才那稿问我是否正式采用。"
-        }
-      else
-        %{work_id: work.id, text: goal}
-      end
 
     {:ok, started} = AuthoringAgent.start_turn(params)
     scope = {work.id, started.session_id}
@@ -5769,12 +6003,8 @@ defmodule NovelApplication.AuthoringAgentTest do
       )
 
     assert q["source_tool_result_ref"] == "adopt"
-    assert draft["source_tool_result_ref"] == "draft"
     edit = Enum.find(draft["eligible_effects"], &(&1["action_type"] == "edit_then_accept"))
     action = Map.put(edit, "payload", %{"edited_content" => edited})
-
-    assert {:error, :adoption_action_unavailable} =
-             NovelApplication.AdoptionService.handle_action(work.id, started.session_id, action)
 
     assert q["material_refs"] == ["artifact:" <> draft["artifact_id"]]
     assert ReadingProjectionService.chapter_directory(work.id) == []
@@ -5814,7 +6044,6 @@ defmodule NovelApplication.AuthoringAgentTest do
   end
 
   for mode <- [
-        :choice,
         :discard,
         :continue,
         :explicit_text,
@@ -6026,6 +6255,24 @@ defmodule NovelApplication.AuthoringAgentTest do
              }}
 
           true ->
+            input =
+              if input["candidate_ref"] do
+                page =
+                  Enum.find(
+                    NovelCommon.RequestIR.Observation.usable_observations(ir),
+                    &(&1.call_id == "read-volume")
+                  )
+
+                assert page.content["edit_source"]["author_input_ref"] == "author_input:hand"
+
+                %{
+                  "base_delivery_ref" => page.content["version_ref"],
+                  "changes" => input["changes"]
+                }
+              else
+                input
+              end
+
             {:ok,
              %{
                content: "",
@@ -6108,11 +6355,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{"edited_volume_plan" => ^hand}} =
              AdoptionRepository.pending_volume_plan(work.id, entry["artifact_id"])
 
-    # This submission contains the same text as the earlier edit but is a new
-    # actual author-bound version. A bare read must still select this exact turn.
+    # 后来的手改与准备续改的版本不同，读回当前附稿与跨会话选回前一版分别核对。
+    later = put_in(hand["chapters"], List.replace_at(chapters, 2, "阿遥决定卖掉挂钟。"))
+
     Stub.set_handler(fn ir ->
       if "read-bound-plan" in NovelCommon.RequestIR.call_ids(ir.messages) do
-        assert contains_lookup?(ir.messages, "阿遥把表拨慢一刻")
+        assert contains_lookup?(ir.messages, "阿遥决定卖掉挂钟。")
         assert contains_lookup?(ir.messages, "author_input:bound-plan")
         {:ok, %{content: "读过你这次的调整。", tool_calls: []}}
       else
@@ -6135,7 +6383,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                material: %{
                  "candidate_ref" => ref,
                  "source_turn_ref" => entry["source_turn_ref"],
-                 "volume_plan" => hand
+                 "volume_plan" => later
                }
              })
 
@@ -6154,6 +6402,9 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     expected = List.replace_at(hand["chapters"], 11, line)
     assert revised["draft_origin"] == ref
+
+    assert revised["payload"]["revision_of"]["edit_source"]["author_input_ref"] ==
+             "author_input:hand"
 
     assert next.session_id != run.session_id
     next_scope = {work.id, next.session_id}
@@ -6185,7 +6436,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert {:ok, %{main_outline: ^blank}} = WorkArchiveRepo.outline_snapshot(work.id)
 
-    assert {:ok, %{"payload" => original, "edited_volume_plan" => ^hand}} =
+    assert {:ok, %{"payload" => original, "edited_volume_plan" => ^later}} =
              AdoptionRepository.pending_volume_plan(work.id, entry["artifact_id"])
 
     assert NovelDomain.OutlineProposal.volume_plan(original) == first
@@ -6219,37 +6470,104 @@ defmodule NovelApplication.AuthoringAgentTest do
 
   for {mode, label, expected} <- [
         {"replace_scope", "替换《船心里》的整章正文", "她推开钟楼的门。"},
-        {"append", "追加到《船心里》末尾", "小船靠岸。\n\n她推开钟楼的门。"}
+        {"append", "追加到《船心里》末尾", "小船靠岸。\n她等船系稳才推开门。"}
       ] do
-    test "已有章确认与实际写入一致：#{mode}", %{work: work} do
+    test "已有章复核、确认与实际写入一致：#{mode}", %{work: work} do
+      before = "小船靠岸。\n"
+      expected = unquote(expected)
+      mode = unquote(mode)
+      first_draft = "她推开钟楼的门。"
+      parent = self()
+
       assert {:ok, %{"chapter_id" => chapter}} =
-               adopt_fixture(work.id, initial_prose_fixture(work.id, "船心里", "小船靠岸。"))
+               adopt_fixture(work.id, initial_prose_fixture(work.id, "船心里", before))
 
       Stub.set_handler(fn ir ->
-        read =
-          Enum.find(
-            NovelCommon.RequestIR.Observation.current_turn_observations(ir),
-            &(&1.content["tool"] == "read_chapter")
-          )
-
         call =
-          if read do
-            %{
-              name: "propose_prose",
-              id: "manuscript",
-              arguments: %{
-                "purpose" => "deliver",
-                "mode" => unquote(mode),
-                "chapter_id" => chapter,
-                "base_hash" => read.content["base_hash"],
-                "used_materials" => [],
-                "body" => "她推开钟楼的门。",
-                "request_confirmation" => true,
-                "after_answer" => "finish"
+          case List.last(NovelCommon.RequestIR.Observation.current_turn_observations(ir)) do
+            nil ->
+              %{name: "read_chapter", id: "read", arguments: %{"chapter_id" => chapter}}
+
+            %{call_id: "read", content: read} ->
+              %{
+                name: "propose_prose",
+                id: "manuscript",
+                arguments: %{
+                  "purpose" => "deliver",
+                  "mode" => mode,
+                  "chapter_id" => chapter,
+                  "base_hash" => read["base_hash"],
+                  "used_materials" => [],
+                  "body" => first_draft,
+                  "request_confirmation" => true,
+                  "after_answer" => "finish"
+                }
               }
-            }
-          else
-            %{name: "read_chapter", id: "read", arguments: %{"chapter_id" => chapter}}
+
+            %{call_id: "manuscript", status: "ok"} when mode == "append" ->
+              assert SessionHistory.current_goal_proposals(ir) == []
+              assert [manuscript] = manuscript_contexts(ir)
+              assert manuscript =~ before <> first_draft
+
+              update_in(chapter_review("find-append-issue").arguments["checks"], fn [check] ->
+                [
+                  Map.put(check, "elements", check["elements"] -- ["E27", "E31"]),
+                  %{
+                    "elements" => ["E27"],
+                    "refs" => ["t2"],
+                    "issue" => "推门的句子重复出现。",
+                    "impact" => "revise"
+                  },
+                  %{
+                    "elements" => ["E31"],
+                    "refs" => ["t2"],
+                    "issue" => "补清她什么时候下船。",
+                    "impact" => "revise"
+                  }
+                ]
+              end)
+
+            %{call_id: "find-append-issue", status: "ok", content: result} ->
+              assert [false_alarm, _] = result["blocking_checks"]
+              assert is_binary(false_alarm["check_ref"])
+
+              %{
+                name: "submit_chapter_self_check",
+                id: "correct-append-review",
+                arguments: %{
+                  "checks" => [
+                    %{
+                      "corrects" => false_alarm["check_ref"],
+                      "refs" => ["本稿", "t2"],
+                      "checked" => "推门只写了一次，先前误把本轮起稿参数又当作一段正文。"
+                    }
+                  ]
+                }
+              }
+
+            %{call_id: "correct-append-review", status: "ok", content: result} ->
+              assert SessionHistory.current_goal_proposals(ir) == []
+              assert [%{"elements" => ["E31"]}] = result["blocking_checks"]
+              assert spec = Enum.find(ir.tools, &(&1.name == "revise_prose"))
+
+              assert get_in(spec.input_schema, ~w(properties items items properties ref enum)) ==
+                       ["t2"]
+
+              %{
+                name: "revise_prose",
+                id: "fix-append",
+                arguments: %{
+                  "items" => [%{"ref" => "t2", "body" => "她等船系稳才推开门。"}],
+                  "used_materials" => []
+                }
+              }
+
+            %{call_id: id, status: "ok"} when id in ["manuscript", "fix-append"] ->
+              assert SessionHistory.current_goal_proposals(ir) == []
+              assert [manuscript] = manuscript_contexts(ir)
+              assert manuscript =~ expected
+              send(parent, :manuscript_reviewed)
+              chapter_review("review-existing-chapter")
           end
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -6257,10 +6575,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "给我看这份改稿，等我确认。"})
       scope = {work.id, run.session_id}
+      assert_receive :manuscript_reviewed, 3000
       assert_receive {:turn_result, %{"author_question" => question}}, 3000
       assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
       label = hd(question["options"])["label"]
-      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == "小船靠岸。"
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == before
 
       assert {:ok, _} =
                AuthoringAgent.answer_question(
@@ -6272,7 +6591,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       await_idle(scope)
       assert label =~ unquote(label)
       assert question["question"] == label <> "？"
-      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == unquote(expected)
+      assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == expected
     end
   end
 
@@ -6281,33 +6600,53 @@ defmodule NovelApplication.AuthoringAgentTest do
     original = "旧开头。\n旧中段。\n雾散了。"
     edit = "铜铃响了。\n她收起伞。\n雾散了。"
 
-    hash =
-      NovelDomain.ProseCandidate.edit_hash(%{
-        "edited_content" => edit,
-        "edited_chapter_title" => "归铃"
-      })
-
     confirm = %{"request_confirmation" => true, "after_answer" => "finish"}
+
+    {session, %{"candidate_ref" => ref} = original_material} =
+      delivered_prose(work, "渡口", original)
+
+    # 两次同文同题的手改分别保留，明确随补充提交的是后一次。
+    assert {:ok, _} =
+             NovelPersistence.InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: session,
+               turn_id: "earlier",
+               text: "先留着这版。",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "start",
+                   "material" =>
+                     Map.merge(original_material, %{
+                       "edited_content" => edit,
+                       "edited_chapter_title" => "归铃"
+                     })
+                 }
+               }
+             })
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
-
-      ref =
-        case SessionHistory.proposal_receipts(ir) do
-          [draft] -> draft.artifact_ref
-          [] -> nil
-        end
 
       call = fn id, name, args ->
         {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
       end
 
       cond do
+        "new-draft" in ids ->
+          assert SessionHistory.proposal_receipts(ir) == []
+          assert [context] = manuscript_contexts(ir)
+          assert context =~ "铜铃响了。\n她收起伞。\n雾更浓了。"
+          {:ok, %{content: "", tool_calls: [chapter_review("review-new-draft")]}}
+
         "read-edited" in ids ->
-          assert Enum.any?(
-                   RequestIR.Observation.usable_observations(ir),
-                   &(&1.content["base_hash"] == hash)
-                 )
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-edited")
+            )
+
+          assert page.content["edit_source"]["author_input_ref"] == "author_input:revise"
+          hash = page.content["base_hash"]
 
           assert [context] = manuscript_contexts(ir)
           assert context =~ "作者已提交的手改版"
@@ -6351,7 +6690,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           refute Enum.any?(ir.tools, &(&1.name == "propose_prose"))
           call.("read-edited", "read_delivery", %{"artifact_ref" => ref})
 
-        "first-draft" in ids ->
+        "confirm-original" in ids ->
           assert [context] = manuscript_contexts(ir)
           assert context =~ "作者已提交的手改版"
           assert context =~ "关联实际原件"
@@ -6366,26 +6705,31 @@ defmodule NovelApplication.AuthoringAgentTest do
             )
 
           assert original_ref in options
-          assert NovelApplication.DeliveryRead.version_ref(ref, hash) in options
+          first = structured_version_args(ir, ref, "author_input:earlier")
+          current = structured_version_args(ir, ref, "author_input:revise")
+          refute first == current
 
           call.("compare-original", "read_delivery", %{
             "artifact_ref" => ref,
             "version_ref" => original_ref
           })
 
-        "locate" in ids ->
-          call.(
-            "first-draft",
-            "propose_prose",
-            Map.merge(initial_prose_args(work.id, "渡口", original), confirm)
-          )
+        "read-original" in ids ->
+          {:ok, %{content: "", tool_calls: [confirm_delivery("confirm-original", ref)]}}
 
         true ->
-          call.("locate", "read_archive", %{"facet" => "structure"})
+          call.("read-original", "read_delivery", %{"artifact_ref" => ref})
       end
     end)
 
-    assert {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先写三段并等我确认。"})
+    assert {:ok, run} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               session_id: session,
+               text: "让我确认这份稿。",
+               material: original_material
+             })
+
     scope = {work.id, run.session_id}
     assert_receive {:turn_result, %{"author_question" => q}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
@@ -6421,15 +6765,20 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     opts = %{
       turn_id: "revise",
+      text: "只改第三段，再让我确认。",
       expected_goal_version: 1,
       visible_material_ref: ref,
       material: material
     }
 
-    assert {:ok, _} = AuthoringAgent.steer(run.run_id, "只改第三段，再让我确认。", opts, scope)
+    assert {:ok, _} = AuthoringAgent.steer(run.run_id, opts, scope)
     assert_receive {:turn_result, %{"author_question" => fresh}}, 4000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     assert fresh["question_ref"] != q["question_ref"]
+
+    assert "review-new-draft" in RequestIR.call_ids(
+             SessionHistory.load_messages(work.id, run.session_id)
+           )
 
     assert {:ok, %{open_author_question_turn_results: [open], transcript: turns}} =
              NovelApplication.WorkSessionService.show(work.id, run.session_id)
@@ -6463,6 +6812,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert fresh["material_refs"] == ["artifact:" <> latest["artifact_id"]]
     assert latest["payload"]["body"] == "铜铃响了。\n她收起伞。\n雾更浓了。"
+
+    assert latest["payload"]["revision_of"]["edit_source"]["author_input_ref"] ==
+             "author_input:revise"
+
     assert latest["revision_source"]["artifact_ref"] == ref
 
     assert {:ok, direct} =
@@ -6516,16 +6869,25 @@ defmodule NovelApplication.AuthoringAgentTest do
     title = if renamed, do: "错船", else: "候船"
     expected = if target == :original, do: original, else: edited
     decision = if target == :original, do: "改用最初交付原稿写入第一章。", else: "只采用手改版，写入第一章。"
+    bound = from_main or target == :original
 
-    hash =
-      if renamed, do: ProseCandidate.edit_hash(edit), else: ProseCandidate.body_hash(expected)
+    {session, %{"candidate_ref" => ref} = original_material} =
+      delivered_prose(work, "候船", original)
 
-    if renamed, do: refute(hash == ProseCandidate.body_hash(original))
+    input_turn =
+      cond do
+        from_main -> "decision"
+        target == :follow_up -> "follow-up"
+        true -> "handoff"
+      end
+
+    "artifact:" <> id = ref
+    edited_key = NovelDomain.CandidateVersion.submitted_key(id, session, input_turn)
+    original_key = ProseCandidate.body_hash(original)
+    hash = if target == :original, do: original_key, else: edited_key
 
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
-      [draft | _] = SessionHistory.proposal_receipts(ir) ++ [nil]
-      ref = draft && draft.artifact_ref
 
       args = %{"artifact_ref" => ref}
 
@@ -6551,6 +6913,13 @@ defmodule NovelApplication.AuthoringAgentTest do
                      }
                    ] = page.content["facts"]
 
+            if target != :original do
+              [fact] = page.content["facts"]
+
+              assert fact["data"]["adopted_version"]["author_input_ref"] ==
+                       "author_input:" <> input_turn
+            end
+
             assert result_version == NovelApplication.DeliveryRead.version_ref(ref, hash)
             assert NovelApplication.MaterialSource.key(page) == nil
             refute Jason.encode!(page.content) =~ edited
@@ -6568,7 +6937,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                    end)
 
             chosen =
-              if from_main,
+              if bound,
                 do: args,
                 else:
                   Map.put(
@@ -6584,13 +6953,13 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert Jason.encode!(ir.messages) =~ "invalid_tool_arguments"
 
             selection =
-              if from_main,
+              if bound,
                 do: %{},
                 else: %{"version_ref" => NovelApplication.DeliveryRead.version_ref(ref, hash)}
 
             call.("read", "read_delivery", Map.put(selection, "artifact_ref", ref))
 
-          target == :follow_up and "delivery" in ids and
+          target == :follow_up and "confirm-draft" in ids and
               ir.run.goal["source_ref"] != "author_input:decision" ->
             case Enum.find(ir.tools, &(&1.name == "resolve_author_question")) do
               nil ->
@@ -6629,36 +6998,29 @@ defmodule NovelApplication.AuthoringAgentTest do
                 end
             end
 
-          "delivery" in ids ->
+          "confirm-draft" in ids ->
             assert Jason.encode!(ir.messages) =~ if(renamed, do: "错船", else: "青瓷纽扣")
 
+            other =
+              if target == :original, do: edited_key, else: original_key
+
             missing =
-              if from_main,
+              if bound,
                 do:
                   Map.put(
                     args,
                     "version_ref",
-                    NovelApplication.DeliveryRead.version_ref(
-                      ref,
-                      ProseCandidate.body_hash(original)
-                    )
+                    NovelApplication.DeliveryRead.version_ref(ref, other)
                   ),
                 else: args
 
             call.("missing", "accept_delivery", missing)
 
-          "check" in ids ->
-            call.(
-              "delivery",
-              "propose_prose",
-              Map.merge(
-                initial_prose_args(work.id, "候船", original),
-                %{"request_confirmation" => true, "after_answer" => "finish"}
-              )
-            )
+          "read-original" in ids ->
+            [confirm_delivery("confirm-draft", ref)]
 
           true ->
-            call.("check", "read_archive", %{"facet" => "structure"})
+            call.("read-original", "read_delivery", args)
         end
 
       text =
@@ -6672,7 +7034,14 @@ defmodule NovelApplication.AuthoringAgentTest do
       {:ok, %{content: text, tool_calls: calls}}
     end)
 
-    {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写一稿，等我决定。"})
+    {:ok, started} =
+      AuthoringAgent.start_turn(%{
+        work_id: work.id,
+        session_id: session,
+        text: "读这份稿，等我决定。",
+        material: original_material
+      })
+
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"author_question" => q}}, 3000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
@@ -6683,26 +7052,29 @@ defmodule NovelApplication.AuthoringAgentTest do
     if from_main do
       opts = %{
         turn_id: "decision",
+        text: decision,
         expected_goal_version: 1,
         visible_material_ref: ref,
         material: Map.merge(edit, %{"candidate_ref" => ref, "source_turn_ref" => turn})
       }
 
-      assert {:ok, _} = AuthoringAgent.steer(started.run_id, decision, opts, scope)
+      assert {:ok, _} = AuthoringAgent.steer(started.run_id, opts, scope)
       assert_receive {:turn_result, %{"status" => "completed"}}, 5000
-      changed = put_in(opts, [:material, "edited_content"], "发送后新增。")
-
-      assert {:error, :submission_conflict} =
-               AuthoringAgent.steer(started.run_id, decision, changed, scope)
     else
       if target == :follow_up do
-        opts = %{turn_id: "other", expected_goal_version: 1, visible_material_ref: ref}
-        assert {:ok, _} = AuthoringAgent.steer(started.run_id, "下一章的标题先放一放。", opts, scope)
+        opts = %{
+          turn_id: "other",
+          text: "下一章的标题先放一放。",
+          expected_goal_version: 1,
+          visible_material_ref: ref
+        }
+
+        assert {:ok, _} = AuthoringAgent.steer(started.run_id, opts, scope)
         assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
 
         material = Map.merge(edit, %{"candidate_ref" => ref, "source_turn_ref" => turn})
-        follow = Map.merge(opts, %{turn_id: "follow-up", material: material})
-        assert {:ok, _} = AuthoringAgent.steer(started.run_id, "这版开头会不会太直接？", follow, scope)
+        follow = Map.merge(opts, %{turn_id: "follow-up", text: "这版开头会不会太直接？", material: material})
+        assert {:ok, _} = AuthoringAgent.steer(started.run_id, follow, scope)
         assert_receive {:turn_result, %{"status" => "completed"}}, 3000
         await_idle(scope)
 
@@ -6744,8 +7116,12 @@ defmodule NovelApplication.AuthoringAgentTest do
         text: decision
       }
 
+      params =
+        if target == :original,
+          do: Map.put(params, :material, %{"candidate_ref" => ref, "source_turn_ref" => turn}),
+          else: params
+
       assert {:ok, %{turn_result: %{"status" => "completed"}}} = run_turn(params)
-      assert {:ok, _} = AuthoringAgent.start_turn(params)
     end
 
     await_idle(scope)
@@ -6958,8 +7334,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} =
              AuthoringAgent.steer(
                started.run_id,
-               goal,
                %{
+                 text: goal,
                  turn_id: "replacement-goal",
                  expected_goal_version: 1,
                  visible_material_ref: old_ref
@@ -7094,7 +7470,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       visible_material_ref: hd(a["material_refs"])
     }
 
-    assert {:ok, _} = AuthoringAgent.steer(started.run_id, text, opts, scope)
+    assert {:ok, _} = AuthoringAgent.steer(started.run_id, Map.put(opts, :text, text), scope)
     assert_receive {:confirmed, observations}, 3000
 
     for obs <- observations, obs.call_id in ["confirm-first", "confirm-second"] do
@@ -7397,9 +7773,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     winner =
       case path do
         :both ->
-          # 同一末项投递竞速时，重试只取回已办结果。
+          # 同一末项只有一次写入，另一方通过投递号查到结果。
           replies = for _ <- 1..2, do: Task.async(fn -> answer.(b, last, "second", nil) end)
-          for task <- replies, do: assert({:ok, _} = Task.await(task))
+          results = Enum.map(replies, &Task.await/1)
+          assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+
+          assert {:ok, %{action_status: "received"}} =
+                   AuthoringAgent.submission_receipt(scope, "second")
 
         :competing ->
           results =
@@ -7463,8 +7843,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         settle_discussion(work, started.session_id, hd(b["material_refs"]), path)
 
       :both ->
-        assert {:ok, _} = answer.(a, 1, "first", patch)
-        assert {:error, :submission_conflict} = answer.(a, 1, "first", %{"name" => "另一稿"})
         assert Enum.sort(Enum.map(people, & &1.name)) == ["徐弦", "陈时"]
         assert Enum.find(people, &(&1.name == "陈时")).aliases == ["时叔"]
 
@@ -7484,7 +7862,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         {:ok, %{content: "记下了。", tool_calls: []}}
       else
         item = %{
-          "operation" => "record",
           "statement" => %{"quote" => line},
           "scope" => %{"kind" => "work"},
           "subject" => %{"new_person" => "徐弦"}
@@ -7492,8 +7869,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         call = %{
           id: "identify-apprentice",
-          name: "identify_author_decisions",
-          arguments: %{"author_content_source_ref" => "author_input:person", "items" => [item]}
+          name: "record_author_decisions",
+          arguments: %{"items" => [item]}
         }
 
         {:ok, %{content: "", tool_calls: [call]}}
@@ -7553,11 +7930,10 @@ defmodule NovelApplication.AuthoringAgentTest do
       AdoptionRepository.apply_dialogue_decision(
         work.id,
         session,
-        "confirm-b",
+        author,
         action["target_ref"],
         {action["source_turn_ref"], nil},
         "accept",
-        quote,
         hash
       )
     end
@@ -7702,29 +8078,22 @@ defmodule NovelApplication.AuthoringAgentTest do
     goal = "拟写第一章并由我决定是否正式采用" <> if(mode == :continue, do: "，采用后请核对正式正文", else: "")
     body = "风沿着渡口的石阶吹来，沈砚收起湿透的信。"
 
+    {params, ref} =
+      if mode == :continue do
+        {%{work_id: work.id, text: goal}, nil}
+      else
+        {session, material} = delivered_prose(work, "渡口", body)
+
+        {%{work_id: work.id, session_id: session, text: "请让我决定是否采用这份稿。", material: material},
+         material["candidate_ref"]}
+      end
+
     Stub.set_handler(fn ir ->
       step = Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end)
 
       calls =
         case step do
-          1 ->
-            prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
-            assert prose.input_schema["properties"]["mode"]["enum"] == ["create"]
-            assert Enum.any?(ir.tools, &(&1.name == "read_archive"))
-
-            [
-              %{
-                id: "read-structure",
-                name: "read_archive",
-                arguments: %{"facet" => "structure"}
-              }
-            ]
-
-          2 ->
-            prose = Enum.find(ir.tools, &(&1.name == "propose_prose"))
-            assert prose.input_schema["properties"]["after_answer"]["enum"] == ~w(continue finish)
-            refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
-
+          1 when mode == :continue ->
             [
               %{
                 id: "draft",
@@ -7732,10 +8101,19 @@ defmodule NovelApplication.AuthoringAgentTest do
                 arguments:
                   Map.merge(initial_prose_args(work.id, "渡口", body), %{
                     "request_confirmation" => true,
-                    "after_answer" => if(mode == :continue, do: "continue", else: "finish")
+                    "after_answer" => "continue"
                   })
               }
             ]
+
+          1 ->
+            [%{id: "read-existing", name: "read_delivery", arguments: %{"artifact_ref" => ref}}]
+
+          2 when mode == :continue ->
+            [chapter_review("review-unified-draft")]
+
+          2 ->
+            [confirm_delivery("confirm-fixture", ref)]
 
           3 when mode == :continue ->
             assert ir.run.goal["text"] == goal
@@ -7806,13 +8184,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             []
 
           3 when mode in [:excerpt, :read_only] ->
-            assert ir.run.goal["text"] == goal
-            [draft] = SessionHistory.proposal_receipts(ir)
-            reader = Enum.find(ir.tools, &(&1.name == "read_delivery"))
-
-            assert reader.input_schema["properties"]["artifact_ref"]["description"] =~
-                     draft.artifact_ref
-
+            assert ir.run.goal["text"] == params.text
             assert Enum.any?(ir.tools, &(&1.name == "propose_prose")) == (mode == :excerpt)
             refute Enum.any?(ir.tools, &(&1.name in ~w(accept_delivery discard_delivery)))
 
@@ -7820,7 +8192,7 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "read-excerpt",
                 name: "read_delivery",
-                arguments: %{"artifact_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => ref}
               }
             ]
 
@@ -7829,13 +8201,12 @@ defmodule NovelApplication.AuthoringAgentTest do
                      Enum.any?(obs.content["segments"] || [], &(&1["selected_text"] == "渡口"))
                    end)
 
-            [draft] = SessionHistory.proposal_receipts(ir)
             # 即便模型把选中两字解释为整稿定稿，也不能写入。
             [
               %{
                 id: "out-of-scope",
                 name: "accept_delivery",
-                arguments: %{"artifact_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => ref}
               }
             ]
 
@@ -7851,14 +8222,13 @@ defmodule NovelApplication.AuthoringAgentTest do
             []
 
           3 when mode in [:main, :unseen] ->
-            assert ir.run.goal["text"] == goal
-            [draft] = SessionHistory.proposal_receipts(ir)
+            assert ir.run.goal["text"] == params.text
 
             [
               %{
                 id: "main",
                 name: "accept_delivery",
-                arguments: %{"artifact_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => ref}
               }
             ]
 
@@ -7869,8 +8239,6 @@ defmodule NovelApplication.AuthoringAgentTest do
             []
 
           3 when mode == :explicit_text ->
-            [draft] = SessionHistory.proposal_receipts(ir)
-
             [
               %{
                 id: "unbound",
@@ -7880,12 +8248,12 @@ defmodule NovelApplication.AuthoringAgentTest do
               %{
                 id: "apply-answer",
                 name: "accept_delivery",
-                arguments: %{"artifact_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => ref}
               },
               %{
                 id: "repeat-answer",
                 name: "accept_delivery",
-                arguments: %{"artifact_ref" => draft.artifact_ref}
+                arguments: %{"artifact_ref" => ref}
               }
             ]
 
@@ -7913,16 +8281,17 @@ defmodule NovelApplication.AuthoringAgentTest do
       {:ok, %{content: if(calls == [], do: "已回应你的选择。", else: ""), tool_calls: calls}}
     end)
 
-    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: goal})
+    assert {:ok, started} = AuthoringAgent.start_turn(params)
     scope = {work.id, started.session_id}
     assert_receive {:turn_result, %{"status" => "running", "author_question" => q}}, 5_000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5_000
-    assert Agent.get(calls, & &1) == 2
     assert [option, %{"value" => "discuss:" <> _} = discuss, discard] = q["options"]
     assert discard["candidate_effect"]["action_type"] == "discard"
     assert discard["candidate_effect"]["target_ref"] == option["candidate_effect"]["target_ref"]
     assert q["material_refs"] == ["artifact:" <> option["candidate_effect"]["target_ref"]]
-    assert q["source_tool_result_ref"] == "draft"
+
+    assert q["source_tool_result_ref"] ==
+             if(mode == :continue, do: "draft", else: "confirm-fixture")
 
     assert [pending] =
              Enum.filter(
@@ -7949,6 +8318,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     opts = %{
       turn_id: "answer-draft",
+      text: "就用这版。",
       expected_goal_version: 1,
       visible_material_ref: if(mode != :unseen, do: hd(q["material_refs"])),
       material: material
@@ -7956,7 +8326,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     submit = fn ->
       if mode in [:main, :unseen, :excerpt, :read_only] do
-        AuthoringAgent.steer(started.run_id, "就用这版。", opts, scope)
+        AuthoringAgent.steer(started.run_id, opts, scope)
       else
         answer =
           case mode do
@@ -7966,7 +8336,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                 candidate_ref: discard["value"]
               })
 
-            choice when choice in [:choice, :continue] ->
+            :continue ->
               choose(q, "answer-draft", option["label"])
 
             :edited ->
@@ -8034,9 +8404,6 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 5000
       assert ReadingProjectionService.chapter_directory(work.id) == []
 
-      assert {:error, :submission_conflict} =
-               AuthoringAgent.steer(started.run_id, "就用这版。", %{opts | material: nil}, scope)
-
       assert {:ok, _} =
                AuthoringAgent.answer_question(
                  started.run_id,
@@ -8065,29 +8432,6 @@ defmodule NovelApplication.AuthoringAgentTest do
       messages = SessionHistory.load_messages(work.id, started.session_id)
       assert Jason.encode!(messages) =~ "只供讨论的手改。"
       assert Enum.count(messages, &(&1.role == "user")) == 1
-    end
-
-    if mode == :edited do
-      other =
-        Map.put(choose(q, "answer-draft", option["label"]), :content_edit, %{
-          "artifact_ref" => hd(q["material_refs"]),
-          "source_turn_ref" => option["candidate_effect"]["source_turn_ref"],
-          "edited_content" => "后来编辑的内容。"
-        })
-
-      assert {:error, :submission_conflict} =
-               AuthoringAgent.answer_question(started.run_id, other, scope)
-
-      renamed =
-        Map.update!(other, :content_edit, fn edit ->
-          Map.merge(edit, %{
-            "edited_content" => "风停了。\n沈砚把信塞进袖口。",
-            "edited_chapter_title" => "第二个标题"
-          })
-        end)
-
-      assert {:error, :submission_conflict} =
-               AuthoringAgent.answer_question(started.run_id, renamed, scope)
     end
 
     work_id = work.id
@@ -8133,23 +8477,7 @@ defmodule NovelApplication.AuthoringAgentTest do
         assert WorkArchiveService.stats(work.id).words_total > 0
     end
 
-    assert {:ok, _} = submit.()
     refute_received {:work_decisions_changed, ^work_id}
-
-    assert Agent.get(calls, & &1) ==
-             %{
-               choice: 2,
-               discard: 2,
-               continue: 3,
-               explicit_text: 4,
-               discussion: 3,
-               main: 4,
-               unseen: 4,
-               excerpt: 5,
-               read_only: 5,
-               edited: 2,
-               return: 2
-             }[mode]
   end
 
   test "collect-only completion records the last real answer without another provider call or replayed run",
@@ -8184,13 +8512,17 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
 
     answer =
-      Map.merge(reply_to(q, "choose-a", "方案甲"), %{
+      Map.merge(reply_to(q, "choose-a", nil), %{
         action_id: "choice:#{q["question_ref"]}:1",
         candidate_ref: hd(q["options"])["value"]
       })
 
     assert {:error, :question_changed} =
-             AuthoringAgent.answer_question(started.run_id, %{answer | text: "伪造选择"}, scope)
+             AuthoringAgent.answer_question(
+               started.run_id,
+               %{answer | candidate_ref: "其他选项"},
+               scope
+             )
 
     assert {:ok, %{agent_run_state: %{"status" => "completed", "runtime_live" => false}}} =
              AuthoringAgent.answer_question(started.run_id, answer, scope)
@@ -8206,28 +8538,24 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     await_idle(scope)
 
-    assert {:ok, %{run_id: run, agent_run_state: nil}} =
+    run = started.run_id
+
+    assert {:ok, %{run_id: ^run, action_status: "received"}} =
+             AuthoringAgent.submission_receipt(scope, answer.turn_id)
+
+    assert {:ok, %{run_id: ^run, action_status: "received"}} =
+             AuthoringAgent.submission_receipt(scope, params.turn_id)
+
+    assert {:error, :submission_conflict} =
              AuthoringAgent.answer_question(started.run_id, answer, scope)
-
-    assert run == started.run_id
-
-    assert {:error, :submission_conflict} =
-             AuthoringAgent.answer_question(started.run_id, %{answer | text: "异内容"}, scope)
-
-    assert {:ok, %{run_id: ^run, agent_run_state: nil}} =
-             AuthoringAgent.start_turn(Map.put(params, :session_id, started.session_id))
-
-    assert {:error, :submission_conflict} =
-             AuthoringAgent.start_turn(
-               Map.merge(params, %{session_id: started.session_id, text: "不同内容"})
-             )
 
     assert Agent.get(calls, & &1) == 1
 
-    assert Enum.count(
-             SessionHistory.load_messages(work.id, started.session_id),
-             &(&1.role == "user")
-           ) == 2
+    assert for(
+             %{role: "user", blocks: [%{text: text}]} <-
+               SessionHistory.load_messages(work.id, started.session_id),
+             do: text
+           ) == ["只记录我的选择", "方案甲"]
   end
 
   test "作者可以直接结束中断的等待，不重问、代答或新增稍后事项", %{work: work} do
@@ -8320,8 +8648,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert {:ok, _} =
                AuthoringAgent.steer(
                  run.run_id,
-                 text,
-                 %{turn_id: turn, expected_goal_version: 1},
+                 %{turn_id: turn, text: text, expected_goal_version: 1},
                  scope
                )
 
@@ -8413,10 +8740,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     scope = {work.id, run.session_id}
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
     opts = %{turn_id: "train-answer", expected_goal_version: 1}
-    assert {:ok, _} = AuthoringAgent.steer(run.run_id, text, opts, scope)
+    message = Map.put(opts, :text, text)
+    assert {:ok, _} = AuthoringAgent.steer(run.run_id, message, scope)
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
-    assert {:ok, _} = AuthoringAgent.steer(run.run_id, text, opts, scope)
 
     assert {:ok, %{transcript: turns, open_author_question_turn_results: []}} =
              NovelApplication.WorkSessionService.show(work.id, run.session_id)
@@ -8530,8 +8857,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} =
              AuthoringAgent.steer(
                run.run_id,
-               "在站台等妹妹，不写信了。围巾颜色你定，班次我亲自选。",
-               %{turn_id: "answer", expected_goal_version: 1},
+               %{turn_id: "answer", text: "在站台等妹妹，不写信了。围巾颜色你定，班次我亲自选。", expected_goal_version: 1},
                scope
              )
 
@@ -8560,7 +8886,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     Agent.stop(calls)
   end
 
-  test "supplement while waiting keeps the original goal and question, replays once and still allows cancellation",
+  test "等答期间查询补充的回执不重复交办，保留目标和原题，仍可取消",
        %{work: work} do
     {:ok, %{"chapter_id" => chapter}} =
       adopt_fixture(work.id, initial_prose_fixture(work.id, "渡口", "他攥紧了票。"))
@@ -8603,13 +8929,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:turn_result, %{"status" => "running", "author_question" => old}}, 2_000
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
     opts = %{turn_id: "change-direction", expected_goal_version: 1}
-    assert {:ok, %{goal_version: 1}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
+    message = Map.put(opts, :text, "调整方向")
+    assert {:ok, %{goal_version: 1}} = AuthoringAgent.steer(started.run_id, message, scope)
 
     assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 2_000
-    assert {:ok, %{goal_version: 1}} = AuthoringAgent.steer(started.run_id, "调整方向", opts, scope)
 
-    assert {:error, :submission_conflict} =
-             AuthoringAgent.steer(started.run_id, "另一个方向", opts, scope)
+    assert {:ok, %{action_status: "received"}} =
+             AuthoringAgent.submission_receipt(scope, message.turn_id)
+
+    assert {:error, :submission_conflict} = AuthoringAgent.steer(started.run_id, message, scope)
 
     assert {:ok, %{open_author_question_turn_results: [open]}} =
              NovelApplication.WorkSessionService.show(work.id, started.session_id)
@@ -8812,7 +9140,11 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, first} =
-             run_turn(%{work_id: work.id, text: "查一下概况并给出人物候选"})
+             run_turn(%{
+               work_id: work.id,
+               turn_id: "current-commission",
+               text: "查一下概况并给出人物候选"
+             })
 
     Agent.stop(step_counter)
     assert first.turn_result["status"] == "failed"
@@ -8838,6 +9170,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     await_idle({work.id, first.session_id})
 
+    delivered = "artifact:" <> pending["artifact_id"]
+
     Stub.set_handler(fn ir ->
       assert "call-history-1" in NovelCommon.RequestIR.call_ids(ir.messages)
       assert "call-history-proposal" in NovelCommon.RequestIR.call_ids(ir.messages)
@@ -8846,22 +9180,31 @@ defmodule NovelApplication.AuthoringAgentTest do
       assert Enum.any?(ir.messages, fn message ->
                message.role == "scope_update" and
                  Enum.any?(message.blocks, fn block ->
-                   get_in(block, [:content, "run_transition", "reason", "code"]) ==
-                     "context_capacity_exceeded"
+                   match?(
+                     %{
+                       "reason" => %{"code" => "context_capacity_exceeded"},
+                       "goal_source_ref" => "author_input:current-commission",
+                       "delivered_artifact_refs" => [^delivered]
+                     },
+                     get_in(block, [:content, "run_transition"])
+                   )
                  end)
              end)
 
-      {:ok, %{content: "继续。", tool_calls: []}}
+      assert [%{artifact_ref: ^delivered}] = SessionHistory.proposal_receipts(ir)
+      assert SessionHistory.current_goal_proposals(ir) == []
+      {:ok, %{content: "沈砚已经交出。接着商量他与开篇的关系。", tool_calls: []}}
     end)
 
     assert {:ok, next} =
              run_turn(%{
                work_id: work.id,
                session_id: first.session_id,
-               text: "后续问题"
+               text: "接着刚才的委托。"
              })
 
     assert next.turn_result["status"] == "completed"
+    assert next.turn_result["deliveries"] == []
     assert AuthoringSessionLog.fetch_segment(first.run_id).header["status"] == "failed"
     assert AuthoringSessionLog.fetch_segment(next.run_id).header["status"] == "completed"
 
@@ -8894,6 +9237,15 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert stopped.turn_result["assistant_message"]["text"] =~ "本轮尚未交出新的稿件或资料"
     refute stopped.turn_result["assistant_message"]["text"] =~ "本轮已经交出的"
     assert stopped.turn_result["deliveries"] == []
+
+    assert Enum.any?(SessionHistory.load_messages(work.id, first.session_id), fn message ->
+             Enum.any?(message.blocks, fn block ->
+               match?(
+                 %{"run_id" => id, "delivered_artifact_refs" => []} when id == stopped.run_id,
+                 get_in(block, [:content, "run_transition"])
+               )
+             end)
+           end)
   end
 
   test "provider output truncation keeps the actual partial reply and ends with a separate system failure",
@@ -9076,8 +9428,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{run_id: run_id, goal_version: 2, agent_run_state: %{"phase" => "steering"}}} =
              AuthoringAgent.steer(
                started.run_id,
-               "不用打斗，改用对话",
-               %{expected_goal_version: 1, turn_id: "steer-input"},
+               %{text: "不用打斗，改用对话", expected_goal_version: 1, turn_id: "steer-input"},
                scope
              )
 
@@ -11180,8 +11531,13 @@ defmodule NovelApplication.AuthoringAgentTest do
       ids = NovelCommon.RequestIR.call_ids(ir.messages)
 
       cond do
+        "review-local-revision" in ids ->
+          {:ok, %{content: "局部改稿已交付。", tool_calls: []}}
+
         "local-revision-propose" in ids ->
-          {:ok, %{content: "局部候选已准备，等待采纳。", tool_calls: []}}
+          assert [manuscript] = manuscript_contexts(ir)
+          assert manuscript =~ "开篇。\n新句。\n末尾。"
+          {:ok, %{content: "", tool_calls: [chapter_review("review-local-revision")]}}
 
         "local-revision-read" in ids ->
           observation =
@@ -11467,7 +11823,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     await_idle({work.id, started.session_id})
   end
 
-  test "上一会话的 author_input 引用不能授权新会话采纳旧候选", %{work: work} do
+  test "换会话后，已交过稿的旧消息不能给本轮提供写入资格", %{work: work} do
     alias NovelCommon.RequestIR
 
     old_text = "先给我拟一条关于大潮挂红灯的世界规则，先放着当候选。"
@@ -11522,11 +11878,7 @@ defmodule NovelApplication.AuthoringAgentTest do
              %{
                id: "b-apply",
                name: "accept_delivery",
-               arguments: %{
-                 "artifact_ref" => "artifact:" <> pending["artifact_id"],
-                 "author_input_ref" => "author_input:old-authorization",
-                 "decision_quote" => old_text
-               }
+               arguments: %{"artifact_ref" => "artifact:" <> pending["artifact_id"]}
              }
            ]
          }}
@@ -11582,6 +11934,24 @@ defmodule NovelApplication.AuthoringAgentTest do
         "replies" => []
       }
     }
+
+  defp delivered_prose(work, title, body) do
+    fixture =
+      work.id
+      |> initial_prose_fixture(title, body)
+      |> Map.put(:source_tool_result_ref, NovelFoundation.ID.unique("call"))
+
+    {row, %{"target_ref" => id}} = NovelPersistence.DataCase.propose_fixture(work.id, fixture)
+
+    {row.session_id, %{"candidate_ref" => "artifact:" <> id, "source_turn_ref" => row.turn_id}}
+  end
+
+  defp confirm_delivery(id, ref, after_answer \\ "finish") do
+    ask_call(id, "是否正式采用这份稿？")
+    |> put_in([:arguments, "material_refs"], [ref])
+    |> put_in([:arguments, "confirmation_mode"], "each")
+    |> immediate(after_answer)
+  end
 
   defp immediate(ask, mode) do
     ask

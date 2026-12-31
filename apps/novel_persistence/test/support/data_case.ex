@@ -51,7 +51,7 @@ defmodule NovelPersistence.DataCase do
         true -> "原样采用这份稿件。"
       end
 
-    {:ok, _} =
+    {:ok, author} =
       InteractionRepo.record_user_message(%{
         work_id: work,
         session_id: session,
@@ -60,17 +60,16 @@ defmodule NovelPersistence.DataCase do
         metadata: %{"submission" => %{"kind" => "start", "material" => material}}
       })
 
-    hash = if edit, do: NovelDomain.ProseCandidate.body_hash(edit)
+    hash = if edit, do: NovelDomain.CandidateVersion.submitted_key(id, session, input)
 
     fn ->
       AdoptionRepository.apply_dialogue_decision(
         work,
         session,
-        input,
+        author,
         id,
         {turn, nil},
         type,
-        quote,
         hash,
         hooks
       )
@@ -154,8 +153,8 @@ defmodule NovelPersistence.DataCase do
     }
   end
 
-  def initial_prose_fixture(work_id, title, body) do
-    alias NovelDomain.{ProseCandidate, ProseCreation, StructureProposal}
+  def initial_prose_fixture(work_id, title, body) when is_binary(title) do
+    alias NovelDomain.StructureProposal
     alias NovelPersistence.WorkStructureRepo
 
     {:ok, state} = WorkStructureRepo.slot_snapshot(work_id)
@@ -174,12 +173,39 @@ defmodule NovelPersistence.DataCase do
           })
       end
 
-    {:ok, args} = ProseCreation.creation_input(state, Map.put(input, "target", target))
+    prose_creation_fixture(state, Map.put(input, "target", target), nil)
+  end
+
+  def initial_prose_fixture(
+        work_id,
+        %{"kind" => "empty_chapter", "chapter_ref" => "chapter:" <> id} = target,
+        body
+      ) do
+    alias NovelPersistence.{ReadingProjectionRepo, WorkStructureRepo}
+
+    {:ok, state} = WorkStructureRepo.slot_snapshot(work_id)
+    {:ok, prior} = ReadingProjectionRepo.chapter_content(id, work_id)
+    target = Map.put(target, "base_hash", prior.base_hash)
+
+    prose_creation_fixture(
+      state,
+      %{"mode" => "create", "target" => target, "body" => body},
+      prior
+    )
+  end
+
+  defp prose_creation_fixture(state, input, prior) do
+    alias NovelDomain.{ProseCandidate, ProseCreation, StructureProposal}
+
+    {:ok, args} = ProseCreation.creation_input(state, input)
     {:ok, structure} = StructureProposal.prepare(state, args["structure"])
     structure = %{structure | payload: qualify_structure_fixture(structure.payload)}
 
-    {:ok, plan} = ProseCreation.prepare(state, Map.delete(args, "used_materials"), structure, nil)
-    {:ok, candidate} = ProseCandidate.build(Map.put(plan, "observation_refs", []), [])
+    {:ok, plan} =
+      ProseCreation.prepare(state, Map.delete(args, "used_materials"), structure, prior)
+
+    refs = if prior, do: ["observation:fixture-chapter"], else: []
+    {:ok, candidate} = ProseCandidate.build(Map.put(plan, "observation_refs", refs), [])
     %{artifact_type: "prose_fragment", payload: candidate}
   end
 

@@ -32,6 +32,8 @@ defmodule NovelDomain.WorkDecision do
   def reference?(_), do: false
   def facet, do: @facet
   def tool, do: @tool
+  def record_tool, do: "record_author_decisions"
+  def tools, do: [tool(), record_tool()]
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record
@@ -168,7 +170,9 @@ defmodule NovelDomain.WorkDecision do
     do: key({:author, id, start, stop})
 
   defp source_key(%{"submission_id" => id, "session_id" => session}),
-    do: key({:action, session, id})
+    do: action_key(session, id)
+
+  def action_key(session, id), do: key({:action, session, id})
 
   defp key(value),
     do: @prefix <> AuthorLiteral.hash(:erlang.term_to_binary(value, [:deterministic]))

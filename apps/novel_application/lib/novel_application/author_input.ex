@@ -1,9 +1,97 @@
 defmodule NovelApplication.AuthorInput do
-  @moduledoc "在本次实际请求与原会话提交之间核实作者输入。"
+  @moduledoc "从实际供给取得会话原文，按同次提交查交互记录和用途。"
+  alias NovelApplication.DraftDiscussion
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
-  alias NovelDomain.{AuthorLiteral, AuthorSelection}
+  alias NovelDomain.AuthorSelection
+  alias NovelFoundation.ID
   alias NovelPersistence.InteractionRepo
+
+  @enforce_keys [:work_id, :session_id, :turn_id, :text, :submission]
+  defstruct @enforce_keys ++ [:run_id, :created_at]
+
+  def start(scope, params) do
+    new(scope, nil, params, DraftDiscussion.submission(field(params, :material)))
+  end
+
+  def steer(scope, run, params) do
+    submission =
+      DraftDiscussion.submission(field(params, :material), "steer")
+      |> Map.put("expected_goal_version", field(params, :expected_goal_version))
+      |> Map.put("visible_material_ref", field(params, :visible_material_ref))
+
+    new(scope, run, params, submission)
+  end
+
+  def answer(scope, run, params) do
+    fields =
+      ~w(question_ref source_turn_ref target_ref action_id candidate_ref expected_goal_version)a
+
+    action = Map.new(fields, &{Atom.to_string(&1), field(params, &1)})
+
+    submission =
+      for key <- [:profile_edit, :content_edit, :outline_edit],
+          edit = field(params, key),
+          not is_nil(edit),
+          into: Map.put(action, "kind", "answer"),
+          do: {Atom.to_string(key), edit}
+
+    new(scope, run, params, submission)
+  end
+
+  defp new({work, session}, run, params, submission) do
+    %__MODULE__{
+      work_id: work,
+      session_id: session,
+      run_id: run,
+      turn_id: field(params, :turn_id) || ID.unique("turn"),
+      text: field(params, :text) || "",
+      created_at: field(params, :created_at),
+      submission: submission
+    }
+  end
+
+  defp field(params, key), do: Map.get(params, key) || Map.get(params, Atom.to_string(key))
+
+  def scope(%__MODULE__{work_id: work, session_id: session}), do: {work, session}
+
+  # 一组问答可能跨运行提交，保留作答当时的身份和实际接收这次提交的执行段。
+  def from_reply(state, item) do
+    %__MODULE__{
+      work_id: state.work_id,
+      session_id: state.session_id,
+      turn_id: item["turn"],
+      run_id: item["run_id"],
+      text: item["text"],
+      created_at: item["created_at"],
+      submission: item["submission"]
+    }
+  end
+
+  def message(%__MODULE__{} = input, kind, relations \\ %{}) do
+    RequestIR.message(:user, :author, [RequestIR.text_block(input.text)], %{
+      source_refs: [%{ref: "author_input:" <> input.turn_id}],
+      author_turn: Map.put(relations, "kind", kind)
+    })
+  end
+
+  def interaction(%__MODULE__{} = input, run_id, extra \\ %{}) do
+    metadata =
+      Map.merge(extra, %{
+        "agent_run_id" => run_id,
+        "submission_id" => input.turn_id,
+        "submission" => input.submission
+      })
+
+    # 客户端时间随原投递保留。提交顺序和操作先后沿用服务端序号及入库时间。
+    metadata =
+      if is_binary(input.created_at),
+        do: Map.put(metadata, "client_created_at", input.created_at),
+        else: metadata
+
+    {:author,
+     input |> Map.take([:work_id, :session_id, :turn_id, :text]) |> Map.put(:metadata, metadata)}
+  end
 
   @goal_only "current_goal"
   def goal_only, do: @goal_only
@@ -67,11 +155,12 @@ defmodule NovelApplication.AuthorInput do
 
   def committed_sources(_), do: %{}
 
-  defp verify_committed(source, %{content: %{"text" => committed}} = row) do
-    with true <- source.text == committed || {:error, :author_source_changed},
-         :ok <- registration(row.content) do
-      {:ok, source, row}
-    end
+  # 外层已按作品、会话和提交号取唯一记录。接续旧答复时核对的是原提交所在的执行段。
+  defp verify_committed(
+         %{ref: "author_input:" <> turn, origin: %{run_id: run}} = source,
+         %{turn_id: turn, content: %{"submission_id" => turn, "agent_run_id" => run}} = row
+       ) do
+    with :ok <- registration(row.content), do: {:ok, source, row}
   end
 
   defp verify_committed(_, _), do: {:error, :author_source_required}
@@ -99,19 +188,17 @@ defmodule NovelApplication.AuthorInput do
   def supplied_sources(request), do: supplied_sources(request, :all)
 
   defp supplied_sources(%RequestIR{supply: %{}, context_scope: :session} = request, selector) do
-    direct =
-      for message <- RequestIR.supplied_messages(request),
-          %{ref: "author_input:" <> turn = ref} = source <- [
-            MessageCoverage.author_source(message, request.run)
-          ],
-          turn != "" and (selector == :all or ref == selector),
-          do: source
+    direct = MessageCoverage.author_sources(request)
+    history = historical_author_sources(request, selector)
 
-    for {ref, [source]} <-
-          Enum.group_by(
-            Enum.uniq(direct ++ historical_author_sources(request, selector)),
-            & &1.ref
-          ),
+    # 原消息和完整回查可以同时在场，按原消息坐标合并；不同发言即使同文也各自保留。
+    sources =
+      (direct ++ history)
+      |> Enum.uniq_by(& &1.origin)
+      |> Enum.group_by(& &1.ref)
+
+    for {"author_input:" <> turn = ref, [source]} <- sources,
+        turn != "" and (selector == :all or ref == selector),
         into: %{},
         do: {ref, source}
   end
@@ -290,8 +377,7 @@ defmodule NovelApplication.AuthorInput do
           "work_id" => row.work_id,
           "input_id" => row.id,
           "input_ref" => input.ref,
-          "session_id" => row.session_id,
-          "message_hash" => AuthorLiteral.hash(input.text)
+          "session_id" => row.session_id
         })
 
       {:ok, statement, source}

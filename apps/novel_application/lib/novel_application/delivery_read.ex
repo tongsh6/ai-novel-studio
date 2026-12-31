@@ -307,20 +307,6 @@ defmodule NovelApplication.DeliveryRead do
           is_binary(material["version"]) ->
             version_ref(ref, material["version"])
 
-          is_map(material["volume_plan"]) ->
-            matches =
-              for {short, %{edit: %{"volume_plan" => plan}, source: source}} <- versions,
-                  plan == material["volume_plan"],
-                  source["session_id"] == session,
-                  is_binary(request.run[:parent_turn_ref]),
-                  source["author_input_ref"] == "author_input:" <> request.run.parent_turn_ref,
-                  do: short
-
-            case matches do
-              [short] -> short
-              _ -> :unresolved
-            end
-
           true ->
             nil
         end
@@ -456,7 +442,7 @@ defmodule NovelApplication.DeliveryRead do
 
     with %{entry: %{"artifact_id" => id}} = item <- Map.get(entries, ref),
          {:ok, original} <- AdoptionRepository.delivery_original(context.work_id, id),
-         {:ok, entry, selected} <- read_version(%{item | entry: original}, selector, context),
+         {:ok, entry, selected} <- read_version(%{item | entry: original}, selector),
          true <-
            selected["view"] in ~w(sources result) or
              selected["view"] in content_views(item, selected["version_ref"]) do
@@ -467,33 +453,34 @@ defmodule NovelApplication.DeliveryRead do
     end
   end
 
-  defp read_version(%{entry: entry}, %{"view" => view} = selector, _)
+  defp read_version(%{entry: entry}, %{"view" => view} = selector)
        when view in ~w(sources result) do
     if Map.has_key?(selector, "version_ref"),
       do: {:error, :invalid_delivery_read},
       else: {:ok, entry, selector}
   end
 
-  defp read_version(%{entry: entry, versions: versions}, selector, _)
+  defp read_version(%{entry: entry, versions: versions}, selector)
        when map_size(versions) == 0 do
     if Map.has_key?(selector, "version_ref"),
       do: {:error, :invalid_delivery_read},
       else: {:ok, entry, selector}
   end
 
-  defp read_version(item, selector, context) do
+  defp read_version(item, selector) do
     short = selector["version_ref"] || item.default
 
-    with %{hash: hash, session: session} = choice <- Map.get(item.versions, short),
-         {:ok, entry} <-
-           if(choice[:structured],
-             do: {:ok, AdoptionRepository.structured_read_version(item.entry, choice)},
-             else: AdoptionRepository.prose_version(context.work_id, session, item.entry, hash)
-           ) do
-      {:ok, entry, Map.put(selector, "version_ref", short)}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :stale_candidate_base}
+    case Map.get(item.versions, short) do
+      nil ->
+        {:error, :stale_candidate_base}
+
+      choice ->
+        entry =
+          if choice[:structured],
+            do: AdoptionRepository.structured_read_version(item.entry, choice),
+            else: AdoptionRepository.prose_read_version(item.entry, choice)
+
+        {:ok, entry, Map.put(selector, "version_ref", short)}
     end
   end
 
@@ -627,23 +614,13 @@ defmodule NovelApplication.DeliveryRead do
     {data, omissions, summary}
   end
 
-  defp adopted_delivery_version(
-         %{"artifact_id" => id, "outcome" => "edited_accepted", "edited_content" => body} = entry
-       )
-       when is_binary(body) do
-    if entry["artifact_type"] == "prose_fragment" do
-      hash =
-        NovelDomain.ProseCandidate.edit_hash(
-          Map.take(entry, ~w(edited_content edited_chapter_title))
-        )
-
-      %{
-        "kind" => "submitted_edit",
-        "version_ref" => version_ref("artifact:" <> id, hash)
-      }
-    else
-      structured_adopted_version(entry)
-    end
+  defp adopted_delivery_version(%{
+         "artifact_id" => id,
+         "adopted_edit_source" =>
+           %{"session_id" => session, "author_input_ref" => "author_input:" <> turn} = source
+       }) do
+    key = NovelDomain.CandidateVersion.submitted_key(id, session, turn)
+    Map.put(source, "version_ref", version_ref("artifact:" <> id, key))
   end
 
   defp adopted_delivery_version(%{"outcome" => "edited_accepted"} = entry),

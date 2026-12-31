@@ -399,44 +399,41 @@ fn submission_dir(
         .join(submission_component(session_id)?))
 }
 
-fn write_submission(dir: &Path, message: &serde_json::Value) -> Result<(), String> {
-    use std::io::Write;
+// 迟到的拒绝只标记原件，不覆盖内容或复活已结清的投递。
+fn mark_rejected(path: &Path, status: &serde_json::Value) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut original: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let fields = original.as_object_mut().ok_or("invalid stored message")?;
+    for key in ["delivery_status", "rejection_reason"] {
+        fields.insert(key.into(), status[key].clone());
+    }
+    let bytes = serde_json::to_vec(&original).map_err(|e| e.to_string())?;
+    write_settings_bytes(path, &bytes, true)
+}
 
+fn write_submission(dir: &Path, message: &serde_json::Value) -> Result<(), String> {
     let turn_id = submission_component(message["turn_id"].as_str().ok_or("missing turn_id")?)?;
     let path = dir.join(format!("{turn_id}.json"));
-    if path.exists() {
-        let mut previous: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        let mut proposed = message.clone();
-        for key in ["delivery_status", "rejection_reason"] {
-            previous
-                .as_object_mut()
-                .ok_or("invalid stored message")?
-                .remove(key);
-            proposed
-                .as_object_mut()
-                .ok_or("invalid message")?
-                .remove(key);
-        }
-        if previous != proposed {
-            return Err("message identity conflict".into());
-        }
-        if message["delivery_status"] != "rejected" {
-            return Ok(());
-        }
+    if message["delivery_status"] == "rejected" {
+        return mark_rejected(&path, message);
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let temporary = dir.join(format!("{turn_id}.tmp"));
+    if path.exists() {
+        return Err("message identity conflict".into());
+    }
+    if message["text"]
+        .as_str()
+        .map_or(true, |text| text.trim().is_empty())
+    {
+        return Err("empty message".into());
+    }
     let contents = serde_json::to_vec(message).map_err(|e| e.to_string())?;
-    // Windows 同步文件需要写权限。写入和同步使用同一句柄，关闭后再发布。
-    let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
-    restrict_secret_file_permissions(&temporary)?;
-    file.write_all(&contents)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    drop(file);
-    std::fs::rename(&temporary, &path).map_err(|e| e.to_string())
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    write_settings_bytes(&path, &contents, true)
 }
 
 #[tauri::command]
@@ -444,12 +441,6 @@ fn save_user_message(app: tauri::AppHandle, message: serde_json::Value) -> Resul
     let _guard = OUTBOX_LOCK.lock().map_err(|e| e.to_string())?;
     let work = message["work_id"].as_str().ok_or("missing work_id")?;
     let session = message["session_id"].as_str().ok_or("missing session_id")?;
-    if message["text"]
-        .as_str()
-        .map_or(true, |text| text.trim().is_empty())
-    {
-        return Err("empty message".into());
-    }
     write_submission(&submission_dir(&app, work, session)?, &message)
 }
 
@@ -1890,28 +1881,25 @@ mod tests {
         let dir = root.path().join("work-a").join("session-a");
         let message = serde_json::json!({"turn_id":"message-1","work_id":"work-a","session_id":"session-a","text":"  原文\n不改写  "});
         write_submission(&dir, &message).expect("write before send");
-        write_submission(&dir, &message).expect("same identity is idempotent");
+        assert!(write_submission(&dir, &message).is_err());
         let restored: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("message-1.json")).unwrap())
                 .unwrap();
         assert_eq!(restored, message);
-        let mut rejected = message.clone();
-        rejected["delivery_status"] = serde_json::json!("rejected");
+        let rejected = serde_json::json!({"turn_id":"message-1","delivery_status":"rejected","rejection_reason":"question_changed"});
         write_submission(&dir, &rejected).expect("keep rejected original");
-        write_submission(&dir, &message).expect("cannot clear rejection by retransmitting");
         let retained: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("message-1.json")).unwrap())
                 .unwrap();
         assert_eq!(retained["delivery_status"], "rejected");
+        assert_eq!(retained["text"], message["text"]);
+        assert_eq!(retained["rejection_reason"], "question_changed");
         assert!(!root
             .path()
             .join("work-b")
             .join("session-a")
             .join("message-1.json")
             .exists());
-        let mut changed = message.clone();
-        changed["text"] = serde_json::json!("different");
-        assert!(write_submission(&dir, &changed).is_err());
         assert!(submission_component("../other").is_err());
         assert!(submission_component("a/b").is_err());
     }

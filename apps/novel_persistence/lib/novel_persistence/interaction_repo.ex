@@ -10,32 +10,10 @@ defmodule NovelPersistence.InteractionRepo do
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
 
-  @doc "本会话曾向这份交付提交的手改。未发送的编辑和其它稿件不在查询范围内。"
-  def content_edits(work, session, ref, source) do
-    from(i in Interaction,
-      where: i.work_id == ^work and i.session_id == ^session and i.role == "user",
-      where:
-        fragment("json_extract(?, '$.submission.content_edit.artifact_ref')", i.content) == ^ref or
-          fragment("json_extract(?, '$.submission.material.candidate_ref')", i.content) == ^ref,
-      order_by: [asc: i.inserted_at],
-      select: {i.turn_id, i.content}
-    )
-    |> Repo.all()
-    |> Enum.flat_map(fn {turn, %{"submission" => submitted}} ->
-      case submitted["content_edit"] || submitted["material"] do
-        %{"source_turn_ref" => ^source, "edited_content" => body} = edit when is_binary(body) ->
-          [{turn, Map.take(edit, ~w(edited_content edited_chapter_title))}]
+  @doc "正文和结构稿的实际手改逐条保留投递身份。按稿汇总的值仅供编辑器展示。"
+  def edit_submissions(_work, []), do: []
 
-        _ ->
-          []
-      end
-    end)
-  end
-
-  @doc "实际已发送的手改逐条保留提交身份；合并投影仅服务当前业务编辑。"
-  def structured_submissions(_work, []), do: []
-
-  def structured_submissions(work, refs) do
+  def edit_submissions(work, refs) do
     from(i in Interaction,
       where: i.work_id == ^work and i.role == "user",
       where:
@@ -51,7 +29,7 @@ defmodule NovelPersistence.InteractionRepo do
 
   @doc "按原稿和实际投递查已发送的结构化手改，未发送的编辑只留在本机。"
   def structured_edits(work, refs) do
-    structured_submissions(work, refs)
+    edit_submissions(work, refs)
     |> Enum.reduce(%{}, fn {session, input_turn, %{"submission" => submitted}}, acc ->
       case submitted["profile_edit"] || submitted["outline_edit"] || submitted["material"] do
         %{"source_turn_ref" => turn, "artifact_ref" => ref, "fields" => fields}
@@ -181,20 +159,19 @@ defmodule NovelPersistence.InteractionRepo do
     |> Repo.insert()
   end
 
-  @doc "本次运行是否已实际保存可见交付；只核当前运行，不读取稿件正文。"
-  def run_delivered?(work, session, turn, run) do
+  @doc "核实本次运行已保存的可见交付引用，不加载稿件正文。"
+  def run_delivery_refs(work, session, turn, run) do
     from(i in Interaction,
+      cross_join: delivery in fragment("json_each(?, '$.turn_result.deliveries')", i.content),
       where:
         i.work_id == ^work and i.session_id == ^session and i.turn_id == ^turn and
           i.role == "assistant",
       where: fragment("json_extract(?, '$.turn_result.agent_run.run_id')", i.content) == ^run,
-      where:
-        fragment(
-          "EXISTS (SELECT 1 FROM json_each(?, '$.turn_result.deliveries') WHERE json_extract(value, '$.artifact_id') IS NOT NULL)",
-          i.content
-        )
+      where: not is_nil(fragment("json_extract(?, '$.artifact_id')", delivery.value)),
+      order_by: [asc: i.inserted_at, asc: delivery.key],
+      select: fragment("'artifact:' || json_extract(?, '$.artifact_id')", delivery.value)
     )
-    |> Repo.exists?()
+    |> Repo.all()
   end
 
   @doc "Record a real committed author decision in the action's session, not a fictional dialogue turn."
@@ -386,7 +363,7 @@ defmodule NovelPersistence.InteractionRepo do
     end
   end
 
-  @resolution_fields ~w(edited_content edited_chapter_title edited_design_fields edited_volume_plan edited_items profile_edit adopted_effect confirmation_ref author_input_ref)
+  @resolution_fields ~w(edited_content edited_chapter_title edited_design_fields edited_volume_plan edited_items profile_edit adopted_effect confirmation_ref author_input_ref adopted_edit_source)
 
   @doc "The actual stored resolution; absent action metadata must remain unknown."
   def adoption_resolution_fact(source, entry, outcome, extra) do

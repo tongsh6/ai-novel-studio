@@ -68,16 +68,28 @@ defmodule NovelApplication.QuestionWait do
           registered?(content),
           do: ref
 
-    restored =
-      for %{role: "scope_update", blocks: blocks} <- RequestIR.supplied_messages(request),
-          %{type: "scope", content: %{"context" => %{"prior_run" => _, "questions" => questions}}} <-
-            blocks,
-          is_list(questions),
-          %{"question_ref" => ref} <- questions,
+    committed =
+      for %{role: "scope_update", provenance: "application", blocks: blocks} <-
+            RequestIR.supplied_messages(request),
+          %{type: "scope", content: content} <- blocks,
+          ref <- scoped_questions(content),
           do: ref
 
-    registered ++ restored
+    registered ++ committed
   end
+
+  defp scoped_questions(%{"context" => %{"prior_run" => _, "questions" => questions}})
+       when is_list(questions),
+       do: for(%{"question_ref" => ref} <- questions, do: ref)
+
+  defp scoped_questions(%{
+         "reviewed_delivery" => %{
+           "receipt" => %{"confirmation" => "registered", "question_ref" => ref}
+         }
+       }),
+       do: [ref]
+
+  defp scoped_questions(_), do: []
 
   defp registered?(%{"tool" => "ask_author", "status" => "open"}), do: true
 

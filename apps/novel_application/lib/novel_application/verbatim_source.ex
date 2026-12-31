@@ -9,9 +9,11 @@ defmodule NovelApplication.VerbatimSource do
 
   @doc "Separate eligible present instructions and complete content sources."
   def catalog(%RequestIR{run: run} = request, answers) do
+    goal = Map.take(run[:goal] || %{}, ~w(source_ref version))
+
     sources =
       for {ref, {input, row}} <- AuthorInput.committed_sources(request),
-          key = short("S", {run.work_id, run.session_id, run[:goal], ref, row.id, input.text}),
+          key = short("S", {run.work_id, run.session_id, goal, ref, row.id}),
           do: {key, %{input: input, row: row}}
 
     sources = unique(sources)

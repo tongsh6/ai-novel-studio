@@ -2,7 +2,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import NovelPersistence.DataCase, only: [adopt_fixture: 2, delivery_decision_fixture: 3]
+
+  import NovelPersistence.DataCase,
+    only: [
+      adopt_fixture: 2,
+      delivery_decision_fixture: 3,
+      initial_prose_fixture: 3,
+      propose_fixture: 2
+    ]
+
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelPersistence.Repo
 
@@ -82,6 +90,17 @@ defmodule NovelApplication.OutlineIntegrationTest do
       turn_id: if(request, do: request.run[:parent_turn_ref], else: ID.unique("turn")),
       actual_request: request
     })
+  end
+
+  # 这些用例验证章位和正式事务。取真实成稿计划，交付前复核由正文用例负责。
+  defp prepared_prose(%{
+         artifact: nil,
+         observation: %{
+           status: "ok",
+           content: %{"prose_review_snapshot" => %{"payload" => payload}}
+         }
+       }) do
+    %{artifact_type: "prose_fragment", payload: payload}
   end
 
   defp approve_prose(work, session, action) do
@@ -257,7 +276,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     seed_outline(work, session, [{"一卷", ["归来"]}])
     [row] = toc_chapters(work)
     target = "chapter:" <> row.id
-    write_existing_chapter(work, session, row.id, "他守了一夜。")
+    seed_chapter_prose(work, row.id, "他守了一夜。")
 
     change = fn direction ->
       args = %{
@@ -306,7 +325,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, second] = toc_chapters(work)
-    write_existing_chapter(work, session, first.id, "渡船靠岸。")
+    seed_chapter_prose(work, first.id, "渡船靠岸。")
     id = second.id
     ref = "chapter:" <> id
     args = %{"designs" => [%{"target_ref" => ref, "plan_direction" => %{"emotion" => "迟疑"}}]}
@@ -536,7 +555,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
       assert Enum.any?(request.tools, &(&1.name == "propose_prose"))
     end
 
-    write_existing_chapter(work, session, second.id, "天亮了。")
+    seed_chapter_prose(work, second.id, "天亮了。")
     changed = prepare.(source)
     assert %{"stale" => true} = SessionHistory.supplied_creation_target(source, changed)
     assert [stale] = manuscript.(changed)
@@ -620,10 +639,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
     right = input.(second_ref, two)
 
-    assert propose(work, session, "propose_prose", right, request).artifact["payload"][
-             "chapter_id"
-           ] ==
-             second.id
+    assert %{payload: %{"chapter_id" => chapter_id}} =
+             prepared_prose(propose(work, session, "propose_prose", right, request))
+
+    assert chapter_id == second.id
 
     browse = read_request(work, session, reads)
 
@@ -637,7 +656,11 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute errors["position"]
     assert {_, allowed} = AgentTools.prepare_calls(browse, [hd(calls)], :all)
     assert allowed == %{}
-    assert propose(work, session, "propose_prose", wrong, browse).artifact
+
+    assert %{payload: %{"chapter_id" => chapter_id}} =
+             prepared_prose(propose(work, session, "propose_prose", wrong, browse))
+
+    assert chapter_id == first.id
   end
 
   test "同一委托内已交的章设计只复用仍待审的同一稿，改稿、改目标和已决原件各自独立", %{
@@ -731,7 +754,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
   test "同次读过前章和空章，沿原章创建首场，不把前章的修订权限带给空章", %{work: work, session: session} do
     seed_outline(work, session, [{"雾渡", ["渡口", "账簿"]}])
     [first, empty] = toc_chapters(work)
-    write_existing_chapter(work, session, first.id, "渡船靠岸。")
+    seed_chapter_prose(work, first.id, "渡船靠岸。")
 
     request =
       read_request(work, session, [
@@ -781,7 +804,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
       })
 
     unread = read_request(work, session, [{"read_chapter", %{"chapter_id" => first.id}}])
-    assert is_nil(propose(work, session, "propose_prose", args, unread).artifact)
+
+    assert %{
+             observation: %{
+               status: "unavailable",
+               content: %{"error_code" => "prose_read_required"}
+             }
+           } =
+             propose(work, session, "propose_prose", args, unread)
 
     stale = put_in(args, ["target", "base_hash"], "stale")
 
@@ -797,22 +827,29 @@ defmodule NovelApplication.OutlineIntegrationTest do
                [spec]
              )
 
-    assert is_nil(propose(work, session, "propose_prose", stale, request).artifact)
+    assert %{observation: %{status: "unavailable"}} =
+             propose(work, session, "propose_prose", stale, request)
 
-    result = propose(work, session, "propose_prose", args, request)
-    assert_prose_receipt(result, empty.id, "create")
+    fixture = prepared_prose(propose(work, session, "propose_prose", args, request))
+    assert %{"mode" => "create", "chapter_id" => chapter_id} = fixture.payload
+    assert chapter_id == empty.id
     source = RequestIR.Observation.identity(read)
-    assert [^source] = result.artifact["payload"]["observation_refs"]
+    assert [^source] = fixture.payload["observation_refs"]
 
-    assert Enum.all?(result.artifact["payload"]["structure"]["basis"], fn item ->
+    assert Enum.all?(fixture.payload["structure"]["basis"], fn item ->
              item["target_ref"] == ref and item["observation_refs"] == [source]
            end)
+
+    assert {:error, :invalid_structure_title} =
+             NovelDomain.ProseCandidate.edit(fixture.payload, %{
+               "edited_content" => body,
+               "edited_chapter_title" => "不应改动原有章名"
+             })
 
     assert {:ok, %{scenes: [], summary: summary}} =
              ReadingProjectionRepo.chapter_content(empty.id, work.id)
 
-    action = persist(work, session, result.artifact)
-    assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
+    assert {:ok, %{"chapter_id" => ^chapter_id}} = adopt_fixture(work.id, fixture)
 
     assert {:ok, %{scenes: [_], content: ^body, summary: ^summary}} =
              ReadingProjectionRepo.chapter_content(empty.id, work.id)
@@ -823,7 +860,9 @@ defmodule NovelApplication.OutlineIntegrationTest do
            ]
 
     assert ReadingProjectionRepo.accepted_chapter_prose(work.id, first.id) == "渡船靠岸。"
-    assert is_nil(propose(work, session, "propose_prose", args, request).artifact)
+
+    assert %{observation: %{status: "unavailable"}} =
+             propose(work, session, "propose_prose", args, request)
   end
 
   test "多场整章替换复用真实场范围，局部改稿不碰其他场，阅读保留作者标题", %{work: work, session: session} do
@@ -831,7 +870,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     [chapter] = toc_chapters(work)
     first_body = "第一段。\r\n重复。"
     second_body = "# 作者所写的小标题\n重复。"
-    write_existing_chapter(work, session, chapter.id, first_body)
+    seed_chapter_prose(work, chapter.id, first_body)
 
     structure = %{
       "operations" => create_ops("scene", "chapter:" <> chapter.id, "other", "内部辅助标签")
@@ -865,11 +904,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
       "used_materials" => []
     }
 
-    result = propose(work, session, "propose_prose", create, request)
-    assert_prose_receipt(result, chapter.id, "create")
+    fixture = prepared_prose(propose(work, session, "propose_prose", create, request))
 
-    assert {:ok, %{"action_status" => "adopted"}} =
-             approve_prose(work, session, persist(work, session, result.artifact))
+    assert %{"mode" => "create", "chapter_id" => chapter_id, "scene_id" => scene_id} =
+             fixture.payload
+
+    assert {chapter_id, scene_id} == {chapter.id, second.id}
+
+    assert {:ok, %{"chapter_id" => ^chapter_id}} = adopt_fixture(work.id, fixture)
 
     assert {:ok, original} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert original.content == first_body <> "\n\n" <> second_body
@@ -897,34 +939,6 @@ defmodule NovelApplication.OutlineIntegrationTest do
         &(&1["scene_seq"] == second.seq and &1["text"] == "重复。")
       )
 
-    # A structured revision card is not an editable single-body manuscript.
-    # The current main chat accepts it by its delivered identity and plain author input.
-    approve_changes = fn result ->
-      action = persist(work, session, result.artifact)
-      input = ID.unique("turn")
-      quote = "采用刚才这份修改稿。"
-
-      assert {:ok, _} =
-               InteractionRepo.record_user_message(%{
-                 work_id: work.id,
-                 session_id: session.id,
-                 turn_id: input,
-                 text: quote,
-                 metadata: %{"submission" => %{"kind" => "start"}}
-               })
-
-      AdoptionRepository.apply_dialogue_decision(
-        work.id,
-        session.id,
-        input,
-        action["target_ref"],
-        {action["source_turn_ref"], nil},
-        "accept",
-        quote,
-        nil
-      )
-    end
-
     common = %{
       "chapter_id" => chapter.id,
       "base_hash" => original.base_hash,
@@ -946,10 +960,10 @@ defmodule NovelApplication.OutlineIntegrationTest do
       })
 
     result = propose(work, session, "propose_prose", local, request)
-    assert result.observation.status == "ok"
+    {_, action} = propose_fixture(work.id, prepared_prose(result))
     assert {:ok, ^original} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
-    assert {:ok, %{"action_status" => "adopted"}} = approve_changes.(result)
+    assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
 
     assert {:ok, local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert Enum.map(local_after.scenes, & &1.id) == ids
@@ -997,13 +1011,14 @@ defmodule NovelApplication.OutlineIntegrationTest do
         request
       )
 
-    assert result.observation.status == "ok"
-    assert result.artifact["payload"]["revision_scope"] == "whole_chapter"
-    assert result.artifact["payload"]["mode"] == "replace_segments"
-    assert Enum.map(result.artifact["payload"]["items"], & &1["body"]) == [new_first, new_second]
+    fixture = prepared_prose(result)
+    assert fixture.payload["revision_scope"] == "whole_chapter"
+    assert fixture.payload["mode"] == "replace_segments"
+    assert Enum.map(fixture.payload["items"], & &1["body"]) == [new_first, new_second]
+    {_, action} = propose_fixture(work.id, fixture)
     assert {:ok, ^local_after} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
 
-    assert {:ok, %{"action_status" => "adopted"}} = approve_changes.(result)
+    assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
 
     assert {:ok, final} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     assert Enum.map(final.scenes, & &1.id) == ids
@@ -1012,64 +1027,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
     refute final.content =~ "内部辅助标签"
   end
 
-  defp assert_prose_receipt(result, chapter_id, mode) do
-    assert result.observation.status == "ok"
-    receipt = result.observation.content
-    assert receipt["status"] == "delivered"
-    assert receipt["artifact_id"] == result.artifact["artifact_id"]
-
-    for {key, expected} <- [{"chapter_id", chapter_id}, {"mode", mode}] do
-      assert result.artifact["payload"][key] == expected
-      assert receipt[key] == expected
-    end
-  end
-
-  defp write_existing_chapter(work, session, chapter_id, body) do
-    request =
-      read_request(work, session, [
-        {"read_archive", %{"facet" => "structure"}},
-        {"read_chapter", %{"chapter_id" => chapter_id}},
-        {"read_archive",
-         %{
-           "facet" => "chapters",
-           "target_ref" => "chapter:" <> chapter_id,
-           "for_operation" => "propose_prose"
-         }}
-      ])
-
-    assert [chapter] =
-             Enum.filter(
-               RequestIR.Observation.usable_observations(request),
-               &(&1.content["tool"] == "read_chapter")
-             )
-
-    ref = "chapter:" <> chapter_id
-
-    args = %{
-      "mode" => "create",
-      "purpose" => "deliver",
-      "request_confirmation" => false,
-      "target" => %{
-        "kind" => "empty_chapter",
-        "chapter_ref" => ref,
-        "base_hash" => chapter.content["base_hash"],
-        "scene_title" => "开场"
-      },
-      "body" => body,
-      "used_materials" => []
+  defp seed_chapter_prose(work, chapter_id, body) do
+    target = %{
+      "kind" => "empty_chapter",
+      "chapter_ref" => "chapter:" <> chapter_id,
+      "scene_title" => "开场"
     }
 
-    result = propose(work, session, "propose_prose", args, request)
-    assert result.observation.status == "ok"
-
-    assert {:error, :invalid_structure_title} =
-             NovelDomain.ProseCandidate.edit(result.artifact["payload"], %{
-               "edited_content" => body,
-               "edited_chapter_title" => "不应改动原有章名"
-             })
-
-    action = persist(work, session, result.artifact)
-    assert {:ok, %{"action_status" => "adopted"}} = approve_prose(work, session, action)
+    assert {:ok, %{"chapter_id" => ^chapter_id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, target, body))
   end
 
   # The persistence boundary receives the exact artifact generated by the real
@@ -1349,12 +1315,15 @@ defmodule NovelApplication.OutlineIntegrationTest do
           Map.put(context, :actual_request, selected)
         )
 
-      assert_prose_receipt(result, chapter.id, "append")
+      fixture = prepared_prose(result)
+      assert %{"mode" => "append", "chapter_id" => chapter_id} = fixture.payload
+      assert chapter_id == chapter.id
 
       assert [%{"kind" => "character", "ref" => "character:" <> ^a}] =
-               result.artifact["payload"]["material_basis"]
+               fixture.payload["material_basis"]
 
-      {result.artifact["artifact_id"], persist(work, session, result.artifact), selected}
+      {_, action} = propose_fixture(work.id, fixture)
+      {action["target_ref"], action, selected}
     end
 
     {_first, action, _} = propose_prose.("船夫摇头。")
@@ -1403,22 +1372,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
 
   test "outline and prose materialization compose explicit positions and independent late chapter adoption",
        %{work: work, session: session} do
-    first =
-      propose(
-        work,
-        session,
-        "propose_prose",
-        NovelPersistence.DataCase.initial_prose_args(work.id, "首章", "雨落在旧账册上。"),
-        structure_read(work, session)
-      )
-
-    assert first.observation.status == "ok"
-    action = persist(work, session, first.artifact)
-
-    assert {:ok, %{"effect" => %{"chapter_id" => first_id}}} =
-             approve_prose(work, session, action)
-
-    assert first_id == first.artifact["payload"]["chapter_id"]
+    assert {:ok, %{"chapter_id" => first_id}} =
+             adopt_fixture(work.id, initial_prose_fixture(work.id, "首章", "雨落在旧账册上。"))
 
     reserve = %{
       "structure" => %{
@@ -1476,9 +1431,8 @@ defmodule NovelApplication.OutlineIntegrationTest do
         ])
       )
 
-    assert earlier.observation.status == "ok" and later.observation.status == "ok"
-    first_action = persist(work, session, earlier.artifact)
-    last_action = persist(work, session, later.artifact)
+    {_, first_action} = propose_fixture(work.id, prepared_prose(earlier))
+    {_, last_action} = propose_fixture(work.id, prepared_prose(later))
 
     assert {:ok, %{"action_status" => "adopted", "effect" => %{"chapter_id" => late_id}}} =
              approve_prose(work, session, last_action)
@@ -1502,7 +1456,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
     seed_outline(work, session, [{"第一卷", ~w(A B C D)}, {"第二卷", ["E"]}])
     assert [a, b, c, d, e] = toc_chapters(work)
     assert [v1, v2] = ReadingProjectionRepo.toc(work.id).volumes
-    write_existing_chapter(work, session, c.id, "账册上的旧印未干。")
+    seed_chapter_prose(work, c.id, "账册上的旧印未干。")
     assert {:ok, before_prose} = ReadingProjectionRepo.chapter_content(c.id, work.id)
     assert {:ok, before} = WorkArchiveRepo.outline_snapshot(work.id)
 
@@ -1714,7 +1668,7 @@ defmodule NovelApplication.OutlineIntegrationTest do
              Enum.map(rows, &("chapter:" <> &1.id))
 
     [chapter | _] = rows
-    write_existing_chapter(work, session, chapter.id, "雨声落在窗沿。")
+    seed_chapter_prose(work, chapter.id, "雨声落在窗沿。")
     assert {:ok, prose_before} = ReadingProjectionRepo.chapter_content(chapter.id, work.id)
     chapter_ref = "chapter:" <> chapter.id
 

@@ -41,6 +41,9 @@ defmodule NovelApplication.WorkArchiveService do
 
   def decision_source(work_id, revision), do: WorkDecisionRepo.source(work_id, revision)
 
+  def decision_receipt(work_id, session_id, id),
+    do: WorkDecisionRepo.receipt(work_id, session_id, id)
+
   def overview(work_id, session_id) do
     profile = WorkArchiveRepo.profile(work_id, :overview)
 

@@ -101,7 +101,7 @@ defmodule NovelApplication.LaterQuestion do
           "这项明确选择已生效，按原要求继续。"
 
         true ->
-          "本题收到自由答复。结合整组原话理解，明确说定的部分可用 identify_author_decisions 的 adjust 和对应 later_ref 登记。保留条件和否定，试写或写法要求不登记。"
+          "本题收到自由答复。明确说定的部分用 record_author_decisions 和对应 later_ref 登记。保留条件和否定。只试写或只改这一稿时继续原委托。"
       end
 
     [
@@ -132,7 +132,7 @@ defmodule NovelApplication.LaterQuestion do
           if(state.preview_only,
             do: "本题只用于本次讨论或试读，不能交稿或登记。若作者要求记下，说明答复只在当前会话中，未写入作品取舍。",
             else:
-              "结合原题和实际答复处理原委托。作者明确说定的作品取舍按当前权限用 identify_author_decisions 选择答复原话，保留否定和条件，收到成功回执才能说已记下。答复本身不扩大权限。"
+              "结合原题和实际答复处理原委托。已明确的新取舍按当前权限用 record_author_decisions 选择答复原话，保留否定和条件。按实际回执说明哪些已生效。"
           )
       })
     ]

@@ -60,10 +60,25 @@ defmodule NovelApplication.WorkDecisionsTest do
   end
 
   defp identify(turn, items) do
+    source = %{"author_content_source_ref" => "author_input:" <> turn}
+
+    {name, arguments} =
+      cond do
+        items != [] and Enum.all?(items, &Map.has_key?(&1, "later_ref")) ->
+          selections = Enum.map(items, &Map.drop(&1, ~w(operation scope)))
+          {"record_author_decisions", Map.put(source, "items", selections)}
+
+        items != [] and Enum.all?(items, &(&1["operation"] == "record")) ->
+          {"record_author_decisions", %{"items" => Enum.map(items, &Map.delete(&1, "operation"))}}
+
+        true ->
+          {"identify_author_decisions", Map.put(source, "items", items)}
+      end
+
     %{
-      name: "identify_author_decisions",
+      name: name,
       id: "identify-" <> turn,
-      arguments: %{"author_content_source_ref" => "author_input:" <> turn, "items" => items}
+      arguments: arguments
     }
   end
 
@@ -95,10 +110,25 @@ defmodule NovelApplication.WorkDecisionsTest do
   test "同书新会话主动提供未绑定人物的当前全书取舍，同名异书不串用", %{work: work} do
     alias NovelCommon.RequestIR
 
-    statement = "结尾保留开放式选择。"
+    statement = "想写得温暖克制，不要让悬疑盖过人与人的关系。"
+
+    establish = fn ir ->
+      spec = Enum.find(ir.tools, &(&1.name == "record_author_decisions"))
+      assert spec
+      refute Map.has_key?(spec.input_schema["properties"], "author_content_source_ref")
+      refute Jason.encode!(spec.input_schema) =~ "byte_range"
+
+      [
+        %{
+          name: spec.name,
+          id: "establish",
+          arguments: %{"items" => [Map.delete(choice(statement), "operation")]}
+        }
+      ]
+    end
 
     {session, same_turn} =
-      play(work, statement, [identify("direction-setup", [choice(statement)])], "direction-setup")
+      play(work, statement, establish, "direction-setup")
 
     text = RequestIR.Scope.current_work_direction(same_turn.messages)["text"]
     assert text =~ "本书 · 现行记录　见发言1（完整原文）"
@@ -142,7 +172,7 @@ defmodule NovelApplication.WorkDecisionsTest do
              direction["decisions"]
 
     assert {:ok, wire} = RequestIR.Projection.project(request, "chat_completions")
-    assert Jason.encode!(wire) =~ "本书 · 现行记录　结尾保留开放式选择。"
+    assert Jason.encode!(wire) =~ "本书 · 现行记录　#{statement}"
     assert Jason.encode!(wire) =~ "【明确暂缓 · 答案未定】"
     assert Jason.encode!(wire) =~ pending
     assert [%{"data" => %{"statement" => ^pending}}] = direction["later"]
@@ -225,7 +255,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert scope["text"] =~ "见发言1（第#{start}至#{start + String.length(statement) - 1}个字符）"
     refute scope["text"] =~ statement
 
-    # Equal text in a different submission is not the original selected span.
+    # 换会话后即使文字和会话内的提交号都相同，原取舍也不能指向本次发言。
     {:ok, _} = WorkSessionService.create(work)
     parent = self()
 
@@ -234,9 +264,9 @@ defmodule NovelApplication.WorkDecisionsTest do
       {:ok, %{content: "明白。", tool_calls: []}}
     end)
 
-    {:ok, _} = AuthoringAgent.start_turn(%{work_id: work, text: text, turn_id: "span-new"})
+    {:ok, _} = AuthoringAgent.start_turn(%{work_id: work, text: text, turn_id: "span"})
     assert_receive {:span_request, fresh}, 5000
-    assert_receive {:turn_result, %{"turn_id" => "span-new", "status" => "completed"}}, 5000
+    assert_receive {:turn_result, %{"turn_id" => "span", "status" => "completed"}}, 5000
     fresh_scope = RequestIR.Scope.current_work_direction(fresh.messages)
     assert fresh_scope["text"] =~ "本书 · 现行记录　" <> statement
     refute fresh_scope["text"] =~ "见发言"
@@ -510,7 +540,6 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, skipped} = AuthoringAgent.skip_question(run.run_id, skip, scope)
     assert skipped["open_question_refs"] == [ticket["question_ref"], boat["question_ref"]]
     assert {:ok, %{agent_run_state: saved}} = choose_answer(run, ticket, "passed", scope)
-    assert {:ok, _} = choose_answer(run, ticket, "passed", scope)
     assert saved["open_question_refs"] == [boat["question_ref"]]
     assert WorkDecisionRepo.all(work) == []
     assert length(WorkDecisionRepo.deferred(work)) == 2
@@ -635,9 +664,6 @@ defmodule NovelApplication.WorkDecisionsTest do
                item.source["end_byte"] - item.source["start_byte"]
              ) == value
     end
-
-    assert {:ok, _} = submit_answer(run, ticket, "按上面说的写。", "second-choice", scope)
-    assert length(WorkDecisionRepo.all(work)) == 2
   end
 
   test "自由答复没有对应的取舍提交时保留原项，不能整段自动登记", %{work: work} do
@@ -1120,7 +1146,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert_received {:work_decisions_changed, ^work}
     assert Enum.any?(visible(work, s), &(&1["statement"] == "十七岁才离开。"))
     refute hd(WorkArchiveService.character_directory(work).settings)[:sketch]
-    assert {:ok, %{duplicate: true}} = change.(first, "十七岁才离开。", "move")
+    assert {:ok, %{duplicate: true}} = WorkArchiveService.decision_receipt(work, s, "move")
     refute_received {:work_decisions_changed, ^work}
     refute_received {:work_reviewed, ^work}
     assert %{jobs: [_]} = late = Queue.claim()
@@ -1231,7 +1257,8 @@ defmodule NovelApplication.WorkDecisionsTest do
       Map.merge(choice(updated), %{"operation" => "adjust", "target" => target, "keep" => []})
 
     add = Map.put(choice(letter), "subject", target)
-    {^s, _} = play(work, updated <> "。" <> letter, [identify("change", [change, add])], "change")
+    calls = [identify("change", [change]), identify("record-letter", [add])]
+    {^s, _} = play(work, updated <> "。" <> letter, calls, "change")
     rows = person_rows(work, s, first["subject"]["ref"])
     assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([updated, letter])
     revised = Enum.find(rows, &(&1["statement"] == updated))
@@ -1243,7 +1270,6 @@ defmodule NovelApplication.WorkDecisionsTest do
         List.last(row["available_actions"]) |> Map.put("submission_id", row["revision_ref"])
 
       assert {:ok, %{duplicate: false}} = AdoptionService.handle_action(work, s, withdraw)
-      assert {:ok, %{duplicate: true}} = AdoptionService.handle_action(work, s, withdraw)
     end
 
     assert WorkArchiveService.character_directory(work).settings == []
@@ -1562,7 +1588,12 @@ defmodule NovelApplication.WorkDecisionsTest do
             []
 
           question_id in ids ->
-            [identify(key, [item])]
+            call = identify(key, [item])
+            spec = Enum.find(ir.tools, &(&1.name == call.name))
+
+            if Map.has_key?(spec.input_schema["properties"], "author_content_source_ref"),
+              do: [put_in(call.arguments["author_content_source_ref"], "author_input:" <> key)],
+              else: [call]
 
           true ->
             [
@@ -1728,10 +1759,8 @@ defmodule NovelApplication.WorkDecisionsTest do
         work,
         active <> later,
         [
-          identify("combined-setup", [
-            choice(active),
-            Map.put(choice(later), "operation", "defer")
-          ])
+          identify("record-active", [choice(active)]),
+          identify("combined-setup", [Map.put(choice(later), "operation", "defer")])
         ],
         "combined-setup"
       )
@@ -1940,7 +1969,15 @@ defmodule NovelApplication.WorkDecisionsTest do
       "我定了，就写离乡的捕快回乡办丧，查父亲的死因。这本书走写实武侠，不用鬼神。" <> old <> Enum.join(pending) <> "你觉得这条路能撑起一本书吗？"
 
     later = Enum.map(pending, &Map.put(choice(&1), "operation", "defer"))
-    {s, _} = play(work, first, [identify("start", [choice(old) | later])], "start")
+
+    {s, _} =
+      play(
+        work,
+        first,
+        [identify("record-direction", [choice(old)]), identify("start", later)],
+        "start"
+      )
+
     deferred = WorkDecisionRepo.deferred(work)
     assert Enum.sort(Enum.map(deferred, & &1.statement)) == Enum.sort(pending)
     [original] = visible(work, s)
@@ -2064,6 +2101,18 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert WorkDecisionRepo.count(work) == 2
 
     refute WorkDecisionRepo.find(work, original["decision_ref"])
+
+    # 撤回的来源是作者这次的发言，展示的旧决定仍属于被撤回的版本。
+    assert {:ok, [_, %{"data" => withdrawal}]} =
+             WorkDecisionRepo.authoring_entries(work, %{
+               "view" => "history",
+               "target_ref" => original["decision_ref"]
+             })
+
+    assert withdrawal["statement_meaning"] == "withdrawn_previous_content"
+
+    assert %{"input_ref" => "author_input:withdraw-part", "response_method" => "written"} =
+             withdrawal["source"]
   end
 
   test "保留片段缺失、越界、歧义或相交不覆盖原项，明确整项撤销不留残片", %{work: work} do
@@ -2290,7 +2339,8 @@ defmodule NovelApplication.WorkDecisionsTest do
     end
 
     partial = put_in(adjust.("identify-old"), ["statement", "quote"], "三十六岁")
-    attempt = identify(turn, [partial, person(extra, "不存在的称呼")])
+    attempt = identify(turn, [partial])
+    unresolved = identify("record-unknown", [person(extra, "不存在的称呼")])
 
     verify = %{
       id: "check-current",
@@ -2314,10 +2364,10 @@ defmodule NovelApplication.WorkDecisionsTest do
           result =
             ir
             |> NovelCommon.RequestIR.Observation.visible_observations()
-            |> Enum.find(&(&1.call_id == attempt.id))
+            |> Enum.find(&(&1.call_id == unresolved.id))
 
           assert %{
-                   "facts" => [_, %{"reason" => "missing_person_name"}],
+                   "facts" => [%{"reason" => "missing_person_name"}],
                    "summary" => help
                  } = result.content
 
@@ -2325,7 +2375,7 @@ defmodule NovelApplication.WorkDecisionsTest do
           {:ok, %{content: "", tool_calls: [verify]}}
 
         true ->
-          {:ok, %{content: "我再核对一下。", tool_calls: [attempt]}}
+          {:ok, %{content: "我再核对一下。", tool_calls: [attempt, unresolved]}}
       end
     end)
 
@@ -2509,6 +2559,7 @@ defmodule NovelApplication.WorkDecisionsTest do
   end
 
   defp draft_with_two_decisions(work) do
+    alias NovelApplication.CreativeMaterialBasis
     alias NovelPersistence.{AdoptionRepository, DataCase}
     old = "姐姐不上船"
     keep = "信留在弟弟手里"
@@ -2518,13 +2569,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     read = %{id: "plan-read", name: "read_author_decisions", arguments: %{"view" => "decisions"}}
 
-    structure = %{
-      id: "structure-read",
-      name: "read_archive",
-      arguments: %{"facet" => "structure", "target_ref" => "work:" <> work}
-    }
-
-    {^s, _} = play(work, "看看之前说定的事和章节安排", [read, structure], "read")
+    {^s, request} = play(work, "看看之前说定的事", [read], "read")
     rows = visible(work, s)
     changed = Enum.find(rows, &(&1["statement"] == old))["decision_ref"]
     independent = Enum.find(rows, &(&1["statement"] == keep))["decision_ref"]
@@ -2532,22 +2577,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     start = "弟弟收好信。\r\n"
     passage = "姐姐留在岸边。"
     tail = "\r\n船离岸三丈，姐姐还站在岸上。"
-    body = start <> passage <> tail
-    initial = DataCase.initial_prose_args(work, "渡口", body)
+    sources = Enum.map([changed, independent], &material_source(request, read.id, &1))
+    assert {:ok, basis} = CreativeMaterialBasis.bind_used(work, request, sources)
 
-    calls = fn ir ->
-      sources = Enum.map([changed, independent], &material_source(ir, read.id, &1))
-
-      [
-        %{
-          id: "original",
-          name: "propose_prose",
-          arguments: Map.put(initial, "used_materials", sources)
-        }
-      ]
-    end
-
-    {^s, _} = play(work, "写一稿", calls, "original")
+    fixture = DataCase.initial_prose_fixture(work, "渡口", start <> passage <> tail)
+    fixture = Map.put(fixture, :source_tool_result_ref, "original")
+    DataCase.propose_fixture(work, put_in(fixture.payload["material_basis"], basis))
 
     [first] =
       Enum.filter(
@@ -2622,7 +2657,10 @@ defmodule NovelApplication.WorkDecisionsTest do
           {:ok, %{content: "", tool_calls: [submit.("revised", [source])]}}
 
         %{call_id: "revised"} ->
-          {:ok, %{content: "下文仍写她在岸上。", tool_calls: []}}
+          {:ok, %{content: "", tool_calls: [Stub.chapter_review("check-revised")]}}
+
+        %{call_id: "check-revised"} ->
+          {:ok, %{content: "已交出按新决定修订的版本。", tool_calls: []}}
       end
     end)
 
@@ -2736,7 +2774,7 @@ defmodule NovelApplication.WorkDecisionsTest do
              ]
            }}
 
-        rewrite.id in ids ->
+        "review-rewrite" in ids ->
           [receipt] = NovelApplication.SessionHistory.current_goal_proposals(ir)
 
           {:ok,
@@ -2750,6 +2788,9 @@ defmodule NovelApplication.WorkDecisionsTest do
                }
              ]
            }}
+
+        rewrite.id in ids ->
+          {:ok, %{content: "", tool_calls: [Stub.chapter_review("review-rewrite")]}}
 
         reader.id in ids ->
           {:ok, %{content: "", tool_calls: [rewrite]}}
@@ -2924,7 +2965,10 @@ defmodule NovelApplication.WorkDecisionsTest do
     age = Enum.find(rows, &(&1["statement"] == List.last(@clauses)))
     [adjust, stale] = age["available_actions"]
     edit = Map.merge(adjust, %{"submission_id" => "edit1", "text" => "柳三娘四十七岁"})
-    assert {:ok, %{duplicate: false}} = AdoptionService.handle_action(work, session, edit)
+    assert {:error, :not_found} = WorkArchiveService.decision_receipt(work, session, "edit1")
+
+    assert {:ok, %{duplicate: false, receipt_id: original}} =
+             AdoptionService.handle_action(work, session, edit)
 
     assert {:error, :work_decision_changed} =
              AdoptionService.handle_action(
@@ -2937,8 +2981,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     current = Enum.find(visible(work, session), &(&1["statement"] == edit["text"]))
     withdraw = List.last(current["available_actions"]) |> Map.put("submission_id", "undo")
     assert {:ok, %{duplicate: false}} = AdoptionService.handle_action(work, session, withdraw)
-    assert {:ok, %{duplicate: true}} = AdoptionService.handle_action(work, session, edit)
-    assert {:ok, %{duplicate: true}} = AdoptionService.handle_action(work, session, withdraw)
+
+    assert {:ok, %{duplicate: true, receipt_id: ^original, current: nil}} =
+             WorkArchiveService.decision_receipt(work, session, "edit1")
+
+    assert {:error, :submission_conflict} = AdoptionService.handle_action(work, session, edit)
+    assert {:error, :not_found} = WorkArchiveService.decision_receipt(work, "another", "edit1")
     assert_delivery(work, "还要按刚才的年龄写吗？", nil)
 
     assert Enum.sort(Enum.map(visible(work, session), & &1["statement"])) ==

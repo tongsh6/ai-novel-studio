@@ -8,7 +8,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   @decision_facet NovelDomain.WorkDecision.facet()
-  @decision_tool NovelDomain.WorkDecision.tool()
+  @decision_tools NovelDomain.WorkDecision.tools()
   @defer NovelDomain.WorkDecision.defer_operation()
 
   @doc "操作目标按原读取与具体对象定位，取材短引用不授予修订权。"
@@ -180,7 +180,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
     current = MapSet.new(Observation.current_turn_observations(request), &Observation.identity/1)
 
     Enum.filter(Observation.usable_observations(request), fn
-      %{content: %{"tool" => @decision_tool}} = obs ->
+      %{content: %{"tool" => tool}} = obs when tool in @decision_tools ->
         MapSet.member?(current, Observation.identity(obs))
 
       _ ->
@@ -219,8 +219,9 @@ defmodule NovelApplication.CreativeMaterialBasis do
       |> Enum.with_index(1)
       |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
 
-  defp sources(%{content: %{"tool" => @decision_tool} = content, source_refs: refs}),
-    do: content |> receipt_materials(refs) |> Enum.with_index(1)
+  defp sources(%{content: %{"tool" => tool} = content, source_refs: refs})
+       when tool in @decision_tools,
+       do: content |> receipt_materials(refs) |> Enum.with_index(1)
 
   defp sources(obs),
     do: obs.source_refs |> Enum.map(&RequestIR.json_value/1) |> Enum.with_index(1)
@@ -241,7 +242,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
           ""
       end
 
-    origin = if obs.content["tool"] == @decision_tool, do: "本轮已记住", else: "读取"
+    origin = if obs.content["tool"] in @decision_tools, do: "本轮已记住", else: "读取"
     "#{origin}#{position} #{kind} " <> String.slice(title, 0, 40) <> page
   end
 
@@ -399,8 +400,9 @@ defmodule NovelApplication.CreativeMaterialBasis do
   defp evidence_page(
          %{"kind" => @decision_facet, "ref" => ref, "version" => version},
          _observation_ref,
-         %{"content" => %{"tool" => @decision_tool} = content, "source_refs" => refs} = obs
-       ) do
+         %{"content" => %{"tool" => tool} = content, "source_refs" => refs} = obs
+       )
+       when tool in @decision_tools do
     matching =
       Enum.filter(
         receipt_materials(content, refs),
@@ -568,7 +570,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
           {:ok, basis(@decision_facet, source, version, refs)}
         end
 
-      %{content: %{"tool" => @decision_tool} = content, source_refs: refs} ->
+      %{content: %{"tool" => tool} = content, source_refs: refs} when tool in @decision_tools ->
         case Enum.find(receipt_materials(content, refs), &(&1["ref"] == source)) do
           %{"material_version" => version} ->
             {:ok, basis(@decision_facet, source, version, [ref])}
@@ -618,7 +620,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
 
   defp material_kind(%{"tool" => "read_author_decisions"}), do: @decision_facet
 
-  defp material_kind(%{"tool" => @decision_tool}), do: @decision_facet
+  defp material_kind(%{"tool" => tool}) when tool in @decision_tools, do: @decision_facet
   defp material_kind(_), do: nil
 
   defp basis(kind, source, version, refs),

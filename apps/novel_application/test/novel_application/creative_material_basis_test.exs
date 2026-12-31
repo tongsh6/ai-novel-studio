@@ -619,9 +619,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              "request_confirmation"
            )
 
-    for variant <- outline.input_schema["properties"]["volume_plan"]["anyOf"] do
-      refute Map.has_key?(variant["properties"], "after_answer")
-    end
+    refute Map.has_key?(
+             outline.input_schema["properties"]["volume_plan"]["properties"],
+             "after_answer"
+           )
 
     for {name, payload} <- [
           {"propose_world_setting",

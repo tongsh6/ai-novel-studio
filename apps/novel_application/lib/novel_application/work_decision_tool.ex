@@ -1,10 +1,12 @@
 defmodule NovelApplication.WorkDecisionTool do
   @moduledoc "只接受模型从当前实际作者输入中选择的取舍，不接受代写决定或自行指定版本。"
   alias NovelApplication.{AuthorInput, CreativeMaterialBasis}
+  alias NovelCommon.RequestIR
   alias NovelDomain.{WorkDecision, WorkDecisionSubject}
   alias NovelPersistence.{WorkDecisionRepo, CreativeMaterialRepo}
 
   @tool WorkDecision.tool()
+  @record_tool WorkDecision.record_tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
   @adjust WorkDecision.adjust_operation()
@@ -16,8 +18,8 @@ defmodule NovelApplication.WorkDecisionTool do
     "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 find_characters、read_character_profile 或 read_author_decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
   end
 
-  def spec do
-    selector = AuthorInput.excerpt_schema()
+  def specs do
+    selector = AuthorInput.quote_schema()
 
     selection =
       CreativeMaterialBasis.target_schema(
@@ -60,7 +62,6 @@ defmodule NovelApplication.WorkDecisionTool do
 
     new =
       Map.merge(common, %{
-        "operation" => %{"enum" => [@record]},
         "subject" => %{
           "anyOf" => [person, selection],
           "description" => subject_help()
@@ -80,18 +81,16 @@ defmodule NovelApplication.WorkDecisionTool do
       })
 
     reply =
-      Map.merge(common, %{
-        "operation" => %{"enum" => [@adjust]},
+      %{
+        "statement" => common["statement"],
         "later_ref" => %{
           "type" => "string",
-          "description" => "原问题已重提且作者在本组明确答复时使用，填该问题的 later_ref。不填 target。"
+          "description" => "只选本次已经说定的暂缓原项，沿用其范围。"
         }
-      })
+      }
 
     item = %{
       "anyOf" => [
-        object(reply, ~w(operation statement scope later_ref)),
-        object(new, ~w(operation statement scope)),
         object(
           Map.put(common, "operation", %{"enum" => [@defer]}),
           ~w(operation statement scope)
@@ -100,23 +99,91 @@ defmodule NovelApplication.WorkDecisionTool do
       ]
     }
 
-    %{
-      name: @tool,
-      schema_version: @tool <> "/v6",
-      description:
-        "保存作者明确说定、纠正、否定或留白且仍需指导后续创作的独立作品取舍。选取原话，保留语境。已经按原话正式采用或舍弃某稿的选择由稿件事务及历史原件记录，不再用本工具登记为长期取舍；同一发言另有独立创作约束时，只选那部分原话。纠正已经整理的单处人物经历归属由 apply_author_attribution 回执和现行档案记录，不在此重复登记为设定或创建人物身份；另有作者明确的独立人物设定才登记。解决重提的稍后事项，用本组作者自由答复的来源、adjust 和对应 later_ref，沿用原范围。同一答复可以分别解决多项，完整保留否定和条件。每项新的人物设定都要带 subject，无需另拟小传。record 记已定取舍（含有意留白）。作者明确把一个具体选择留给日后决定时用 defer，选含完整未决问题和暂缓意愿的原话，不填 subject 或 target，不能把未决项当作事实。改口或撤销先用 read_author_decisions 查现行取舍，分别用 adjust 或 withdraw 并带 target，沿用原所指与范围。只改一部分时，旧项中仍成立的独立原话放入 keep 逐项保留，statement 只选本次作者原话。旧话、台词、猜测、请教、试写及本次改稿要求不能登记。不会修改正式稿、人物或候选。等实际回执再说明结果。",
-      input_schema:
-        object(
+    [
+      %{
+        name: @tool,
+        schema_version: @tool <> "/v7",
+        description:
+          "只处理作者本次明确改口、撤回或暂缓。改口或撤回先查当前取舍，使用 adjust 或 withdraw，沿用原对象和范围。keep 选出旧项仍成立的连续原话，整项替换或撤销填空数组。defer 只记真正留到以后定的事项，不当作已经说定。只有实际回执能说明哪些已生效。新增取舍和首次确定原暂缓事项用 record_author_decisions。",
+        input_schema: input_schema(item)
+      },
+      %{
+        name: @record_tool,
+        schema_version: @record_tool <> "/v1",
+        description: """
+        记下作者这次新说定、以后写作或回改仍要遵守的取舍，包括明确要求保留的空白。只登记取舍，不改正文、大纲或正式档案。
+        作者已明确决定就可以记，不必等他说“记住”，也不必再问一次。讨论、举例、台词、猜测、只试一稿或只改眼前这版都不记。改口、撤回、以后再定分别处理。只选稿、纠正一处人物经历或办理入书，不重复记成长期要求。
+        一次选同一条作者发言。能分别改口的意思分项，保留所指、否定、条件和例外。分清只改这版、限定某章和全书约定。拿不准是否已经定过，就先查作者取舍。只办明确的部分。
+        先看 summary，再逐项核对 facts 中的结果、范围和当前效力。只把实际生效的内容说成已记下。
+        """,
+        input_schema:
+          input_schema(%{
+            "anyOf" => [object(new, ~w(statement scope)), object(reply, ~w(statement later_ref))]
+          })
+      }
+    ]
+  end
+
+  defp input_schema(item) do
+    object(
+      %{
+        "author_content_source_ref" => %{"type" => "string", "description" => "选本次说定取舍的作者发言。"},
+        "items" => %{"type" => "array", "items" => item, "minItems" => 1}
+      },
+      ~w(author_content_source_ref items)
+    )
+  end
+
+  def supply(spec, %RequestIR{run: %{goal: %{}}} = request, answers) do
+    sources = sources(request, answers)
+    refs = Enum.sort(Map.keys(sources))
+
+    later =
+      Enum.flat_map(sources, fn {_, {_, row}} -> Map.keys(row.content["later_targets"] || %{}) end)
+
+    [ordinary, deferred] = spec.input_schema["properties"]["items"]["items"]["anyOf"]
+
+    items =
+      if later == [] do
+        [ordinary]
+      else
+        [ordinary, put_in(deferred["properties"]["later_ref"]["enum"], Enum.uniq(later))]
+      end
+
+    spec = put_in(spec.input_schema["properties"]["items"]["items"]["anyOf"], items)
+
+    case refs do
+      [] ->
+        []
+
+      [ref] ->
+        schema =
+          update_in(spec.input_schema["properties"], &Map.delete(&1, "author_content_source_ref"))
+
+        labels = RequestIR.Content.author_source_labels(request)
+        note = "本次已绑定一条作者发言#{if labels[ref], do: "（发言#{labels[ref]}）", else: ""}。引文只从该发言选择。"
+
+        [
           %{
-            "author_content_source_ref" => %{
-              "type" => "string",
-              "description" => "本轮真实 author_input: 消息引用"
-            },
-            "items" => %{"type" => "array", "items" => item, "minItems" => 1}
-          },
-          ~w(author_content_source_ref items)
-        )
-    }
+            schema
+            | input_schema: Map.put(schema.input_schema, "required", ["items"]),
+              description: spec.description <> note
+          }
+        ]
+
+      _ ->
+        [put_in(spec.input_schema["properties"]["author_content_source_ref"]["enum"], refs)]
+    end
+  end
+
+  def supply(_, _, _), do: []
+
+  defp sources(request, answers) do
+    request
+    |> AuthorInput.committed_sources()
+    |> Map.filter(fn {_, {_, row}} ->
+      AuthorInput.for_goal?(row.content, request.run, answers, :decision)
+    end)
   end
 
   defp object(properties, required),
@@ -127,17 +194,63 @@ defmodule NovelApplication.WorkDecisionTool do
       "additionalProperties" => false
     }
 
-  def select(%{"author_content_source_ref" => ref, "items" => [_ | _] = items} = args, context)
+  def select(@record_tool, %{"items" => [_ | _] = items} = args, context)
+      when map_size(args) in [1, 2] do
+    allowed = sources(context.actual_request, Map.get(context, :answer_refs, []))
+
+    selected =
+      case args do
+        %{"author_content_source_ref" => ref} when map_size(allowed) > 1 -> allowed[ref]
+        %{} when map_size(args) == 1 and map_size(allowed) == 1 -> allowed |> Map.values() |> hd()
+        _ -> nil
+      end
+
+    case selected do
+      {input, row} ->
+        Enum.map(items, fn
+          %{"statement" => _, "later_ref" => _} = item when map_size(item) == 2 ->
+            select_item(
+              Map.merge(item, %{"operation" => @adjust, "scope" => nil}),
+              input,
+              row,
+              context
+            )
+
+          %{"scope" => %{}, "statement" => _} = item ->
+            if Map.keys(item) -- ~w(statement scope subject) == [],
+              do: select_item(Map.put(item, "operation", @record), input, row, context),
+              else: {nil, {:error, :invalid_decision_input}}
+
+          _ ->
+            {nil, {:error, :invalid_decision_input}}
+        end)
+
+      nil ->
+        [{nil, {:error, :author_source_required}}]
+    end
+  end
+
+  def select(
+        @tool,
+        %{"author_content_source_ref" => ref, "items" => [_ | _] = items} = args,
+        context
+      )
       when map_size(args) == 2 do
     with {:ok, input, row} <- AuthorInput.committed_decision(context, ref) do
-      Enum.map(items, &select_item(&1, input, row, context))
+      Enum.map(items, fn
+        %{"operation" => op} = item when op != @record and not is_map_key(item, "later_ref") ->
+          select_item(item, input, row, context)
+
+        _ ->
+          {nil, {:error, :invalid_decision_input}}
+      end)
     else
       {:error, :current_goal_only} -> [{nil, {:error, :current_goal_only}}]
       _ -> [{nil, {:error, :author_source_required}}]
     end
   end
 
-  def select(_, _), do: [{nil, {:error, :invalid_decision_call}}]
+  def select(_, _, _), do: [{nil, {:error, :invalid_decision_call}}]
 
   defp select_item(
          %{"statement" => selector, "operation" => op, "scope" => scope} = item,
@@ -151,6 +264,7 @@ defmodule NovelApplication.WorkDecisionTool do
          true <-
            not Map.has_key?(item, "keep") or
              (op in @edits and is_map_key(item, "target")),
+         %{"quote" => _} <- selector,
          {:ok, statement, source} <- AuthorInput.excerpt_reference(input, row, selector) do
       source = Map.put(source, "question_ref", row.content["author_question_ref"])
 
@@ -174,12 +288,14 @@ defmodule NovelApplication.WorkDecisionTool do
 
       {WorkDecision.receipt_source(source, target), outcome}
     else
+      {:error, {:ambiguous_author_selection, _}} -> {nil, {:error, :ambiguous_author_selection}}
       _ -> {nil, {:error, :invalid_decision_input}}
     end
   end
 
   defp select_item(_, _, _, _), do: {nil, {:error, :invalid_decision_input}}
 
+  defp resolve_scope(nil, _), do: {:ok, nil}
   defp resolve_scope(%{"kind" => "work"} = area, _) when map_size(area) == 1, do: {:ok, area}
 
   defp resolve_scope(%{"kind" => "chapter", "chapter" => choice} = area, context)
@@ -227,7 +343,7 @@ defmodule NovelApplication.WorkDecisionTool do
   end
 
   # 只能沿实际收到的同组自由答复更新原事项。版本来自答题绑定，模型不得指定版本。
-  defp change(@adjust, %{"later_ref" => ref} = item, text, area, source, _, %{
+  defp change(@adjust, %{"later_ref" => ref} = item, text, nil, source, _, %{
          work_id: work,
          later_targets: targets
        })
@@ -235,7 +351,7 @@ defmodule NovelApplication.WorkDecisionTool do
     version = targets[ref]
 
     case WorkDecisionRepo.deferred(work, ref) do
-      %WorkDecision{version: ^version, scope: ^area} = current ->
+      %WorkDecision{version: ^version} = current ->
         WorkDecision.change(current, @adjust, text, source)
 
       _ ->

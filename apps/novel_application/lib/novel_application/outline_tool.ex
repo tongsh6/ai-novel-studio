@@ -4,20 +4,25 @@ defmodule NovelApplication.OutlineTool do
   组合已验证的候选计划。不直接写入作品，也不持有独立裁决状态。
   """
   alias NovelDomain.{Outline, OutlineProposal, ProseCreation}
-  alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Observation
+  alias NovelApplication.CreativeMaterialBasis
 
-  alias NovelApplication.{ChapterWork, CreativeMaterialBasis, MaterialPage}
-  alias NovelApplication.{AuthorQuestionTool, QuestionInput, StructureTool, WorkArchiveService}
-  alias NovelPersistence.{AdoptionRepository, WorkArchiveRepo}
+  alias NovelApplication.{
+    DeliveryRead,
+    ManuscriptContext,
+    QuestionInput,
+    StructureTool,
+    WorkArchiveService
+  }
+
+  alias NovelPersistence.WorkArchiveRepo
   alias NovelApplication.ArchiveReadBasis
 
   def spec(can_confirm, scope) do
     %{
       name: "propose_outline",
-      schema_version: "propose_outline/v12",
+      schema_version: "propose_outline/v13",
       description:
-        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时用原候选 candidate_ref 和 changes 只交改动章，沿用作者手改，未改章由应用保留。大纲交付的确认意图按本次实际 request_confirmation 参数声明填写。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_delivery 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有作者明确要求独立结构变化时才组合 structure，读完整结构后才提供该字段；写章正文不先组合目录操作。其操作复用 propose_structure；同稿新建对象用 local:key 引用设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
+        "整卷分章大纲用 volume_plan，和其他设计或目录操作分开提交。卷名放在 volume_plan.title，chapters 按序只放每章内容，序号由应用显示。修订待定整卷稿时沿作者指定版。未随本次发言附上整卷时，先用 read_delivery 读全所指版本。只填本次给出的 base_delivery_ref 和 changes 中需要改变的章，未改章由应用保留。大纲交付的确认意图按本次实际 request_confirmation 参数声明填写。main_outline 提交全书大纲，target_ref 用本次声明的唯一值。改待定全书稿时用 read_delivery 按 artifact:ref 读作者指定原件，保留未改部分，按相对正式大纲的完整变更重交一稿。designs 按真实 volume_blueprint/chapter 对象引用修改卷蓝图、章纲和细纲，纯设计不创建位置。只有作者明确要求独立结构变化时才组合 structure，读完整结构后才提供该字段；写章正文不先组合目录操作。其操作复用 propose_structure；同稿新建对象用 local:key 引用设计目标。修改已有设计前先完整读取实际 outline 材料；首次确无整书大纲由应用核定真实缺席，无需额外读取。结构变更先读取 structure 材料。名称与位置分别由 rename_object 和位置操作表达，不传旧章号或推断父级，不改正文。需要为本次整章创作准备临时设计时使用 prepare_chapter_work，不在正式大纲提案中混合工作设计。",
       input_schema: schema(scope) |> QuestionInput.with_confirmation(can_confirm)
     }
   end
@@ -122,66 +127,99 @@ defmodule NovelApplication.OutlineTool do
     )
   end
 
-  @doc "Adapt the working-design use case to the actual tool receipt."
-  def working(%{"target" => _, "design" => _, "used_materials" => _} = input, call_id, %{
-        work_id: work,
-        actual_request: %RequestIR{} = request
-      })
-      when map_size(input) == 3 do
-    with {:ok, value, position} <- ChapterWork.prepare(work, input, request, call_id) do
-      ref = Observation.identity(%{type: "observation", call_id: call_id})
+  defp plan_schema do
+    object(
+      %{
+        "title" => string(),
+        "chapters" => array(string()),
+        "target_ref" => Map.put(string(), "description", "只在重写已正式写入的整卷规划时传入实际 volume_plan: 引用")
+      },
+      ~w(title chapters)
+    )
+  end
 
-      {:ok,
-       %{
-         call_id: call_id,
-         status: "ok",
-         source_refs: [],
-         versions: Observation.version_binding(call_id, MaterialPage.version(value)),
-         content:
-           Map.merge(Map.merge(value, position), %{
-             "material_kind" => "chapter_working_design",
-             "working_design_ref" => ref,
-             "summary" =>
-               "已准备本章工作设计，尚未交稿或入书。写该章时可在 propose_prose 引用 working_design_ref；可先修改设计，也可直接交稿。"
-           })
-       }}
+  @doc "作者已随本次发言附上整卷时只允许沿该版改。未绑定时只给本次读全的待定稿。"
+  def supply_volume(spec, request, material) do
+    bases = volume_bases(request, material)
+
+    if map_size(bases) == 0 do
+      spec
+    else
+      choices =
+        Map.new(bases, fn {short, base} ->
+          {short,
+           %{
+             "title" => base.selected["title"],
+             "source" => base.choice.label,
+             "artifact_ref" => "artifact:" <> base.original["artifact_id"]
+           }}
+        end)
+
+      key =
+        Map.put(
+          enum(Map.keys(bases) |> Enum.sort()),
+          "description",
+          "指定原稿或手改的版本引用。只选作者要改的那一版。" <> Jason.encode!(choices)
+        )
+
+      change =
+        object(
+          %{
+            "chapter" => %{
+              "type" => "integer",
+              "minimum" => 1,
+              "description" => "这版大纲中从 1 开始的序号，不是正式章号"
+            },
+            "content" => string()
+          },
+          ~w(chapter content)
+        )
+
+      revision =
+        object(
+          %{"base_delivery_ref" => key, "changes" => array(change)},
+          ~w(base_delivery_ref changes)
+        )
+
+      update_in(spec, [:input_schema, "properties", "volume_plan"], fn original ->
+        if material, do: revision, else: %{"anyOf" => [original, revision]}
+      end)
     end
   end
 
-  def working(_, _, _), do: {:error, :invalid_outline_structure}
-
-  defp plan_schema do
-    change =
-      object(
-        %{
-          "chapter" => %{
-            "type" => "integer",
-            "minimum" => 1,
-            "description" => "这版大纲中从 1 开始的序号，不是正式章号"
-          },
-          "content" => string()
-        },
-        ~w(chapter content)
-      )
-
-    %{
-      "anyOf" => [
-        object(
-          %{
-            "title" => string(),
-            "chapters" => array(string()),
-            "target_ref" =>
-              Map.put(string(), "description", "只在重写已正式写入的整卷规划时传入实际 volume_plan: 引用")
-          },
-          ~w(title chapters)
-        ),
-        object(
-          %{"candidate_ref" => string(), "changes" => array(change)},
-          ~w(candidate_ref changes)
-        )
-      ]
-    }
+  defp volume_bases(request, nil) do
+    DeliveryRead.complete_structured_bases(request, "outline")
+    |> Map.filter(fn {_, base} ->
+      is_map(OutlineProposal.volume_plan(base.selected["payload"]))
+    end)
   end
+
+  defp volume_bases(
+         request,
+         %{"candidate_ref" => ref, "volume_plan" => _, "version" => version} = material
+       ) do
+    short = DeliveryRead.version_ref(ref, version)
+
+    with {:ok, original, choice, selected} <-
+           DeliveryRead.pending_structured_version(
+             request.run.work_id,
+             ref,
+             request.run.session_id,
+             short
+           ),
+         true <-
+           ManuscriptContext.attachment_supplied?(
+             request,
+             material,
+             choice.source["author_input_ref"]
+           ) do
+      %{short => %{original: original, choice: choice, selected: selected, observation_refs: []}}
+    else
+      _ -> Map.take(volume_bases(request, nil), [short])
+    end
+  end
+
+  defp volume_bases(_, _), do: %{}
 
   # 由应用把尚无目录的分章设计定位到本书。模型不能为未来章分配正式身份。
   def prepare_volume(%{"title" => title, "chapters" => chapters} = input, label, context) do
@@ -207,25 +245,27 @@ defmodule NovelApplication.OutlineTool do
   end
 
   def prepare_volume(
-        %{"candidate_ref" => "artifact:" <> id = ref, "changes" => changes} = input,
+        %{"base_delivery_ref" => short, "changes" => changes} = input,
         label,
         context
       )
       when map_size(input) == 2 and is_list(changes) and changes != [] do
-    with {:ok, %{"source_session_id" => session, "payload" => payload} = entry} <-
-           AdoptionRepository.pending_volume_plan(context.work_id, id),
-         true <- AuthorQuestionTool.supplied_candidate?(context.actual_request, ref, entry),
-         {:ok, base} <- volume_base(entry, context[:material_reference]),
+    with %{original: entry, selected: selected, choice: choice, observation_refs: refs} <-
+           volume_bases(context.actual_request, context[:material_reference])[short],
+         base when is_map(base) <- OutlineProposal.volume_plan(selected["payload"]),
          {:ok, edit} <- replace_chapters(base, changes),
-         {:ok, updated} <- OutlineProposal.edit_volume(payload, edit),
+         {:ok, updated} <- OutlineProposal.edit_volume(entry["payload"], edit),
          updated = if(is_nil(label), do: updated, else: Map.put(updated, "title", label)),
          {:ok, snapshot} <- WorkArchiveRepo.outline_snapshot(context.work_id),
          {:ok, plan} <- OutlineProposal.replay(snapshot, updated) do
       source = %{
-        "artifact_ref" => ref,
+        "artifact_ref" => "artifact:" <> entry["artifact_id"],
         "source_turn_ref" => entry["source_turn_ref"],
-        "source_session_id" => session,
-        "source_tool_result_ref" => entry["source_tool_result_ref"]
+        "source_session_id" => entry["source_session_id"],
+        "source_tool_result_ref" => entry["source_tool_result_ref"],
+        "base_hash" => choice.hash,
+        "edit_source" => choice.source,
+        "observation_refs" => refs
       }
 
       revised =
@@ -239,17 +279,6 @@ defmodule NovelApplication.OutlineTool do
   end
 
   def prepare_volume(_, _, _), do: {:error, :invalid_volume_plan}
-
-  defp volume_base(entry, nil),
-    do: {:ok, entry["edited_volume_plan"] || OutlineProposal.volume_plan(entry["payload"])}
-
-  defp volume_base(%{"artifact_id" => id}, %{
-         "candidate_ref" => "artifact:" <> id,
-         "volume_plan" => plan
-       }),
-       do: {:ok, plan}
-
-  defp volume_base(_, _), do: :error
 
   defp replace_chapters(%{"chapters" => chapters} = base, changes) do
     count = length(chapters)

@@ -131,20 +131,10 @@ defmodule NovelWeb.WorkspaceChannel do
 
   @impl true
   def handle_in("get_submission_receipt", input, socket) when is_map(input) do
-    action = input["author_action"]
-
     with true <- scope_matches?(input, socket) || {:error, :scope_mismatch},
-         true <-
-           is_nil(action) or
-             (is_map(action) and is_map(action["payload"]) and
-                action["action_type"] == "author_choice" and
-                action["payload"]["run_id"] == input["run_id"]),
-         answer = if(action, do: decode_answer(action)),
-         {:ok, receipt} <- AuthoringAgent.submission_receipt(scope(socket), input, answer) do
-      {:reply,
-       {:ok,
-        %{turn_id: receipt.turn_id, action_status: Map.get(receipt, :action_status, "received")}},
-       socket}
+         true <- Map.keys(input) -- ~w(work_id session_id turn_id) == [],
+         {:ok, receipt} <- AuthoringAgent.submission_receipt(scope(socket), input["turn_id"]) do
+      {:reply, {:ok, Map.take(receipt, [:turn_id, :action_status])}, socket}
     else
       {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
       _ -> {:reply, {:error, %{reason: "submission_conflict"}}, socket}
@@ -178,10 +168,10 @@ defmodule NovelWeb.WorkspaceChannel do
     action = Map.get(payload, "action") || payload
     {work_id, session_id} = scope(socket)
 
-    if scope_matches?(action, socket) do
+    if scope_matches?(payload, socket) and scope_matches?(action, socket) do
       case Map.get(action, "action_type") do
         "author_choice" ->
-          handle_author_choice(work_id, session_id, action, socket)
+          handle_author_choice(work_id, session_id, action, payload["created_at"], socket)
 
         _ ->
           case AdoptionService.handle_action(work_id, session_id, action) do
@@ -247,15 +237,13 @@ defmodule NovelWeb.WorkspaceChannel do
           end
 
         "steer" ->
-          text = to_string(Map.get(payload, "text") || "")
-
-          case run_id && AuthoringAgent.steer(run_id, text, payload, scope) do
+          case run_id && AuthoringAgent.steer(run_id, payload, scope) do
             {:ok, res} ->
               {:reply,
                {:ok,
                 %{
                   received: true,
-                  turn_id: Map.get(payload, "turn_id"),
+                  turn_id: res.turn_id,
                   run_id: res.run_id,
                   goal_version: res.goal_version
                 }}, socket}
@@ -367,6 +355,18 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
+  def handle_in("get_work_decision_receipt", payload, socket) do
+    {work, session} = scope(socket)
+
+    with true <- scope_matches?(payload, socket) || {:error, :scope_mismatch},
+         {:ok, receipt} <-
+           WorkArchiveService.decision_receipt(work, session, payload["submission_id"]) do
+      {:reply, {:ok, Map.put(receipt, :received, true)}, socket}
+    else
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
   def handle_in("get_work_decision_source", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket),
          {:ok, original} <- WorkArchiveService.decision_source(work_id, payload["revision_ref"]) do
@@ -468,7 +468,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
     %{
       turn_id: turn_id,
-      text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
+      text: Map.get(payload, "text"),
       candidate_ref: Map.get(action, "candidate_ref"),
       content_edit: Map.get(payload, "content_edit"),
       outline_edit: Map.get(payload, "outline_edit"),
@@ -481,8 +481,8 @@ defmodule NovelWeb.WorkspaceChannel do
     }
   end
 
-  defp handle_author_choice(work_id, session_id, action, socket) do
-    answer = decode_answer(action)
+  defp handle_author_choice(work_id, session_id, action, created_at, socket) do
+    answer = Map.put(decode_answer(action), :created_at, created_at)
     run_id = get_in(action, ["payload", "run_id"])
     turn_id = answer.turn_id
 

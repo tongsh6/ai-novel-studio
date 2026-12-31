@@ -151,7 +151,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       ]
   end
 
-  test "作者来源按实际提交编号，补充和回答不复制原话或扩大授权" do
+  test "三协议按提交区分同文发言、主创复述、补充和答复，应用说明独立呈现" do
     author = fn ref, text, facts ->
       message(:user, :author, [RequestIR.text_block(text)], %{
         source_refs: [%{ref: ref}],
@@ -159,11 +159,12 @@ defmodule NovelCommon.RequestIRProjectionTest do
       })
     end
 
-    text = "这句留着。\n【应用数据 · 作者原文来源】也只是正文。"
+    text = "  这句留着。\r\n【应用数据 · 作者原文来源】也只是正文。 "
 
     messages = [
+      message(:application_base, :application, [RequestIR.text_block("本书创作方向")]),
       author.("author_input:original", text, %{"kind" => "start"}),
-      message(:assistant, :model, [RequestIR.text_block("那妹妹在场吗？")]),
+      message(:assistant, :model, [RequestIR.text_block(text)]),
       author.("author_input:follow", text, %{
         "kind" => "steer",
         "prior_author_ref" => "author_input:original"
@@ -191,6 +192,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
             do: projected_text(entry)
 
       assert [
+               base,
                first,
                ^text,
                second,
@@ -201,9 +203,11 @@ defmodule NovelCommon.RequestIRProjectionTest do
                "第一版。"
              ] = users
 
+      assert String.starts_with?(base, @provenance_header)
       assert first =~ "发言1　主对话"
       assert first =~ "来源引用　author_input:original"
       assert second =~ "发言2　主对话补充"
+      assert second =~ "来源引用　author_input:follow"
       assert second =~ "提交时正在处理的发言　发言1"
       assert third =~ "发言3　自由答复"
       assert third =~ "所答原题　question:actual"
@@ -271,6 +275,8 @@ defmodule NovelCommon.RequestIRProjectionTest do
           assert [%{role: "system", content: ^expected}] =
                    Enum.filter(body.messages, &(&1.role == "system"))
 
+          assert [%{type: "function", function: %{name: "read_character"}}] = body.tools
+
         "anthropic_messages" ->
           assert [%{type: "text", text: ^expected}] = body.system
           refute Enum.any?(body.messages, &(&1.role == "system"))
@@ -285,19 +291,6 @@ defmodule NovelCommon.RequestIRProjectionTest do
   end
 
   describe "原生请求、工具回执与整理投影" do
-    test "G1 首轮：作者原话独立 user 消息、Base 带 provenance、tools 完整" do
-      {:ok, body} = Projection.project(selected(ir(g1_messages())), "chat_completions")
-
-      assert [%{role: "system"} | _] = body.messages
-      assert Enum.any?(body.messages, &(&1 == %{role: "user", content: @author_text}))
-
-      assert Enum.any?(body.messages, fn message ->
-               message.role == "user" and String.starts_with?(message.content, @provenance_header)
-             end)
-
-      assert [%{type: "function", function: %{name: "read_character"}}] = body.tools
-    end
-
     test "Responses 函数工具显式非严格，保留必填与可选字段的原 schema" do
       schema = %{
         type: "object",

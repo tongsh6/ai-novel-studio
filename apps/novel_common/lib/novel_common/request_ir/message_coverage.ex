@@ -12,6 +12,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   @events [
     @question_progress,
     "author_decision_committed",
+    "prose_delivery_committed",
     "run_transition_committed",
     "author_question_resolved"
   ]
@@ -73,9 +74,16 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
 
   def identity(_message), do: nil
 
+  @doc "本次选入会话窗口的独立发言，按实际供给顺序保留原件身份。"
+  def author_sources(%{context_scope: :session, supply: %{}, run: run, messages: messages}) do
+    for message <- messages, source = author_source(message, run), do: source
+  end
+
+  def author_sources(_), do: []
+
   @doc "真实作者原文及其来源身份；不从目录、目标或消息顺序猜测。"
   def author_source(%{role: "user", provenance: "author"} = message, run) do
-    with %{} <- identity(message),
+    with %{} = origin <- identity(message),
          true <- same_author_session?(field(message, :canonical_ref), run),
          [source] <- field(message, :source_refs),
          ref when is_binary(ref) <- field(source, :ref),
@@ -84,7 +92,8 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
          true <- Enum.all?(blocks, &match?(%{type: "text", text: text} when is_binary(text), &1)) do
       text = Enum.map_join(blocks, "", & &1.text)
 
-      if String.valid?(text) and String.trim(text) != "", do: %{ref: ref, text: text}
+      if String.valid?(text) and String.trim(text) != "",
+        do: %{ref: ref, text: text, origin: origin}
     else
       _ -> nil
     end
