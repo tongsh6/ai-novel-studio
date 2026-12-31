@@ -67,7 +67,9 @@
 
 <a id="decision-withdrawal-review"></a>
 
-#### AU11-4 · 21C 撤回作者取舍（2026-12-28 整体定稿，独立入口未实施）
+#### AU11-4 · 21C 撤回作者取舍（2026-12-28 整体定稿；2026-12-31 独立入口实施）
+
+**2026-12-31 实施 checkpoint。** 独立入口 `withdraw_author_decisions` 已实现（`NovelApplication.WorkDecisionWithdrawal`，领域规则 `NovelDomain.WorkDecision.withdraw/5`；已读目标经 `WorkDecisionTargets` 共用）：整组 `withdraw="whole"` 可列多个 `target_refs`（同一句授权，各目标分别撤回）；局部仅一个目标，`withdraw` 选要撤的旧话、`keep` 保留仍独立成立的旧原话。旧 `identify_author_decisions` 的 withdraw 分支已退役（旧工具现仅剩 defer）。真实模型与桌面实窗沿 G1 原任务继续。
 
 **设计已定。** [21C 说明、动态选项、参数与反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#withdraw-author-decisions)及[源码、实发与九组示例](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#decision-withdrawal-examples)已整体定稿。基线 `e24314b7`。百章同一作品四次运行中有 24 次调用含撤回，16 次只有未办项而外层成功，2 次缺 keep 被拒。第 39 章原任务已记录最终撤回事实。保留 G1 次序和现有授权范围。
 

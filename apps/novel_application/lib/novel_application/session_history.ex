@@ -277,6 +277,13 @@ defmodule NovelApplication.SessionHistory do
             manuscript[:answer_refs] || []
           )
 
+        %{name: "withdraw_author_decisions"} = spec ->
+          NovelApplication.WorkDecisionWithdrawal.supply(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
         %{name: "search_deliveries"} ->
           [NovelApplication.DeliverySearch.spec(request)]
 

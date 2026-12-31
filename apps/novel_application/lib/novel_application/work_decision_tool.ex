@@ -8,12 +8,12 @@ defmodule NovelApplication.WorkDecisionTool do
   @tool WorkDecision.tool()
   @record_tool WorkDecision.record_tool()
   @revise_tool WorkDecision.revise_tool()
+  @withdraw_tool WorkDecision.withdraw_tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
   @adjust WorkDecision.adjust_operation()
   @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
-  @edits [WorkDecision.withdraw_operation()]
 
   def subject_help do
     "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 find_characters、read_character_profile 或 read_author_decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
@@ -69,18 +69,6 @@ defmodule NovelApplication.WorkDecisionTool do
         }
       })
 
-    edit =
-      Map.merge(common, %{
-        "operation" => %{"enum" => @edits},
-        "target" =>
-          Map.put(selection, "description", "从 read_author_decisions 选择目前已定的那项决定，沿用其原对象和范围。"),
-        "keep" => %{
-          "type" => "array",
-          "items" => selector,
-          "description" => "逐项选出旧项中继续有效的独立原话，位置相对目标的 statement，保留条件和否定。整项替换或整项撤销才填空数组。"
-        }
-      })
-
     reply =
       %{
         "statement" => common["statement"],
@@ -90,22 +78,18 @@ defmodule NovelApplication.WorkDecisionTool do
         }
       }
 
-    item = %{
-      "anyOf" => [
-        object(
-          Map.put(common, "operation", %{"enum" => [@defer]}),
-          ~w(operation statement scope)
-        ),
-        object(edit, ~w(operation statement scope target keep))
-      ]
-    }
+    item =
+      object(
+        Map.put(common, "operation", %{"enum" => [@defer]}),
+        ~w(operation statement scope)
+      )
 
     [
       %{
         name: @tool,
-        schema_version: @tool <> "/v7",
+        schema_version: @tool <> "/v8",
         description:
-          "只处理作者本次明确撤回或暂缓。撤回先查当前取舍，使用 withdraw，沿用原对象和范围。keep 选出旧项仍成立的连续原话，整项撤销填空数组。defer 只记真正留到以后定的事项，不当作已经说定。只有实际回执能说明哪些已生效。新增取舍和首次确定原暂缓事项用 record_author_decisions；改口修订用 revise_author_decisions。",
+          "只处理作者本次明确暂缓。defer 只记真正留到以后定的事项，不当作已经说定。新增取舍和首次确定原暂缓事项用 record_author_decisions；改口修订用 revise_author_decisions；撤回用 withdraw_author_decisions。只有实际回执能说明哪些已生效。",
         input_schema: input_schema(item)
       },
       %{
@@ -122,7 +106,8 @@ defmodule NovelApplication.WorkDecisionTool do
             "anyOf" => [object(new, ~w(statement scope)), object(reply, ~w(statement later_ref))]
           })
       },
-      NovelApplication.WorkDecisionRevision.spec()
+      NovelApplication.WorkDecisionRevision.spec(),
+      NovelApplication.WorkDecisionWithdrawal.spec()
     ]
   end
 
@@ -240,8 +225,7 @@ defmodule NovelApplication.WorkDecisionTool do
       when map_size(args) == 2 do
     with {:ok, input, row} <- AuthorInput.committed_decision(context, ref) do
       Enum.map(items, fn
-        %{"operation" => op} = item
-        when op in [@defer | @edits] and not is_map_key(item, "later_ref") ->
+        %{"operation" => op} = item when op == @defer and not is_map_key(item, "later_ref") ->
           select_item(item, input, row, context)
 
         _ ->
@@ -256,6 +240,9 @@ defmodule NovelApplication.WorkDecisionTool do
   def select(@revise_tool, args, context),
     do: NovelApplication.WorkDecisionRevision.select(args, context)
 
+  def select(@withdraw_tool, args, context),
+    do: NovelApplication.WorkDecisionWithdrawal.select(args, context)
+
   def select(_, _, _), do: [{nil, {:error, :invalid_decision_call}}]
 
   defp select_item(
@@ -265,11 +252,7 @@ defmodule NovelApplication.WorkDecisionTool do
          context
        )
        when op in @operations do
-    with true <-
-           Map.keys(item) -- ~w(statement operation subject scope target later_ref keep) == [],
-         true <-
-           not Map.has_key?(item, "keep") or
-             (op in @edits and is_map_key(item, "target")),
+    with true <- Map.keys(item) -- ~w(statement operation subject scope later_ref) == [],
          %{"quote" => _} <- selector,
          {:ok, statement, source} <- AuthorInput.excerpt_reference(input, row, selector) do
       source = Map.put(source, "question_ref", row.content["author_question_ref"])
@@ -381,26 +364,6 @@ defmodule NovelApplication.WorkDecisionTool do
 
       _ ->
         {:error, :invalid_decision_input}
-    end
-  end
-
-  # 改口只有一个目标。以已读决定的编号和版本定位，所指由原决定继承。
-  defp change(
-         op,
-         %{"target" => target} = item,
-         text,
-         area,
-         source,
-         _input,
-         %{work_id: work} = context
-       )
-       when op != @defer and not is_map_key(item, "subject") do
-    with {:ok, basis} <- resolve(target, [@facet], context),
-         %WorkDecision{scope: ^area} = current <- WorkDecisionRepo.find(work, basis["ref"]),
-         true <- current.version == basis["version"] do
-      WorkDecision.change(current, op, text, source, item["keep"])
-    else
-      _ -> {:error, :work_decision_changed}
     end
   end
 

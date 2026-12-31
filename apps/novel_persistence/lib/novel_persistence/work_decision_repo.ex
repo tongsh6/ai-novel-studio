@@ -599,7 +599,12 @@ defmodule NovelPersistence.WorkDecisionRepo do
     records(work)
     |> where([i], i.source_ref == ^id)
     |> Repo.all()
-    |> Enum.any?(&WorkDecision.overlaps?(item, restore(&1)))
+    |> Enum.any?(fn row ->
+      other = restore(row)
+
+      not WorkDecision.independent_withdrawals?(item, other) and
+        WorkDecision.overlaps?(item, other)
+    end)
   end
 
   defp overlapping?(_, _), do: false

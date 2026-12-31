@@ -62,6 +62,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "identify_author_decisions" => "核对作者取舍",
       "record_author_decisions" => "记下作者取舍",
       "revise_author_decisions" => "修订作者取舍",
+      "withdraw_author_decisions" => "撤回作者取舍",
       "propose_verbatim_content" => "交付作者原文",
       "search_prose" => "检索正式正文"
     }

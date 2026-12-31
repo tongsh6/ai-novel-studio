@@ -74,6 +74,9 @@ defmodule NovelApplication.WorkDecisionsTest do
         items != [] and Enum.all?(items, &Map.has_key?(&1, "target_ref")) ->
           {"revise_author_decisions", %{"items" => items}}
 
+        items != [] and Enum.all?(items, &Map.has_key?(&1, "target_refs")) ->
+          {"withdraw_author_decisions", %{"items" => items}}
+
         true ->
           {"identify_author_decisions", Map.put(source, "items", items)}
       end
@@ -2099,12 +2102,12 @@ defmodule NovelApplication.WorkDecisionsTest do
     read_decisions(work, "read-person")
     text = "撤回用刀这件事"
 
-    item =
-      Map.merge(choice(text), %{
-        "operation" => "withdraw",
-        "target" => decision_material("read-person", original["decision_ref"]),
-        "keep" => [%{"quote" => last}, %{"quote" => first}]
-      })
+    item = %{
+      "statement" => %{"quote" => text},
+      "target_refs" => [original["decision_ref"]],
+      "withdraw" => [%{"quote" => "用刀"}],
+      "keep" => [%{"quote" => last}, %{"quote" => first}]
+    }
 
     play(work, text, [identify("withdraw-part", [item])], "withdraw-part")
     rows = person_rows(work, s, original["subject"]["ref"])
@@ -2189,14 +2192,94 @@ defmodule NovelApplication.WorkDecisionsTest do
     {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
     [row] = visible(work, s)
     read_decisions(work, "before")
-    target = decision_material("before", row["decision_ref"])
     text = "他们三个的安排全部撤回。"
 
-    withdraw =
-      Map.merge(choice(text), %{"operation" => "withdraw", "target" => target, "keep" => []})
+    withdraw = %{
+      "statement" => %{"quote" => text},
+      "target_refs" => [row["decision_ref"]],
+      "withdraw" => "whole"
+    }
 
     play(work, text, [identify("undo", [withdraw])], "undo")
     assert visible(work, s) == []
+  end
+
+  test "同一句整项撤回多项时原话只选一次，局部撤回只许一个目标", %{work: work} do
+    first = "甲等雪停。"
+    last = "乙等雪停。"
+
+    {s, _} =
+      play(work, first <> last, [identify("start", [choice(first), choice(last)])], "start")
+
+    rows = visible(work, s)
+    assert length(rows) == 2
+    read_decisions(work, "before")
+    [one, two] = Enum.map(rows, & &1["decision_ref"])
+    text = "刚定的两条都撤回。"
+
+    local_two = %{
+      "statement" => %{"quote" => text},
+      "target_refs" => [one, two],
+      "withdraw" => [%{"quote" => "甲等雪停"}],
+      "keep" => [%{"quote" => "乙等雪停"}]
+    }
+
+    play(work, text, [identify("local-two", [local_two])], "local-two")
+    assert visible(work, s) == rows
+
+    whole = %{
+      "statement" => %{"quote" => text},
+      "target_refs" => [one, two],
+      "withdraw" => "whole"
+    }
+
+    play(work, text, [identify("undo-both", [whole])], "undo-both")
+    assert visible(work, s) == []
+    assert WorkDecisionRepo.count(work) == 0
+  end
+
+  test "局部撤回可撤多处旧话并保留仍有效的原话，无效形状不改原项", %{work: work} do
+    old = "甲等雪停，乙等雪停，丙留在城里。"
+    {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
+    [row] = visible(work, s)
+    read_decisions(work, "before")
+    ref = row["decision_ref"]
+    text = "撤回乙和丙的安排。"
+
+    item = fn withdraw, keep ->
+      base = %{"statement" => %{"quote" => text}, "target_refs" => [ref], "withdraw" => withdraw}
+      if keep, do: Map.put(base, "keep", keep), else: base
+    end
+
+    invalid = [
+      Map.put(item.("whole", nil), "keep", [%{"quote" => "甲等雪停"}]),
+      item.(%{"quote" => "乙等雪停"}, nil),
+      item.([%{"quote" => "乙等雪停"}], [%{"quote" => "甲等雪停"}]),
+      item.([%{"quote" => "乙等雪停"}], [%{"quote" => "甲等雪停"}, %{"quote" => "甲等"}]),
+      item.([%{"quote" => "乙等雪停"}], [%{"quote" => "乙等雪停"}, %{"quote" => "甲等雪停"}]),
+      item.([%{"quote" => "不存在"}], [%{"quote" => "甲等雪停"}, %{"quote" => "丙留在城里"}]),
+      item.([%{"quote" => "。"}], [
+        %{"quote" => "甲等雪停"},
+        %{"quote" => "乙等雪停"},
+        %{"quote" => "丙留在城里"}
+      ]),
+      item.([%{"quote" => "等雪停"}], [%{"quote" => "甲等雪停"}])
+    ]
+
+    for {bad, index} <- Enum.with_index(invalid) do
+      id = "bad-withdraw-#{index}"
+      play(work, text, [identify(id, [bad])], id)
+      assert visible(work, s) == [row]
+    end
+
+    local =
+      item.(
+        [%{"quote" => "乙等雪停"}, %{"quote" => "丙留在城里"}],
+        [%{"quote" => "甲等雪停"}]
+      )
+
+    play(work, text, [identify("local-withdraw", [local])], "local-withdraw")
+    assert [%{"statement" => "甲等雪停"}] = visible(work, s)
   end
 
   test "原话中的三项逐项进入同书新会话，不建小传或待采纳项", %{work: work} do

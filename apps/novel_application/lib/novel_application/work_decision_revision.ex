@@ -1,6 +1,6 @@
 defmodule NovelApplication.WorkDecisionRevision do
   @moduledoc "修订作者取舍：按作者本次实际发言修订已读的当前取舍，沿用原对象和范围，保留旧项仍有效的部分。"
-  alias NovelApplication.AuthorInput
+  alias NovelApplication.{AuthorInput, WorkDecisionTargets}
   alias NovelCommon.RequestIR
   alias NovelDomain.WorkDecision
   alias NovelPersistence.WorkDecisionRepo
@@ -13,8 +13,8 @@ defmodule NovelApplication.WorkDecisionRevision do
   def spec, do: revise_spec([])
 
   def supply(_spec, %RequestIR{run: %{goal: %{}}} = request, answers) do
-    sources = sources(request, answers)
-    targets = revision_targets(request)
+    sources = WorkDecisionTargets.sources(request, answers)
+    targets = WorkDecisionTargets.list(request)
     refs = Enum.sort(Map.keys(sources))
 
     if refs == [] or targets == [] do
@@ -56,7 +56,8 @@ defmodule NovelApplication.WorkDecisionRevision do
   def supply(_, _, _), do: []
 
   def select(%{"items" => [_ | _] = items} = args, context) when map_size(args) in [1, 2] do
-    allowed = sources(context.actual_request, Map.get(context, :answer_refs, []))
+    allowed =
+      WorkDecisionTargets.sources(context.actual_request, Map.get(context, :answer_refs, []))
 
     selected =
       case args do
@@ -67,7 +68,7 @@ defmodule NovelApplication.WorkDecisionRevision do
 
     case selected do
       {input, row} ->
-        targets = Map.new(revision_targets(context.actual_request), &{&1["value"], &1})
+        targets = Map.new(WorkDecisionTargets.list(context.actual_request), &{&1["value"], &1})
         Enum.map(items, &select_revision(&1, input, row, context, targets))
 
       nil ->
@@ -142,52 +143,6 @@ defmodule NovelApplication.WorkDecisionRevision do
       },
       ~w(items)
     )
-  end
-
-  # 同书经 read_author_decisions 或当前有效方向实际完整提供、版本仍有效的已定取舍。
-  defp revision_targets(%RequestIR{run: %{work_id: work}} = request) do
-    facts =
-      for obs <- RequestIR.Observation.usable_observations(request),
-          obs.content["tool"] == "read_author_decisions",
-          fact <- NovelApplication.AuthorDecisionRead.facts(obs, "decisions"),
-          do: fact
-
-    direction =
-      case RequestIR.Scope.current_work_direction(request.messages) do
-        %{"decisions" => items} when is_list(items) -> items
-        _ -> []
-      end
-
-    (facts ++ direction)
-    |> Enum.flat_map(fn
-      %{"ref" => ref, "material_version" => version, "data" => %{"statement" => statement} = data}
-      when is_binary(ref) and is_binary(version) and is_binary(statement) ->
-        case WorkDecisionRepo.find(work, ref) do
-          %WorkDecision{version: ^version} ->
-            [%{"value" => ref, "label" => decision_label(data), "version" => version}]
-
-          _ ->
-            []
-        end
-
-      _ ->
-        []
-    end)
-    |> Enum.uniq_by(& &1["value"])
-  end
-
-  defp decision_label(%{"scope" => %{"kind" => "chapter"}, "statement" => statement}),
-    do: "章内 · " <> String.slice(statement, 0, 60)
-
-  defp decision_label(%{"statement" => statement}), do: "全书 · " <> String.slice(statement, 0, 60)
-  defp decision_label(_), do: "全书 · 取舍"
-
-  defp sources(request, answers) do
-    request
-    |> AuthorInput.committed_sources()
-    |> Map.filter(fn {_, {_, row}} ->
-      AuthorInput.for_goal?(row.content, request.run, answers, :decision)
-    end)
   end
 
   defp select_revision(

@@ -34,7 +34,8 @@ defmodule NovelDomain.WorkDecision do
   def tool, do: @tool
   def record_tool, do: "record_author_decisions"
   def revise_tool, do: "revise_author_decisions"
-  def tools, do: [tool(), record_tool(), revise_tool()]
+  def withdraw_tool, do: "withdraw_author_decisions"
+  def tools, do: [tool(), record_tool(), revise_tool(), withdraw_tool()]
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record
@@ -101,6 +102,42 @@ defmodule NovelDomain.WorkDecision do
 
   def revise(_decision, _text, _source, _replace, _selectors),
     do: {:error, :invalid_kept_selection}
+
+  @doc "局部撤回：明确要撤的几处旧话，其余仍独立成立的原话按原话保留。"
+  def withdraw(%__MODULE__{} = decision, text, source, removes, selectors)
+      when is_list(removes) and removes != [] and is_list(selectors) and selectors != [] do
+    with {:ok, spans} <- withdraw_spans(decision.statement, removes),
+         {:ok, keeps} <- keep_spans(decision.statement, selectors),
+         true <- disjoint_all?(spans ++ keeps) || {:error, :invalid_kept_selection},
+         true <-
+           covered?(decision.statement, Enum.sort(spans ++ keeps)) ||
+             {:error, :incomplete_kept_selection} do
+      change(decision, @withdraw, text, source, selectors)
+    else
+      {:error, _} = error -> error
+    end
+  end
+
+  def withdraw(_decision, _text, _source, _removes, _selectors),
+    do: {:error, :invalid_kept_selection}
+
+  # 要撤的旧话必须是有实质内容的连续原话，不能只撤分隔标点。
+  defp withdraw_spans(statement, selectors) do
+    Enum.reduce_while(selectors, {:ok, []}, fn selector, {:ok, acc} ->
+      case excerpt(statement, selector) do
+        {:ok, value, span} ->
+          if separators?(value),
+            do: {:halt, {:error, :invalid_withdrawn_selection}},
+            else: {:cont, {:ok, [range(span) | acc]}}
+
+        {:error, :ambiguous_author_selection} ->
+          {:halt, {:error, :ambiguous_author_selection}}
+
+        _ ->
+          {:halt, {:error, :invalid_withdrawn_selection}}
+      end
+    end)
+  end
 
   # 指明被替代的旧意，不能只取标点或空白，也不能是未定位的旧引文。
   defp replace_span(statement, selector) do
@@ -250,8 +287,12 @@ defmodule NovelDomain.WorkDecision do
 
   def same_selection?(a, b), do: overlaps?(%{source: a}, %{source: b})
 
-  defp source_key(%{"input_id" => id, "start_byte" => start, "end_byte" => stop}),
-    do: key({:author, id, start, stop})
+  defp source_key(%{"input_id" => id, "start_byte" => start, "end_byte" => stop} = source) do
+    case source do
+      %{"target_ref" => ref} -> key({:author, id, start, stop, ref})
+      _ -> key({:author, id, start, stop})
+    end
+  end
 
   defp source_key(%{"submission_id" => id, "session_id" => session}),
     do: action_key(session, id)
@@ -290,7 +331,19 @@ defmodule NovelDomain.WorkDecision do
 
   def current?(_, _), do: false
 
-  def competes?(a, b), do: overlaps?(a, b) or (a.ref == b.ref and a.previous == b.previous)
+  @doc "同一句明确撤回多项时原话只选一次；各自整项撤回不同的旧项，不因共用同一原话区间而竞争。"
+  def independent_withdrawals?(%__MODULE__{operation: @withdraw, ref: left}, %__MODULE__{
+        operation: @withdraw,
+        ref: right
+      }),
+      do: left != right
+
+  def independent_withdrawals?(_, _), do: false
+
+  def competes?(a, b),
+    do:
+      not independent_withdrawals?(a, b) and
+        (overlaps?(a, b) or (a.ref == b.ref and a.previous == b.previous))
 
   @doc "未决原话只供发现和重提，不提供可用作正式材料的版本。"
   def later_entry(%__MODULE__{operation: @defer} = item) do
