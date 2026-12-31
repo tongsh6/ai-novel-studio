@@ -81,6 +81,7 @@ spikes/*/deps/
 .agents/
 .playwright-mcp/
 .pnpm-store/
+.serena/
 
 # B41 CI：quality-manifest job 的标准 YAML 解析器 venv
 .quality-venv/
