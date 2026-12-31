@@ -2,12 +2,12 @@ apiVersion: aief.dev/project-profile/v1
 kind: ProjectProfile
 
 metadata:
-  name: ai-novel-studio
+  name: mozhou
   schemaVersion: "1.0"
 
 project:
   identity:
-    name: AI Novel Studio
+    name: 墨舟
     description: 面向小说作者的桌面优先 AI 创作工作台，围绕作品上下文、对话式创作与可控 Agent 执行组织创作流程。
     ownership: personal
     purposes:
@@ -81,8 +81,8 @@ governance:
       status: confirmed
       source:
         type: user_instruction
-        reference: Project maintainer direction and repository identity
-      confirmedAt: "2026-11-13"
+        reference: '2026-12-19/2026-12-31 维护者明确指令：项目名更正为墨舟（mozhou）'
+      confirmedAt: "2026-12-31"
     /project/identity/description:
       status: confirmed
       source:

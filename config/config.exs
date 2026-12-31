@@ -157,7 +157,7 @@ config :novel_persistence,
   ecto_repos: [NovelPersistence.Repo]
 
 if config_env() in [:dev, :test] do
-  config :novel_persistence, database_path: Path.expand("../priv/ai_novel_studio_dev.db", __DIR__)
+  config :novel_persistence, database_path: Path.expand("../priv/mozhou_dev.db", __DIR__)
 end
 
 import_config "#{config_env()}.exs"

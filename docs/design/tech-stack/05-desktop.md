@@ -132,7 +132,7 @@ sequenceDiagram
 | 时刻 | 用户看到 |
 |---|---|
 | 0ms | 双击图标 |
-| 100-200ms | Splash 显示 "AI Novel Studio" + loading 动画 |
+| 100-200ms | Splash 显示 "墨舟" + loading 动画 |
 | 1-2s | Splash 显示 "正在初始化数据库..." |
 | 2-3s | Splash 关闭，主界面出现 |
 | 3s+ | 完全可交互 |
@@ -146,9 +146,10 @@ sequenceDiagram
 ```json
 {
   "$schema": "../node_modules/@tauri-apps/cli/schema.json",
-  "productName": "AI Novel Studio",
+  "productName": "墨舟",
+  "mainBinaryName": "mozhou",
   "version": "0.1.0",
-  "identifier": "com.ai-novel-studio.app",
+  "identifier": "com.mozhou.app",
   
   "build": {
     "frontendDist": "../frontend/dist",
@@ -160,7 +161,7 @@ sequenceDiagram
   "app": {
     "windows": [
       {
-        "title": "AI Novel Studio",
+        "title": "墨舟",
         "width": 1280,
         "height": 800,
         "resizable": true,
@@ -311,9 +312,9 @@ const path = await invoke("export_novel", { workId, format: "docx" });
 
 | 平台 | 路径 |
 |---|---|
-| macOS | `~/Library/Application Support/com.ai-novel-studio.app/` |
-| Windows | `%APPDATA%/com.ai-novel-studio.app/` |
-| Linux | `~/.local/share/com.ai-novel-studio.app/` |
+| macOS | `~/Library/Application Support/com.mozhou.app/` |
+| Windows | `%APPDATA%/com.mozhou.app/` |
+| Linux | `~/.local/share/com.mozhou.app/` |
 
 桌面偏好（如当前模型供应商、最近打开作品、助手显示名、模型上下文窗口）按 `AI_NOVEL_DESKTOP_PROFILE`
 隔离到 `<data dir>/profiles/<profile>/preferences.json`。用户可在该文件里配置

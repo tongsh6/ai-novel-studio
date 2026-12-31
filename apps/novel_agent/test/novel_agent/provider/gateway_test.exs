@@ -297,7 +297,7 @@ defmodule NovelAgent.Provider.GatewayTest do
         assert String.starts_with?(identity.content, SystemIdentity.content())
 
         refute Enum.any?(rest, fn message ->
-                 message.role == "system" and String.contains?(message.content, "AI Novel Studio")
+                 message.role == "system" and String.contains?(message.content, "墨舟")
                end)
 
         assert run.metadata[:system_identity_ref] == SystemIdentity.identity_ref()

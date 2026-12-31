@@ -30,7 +30,7 @@
 
 > 状态：当前唯一设计真源
 >
-> 适用范围：AI Novel Studio 当前产品、架构、contract、ADR、验收设计、UI 设计与 schema/codegen 追溯。
+> 适用范围：墨舟（Mozhou）当前产品、架构、contract、ADR、验收设计、UI 设计与 schema/codegen 追溯。
 
 `docs/design/` 是本仓库当前唯一设计文档体系。主阅读路径不再保留 `design-v2` / `design-v3` 两套并行目录；历史版本标签只允许出现在必要的迁移背景、文件名兼容或测试命名中，不能作为当前设计入口。
 

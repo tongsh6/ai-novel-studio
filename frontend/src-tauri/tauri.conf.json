@@ -1,8 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AI Novel Studio",
+  "productName": "墨舟",
+  "mainBinaryName": "mozhou",
   "version": "0.1.0",
-  "identifier": "com.ai-novel-studio.app",
+  "identifier": "com.mozhou.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:5768",
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "AI Novel Studio",
+        "title": "墨舟",
         "width": 1280,
         "height": 800,
         "resizable": true,
@@ -36,6 +37,14 @@
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "windows": {
+      "wix": {
+        "language": "zh-CN"
+      },
+      "nsis": {
+        "languages": ["SimpChinese", "English"]
+      }
     }
   }
 }

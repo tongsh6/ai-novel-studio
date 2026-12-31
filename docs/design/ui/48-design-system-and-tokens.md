@@ -2,7 +2,7 @@
 
 > 状态：现行基线（2026-12-08 作者裁决确立）
 >
-> 角色：定义 AI Novel Studio「暖纸编辑驾驶舱（Warm Editorial Cockpit）」的完整视觉令牌（Design Tokens）、排版与空间尺度、基础 UI 原语（Primitives）交互状态契约，以及收敛后单主 Agent 界面的视觉映射规则。
+> 角色：定义墨舟（Mozhou）「暖纸编辑驾驶舱（Warm Editorial Cockpit）」的完整视觉令牌（Design Tokens）、排版与空间尺度、基础 UI 原语（Primitives）交互状态契约，以及收敛后单主 Agent 界面的视觉映射规则。
 
 ---
 

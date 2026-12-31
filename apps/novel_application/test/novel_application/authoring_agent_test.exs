@@ -10058,7 +10058,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       system = NovelCommon.RequestIR.SystemEnvelope.system_text(ir.system)
       assert String.starts_with?(system, NovelCommon.SystemIdentity.content())
-      assert length(:binary.matches(system, "你在长篇小说创作工作台 AI Novel Studio 中")) == 1
+      assert length(:binary.matches(system, "你在长篇小说创作工作台墨舟（Mozhou）中")) == 1
       assert system =~ "负责执笔，也负责统筹全书的创作"
       refute system =~ "只处理指定对象和当前这一页"
 
@@ -10073,7 +10073,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       system = NovelCommon.RequestIR.SystemEnvelope.system_text(ir.system)
       assert String.starts_with?(system, NovelCommon.SystemIdentity.content())
-      assert length(:binary.matches(system, "你在长篇小说创作工作台 AI Novel Studio 中")) == 1
+      assert length(:binary.matches(system, "你在长篇小说创作工作台墨舟（Mozhou）中")) == 1
       assert system =~ "只处理指定对象和当前这一页"
       assert system =~ "归属不清就不作确定归属"
       refute system =~ "负责执笔，也负责统筹全书的创作"

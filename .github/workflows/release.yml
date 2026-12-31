@@ -153,9 +153,9 @@ jobs:
             echo "::error::DMG artifact not found for ${TARGET}"
             exit 1
           fi
-          cp "${dmg_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_macos_${ARCH}.dmg"
+          cp "${dmg_src[0]}" "release-output/Mozhou_${VERSION}_macos_${ARCH}.dmg"
           if [[ -f "${app_src[0]}" ]]; then
-            cp "${app_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_macos_${ARCH}.app.tar.gz"
+            cp "${app_src[0]}" "release-output/Mozhou_${VERSION}_macos_${ARCH}.app.tar.gz"
           fi
           ls -la release-output/
 
@@ -171,11 +171,11 @@ jobs:
           appimage_src=(frontend/src-tauri/target/${TARGET}/release/bundle/appimage/*.AppImage)
           found=0
           if [[ -f "${deb_src[0]}" ]]; then
-            cp "${deb_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_linux_amd64.deb"
+            cp "${deb_src[0]}" "release-output/mozhou_${VERSION}_linux_amd64.deb"
             found=1
           fi
           if [[ -f "${appimage_src[0]}" ]]; then
-            cp "${appimage_src[0]}" "release-output/AI-Novel-Studio_${VERSION}_linux_amd64.AppImage"
+            cp "${appimage_src[0]}" "release-output/Mozhou_${VERSION}_linux_amd64.AppImage"
             found=1
           fi
           if [[ "$found" -eq 0 ]]; then
@@ -196,11 +196,11 @@ jobs:
           $exe = Get-Item "frontend\src-tauri\target\$($env:TARGET)\release\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           $found = $false
           if ($msi) {
-            Copy-Item $msi.FullName "release-output\AI-Novel-Studio_$($env:VERSION)_windows_x64.msi"
+            Copy-Item $msi.FullName "release-output\Mozhou_$($env:VERSION)_windows_x64.msi"
             $found = $true
           }
           if ($exe) {
-            Copy-Item $exe.FullName "release-output\AI-Novel-Studio_$($env:VERSION)_windows_x64_setup.exe"
+            Copy-Item $exe.FullName "release-output\Mozhou_$($env:VERSION)_windows_x64_setup.exe"
             $found = $true
           }
           if (-not $found) {
@@ -244,14 +244,14 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           tag_name: ${{ github.ref_name }}
-          name: "AI Novel Studio ${{ github.ref_name }}"
+          name: "墨舟 (Mozhou) ${{ github.ref_name }}"
           body: |
-            ## AI Novel Studio ${{ github.ref_name }}
+            ## 墨舟 (Mozhou) ${{ github.ref_name }}
 
             ### macOS
             - 仅提供 Apple Silicon（M 系列）版本：下载 `..._macos_arm64.dmg`
             - 拖入「应用程序」后**右键点应用 → 打开 → 再点「打开」**（应用为 ad-hoc 签名、未公证）
-            - 若提示"已损坏"，在终端执行：`xattr -dr com.apple.quarantine "/Applications/AI Novel Studio.app"` 后再打开
+            - 若提示"已损坏"，在终端执行：`xattr -dr com.apple.quarantine "/Applications/墨舟.app"` 后再打开
 
             ### Windows
             - 下载 `.msi` 文件双击安装，或 `.exe` 安装向导

@@ -81,7 +81,7 @@ if config_env() == :prod and System.get_env("RELEASE_NAME") do
   # 路径先由 Tauri 确定；首次创建须由作者主动确认，不由 Repo/迁移隐式补库。
   config :novel_persistence,
     database_role: :user,
-    database_path: Path.join(data_dir, "ai_novel_studio.db"),
+    database_path: Path.join(data_dir, "mozhou.db"),
     auto_migrate: true
 
   config :novel_persistence, NovelPersistence.Repo, pool_size: 1

@@ -1020,7 +1020,7 @@ fn validate_local_database_path(db: &Path) -> Result<(), String> {
 }
 
 fn ensure_user_database(app: &tauri::AppHandle, data_dir: &Path) -> Result<(), String> {
-    let db = data_dir.join("ai_novel_studio.db");
+    let db = data_dir.join("mozhou.db");
     validate_local_database_path(&db)?;
     match std::fs::symlink_metadata(&db) {
         Ok(metadata) if metadata.file_type().is_file() => return Ok(()),

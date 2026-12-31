@@ -1,6 +1,6 @@
-# AI Novel Studio Frontend
+# 墨舟（Mozhou）Frontend
 
-AI Novel Studio 的 Tauri 2 桌面前端（TypeScript 6 + React 19 + Vite 8 + Design Tokens / CSS Modules）。
+墨舟（Mozhou）的 Tauri 2 桌面前端（TypeScript 6 + React 19 + Vite 8 + Design Tokens / CSS Modules）。
 
 权威文档入口：
 

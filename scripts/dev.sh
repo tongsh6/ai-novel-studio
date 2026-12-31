@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# AI Novel Studio 桌面应用 — 一键启动
+# 墨舟（Mozhou）桌面应用 — 一键启动
 #
 # 用法：
 #   bash scripts/dev.sh           # 桌面端（Tauri 原生窗口）
@@ -126,7 +126,7 @@ fi
 
 # Development never inherits a prod/test database selection from the caller.
 export MIX_ENV=dev
-if [[ ! -f "$PROJECT_ROOT/priv/ai_novel_studio_dev.db" ]]; then
+if [[ ! -f "$PROJECT_ROOT/priv/mozhou_dev.db" ]]; then
   echo "Existing development database required; creation needs maintainer approval." >&2
   exit 64
 fi
@@ -135,7 +135,7 @@ fi
 require_free_tcp_port "$PHOENIX_PORT"
 require_free_tcp_port "$VITE_PORT"
 
-echo "=== AI Novel Studio ==="
+echo "=== 墨舟 (Mozhou) ==="
 echo "  Desktop profile: ${AI_NOVEL_DESKTOP_PROFILE:-<shared>}"
 
 # ---- 浏览器模式 ----

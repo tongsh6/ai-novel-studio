@@ -1,4 +1,4 @@
-defmodule AiNovelStudio.MixProject do
+defmodule Mozhou.MixProject do
   use Mix.Project
 
   def project do

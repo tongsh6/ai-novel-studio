@@ -1,7 +1,7 @@
 [package]
 name = "app"
 version = "0.1.0"
-description = "A Tauri App"
+description = "墨舟 (Mozhou) 桌面长篇小说创作工作台"
 authors = ["you"]
 license = ""
 repository = ""

@@ -10,7 +10,7 @@ defmodule NovelApplication.ExportService do
   导出目录：
   - 优先使用调用方通过 `:export_dir` 指定的目录（Tauri 桌面端由用户通过文件对话框选择）；
   - 未指定时回退到 `config :novel_application, :export_dir`（test 环境禁用默认目录，要求显式 owner），
-    默认 `~/Documents/AI Novel Studio`。
+    默认 `~/Documents/墨舟`。
 
   进度回调：调用方可传入 `:on_progress`（`fn progress, step -> ... end`），在读取结构、
   读取章节、渲染文档、写入文件等阶段收到增量进度，用于前端进度弹窗展示。
@@ -106,7 +106,7 @@ defmodule NovelApplication.ExportService do
   defp export_directory(opts) do
     case Keyword.get(opts, :export_dir) || Application.get_env(:novel_application, :export_dir) do
       :disabled -> {:error, :export_directory_required}
-      nil -> {:ok, Path.join(System.user_home!(), "Documents/AI Novel Studio")}
+      nil -> {:ok, Path.join(System.user_home!(), "Documents/墨舟")}
       dir when is_binary(dir) and dir != "" -> {:ok, dir}
       _ -> {:error, :export_directory_required}
     end

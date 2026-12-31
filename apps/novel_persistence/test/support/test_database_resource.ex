@@ -6,7 +6,12 @@ defmodule NovelPersistence.TestDatabaseResource do
 
   @project_root Path.expand("../../../..", __DIR__)
   @protected_dir Path.join(@project_root, "priv")
-  @protected_names MapSet.new(["ai_novel_studio_dev.db", "ai_novel_studio_stage.db"])
+  @protected_names MapSet.new([
+                     "mozhou_dev.db",
+                     "mozhou_stage.db",
+                     "ai_novel_studio_dev.db",
+                     "ai_novel_studio_stage.db"
+                   ])
 
   # Never prepare a missing schema or permit automatic checkout before test_helper.
   def borrow_development! do
