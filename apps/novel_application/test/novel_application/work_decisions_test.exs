@@ -77,8 +77,14 @@ defmodule NovelApplication.WorkDecisionsTest do
         items != [] and Enum.all?(items, &Map.has_key?(&1, "target_refs")) ->
           {"withdraw_author_decisions", %{"items" => items}}
 
+        items != [] and Enum.all?(items, &(&1["operation"] == "defer")) ->
+          {"defer_author_choice", %{"items" => Enum.map(items, &Map.delete(&1, "operation"))}}
+
+        items == [] ->
+          {"record_author_decisions", %{"items" => []}}
+
         true ->
-          {"identify_author_decisions", Map.put(source, "items", items)}
+          raise ArgumentError, "未知的取舍调用形状：#{inspect(items)}"
       end
 
     %{
@@ -359,7 +365,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     refute Enum.any?(
              continued.tools,
-             &(&1.name in ["propose_prose", "identify_author_decisions"])
+             &(&1.name in ["propose_prose", "defer_author_choice"])
            )
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
@@ -410,7 +416,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert prose.input_schema["properties"]["mode"]["enum"] == ["create"]
     # A later-decision read does not supply a formal chapter revision or literary basis.
 
-    assert Enum.any?(after_read.tools, &(&1.name == "identify_author_decisions"))
+    assert Enum.any?(after_read.tools, &(&1.name == "defer_author_choice"))
     refute Enum.any?(after_read.tools, &(&1.name == "wait_for_author"))
 
     assert {:error, _} =
@@ -577,7 +583,7 @@ defmodule NovelApplication.WorkDecisionsTest do
     refute_received {:continued, _}
     assert {:ok, _} = submit_answer(run, ticket, "按前一个答复试写。", "last", scope)
     assert_receive {:continued, ir}, 3000
-    refute Enum.any?(ir.tools, &(&1.name in ~w(propose_prose identify_author_decisions)))
+    refute Enum.any?(ir.tools, &(&1.name in ~w(propose_prose defer_author_choice)))
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     assert WorkDecisionRepo.all(work) == []
     assert MapSet.new(WorkDecisionRepo.deferred(work)) == MapSet.new([a, b])
@@ -3123,5 +3129,52 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert Enum.sort(Enum.map(visible(work, session), & &1["statement"])) ==
              Enum.sort(Enum.take(@clauses, 2))
+  end
+
+  test "暂缓入口仅提供本次原话与范围，未开放的原题依据被拒绝", %{work: work} do
+    topic = "船家有没有答应改期，稍后再决定。"
+    parent = self()
+
+    good = %{
+      id: "hold",
+      name: "defer_author_choice",
+      arguments: %{
+        "items" => [%{"statement" => %{"quote" => topic}, "scope" => %{"kind" => "work"}}]
+      }
+    }
+
+    {s, _} =
+      play(
+        work,
+        topic,
+        fn ir ->
+          send(parent, {:defer_spec, Enum.find(ir.tools, &(&1.name == "defer_author_choice"))})
+          [good]
+        end,
+        "defer-shape"
+      )
+
+    assert_receive {:defer_spec, spec}
+    assert spec
+    refute Map.has_key?(spec.input_schema["properties"], "author_content_source_ref")
+
+    assert Enum.sort(Map.keys(spec.input_schema["properties"]["items"]["items"]["properties"])) ==
+             ["scope", "statement"]
+
+    assert [%{statement: ^topic}] = WorkDecisionRepo.deferred(work)
+
+    other = "这条没说过。"
+
+    bad = %{
+      id: "hold-bad",
+      name: "defer_author_choice",
+      arguments: %{
+        "items" => [%{"statement" => %{"quote" => other}, "question_ref" => "question:whatever"}]
+      }
+    }
+
+    play(work, other, [bad], "defer-bad")
+    assert [%{statement: ^topic}] = WorkDecisionRepo.deferred(work)
+    assert visible(work, s) == []
   end
 end

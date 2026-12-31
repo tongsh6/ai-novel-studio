@@ -5,14 +5,13 @@ defmodule NovelApplication.WorkDecisionTool do
   alias NovelDomain.{WorkDecision, WorkDecisionSubject}
   alias NovelPersistence.{WorkDecisionRepo, CreativeMaterialRepo}
 
-  @tool WorkDecision.tool()
   @record_tool WorkDecision.record_tool()
   @revise_tool WorkDecision.revise_tool()
   @withdraw_tool WorkDecision.withdraw_tool()
+  @defer_tool WorkDecision.defer_tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
   @adjust WorkDecision.adjust_operation()
-  @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
 
   def subject_help do
@@ -78,20 +77,7 @@ defmodule NovelApplication.WorkDecisionTool do
         }
       }
 
-    item =
-      object(
-        Map.put(common, "operation", %{"enum" => [@defer]}),
-        ~w(operation statement scope)
-      )
-
     [
-      %{
-        name: @tool,
-        schema_version: @tool <> "/v8",
-        description:
-          "只处理作者本次明确暂缓。defer 只记真正留到以后定的事项，不当作已经说定。新增取舍和首次确定原暂缓事项用 record_author_decisions；改口修订用 revise_author_decisions；撤回用 withdraw_author_decisions。只有实际回执能说明哪些已生效。",
-        input_schema: input_schema(item)
-      },
       %{
         name: @record_tool,
         schema_version: @record_tool <> "/v1",
@@ -107,7 +93,8 @@ defmodule NovelApplication.WorkDecisionTool do
           })
       },
       NovelApplication.WorkDecisionRevision.spec(),
-      NovelApplication.WorkDecisionWithdrawal.spec()
+      NovelApplication.WorkDecisionWithdrawal.spec(),
+      NovelApplication.WorkDecisionDeferral.spec()
     ]
   end
 
@@ -217,31 +204,14 @@ defmodule NovelApplication.WorkDecisionTool do
     end
   end
 
-  def select(
-        @tool,
-        %{"author_content_source_ref" => ref, "items" => [_ | _] = items} = args,
-        context
-      )
-      when map_size(args) == 2 do
-    with {:ok, input, row} <- AuthorInput.committed_decision(context, ref) do
-      Enum.map(items, fn
-        %{"operation" => op} = item when op == @defer and not is_map_key(item, "later_ref") ->
-          select_item(item, input, row, context)
-
-        _ ->
-          {nil, {:error, :invalid_decision_input}}
-      end)
-    else
-      {:error, :current_goal_only} -> [{nil, {:error, :current_goal_only}}]
-      _ -> [{nil, {:error, :author_source_required}}]
-    end
-  end
-
   def select(@revise_tool, args, context),
     do: NovelApplication.WorkDecisionRevision.select(args, context)
 
   def select(@withdraw_tool, args, context),
     do: NovelApplication.WorkDecisionWithdrawal.select(args, context)
+
+  def select(@defer_tool, args, context),
+    do: NovelApplication.WorkDecisionDeferral.select(args, context)
 
   def select(_, _, _), do: [{nil, {:error, :invalid_decision_call}}]
 
@@ -349,10 +319,6 @@ defmodule NovelApplication.WorkDecisionTool do
   end
 
   defp change(_, %{"later_ref" => _}, _, _, _, _, _), do: {:error, :invalid_decision_basis}
-
-  defp change(@defer, item, text, area, source, _, _)
-       when not is_map_key(item, "target") and not is_map_key(item, "subject"),
-       do: {:ok, WorkDecision.defer(text, area, source)}
 
   defp change(@record, item, text, area, source, input, context) do
     with false <- Map.has_key?(item, "target"),

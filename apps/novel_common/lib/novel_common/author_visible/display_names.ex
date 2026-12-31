@@ -59,10 +59,10 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "correct_character_passage_summary" => "更正人物经历概括",
       "retract_ai_attribution" => "撤下 AI 人物误归",
       "apply_author_attribution" => "按作者纠正人物归属",
-      "identify_author_decisions" => "核对作者取舍",
       "record_author_decisions" => "记下作者取舍",
       "revise_author_decisions" => "修订作者取舍",
       "withdraw_author_decisions" => "撤回作者取舍",
+      "defer_author_choice" => "记录暂缓事项",
       "propose_verbatim_content" => "交付作者原文",
       "search_prose" => "检索正式正文"
     }

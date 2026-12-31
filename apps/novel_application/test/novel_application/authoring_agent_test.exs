@@ -5546,7 +5546,6 @@ defmodule NovelApplication.AuthoringAgentTest do
         {:ok, %{content: "已留待稍后。", tool_calls: []}}
       else
         item = %{
-          "operation" => "defer",
           "statement" => %{"quote" => topic},
           "scope" => %{"kind" => "work"}
         }
@@ -5557,11 +5556,8 @@ defmodule NovelApplication.AuthoringAgentTest do
            tool_calls: [
              %{
                id: "later",
-               name: "identify_author_decisions",
-               arguments: %{
-                 "author_content_source_ref" => "author_input:choice",
-                 "items" => [item]
-               }
+               name: "defer_author_choice",
+               arguments: %{"items" => [item]}
              }
            ]
          }}

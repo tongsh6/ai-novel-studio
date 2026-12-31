@@ -284,6 +284,13 @@ defmodule NovelApplication.SessionHistory do
             manuscript[:answer_refs] || []
           )
 
+        %{name: "defer_author_choice"} = spec ->
+          NovelApplication.WorkDecisionDeferral.supply(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
         %{name: "search_deliveries"} ->
           [NovelApplication.DeliverySearch.spec(request)]
 

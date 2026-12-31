@@ -12,7 +12,6 @@ defmodule NovelDomain.WorkDecision do
   @adjust "adjust"
   @withdraw "withdraw"
   @facet "decisions"
-  @tool "identify_author_decisions"
 
   @enforce_keys [:ref, :version, :operation, :statement, :scope, :source, :key]
   defstruct @enforce_keys ++ [:previous, :subject]
@@ -31,11 +30,11 @@ defmodule NovelDomain.WorkDecision do
   def reference?(@prefix <> _), do: true
   def reference?(_), do: false
   def facet, do: @facet
-  def tool, do: @tool
   def record_tool, do: "record_author_decisions"
   def revise_tool, do: "revise_author_decisions"
   def withdraw_tool, do: "withdraw_author_decisions"
-  def tools, do: [tool(), record_tool(), revise_tool(), withdraw_tool()]
+  def defer_tool, do: "defer_author_choice"
+  def tools, do: [record_tool(), revise_tool(), withdraw_tool(), defer_tool()]
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record

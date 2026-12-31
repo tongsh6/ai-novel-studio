@@ -10,7 +10,9 @@
 
 <a id="deferred-choice-review"></a>
 
-#### AU11-4 · 22A 记录暂缓事项（2026-12-28 整体定稿，独立入口未实施）
+#### AU11-4 · 22A 记录暂缓事项（2026-12-28 整体定稿；2026-12-31 独立入口实施）
+
+**2026-12-31 实施 checkpoint。** 独立入口 `defer_author_choice` 已实现（`NovelApplication.WorkDecisionDeferral`）：本次作者发言 `statement` + `scope`（work 或已读章节）。旧综合工具 `identify_author_decisions` 已整体退役。`topics`、`question_ref`、`material_refs` 分支尚未开放；`as_condition` 未开放。真实模型与桌面实窗沿 G1 原任务继续。
 
 **四层落实与验收**　同一问题从“渡口再谈”改为“回城再谈”，随后只撤掉另一项等待。
 
