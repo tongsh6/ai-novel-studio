@@ -7,12 +7,13 @@ defmodule NovelApplication.WorkDecisionTool do
 
   @tool WorkDecision.tool()
   @record_tool WorkDecision.record_tool()
+  @revise_tool WorkDecision.revise_tool()
   @facet WorkDecision.facet()
   @record WorkDecision.record_operation()
   @adjust WorkDecision.adjust_operation()
   @defer WorkDecision.defer_operation()
   @operations WorkDecision.operations()
-  @edits [@adjust, WorkDecision.withdraw_operation()]
+  @edits [WorkDecision.withdraw_operation()]
 
   def subject_help do
     "new_person 只能用本条作者原话中新引入的称呼，不能从题面补入。已有角色用 find_characters、read_character_profile 或 read_author_decisions 中已读的人物引用。只确认创作方向、未建立人物身份时，保留答复原句，原题由应用关联。人物所指不清先核对，不能擅自扩大范围。"
@@ -104,7 +105,7 @@ defmodule NovelApplication.WorkDecisionTool do
         name: @tool,
         schema_version: @tool <> "/v7",
         description:
-          "只处理作者本次明确改口、撤回或暂缓。改口或撤回先查当前取舍，使用 adjust 或 withdraw，沿用原对象和范围。keep 选出旧项仍成立的连续原话，整项替换或撤销填空数组。defer 只记真正留到以后定的事项，不当作已经说定。只有实际回执能说明哪些已生效。新增取舍和首次确定原暂缓事项用 record_author_decisions。",
+          "只处理作者本次明确撤回或暂缓。撤回先查当前取舍，使用 withdraw，沿用原对象和范围。keep 选出旧项仍成立的连续原话，整项撤销填空数组。defer 只记真正留到以后定的事项，不当作已经说定。只有实际回执能说明哪些已生效。新增取舍和首次确定原暂缓事项用 record_author_decisions；改口修订用 revise_author_decisions。",
         input_schema: input_schema(item)
       },
       %{
@@ -112,7 +113,7 @@ defmodule NovelApplication.WorkDecisionTool do
         schema_version: @record_tool <> "/v1",
         description: """
         记下作者这次新说定、以后写作或回改仍要遵守的取舍，包括明确要求保留的空白。只登记取舍，不改正文、大纲或正式档案。
-        作者已明确决定就可以记，不必等他说“记住”，也不必再问一次。讨论、举例、台词、猜测、只试一稿或只改眼前这版都不记。改口、撤回、以后再定分别处理。只选稿、纠正一处人物经历或办理入书，不重复记成长期要求。
+        作者已明确决定就可以记，不必等他说“记住”，也不必再问一次。讨论、举例、台词、猜测、只试一稿或只改眼前这版都不记。撤回、以后再定分别处理。只选稿、纠正一处人物经历或办理入书，不重复记成长期要求。
         一次选同一条作者发言。能分别改口的意思分项，保留所指、否定、条件和例外。分清只改这版、限定某章和全书约定。拿不准是否已经定过，就先查作者取舍。只办明确的部分。
         先看 summary，再逐项核对 facts 中的结果、范围和当前效力。只把实际生效的内容说成已记下。
         """,
@@ -120,7 +121,8 @@ defmodule NovelApplication.WorkDecisionTool do
           input_schema(%{
             "anyOf" => [object(new, ~w(statement scope)), object(reply, ~w(statement later_ref))]
           })
-      }
+      },
+      NovelApplication.WorkDecisionRevision.spec()
     ]
   end
 
@@ -238,7 +240,8 @@ defmodule NovelApplication.WorkDecisionTool do
       when map_size(args) == 2 do
     with {:ok, input, row} <- AuthorInput.committed_decision(context, ref) do
       Enum.map(items, fn
-        %{"operation" => op} = item when op != @record and not is_map_key(item, "later_ref") ->
+        %{"operation" => op} = item
+        when op in [@defer | @edits] and not is_map_key(item, "later_ref") ->
           select_item(item, input, row, context)
 
         _ ->
@@ -249,6 +252,9 @@ defmodule NovelApplication.WorkDecisionTool do
       _ -> [{nil, {:error, :author_source_required}}]
     end
   end
+
+  def select(@revise_tool, args, context),
+    do: NovelApplication.WorkDecisionRevision.select(args, context)
 
   def select(_, _, _), do: [{nil, {:error, :invalid_decision_call}}]
 

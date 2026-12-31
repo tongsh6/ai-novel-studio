@@ -71,6 +71,9 @@ defmodule NovelApplication.WorkDecisionsTest do
         items != [] and Enum.all?(items, &(&1["operation"] == "record")) ->
           {"record_author_decisions", %{"items" => Enum.map(items, &Map.delete(&1, "operation"))}}
 
+        items != [] and Enum.all?(items, &Map.has_key?(&1, "target_ref")) ->
+          {"revise_author_decisions", %{"items" => items}}
+
         true ->
           {"identify_author_decisions", Map.put(source, "items", items)}
       end
@@ -1244,8 +1247,12 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     other = "柳三娘回乡时改为四十七岁"
 
-    different =
-      Map.merge(person(other, "柳三娘"), %{"operation" => "adjust", "target" => target, "keep" => []})
+    different = %{
+      "target_ref" => first["decision_ref"],
+      "statement" => %{"quote" => other},
+      "replace" => "whole",
+      "subject" => %{"new_person" => "柳三娘"}
+    }
 
     {^s, _} = play(work, other, [identify("other-person", [different])], "other-person")
     assert person_rows(work, s, first["subject"]["ref"]) == [first]
@@ -1253,8 +1260,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     updated = "回乡时改为三十六岁"
     letter = "他寄过信。"
 
-    change =
-      Map.merge(choice(updated), %{"operation" => "adjust", "target" => target, "keep" => []})
+    change = %{
+      "target_ref" => first["decision_ref"],
+      "statement" => %{"quote" => updated},
+      "replace" => "whole"
+    }
 
     add = Map.put(choice(letter), "subject", target)
     calls = [identify("change", [change]), identify("record-letter", [add])]
@@ -1533,12 +1543,11 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     updated = "她改成四十六岁"
 
-    change =
-      Map.merge(choice(updated), %{
-        "operation" => "adjust",
-        "keep" => [],
-        "target" => %{"observation_ref" => "observation:ages", "source_ref" => ref}
-      })
+    change = %{
+      "target_ref" => ref,
+      "statement" => %{"quote" => updated},
+      "replace" => "whole"
+    }
 
     {^s, _} = play(work, updated, [identify("revise-age", [change])], "revise-age")
 
@@ -1665,11 +1674,13 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, snapshot} = NovelPersistence.WorkArchiveRepo.outline_snapshot(work)
     assert snapshot.main_outline == %{}
 
-    target = %{"observation_ref" => "observation:direction-read", "source_ref" => fact["ref"]}
     revised = "保留这个方向，结尾不要寄信。"
 
-    change =
-      Map.merge(choice(revised), %{"operation" => "adjust", "target" => target, "keep" => []})
+    change = %{
+      "target_ref" => fact["ref"],
+      "statement" => %{"quote" => revised},
+      "replace" => "whole"
+    }
 
     {^session, _} = play(work, revised, [identify("direction-edit", [change])], "direction-edit")
     assert [%{"question" => ^topic, "statement" => ^revised} = edited] = visible(work, session)
@@ -1720,12 +1731,14 @@ defmodule NovelApplication.WorkDecisionsTest do
     {^session, _} = play(work, "核对先前的决定。", [read], "boat-read")
     [row] = visible(work, session)
     assert row["question"] == first
-    target = %{"observation_ref" => "observation:boat-read", "source_ref" => row["decision_ref"]}
     second = "要改成替母亲渡船吗？"
     answer = "用这次的。"
 
-    change =
-      Map.merge(choice(answer), %{"operation" => "adjust", "target" => target, "keep" => []})
+    change = %{
+      "target_ref" => row["decision_ref"],
+      "statement" => %{"quote" => answer},
+      "replace" => "whole"
+    }
 
     ^session = answer_direction(work, "boat-change", second, "不改", answer, change)
     assert [%{"question" => ^second, "statement" => ^answer} = updated] = visible(work, session)
@@ -1991,12 +2004,12 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     new = "儿子越查越舍不得恨父亲。"
 
-    change =
-      Map.merge(choice(new), %{
-        "operation" => "adjust",
-        "target" => target,
-        "keep" => [%{"quote" => theme}]
-      })
+    change = %{
+      "target_ref" => original["decision_ref"],
+      "statement" => %{"quote" => new},
+      "replace" => %{"quote" => "我想让儿子越查越恨父亲"},
+      "keep" => [%{"quote" => theme}]
+    }
 
     input =
       "我改主意了，整本书里，" <> new <> "其他已经定的方向照旧，没定的还是先别定。顺着这个变化，给我一版简短的全书大纲，写清事情怎样一步步推下去、读者最后看到什么。先看稿。"
@@ -2063,12 +2076,11 @@ defmodule NovelApplication.WorkDecisionsTest do
     read_decisions(work, "read-arc")
     new = "儿子越查越舍不得恨父亲"
 
-    change =
-      Map.merge(choice(new), %{
-        "operation" => "adjust",
-        "target" => decision_material("read-arc", arc["decision_ref"]),
-        "keep" => []
-      })
+    change = %{
+      "target_ref" => arc["decision_ref"],
+      "statement" => %{"quote" => new},
+      "replace" => "whole"
+    }
 
     play(work, new, [identify("change-arc", [change])], "change-arc")
     rows = visible(work, s)
@@ -2115,21 +2127,31 @@ defmodule NovelApplication.WorkDecisionsTest do
              withdrawal["source"]
   end
 
-  test "保留片段缺失、越界、歧义或相交不覆盖原项，明确整项撤销不留残片", %{work: work} do
+  test "局部修订须指明被替代的旧话并保留其余实质原话，未指明或遗漏时不改原项", %{work: work} do
     old = "甲等雪停，乙等雪停，丙留在城里。"
     {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
     [row] = visible(work, s)
     read_decisions(work, "before")
-    target = decision_material("before", row["decision_ref"])
+    ref = row["decision_ref"]
     new = "丙留在渡口。"
-    change = Map.merge(choice(new), %{"operation" => "adjust", "target" => target})
+
+    revise = fn replace, keep ->
+      item = %{"target_ref" => ref, "statement" => %{"quote" => new}, "replace" => replace}
+      if keep, do: Map.put(item, "keep", keep), else: item
+    end
+
+    kept = [%{"quote" => "甲等雪停"}, %{"quote" => "乙等雪停"}]
 
     invalid = [
-      change,
-      Map.put(change, "keep", [%{"quote" => new}]),
-      Map.put(change, "keep", [%{"quote" => "等雪停"}]),
-      Map.put(change, "keep", [%{"quote" => "甲等雪停"}, %{"quote" => "甲等"}]),
-      Map.put(change, "keep", [%{"quote" => old}])
+      revise.("whole", [%{"quote" => "甲等雪停"}]),
+      revise.(%{"quote" => "丙留在城里"}, nil),
+      revise.(%{"quote" => "丙留在城里"}, [%{"quote" => "甲等雪停"}]),
+      revise.(%{"quote" => "丙留在城里"}, [%{"quote" => "甲等雪停"}, %{"quote" => "甲等"}]),
+      revise.(%{"quote" => "丙留在城里"}, [%{"quote" => "城里"}]),
+      revise.(%{"quote" => "丙留在城里"}, [%{"quote" => old}]),
+      revise.(%{"quote" => "不存在"}, kept),
+      revise.(%{"quote" => "。"}, kept ++ [%{"quote" => "丙留在城里"}]),
+      revise.(%{"quote" => "等雪停"}, [%{"quote" => "甲等雪停"}])
     ]
 
     for {item, index} <- Enum.with_index(invalid) do
@@ -2137,7 +2159,37 @@ defmodule NovelApplication.WorkDecisionsTest do
       play(work, new, [identify(id, [item])], id)
       assert visible(work, s) == [row]
     end
+  end
 
+  test "局部修订替换指定旧话并独立保留其余原话，原项沿用同一决定", %{work: work} do
+    old = "甲等雪停，乙等雪停，丙留在城里。"
+    {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
+    [row] = visible(work, s)
+    read_decisions(work, "before")
+    new = "丙留在渡口。"
+
+    item = %{
+      "target_ref" => row["decision_ref"],
+      "statement" => %{"quote" => new},
+      "replace" => %{"quote" => "丙留在城里"},
+      "keep" => [%{"quote" => "甲等雪停"}, %{"quote" => "乙等雪停"}]
+    }
+
+    play(work, new, [identify("local", [item])], "local")
+    rows = visible(work, s)
+    assert Enum.sort(Enum.map(rows, & &1["statement"])) == Enum.sort([new, "甲等雪停", "乙等雪停"])
+    revised = Enum.find(rows, &(&1["statement"] == new))
+    assert revised["decision_ref"] == row["decision_ref"]
+    refute revised["revision_ref"] == row["revision_ref"]
+    assert Enum.all?(rows -- [revised], &(&1["decision_ref"] != row["decision_ref"]))
+  end
+
+  test "明确整项撤销不留残片", %{work: work} do
+    old = "甲等雪停，乙等雪停，丙留在城里。"
+    {s, _} = play(work, old, [identify("start", [choice(old)])], "start")
+    [row] = visible(work, s)
+    read_decisions(work, "before")
+    target = decision_material("before", row["decision_ref"])
     text = "他们三个的安排全部撤回。"
 
     withdraw =
@@ -2327,18 +2379,15 @@ defmodule NovelApplication.WorkDecisionsTest do
     extra = "他还在等信"
     turn = "correct"
 
-    adjust = fn observation ->
-      Map.merge(choice(new), %{
-        "operation" => "adjust",
-        "keep" => [],
-        "target" => %{
-          "observation_ref" => "observation:" <> observation,
-          "source_ref" => first["decision_ref"]
-        }
-      })
+    revise_item = fn ->
+      %{
+        "target_ref" => first["decision_ref"],
+        "statement" => %{"quote" => new},
+        "replace" => "whole"
+      }
     end
 
-    partial = put_in(adjust.("identify-old"), ["statement", "quote"], "三十六岁")
+    partial = put_in(revise_item.(), ["statement", "quote"], "三十七岁")
     attempt = identify(turn, [partial])
     unresolved = identify("record-unknown", [person(extra, "不存在的称呼")])
 
@@ -2348,7 +2397,7 @@ defmodule NovelApplication.WorkDecisionsTest do
       arguments: %{"view" => "decisions"}
     }
 
-    retry = %{identify(turn, [adjust.(verify.id)]) | id: "try-again"}
+    retry = %{identify(turn, [revise_item.()]) | id: "try-again"}
 
     Stub.set_handler(fn ir ->
       seen = for m <- ir.messages, m.role == "tool", b <- m.blocks, do: b.call_id
@@ -2357,10 +2406,10 @@ defmodule NovelApplication.WorkDecisionsTest do
         retry.id in seen ->
           {:ok, %{content: "改好了。", tool_calls: []}}
 
-        verify.id in seen ->
+        attempt.id in seen ->
           {:ok, %{content: "", tool_calls: [retry]}}
 
-        attempt.id in seen ->
+        verify.id in seen ->
           result =
             ir
             |> NovelCommon.RequestIR.Observation.visible_observations()
@@ -2372,10 +2421,10 @@ defmodule NovelApplication.WorkDecisionsTest do
                  } = result.content
 
           assert is_binary(help) and help != ""
-          {:ok, %{content: "", tool_calls: [verify]}}
+          {:ok, %{content: "", tool_calls: [attempt]}}
 
         true ->
-          {:ok, %{content: "我再核对一下。", tool_calls: [attempt, unresolved]}}
+          {:ok, %{content: "我再核对一下。", tool_calls: [verify, unresolved]}}
       end
     end)
 
@@ -2403,6 +2452,7 @@ defmodule NovelApplication.WorkDecisionsTest do
 
     assert [
              %{"outcome" => "unresolved", "reason" => "missing_person_name"},
+             %{"outcome" => "unresolved", "reason" => "invalid_decision_input"},
              %{"outcome" => "committed", "statement" => ^new}
            ] = receipts
 
@@ -2611,12 +2661,11 @@ defmodule NovelApplication.WorkDecisionsTest do
       "byte_range" => [byte_size(start), byte_size(start <> passage)]
     }
 
-    change =
-      Map.merge(choice(new), %{
-        "operation" => "adjust",
-        "keep" => [],
-        "target" => decision_material(read.id, changed)
-      })
+    change = %{
+      "target_ref" => changed,
+      "statement" => %{"quote" => new},
+      "replace" => "whole"
+    }
 
     submit = fn id, sources ->
       %{

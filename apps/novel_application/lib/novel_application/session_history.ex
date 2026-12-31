@@ -270,6 +270,13 @@ defmodule NovelApplication.SessionHistory do
         %{name: "record_author_decisions"} = spec ->
           NovelApplication.WorkDecisionTool.supply(spec, request, manuscript[:answer_refs] || [])
 
+        %{name: "revise_author_decisions"} = spec ->
+          NovelApplication.WorkDecisionRevision.supply(
+            spec,
+            request,
+            manuscript[:answer_refs] || []
+          )
+
         %{name: "search_deliveries"} ->
           [NovelApplication.DeliverySearch.spec(request)]
 

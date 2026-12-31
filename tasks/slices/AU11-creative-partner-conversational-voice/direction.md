@@ -47,7 +47,9 @@
 
 <a id="decision-revision-review"></a>
 
-#### AU11-4 · 21B 修订作者取舍（2026-12-28 整体定稿，独立入口未实施）
+#### AU11-4 · 21B 修订作者取舍（2026-12-28 整体定稿；2026-12-31 独立入口实施）
+
+**2026-12-31 实施 checkpoint。** 独立入口 `revise_author_decisions` 已实现（`NovelApplication.WorkDecisionRevision`，规则归 `NovelDomain.WorkDecision.revise/5`）：整项用 `replace="whole"`，局部从目标当前 `statement` 选被替代的旧原话并用 `keep` 逐项保留其余实质内容；`target_ref` 只来自本轮已读全且版本仍有效的当前取舍或当前方向供给。旧 `identify_author_decisions` 的 `adjust` 分支已退役，相关测试迁到新入口。`as_condition` 条件承接未开放；真实模型与桌面实窗沿 G1 原任务继续。
 
 <a id="bug-042"></a>
 

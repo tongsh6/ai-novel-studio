@@ -33,7 +33,8 @@ defmodule NovelDomain.WorkDecision do
   def facet, do: @facet
   def tool, do: @tool
   def record_tool, do: "record_author_decisions"
-  def tools, do: [tool(), record_tool()]
+  def revise_tool, do: "revise_author_decisions"
+  def tools, do: [tool(), record_tool(), revise_tool()]
   def withdraw_operation, do: @withdraw
   def adjust_operation, do: @adjust
   def record_operation, do: @record
@@ -82,6 +83,89 @@ defmodule NovelDomain.WorkDecision do
   end
 
   def change(_, _, _, _, _), do: {:error, :invalid_kept_selection}
+
+  @doc "局部修订：明确被替代的一处旧意，其余实质原话按原话保留。连接处的空白与分隔标点无需单列。"
+  def revise(%__MODULE__{} = decision, text, source, replace, selectors)
+      when is_list(selectors) and selectors != [] do
+    with {:ok, replace_span} <- replace_span(decision.statement, replace),
+         {:ok, spans} <- keep_spans(decision.statement, selectors),
+         true <- disjoint_all?([replace_span | spans]) || {:error, :invalid_kept_selection},
+         true <-
+           covered?(decision.statement, Enum.sort([replace_span | spans])) ||
+             {:error, :incomplete_kept_selection} do
+      change(decision, @adjust, text, source, selectors)
+    else
+      {:error, _} = error -> error
+    end
+  end
+
+  def revise(_decision, _text, _source, _replace, _selectors),
+    do: {:error, :invalid_kept_selection}
+
+  # 指明被替代的旧意，不能只取标点或空白，也不能是未定位的旧引文。
+  defp replace_span(statement, selector) do
+    case excerpt(statement, selector) do
+      {:ok, value, span} when is_binary(value) ->
+        if separators?(value), do: {:error, :invalid_replaced_selection}, else: {:ok, range(span)}
+
+      {:error, :ambiguous_author_selection} ->
+        {:error, :ambiguous_author_selection}
+
+      _ ->
+        {:error, :invalid_replaced_selection}
+    end
+  end
+
+  defp excerpt(statement, selector) do
+    case AuthorSelection.excerpt(statement, selector) do
+      {:ok, value, span} -> {:ok, value, span}
+      {:error, {:ambiguous_author_selection, _}} -> {:error, :ambiguous_author_selection}
+      _ -> {:error, :invalid_author_selection}
+    end
+  end
+
+  defp keep_spans(statement, selectors) do
+    Enum.reduce_while(selectors, {:ok, []}, fn selector, {:ok, acc} ->
+      case excerpt(statement, selector) do
+        {:ok, _value, span} ->
+          {:cont, {:ok, [range(span) | acc]}}
+
+        {:error, :ambiguous_author_selection} ->
+          {:halt, {:error, :ambiguous_author_selection}}
+
+        _ ->
+          {:halt, {:error, :invalid_kept_selection}}
+      end
+    end)
+  end
+
+  defp range(span), do: [span["start_byte"], span["end_byte"]]
+
+  defp disjoint_all?(ranges) do
+    ranges
+    |> Enum.sort()
+    |> Enum.reduce_while(0, fn [a, b], stop ->
+      if a >= stop and b > a, do: {:cont, b}, else: {:halt, false}
+    end)
+    |> is_integer()
+  end
+
+  defp covered?(statement, ranges) do
+    statement
+    |> remainder(ranges)
+    |> Enum.all?(&separators?/1)
+  end
+
+  defp remainder(statement, ranges) do
+    {gaps, stop} =
+      Enum.reduce(ranges, {[], 0}, fn [a, b], {acc, pos} ->
+        {[binary_part(statement, pos, a - pos) | acc], b}
+      end)
+
+    [binary_part(statement, stop, byte_size(statement) - stop) | gaps]
+  end
+
+  defp separators?(text), do: Regex.match?(~r/\A[\s\p{P}]*\z/u, text)
 
   defp disjoint?([], _), do: true
   defp disjoint?([[a, b] | rest], offset), do: a >= offset and disjoint?(rest, b)
