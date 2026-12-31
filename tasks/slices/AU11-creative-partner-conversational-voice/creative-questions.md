@@ -10,7 +10,9 @@
 
 <a id="ask-author-review"></a>
 
-#### AU11-4 · 23A 提出创作问题（2026-12-28 作者整体定稿，未实施）
+#### AU11-4 · 23A 提出创作问题（2026-12-28 作者整体定稿；2026-12-31 新形状实施）
+
+**2026-12-31 23A 实施 checkpoint。** `ask_author/v13` 新形状已实现（`NovelApplication.QuestionInput`、`AuthorQuestionTool`、`QuestionWait`）：单题立即等答（`question + after_answer`，不填 `mode`）、备题（`mode=register`；已等待时只可 `independent=true` 另备独立新题）、核齐后等答（`mode=wait` + `after_answer`，可选 `question_refs`，仅全部未答题可核实时才可省略）、已展示普通题原位换题（`replace_question_ref + question`，仅本次主输入带来新依据且原题仍待答、未被暂存答复占用时开放；新题沿用原顺位、来源、合法附件、答后安排与等待并给新引用，旧题以 `superseded` 关闭，失败保留原题）。声明按状态给互斥分支：`question_refs`、`replace_question_ref` 候选来自真实登记回执与当前状态；`later_ref` 只列已读到的暂缓来源与可独立新题，存在未读暂缓时不发新题分支并在说明里给出 `read_author_decisions {"view":"later"}`，无暂缓时移除该字段。单题/备题/等答/换题回执摘要与等待失败文案按契约更新。独立等待 `wait_for_author` 整体退役：规格、供给、执行分发、权限清单、展示名与测试全部移除，同一次请求不并列旧入口。正式确认的 `ask_and_wait` 分支沿用至 23B 接入。未实施：只接通显式范围的"必须回答前提"分支收窄（12.3.5 只留 wait 的形态）；按 `later_ref` 选项拆分互斥分支与附件组合限制；真实模型与桌面实窗。
 
 **四层落实与验收**　作者要求亲选一个走向，等答时又补充一句改稿要求。
 

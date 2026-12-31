@@ -19,7 +19,7 @@ defmodule NovelApplication.LaterQuestion do
   @read_tools ~w(read_archive find_characters read_character_profile read_author_decisions read_chapter search_prose session_message_read read_delivery search_deliveries analyze_story_time)
   def inquiry, do: @inquire
 
-  @dialogue_tools ["ask_author", "wait_for_author", "resolve_author_question" | @read_tools]
+  @dialogue_tools ["ask_author", "resolve_author_question" | @read_tools]
   # 等答时的查证只读。讨论中仍可把同一目标内的其他问题逐一问完。
   def allowed(%{inquiry: ref}) when not is_nil(ref), do: @read_tools
 

@@ -34,10 +34,10 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     },
     "tool" => %{
       "ask_author" => "向作者确认",
+      "request_delivery_confirmation" => "请求正式确认",
       "accept_delivery" => "正式采用指定稿",
       "discard_delivery" => "舍弃指定稿",
       "resolve_author_question" => "核对作者答复",
-      "wait_for_author" => "等待作者答复",
       "propose_new_character" => "交付新人物资料",
       "propose_existing_character_profile" => "交付已有角色资料",
       "propose_outline" => "交付大纲规划",

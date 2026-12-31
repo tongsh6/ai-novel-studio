@@ -7,34 +7,46 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
   alias NovelDomain.Outline
   alias NovelPersistence.CreativeMaterialRepo
 
-  test "an existing waiting question does not advertise a second formal confirmation group" do
-    alias NovelApplication.QuestionInput
-    alias NovelCommon.Contracts.ToolArgumentSchema
+  test "an existing waiting question does not advertise a delivery confirmation entry" do
+    alias NovelApplication.{DeliveryConfirmationTool, QuestionInput}
 
-    refs = ["artifact:first", "artifact:second"]
-    wait = QuestionInput.spec(refs, true)
-    busy = QuestionInput.spec(refs, false)
+    assert DeliveryConfirmationTool.offer(%{
+             open_questions: [%{"question_ref" => "question:one"}],
+             waiting: nil
+           }) == nil
+
+    assert DeliveryConfirmationTool.offer(%{
+             open_questions: [],
+             waiting: %{"question_refs" => ["question:one"], "after_answer" => "continue"}
+           }) == nil
+
+    assert DeliveryConfirmationTool.offer(%{
+             open_questions: [],
+             waiting: nil,
+             preview_only: true
+           }) == nil
+
+    offered =
+      DeliveryConfirmationTool.offer(%{open_questions: [], waiting: nil, preview_only: false})
+
+    assert offered.name == "request_delivery_confirmation"
+
+    # 普通提问不再提供正式确认字段或分支。
+    ordinary = QuestionInput.spec(["artifact:first", "artifact:second"], true)
+    refute Map.has_key?(ordinary.input_schema["properties"], "confirmation_mode")
+
+    refute Enum.any?(
+             ordinary.input_schema["oneOf"],
+             &(&1["required"] == [
+                 "question",
+                 "confirmation_mode",
+                 "material_refs",
+                 "after_answer"
+               ])
+           )
+
+    busy = QuestionInput.spec(["artifact:first", "artifact:second"], false)
     refute Map.has_key?(busy.input_schema["properties"], "confirmation_mode")
-
-    call = fn args -> %{name: "ask_author", arguments: args} end
-
-    valid = %{
-      "mode" => "ask_and_wait",
-      "question" => "分别确认两份资料",
-      "confirmation_mode" => "each",
-      "material_refs" => refs,
-      "after_answer" => "continue"
-    }
-
-    assert :ok = ToolArgumentSchema.validate(call.(valid), [wait])
-    register = valid |> Map.put("mode", "register") |> Map.delete("after_answer")
-    assert {:error, _} = ToolArgumentSchema.validate(call.(register), [wait])
-    assert {:error, _} = ToolArgumentSchema.validate(call.(register), [busy])
-
-    refute Map.has_key?(wait.input_schema["properties"], "delivery")
-
-    ordinary = Map.delete(register, "confirmation_mode")
-    assert :ok = ToolArgumentSchema.validate(call.(ordinary), [busy])
   end
 
   test "a single person delivery requests the same confirmation as prose without creating a second artifact" do

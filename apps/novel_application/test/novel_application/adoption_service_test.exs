@@ -1285,14 +1285,10 @@ defmodule NovelApplication.AdoptionServiceTest do
           "read-late-profile" in ids ->
             %{
               id: "confirm-late-profile",
-              name: "ask_author",
+              name: "request_delivery_confirmation",
               arguments: %{
-                "mode" => "ask_and_wait",
                 "after_answer" => "finish",
-                "question" => "确认这一份人物资料",
-                "replies" => [],
-                "material_refs" => [ref],
-                "confirmation_mode" => "each"
+                "material_refs" => [ref]
               }
             }
 

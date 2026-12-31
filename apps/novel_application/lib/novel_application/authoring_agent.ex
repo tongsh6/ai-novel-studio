@@ -1269,6 +1269,7 @@ defmodule NovelApplication.AuthoringAgent do
 
     new_question_count = AgentTools.question_count(execution_calls)
     open_refs = QuestionWait.eligible_refs(request, QuestionAnswers.visible(request))
+    replaceable = NovelApplication.QuestionInput.replaceable(request)
 
     admitted =
       if permitted == :all,
@@ -1283,10 +1284,11 @@ defmodule NovelApplication.AuthoringAgent do
         actual_request: actual_request
       })
 
-    {state, obs_blocks, artifacts, questions, wait, resolutions} =
-      Enum.reduce(execution_calls, {state, [], [], [], nil, []}, fn tc,
-                                                                    {acc_state, obs, arts, qs,
-                                                                     wait, resolutions} ->
+    {state, obs_blocks, artifacts, questions, wait, resolutions, replacements} =
+      Enum.reduce(execution_calls, {state, [], [], [], nil, [], []}, fn tc,
+                                                                        {acc_state, obs, arts, qs,
+                                                                         wait, resolutions,
+                                                                         replacements} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
@@ -1305,6 +1307,8 @@ defmodule NovelApplication.AuthoringAgent do
               replacement: NovelApplication.AuthorQuestionTool.visible_confirmation(acc_state),
               waiting_refs: pending_wait_refs(acc_state),
               saved_answers: acc_state.saved_answers,
+              replaceable: replaceable,
+              waiting: acc_state.waiting || wait,
               permitted_calls: permitted,
               material_reference: request.material_reference,
               open_questions: acc_state.open_questions ++ qs,
@@ -1351,9 +1355,11 @@ defmodule NovelApplication.AuthoringAgent do
         next_arts = arts ++ List.wrap(tool_out.artifact)
         next_qs = qs ++ List.wrap(tool_out.question)
         settled = Map.get(tool_out, :resolutions, [])
+        settlement = if tool_out[:replace], do: [], else: settled
 
-        {settle_questions(acc_state, settled), obs ++ [block], next_arts, next_qs,
-         wait || Map.get(tool_out, :wait), resolutions ++ settled}
+        {settle_questions(acc_state, settlement), obs ++ [block], next_arts, next_qs,
+         wait || Map.get(tool_out, :wait), resolutions ++ settled,
+         replacements ++ List.wrap(tool_out[:replace])}
       end)
 
     {obs_blocks, no_progress} =
@@ -1361,28 +1367,28 @@ defmodule NovelApplication.AuthoringAgent do
 
     tool_msg = RequestIR.message(:tool, :tool_result, obs_blocks)
 
-    new_questions =
-      Enum.map(
-        questions,
-        &Map.merge(
-          LaterQuestion.scope_answer(
-            &1,
-            state.preview_only || request.preview_only
-          ),
-          %{
-            "run_id" => state.run_id,
-            "goal_version" => state.goal_version,
-            "source_turn_ref" => state.turn_id,
-            "status" => "open",
-            "provider_call_ref" => provider_run.provider_call_ref
-          }
-        )
-      )
+    replaced = MapSet.new(replacements, & &1["question_ref"])
 
-    next = %{
-      state
-      | open_questions: state.open_questions ++ new_questions
-    }
+    new_questions =
+      Enum.map(questions, fn question ->
+        scoped =
+          if MapSet.member?(replaced, question["question_ref"]),
+            do: question,
+            else: LaterQuestion.scope_answer(question, state.preview_only || request.preview_only)
+
+        Map.merge(scoped, %{
+          "run_id" => state.run_id,
+          "goal_version" => state.goal_version,
+          "source_turn_ref" => state.turn_id,
+          "status" => "open",
+          "provider_call_ref" => provider_run.provider_call_ref
+        })
+      end)
+
+    {open_questions, waiting} =
+      place_questions(state.open_questions, state.waiting, new_questions, replacements)
+
+    next = %{state | open_questions: open_questions, waiting: waiting}
 
     {artifacts, publications} =
       Enum.map_reduce(artifacts, [], &reviewed_publication(next, &1, &2))
@@ -1474,6 +1480,62 @@ defmodule NovelApplication.AuthoringAgent do
 
         {artifact, [message | messages]}
     end
+  end
+
+  # 换题的新题接替旧题在未答列表与等待范围中的原顺位，其余新题按原方式附在后。
+  defp place_questions(open, waiting, new_questions, []), do: {open ++ new_questions, waiting}
+
+  defp place_questions(open, waiting, new_questions, replacements) do
+    by_ref = Map.new(new_questions, &{&1["question_ref"], &1})
+
+    {open, placed} =
+      Enum.reduce(replacements, {open, MapSet.new()}, fn %{
+                                                           "replaced_question_ref" => old,
+                                                           "question_ref" => new
+                                                         },
+                                                         {open, placed} ->
+        case by_ref do
+          %{^new => question} ->
+            replaced =
+              Enum.flat_map(open, fn
+                %{"question_ref" => ^old} -> [question]
+                other -> [other]
+              end)
+
+            {replaced, MapSet.put(placed, new)}
+
+          _ ->
+            {open, placed}
+        end
+      end)
+
+    waiting =
+      Enum.reduce(replacements, waiting, fn %{
+                                              "replaced_question_ref" => old,
+                                              "question_ref" => new
+                                            },
+                                            waiting ->
+        case waiting do
+          %{"question_refs" => refs} = current ->
+            if old in refs,
+              do:
+                Map.put(
+                  current,
+                  "question_refs",
+                  Enum.map(refs, fn
+                    ^old -> new
+                    ref -> ref
+                  end)
+                ),
+              else: current
+
+          _ ->
+            waiting
+        end
+      end)
+
+    kept = Enum.reject(new_questions, &MapSet.member?(placed, &1["question_ref"]))
+    {open ++ kept, waiting}
   end
 
   defp settle_questions(state, []), do: state

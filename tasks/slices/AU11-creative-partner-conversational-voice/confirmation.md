@@ -10,7 +10,9 @@
 
 <a id="delivery-confirmation-review"></a>
 
-#### AU11-4 · 23B 请求正式确认（2026-12-28 作者按方案 C 整体定稿，未实施）
+#### AU11-4 · 23B 请求正式确认（2026-12-28 作者按方案 C 整体定稿；2026-12-31 独立入口实施）
+
+**2026-12-31 23B 实施 checkpoint。** 独立入口 `request_delivery_confirmation/v1` 已实现（`NovelApplication.DeliveryConfirmationTool`）：新确认以 `material_refs` 按呈现顺序选本次已交付且仍待决定的原件（单份 `maxItems 1`、省略 `confirmation_mode`；多份必填 `each` 或 `choose_one`），`after_answer` 必填；应用按真实原件生成确认题（单份/逐件一题一稿，择一用「以下写法中，你要正式采用哪一稿？」），回执摘要按单份、逐件、择一、重提及部分不可办分别给出，`production_write_performed` 恒为 `false`。重提只传 `later_ref + after_answer`，应用按原暂缓事项补齐原稿范围与方式（已读且确为正式确认的来源，由 `WorkDecision.source.candidate_effects` 核实）；存在暂缓而缺已核来源时不发新题分支。声明按可获得原件与来源动态收窄，已有问题、等待或试读时不发本工具。原 `ask_author` 的 `ask_and_wait` 正式确认分支与 `confirmation_mode` 一并退役（普通提问不再提供任何正式处置字段）；随稿确认 `request_confirmation` 与既有原件事务不变。未实施：按可用方式逐项收窄 `confirmation_mode` 的枚举（两种都可能时同时给出）；重复请求回查（已登记未核等待时返回原题）；「已附手改版」等更细的原件说明文案；真实模型与桌面实窗。
 
 **四层落实与验收**　分别试只看稿、随稿请作者决定、已交稿后补问及多稿择一。
 

@@ -315,13 +315,13 @@ defmodule NovelApplication.SessionHistory do
           NovelApplication.ProseInput.supply_revision(spec, request, drafts)
 
         %{name: "ask_author"} = spec ->
-          [NovelApplication.QuestionInput.supply(request, receipts, resolved, offers_wait?(spec))]
+          NovelApplication.QuestionInput.supply(request, receipts, resolved, spec, manuscript)
+
+        %{name: "request_delivery_confirmation"} = spec ->
+          NovelApplication.DeliveryConfirmationTool.supply(spec, request, receipts, resolved)
 
         %{name: "resolve_author_question"} = spec ->
           supply_resolution(spec, request)
-
-        %{name: "wait_for_author"} = spec ->
-          NovelApplication.QuestionWait.supply(spec, request)
 
         %{requires: :prose_target} ->
           Enum.map(ordinary_prose, &offer_prose(&1, request))

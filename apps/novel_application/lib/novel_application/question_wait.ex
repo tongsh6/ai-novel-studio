@@ -3,7 +3,7 @@ defmodule NovelApplication.QuestionWait do
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
   @timeout "awaiting_author_timeout"
-  @tool "wait_for_author"
+  @tool "ask_author"
   @modes ~w(continue finish)
 
   def new_ref, do: "question:" <> ID.unique("q")
@@ -27,39 +27,6 @@ defmodule NovelApplication.QuestionWait do
   end
 
   def eligible_refs(_, _), do: []
-
-  def specs([]), do: []
-
-  def specs(refs) do
-    [
-      %{
-        name: @tool,
-        schema_version: "wait_for_author/v4",
-        description: "已经收到本组各题的登记回执后，再一次请求等待。不能和新提问同批。普通题可一起发送。带正式稿件取舍的题逐个确认、逐个生效。",
-        input_schema: %{
-          "type" => "object",
-          "properties" => %{
-            "question_refs" => %{
-              "type" => "array",
-              "minItems" => 1,
-              "uniqueItems" => true,
-              "description" => "按顺序原样复制各题的 question_ref。省略即等待全部未答题，重提的同组前提始终保留。",
-              "items" => %{"type" => "string", "enum" => refs}
-            },
-            "after_answer" => after_answer_schema()
-          },
-          "required" => ["after_answer"],
-          "additionalProperties" => false
-        }
-      }
-    ]
-  end
-
-  # 省略范围必须仍表示全部未答题。收窄窗口后缺少任一登记结果就不能替模型补选。
-  def supply(spec, request) do
-    refs = declared(spec)
-    if refs != [] and refs -- registered_refs(request) == [], do: [spec], else: []
-  end
 
   def registered_refs(request) do
     registered =
@@ -91,7 +58,9 @@ defmodule NovelApplication.QuestionWait do
 
   defp scoped_questions(_), do: []
 
-  defp registered?(%{"tool" => "ask_author", "status" => "open"}), do: true
+  defp registered?(%{"tool" => tool, "status" => "open"})
+       when tool in ["ask_author", "request_delivery_confirmation"],
+       do: true
 
   defp registered?(%{"material_kind" => "proposal_receipt", "confirmation" => "registered"}),
     do: true
@@ -106,7 +75,7 @@ defmodule NovelApplication.QuestionWait do
   defp supplied(%RequestIR{supply: %{}} = request) do
     case Enum.find(request.tools, &(RequestIR.Tools.name(&1) == @tool)) do
       nil -> []
-      spec -> if supply(spec, request) == [], do: [], else: declared(spec)
+      spec -> declared(spec)
     end
   end
 
@@ -119,10 +88,10 @@ defmodule NovelApplication.QuestionWait do
 
     cond do
       context[:wait_requested] ->
-        {:error, :question_wait_unavailable, "已请求等待，请勿重复。"}
+        {:error, :question_wait_unavailable, "当前已有等待，不能重复请求或抢占。请沿原问题接续。"}
 
       Map.get(context, :new_question_count, 0) > 0 ->
-        {:error, :question_receipt_required, "本批不另行等待。先核对各题实际登记回执，尚未等待时再按未答题引用请求。"}
+        {:error, :question_receipt_required, "尚未收到本批新题的登记结果，未开始整组等待。请读回执后再选范围。"}
 
       open == [] or supplied(context[:actual_request]) != open ->
         {:error, :question_wait_unavailable, "本次没有可等待的未答登记回执。已答题不再等待。"}
@@ -131,15 +100,23 @@ defmodule NovelApplication.QuestionWait do
         {:error, :invalid_wait_mode, "仅填写 after_answer（continue 或 finish）和可选的 question_refs。"}
 
       not is_list(refs) or refs == [] or Enum.uniq(refs) != refs or refs -- open != [] ->
-        {:error, :invalid_question_refs, "请原样复制未答题的 question_ref，并按需要的顺序提交。"}
+        {:error, :invalid_question_refs, "不在本次可等范围。未改等其他题，请核对真实未答题和顺序。"}
 
       true ->
-        wait = group(context.open_questions, %{"after_answer" => mode, "question_refs" => refs})
-        receipt(call_id, wait)
+        questions = Map.get(context, :open_questions, [])
+
+        forced =
+          questions
+          |> Enum.filter(&(&1["later_ref"] && &1["question_ref"] not in refs))
+          |> Enum.map(& &1["question_ref"])
+          |> Enum.uniq()
+
+        wait = group(questions, %{"after_answer" => mode, "question_refs" => refs})
+        receipt(call_id, wait, forced)
     end
   end
 
-  defp receipt(call_id, wait) do
+  defp receipt(call_id, wait, forced) do
     %{
       observation: %{
         call_id: call_id,
@@ -149,7 +126,12 @@ defmodule NovelApplication.QuestionWait do
           Map.merge(wait, %{
             "tool" => @tool,
             "status" => "wait_requested",
-            "summary" => "已请求在本组工具交换提交后等待指定问题的答复。"
+            "summary" =>
+              "已请求按#{Enum.join(wait["question_refs"], "、")}等答，本次没有新增问题。" <>
+                if(forced == [],
+                  do: "",
+                  else: "本组同时保留必须回答的#{Enum.join(forced, "、")}，实际顺序见 question_refs。"
+                )
           })
       },
       artifact: nil,

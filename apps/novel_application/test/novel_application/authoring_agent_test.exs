@@ -941,15 +941,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       if "deliver-profile" in NovelCommon.RequestIR.call_ids(ir.messages) do
         refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
-        ask = immediate(ask_call("mixed-question", "分别确认人物和作品概况"), "finish")
 
-        ask =
-          update_in(
-            ask.arguments,
-            &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
-          )
-
-        {:ok, %{content: "", tool_calls: [ask]}}
+        {:ok,
+         %{content: "", tool_calls: [confirm_many("mixed-question", refs, "each", "finish")]}}
       else
         {:ok,
          %{
@@ -1071,13 +1065,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             assert length(refs) == 2
             if timing == :before_question, do: change_anchor.()
 
-            [
-              immediate(ask_call("verify-each", "分别确认人物和渡口规则"), "finish")
-              |> update_in(
-                [:arguments],
-                &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
-              )
-            ]
+            [confirm_many("verify-each", refs, "each", "finish")]
 
           "read-anchor" in ids ->
             spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
@@ -1189,15 +1177,12 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       if "alternative-b" in NovelCommon.RequestIR.call_ids(ir.messages) do
         refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
-        ask = immediate(ask_call("compare-profiles", "请选择一套卷数"), "finish")
 
-        ask =
-          update_in(
-            ask.arguments,
-            &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "choose_one"})
-          )
-
-        {:ok, %{content: "", tool_calls: [ask]}}
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [confirm_many("compare-profiles", refs, "choose_one", "finish")]
+         }}
       else
         {:ok,
          %{
@@ -1240,6 +1225,154 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, input, scope)
     await_idle(scope)
     assert WorkArchiveService.profile(work.id).planned_volumes == 3
+  end
+
+  test "正式确认入口由应用生成题面、拒绝混填方式并保留真实登记回执", %{work: work} do
+    alias NovelCommon.RequestIR
+    parent = self()
+
+    {session, first} = delivered_prose(work, "归灯", "沈砚把信折好。")
+    {_, second} = delivered_prose(work, "别稿", "沈砚没有拆信。")
+    r1 = first["candidate_ref"]
+    r2 = second["candidate_ref"]
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "pick-confirm" in ids ->
+            send(parent, {:picked, ir})
+            []
+
+          "deck" in ids ->
+            send(parent, {:deck_rejected, ir})
+
+            [
+              %{
+                id: "pick-confirm",
+                name: "request_delivery_confirmation",
+                arguments: %{
+                  "material_refs" => [r1, r2],
+                  "confirmation_mode" => "choose_one",
+                  "after_answer" => "continue"
+                }
+              }
+            ]
+
+          "read-1" in ids ->
+            [
+              %{
+                id: "deck",
+                name: "request_delivery_confirmation",
+                arguments: %{"material_refs" => [r1, r2], "after_answer" => "continue"}
+              }
+            ]
+
+          "find" in ids ->
+            [
+              %{id: "read-1", name: "read_delivery", arguments: %{"artifact_ref" => r1}},
+              %{id: "read-2", name: "read_delivery", arguments: %{"artifact_ref" => r2}}
+            ]
+
+          true ->
+            [%{id: "find", name: "search_deliveries", arguments: %{"query" => "沈砚"}}]
+        end
+
+      {:ok, %{content: "", tool_calls: calls}}
+    end)
+
+    assert {:ok, started} =
+             AuthoringAgent.start_turn(%{work_id: work.id, session_id: session, text: "问我要哪一稿。"})
+
+    scope = {work.id, session}
+
+    assert_receive {:deck_rejected, ir}, 3000
+
+    assert %{status: "unavailable", content: %{"error_code" => "invalid_tool_arguments"}} =
+             Enum.find(RequestIR.Observation.visible_observations(ir), &(&1.call_id == "deck"))
+
+    assert_receive {:turn_result, %{"author_question" => q}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert q["question"] == "以下写法中，你要正式采用哪一稿？"
+    assert Enum.sort(q["material_refs"]) == Enum.sort([r1, r2])
+    assert [_, _, %{"label" => "继续讨论"}] = q["options"]
+
+    assert %{
+             "tool" => "request_delivery_confirmation",
+             "question_ref" => ref,
+             "material_refs" => [^r1, ^r2],
+             "confirmation_mode" => "choose_one",
+             "after_answer" => "continue",
+             "wait" => "awaiting_author",
+             "production_write_performed" => false,
+             "summary" => summary
+           } =
+             Enum.find_value(
+               SessionHistory.load_messages(work.id, session),
+               fn
+                 %{role: "tool", blocks: blocks} ->
+                   Enum.find_value(
+                     blocks,
+                     &(match?(%{call_id: "pick-confirm"}, &1) and &1)
+                   )
+
+                 _ ->
+                   nil
+               end
+             )
+             |> Map.fetch!(:content)
+
+    assert ref == q["question_ref"]
+    assert summary =~ "登记一道择一确认题，已请求等答。未写入作品，未舍弃任何一稿。"
+
+    assert {:ok, _} = AuthoringAgent.cancel(started.run_id, scope)
+    await_idle(scope)
+  end
+
+  test "正式确认入口按原件限制单份与多份形状，并核对等待冲突与暂缓重提", %{work: work} do
+    context = %{work_id: work.id, actual_request: nil, new_question_count: 1}
+
+    run = fn args, extra ->
+      NovelApplication.AgentTools.execute(
+        "request_delivery_confirmation",
+        args,
+        "probe",
+        Map.merge(context, extra)
+      )
+    end
+
+    assert %{content: %{"error_code" => "invalid_confirmation_input"}} =
+             run.(
+               %{
+                 "material_refs" => ["artifact:one"],
+                 "confirmation_mode" => "each",
+                 "after_answer" => "finish"
+               },
+               %{}
+             ).observation
+
+    assert %{content: %{"error_code" => "invalid_confirmation_input"}} =
+             run.(
+               %{"material_refs" => ["artifact:one", "artifact:two"], "after_answer" => "finish"},
+               %{}
+             ).observation
+
+    assert %{content: %{"error_code" => "confirmation_unavailable"}} =
+             run.(
+               %{"material_refs" => ["artifact:one"], "after_answer" => "finish"},
+               %{open_questions: [%{"question_ref" => "question:open"}], wait_requested: true}
+             ).observation
+
+    assert %{content: %{"error_code" => "confirmation_unavailable"}} =
+             run.(%{"material_refs" => ["artifact:one"], "after_answer" => "finish"}, %{
+               preview_only: true
+             }).observation
+
+    assert %{content: %{"error_code" => "later_changed", "summary" => summary}} =
+             run.(%{"later_ref" => "work_decision:gone", "after_answer" => "continue"}, %{}).observation
+
+    assert summary =~ "原事项已变化或结束"
   end
 
   test "completes plain conversation turn and persists canonical history", %{work: work} do
@@ -2000,10 +2133,10 @@ defmodule NovelApplication.AuthoringAgentTest do
     Stub.set_handler(fn ir ->
       ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
       refute Map.has_key?(ask.input_schema["properties"], "goal_quote")
-      refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
+      refute Map.has_key?(ask.input_schema["properties"], "question_refs")
       missing = put_in(ir.run.goal["source_ref"], "author_input:missing")
       args = ask_call("drift", "他喝什么茶？").arguments
-      assert ask.input_schema["properties"]["mode"]["enum"] == ["register", "ask_and_wait"]
+      assert ask.input_schema["properties"]["mode"]["enum"] == ["register"]
 
       for bad <- [
             Map.delete(args, "mode"),
@@ -2028,6 +2161,37 @@ defmodule NovelApplication.AuthoringAgentTest do
 
       assert rejected.observation.content["error_code"] == "question_goal_required"
       assert is_nil(rejected.question)
+
+      premature =
+        NovelApplication.AgentTools.execute(
+          "ask_author",
+          %{"question" => "她喝什么茶？", "after_answer" => "continue"},
+          "with-open",
+          %{work_id: work.id, actual_request: ir, open_question_refs: ["question:open"]}
+        )
+
+      assert premature.observation.content["error_code"] == "question_group_required"
+
+      blocked =
+        NovelApplication.AgentTools.execute("ask_author", args, "waiting-register", %{
+          work_id: work.id,
+          actual_request: ir,
+          wait_requested: true
+        })
+
+      assert blocked.observation.content["error_code"] == "invalid_question_input"
+      assert is_nil(blocked.question)
+
+      allowed =
+        NovelApplication.AgentTools.execute(
+          "ask_author",
+          Map.put(args, "independent", true),
+          "waiting-register-independent",
+          %{work_id: work.id, actual_request: ir, wait_requested: true}
+        )
+
+      assert allowed.question["question"] == "他喝什么茶？"
+      assert allowed.question["independent"] == true
       {:ok, %{content: "先选茶。", tool_calls: []}}
     end)
 
@@ -2117,16 +2281,20 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert [registered] =
              Enum.filter(
                RequestIR.Observation.visible_observations(before_reply),
-               &(&1.content["tool"] == "ask_author")
+               &(&1.content["tool"] == "ask_author" and &1.status == "ok")
              )
 
     assert registered.content["question_ref"] == ref
     assert Enum.map(registered.source_refs, &RequestIR.json_value(&1)["ref"]) == [ref]
-    wait = Enum.find(before_reply.tools, &(&1.name == "wait_for_author"))
-    assert wait.input_schema["properties"]["question_refs"]["items"]["enum"] == [ref]
-    assert [] == NovelApplication.QuestionWait.supply(wait, %{before_reply | messages: []})
+    ask = Enum.find(before_reply.tools, &(&1.name == "ask_author"))
+    assert ask.input_schema["properties"]["question_refs"]["items"]["enum"] == [ref]
+    # 缺少登记回执时不开放等待分支。
+    [stripped] =
+      NovelApplication.QuestionInput.supply(%{before_reply | messages: []}, [], [], ask)
+
+    refute Map.has_key?(stripped.input_schema["properties"], "question_refs")
     names = Enum.map(before_reply.tools, & &1.name)
-    assert "wait_for_author" in names and "ask_author" in names
+    assert "ask_author" in names
     assert "propose_new_character" in names
 
     assert {:ok, _} =
@@ -2134,10 +2302,11 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:resumed, ir}, 3000
 
-    assert Enum.any?(ir.tools, &(&1.name == "ask_author"))
+    ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+    assert ask != nil
+    assert Map.has_key?(ask.input_schema["properties"], "after_answer")
 
     assert Enum.any?(ir.tools, &(&1.name == "propose_new_character"))
-    refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
 
     assert List.last(Enum.filter(ir.messages, &(&1.role == "user"))).blocks
            |> hd()
@@ -2146,7 +2315,8 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert_receive {:guarded, after_call}, 3000
 
     assert Enum.any?(RequestIR.Observation.visible_observations(after_call), fn obs ->
-             obs.call_id == "already-answered" and obs.content["error_code"] == "tool_not_offered"
+             obs.call_id == "already-answered" and
+               obs.content["error_code"] == "invalid_tool_arguments"
            end)
 
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
@@ -2173,7 +2343,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         "next" not in ids ->
           send(parent, {:next, ir})
-          refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
+          ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+          refute Map.has_key?(ask.input_schema["properties"], "question_refs")
 
           assert [
                    %{
@@ -2216,9 +2387,156 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert_receive {:handwritten, last}, 3000
 
-    refute Enum.any?(last.tools, &(&1.name == "wait_for_author"))
+    last_ask = Enum.find(last.tools, &(&1.name == "ask_author"))
+    refute Map.has_key?(last_ask.input_schema["properties"], "question_refs")
 
     assert Jason.encode!(last.messages) =~ "author_input:route"
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    await_idle(scope)
+  end
+
+  test "已展示的普通题随主输入原位换题，新题接替原顺位等待", %{work: work} do
+    alias NovelCommon.RequestIR
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, fn n -> {n + 1, n + 1} end) do
+        1 ->
+          # 尚无本次主输入时，换题请求被拒绝，不关原题。
+          refused =
+            NovelApplication.AgentTools.execute(
+              "ask_author",
+              %{"replace_question_ref" => "question:unknown", "question" => "蓑衣挂哪里？"},
+              "early-replace",
+              %{
+                work_id: work.id,
+                actual_request: ir,
+                open_questions: [],
+                open_question_refs: []
+              }
+            )
+
+          assert refused.observation.content["error_code"] == "replacement_failed"
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               immediate(choice_call("ask", "蓑衣挂在哪里？", "挂在门后。"), "continue")
+             ]
+           }}
+
+        2 ->
+          send(parent, {:supplement, ir})
+          ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+          [old_ref] = ask.input_schema["properties"]["replace_question_ref"]["enum"]
+
+          assert ask.input_schema["properties"]["mode"]["enum"] == ["register"]
+          assert ask.input_schema["properties"]["independent"]["enum"] == [true]
+          refute Map.has_key?(ask.input_schema["properties"], "after_answer")
+
+          assert Enum.map(ask.input_schema["oneOf"], & &1["required"]) == [
+                   ["question", "mode", "independent"],
+                   ["replace_question_ref", "question"]
+                 ]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "replace",
+                 name: "ask_author",
+                 arguments: %{
+                   "replace_question_ref" => old_ref,
+                   "question" => "小屋没有院子。蓑衣挂在门后，还是靠窗的墙上？",
+                   "replies" => [
+                     %{"answer" => "挂在门后。", "effect" => "门一开就会碰到蓑衣。"},
+                     %{"answer" => "挂在靠窗的墙上。"}
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        3 ->
+          send(parent, {:after_answer, ir})
+          {:ok, %{content: "那就按你说的写。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问蓑衣挂哪里，再写。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => old}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, %{goal_version: 1}} =
+             AuthoringAgent.steer(
+               run.run_id,
+               %{turn_id: "no-yard", text: "小屋没有院子。", expected_goal_version: 1},
+               scope
+             )
+
+    assert_receive {:supplement, _ir}, 3000
+    assert_receive {:turn_result, %{"author_question" => replaced}}, 3000
+    assert replaced["question_ref"] != old["question_ref"]
+    assert replaced["question"] == "小屋没有院子。蓑衣挂在门后，还是靠窗的墙上？"
+    assert Enum.map(replaced["options"], & &1["label"]) == ["挂在门后。", "挂在靠窗的墙上。"]
+    assert Enum.map(replaced["options"], & &1["effect"]) == ["门一开就会碰到蓑衣。", nil]
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+    %{state: state} = AuthoringAgent.runtime_snapshot(owner)
+    assert state["open_question_refs"] == [replaced["question_ref"]]
+    assert state["waiting_question_refs"] == [replaced["question_ref"]]
+
+    assert {:ok, %{transcript: turns, open_author_question_turn_results: [open]}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert open["author_question"]["question_ref"] == replaced["question_ref"]
+
+    previous_ref = old["question_ref"]
+
+    assert Enum.any?(turns, fn row ->
+             match?(
+               %{
+                 "author_question" => %{
+                   "question_ref" => ^previous_ref,
+                   "status" => "closed",
+                   "close_reason" => "superseded"
+                 }
+               },
+               row.turn_result
+             )
+           end)
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(run.run_id, choose(replaced, "door", "挂在门后。"), scope)
+
+    assert_receive {:after_answer, after_answer}, 3000
+
+    assert %{
+             content: %{
+               "tool" => "ask_author",
+               "question_ref" => new_ref,
+               "replaced_question_ref" => old_ref,
+               "after_answer" => "continue",
+               "wait" => "awaiting_author",
+               "summary" => summary
+             }
+           } =
+             Enum.find(
+               RequestIR.Observation.visible_observations(after_answer),
+               &(&1.call_id == "replace")
+             )
+
+    assert new_ref == replaced["question_ref"]
+    assert old_ref == old["question_ref"]
+
+    assert summary ==
+             "已用#{new_ref}接替#{old_ref}的原顺位。其他题及未发内容保留，无需再次请求等待。"
+
     assert_receive {:turn_result, %{"status" => "completed"}}, 3000
     await_idle(scope)
   end
@@ -2940,7 +3258,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
           assert Enum.any?(
                    NovelCommon.RequestIR.Observation.visible_observations(ir),
-                   &(&1.call_id == "premature" and &1.content["error_code"] == "tool_not_offered")
+                   &(&1.call_id == "premature" and
+                       &1.content["error_code"] == "invalid_tool_arguments")
                  )
 
           {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
@@ -5233,7 +5552,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     refs = Enum.map([revised, original], &("artifact:" <> &1["target_ref"]))
     refute ("artifact:" <> separate["target_ref"]) in refs
     goal = "问我采用哪一稿。"
-    question = "秤这一章，采用哪一稿？"
+    question = "以下写法中，你要正式采用哪一稿？"
 
     ask = fn mode, link ->
       Stub.set_handler(fn ir ->
@@ -5261,20 +5580,28 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         case Enum.find(reads, &(&1.id not in call_ids)) do
           nil ->
-            ask_spec = Enum.find(ir.tools, &(&1.name == "ask_author"))
+            confirm = Enum.find(ir.tools, &(&1.name == "request_delivery_confirmation"))
 
-            assert Enum.sort(
-                     ask_spec.input_schema["properties"]["material_refs"]["items"]["enum"]
-                   ) ==
-                     Enum.sort(refs)
+            if mode == "later" do
+              later = link["later_ref"]
+              assert confirm.input_schema["properties"]["later_ref"]["enum"] == [later]
 
-            ask =
-              ask_call("choose", question)
-              |> update_in([:arguments], &Map.merge(&1, link))
-              |> put_in([:arguments, "material_refs"], refs)
-              |> put_in([:arguments, "confirmation_mode"], "choose_one")
+              call = %{
+                id: "choose",
+                name: "request_delivery_confirmation",
+                arguments: %{"later_ref" => later, "after_answer" => "finish"}
+              }
 
-            {:ok, %{content: "", tool_calls: [immediate(ask, "finish")]}}
+              {:ok, %{content: "", tool_calls: [call]}}
+            else
+              assert Enum.sort(
+                       confirm.input_schema["properties"]["material_refs"]["items"]["enum"]
+                     ) ==
+                       Enum.sort(refs)
+
+              {:ok,
+               %{content: "", tool_calls: [confirm_many("choose", refs, "choose_one", "finish")]}}
+            end
 
           read ->
             {:ok, %{content: "", tool_calls: [read]}}
@@ -5864,16 +6191,15 @@ defmodule NovelApplication.AuthoringAgentTest do
           "book" in ids ->
             [draft] = SessionHistory.proposal_receipts(ir)
 
-            ask =
-              ask_call("ask-book", "这版全书大纲是否采用？")
-              |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
+            if binding == :offer do
+              [confirm_many("ask-book", [draft.artifact_ref], nil, "continue")]
+            else
+              ask =
+                ask_call("ask-book", "这版全书大纲是否采用？")
+                |> put_in([:arguments, "material_refs"], [draft.artifact_ref])
 
-            ask =
-              if binding == :offer,
-                do: put_in(ask.arguments["confirmation_mode"], "each"),
-                else: ask
-
-            [immediate(ask, "continue")]
+              [immediate(ask, "continue")]
+            end
 
           true ->
             [
@@ -7665,15 +7991,7 @@ defmodule NovelApplication.AuthoringAgentTest do
 
         1 ->
           refs = SessionHistory.current_goal_proposals(ir) |> Enum.map(& &1.artifact_ref)
-
-          ask =
-            immediate(ask_call("people", "这两人要入档吗？"), "finish")
-            |> update_in(
-              [:arguments],
-              &Map.merge(&1, %{"material_refs" => refs, "confirmation_mode" => "each"})
-            )
-
-          {:ok, %{content: "", tool_calls: [ask]}}
+          {:ok, %{content: "", tool_calls: [confirm_many("people", refs, "each", "finish")]}}
 
         _ ->
           {:ok, %{content: "已读到这次的取舍。", tool_calls: []}}
@@ -8140,7 +8458,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                      receipt.artifact_ref
 
             assert ReadingProjectionService.accepted_chapter_prose(work.id, 1) == body
-            refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
             ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
             refute Map.has_key?(ask.input_schema["properties"], "material_refs")
 
@@ -8164,8 +8481,8 @@ defmodule NovelApplication.AuthoringAgentTest do
 
             rejected =
               NovelApplication.AgentTools.execute(
-                "wait_for_author",
-                %{"after_answer" => "continue"},
+                "ask_author",
+                %{"mode" => "wait", "after_answer" => "continue"},
                 "repeat-wait",
                 %{
                   work_id: work.id,
@@ -8493,7 +8810,6 @@ defmodule NovelApplication.AuthoringAgentTest do
              arguments: %{
                "after_answer" => "finish",
                "question" => "采用哪个方案？",
-               "mode" => "ask_and_wait",
                "replies" => [%{"answer" => "方案甲"}]
              }
            }
@@ -8618,7 +8934,8 @@ defmodule NovelApplication.AuthoringAgentTest do
           {:ok, %{content: "", tool_calls: [wait_call("finish")]}}
 
         n when n in [3, 4] ->
-          refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
+          ask = Enum.find(ir.tools, &(&1.name == "ask_author"))
+          refute Map.has_key?(ask.input_schema["properties"], "question_refs")
           refute Enum.any?(ir.messages, &(&1.role == "user" and hd(&1.blocks)[:text] == "轻快。"))
           {:ok, %{content: "我记下了。", tool_calls: []}}
 
@@ -8721,10 +9038,10 @@ defmodule NovelApplication.AuthoringAgentTest do
 
             assert Enum.any?(ir.tools, &(&1.name == "ask_author"))
 
-            assert Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema["properties"][
-                     "mode"
-                   ]["enum"]
-                   |> Enum.member?("ask_and_wait")
+            assert Map.has_key?(
+                     Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema["properties"],
+                     "after_answer"
+                   )
 
             []
         end
@@ -8912,7 +9229,6 @@ defmodule NovelApplication.AuthoringAgentTest do
           assert prose.input_schema["properties"]["request_confirmation"]["enum"] == [false]
           refute Map.has_key?(ask.input_schema["properties"], "after_answer")
           refute Map.has_key?(prose.input_schema["properties"], "after_answer")
-          refute Enum.any?(ir.tools, &(&1.name == "wait_for_author"))
           {:ok, %{content: "可以，先聊聊方向。", tool_calls: []}}
 
         _ ->
@@ -11777,7 +12093,6 @@ defmodule NovelApplication.AuthoringAgentTest do
              arguments: %{
                "after_answer" => "continue",
                "question" => question,
-               "mode" => "ask_and_wait",
                "replies" => [%{"answer" => "克制"}]
              }
            }
@@ -11942,23 +12257,27 @@ defmodule NovelApplication.AuthoringAgentTest do
     {row.session_id, %{"candidate_ref" => "artifact:" <> id, "source_turn_ref" => row.turn_id}}
   end
 
-  defp confirm_delivery(id, ref, after_answer \\ "finish") do
-    ask_call(id, "是否正式采用这份稿？")
-    |> put_in([:arguments, "material_refs"], [ref])
-    |> put_in([:arguments, "confirmation_mode"], "each")
-    |> immediate(after_answer)
+  defp confirm_delivery(id, ref, after_answer \\ "finish"),
+    do: confirm_many(id, [ref], nil, after_answer)
+
+  defp confirm_many(id, refs, mode, after_answer) do
+    arguments = %{"material_refs" => refs, "after_answer" => after_answer}
+    arguments = if mode, do: Map.put(arguments, "confirmation_mode", mode), else: arguments
+
+    %{id: id, name: "request_delivery_confirmation", arguments: arguments}
   end
 
   defp immediate(ask, mode) do
     ask
-    |> put_in([:arguments, "mode"], "ask_and_wait")
+    |> update_in([:arguments], &Map.delete(&1, "independent"))
+    |> update_in([:arguments], &Map.delete(&1, "mode"))
     |> put_in([:arguments, "after_answer"], mode)
   end
 
   defp wait_call(mode, refs \\ nil) do
-    args = %{"after_answer" => mode}
+    args = %{"mode" => "wait", "after_answer" => mode}
     args = if refs, do: Map.put(args, "question_refs", refs), else: args
-    %{id: "wait-for-author", name: "wait_for_author", arguments: args}
+    %{id: "wait-for-author", name: "ask_author", arguments: args}
   end
 
   defp delivered_question_refs(ir) do

@@ -326,7 +326,6 @@ defmodule NovelApplication.WorkDecisionsTest do
             name: "ask_author",
             id: "encore",
             arguments: %{
-              "mode" => "ask_and_wait",
               "later_ref" => ref,
               "after_answer" => "continue",
               "question" => "她还要返场吗？"
@@ -416,14 +415,22 @@ defmodule NovelApplication.WorkDecisionsTest do
                    3000
 
     assert RequestIR.Tools.tool_choice(after_read) == "auto"
-    assert Enum.map(after_read.tools, & &1.name) == Enum.map(before.tools, & &1.name)
+
+    # 有未读的暂缓事项时不发提问工具。读到实际未决项后才列可选来源。
+    refute Enum.any?(before.tools, &(&1.name == "ask_author"))
+
+    assert Enum.sort(Enum.map(after_read.tools, & &1.name)) ==
+             Enum.sort(["ask_author" | Enum.map(before.tools, & &1.name)])
 
     prose = Enum.find(after_read.tools, &(&1.name == "propose_prose"))
     assert prose.input_schema["properties"]["mode"]["enum"] == ["create"]
     # A later-decision read does not supply a formal chapter revision or literary basis.
 
     assert Enum.any?(after_read.tools, &(&1.name == "defer_author_choice"))
-    refute Enum.any?(after_read.tools, &(&1.name == "wait_for_author"))
+
+    ask = Enum.find(after_read.tools, &(&1.name == "ask_author"))
+    assert ask.input_schema["properties"]["later_ref"]["enum"] == ["new", pending.ref]
+    refute Map.has_key?(ask.input_schema["properties"], "question_refs")
 
     assert {:error, _} =
              CreativeMaterialBasis.bind(work, after_read, [
@@ -469,15 +476,19 @@ defmodule NovelApplication.WorkDecisionsTest do
 
           "ticket" in ids ->
             [first, _] =
-              Enum.find(ir.tools, &(&1.name == "wait_for_author")).input_schema["properties"][
+              Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema["properties"][
                 "question_refs"
               ]["items"]["enum"]
 
             [
               %{
-                name: "wait_for_author",
+                name: "ask_author",
                 id: "wait",
-                arguments: %{"after_answer" => "continue", "question_refs" => [first]}
+                arguments: %{
+                  "mode" => "wait",
+                  "after_answer" => "continue",
+                  "question_refs" => [first]
+                }
               }
             ]
 
@@ -1625,7 +1636,6 @@ defmodule NovelApplication.WorkDecisionsTest do
                 id: question_id,
                 name: "ask_author",
                 arguments: %{
-                  "mode" => "ask_and_wait",
                   "after_answer" => "finish",
                   "question" => topic,
                   "replies" => [%{"answer" => unchosen}]
@@ -3308,5 +3318,142 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert length(current) == 2
     assert Enum.all?(current, &(&1.source["timing"] == "回城以后再谈"))
     assert Enum.sort(Enum.map(current, & &1.ref)) == Enum.sort([one.ref, two.ref])
+  end
+
+  test "重提原事项的普通题随主输入原位换题时保留来源与等待", %{work: work} do
+    alias NovelCommon.RequestIR
+    topic = "她要不要返场，之后再定。"
+
+    play(
+      work,
+      topic,
+      [identify("encore-hold", [Map.put(choice(topic), "operation", "defer")])],
+      "encore-hold"
+    )
+
+    [%{ref: ref}] = WorkDecisionRepo.deferred(work)
+    {:ok, session} = WorkSessionService.create(work)
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, &{&1 + 1, &1 + 1}) do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{id: "lookup", name: "read_author_decisions", arguments: %{"view" => "later"}}
+             ]
+           }}
+
+        2 ->
+          send(parent, {:read, ir})
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "encore-ask",
+                 name: "ask_author",
+                 arguments: %{
+                   "question" => "她还要返场吗？",
+                   "later_ref" => ref,
+                   "after_answer" => "continue",
+                   "replies" => [%{"answer" => "返场。"}, %{"answer" => "不返场。"}]
+                 }
+               }
+             ]
+           }}
+
+        3 ->
+          send(parent, {:replace_request, ir})
+
+          [old_ref] =
+            Enum.find(ir.tools, &(&1.name == "ask_author")).input_schema["properties"][
+              "replace_question_ref"
+            ]["enum"]
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "encore-replace",
+                 name: "ask_author",
+                 arguments: %{
+                   "replace_question_ref" => old_ref,
+                   "question" => "她嗓子哑了。这次还返场吗？",
+                   "replies" => [%{"answer" => "带病返场。"}, %{"answer" => "不返场。"}]
+                 }
+               }
+             ]
+           }}
+
+        _ ->
+          send(parent, {:after, ir})
+          {:ok, %{content: "她扶着幕布又唱了一首。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, run} =
+      AuthoringAgent.start_turn(%{
+        work_id: work,
+        session_id: session.id,
+        text: "写谢幕到散场，她到底有没有返场？"
+      })
+
+    scope = {work, session.id}
+    assert_receive {:read, _}, 3000
+    assert_receive {:turn_result, %{"author_question" => old}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+    assert old["later_ref"] == ref
+    assert old["later_statement"] == topic
+
+    assert {:ok, %{goal_version: 1}} =
+             AuthoringAgent.steer(
+               run.run_id,
+               %{turn_id: "hoarse", text: "她其实嗓子哑了。", expected_goal_version: 1},
+               scope
+             )
+
+    assert_receive {:replace_request, replace_request}, 3000
+    ask = Enum.find(replace_request.tools, &(&1.name == "ask_author"))
+    assert ask.input_schema["properties"]["replace_question_ref"]["enum"] == [old["question_ref"]]
+
+    assert_receive {:turn_result, %{"author_question" => replaced}}, 3000
+    assert replaced["question_ref"] != old["question_ref"]
+    assert replaced["question"] == "她嗓子哑了。这次还返场吗？"
+    assert replaced["later_ref"] == ref
+    assert replaced["later_statement"] == topic
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    {owner, _} = AuthoringAgent.runtime_owner(scope)
+    %{state: state} = AuthoringAgent.runtime_snapshot(owner)
+    assert state["open_question_refs"] == [replaced["question_ref"]]
+    assert state["waiting_question_refs"] == [replaced["question_ref"]]
+
+    assert {:ok, _} = submit_answer(run, replaced, "带病返场。", "comeback", scope)
+    assert_receive {:after, after_ir}, 3000
+
+    assert %{
+             content: %{
+               "tool" => "ask_author",
+               "question_ref" => new_ref,
+               "replaced_question_ref" => old_ref,
+               "after_answer" => "continue",
+               "wait" => "awaiting_author",
+               "later_ref" => ^ref
+             }
+           } =
+             Enum.find(
+               RequestIR.Observation.visible_observations(after_ir),
+               &(&1.call_id == "encore-replace")
+             )
+
+    assert new_ref == replaced["question_ref"]
+    assert old_ref == old["question_ref"]
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
   end
 end

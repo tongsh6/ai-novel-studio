@@ -5,7 +5,7 @@ defmodule NovelApplication.AgentTools do
   严格边界：
   - 只读工具（`read_archive` / `read_chapter` / `search_prose`）强制绑定当前 `work_id`；
   - 提案工具交付候选，正式写入需核对作者授权和当前交付资格。
-  - 普通提问可由 `wait_for_author` 选择等待；未决问题只限制真正依赖该选择的当前委托，
+  - 普通提问与等待由 `ask_author` 的登记、单题等答、核齐后等答及换题分支办理；未决问题只限制真正依赖该选择的当前委托，
     作者可以改口或发出不依赖该问题的新要求。
   - 问答裁决只执行实际题内效果；普通对话的明确作者决定由同一实际原件、作者输入、
     版本与资格核定，不能以候选身份自我授权或绕过正式写入边界。
@@ -260,13 +260,14 @@ defmodule NovelApplication.AgentTools do
       NovelApplication.CharacterPassageCorrection.retract_spec(),
       NovelApplication.CharacterPassageCorrection.author_spec(),
       NovelApplication.CharacterPassageCorrection.summary_spec(),
-      AuthorContentTool.spec(),
-      NovelApplication.QuestionInput.spec([], can_wait)
+      AuthorContentTool.spec()
     ] ++
+      List.wrap(NovelApplication.QuestionInput.spec_for([], state, open_refs)) ++
+      List.wrap(NovelApplication.DeliveryConfirmationTool.offer(state)) ++
       [ProseReview.template(), ProseInput.revision_template(can_confirm)] ++
       WorkDecisionTool.specs() ++
       NovelApplication.DeliveryDecisionTool.specs() ++
-      QuestionWait.specs(open_refs) ++ QuestionAnswers.resolution_specs(state, confirmation)
+      QuestionAnswers.resolution_specs(state, confirmation)
   end
 
   @doc "校验原始调用后，只在执行批次还原补正。题数与实际授权按还原后的请求核对。"
@@ -518,7 +519,13 @@ defmodule NovelApplication.AgentTools do
   # 按整个回复预先核对，等待不能因调用的排列顺序而纳入尚未回传的新题。
   def question_count(calls) do
     Enum.count(calls, fn
+      %{name: "ask_author", arguments: %{"mode" => "wait"}} ->
+        false
+
       %{name: "ask_author"} ->
+        true
+
+      %{name: "request_delivery_confirmation"} ->
         true
 
       %{name: name, arguments: %{"request_confirmation" => true}}
@@ -744,6 +751,9 @@ defmodule NovelApplication.AgentTools do
       "ask_author" ->
         exec_ask_author(args, call_id, context)
 
+      "request_delivery_confirmation" ->
+        NovelApplication.DeliveryConfirmationTool.execute(args, call_id, context)
+
       "resolve_author_question" ->
         case QuestionAnswers.resolve(args, call_id, context) do
           {:error, reason, message} -> error_result(call_id, message, reason)
@@ -824,12 +834,6 @@ defmodule NovelApplication.AgentTools do
           end
 
         decision_feedback(result)
-
-      "wait_for_author" ->
-        case QuestionWait.request(args, call_id, context) do
-          {:error, reason, message} -> error_result(call_id, message, reason)
-          result -> result
-        end
 
       other ->
         error_result(call_id, "未知工具：#{other}", :unknown_tool)
@@ -2389,27 +2393,41 @@ defmodule NovelApplication.AgentTools do
     }
   end
 
+  # 只等已备题或原位换题不重选暂缓来源，先按形状分流，再校验新题的来源绑定。
+  defp exec_ask_author(%{"mode" => "wait"} = args, call_id, context) do
+    prepare_ask_author(args, call_id, %{}, context)
+  end
+
+  defp exec_ask_author(%{"replace_question_ref" => ref} = args, call_id, context)
+       when is_binary(ref) do
+    prepare_ask_author(args, call_id, %{}, context)
+  end
+
   defp exec_ask_author(args, call_id, context) do
     case LaterQuestion.link(args, context) do
       {:ok, link} ->
-        case AuthorQuestionTool.prepare(args, call_id, link, context) do
-          {:error, reason, message} -> error_result(call_id, message, reason)
-          result -> result
-        end
+        prepare_ask_author(args, call_id, link, context)
 
       :missing_origin ->
         error_result(
           call_id,
-          "本书有暂缓问题。先用 read_author_decisions(view=later) 核对再问，属于原问题时带它的 later_ref，确实无关的新问题填 new。不要把同一件事重复交给作者。",
+          "请先查作者取舍中的暂缓事项，核清原题后再问。未登记新题。",
           :question_origin_required
         )
 
       :unavailable ->
         error_result(
           call_id,
-          "该问题尚未读取或已经变化。先用 read_author_decisions 查 later 核对仍需决定的原话和引用，再判断。",
+          "原暂缓事项已变化或已结束。请先核对现行取舍与再谈约定，不要改填 new 重问。",
           :later_question_unavailable
         )
+    end
+  end
+
+  defp prepare_ask_author(args, call_id, link, context) do
+    case AuthorQuestionTool.prepare(args, call_id, link, context) do
+      {:error, reason, message} -> error_result(call_id, message, reason)
+      result -> result
     end
   end
 
