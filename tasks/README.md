@@ -70,6 +70,9 @@
 | [BUG-037](slices/AU11-creative-partner-conversational-voice/creative-questions.md#bug-037) | 题内答复的后端处理超时会记为明确拒绝，重连跳过原投递核对 | 工作台投递与回执 |
 | [BUG-038](slices/B71-provider-message-fidelity/projection.md#bug-038) | Splash 私有推理混入作者界面及持久文本 | Provider 协议与作者投影 |
 | [BUG-039](slices/B105-authoring-hooks/CP2.md#bug-039) | 作者直接保存兑现旧提案后，主创误报为点击采用 | 真实处置来源与作者反馈 |
+| [BUG-040](slices/AU11-creative-partner-conversational-voice/find-manuscript.md#bug-040) | 同一稿多次提交相同正文手改，查稿只能还原其中一次来源 | 正文手改与版本 |
+| [BUG-041](slices/AU11-creative-partner-conversational-voice/volume-outline.md#bug-041) | 整卷大纲查阅、续改和采用时，所指手改版本可能脱节 | 卷内规划与指定版本 |
+| [BUG-042](slices/AU11-creative-partner-conversational-voice/direction.md#bug-042) | 直接调整取舍失败后重新编辑，改回同文仍沿用旧提交号 | 作者取舍与重试 |
 
 在仓库根目录列出未关闭的 Bug，将命令中的 `\[ \]` 换成 `\[x\]` 可查已关闭项。
 
@@ -144,7 +147,7 @@ git grep -nE '^- \[ \] \*\*BUG-[0-9]+\*\*' -- tasks
 | [NEXT.md](NEXT.md) | 当前任务、后续候选和阻塞；只维护排期 |
 | [slices/](slices/README.md) | 各任务执行状态与恢复入口；索引只导航 |
 | [2026-06-14-design-v2-to-v3-absorption.md](2026-06-14-design-v2-to-v3-absorption.md) | 既有设计整合任务 |
-| [2026-10-27-design-to-execution-reconciliation.md](2026-10-27-design-to-execution-reconciliation.md) | 跨任务决策和历史逐项对账。当前查[§19 全池必要性与架构适配](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)，初次退役复核见 §18，执行状态回各原任务。 |
+| [2026-10-27-design-to-execution-reconciliation.md](2026-10-27-design-to-execution-reconciliation.md) | 跨任务决策和历史逐项对账。当前查[§19 全池必要性与架构适配](2026-10-27-design-to-execution-reconciliation.md#19-全任务池的产品必要性与架构适配)与[§27 对象身份、引用与原值判断核查](2026-10-27-design-to-execution-reconciliation.md#identity-reference-audit)，初次退役复核见 §18，执行状态回各原任务。 |
 | [2026-11-13-project-operating-context-adoption.md](2026-11-13-project-operating-context-adoption.md) | 项目画像接入、机械校验、决策验收与证据边界；不替代产品任务排期 |
 | [历史执行记录](../docs/project-ledger.md#10-next-历史执行记录) | 从旧 NEXT 迁回的完成记录、历史 Order 与决策；不是当前状态源 |
 

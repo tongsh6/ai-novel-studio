@@ -8,7 +8,9 @@
 
 <a id="rewrite-prose-review"></a>
 
-#### AU11-4 · 18C 整体重写（2026-12-28 整体定稿，未实施）
+#### AU11-4 · 18C 整体重写（2026-12-28 整体定稿）
+
+**2026-12-31 实施 checkpoint。** 现役整章替换已沿 [G1](../VS-00G-fact-inventory-run/G1.md#g1-formal-prose-review) 先还原实际各场，再复核交稿。独立工具、正式多场自修与实窗仍沿下列步骤核。
 
 **四层落实与验收**　作者要求重写整章并保留一句，另验 [17](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#write-new-prose) 新稿首次交付前整体自修。
 

@@ -33,9 +33,13 @@
 
 <a id="decision-record-review"></a>
 
-#### AU11-4 · 21A 新增作者取舍（2026-12-28 整体定稿，独立入口未实施）
+#### AU11-4 · 21A 新增作者取舍（2026-12-28 整体定稿）
 
-**设计已定。** 沿[第六组方案 C](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#author-collaboration-scope)，本项只管新增已定取舍及原暂缓问题的首次定案。[21A 指令、动态参数和反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#record-author-decisions)与[现状、声明及回执对照](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#decision-record-examples)已整体定稿。基线 `e24314b7`，同一百章作品 53 次含新增的调用中有 18 次多项，29 次外层成功但只见未解决项。不能据此判定作者需要重说。沿当前 G1 及原排期承接，未授权实施。
+**设计已定。** 沿[第六组方案 C](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#author-collaboration-scope)，本项只管新增已定取舍及原暂缓问题的首次定案。[21A 指令、动态参数和反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#record-author-decisions)与[现状、声明及回执对照](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#decision-record-examples)已整体定稿。基线 `e24314b7`，同一百章作品 53 次含新增的调用中有 18 次多项，29 次外层成功但只见未解决项。不能据此判定作者需要重说。该次定稿的实施与验收沿 G1 原排期承接。
+
+**2026-12-31 实施与实窗。** 21A 独立登记按真实来源和连续引文执行，新增与首次定案沿原事务。旧综合工具只处理修订、撤回和暂缓。已在 [G1 合批](../VS-00G-fact-inventory-run/G1.md#g1-direction-and-final-review) 证实两项自然表达的全书方向生效并进入同书新会话。其他范围与改向场景沿原任务验收。
+
+**作者澄清。** 凡设计要求主创收到作者原话，应用都应沿真实提交直接提供原文，以提交的来源和流转关系确定身份。具体差距见 [G1 原话供给](../VS-00G-fact-inventory-run/G1.md#g1-author-source)。21A 继续区分原话出处和一条发言中独立生效的各项决定。此前提出用主创归纳替代选句的建议撤回。
 
 1. 核[作用域和同书接续](../VS-00G-fact-inventory-run/character-sources.md#对话决定的跨会话使用)及[父子主线改口](../B92-creative-capability-effectiveness-audit/preparation.md#L116-L127)。当前发言、已提交答复、较早讨论与只读试接的资格分开。按实际声明核单来源和多来源、选句重复、条件及否定、单稿和限定本章、未建章、身份未有小传和同名人物。无需作者复述，不自行指定全书范围。真实原件与无关已定项不变。
 2. 对照[第 39 章](../../../docs/design/notes/2026-12-26-tool-instructions.md#L24-L26)、同一句明确对多个目标生效和同一目标竞争。沿原事务、原回执、历史与现有后台消费核分项未办、整批拒绝、原提交重放、已失效、断线和回执未知。沿[稍后决定](../../../docs/design/acceptance/author/AU-05-artifact-adoption.md#稍后决定的必答与免打扰对照)核同组答复、主对话主动定案、只答部分、点选已经生效与试写。原暂缓状态随真实结果接续，不新建重复决定。
@@ -44,6 +48,14 @@
 <a id="decision-revision-review"></a>
 
 #### AU11-4 · 21B 修订作者取舍（2026-12-28 整体定稿，独立入口未实施）
+
+<a id="bug-042"></a>
+
+- [x] **BUG-042** 作者直接调整取舍时，发送失败后重新编辑再改回同文，仍沿用上次提交号。2026-12-31 静态核查，基线 `e3677290` 加当前 G1 工作区。这里是对话回执或档案里的直接调整，与主对话投递和模型选择取舍原句分开。
+  - 修复前，[编辑器](../../../frontend/src/components/shared/WorkDecisions.tsx#L19-L48)在每次改字时已有新的 [DecisionEdit](../../../frontend/src/lib/workDecisions.ts#L37-L55)，保存时只交出动作和文字。提交端按作品、会话、动作及文字相等复用编号，失败后保留上次尝试。原项未换版时，先把甲改为乙、提交未确认，再改成丙后改回乙，会认作上次尝试。没有证据显示已重复写入。若原项已换版，现有目标版本校验仍有效。
+  - 依 [ADR-0038](../../../docs/design/adr/ADR-0038-work-author-decisions.md#L101-L105) 区分查询原结果、重新编辑和实际无变化。复验沿[现有编辑用例](../../../frontend/src/lib/__tests__/socket.test.ts#L435)和[旧窗口重试](../../../apps/novel_application/test/novel_application/work_decisions_test.exs#L2962)，核迟到结果不会让旧版再生效。不能只删文字比较后无条件换号重发。
+  - 2026-12-31，`e3677290` 加本批工作区。[直接调整](../../../frontend/src/hooks/useWorkDecisions.ts#L61-L92)沿编辑实例、会话及原动作持有本次提交。[查收和再发](../../../frontend/src/lib/socket.ts#L666-L716)分开，手动重试只在查无凭据时再送。超时后刷新并按提交号查一次，不据列表内容猜成功。[持久回执](../../../apps/novel_persistence/lib/novel_persistence/work_decision_repo.ex#L723-L776)返回原结果和当前效力，已占用编号拒绝再写。未改变主创登记多条取舍或档案版本冲突规则。
+  - 同批实窗用本轮独占且空闲的 Phoenix 暂缓处理 23 秒后恢复。首次调整「想写得温暖克制」已生效，提示却仍为结果未知。修正后在同一窗口复验「这本书是一个海边小镇的故事」。16:47:57 一次 `author_action`，再一次 `get_work_decision_receipt` 仅带作品、会话及 `message_159eee27-6fe1-45ae-9210-563a9beb1368`，无二次写入。界面显示已查到保存记录，重开仍只有一个有效版本。两次调整各自沿用原记录的前版关系。失败后再编辑回同文另发、原稿不变时重试查收与撤销后查原回执由直接测试验证，本场未模拟永久丢包。
 
 **设计已定。** [21B 四段说明、参数与结果](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#revise-author-decisions)及[实际证据、四份声明和九组示例](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#decision-revision-examples)已整体定稿。基线 `e24314b7`。同一百章作品 9 次含已定取舍调整的调用包括重试，2 次提交。26/447 的局部保留覆盖旧项 69 字符中的 66 个，余下仅为标点。维持原 G1 次序，设计审阅不启动实施。
 

@@ -2309,3 +2309,57 @@ G1/G3 核小说层与自然引导（B27/AU11），G2 核本书事实与风格（
 - **按来源排人物与事实。** G2 人物身份与 G3 经历支撑 B48 纠错，B67 验回改后的有效性。B105 的执行器按现有前置分批，不重开 CP0。时间先有可追溯依据，再验时点和知情。B101 直接维护与 G4–G6 的提案共验，B99 在双方身份和可靠来源成立后就能验证，保留其关系视图义务。
 - **整书结果与后续规模分开。** 既有书稿可以提前核 AU08、P1 计量及 AU10 导出。VS-00F 的普通导航先随 G1，阶段复核另验。两至三章纯初稿可以先于自动正式写入，B89 的授权与撤销要求不因此放松。B50 有独立增益才扩展。B53、B103 的原规模、资源条件和 P3/P4 承诺保留。
 - **复核范围。** 已核现行候选、协同任务及原条件区。旧 AU04/AU06、UA01、B39 等历史入口沿[全任务池分工](#19-全任务池的产品必要性与架构适配)追到现役责任，不因旧标题载有 doing 重开同一范围。独立条件未满足时仍在原任务保留，未改动历史验收结论。
+
+<a id="identity-reference-audit"></a>
+
+## 27. 对象身份、引用与原值判断核查（2026-12-31）
+
+**结论。** 目前最容易丢掉作者所指的是「同一稿之下的哪次手改」。应用已经有作品、会话、交付原件、作者提交和版本记录。问题出在有的下游步骤只拿到文字、内容摘要或一份汇总结果，随后必须重新猜来路。建议优先接通现有引用。无需给每句话编号，也无需重建通用版本库。
+
+本轮只核设计与实现。依据[愿景 §2.11](../docs/design/00-vision-and-engineering-roadmap.md#identity-and-references)、[执行机制的 28 类对象](../docs/design/notes/2026-12-29-identity-and-version-checks.md#objects)和[事务与回执](../docs/design/notes/2026-12-29-transactions-and-receipts.md#operations)。基线为 `e3677290` 加当前未提交的 G1 工作区，含 `prose_review.ex`。检索范围为设计目录 231 份 Markdown 和八个应用、工作台、桌面桥接的 284 份源码文件。按真实入口追查候选分支的生产者、消费者及写入后果，包含模式匹配、集合去重、摘要键、默认选择和引用丢失。文件数表示检索范围，不代表逐行证明。仅对现有开发库做只读汇总，未启动产品、重跑测试或新建验收。以下风险没有推定为作者已遭遇的事故。
+
+### 27.1 最影响作者的三条路径
+
+以下为实施前的核查。2026-12-31 后续实施、退役项及合批实窗结果见 [G1 手改版本与重试](slices/VS-00G-fact-inventory-run/G1.md#g1-submitted-version-acceptance)。三条问题的状态和复验边界各归原任务。
+
+| 优先核的场景 | 已确认的机制与影响 | 责任及复验 |
+|---|---|---|
+| 旧卷稿只改第三项 | 可读到作者指定版，续改却未接入该版本。没有随消息附稿时会用汇总手改。运行中补充还可能被按首发号查找，正式决定另按整份修改反查。风险是带入未选版本的其他章节，或已明确的选择不能办理。 | [BUG-041 · 卷内分章](slices/AU11-creative-partner-conversational-voice/volume-outline.md#bug-041)。把本次实际发言和选版结果传到读、改、采用三个入口。先看未指定修改的条目是否保住。 |
+| 同稿先后提交相同正文手改 | 原投递各自存在，版本索引按内容摘要只留首个来源。即使正文相同，后来修订据谁的哪次提交、当时可见或获准的是哪版仍需可查。 | [BUG-040 · 25B](slices/AU11-creative-partner-conversational-voice/find-manuscript.md#bug-040) 联动 [27A](slices/AU11-creative-partner-conversational-voice/author-decision.md#accept-delivery-review)。按原件和实际提交找稿，内容相同可共用呈现，不多算实质改动。 |
+| 直接调整一条取舍，未确认后改回同文 | 编辑器已建立新草稿实例，发送端仍用上次文字认重试。主对话发送已用投递号，不能替这条独立入口作证。 | [BUG-042 · 直接调整取舍](slices/AU11-creative-partner-conversational-voice/direction.md#bug-042)。沿编辑实例、原动作和提交号处理，保留迟到回执与旧版保护。 |
+
+**证据边界。** [整卷用例](../apps/novel_application/test/novel_application/authoring_agent_test.exs#L6348-L6393)已经区分同文的两次附稿并读取第二次，但后一次续改所用的两份正文相同，无法据此判断改的是哪版。现有开发库 517 条作者交互中，按当前提交字段只查到 1 次随稿提交编辑正文，未查到同稿同会话的重复手改样本。不能用没有样本排除源码中的合并，也不能声称实窗已重现。此前[G1 实窗](slices/VS-00G-fact-inventory-run/G1.md#g1-author-source)证明的是两次同文发言、指定交付稿、同版复核与重开后续写。
+
+### 27.2 仍用整份值复核来路的地方
+
+以下按原有责任处理。已有引用但又核全文，与根本未传来源的后果不同。退役旧比较之前须先证明新路径仍能拒绝错版、未供给和权限不足。
+
+| 范围 | 当前做法 | 建议保留的依据与边界 |
+|---|---|---|
+| 当前主动供给的位置 | [选择消息](../apps/novel_common/lib/novel_common/request_ir/transcript.ex#L27-L35)用整条消息相等找位置，[材料资格](../apps/novel_common/lib/novel_common/request_ir/scope.ex#L217-L227)再次比较，[工作窗口](../apps/novel_common/lib/novel_common/request_ir/scope.ex#L307-L329)检查整条消息是否仍在。 | 会话消息已有[执行段与段内序号](../apps/novel_common/lib/novel_common/request_ir/message_coverage.ex#L71-L76)。可在窗口选取时确定本次实际保留的那一条及位置。须区分完整消息、仅保留的历史材料和被省略的状态，缺少会话坐标的独立操作沿本次实际选择处理。 |
+| 后台读章和人物整理 | [后台整理](../apps/novel_application/lib/novel_application/review_analysis.ex#L95-L115)用模式匹配要求实发材料与准备材料整份相等，包含段落或整组取舍。再拿准备时的值解释结果。 | 从实际请求中取材料处理，核本次工作、原始来源、版本、页范围与提交记录的对应关系。保留[派发前](../apps/novel_application/lib/novel_application/work_review.ex#L53-L74)和[落盘前](../apps/novel_application/lib/novel_application/work_review.ex#L114-L125)的任务归属及来源有效性检查。 |
+| 重提「稍后决定」 | [已读判断](../apps/novel_application/lib/novel_application/author_decision_read.ex#L357-L370)去掉来源字段后比较整条记录。[重新提问](../apps/novel_application/lib/novel_application/later_question.ex#L151-L165)、[方向展示去重](../apps/novel_application/lib/novel_application/work_direction_context.ex#L225-L236)都用它。 | 已有[事项与修订引用](../apps/novel_domain/lib/novel_domain/work_decision.ex#L210-L220)。核本次可用观察确实含该版完整事项。只见目录、片段或旧版不能当作已读。 |
+| 已提交选区 | [附稿绑定](../apps/novel_application/lib/novel_application/draft_discussion.ex#L74-L94)先截取选段，再把原字一并带回比较。[所指来源](../apps/novel_application/lib/novel_application/manuscript_context.ex#L79-L95)、[选区改写](../apps/novel_application/lib/novel_application/prose_tool.ex#L35-L45)均再核文字，[窗口中的附稿](../apps/novel_application/lib/novel_application/manuscript_context.ex#L224-L239)还比较整份选区。 | 先解决原件和手改版的准确绑定。由同一版及边界取字，模型仍读选中文字。保留边界合法、选区外不变、局部阅读不得扩大权限。 |
+| 明确要求原样登记 | [委托证明](../apps/novel_application/lib/novel_application/author_content_tool.ex#L216-L229)、[原件证明](../apps/novel_application/lib/novel_application/author_content_tool.ex#L361-L388)仍含原话摘要，[同句采用](../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex#L1345-L1365)和[正式核验](../apps/novel_domain/lib/novel_domain/author_literal.ex#L185-L215)再验摘要及各字段原字。 | 已定方向见 [26 专项](slices/AU11-creative-partner-conversational-voice/verbatim.md#verbatim-review)。交稿与采用从同一绑定原件取字，分别核用途与授权。保留当前保护直至专项替代成立。 |
+| 人物言行与概括 | [选段](../apps/novel_domain/lib/novel_domain/character_passage.ex#L42-L44)和[再查出处](../apps/novel_application/lib/novel_application/character_passage_tool.ex#L111-L140)在同版段号外核原句。[经历引用](../apps/novel_domain/lib/novel_domain/character_passage.ex#L224-L240)由章、段号、称呼与段文派生。[概括变化](../apps/novel_application/lib/novel_application/material_source.ex#L140-L160)比较事件文字。 | [G3](slices/VS-00G-fact-inventory-run/G3.md) 先区分发生的事、言行出处、归属裁决、概括修订。优先沿实际记录与纠正来路。跨版失去原段坐标时仍可用[唯一原段与语境](../apps/novel_domain/lib/novel_domain/character_passage.ex#L166-L215)重新定位，不据姓名合并人物。 |
+
+### 27.3 不能只凭比较语句判错
+
+| 需要区分的判断 | 核查结论 |
+|---|---|
+| 回执身份与冲突保护 | [取舍回执](../apps/novel_persistence/lib/novel_persistence/work_decision_repo.ex#L607-L621)先按操作键找旧记录，[效果检查](../apps/novel_domain/lib/novel_domain/work_decision.ex#L179-L193)再比文字、范围、目标等。[概况编辑](../frontend/src/hooks/useProfileEditor.ts#L26-L46)已按草稿实例分配提交号，[保存回执](../apps/novel_persistence/lib/novel_persistence/work_repo.ex#L67-L82)按会话和提交号查询后比[修改指纹](../apps/novel_domain/lib/novel_domain/work_profile_edit.ex#L19-L33)。这些比较在拦截旧号夹新值。要精简应先分开只读查收和新写入，并保留同一来源不同效果的冲突判定。不能单删保护。 |
+| 独立交付与重复工作 | [提案复用](../apps/novel_application/lib/novel_application/agent_tools.ex#L1887-L1941)在同一实际委托和待审范围内，以选区稿的完整载荷、人物或设定稿的依据与载荷、[纯章设计效果](../apps/novel_domain/lib/novel_domain/outline_proposal.ex#L34-L50)判断可否复用。需要明确哪些调用只重复同一操作，哪些是作者要分别选择的方案。已有[纯章设计复用约定](../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#L323)和[原调用补正](../apps/novel_application/lib/novel_application/prose_correction.ex#L82-L124)应保留。没有证据表明任意同文交付都被合并。 |
+| 版本核验与前后值 | [正式目标](../apps/novel_persistence/lib/novel_persistence/creative_material_repo.ex#L203-L235)按作品、对象及材料版本定位。[人物和设定修订](../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex#L2357-L2403)又比较变动前字段或旧条文。可审查哪些重复校验能从同一版本派生。原文对照、未变字段保护、确有变化与否仍有独立用途。概况、人物的内容版本适合判断资料是否等效，不能代替修订事件。 |
+| 排版与局改 | [排版采用](../apps/novel_persistence/lib/novel_persistence/prose_repository.ex#L118-L137)同时核底稿、重演预览、预览摘要。先确认预览及实际写入同源，再精简重复校验。[只变换行](../apps/novel_domain/lib/novel_domain/prose_document.ex#L140-L165)、[范围内替换](../apps/novel_domain/lib/novel_domain/prose_document.ex#L83-L97)是内容保护。[原话内选引文](../apps/novel_domain/lib/novel_domain/author_selection.ex#L61-L76)是在已经认准的发言中定位片段。 |
+| 观察是否新增信息 | [相邻工具结果](../apps/novel_application/lib/novel_application/agent_tools.ex#L1497-L1540)在判断模型是否获得新信息，[协议参数](../apps/novel_common/lib/novel_common/request_ir/tool_calls.ex#L10-L27)在核原始参数和解析事实，[另行兑现](../apps/novel_domain/lib/novel_domain/fulfilled_proposal.ex#L32-L85)在核实际变化是否满足提议。它们不能用不同调用编号直接否定同效，也不能从同效推成同一次采用。 |
+
+### 27.4 已有引用可以继续复用
+
+- **01–06 作品、会话、作者与委托。** [作者来源](../apps/novel_application/lib/novel_application/author_input.ex#L129-L166)已按本次实际供给、作品、会话、投递和原执行段核实。[答复](../apps/novel_application/lib/novel_application/authoring_agent.ex#L1921-L1969)按当前问题、动作、目标、版本核定。[对话重试](../frontend/src/lib/socket.ts#L298-L330)先查收，再按原件重发。单次提交、已收、正式生效和当前仍有效须分别判断。
+- **07–11 概况、卷章场与正文。** [规划归属](../apps/novel_domain/lib/novel_domain/outline.ex#L88-L136)、[结构回放](../apps/novel_domain/lib/novel_domain/structure_proposal.ex#L108-L132)和[正文底稿](../apps/novel_persistence/lib/novel_persistence/reading_projection_repo.ex#L600-L633)已有对象、实际位置或修订依据。检索用的正文摘要只说明文本，正式底稿还包含章、场、稿件与修订。[空章动作](../apps/novel_domain/lib/novel_domain/author_action_input.ex#L153-L180)比较的是身份和挂接版本，不能按标题删章。
+- **12–19 人物、设定、事实与时间。** [首次指认](../apps/novel_domain/lib/novel_domain/work_decision_subject.ex#L9-L22)从实际输入及位置派生人物身份，[另创新人](../apps/novel_domain/lib/novel_domain/candidate_version.ex#L67-L93)沿创建意图。[称呼检索](../frontend/src/lib/people.ts#L17-L53)只帮助查找。[时间分析](../apps/novel_application/lib/novel_application/story_time_tool.ex#L185-L254)按实际观察和材料取证。独立关系、事件、伏笔与跨阶段纠正仍依各自设计和现有任务推进，本次不凭查询入口签收尚未落地的长期身份能力。
+- **20–28 试稿、交付、证据与办理结果。** [工作设计](../apps/novel_application/lib/novel_application/chapter_work.ex#L116-L144)按实际观察绑定，[复核记录](../apps/novel_application/lib/novel_application/prose_review.ex#L164-L225)换版时重建本版判断，[实际供给](../apps/novel_application/lib/novel_application/prose_review.ex#L446-L463)核原调用和版本，[交付](../apps/novel_application/lib/novel_application/agent_tools.ex#L1670-L1724)消费待交原件。[完整章与正文相同](../apps/novel_application/lib/novel_application/prose_review.ex#L20-L35)时省去冗余副本，不是以全文相等认出同一次交付。分页核查询版本，选材核实际来源与覆盖，处置核事务回执。手改所指、实际读页及后台材料的差距见上。
+
+**设计文字需要对齐的地方。** 当前对话按[工作台回执规则](../docs/design/07-workbench-ui-contract.md#L302-L307)和[实际供给](../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#L951)执行。[VS-04 断线重发](../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#L187)仍写核完整载荷，[VS-00L 阶段 3](../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#L1057)记的是早期依内容返回回执的实现。[事务场景 08–10](../docs/design/notes/2026-12-29-transactions-and-receipts.md#L254-L256)要求防止冒用结果。后续整理时区分历史记录、对话收讫与直接维护的事务约束，避免把保护目标又写成运行时全文比较。旧版[一起比较提示](../docs/design/contracts/VS-04-adoption-boundary-contract-pack.md#L352)即使匹配文字，也不能授予修订关系或采用权。
+
+**推进建议，未改变队列。** 先在同一批核准 25B、03B、27A 共用的版本来路。两次提交可以共用同值内容，各自的来源和权限不能合并。作者已选定或效果唯一时不要求再选，只有多个合法选项会改变结果且无法确定时再问。直接调整取舍随原入口处理，26 沿专项。其他项按负责模块触达时核减重复比较，复用现有业务场景，不添全仓拦截器或按比较次数扩充回归。

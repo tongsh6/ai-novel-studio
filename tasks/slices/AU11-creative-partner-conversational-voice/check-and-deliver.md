@@ -38,6 +38,12 @@
 
 **todo，2026-12-30 完成交付设计复核，未实施。** 按[五项工具和自检的整体复核](../../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#handoff-audit)在本任务推进。这里是六项操作共用的实施步骤，各工具小节保留各自的入参、真实反例与完整闭环。与当前 G1 的作品、方向、会话和委托依据衔接，不改变队首。以下每一步核真实模型请求、作者操作和 Tauri 结果，前一步通过不代替后续步骤。
 
+**2026-12-31 实施 checkpoint。** [G1 合批](../VS-00G-fact-inventory-run/G1.md#g1-direction-and-final-review) 已验严格选区及同一内部稿最后修改后的全文供给、核查与实际交付。原样转交工具已退役同时带修改的分支。新章直接交稿、其他修改形态、长稿跨页覆盖与依据复用，以及检查完成后提交失败的独立恢复仍有实施和验证义务。
+
+同日 [G1 接续合验](../VS-00G-fact-inventory-run/G1.md#2026-12-31-委托接续与中断恢复合验) 发现普通引用局改走旧直交。沿[局改原任务](local-revision.md#revise-prose-review)收进主创同版审读与交付，并在桌面核到已审合成稿、唯一交付和正式采用同版。直接起稿在《代笔》第 1 稿仍走直交，沿 17 的原任务继续落实。
+
+[后续 G1 合批](../VS-00G-fact-inventory-run/G1.md#g1-formal-prose-review)统一现役正式章修改和分段的交付入口。作者确认的同版误判更正沿原自检工具接收，引用原判断与现版原文，前后记录可追溯。回归以实际仍待修的问题和最终交付为判据。
+
 1. **先跑通一份新章。** 对照[17](first-draft.md#new-prose-instructions)直接写给作者看和第 40 章原样转交。核现行 [AgentTools](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L1388-L1482) 分流，复用真实会话保存与交付交互。先得到可恢复的待交版和一次准备回执。把实际合并稿给同一主创，核实 E01–E37 与逐处问题、收到判断和继续原交付的因果。作者只看到一次实际成稿，待检期间不提前显示交付或触发交付后的 Hook。交完可沿 25B 查同一原件，正式作品仍未改变。
 2. **核五种合并与自修。** 用[18A](append.md#append-prose-review)核旧追加未采用和已采用的两种接法，[18B](local-revision.md#revise-prose-review)核已提交手改、只改选区和题文同稿，[18C](rewrite.md#rewrite-prose-review)核多场空位和整写后只改一句，[18D](formatting.md#format-prose-review)联 [B90](../B90-application-formatting-capability.md#format-tool-delivery) 核预览、实际调整及同版重建。按原件和同一底本还原作者看到的最终效果，对齐自检实际收到的内容。交付前跨工具修正保留同一原范围、交付选择及轮次。核已过上限、只需补漏、补正和稿件回退。
 3. **核读不全、改口和中断。** 随 [B95 §6](../B95-long-history-bounded-supply.md#continuity-recovery) 核待交版缺中页、跨页、断线和重取，必要时查现有读口能否提供绑定同一版的续读。不能借用已交稿或内部试稿身份。对照 23A 回答后只补依据、明确换稿、停止、作者已发送手改、未发送编辑。实际底稿能重获才继续。分别在准备后、自检已收后和提交结果未知时恢复。只续缺的工作，未知不重交。

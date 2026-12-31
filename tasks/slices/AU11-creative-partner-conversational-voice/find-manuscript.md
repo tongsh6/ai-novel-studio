@@ -2,7 +2,7 @@
 
 [总任务](../AU11-creative-partner-conversational-voice.md) · [同组文档](README.md) · [当前排期](../../NEXT.md)
 
-**本步状态**　todo（G1 内 25A/25B 代码与相关确定性验证已收口；真实模型及实窗验收待完成）
+**本步状态**　todo（G1 内 25A/25B 首批代码与确定性验证已完成。同文手改来路 BUG-040 已实窗复验。其他验收范围沿原任务）
 
 **本步结果**　25A 找到 25B 能读的同一原件。两份同名稿不串用，BUG-034 复验内部编号不作正文命中。
 
@@ -30,6 +30,14 @@
 <a id="delivery-read-review"></a>
 
 #### AU11-4 · 25B 查阅指定稿件（2026-12-28 作者整体定稿；2026-12-30 第一截面已实现）
+
+<a id="bug-040"></a>
+
+- [x] **BUG-040** 同一正文稿多次提交相同手改，查稿时只能还原其中一次来路。2026-12-31 静态核查，基线 `e3677290` 加当前 G1 工作区。[25B](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#L7631)及[同一交付内的版本](../../../docs/design/notes/2026-12-29-current-manuscript-context.md#L117)要求保留每次提交来历，[同值示例](../../../docs/design/notes/2026-12-29-current-manuscript-messages.md#case-23)又要求如实说明没有文字变化。
+  - [原提交](../../../apps/novel_persistence/lib/novel_persistence/interaction_repo.ex#L13-L33)有各自的投递号。[手改索引](../../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex#L713-L720)按正文和可选章名的摘要只留首项，并排除与原件同值的项。[跨会话候选版本](../../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex#L522-L570)再次按摘要取首项。[读回](../../../apps/novel_persistence/lib/novel_persistence/adoption_repository.ex#L468-L503)据此生成手改来源。差距在版本选择和来路投影，原始提交仍在。这里不涉及两份不同交付稿被合并，未据此认定已错写正式稿。
+  - 复验沿[既有手改修订](../../../apps/novel_application/test/novel_application/authoring_agent_test.exs#L6598)与[指定版采用](../../../apps/novel_application/test/novel_application/authoring_agent_test.exs#L6847)。用同一原稿先后提交同样手改，再指定后一次。查稿、修订来路及采用都应指向实际所选提交。原文可共用，决定和授权各归原提交。改回原文时能回查提交，不能虚报改字。关联[整卷稿](volume-outline.md#bug-041)。
+  - 2026-12-31，`e3677290` 加本批工作区。原手改用例先复现第二次指定稿读回 `author_input:earlier`。现沿原件、会话和投递生成手改版本，读取和执行从同一提交取稿，正式决定独立保存所选手改来源。退役正文同值去重、按题名和正文摘要还原手改、选区重复比对原字的旧路径。保留选区身份、合法范围、未改文字和版本失效判据。
+  - 同批 Tauri 与 Splash 实窗。在《落潮邮局》会话 `aa02878c-4791-4ba9-b2f6-4e56fc2a208a` 找到上个会话《回音》第一稿 `art_myb9553o_6q`，作者手改开头，连续两次提交相同正文。实发 `log/llm-calls/dev/2026-12-31.jsonl` 第 212、214 行分别读到 `7e096d07337886c7da0b02ae`、`8655482b8f96ab34234836c6` 两个版本。215 行修订沿第二次提交 `message_e07780da-b595-458e-9d7b-875c86deb831` 仅换末段，216、217 行含完整合并稿，E01–E37 同版复核后交付 `art_mybbddg7_22g`。确认写入后第七章正文与复核和交付一致，章名、开头手改与其余文字都保留。
 
 **四层落实与验收**　同章有两份同名稿，作者改过乙稿，主创还需参考甲稿。
 

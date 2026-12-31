@@ -7578,6 +7578,10 @@ Application 沿[当前作者输入的核实](../../../apps/novel_application/lib
 
 ### 22.2 25B 查阅指定稿件 · `read_delivery`（2026-12-28 工具级指令整体定稿）
 
+**实际版本的传递（2026-12-31，应用执行规则）。** 正文和整卷分章稿沿交付原件、提交会话与作者投递定位手改。同文同题可以有不同来路。首发、运行中补充和题内手改均沿真实投递建立版本，查阅、续改和正式决定复用同一来源。正式采用时另存作决定的发言与所选手改的出处。缺失来路的历史记录不按正文反查。工作台对照修订稿时按所选底稿区分继承的修改和本次修改。只对有据的业务变化报告改字。
+
+现有 [03B](#volume-outline-instructions) 由 `propose_outline/v13` 承接整卷局改。作者随本次发言附上完整规划时只给该版，其他情况从实际读全的可用卷稿中选取。将候选版本的 `version_ref` 作为 `volume_plan.base_delivery_ref`，`changes` 只交改动项。已退役由裸稿号反查汇总手改的续改入口。正式采用仍按 [27A](#accept-delivery-parameters) 的授权、目标版本与实际效果核准，不能凭已读取得写入权。
+
 **已定职责。** 按[全书导航](../00-vision-and-engineering-roadmap.md#whole-book-navigation)、[四项工具原则](#authoring-tool-design)、[第七组分工](#delivery-tool-scope)和[25A](#search-deliveries)处理一个已指明的稿件。主创能读准作者需要的版本、辨认实际处置与历史依据，再判断哪些文字可以沿用、哪些仅供比较、下一章应当接在哪里。版本来路按[16 定稿](#source-tool-boundary)随稿查。原件、参考稿、已提交手改和现在生效的正式内容不能互换。阅读全文并不授权全文修改。
 
 **当前实现。** [`read_delivery/v2`](../../../apps/novel_application/lib/novel_application/prose_input.ex#L715-L774) 还共用查找和阅读入口。读交付稿用 `candidate_ref`，手改有时另填 `candidate_base_hash`。内部正文试稿用 `draft_ref`。后页仍用 `offset`。正文、改动对照、排版预览与结构稿已有实际生产路径。独立查找、短版本引用、直接读尾、按选段查阅、按需取材与处置视图及统一续读尚未按本案接通。见[当前实现、百章证据及完整示例](../notes/2026-12-28-delivery-and-formal-work-tools.md#read-delivery-examples)。
@@ -7740,6 +7744,8 @@ Application 沿[当前作者输入的核实](../../../apps/novel_application/lib
 <a id="propose-verbatim-content"></a>
 
 ### 22.3 26 原样登记作者内容 · `propose_verbatim_content`（2026-12-28 作者确认方案 C，工具级指令整体定稿）
+
+**原件取字原则（2026-12-31 作者确认，随 26 落地）。** 主创只选来源、范围和用途。应用绑定实际作者原件，交稿和采用都从同一绑定取字。不能让模型再抄一份，或用两份文本逐字比较来认定来源。采用仍须独立核实授权、目标及版本。见[专项](../../../tasks/slices/AU11-creative-partner-conversational-voice/verbatim.md#verbatim-review)。
 
 **已定职责。** 沿[创作伙伴的语义协作](../00-vision-and-engineering-roadmap.md#L178-L182)、[四项原则](#authoring-tool-design)、[第七组分工](#delivery-tool-scope)、[作者原文资格](#L584-L596)和[同句原文授权](VS-04-adoption-boundary-contract-pack.md#L117)。一次只交出一项可独立取舍的作者原文稿。创作伙伴应当理解普通设定、写好正文和提出建议。仅在明确要求保留原字的那部分执行精确取字，不能把日常作者意见、点选、别人转述、设想或普通创作交给原文登记处理。
 
