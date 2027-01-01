@@ -23,6 +23,9 @@ defmodule NovelApplication.MaterialSource do
       when tool in ["find_characters", "read_character_profile", "read_character_experiences"],
       do: {:character_read, tool, selector}
 
+  def key(%{content: %{"tool" => "read_world_rules", "selector" => selector}}),
+    do: {:world_rule, selector}
+
   def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
     do: {:author_decisions, selector}
 
@@ -108,6 +111,9 @@ defmodule NovelApplication.MaterialSource do
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
   def version(work_id, {:character_read, tool, selector}),
     do: NovelApplication.CharacterRead.version(work_id, tool, selector)
+
+  def version(work_id, {:world_rule, selector}),
+    do: NovelApplication.WorldRuleRead.version(work_id, selector)
 
   def version(work_id, {:author_decisions, selector}),
     do: NovelApplication.AuthorDecisionRead.version(work_id, selector)
@@ -310,6 +316,8 @@ defmodule NovelApplication.MaterialSource do
   def chapter_path(id), do: path("read_chapter", %{"chapter_id" => id})
 
   defp reread({:character_read, tool, selector}, _), do: [path(tool, selector)]
+
+  defp reread({:world_rule, selector}, _), do: [path("read_world_rules", selector)]
 
   defp reread({:author_decisions, selector}, _),
     do: [NovelApplication.AuthorDecisionRead.path(selector)]

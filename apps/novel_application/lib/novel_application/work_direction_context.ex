@@ -185,7 +185,11 @@ defmodule NovelApplication.WorkDirectionContext do
 
           covered =
             for obs <- observations,
-                obs.content["tool"] in ["read_archive", "read_author_decisions"],
+                obs.content["tool"] in [
+                  "read_archive",
+                  "read_author_decisions",
+                  "read_world_rules"
+                ],
                 fact <- sources,
                 {:ok, version, reads} <- [
                   NovelApplication.ArchiveReadBasis.asset_refs(request, obs, fact["ref"])

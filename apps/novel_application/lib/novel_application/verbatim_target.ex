@@ -29,7 +29,14 @@ defmodule NovelApplication.VerbatimTarget do
     entries =
       prose(request, ordinary_prose, receipts, target) ++
         if("propose_new_character" in tools, do: characters(run.work_id, material), else: []) ++
-        if("propose_world_setting" in tools, do: settings(run.work_id, material), else: []) ++
+        if("propose_world_setting" in tools,
+          do: settings(run.work_id, material, WorldSetting.categories() -- ["world_rule"], false),
+          else: []
+        ) ++
+        if("propose_new_world_rule" in tools or "propose_world_rule_replacement" in tools,
+          do: settings(run.work_id, material, ["world_rule"], true),
+          else: []
+        ) ++
         if("propose_work_profile" in tools, do: [profile()], else: [])
 
     # A short reference always names one precise target within the actual author goal.
@@ -121,9 +128,9 @@ defmodule NovelApplication.VerbatimTarget do
     [new | revisions ++ first]
   end
 
-  defp settings(work, materials) do
+  defp settings(work, materials, categories, replacements?) do
     new =
-      for category <- Enum.sort(WorldSetting.categories()),
+      for category <- Enum.sort(categories),
           do:
             option(
               "world_setting",
@@ -134,21 +141,25 @@ defmodule NovelApplication.VerbatimTarget do
             )
 
     replacements =
-      for %{
-            basis: %{"kind" => "rules"} = basis,
-            selection: %{"observation_ref" => _} = selection,
-            data_type: type
-          } <-
-            unique_materials(materials, "rules"),
-          type in [nil, "WORLD_RULE"],
-          {:ok, old} <- [CreativeMaterialRepo.world_rule_target(work, basis)] do
-        option(
-          "world_setting",
-          %{"replacement" => selection},
-          "完整替换世界规则《#{old.summary}》",
-          ["content"],
-          []
-        )
+      if replacements? do
+        for %{
+              basis: %{"kind" => "rules"} = basis,
+              selection: %{"observation_ref" => _} = selection,
+              data_type: type
+            } <-
+              unique_materials(materials, "rules"),
+            type in [nil, "WORLD_RULE"],
+            {:ok, old} <- [CreativeMaterialRepo.world_rule_target(work, basis)] do
+          option(
+            "world_setting",
+            %{"replacement" => selection},
+            "完整替换世界规则《#{old.summary}》",
+            ["content"],
+            []
+          )
+        end
+      else
+        []
       end
 
     new ++ replacements

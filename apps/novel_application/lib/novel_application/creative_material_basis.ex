@@ -209,7 +209,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
 
   # 长档案的单页可能只有分片，没有独立来源。资格仍由 asset_refs 按同版完整供给核实。
   defp sources(%{content: %{"tool" => tool, "facts" => facts}})
-       when tool in ["read_archive", "read_character_profile"],
+       when tool in ["read_archive", "read_character_profile", "read_world_rules"],
        do: facts |> Enum.with_index(1) |> Enum.uniq_by(fn {fact, _} -> fact["ref"] end)
 
   defp sources(%{content: %{"tool" => "read_author_decisions"}} = obs),
@@ -565,6 +565,11 @@ defmodule NovelApplication.CreativeMaterialBasis do
           {:ok, basis("character", source, version, refs)}
         end
 
+      %{content: %{"tool" => "read_world_rules"}} = observation ->
+        with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
+          {:ok, basis("rules", source, version, refs)}
+        end
+
       %{content: %{"tool" => "read_author_decisions"}} = observation ->
         with {:ok, version, refs} <- ArchiveReadBasis.asset_refs(request, observation, source) do
           {:ok, basis(@decision_facet, source, version, refs)}
@@ -613,6 +618,7 @@ defmodule NovelApplication.CreativeMaterialBasis do
        when is_binary(ref), do: "outline"
 
   defp material_kind(%{"tool" => "read_character_profile"}), do: "character"
+  defp material_kind(%{"tool" => "read_world_rules"}), do: "rules"
 
   defp material_kind(%{"tool" => "read_archive", "facet" => facet})
        when facet in ["profile", "rules", "foreshadowing"],

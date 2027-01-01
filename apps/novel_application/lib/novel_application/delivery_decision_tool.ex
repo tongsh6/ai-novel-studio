@@ -316,7 +316,19 @@ defmodule NovelApplication.DeliveryDecisionTool do
           key(:person, NovelDomain.CandidateVersion.character_target_id(work, entry))
 
         "world_setting" ->
-          key(:rule, get_in(payload, ["replacement", "basis", "ref"]))
+          case NovelDomain.CandidateVersion.world_rule_intent(entry) do
+            {:replace, ref} ->
+              key(:rule, ref)
+
+            {:new, _} ->
+              key(
+                :rule_intent,
+                NovelDomain.CandidateVersion.world_rule_creation_target(work, entry)
+              )
+
+            _ ->
+              []
+          end
 
         "work_profile" ->
           Enum.map(Map.keys(Map.take(payload, NovelDomain.WorkProfile.keys())), &{:profile, &1})

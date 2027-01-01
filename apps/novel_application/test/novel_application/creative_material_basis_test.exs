@@ -596,7 +596,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
   test "all non-prose deliveries share explicit confirmation intent, without leaking it to domain payloads" do
     names =
-      ~w(propose_new_character propose_existing_character_profile propose_world_setting propose_work_profile propose_outline propose_structure)
+      ~w(propose_new_character propose_existing_character_profile propose_world_setting propose_new_world_rule propose_world_rule_replacement propose_work_profile propose_outline propose_structure)
 
     context = %{work_id: "work", turn_id: "turn"}
 
@@ -637,11 +637,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
            )
 
     for {name, payload} <- [
-          {"propose_world_setting",
+          {"propose_new_world_rule",
            %{
              "title" => "钟声",
              "content" => "子夜鸣钟。",
-             "category" => "world_rule",
              "used_materials" => []
            }},
           {"propose_work_profile", %{"planned_volumes" => 2}}
@@ -704,11 +703,10 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
              "changes" => %{"name" => "陆远", "summary" => "离乡多年的船匠"},
              "request_confirmation" => false
            }},
-          {"propose_world_setting",
+          {"propose_new_world_rule",
            %{
              "title" => "送桨",
              "content" => "下葬前把船桨挂在门外。",
-             "category" => "world_rule",
              "request_confirmation" => false
            }}
         ] do

@@ -119,11 +119,10 @@ defmodule NovelApplication.AuthoringAgentTest do
          content: "",
          tool_calls: [
            %{
-             name: "propose_world_setting",
+             name: "propose_new_world_rule",
              id: "rule-edit",
              arguments: %{
                "title" => "渡口",
-               "category" => "world_rule",
                "content" => "子夜后不得渡河。",
                "used_materials" => [],
                "request_confirmation" => true,
@@ -187,11 +186,10 @@ defmodule NovelApplication.AuthoringAgentTest do
          content: "",
          tool_calls: [
            %{
-             name: "propose_world_setting",
+             name: "propose_new_world_rule",
              id: "unchanged-rule",
              arguments: %{
                "title" => "灯火",
-               "category" => "world_rule",
                "content" => body,
                "used_materials" => [],
                "request_confirmation" => true,
@@ -768,6 +766,301 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert Enum.uniq(Enum.map(people, & &1.id)) |> length() == 2
   end
 
+  test "查世界规则只取已确认世界规则，替换稿沿用原条身份与未改内容，采用后新版生效", %{
+    work: work
+  } do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, DataCase, WorkArchiveRepo}
+
+    original = "新令施行后，东渡口二更至天亮不得载客，持县署急救牌者除外。"
+    new_content = "新令施行后，东渡口三更至天亮不得载客，持县署急救牌者除外。"
+
+    assert {:ok, %{"memory_id" => rule_id}} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "world_rule",
+                 "title" => "东渡口夜禁令",
+                 "content" => original,
+                 "tags" => ["东渡口", "夜禁"],
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "style_rule",
+                 "title" => "写法",
+                 "content" => "不用旁白解释。",
+                 "material_basis" => []
+               }
+             })
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "world_setting",
+               payload: %{
+                 "category" => "foreshadowing",
+                 "title" => "伏笔",
+                 "content" => "井底有字。",
+                 "material_basis" => []
+               }
+             })
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "replace-rule" in ids ->
+          {:ok, %{content: "替换稿已交，请核对。", tool_calls: []}}
+
+        "read-rules" in ids ->
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-rules")
+            )
+
+          assert [fact] = page.content["facts"]
+          assert fact["data"]["type"] == "WORLD_RULE"
+          assert fact["data"]["content"] == original
+          assert fact["data"]["tags"] == ["东渡口", "夜禁"]
+
+          spec = Enum.find(ir.tools, &(&1.name == "propose_world_rule_replacement"))
+
+          assert spec.input_schema["properties"]["replacement"]["enum"] == [fact["ref"]]
+
+          call.("replace-rule", "propose_world_rule_replacement", %{
+            "replacement" => fact["ref"],
+            "content" => new_content,
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        true ->
+          call.("read-rules", "read_world_rules", %{})
+      end
+    end)
+
+    assert {:ok, turn} =
+             run_turn(%{
+               work_id: work.id,
+               turn_id: "rule-replacement",
+               text: "把东渡口夜禁改成三更，给我一份替换稿。"
+             })
+
+    await_idle({work.id, turn.session_id})
+
+    assert [draft] =
+             Enum.filter(
+               AdoptionRepository.delivery_history(work.id).deliveries,
+               & &1["pending"]
+             )
+
+    assert draft["pending"]
+    assert draft["artifact_type"] == "world_setting"
+    assert draft["payload"]["title"] == "东渡口夜禁令"
+    assert draft["payload"]["tags"] == ["东渡口", "夜禁"]
+    assert draft["payload"]["category"] == "world_rule"
+    assert draft["payload"]["content"] == new_content
+    assert draft["payload"]["replacement"]["before"] == original
+    assert draft["payload"]["replacement"]["basis"]["ref"] == "memory:" <> rule_id
+    assert [%{content: ^original}] = WorkArchiveRepo.world_rules(work.id)
+
+    accept = Enum.find(draft["eligible_effects"], &(&1["action_type"] == "accept"))
+    assert accept
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, turn.session_id, accept).()
+
+    assert [%{content: ^new_content, summary: "东渡口夜禁令", tags: ["东渡口", "夜禁"], version: 2}] =
+             WorkArchiveRepo.world_rules(work.id)
+  end
+
+  test "同一新增世界规则意图的两版互斥，采用后另一版不可再建，独立同名新规则仍可另设", %{
+    work: work
+  } do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, DataCase, InteractionRepo, WorkArchiveRepo}
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      if "first-rule" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "先看这份规则稿。", tool_calls: []}},
+        else:
+          call.("first-rule", "propose_new_world_rule", %{
+            "title" => "西门钟楼",
+            "content" => "城门落锁后，西门的钟会倒着走。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, started} = run_turn(%{work_id: work.id, text: "拟一条关于西门钟楼的规则，先给我看。"})
+    await_idle({work.id, started.session_id})
+    assert started.turn_result["status"] == "completed"
+    assert %{deliveries: [root]} = AdoptionRepository.delivery_history(work.id)
+    ref = "artifact:" <> root["artifact_id"]
+    assert WorkArchiveRepo.world_rules(work.id) == []
+
+    assert {:ok, _} =
+             InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: started.session_id,
+               turn_id: "钟楼-hand",
+               text: "我把后半句改成只走七下。",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "answer",
+                   "content_edit" => %{
+                     "artifact_ref" => ref,
+                     "source_turn_ref" => root["source_turn_ref"],
+                     "edited_content" => "城门落锁后，西门的钟会倒着走，且只走七下。"
+                   }
+                 }
+               }
+             })
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "revise-rule" in ids ->
+          {:ok, %{content: "已按这一版补了直到鸡鸣。", tool_calls: []}}
+
+        "read-rule-hand" in ids ->
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-rule-hand")
+            )
+
+          spec = Enum.find(ir.tools, &(&1.name == "propose_new_world_rule"))
+
+          assert page.content["version_ref"] in spec.input_schema["properties"][
+                   "base_delivery_ref"
+                 ]["enum"]
+
+          call.("revise-rule", "propose_new_world_rule", %{
+            "base_delivery_ref" => page.content["version_ref"],
+            "content" => "城门落锁后，西门的钟会倒着走，且只走七下，直到鸡鸣。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "find-rule-draft" in ids ->
+          call.(
+            "read-rule-hand",
+            "read_delivery",
+            structured_version_args(ir, ref, "author_input:钟楼-hand")
+          )
+
+        true ->
+          call.("find-rule-draft", "search_deliveries", %{"query" => "西门钟楼"})
+      end
+    end)
+
+    {:ok, revised} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "沿我改过的那份西门钟楼，再补一句直到鸡鸣。"
+      })
+
+    await_idle({work.id, started.session_id})
+    assert revised.turn_result["status"] == "completed"
+
+    entries = AdoptionRepository.delivery_history(work.id).deliveries
+    assert length(entries) == 2
+    child = Enum.find(entries, &(&1["artifact_id"] != root["artifact_id"]))
+    assert child["draft_origin"] == ref
+    assert child["draft_number"] == 2
+    assert child["revision_source"]["artifact_ref"] == ref
+    assert child["payload"]["title"] == "西门钟楼"
+    assert child["payload"]["content"] == "城门落锁后，西门的钟会倒着走，且只走七下，直到鸡鸣。"
+    assert child["payload"]["revision_of"]["artifact_ref"] == ref
+    assert child["payload"]["revision_of"]["creation_intent_ref"] == ref
+    assert WorkArchiveRepo.world_rules(work.id) == []
+
+    accept = fn entry ->
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
+    end
+
+    original_action = accept.(root)
+    assert original_action
+
+    competing =
+      for entry <- [root, child],
+          do: %{
+            name: "accept_delivery",
+            arguments: %{"artifact_ref" => "artifact:" <> entry["artifact_id"]},
+            call_id: entry["artifact_id"]
+          }
+
+    assert NovelApplication.DeliveryDecisionTool.conflicting_accepts(work.id, competing, %{}) ==
+             competing
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(child)).()
+
+    assert [
+             %{
+               content: "城门落锁后，西门的钟会倒着走，且只走七下，直到鸡鸣。",
+               summary: "西门钟楼"
+             }
+           ] = WorkArchiveRepo.world_rules(work.id)
+
+    assert {:ok, old} = AdoptionRepository.delivery_for_decision(work.id, root["artifact_id"])
+    refute accept.(old)
+    assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discard"))
+
+    assert {:error,
+            {:adoption_action_unavailable,
+             %{"discussion_reason" => "world_rule_creation_target_occupied"}}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, original_action).()
+
+    Stub.set_handler(fn ir ->
+      if "independent-rule" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "另拟了一条同名规则。", tool_calls: []}},
+        else:
+          call.("independent-rule", "propose_new_world_rule", %{
+            "title" => "西门钟楼",
+            "content" => "西门的钟只在冬至那夜停摆。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, independent_turn} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "另设一条也叫西门钟楼的新规则，写冬至停摆。"
+      })
+
+    await_idle({work.id, started.session_id})
+    assert independent_turn.turn_result["status"] == "completed"
+
+    all = AdoptionRepository.delivery_history(work.id).deliveries
+    independent = Enum.find(all, &(&1["source_tool_result_ref"] == "independent-rule"))
+    refute independent["draft_origin"] == ref
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(independent)).()
+
+    assert length(WorkArchiveRepo.world_rules(work.id)) == 2
+    assert Enum.count(WorkArchiveRepo.world_rules(work.id), &(&1.summary == "西门钟楼")) == 2
+  end
+
   test "character revision hand edit preserves identity and untouched profile fields", %{
     work: work
   } do
@@ -1068,7 +1361,7 @@ defmodule NovelApplication.AuthoringAgentTest do
             [confirm_many("verify-each", refs, "each", "finish")]
 
           "read-anchor" in ids ->
-            spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
+            spec = Enum.find(ir.tools, &(&1.name == "propose_new_world_rule"))
             [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
 
             [
@@ -1083,9 +1376,8 @@ defmodule NovelApplication.AuthoringAgentTest do
               },
               %{
                 id: "dependent-rule",
-                name: "propose_world_setting",
+                name: "propose_new_world_rule",
                 arguments: %{
-                  "category" => "world_rule",
                   "title" => "停船补充",
                   "content" => "停船时行人走石桥。",
                   "used_materials" => [key],
@@ -1098,8 +1390,8 @@ defmodule NovelApplication.AuthoringAgentTest do
             [
               %{
                 id: "read-anchor",
-                name: "read_archive",
-                arguments: %{"facet" => "rules"}
+                name: "read_world_rules",
+                arguments: %{}
               }
             ]
         end
@@ -2982,12 +3274,11 @@ defmodule NovelApplication.AuthoringAgentTest do
              tool_calls: [
                %{
                  id: "plain-propose",
-                 name: "propose_world_setting",
+                 name: "propose_new_world_rule",
                  arguments: %{
                    "request_confirmation" => false,
                    "title" => "夜航规则",
                    "content" => "渡船每夜子时靠岸。",
-                   "category" => "world_rule",
                    "used_materials" => []
                  }
                }
@@ -4063,7 +4354,7 @@ defmodule NovelApplication.AuthoringAgentTest do
           "dir" ->
             materials =
               for spec <- ir.tools,
-                  spec.name in ~w(propose_prose propose_new_character propose_world_setting),
+                  spec.name in ~w(propose_prose propose_new_character propose_new_world_rule),
                   do: spec.input_schema["properties"]["used_materials"]
 
             assert [schema, schema, schema] = materials
@@ -4088,16 +4379,15 @@ defmodule NovelApplication.AuthoringAgentTest do
             [chapter_review("review-fixed")]
 
           "review-fixed" ->
-            spec = Enum.find(ir.tools, &(&1.name == "propose_world_setting"))
+            spec = Enum.find(ir.tools, &(&1.name == "propose_new_world_rule"))
             [key] = spec.input_schema["properties"]["used_materials"]["items"]["enum"]
 
             [
               %{
-                name: "propose_world_setting",
+                name: "propose_new_world_rule",
                 id: "rule",
                 arguments: %{
                   "request_confirmation" => false,
-                  "category" => "world_rule",
                   "content" => "钟铺学徒须听钟收工。",
                   "used_materials" => [key]
                 }
@@ -12564,12 +12854,11 @@ defmodule NovelApplication.AuthoringAgentTest do
            tool_calls: [
              %{
                id: "a-propose",
-               name: "propose_world_setting",
+               name: "propose_new_world_rule",
                arguments: %{
                  "request_confirmation" => false,
                  "title" => "大潮红灯",
                  "content" => "每逢大潮，渡船挂红灯笼。",
-                 "category" => "world_rule",
                  "used_materials" => []
                }
              }

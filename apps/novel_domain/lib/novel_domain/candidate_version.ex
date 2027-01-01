@@ -40,10 +40,7 @@ defmodule NovelDomain.CandidateVersion do
   def from_entry(entry) do
     source = source(entry)
 
-    {kind, text, target, revision} =
-      if entry["artifact_type"] == "character_seed",
-        do: character_content(entry),
-        else: content(entry["artifact_type"], entry["payload"] || %{})
+    {kind, text, target, revision} = content_for(entry)
 
     %__MODULE__{
       source: source,
@@ -56,6 +53,12 @@ defmodule NovelDomain.CandidateVersion do
       revision: revision
     }
   end
+
+  defp content_for(%{"artifact_type" => "character_seed"} = entry), do: character_content(entry)
+  defp content_for(%{"artifact_type" => "world_setting"} = entry), do: world_rule_content(entry)
+
+  defp content_for(entry),
+    do: content(entry["artifact_type"], entry["payload"] || %{})
 
   @doc "同一交付内按实际会话和投递辨认手改。原话、正文和题名均不参与认领。"
   def submitted_key(id, session, turn) when is_binary(session) and is_binary(turn),
@@ -126,6 +129,44 @@ defmodule NovelDomain.CandidateVersion do
     end
   end
 
+  @doc "同一创建意图或同一正式规则决定世界规则稿的正式目标；未采用的新规则稿不占正式编号。"
+  def world_rule_intent(%{"artifact_id" => id, "payload" => payload}) when is_map(payload) do
+    case payload do
+      %{"category" => "world_rule", "replacement" => %{"basis" => %{"ref" => "memory:" <> rule}}}
+      when rule != "" ->
+        {:replace, "memory:" <> rule}
+
+      %{"category" => "world_rule", "content" => content} when is_binary(content) ->
+        {:new, get_in(payload, ["revision_of", "creation_intent_ref"]) || reference(id)}
+
+      _ ->
+        nil
+    end
+  end
+
+  def world_rule_intent(_), do: nil
+
+  @doc "仅供应用事务和互斥资格。未采用的新规则稿不供应正式规则编号。"
+  def world_rule_creation_target(work, entry) do
+    case world_rule_intent(entry) do
+      {:new, root} -> NovelFoundation.ID.derived_uuid({:world_rule_creation_intent, work, root})
+      _ -> nil
+    end
+  end
+
+  defp world_rule_content(entry) do
+    payload = entry["payload"] || %{}
+
+    case world_rule_intent(entry) do
+      nil ->
+        {:unreadable, nil, nil, nil}
+
+      intent ->
+        hash = structured_hash(entry["artifact_id"], payload, %{"kind" => "original"}, nil)
+        {:world_rule, nil, {intent, hash}, payload["revision_of"]}
+    end
+  end
+
   defp character_content(entry) do
     payload = entry["payload"] || %{}
     hash = structured_hash(entry["artifact_id"], payload, %{"kind" => "original"}, nil)
@@ -189,6 +230,35 @@ defmodule NovelDomain.CandidateVersion do
     case versions[ref] do
       %__MODULE__{
         kind: :character_profile,
+        target: {^intent, ^original_hash},
+        call: ^call,
+        source: %Source{session: ^session, turn: ^turn}
+      } ->
+        ref
+
+      _ ->
+        nil
+    end
+  end
+
+  def revision_parent(
+        %__MODULE__{
+          kind: :world_rule,
+          target: {intent, _},
+          revision: %{
+            "artifact_ref" => ref,
+            "original_hash" => original_hash,
+            "source_session_id" => session,
+            "source_turn_ref" => turn,
+            "source_tool_result_ref" => call
+          }
+        },
+        versions
+      )
+      when not is_nil(intent) and is_binary(original_hash) do
+    case versions[ref] do
+      %__MODULE__{
+        kind: :world_rule,
         target: {^intent, ^original_hash},
         call: ^call,
         source: %Source{session: ^session, turn: ^turn}

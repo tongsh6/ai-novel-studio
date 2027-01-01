@@ -28,7 +28,9 @@ defmodule NovelApplication.AgentTools do
     SessionHistory,
     StoryTimeTool,
     StructureTool,
-    WorkArchiveService
+    WorkArchiveService,
+    WorldRuleProposal,
+    WorldRuleRead
   }
 
   alias NovelFoundation.ID
@@ -58,16 +60,17 @@ defmodule NovelApplication.AgentTools do
         not is_nil(confirmation)
 
     setting_metadata = %{
-      "category" => %{"type" => "string", "enum" => WorldSetting.categories()},
-      "replacement" =>
-        CreativeMaterialBasis.target_schema("实际 rules 观察供应的 memory:ref")
-        |> Map.put("description", "仅用于明确替换同一全书世界规则，标题、标签与适用范围继承原设定。")
+      "category" => %{
+        "type" => "string",
+        "enum" => WorldSetting.categories() -- ["world_rule"]
+      }
     }
 
     [
       NovelApplication.CharacterRead.spec("find_characters"),
       NovelApplication.CharacterRead.spec("read_character_profile"),
       NovelApplication.CharacterRead.spec("read_character_experiences"),
+      WorldRuleRead.spec(),
       NovelApplication.AuthorDecisionRead.spec(),
       %{
         name: "read_archive",
@@ -213,11 +216,13 @@ defmodule NovelApplication.AgentTools do
       StructureTool.spec(can_confirm_new),
       CharacterProposal.spec("propose_new_character", can_confirm_new),
       CharacterProposal.spec("propose_existing_character_profile", can_confirm_new),
+      WorldRuleProposal.spec("propose_new_world_rule", can_confirm_new),
+      WorldRuleProposal.spec("propose_world_rule_replacement", can_confirm_new),
       %{
         name: "propose_world_setting",
         schema_version: "propose_world_setting/v4",
         description:
-          "交付世界观规则、风俗文化、伏笔、关键剧情事实或风格约束供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category，不带 replacement。用途未定时先讨论。明确替换已写入作品的全书世界规则时，先 read_archive/rules 读取完整真实条目，再提供 replacement 选择该来源和完整新 content，仅修改原规则内容。剧情时间推进、补充或例外不是替代。目标不明确先查证或询问，不把替代当新增。作者指定原文时使用 propose_verbatim_content。依据正文提炼须读实际原文，不把目录、摘要或尚未入书的交付原稿当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
+          "交付写作风格、创作约束、伏笔与关键剧情事实等非世界规则的设定稿供作者阅读。确认意图按本次实际 request_confirmation 参数声明填写，不存在另行点击采纳。新增必须明确 category。用途未定时先讨论。世界规则的新增和替换分别用 propose_new_world_rule 和 propose_world_rule_replacement，不在此工具中办理。作者指定原文时使用 propose_verbatim_content。依据正文提炼须读实际原文，不把目录、摘要或尚未入书的交付原稿当作正文。used_materials 只填本次实际采用的材料短引用，未解之事保持未定。",
         input_schema:
           %{
             "type" => "object",
@@ -228,8 +233,7 @@ defmodule NovelApplication.AgentTools do
                 "tags" => %{"type" => "array", "items" => %{"type" => "string"}},
                 "used_materials" => CreativeMaterialBasis.selection_schema()
               }),
-            "required" => ["content", "used_materials"],
-            "anyOf" => [%{"required" => ["category"]}, %{"required" => ["replacement"]}],
+            "required" => ["category", "content", "used_materials"],
             "additionalProperties" => false
           }
           |> NovelApplication.QuestionInput.with_confirmation(can_confirm_new)
@@ -529,7 +533,7 @@ defmodule NovelApplication.AgentTools do
         true
 
       %{name: name, arguments: %{"request_confirmation" => true}}
-      when name in ~w(propose_prose propose_new_character propose_existing_character_profile propose_world_setting propose_work_profile propose_outline propose_structure) ->
+      when name in ~w(propose_prose propose_new_character propose_existing_character_profile propose_world_setting propose_new_world_rule propose_world_rule_replacement propose_work_profile propose_outline propose_structure) ->
         true
 
       _ ->
@@ -679,6 +683,23 @@ defmodule NovelApplication.AgentTools do
       "read_archive" ->
         exec_declared_archive(work_id, args, call_id, context)
 
+      "read_world_rules" ->
+        case WorldRuleRead.read(
+               work_id,
+               args,
+               context[:actual_request],
+               call_id
+             ) do
+          {:ok, observation} ->
+            %{observation: observation, artifact: nil, question: nil}
+
+          {:error, :world_rule_read_changed} ->
+            error_result(call_id, "世界规则版本已变化，请按原条件重新定位，不要拼接两版。", :world_rule_read_changed)
+
+          {:error, reason} ->
+            error_result(call_id, "本次未能读取世界规则。请核对本次规则引用或续读标记，不要按同名替换。", reason)
+        end
+
       "read_chapter" ->
         exec_read_chapter(work_id, args, call_id)
 
@@ -738,6 +759,11 @@ defmodule NovelApplication.AgentTools do
       "propose_world_setting" ->
         with_delivery_confirmation(args, call_id, context, fn input, _mode ->
           exec_material_proposal("world_setting", input, call_id, context)
+        end)
+
+      tool when tool in ["propose_new_world_rule", "propose_world_rule_replacement"] ->
+        with_delivery_confirmation(args, call_id, context, fn input, _mode ->
+          exec_world_rule_proposal(tool, input, call_id, context)
         end)
 
       "propose_work_profile" ->
@@ -1874,6 +1900,10 @@ defmodule NovelApplication.AgentTools do
                     CharacterProposal.receipt_text(args, title) <>
                       if(note, do: "稿外说明已随稿交付，不进入正式人物资料。", else: "")
 
+                  artifact_type == "world_setting" and args["category"] == "world_rule" ->
+                    WorldRuleProposal.receipt_text(args, title) <>
+                      if(note, do: "稿外说明已随稿交付，不随条文入书。", else: "")
+
                   true ->
                     "「#{title}」已交付，尚未写入作品。此回执只证明交稿，未登记确认题。若确需作者决定，请通过统一问答引用该原件；作者已明确授权时直接按原话办理，不要让作者寻找其它按钮。原件按需回读。"
                 end
@@ -2007,6 +2037,25 @@ defmodule NovelApplication.AgentTools do
     end
   end
 
+  defp exec_world_rule_proposal(tool, input, call_id, context) do
+    {selected, args} = Map.pop(input, "used_materials")
+
+    with {:ok, materials} <-
+           CreativeMaterialBasis.bind_used(context.work_id, context[:actual_request], selected),
+         :ok <- CreativeMaterialRepo.verify(context.work_id, materials),
+         {:ok, payload} <-
+           WorldRuleProposal.prepare(tool, args, materials, context) do
+      exec_propose("world_setting", payload, call_id, context)
+    else
+      {:error, code, message} when is_atom(code) ->
+        error_result(call_id, message, code)
+
+      {:error, reason} ->
+        code = if is_tuple(reason), do: elem(reason, 0), else: reason
+        error_result(call_id, CreativeMaterialBasis.error_message(reason), code)
+    end
+  end
+
   defp exec_propose_world_setting(args, call_id, context, source, materials) do
     allowed = ~w(title content category tags replacement)
 
@@ -2014,6 +2063,20 @@ defmodule NovelApplication.AgentTools do
       Map.keys(args) -- allowed != [] or not is_binary(args["content"]) or
           String.trim(args["content"]) == "" ->
         error_result(call_id, "设定提案必须有实际内容，并仅使用当前设定字段。", :invalid_setting_fields)
+
+      is_nil(source) and Map.get(args, "category") == "world_rule" ->
+        error_result(
+          call_id,
+          "世界规则的新增和替换分别用 propose_new_world_rule 和 propose_world_rule_replacement，此工具只受理其他设定类别。",
+          :invalid_setting_fields
+        )
+
+      is_nil(source) and Map.has_key?(args, "replacement") ->
+        error_result(
+          call_id,
+          "世界规则的替换用 propose_world_rule_replacement，此工具不接受 replacement。",
+          :invalid_setting_fields
+        )
 
       Map.has_key?(args, "replacement") ->
         with {:ok, [basis]} <-
@@ -2061,7 +2124,7 @@ defmodule NovelApplication.AgentTools do
       is_nil(WorldSetting.memory_type(args)) ->
         error_result(
           call_id,
-          "未形成设定稿。新增设定须明确 category（#{Enum.join(WorldSetting.categories(), "、")}）。用途未定时保留原文，先与作者讨论。",
+          "未形成设定稿。新增设定须明确 category（#{Enum.join(WorldSetting.categories() -- ["world_rule"], "、")}）。世界规则用 propose_new_world_rule。用途未定时保留原文，先与作者讨论。",
           :setting_category_required
         )
 

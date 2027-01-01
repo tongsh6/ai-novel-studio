@@ -253,9 +253,16 @@ defmodule NovelApplication.SessionHistory do
         when tool in ["find_characters", "read_character_profile", "read_character_experiences"] ->
           [NovelApplication.CharacterRead.spec(tool, request)]
 
+        %{name: "read_world_rules"} ->
+          [NovelApplication.WorldRuleRead.spec(request)]
+
         %{name: tool} = spec
         when tool in ["propose_new_character", "propose_existing_character_profile"] ->
           NovelApplication.CharacterProposal.supply(spec, request, material, character_bases)
+
+        %{name: tool} = spec
+        when tool in ["propose_new_world_rule", "propose_world_rule_replacement"] ->
+          NovelApplication.WorldRuleProposal.supply(spec, request)
 
         %{name: "apply_author_attribution"} = spec ->
           NovelApplication.CharacterPassageCorrection.supply_author(

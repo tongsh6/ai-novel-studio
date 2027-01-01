@@ -10,7 +10,8 @@ defmodule NovelPersistence.AdoptionRepository do
     AdoptionStatus,
     MemoryScope,
     MemorySourceType,
-    MemoryStatus
+    MemoryStatus,
+    MemoryType
   }
 
   alias NovelDomain.{
@@ -1713,6 +1714,24 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp creation_target_available(
+         work,
+         %{"artifact_type" => "world_setting", "payload" => %{"category" => "world_rule"}} = entry
+       ) do
+    case CandidateVersion.world_rule_creation_target(work, entry) do
+      nil ->
+        :ok
+
+      id ->
+        if WorkArchiveRepo.current_world_rules(work, [id]) == [],
+          do: :ok,
+          else:
+            {:error,
+             {:adoption_action_unavailable,
+              %{"discussion_reason" => "world_rule_creation_target_occupied"}}}
+    end
+  end
+
   defp creation_target_available(_, _), do: :ok
 
   # Both writes belong to the caller's same immediate transaction. A failed
@@ -2141,6 +2160,12 @@ defmodule NovelPersistence.AdoptionRepository do
         {"profile", _, version} ->
           {row, compare_revision(entry, profile_version, version, "work_profile_review_required")}
 
+        {"memory", id, :new_rule} ->
+          current = rules[id] && CreativeMaterialRepo.version("memory", rules[id])
+
+          {row,
+           compare_revision(entry, current, :new_rule, "world_rule_creation_target_occupied")}
+
         {"memory", id, version} ->
           current = CreativeMaterialRepo.version("memory", rules[id])
           {row, compare_revision(entry, current, version, "setting_revision_target_changed")}
@@ -2189,6 +2214,16 @@ defmodule NovelPersistence.AdoptionRepository do
        when is_binary(version), do: {"memory", id, version}
 
   defp revision_target(
+         %{"artifact_type" => "world_setting", "payload" => %{"category" => "world_rule"}} = entry,
+         work
+       ) do
+    case CandidateVersion.world_rule_creation_target(work, entry) do
+      nil -> nil
+      id -> {"memory", id, :new_rule}
+    end
+  end
+
+  defp revision_target(
          %{"artifact_type" => "character_seed", "payload" => %{"mode" => "create"}} = entry,
          work
        ),
@@ -2224,6 +2259,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp revision_target(_, _), do: nil
 
   defp compare_revision(entry, nil, :first_profile, _), do: entry
+  defp compare_revision(entry, nil, :new_rule, _), do: entry
   defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
 
   defp compare_revision(entry, _, _, reason), do: require_review(entry, reason)
@@ -2279,7 +2315,7 @@ defmodule NovelPersistence.AdoptionRepository do
 
         "world_setting" ->
           with :ok <- CreativeMaterialRepo.verify(work.id, payload["material_basis"]) do
-            adopt_world_setting(work, payload)
+            adopt_world_setting(work, payload, field(artifact, :artifact_id))
           end
 
         "work_profile" ->
@@ -2361,7 +2397,8 @@ defmodule NovelPersistence.AdoptionRepository do
          %{
            "replacement" => %{"basis" => basis, "before" => before, "version" => version},
            "content" => content
-         }
+         },
+         _artifact_id
        ) do
     with {:ok, old} <- CreativeMaterialRepo.world_rule_target(work.id, basis),
          true <-
@@ -2399,10 +2436,10 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp adopt_world_setting(_, %{"replacement" => _}),
+  defp adopt_world_setting(_, %{"replacement" => _}, _artifact_id),
     do: {:error, :setting_revision_source_required}
 
-  defp adopt_world_setting(%Work{} = work, payload) do
+  defp adopt_world_setting(%Work{} = work, payload, artifact_id) do
     content = to_string(field(payload, :content) || field(payload, :body) || "")
 
     if String.trim(content) == "" do
@@ -2412,9 +2449,19 @@ defmodule NovelPersistence.AdoptionRepository do
       summary = field(payload, :title) || field(payload, :summary)
       tags = normalize_string_list(field(payload, :tags))
 
+      id =
+        if is_binary(artifact_id) and type == MemoryType.world_rule() do
+          CandidateVersion.world_rule_creation_target(work.id, %{
+            "artifact_id" => artifact_id,
+            "payload" => payload
+          }) || Ecto.UUID.generate()
+        else
+          Ecto.UUID.generate()
+        end
+
       case %MemoryItem{}
            |> MemoryItem.changeset(%{
-             id: Ecto.UUID.generate(),
+             id: id,
              work_id: work.id,
              content: content,
              summary: summary,

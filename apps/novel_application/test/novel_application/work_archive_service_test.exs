@@ -54,18 +54,21 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     text = "城里的钟倒着走。"
     context = %{work_id: work.id, turn_id: "turn"}
 
-    for {category, type, facet} <- [
-          {"world_rule", "WORLD_RULE", "rules"},
-          {"foreshadowing", "FORESHADOWING", "foreshadowing"},
-          {"plot_fact", "PLOT_FACT", "foreshadowing"},
-          {"style_rule", "STYLE_RULE", "rules"},
-          {"constraint", "CONSTRAINT", "rules"}
+    for {tool, category, type, facet} <- [
+          {"propose_new_world_rule", "world_rule", "WORLD_RULE", "rules"},
+          {"propose_world_setting", "foreshadowing", "FORESHADOWING", "foreshadowing"},
+          {"propose_world_setting", "plot_fact", "PLOT_FACT", "foreshadowing"},
+          {"propose_world_setting", "style_rule", "STYLE_RULE", "rules"},
+          {"propose_world_setting", "constraint", "CONSTRAINT", "rules"}
         ] do
-      args = %{"content" => text, "category" => category, "used_materials" => []}
+      args =
+        if tool == "propose_new_world_rule",
+          do: %{"content" => text, "used_materials" => []},
+          else: %{"content" => text, "category" => category, "used_materials" => []}
 
       proposal =
         AgentTools.execute(
-          "propose_world_setting",
+          tool,
           Map.put(args, "request_confirmation", false),
           "new",
           context
