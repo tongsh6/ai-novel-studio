@@ -187,9 +187,8 @@ defmodule NovelApplication.DeliverySearch do
   end
 
   defp cursor_pages(%RequestIR{supply: %{}} = request) do
-    for obs <- Observation.usable_observations(request),
-        %{"tool" => @tool, "selector" => selector, "next_cursor" => cursor} <- [obs.content],
-        is_integer(obs.next_offset),
+    for obs <- MaterialPage.cursor_observations(request, @tool),
+        %{"selector" => selector, "next_cursor" => cursor} <- [obs.content],
         version = Observation.source_version(obs),
         cursor == cursor_ref(request, selector, version, obs.next_offset),
         do: {cursor, selector, obs.next_offset, version}

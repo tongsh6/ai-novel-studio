@@ -1483,6 +1483,18 @@ defmodule NovelApplication.SessionHistoryTest do
     history = [user, model, row(:tool, :tool_result, copies, "live", 3)]
     assert {:ok, ^first} = SessionHistory.history_search(history, query, 0)
 
+    many =
+      for n <- 1..12, do: row(:user, :author, [RequestIR.text_block(query)], "another-run", n)
+
+    assert {:ok, %{next_offset: 10, source_version: version} = p1} =
+             SessionHistory.history_search(many, query, 0)
+
+    assert {:ok, %{next_offset: nil, source_version: ^version} = p2} =
+             SessionHistory.history_search(many, query, 10)
+
+    assert Enum.map(p1.content["matches"] ++ p2.content["matches"], & &1.run_sequence) ==
+             Enum.to_list(1..12)
+
     assert {:ok, %{content: %{"matches" => [%{path: ["blocks", 1, "text"]}]}}} =
              SessionHistory.history_search(history, "核对原话", 0)
 

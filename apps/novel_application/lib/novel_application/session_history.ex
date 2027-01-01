@@ -253,6 +253,10 @@ defmodule NovelApplication.SessionHistory do
         when tool in ["find_characters", "read_character_profile", "read_character_experiences"] ->
           [NovelApplication.CharacterRead.spec(tool, request)]
 
+        %{name: tool} = spec
+        when tool in ["read_archive", "read_chapter", "search_prose", "session_message_read"] ->
+          [MaterialPage.cursor_spec(spec, request)]
+
         %{name: "read_world_rules"} ->
           [NovelApplication.WorldRuleRead.spec(request)]
 
@@ -961,16 +965,16 @@ defmodule NovelApplication.SessionHistory do
           match -> [Map.merge(MessageCoverage.identity(row), Map.put(match, :role, row["role"]))]
         end
       end)
-      |> Stream.drop(offset)
-      |> Enum.take(@history_search_limit + 1)
+      |> Enum.to_list()
 
-    page = Enum.take(matches, @history_search_limit)
-    next_offset = if length(matches) > @history_search_limit, do: offset + length(page), else: nil
+    page = matches |> Enum.drop(offset) |> Enum.take(@history_search_limit)
+    next_offset = if offset + length(page) < length(matches), do: offset + length(page), else: nil
 
     {:ok,
      %{
        status: if(next_offset, do: "partial", else: "ok"),
        source_refs: [],
+       source_version: MaterialPage.version(matches),
        next_offset: next_offset,
        content: %{
          "tool" => @history_tool,
@@ -1067,7 +1071,7 @@ defmodule NovelApplication.SessionHistory do
   defp searchable_block(
          %{"type" => "observation", "content" => %{"tool" => @history_tool}} = block
        ),
-       do: Map.update!(block, "content", &Map.drop(&1, ~w(matches entries)))
+       do: Map.update!(block, "content", &Map.drop(&1, ~w(matches entries selector next_cursor)))
 
   defp searchable_block(block), do: block
 

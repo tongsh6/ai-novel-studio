@@ -127,6 +127,14 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert length(hits) == 2
       assert Enum.all?(hits, &(&1.literal_match_count == 9 and length(&1.literal_matches) == 4))
 
+      assert {:ok, %{hits: [next_hit], more_chapters: false, next_offset: nil}} =
+               ProseSearchRepo.search(work_id, "资料", limit: 2, offset: 2)
+
+      refute next_hit.chapter_id in Enum.map(hits, & &1.chapter_id)
+
+      assert {:ok, %{hits: [], more_chapters: false}} =
+               ProseSearchRepo.search(work_id, "资料", limit: 2, offset: 3)
+
       assert Enum.all?(hits, fn hit ->
                Enum.map(hit.literal_matches, & &1.byte_range.start) == [0, 9, 18, 27]
              end)

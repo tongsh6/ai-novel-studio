@@ -38,7 +38,7 @@ defmodule NovelApplication.AgentTools do
 
   alias NovelDomain.{OutlineProposal, WorkProfile, WorldSetting}
   alias NovelCommon.RequestIR
-  alias NovelApplication.MaterialSource
+  alias NovelApplication.{MaterialPage, MaterialSource}
   alias NovelCommon.RequestIR.Observation
   alias NovelApplication.{WorkDecisionBatch, WorkDecisionTool}
   @decision_tools NovelDomain.WorkDecision.tools()
@@ -46,7 +46,7 @@ defmodule NovelApplication.AgentTools do
   @retract_attribution_tool NovelApplication.CharacterPassageCorrection.retract_tool()
   @author_attribution_tool NovelApplication.CharacterPassageCorrection.author_tool()
   @summary_correction_tool NovelApplication.CharacterPassageCorrection.summary_tool()
-  @archive_version "read_archive/v16"
+  @archive_version "read_archive/v17"
 
   @doc "提供给 Provider 投影层的原生 tool schema 列表。"
   @spec specs(map() | nil, [String.t()], map()) :: [map()]
@@ -76,7 +76,7 @@ defmodule NovelApplication.AgentTools do
         name: "read_archive",
         schema_version: @archive_version,
         description:
-          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。人物识别和长期资料分别用 find_characters 与 read_character_profile。人物经历用 read_character_experiences 查阅，不能以姓名或同章推定正式身份、共同参与。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，按实际 next_offset 续读同 selector 同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
+          "按需读取作品档案。profile 是当前正式作品资料（书名、简介、预计卷数、创作方向等），核对已保存的作品资料或旧规划是否已实现时读取 profile；它与 outline 大纲、structure 目录以及 stats 统计不同。新章可在 propose_prose 中表达明确章序或实际相邻位置，由应用定位并随稿准备目录。无需先读取完整底层结构或另建卷章。作者明确要求独立调整目录时也先读 structure，完整供给后才提供结构变更工具。作者取舍和暂缓用 read_author_decisions 查阅。人物识别和长期资料分别用 find_characters 与 read_character_profile。人物经历用 read_character_experiences 查阅，不能以姓名或同章推定正式身份、共同参与。拟稿时仍按章核原文与实际采用的材料。全部类别供应真实对象 facts；完整对象以 data 表达，过长对象以同 ref 的 part_index/part_count 字段片段表达，向本工具仅传实际返回的 next_cursor 续读同版本全部片段。structure 为实际卷章场位置与挂接关系；chapters 为章位及正文存在事实，不等于已读或已完成；children_known=false 表示章位置未知，chapter_seq_complete=false 表示全书章号未确定。普通读取不改变目标；需要明确选择已有章时 chapters 可带 for_operation=propose_prose 和 target_ref，明确章号带 expected_chapter_seq；拟写新章可用同一 for_operation 加 chapter_target 表达位置，查询不是交稿必经步骤。outline 省略 target_ref 查设计目录，按返回的 ref 读取整书大纲、卷章设计或节点。节点 ref 在 design 中，design_state=absent 表示尚未规划，不是正式剧情。查找历史交付用 search_deliveries 定位；已知正确原件用 read_delivery 的 artifact_ref 直接读取。依赖不同写法且作者没有指定时，必须先问，不能用最新一稿作默认。明确授权且核实真实原件才可按作者决定执行。带 discussion_reason 的原稿暂不能直接采用。changed_scopes 仅供按需查阅，表示其他档案有变化，空数组表示范围未知。不要单凭它中止、重交或索要再次确认。discussion_only_reason 表示原写入目标已占用，稿件仍作为历史原件保留，可在主对话重新讨论；不代表作者舍弃稿件。实际交付原件统一用 read_delivery 的 artifact_ref（artifact:ref）按身份查阅，含历史已决原稿。目录、交稿索引、统计及结构位置不授文学资格，不按标题猜身份。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -89,24 +89,18 @@ defmodule NovelApplication.AgentTools do
               "type" => "string",
               "description" =>
                 "structure 使用实际 slot:kind:uuid 或 work/volume/chapter/scene ref；chapters 使用实际 chapter slot 或 chapter ref；outline 使用 main_outline/volume_plan/volume_blueprint/chapter/plot_point/revelation/scene_plan ref。原稿引用不属于正式档案目标，统一用 read_delivery。"
-            },
-            "offset" => %{
-              "type" => "integer",
-              "minimum" => 0,
-              "description" => "默认0；全部类别为实际facts单位偏移，续读仅用同源实际next_offset"
             }
           },
           "required" => ["facet"],
           "oneOf" => [
             %{
-              "properties" => %{"facet" => %{}, "target_ref" => %{}, "offset" => %{}},
+              "properties" => %{"facet" => %{}, "target_ref" => %{}},
               "additionalProperties" => false
             },
             %{
               "properties" => %{
                 "facet" => %{"enum" => ["chapters"]},
                 "target_ref" => %{"type" => "string", "minLength" => 1},
-                "offset" => %{},
                 "for_operation" => %{
                   "type" => "string",
                   "enum" => ["propose_prose"],
@@ -142,9 +136,9 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "read_chapter",
-        schema_version: "read_chapter/v4",
+        schema_version: "read_chapter/v5",
         description:
-          "读取已有章的底稿和版本，segments 只含正式写入原文。author_attributions 是该页作者明确纠正的有效或已否定归属，独立于正文；回答所指人物时核对作者原话和原文，不能称作者纠正已写入正文。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。修改已交付但尚未入书的原稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。已知准确全书章号就直接传 chapter_seq；目录或检索提供 chapter_source 时直接使用其 arguments，不自行截取或拼接 UUID。chapter_id 只使用已核的真实章节编号，两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取已有章的底稿和版本，segments 只含正式写入原文。author_attributions 是该页作者明确纠正的有效或已否定归属，独立于正文；回答所指人物时核对作者原话和原文，不能称作者纠正已写入正文。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。修改已交付但尚未入书的原稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。已知准确全书章号就直接传 chapter_seq；目录或检索提供 chapter_source 时直接使用其 arguments，不自行截取或拼接 UUID。chapter_id 只使用已核的真实章节编号，两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。向本工具仅传实际返回的 next_cursor 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -157,7 +151,6 @@ defmodule NovelApplication.AgentTools do
               "minimum" => 1,
               "description" => "已知准确全书章号时直接使用；与 chapter_id 同时提供时必须指向同一真实章节"
             },
-            "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"},
             "formatting" => %{"type" => "boolean", "description" => "仅排版时设 true，返回实际页可选换行边界。"},
             "working_design_only" => %{
               "type" => "boolean",
@@ -170,8 +163,8 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "search_prose",
-        schema_version: "search_prose/v2",
-        description: "在当前作品正式正文中全文检索关键词，返回命中章节与上下文片段。",
+        schema_version: "search_prose/v3",
+        description: "在当前作品正式正文中全文检索关键词，返回实际命中章节和上下文片段。未返回全部命中时仅传本工具给出的 next_cursor 继续，换词重新查。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -184,16 +177,15 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: SessionHistory.history_tool(),
-        schema_version: "session_message_read/v2",
+        schema_version: "session_message_read/v3",
         description:
-          "在当前会话按 query 查原始内容，不重复搜索回查参数和结果副本。命中只给坐标和路径。或用 run_id、run_sequence、offset 精确分页读取原记录。entries 依序为 record 元数据、block 原内容块、checkpoint 的 covered_source 覆盖目录。完整 data 保留对象，超长项用同 kind/index 的 part_index、part_count、path/value 及 text_offset/text_total 字节分片。按 next_offset 继续，最后页不代表全记录。covered_source 仅为真实原消息导航，须另读 locator；历史不自动成为当前事实或授权。",
+          "在当前会话按 query 查原始内容，不重复搜索回查参数和结果副本。命中只给坐标和路径。或使用目录返回的 run_id、run_sequence 定位原记录。entries 依序为 record 元数据、block 原内容块、checkpoint 的 covered_source 覆盖目录。完整 data 保留对象，超长项用同 kind/index 的 part_index、part_count、path/value 及 text_offset/text_total 字节分片。向本工具仅传实际返回的 next_cursor 继续，最后页不代表全记录。covered_source 仅为真实原消息导航，须另读 locator；历史不自动成为当前事实或授权。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
             "query" => %{"type" => "string", "description" => "发现历史材料的字面关键词"},
             "run_id" => %{"type" => "string"},
-            "run_sequence" => %{"type" => "integer", "minimum" => 1},
-            "offset" => %{"type" => "integer", "minimum" => 0}
+            "run_sequence" => %{"type" => "integer", "minimum" => 1}
           },
           "anyOf" => [
             %{
@@ -681,7 +673,13 @@ defmodule NovelApplication.AgentTools do
         end
 
       "read_archive" ->
-        exec_declared_archive(work_id, args, call_id, context)
+        read_with_cursor(
+          name,
+          args,
+          call_id,
+          context,
+          &exec_declared_archive(work_id, &1, call_id, context)
+        )
 
       "read_world_rules" ->
         case WorldRuleRead.read(
@@ -701,7 +699,7 @@ defmodule NovelApplication.AgentTools do
         end
 
       "read_chapter" ->
-        exec_read_chapter(work_id, args, call_id)
+        read_with_cursor(name, args, call_id, context, &exec_read_chapter(work_id, &1, call_id))
 
       "search_deliveries" ->
         case NovelApplication.DeliverySearch.read(
@@ -721,10 +719,10 @@ defmodule NovelApplication.AgentTools do
         exec_read_delivery(args, call_id, context)
 
       "search_prose" ->
-        exec_search_prose(work_id, args, call_id)
+        read_with_cursor(name, args, call_id, context, &exec_search_prose(work_id, &1, call_id))
 
       ^history_read ->
-        exec_history_read(context, args, call_id)
+        read_with_cursor(name, args, call_id, context, &exec_history_read(context, &1, call_id))
 
       "analyze_story_time" ->
         exec_story_time(args, call_id, context)
@@ -1008,6 +1006,50 @@ defmodule NovelApplication.AgentTools do
       {:error, reason} ->
         {message, code} = ProseTool.error_feedback(reason)
         error_result(call_id, message, code)
+    end
+  end
+
+  # 模型只提交原业务条件或同源游标；底层偏移、来源及续页版本由应用还原。
+  defp read_with_cursor(tool, args, call_id, context, read) do
+    request = context[:actual_request]
+
+    cond do
+      map_size(args) == 1 and is_binary(args["cursor"]) ->
+        case Map.fetch(MaterialPage.continuations(request, tool), args["cursor"]) do
+          {:ok, {selector, offset, version}} ->
+            result = read.(Map.put(selector, "offset", offset))
+            observation = result.observation
+
+            if observation.status in ["ok", "partial"] do
+              if get_in(observation, [:versions, "observation:" <> call_id]) == version do
+                %{
+                  result
+                  | observation: MaterialPage.attach_cursor(observation, request, selector)
+                }
+              else
+                error_result(call_id, "原读取来源已变化。请用实际原条件重新查询，不拼接不同版本。", :read_source_changed)
+              end
+            else
+              result
+            end
+
+          :error ->
+            error_result(call_id, "续读只传原工具本次可用的 next_cursor；请按原条件重新查询。", :invalid_read_cursor)
+        end
+
+      Map.has_key?(args, "cursor") or Map.has_key?(args, "offset") ->
+        error_result(call_id, "首次查阅表达业务条件；续页仅提交原工具提供的 cursor。", :invalid_read_cursor)
+
+      true ->
+        result = read.(args)
+
+        selector =
+          case result.observation.content do
+            %{"tool" => "read_chapter", "chapter_id" => id} -> Map.put(args, "chapter_id", id)
+            _ -> args
+          end
+
+        %{result | observation: MaterialPage.attach_cursor(result.observation, request, selector)}
     end
   end
 
@@ -1355,7 +1397,7 @@ defmodule NovelApplication.AgentTools do
         )
 
       {:error, :invalid_prose_offset} ->
-        error_result(call_id, "正文分页坐标无效，请从实际已返回的 next_offset 继续读取。")
+        error_result(call_id, "正文续读不可用，请重新查阅实际章节，不拼接不同版本。")
 
       _ ->
         error_result(
@@ -1389,9 +1431,14 @@ defmodule NovelApplication.AgentTools do
     query = to_string(args["query"] || "")
     limit = parse_pos_int(args["limit"], 5) |> min(10)
 
-    case ProseSearchRepo.search(work_id, query, limit: limit) do
+    case ProseSearchRepo.search(work_id, query, limit: limit, offset: Map.get(args, "offset", 0)) do
       {:ok, result} ->
-        %{observation: search_observation(query, call_id, result), artifact: nil, question: nil}
+        %{
+          observation:
+            Map.put(search_observation(query, call_id, result), :next_offset, result.next_offset),
+          artifact: nil,
+          question: nil
+        }
 
       {:error, :empty_query} ->
         error_result(call_id, "正文检索词不能为空。", :empty_query)

@@ -284,10 +284,10 @@ defmodule NovelCommon.RequestIR.Content do
       else: data
   end
 
-  # The native delivery contracts expose only the actual continuation token.
+  # The model-facing read contracts expose only the actual continuation token.
   # Canonical offsets and material coverage remain available to qualification.
   defp result_data(%{"content" => %{"tool" => tool} = content} = block)
-       when tool in ~w(search_deliveries read_delivery) do
+       when tool in ~w(read_archive read_chapter search_prose session_message_read find_characters read_character_profile read_character_experiences read_world_rules search_deliveries read_delivery) do
     data =
       block
       |> Map.drop(~w(call_id retryable budget_after next_offset))

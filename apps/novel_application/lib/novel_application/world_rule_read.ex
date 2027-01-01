@@ -120,9 +120,8 @@ defmodule NovelApplication.WorldRuleRead do
   defp targets(_), do: %{}
 
   defp cursors(%RequestIR{supply: %{}} = request) do
-    for obs <- Observation.usable_observations(request),
-        %{"tool" => @tool, "next_cursor" => cursor, "selector" => selector} <- [obs.content],
-        is_binary(cursor),
+    for obs <- MaterialPage.cursor_observations(request, @tool),
+        %{"next_cursor" => cursor, "selector" => selector} <- [obs.content],
         into: %{},
         do: {cursor, selector}
   end
@@ -152,9 +151,10 @@ defmodule NovelApplication.WorldRuleRead do
 
   defp selection(%{"cursor" => cursor} = args, request)
        when map_size(args) == 1 and is_binary(cursor) do
-    case Enum.find(Observation.usable_observations(request), fn obs ->
-           obs.content["tool"] == @tool and obs.content["next_cursor"] == cursor
-         end) do
+    case Enum.find(
+           MaterialPage.cursor_observations(request, @tool),
+           &(&1.content["next_cursor"] == cursor)
+         ) do
       %{content: %{"selector" => selector}, next_offset: offset} = obs when is_integer(offset) ->
         {:ok, selector, offset, Observation.source_version(obs)}
 

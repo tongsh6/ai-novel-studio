@@ -4,6 +4,85 @@ defmodule NovelApplication.MaterialPage do
   @page_bytes 18_000
   @value_bytes 12_000
 
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Observation
+
+  @doc "实际读口返回的下一页只在同一次可用观察中查找，不读取隐藏历史。"
+  def cursor_observations(%RequestIR{supply: %{}} = request, tool) do
+    for obs <- Observation.usable_observations(request),
+        obs.content["tool"] == tool,
+        is_binary(obs.content["next_cursor"]),
+        is_integer(obs.next_offset),
+        is_binary(Observation.source_version(obs)),
+        do: obs
+  end
+
+  def cursor_observations(_, _), do: []
+
+  @doc "通用只读材料续页；工具仍负责核业务目标、当前来源版本和实际读取资格。"
+  def cursor_ref(%RequestIR{run: run}, tool, selector, version, offset) do
+    "page:" <> version({tool, run[:work_id], run[:session_id], selector, version, offset})
+  end
+
+  def attach_cursor(
+        %{next_offset: offset, call_id: call_id, content: content} = obs,
+        %RequestIR{supply: %{}} = request,
+        selector
+      )
+      when is_integer(offset) do
+    case Map.get(obs.versions, "observation:" <> call_id) do
+      version when is_binary(version) ->
+        cursor = cursor_ref(request, content["tool"], selector, version, offset)
+        %{obs | content: Map.merge(content, %{"selector" => selector, "next_cursor" => cursor})}
+
+      _ ->
+        obs
+    end
+  end
+
+  def attach_cursor(obs, _, _), do: obs
+
+  def continuations(request, tool) do
+    for obs <- cursor_observations(request, tool),
+        %{"selector" => selector, "next_cursor" => cursor} <- [obs.content],
+        revision = Observation.source_version(obs),
+        cursor == cursor_ref(request, tool, selector, revision, obs.next_offset),
+        into: %{},
+        do: {cursor, {selector, obs.next_offset, revision}}
+  end
+
+  def cursor_spec(spec, request) do
+    case continuations(request, spec.name) do
+      pages when map_size(pages) == 0 ->
+        spec
+
+      pages ->
+        first = spec.input_schema
+
+        param = %{
+          "type" => "string",
+          "enum" => Map.keys(pages),
+          "description" => "仅传原工具实际返回的 next_cursor；换目标或条件重新查询。"
+        }
+
+        next = %{
+          "type" => "object",
+          "properties" => %{"cursor" => param},
+          "required" => ["cursor"],
+          "additionalProperties" => false
+        }
+
+        %{
+          spec
+          | input_schema: %{
+              "type" => "object",
+              "properties" => Map.put(first["properties"], "cursor", param),
+              "oneOf" => [first, next]
+            }
+        }
+    end
+  end
+
   @doc "Whether one complete structured material value fits the existing supply byte budget."
   def fits?(value), do: byte_size(Jason.encode!(value)) <= @page_bytes
 

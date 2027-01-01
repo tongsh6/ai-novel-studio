@@ -35,19 +35,26 @@ defmodule NovelPersistence.ProseSearchRepo do
           literal_matches: [map()]
         }
 
-  @type result :: %{hits: [hit()], more_chapters: boolean(), source_version: String.t()}
+  @type result :: %{
+          hits: [hit()],
+          more_chapters: boolean(),
+          source_version: String.t(),
+          next_offset: non_neg_integer() | nil
+        }
   @spec search(String.t(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def search(work_id, query, opts \\ []) do
     limit = Keyword.get(opts, :limit, @default_limit)
+    offset = Keyword.get(opts, :offset, 0)
     query = String.trim(query || "")
 
     with {:ok, work_uuid} <- cast_work_id(work_id),
          :ok <- validate_query(query),
-         :ok <- validate_limit(limit) do
+         :ok <- validate_limit(limit),
+         true <- (is_integer(offset) and offset >= 0) || {:error, :invalid_search_offset} do
       # One database snapshot for the source, derived index and result. The
       # qualification mode must not write even the rebuildable search index.
       Repo.transaction(fn ->
-        search_snapshot(work_uuid, query, limit, Keyword.get(opts, :qualification, false))
+        search_snapshot(work_uuid, query, limit, offset, Keyword.get(opts, :qualification, false))
       end)
     end
   end
@@ -116,12 +123,12 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   defp literal_positions(body, term), do: :binary.matches(body, term)
 
-  defp search_snapshot(work_uuid, query, limit, qualification?) do
+  defp search_snapshot(work_uuid, query, limit, offset, qualification?) do
     rows = chapter_rows(work_uuid)
     fingerprint = fingerprint(rows)
 
     with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
-         {:ok, hits} <- indexed_search(work_uuid, query, limit + 1) do
+         {:ok, hits} <- indexed_search(work_uuid, query, limit + 1, offset) do
       sources =
         Map.new(rows, fn {id, _title, position, body, version} ->
           {id, {position, body, version}}
@@ -132,6 +139,7 @@ defmodule NovelPersistence.ProseSearchRepo do
       %{
         hits: Enum.map(selected, &with_navigation(&1, sources, query)),
         more_chapters: length(hits) > length(selected),
+        next_offset: if(length(hits) > length(selected), do: offset + length(selected)),
         source_version: fingerprint
       }
     else
@@ -206,11 +214,11 @@ defmodule NovelPersistence.ProseSearchRepo do
     :ok
   end
 
-  defp indexed_search(work_uuid, query, limit) do
+  defp indexed_search(work_uuid, query, limit, offset) do
     if String.length(query) >= 3 do
-      match_search(work_uuid, query, limit)
+      match_search(work_uuid, query, limit, offset)
     else
-      like_search(work_uuid, query, limit)
+      like_search(work_uuid, query, limit, offset)
     end
   end
 
@@ -298,25 +306,25 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   # ── 查询整形 ──
 
-  defp match_search(work_uuid, query, limit) do
+  defp match_search(work_uuid, query, limit, offset) do
     %{rows: rows} =
       Repo.query!(
         "SELECT chapter_id, chapter_title, snippet(prose_search_index, 3, '「', '」', '…', ?) " <>
-          "FROM prose_search_index WHERE work_id = ? AND prose_search_index MATCH ? ORDER BY rank, chapter_id LIMIT ?",
-        [@snippet_tokens, work_uuid, fts_phrase(query), limit]
+          "FROM prose_search_index WHERE work_id = ? AND prose_search_index MATCH ? ORDER BY rank, chapter_id LIMIT ? OFFSET ?",
+        [@snippet_tokens, work_uuid, fts_phrase(query), limit, offset]
       )
 
     {:ok, Enum.map(rows, fn [id, title, snippet] -> hit(id, title, snippet) end)}
   end
 
-  defp like_search(work_uuid, query, limit) do
+  defp like_search(work_uuid, query, limit, offset) do
     pattern = "%" <> String.replace(query, ~r/[%_\\]/, fn c -> "\\" <> c end) <> "%"
 
     %{rows: rows} =
       Repo.query!(
         "SELECT chapter_id, chapter_title, content FROM prose_search_index " <>
-          "WHERE work_id = ? AND content LIKE ? ESCAPE '\\' ORDER BY chapter_id LIMIT ?",
-        [work_uuid, pattern, limit]
+          "WHERE work_id = ? AND content LIKE ? ESCAPE '\\' ORDER BY chapter_id LIMIT ? OFFSET ?",
+        [work_uuid, pattern, limit, offset]
       )
 
     {:ok, Enum.map(rows, fn [id, title, content] -> hit(id, title, excerpt(content, query)) end)}

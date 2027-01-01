@@ -202,7 +202,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     context = %{
       work_id: work.id,
       turn_id: "read-test",
-      actual_request: %NovelCommon.RequestIR{run: %{work_id: work.id}, tools: AgentTools.specs()}
+      actual_request: %NovelCommon.RequestIR{
+        run: %{work_id: work.id, session_id: "read-test"},
+        supply: %{},
+        tools: AgentTools.specs()
+      }
     }
 
     search =
@@ -224,6 +228,52 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       assert read.status == "ok"
       assert read.content["chapter_id"] == id
     end)
+
+    # 新契约由实际检索回执生成续读，不再让模型填写偏移。
+    alias NovelCommon.RequestIR
+
+    first_page =
+      AgentTools.execute("search_prose", %{"query" => "读信", "limit" => 1}, "search-page", context).observation
+
+    assert first_page.status == "partial"
+    cursor = first_page.content["next_cursor"]
+    assert is_binary(cursor)
+
+    next_request = %{
+      context.actual_request
+      | messages: [
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block(first_page.call_id, first_page)
+          ])
+        ]
+    }
+
+    next_context = %{context | actual_request: next_request}
+
+    next_page =
+      AgentTools.execute("search_prose", %{"cursor" => cursor}, "search-next", next_context).observation
+
+    assert next_page.status == "ok"
+
+    assert MapSet.new(first_page.source_refs ++ next_page.source_refs, & &1.ref) ==
+             MapSet.new([first, second])
+
+    refute Map.has_key?(next_page.content, "next_cursor")
+
+    assert AgentTools.execute("read_chapter", %{"cursor" => cursor}, "wrong-read", next_context).observation.content[
+             "error_code"
+           ] == "invalid_read_cursor"
+
+    assert AgentTools.execute("search_prose", %{"cursor" => cursor}, "hidden-read", context).observation.content[
+             "error_code"
+           ] == "invalid_read_cursor"
+
+    assert AgentTools.execute(
+             "search_prose",
+             %{"query" => "读信", "offset" => 1},
+             "raw-offset",
+             context
+           ).observation.content["error_code"] == "invalid_read_cursor"
 
     directory =
       AgentTools.execute("read_archive", %{"facet" => "chapters"}, "directory", context).observation
@@ -318,6 +368,63 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     refute Map.has_key?(stat, "material_version")
 
     assert {:error, {:unknown_facet, "ledgers", _}} = WorkArchiveService.read(work.id, "ledgers")
+
+    for n <- 1..9 do
+      assert {:ok, _} =
+               adopt_fixture(work.id, %{
+                 artifact_type: "world_setting",
+                 payload: %{
+                   "category" => "style_rule",
+                   "title" => "规则#{n}",
+                   "content" => String.duplicate("潮水", 600),
+                   "material_basis" => []
+                 }
+               })
+    end
+
+    archive_page =
+      AgentTools.execute("read_archive", %{"facet" => "rules"}, "rules-page", context).observation
+
+    assert archive_page.status == "partial"
+    archive_cursor = archive_page.content["next_cursor"]
+    assert is_binary(archive_cursor)
+
+    archive_request = %{
+      context.actual_request
+      | messages: [
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block(archive_page.call_id, archive_page)
+          ])
+        ]
+    }
+
+    archive_next =
+      AgentTools.execute("read_archive", %{"cursor" => archive_cursor}, "rules-next", %{
+        context
+        | actual_request: archive_request
+      }).observation
+
+    assert archive_next.coverage["offset"] == archive_page.next_offset
+    assert archive_next.status in ["ok", "partial"]
+
+    # 正文来源发生实际写入后，不能把旧命中游标拼进新索引。
+    new_chapter = attach(work.id, :chapter, {:volume, volume}, "新章")
+    new_scene = attach(work.id, :scene, {:chapter, new_chapter}, "读信")
+
+    %Draft{}
+    |> Draft.changeset(%{
+      work_id: work.id,
+      scene_id: new_scene,
+      document: NovelDomain.ProseDocument.from_text("他读信。"),
+      status: AdoptionStatus.accepted(),
+      revision: 1
+    })
+    |> Repo.insert!()
+
+    stale_search =
+      AgentTools.execute("search_prose", %{"cursor" => cursor}, "changed-search", next_context).observation
+
+    assert stale_search.content["error_code"] == "read_source_changed"
   end
 
   defp attach(work_id, kind, owner, title) do

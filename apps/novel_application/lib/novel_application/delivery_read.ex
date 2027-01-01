@@ -361,10 +361,9 @@ defmodule NovelApplication.DeliveryRead do
   end
 
   defp cursor_pages(%RequestIR{supply: %{}} = request) do
-    for obs <- Observation.usable_observations(request),
-        %{"tool" => @tool, "next_cursor" => cursor} <- [obs.content],
+    for obs <- MaterialPage.cursor_observations(request, @tool),
+        %{"next_cursor" => cursor} <- [obs.content],
         selector = Map.take(obs.content, ~w(artifact_ref draft_ref version_ref view)),
-        is_integer(obs.next_offset),
         version = Observation.source_version(obs),
         cursor == cursor_ref(request, selector, version, obs.next_offset),
         do: {cursor, selector, obs.next_offset, version}

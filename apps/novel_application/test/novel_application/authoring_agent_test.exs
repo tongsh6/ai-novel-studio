@@ -11082,7 +11082,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, []} = WorkArchiveService.character_passages(work.id)
     Queue.resume()
     refute Queue.claim()
-    read = %{name: "read_chapter", id: "source", arguments: %{"chapter_id" => id, "offset" => 0}}
+    read = %{name: "read_chapter", id: "source", arguments: %{"chapter_id" => id}}
 
     Stub.set_handler(fn ir ->
       system = NovelCommon.RequestIR.SystemEnvelope.system_text(ir.system)
@@ -11205,16 +11205,111 @@ defmodule NovelApplication.AuthoringAgentTest do
     read = %{
       name: "read_chapter",
       id: "long-source",
-      arguments: %{"chapter_id" => id, "offset" => 0}
+      arguments: %{"chapter_id" => id}
     }
 
     Stub.set_handler(fn ir ->
-      calls = if "long-source" in RequestIR.call_ids(ir.messages), do: [], else: [read]
+      ids = RequestIR.call_ids(ir.messages)
+
+      calls =
+        cond do
+          "long-source" not in ids ->
+            [read]
+
+          "long-next" not in ids ->
+            first_page =
+              Enum.find(
+                RequestIR.Observation.usable_observations(ir),
+                &(&1.call_id == "long-source")
+              )
+
+            cursor = first_page.content["next_cursor"]
+            assert is_binary(cursor)
+            spec = Enum.find(ir.tools, &(&1.name == "read_chapter"))
+            assert spec.input_schema["properties"]["cursor"]["enum"] == [cursor]
+            refute Map.has_key?(spec.input_schema["properties"], "offset")
+            wire = RequestIR.Content.structured_content(first_page) |> Jason.decode!()
+            assert wire["data"]["next_cursor"] == cursor
+            refute Map.has_key?(wire["data"], "next_offset")
+            refute Map.has_key?(wire["data"]["content"], "next_offset")
+            [%{name: "read_chapter", id: "long-next", arguments: %{"cursor" => cursor}}]
+
+          true ->
+            page =
+              Enum.find(
+                RequestIR.Observation.usable_observations(ir),
+                &(&1.call_id == "long-next")
+              )
+
+            assert page.coverage["offset"] == 6000
+
+            assert Enum.map_join(page.content["segments"], & &1["text"]) ==
+                     String.slice(body, 6000..-1//1)
+
+            assert is_nil(page.content["next_cursor"])
+            []
+        end
+
       {:ok, %{content: if(calls == [], do: "已读。", else: ""), tool_calls: calls}}
     end)
 
     {:ok, run} = run_turn(%{work_id: work.id, text: "看看第一章。"})
     await_idle({work.id, run.session_id})
+    assert run.turn_result["status"] == "completed"
+
+    # 从真实会话原记录读取上一页正文章稿的完整回执，复用同一续读契约。
+    record =
+      Enum.find(AuthoringSessionLog.fetch_session_messages(work.id, run.session_id), fn row ->
+        Enum.any?(
+          row["blocks"],
+          &(&1["type"] == "observation" and &1["call_id"] == "long-source")
+        )
+      end)
+
+    locator = RequestIR.MessageCoverage.identity(record) |> RequestIR.json_value()
+
+    history_context = %{
+      work_id: work.id,
+      session_id: run.session_id,
+      actual_request: %RequestIR{
+        run: %{work_id: work.id, session_id: run.session_id},
+        supply: %{},
+        tools: NovelApplication.AgentTools.specs()
+      }
+    }
+
+    history_page =
+      NovelApplication.AgentTools.execute(
+        "session_message_read",
+        locator,
+        "history-first",
+        history_context
+      ).observation
+
+    assert history_page.status == "partial"
+    history_cursor = history_page.content["next_cursor"]
+    assert is_binary(history_cursor)
+
+    history_request = %{
+      history_context.actual_request
+      | messages: [
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block(history_page.call_id, history_page)
+          ])
+        ]
+    }
+
+    next_history =
+      NovelApplication.AgentTools.execute(
+        "session_message_read",
+        %{"cursor" => history_cursor},
+        "history-next",
+        %{history_context | actual_request: history_request}
+      ).observation
+
+    assert next_history.status in ["ok", "partial"]
+    assert next_history.coverage["offset"] == history_page.next_offset
+
     assert %{jobs: [%{target: "chapter:" <> ^id}]} = batch = Queue.claim()
     parent = self()
 
@@ -12144,7 +12239,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     read = %{
       name: "read_chapter",
       id: "r18-source",
-      arguments: %{"chapter_id" => id, "offset" => 0}
+      arguments: %{"chapter_id" => id}
     }
 
     archive = %{
