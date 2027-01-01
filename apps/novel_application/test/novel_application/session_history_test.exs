@@ -312,12 +312,20 @@ defmodule NovelApplication.SessionHistoryTest do
     assert observation.content["hits"] == [
              %{
                "ref" => "chapter:a",
+               "chapter_source" => %{
+                 "tool" => "read_chapter",
+                 "arguments" => %{"chapter_id" => "a"}
+               },
                "literal_match_count" => 2,
                "position_label" => "第1章",
                "snippet" => "「信」[id=作者原文]"
              },
              %{
                "ref" => "chapter:b",
+               "chapter_source" => %{
+                 "tool" => "read_chapter",
+                 "arguments" => %{"chapter_id" => "b"}
+               },
                "literal_match_count" => 1,
                "position_label" => "第2章",
                "snippet" => "另一封「信」"

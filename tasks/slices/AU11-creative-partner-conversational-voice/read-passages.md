@@ -22,6 +22,8 @@
 **[实窗验收](../../../docs/engineering/scenario-acceptance.md)**　让关键动作跨页，查观察原文、下一请求实际引用和续文。再改来源后续读，复核提示与重新取回的段落。
 
 
+**2027-01-02 G1 合批实模发现与导航 checkpoint。** 原始 HTTP 请求/响应及后继工具回执 `log/llm-calls/dev/2027-01-02.jsonl` 36–39：模型以不真实的 chapter_id 三次调用（均 unavailable），随后以实际章号/真实 UUID 读回第4、3、5章。现行 06 检索只返回 `chapter:<uuid>`，多章目录也未提供每个真实章的直接读参数，未完全承接 [17.3 定稿](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#read-chapter)。实施：沿 `AgentTools.search_observation/3` 与目录观察投影复用 `MaterialSource.chapter_path/1`，由应用按检索或实际目录对象给出可直接调用的 chapter_source；空位不冒充章，原 facts/source_refs、写作目标和版本资格不变。工具说明和读不到章的反馈优先使用已确定章号/实际导航；不强制先读目录、不加关键词或新的对象身份。Proof 复用真实档案/检索测试核直接参数回读、空位和异书隔离，并更新既有历史消息的实际编码断言；后端全量 754 tests/0 failures（既有测试数不增）、编译无警告、架构与格式检查通过，借用现有开发库 Sandbox 回滚；实际原生、cursor 统一续读、跨页同版覆盖仍待本任务完整验收。
+
 | 作者场景 | 第一步与接续 | 验收与反例 |
 |---|---|---|
 | 06 不知章节，07 核正式原文 | 先用第 17 章买秤与[第 77 章回用](../B92-creative-capability-effectiveness-audit/creative-value.md#hook-evidence)对照。沿正文命中、同查询续页和真实章内片段核源，最新作者发言后读准所改正式版 | 验十章后仍有命中、换词、版本变化、选段、末页、排版、工作设计和整章多场。片段不授整章改写，已交未入书的稿改查 25B。保留[已知误传选位字段与续查缺口](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#L1977-L1982) |

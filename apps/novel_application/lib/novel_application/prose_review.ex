@@ -314,7 +314,17 @@ defmodule NovelApplication.ProseReview do
 
           if ids == [],
             do: [],
-            else: [specification(spec, ids, material_refs, pending, outstanding, remaining == [])]
+            else: [
+              specification(
+                spec,
+                ids,
+                material_refs,
+                pending,
+                outstanding,
+                remaining == [],
+                prior != []
+              )
+            ]
 
         %{name: "revise_prose"} = spec ->
           if can_revise and revision_allowed?(entry, prior) do
@@ -534,7 +544,7 @@ defmodule NovelApplication.ProseReview do
     end)
   end
 
-  defp specification(spec, ids, material_refs, pending, outstanding, verify) do
+  defp specification(spec, ids, material_refs, pending, outstanding, verify, partial) do
     manuscript_refs = ["本稿" | references(body(pending))]
 
     fields = %{
@@ -560,13 +570,44 @@ defmodule NovelApplication.ProseReview do
       end
 
     branches = branches ++ correction_branch(outstanding, manuscript_refs)
-    prompt = if verify, do: "补查仍影响交付的依据。", else: "逐项核查列出的要素。同一判断可以合写。"
+
+    prompt =
+      cond do
+        verify ->
+          "按本次实际列出的未解事项补查或更正，仍成立的问题照实保留。"
+
+        partial ->
+          "只补本次列出的缺项。已收且仍有效的判断不用重交。"
+
+        pending["revisions"] >= 2 ->
+          "最后复核。逐处看最后改动及前后牵连，仍有问题就如实指出。"
+
+        pending["revisions"] > 0 ->
+          "复核本次列出的变化和未解问题。逐处看改后效果及前后牵连，仍有问题就如实指出。"
+
+        true ->
+          "首次自检，逐项考虑列出的要素。能一起交的判断一起交。"
+      end
+
+    revision_note =
+      cond do
+        pending["revisions"] >= 2 ->
+          "已用完两轮自主修订。照实报告需要修正的地方，不再自行改写。"
+
+        pending["revisions"] == 1 ->
+          "已自主修订一轮。只有仍有明确遗漏或改出了新问题，且有依据在授权内改准时，才考虑第二轮。"
+
+        true ->
+          ""
+      end
 
     %{
       spec
       | description:
-          "交回这一版待交稿的判断。读完合并后的全文，再核作者意图、前后因果和全书方向。#{prompt}" <>
-            "checked 说清为何成立；unrelated 说明本章为何无关；missing 说清还缺的依据；issue 指明问题及影响。不要为凑齐要素加戏。要素：" <>
+          "交回你对本次待交章稿的自检判断和依据。这里不改稿、不交稿、不提问、不入书。\n" <>
+            "读完这一版合并后的完整章稿再提交。缺正文先补读。前文、作者要求或作品资料会改变判断时，能查的先查。\n" <>
+            "从读者的位置连起来看，核对作者现在要的效果、前后因果和全书走向。尊重作者改向和有意留白，不为凑齐要素加戏。#{prompt}#{revision_note}\n" <>
+            "checked 说清为何成立；unrelated 说明本章为何无关；missing 说清还缺的依据；issue 指明问题及影响。按回执看哪些已收、还缺哪些、什么问题没解决。只补仍需核对的部分，应用核齐后沿原交付继续，不用重投正文。有交付回执才能说已交稿。要素：" <>
             Enum.map_join(ids, "；", &"#{&1} #{@elements[&1]}"),
         input_schema:
           object(
@@ -631,9 +672,19 @@ defmodule NovelApplication.ProseReview do
         &(is_binary(check[&1]) and String.trim(check[&1]) != "")
       )
 
-  defp summary([], []), do: "已收到同版自检结果。以应用提交的真实交付回执为准。"
-  defp summary([], _), do: "这版仍有影响交付的问题。按可用范围补查、修订，或说明需要作者决定的事项。"
-  defp summary(ids, _), do: "已收本版判断，仍须核对 #{Enum.join(ids, "、")}。尚未交稿。"
+  defp summary([], []), do: "已收到同版自检结果。沿原交付核对真实回执，不用重投正文。"
+
+  defp summary([], _),
+    do: "这版仍有影响交付的问题。按本次实际提供的操作补查、修订，或说明需要作者决定的事项。"
+
+  defp summary(ids, issues) do
+    outstanding =
+      if issues == [],
+        do: "",
+        else: "仍有影响交付的问题，请按实际可用操作办理。"
+
+    "已收本版判断，还缺 #{Enum.join(ids, "、")}。只补这些缺项，已收且仍有效的判断不用重交。#{outstanding}尚未交稿。"
+  end
 
   defp goal(request), do: Map.take(request.run.goal || %{}, ~w(source_ref version))
 

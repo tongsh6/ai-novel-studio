@@ -199,7 +199,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
         else: assert(page.facts != [])
     end
 
-    context = %{work_id: work.id, turn_id: "read-test"}
+    context = %{
+      work_id: work.id,
+      turn_id: "read-test",
+      actual_request: %NovelCommon.RequestIR{run: %{work_id: work.id}, tools: AgentTools.specs()}
+    }
 
     search =
       NovelApplication.AgentTools.execute("search_prose", %{"query" => "读信"}, "search", context).observation
@@ -207,6 +211,49 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert Enum.sort(Enum.map(search.source_refs, & &1.chapter_seq)) == [1, 2]
     assert MapSet.new(Enum.map(search.source_refs, & &1.ref)) == MapSet.new([first, second])
     assert Enum.all?(search.content["hits"], &String.contains?(&1["snippet"], "读信"))
+
+    assert length(search.content["hits"]) == 2
+
+    Enum.each(search.content["hits"], fn hit ->
+      assert %{"ref" => "chapter:" <> id, "chapter_source" => source} = hit
+      assert source == %{"tool" => "read_chapter", "arguments" => %{"chapter_id" => id}}
+
+      read =
+        AgentTools.execute(source["tool"], source["arguments"], "read-actual", context).observation
+
+      assert read.status == "ok"
+      assert read.content["chapter_id"] == id
+    end)
+
+    directory =
+      AgentTools.execute("read_archive", %{"facet" => "chapters"}, "directory", context).observation
+
+    assert directory.status == "ok", inspect(directory.content)
+
+    assert Enum.all?(directory.content["facts"], fn
+             %{"data" => %{"object_ref" => "chapter:" <> id}} = fact ->
+               fact["chapter_source"] == %{
+                 "tool" => "read_chapter",
+                 "arguments" => %{"chapter_id" => id}
+               }
+
+             fact ->
+               not Map.has_key?(fact, "chapter_source")
+           end)
+
+    assert Enum.count(directory.content["facts"], &Map.has_key?(&1, "chapter_source")) == 2
+
+    missing =
+      AgentTools.execute(
+        "read_chapter",
+        %{"chapter_id" => "not-a-chapter"},
+        "bad-chapter",
+        context
+      ).observation
+
+    assert missing.status == "unavailable"
+    assert missing.content["summary"] =~ "chapter_seq"
+    assert missing.content["summary"] =~ "chapter_source.arguments"
 
     assert {:ok, %{facts: [%{"ref" => "archive:profile", "data" => profile}]}} =
              WorkArchiveService.read(work.id, "profile")

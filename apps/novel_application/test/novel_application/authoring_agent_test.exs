@@ -5229,6 +5229,8 @@ defmodule NovelApplication.AuthoringAgentTest do
             ])
 
           assert length(options) == 36 and "E01" not in options
+          assert spec.description =~ "只补本次列出的缺项"
+          assert spec.description =~ "不用重投正文"
 
           remaining =
             put_in(
@@ -7178,6 +7180,16 @@ defmodule NovelApplication.AuthoringAgentTest do
               assert SessionHistory.current_goal_proposals(ir) == []
               assert [manuscript] = manuscript_contexts(ir)
               assert manuscript =~ expected
+
+              spec = Enum.find(ir.tools, &(&1.name == "submit_chapter_self_check"))
+
+              if id == "fix-append" do
+                assert spec.description =~ "复核本次列出的变化和未解问题"
+                assert spec.description =~ "已自主修订一轮"
+              else
+                assert spec.description =~ "首次自检"
+              end
+
               send(parent, :manuscript_reviewed)
               chapter_review("review-existing-chapter")
           end

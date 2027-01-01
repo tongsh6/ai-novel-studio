@@ -44,6 +44,24 @@
 
 [后续 G1 合批](../VS-00G-fact-inventory-run/G1.md#g1-formal-prose-review)统一现役正式章修改和分段的交付入口。作者确认的同版误判更正沿原自检工具接收，引用原判断与现版原文，前后记录可追溯。回归以实际仍待修的问题和最终交付为判据。
 
+<a id="real-review-20270102"></a>
+
+**2027-01-02 第8章《蓝绳》真实原始 HTTP 交换复核，基线 `7b98ce99`。** 原始请求与响应源 `log/llm-calls/dev/2027-01-02.jsonl` 34–49（同 turn、call_id 与后继工具回执配对），全部 HTTP 200，HTTP 成功不等于工具成功或交付。
+
+| 请求行 | 实发、模型响应、应用回执 | 归因 |
+|---|---|---|
+| 34–36 | 34 发题，35 实发 resolve_author_question，模型选 agent_decided；36 回执 ok、应用注入 closed（covered）、原主输入和具体安排 | 24 此分支真实走通；不冒称其他分支通过 |
+| 36–39 | 模型三次读错章节 UUID，现有接口返回 unavailable；4、3、5 章真实读回 | 模型选择和重复求证；另核 05/07 实际定位供给，不用关键词补丁 |
+| 40–42 | 40 prepare_chapter_work 多传 design_note，被 schema 明确拒绝；41 合法改正，真实创建位置为第8章；42 propose_prose/create/deliver → prose_prepared，未交付 | 起稿定位和拒绝保护正常 |
+| 43–45 | 43 未供给 propose_prose，模型重复调用被拒；44 自检实际收到31项、缺6项（E03、E04、E14、E15、E16、E19），另有一处章尾重复需修；45 供给 revise_prose 并成功改 t83 | 同版门控与局改生效；指令接续不充分 |
+| 46–49 | 46 新版自检实发全37项，模型只交13项，缺24项且未报阻塞问题；47 未供给 revise_prose、48 未供给 propose_prose，均 tool_not_offered；49 无新稿 | 非交付错误放行，模型选错当前动作；应用未按已定分阶段描述引导、换版后清空旧判断（ProseReview.record_observation），跨版本复用与逐处旧问题追踪仍缺；不能仅因新稿未报问题而认为已复核旧问题 |
+
+当前 checkpoint：沿[定稿的四段与动态分支](../../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#self-check-wording)，在现 ProseReview 按首次、同版补缺、修订后复核与到限状态生成实际说明和反馈；不放宽同版自检或真实交付门控。沿[§13.5 复用边界](../../../docs/design/notes/2026-12-29-pre-delivery-self-review.md#coverage-reuse)另继续核明确来源的旧判断复用、跨版本问题追踪、长稿覆盖。真正已确认仍适用的局部判断才能复用，不把旧段号、同文或模型未报当确认。用户可见原件及跨会话恢复必须在合批实窗验证；本次不冒签整个 AU11-4。
+
+**请求资源分布（35–49 行，实际 usage）**：15 次响应总延迟 816.823s，首 Token 时间之和 739.124s（90.5%，不等同全程 CPU 耗时）；累计输入 2,187,018 tokens（含重复与 965,664 cached_tokens）、输出 41,065 tokens。单次输入由 118,242 增至 162,513。关题/读章/定位/起稿/自检修订/错误接续及结束分别 96.378 / 122.674 / 134.607 / 217.081 / 172.050 / 74.033s。核长历史、缓存命中变化及实际取材沿 [B95](../B95-long-history-bounded-supply.md) 现有任务，不将一次日志直接外推成缓存根因。
+
+**2027-01-02 工具指令 checkpoint 已实施。** Contract: §12.1/12.5。Invariant: 实际剩余要素、同版已收、修订轮次和交付回执边界不变；未开放的正文操作仍拒绝。Boundary: `ProseReview` 原供给/反馈 owner，不增加协议字段、表或并行状态。Consumer: 主创实际自检工具说明与原自动交付链。Proof: 复用 `authoring_agent_test.exs:5085,7089` 两个既有场景组，直接核真实送入主创的说明、补缺/复核分支及原稿与正式采用不变量，**3 tests/0 failures**，`mix format`、`git diff --check` 通过，现有 dev SQLite Sandbox 回滚，未新建库。Acceptance Driver: 继续按本任务真实 Tauri 合批自然交互，比较原始 HTTP 交换、实际回执和成稿，本轮未启动。Exploration: 本步不物化新作品要素，不新增阅读入口；上一版判断复用、问题逐处核实与长稿覆盖尚未完成。
+
 1. **先跑通一份新章。** 对照[17](first-draft.md#new-prose-instructions)直接写给作者看和第 40 章原样转交。核现行 [AgentTools](../../../apps/novel_application/lib/novel_application/agent_tools.ex#L1388-L1482) 分流，复用真实会话保存与交付交互。先得到可恢复的待交版和一次准备回执。把实际合并稿给同一主创，核实 E01–E37 与逐处问题、收到判断和继续原交付的因果。作者只看到一次实际成稿，待检期间不提前显示交付或触发交付后的 Hook。交完可沿 25B 查同一原件，正式作品仍未改变。
 2. **核五种合并与自修。** 用[18A](append.md#append-prose-review)核旧追加未采用和已采用的两种接法，[18B](local-revision.md#revise-prose-review)核已提交手改、只改选区和题文同稿，[18C](rewrite.md#rewrite-prose-review)核多场空位和整写后只改一句，[18D](formatting.md#format-prose-review)联 [B90](../B90-application-formatting-capability.md#format-tool-delivery) 核预览、实际调整及同版重建。按原件和同一底本还原作者看到的最终效果，对齐自检实际收到的内容。交付前跨工具修正保留同一原范围、交付选择及轮次。核已过上限、只需补漏、补正和稿件回退。
 3. **核读不全、改口和中断。** 随 [B95 §6](../B95-long-history-bounded-supply.md#continuity-recovery) 核待交版缺中页、跨页、断线和重取，必要时查现有读口能否提供绑定同一版的续读。不能借用已交稿或内部试稿身份。对照 23A 回答后只补依据、明确换稿、停止、作者已发送手改、未发送编辑。实际底稿能重获才继续。分别在准备后、自检已收后和提交结果未知时恢复。只续缺的工作，未知不重交。

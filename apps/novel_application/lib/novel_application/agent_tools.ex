@@ -144,18 +144,18 @@ defmodule NovelApplication.AgentTools do
         name: "read_chapter",
         schema_version: "read_chapter/v4",
         description:
-          "读取已有章的底稿和版本，segments 只含正式写入原文。author_attributions 是该页作者明确纠正的有效或已否定归属，独立于正文；回答所指人物时核对作者原话和原文，不能称作者纠正已写入正文。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。修改已交付但尚未入书的原稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。chapter_id 取实际 UUID；按位置才用 chapter_seq；两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
+          "读取已有章的底稿和版本，segments 只含正式写入原文。author_attributions 是该页作者明确纠正的有效或已否定归属，独立于正文；回答所指人物时核对作者原话和原文，不能称作者纠正已写入正文。已有章即使还没有正文，写首场前也要读该章。目录、章设计和前章原文不能代替拟写章底稿。修改已交付但尚未入书的原稿请用 read_delivery。修改或追加正式章，须在作者最新发言后用本工具取底稿，之前读过也要重读。局部修改读到所改部分，追加读到末页，整章替换读全同一版，再按新提供的操作交稿。prose_sections 只列已有正式正文的真实场引用和顺序，多项时用各 scene_ref 提交完整场正文，应用保留场结构；这些是底稿组织，不是要写进正文的标题。章纲如有则标为【大纲】。chapter_design_source 可按需查本章的正式规划。作者询问曾随稿准备的工作设计时可用 working_design_only=true，返回历史交付所依据的设计，不是正式章纲或可修订正文。入口不代表读过设计，规划不代表已经发生。已知准确全书章号就直接传 chapter_seq；目录或检索提供 chapter_source 时直接使用其 arguments，不自行截取或拼接 UUID。chapter_id 只使用已核的真实章节编号，两者同时给出须同一章。segments 按原文顺序供应文字(text)、真实分隔(line_break)、合成场间分隔(scene_separator)。t引用仅文字、b引用为实际分隔，合成场间分隔或未完整供给片段 ref 为空、不可编辑；引用仅同一实际 base_hash 有效。按 next_offset 续读；最后页不代表整章。局部改字不重写分隔，改变范围结构须明确操作。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
             "chapter_id" => %{
               "type" => "string",
-              "description" => "章节 UUID；档案或检索的 source_refs 中 chapter:<uuid> 的 UUID 部分"
+              "description" => "本书真实章节编号；直接使用已提供的 chapter_source.arguments.chapter_id"
             },
             "chapter_seq" => %{
               "type" => "integer",
               "minimum" => 1,
-              "description" => "当前全书章节序号；与 chapter_id 同时提供时必须指向同一真实章节"
+              "description" => "已知准确全书章号时直接使用；与 chapter_id 同时提供时必须指向同一真实章节"
             },
             "offset" => %{"type" => "integer", "minimum" => 0, "description" => "正文分页偏移，默认 0"},
             "formatting" => %{"type" => "boolean", "description" => "仅排版时设 true，返回实际页可选换行边界。"},
@@ -1237,6 +1237,21 @@ defmodule NovelApplication.AgentTools do
     Map.put(content, "chapter_source", source)
   end
 
+  defp with_chapter_source(%{"facet" => facet, "facts" => facts} = content)
+       when facet in ["structure", "chapters"] do
+    # 导航是当前真实对象的读取入口，不改变档案原件或写作目标。
+    facts =
+      Enum.map(facts, fn
+        %{"data" => %{"object_ref" => "chapter:" <> id}} = fact ->
+          Map.put(fact, "chapter_source", MaterialSource.chapter_path(id))
+
+        fact ->
+          fact
+      end)
+
+    Map.put(content, "facts", facts)
+  end
+
   defp with_chapter_source(content), do: content
 
   defp fact_continuation(%{offset: 0}, _), do: :ok
@@ -1343,7 +1358,10 @@ defmodule NovelApplication.AgentTools do
         error_result(call_id, "正文分页坐标无效，请从实际已返回的 next_offset 继续读取。")
 
       _ ->
-        error_result(call_id, "未找到指定章节，请先调用 read_archive(facet: \"chapters\") 确认章节列表。")
+        error_result(
+          call_id,
+          "未找到指定章节。已知准确全书章号可直接传 chapter_seq；否则请查 read_archive(facet: \"chapters\")，使用返回的实际 chapter_source.arguments，不拼接章节编号。"
+        )
     end
   end
 
@@ -1426,6 +1444,7 @@ defmodule NovelApplication.AgentTools do
           Enum.map(hits, fn h ->
             %{
               "ref" => "chapter:#{h.chapter_id}",
+              "chapter_source" => MaterialSource.chapter_path(h.chapter_id),
               "literal_match_count" => h.literal_match_count,
               "position_label" => Map.get(h, :position_label),
               "snippet" => h.snippet
