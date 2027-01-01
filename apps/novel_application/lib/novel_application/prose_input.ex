@@ -1036,7 +1036,7 @@ defmodule NovelApplication.ProseInput do
     variants =
       Enum.flat_map(targets, fn {kind, fields} ->
         if kind == "chapter_seq" do
-          [ordinal_target_schema()]
+          [ordinal_target_schema(purpose)]
         else
           optional =
             if purpose == :prose, do: ProseCreation.optional_target_fields(kind), else: []
@@ -1050,12 +1050,17 @@ defmodule NovelApplication.ProseInput do
 
           case kind do
             "after_chapter" ->
-              [primary, relative_ordinal_schema(kind, ~w(after_chapter_seq), optional)]
+              [primary, relative_ordinal_schema(kind, ~w(after_chapter_seq), optional, purpose)]
 
             "between_chapters" ->
               [
                 primary,
-                relative_ordinal_schema(kind, ~w(after_chapter_seq before_chapter_seq), optional)
+                relative_ordinal_schema(
+                  kind,
+                  ~w(after_chapter_seq before_chapter_seq),
+                  optional,
+                  purpose
+                )
               ]
 
             _ ->
@@ -1067,19 +1072,31 @@ defmodule NovelApplication.ProseInput do
     %{"type" => "object", "anyOf" => variants}
   end
 
-  defp relative_ordinal_schema(kind, numbers, optional) do
+  defp relative_ordinal_schema(kind, numbers, optional, purpose) do
+    titles = if purpose == :position, do: [], else: ["chapter_title"]
+
     properties =
       Map.new(numbers, &{&1, %{"type" => "integer", "minimum" => 1}})
-      |> Map.merge(
-        Map.new(["chapter_title" | optional], &{&1, %{"type" => "string", "minLength" => 1}})
-      )
+      |> Map.merge(Map.new(titles ++ optional, &{&1, %{"type" => "string", "minLength" => 1}}))
       |> Map.put("kind", %{"type" => "string", "enum" => [kind]})
 
-    object(properties, ["kind", "chapter_title" | numbers])
+    object(properties, ["kind" | titles ++ numbers])
   end
 
   @doc "Chapter ordinal is a selector only. The application resolves actual identity."
-  def ordinal_target_schema do
+  def ordinal_target_schema(purpose \\ :prose)
+
+  def ordinal_target_schema(:position) do
+    object(
+      %{
+        "kind" => %{"type" => "string", "enum" => ["chapter_seq"]},
+        "chapter_seq" => %{"type" => "integer", "minimum" => 1}
+      },
+      ~w(kind chapter_seq)
+    )
+  end
+
+  def ordinal_target_schema(_) do
     object(
       %{
         "kind" => %{"type" => "string", "enum" => ["chapter_seq"]},

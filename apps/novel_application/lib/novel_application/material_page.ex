@@ -24,13 +24,25 @@ defmodule NovelApplication.MaterialPage do
     "page:" <> version({tool, run[:work_id], run[:session_id], selector, version, offset})
   end
 
+  @doc "续页同时约束原件版本与实际查询顺序，其他读口不新增版本概念。"
+  def continuation_version(%{call_id: call_id, versions: versions} = obs) do
+    source = Map.get(versions, "observation:" <> call_id)
+
+    case get_in(obs, [:coverage, "order_version"]) do
+      order when is_binary(order) and is_binary(source) -> version({source, order})
+      _ -> source
+    end
+  end
+
+  def continuation_version(_), do: nil
+
   def attach_cursor(
-        %{next_offset: offset, call_id: call_id, content: content} = obs,
+        %{next_offset: offset, content: content} = obs,
         %RequestIR{supply: %{}} = request,
         selector
       )
       when is_integer(offset) do
-    case Map.get(obs.versions, "observation:" <> call_id) do
+    case continuation_version(obs) do
       version when is_binary(version) ->
         cursor = cursor_ref(request, content["tool"], selector, version, offset)
         %{obs | content: Map.merge(content, %{"selector" => selector, "next_cursor" => cursor})}
@@ -45,7 +57,7 @@ defmodule NovelApplication.MaterialPage do
   def continuations(request, tool) do
     for obs <- cursor_observations(request, tool),
         %{"selector" => selector, "next_cursor" => cursor} <- [obs.content],
-        revision = Observation.source_version(obs),
+        revision = continuation_version(obs),
         cursor == cursor_ref(request, tool, selector, revision, obs.next_offset),
         into: %{},
         do: {cursor, {selector, obs.next_offset, revision}}

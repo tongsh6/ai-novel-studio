@@ -55,7 +55,7 @@ export const COMMON = {
   dismissNotice: "关闭提示",
   untitledWork: "未命名作品",
   fullBookScope: "全书",
-  positionedTitle: (position: string | null | undefined, title: string) =>
+  positionedTitle: (position: string | null | undefined, title: string | null) =>
     [position, title].filter(Boolean).join(" "),
 } as const;
 

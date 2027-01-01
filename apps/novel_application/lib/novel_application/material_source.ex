@@ -105,7 +105,14 @@ defmodule NovelApplication.MaterialSource do
       }),
       do: {:story_time, dependencies}
 
-  def key(%{content: %{"tool" => "search_prose"}}), do: :prose_search
+  def key(%{content: %{"tool" => "search_prose"} = content}),
+    do:
+      {:prose_search,
+       Map.take(
+         content["selector"] || content,
+         ~w(query limit volume_ref from_chapter_seq to_chapter_seq)
+       )}
+
   def key(_), do: nil
 
   @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
@@ -201,7 +208,12 @@ defmodule NovelApplication.MaterialSource do
   def version(work_id, {:story_time, dependencies}),
     do: StoryTimeTool.source_version(work_id, dependencies, &version/2)
 
-  def version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
+  def version(work_id, {:prose_search, selector}),
+    do:
+      ProseSearchRepo.source_version(
+        work_id,
+        Map.take(selector, ~w(volume_ref from_chapter_seq to_chapter_seq))
+      )
 
   @doc "版本变化提示来自实际观察。已有同源新版时，不再引导重复查询。"
   def changes(messages, work, resolve) do
@@ -355,7 +367,7 @@ defmodule NovelApplication.MaterialSource do
   defp reread({:prose_candidate, ref}, _),
     do: [path("read_delivery", %{"artifact_ref" => ref})]
 
-  defp reread(:prose_search, %{"query" => query}), do: [path("search_prose", %{"query" => query})]
+  defp reread({:prose_search, selector}, _), do: [path("search_prose", selector)]
   defp reread({:story_time, deps}, _), do: Enum.flat_map(deps, &dependency/1)
   defp reread(_, _), do: []
   defp dependency("chapter:" <> id), do: reread({:chapter, id}, %{})

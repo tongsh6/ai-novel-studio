@@ -259,6 +259,49 @@ defmodule NovelApplication.WorkArchiveServiceTest do
              MapSet.new([first, second])
 
     refute Map.has_key?(next_page.content, "next_cursor")
+    scoped_args = %{"query" => "读信", "limit" => 1, "from_chapter_seq" => 1, "to_chapter_seq" => 2}
+    scoped = AgentTools.execute("search_prose", scoped_args, "scoped-search", context).observation
+    assert scoped.status == "partial"
+    assert scoped.content["selector"] == scoped_args
+    # Scope/version and query ordering are independent. Even an unchanged source
+    # cannot reuse a cursor when the FTS result order has changed.
+    changed_order = put_in(scoped, [:coverage, "order_version"], "other-order")
+
+    assert NovelApplication.MaterialPage.continuation_version(scoped) !=
+             NovelApplication.MaterialPage.continuation_version(changed_order)
+
+    scoped_request = %{
+      context.actual_request
+      | messages: [
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.Observation.block(scoped.call_id, scoped)
+          ])
+        ]
+    }
+
+    scoped_next =
+      AgentTools.execute(
+        "search_prose",
+        %{"cursor" => scoped.content["next_cursor"]},
+        "scoped-next",
+        %{context | actual_request: scoped_request}
+      ).observation
+
+    assert scoped_next.status == "ok"
+    assert scoped_next.content["selector"] == scoped_args
+
+    assert MapSet.new(scoped.source_refs ++ scoped_next.source_refs, & &1.ref) ==
+             MapSet.new([first, second])
+
+    bad_scope =
+      AgentTools.execute(
+        "search_prose",
+        Map.put(scoped_args, "volume_ref", "volume:" <> volume),
+        "mixed-scope",
+        context
+      ).observation
+
+    refute bad_scope.status in ["ok", "partial"]
 
     assert AgentTools.execute("read_chapter", %{"cursor" => cursor}, "wrong-read", next_context).observation.content[
              "error_code"

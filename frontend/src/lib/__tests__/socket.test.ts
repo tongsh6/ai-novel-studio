@@ -834,6 +834,13 @@ describe("创作控制的作者反馈", () => {
       goal: { text: "写新章", version: 1, target: prospective },
     });
     expect(currentCreationTarget(prospectiveState, "w1", "s1")).toEqual(prospective);
+    const untitled = { ...prospective, title: null };
+    const positionOnly = AgentRunStateSchema.parse({
+      ...state,
+      goal: { text: "写新章", version: 1, target: untitled },
+    });
+    expect(currentCreationTarget(positionOnly, "w1", "s1")).toEqual(untitled);
+
     expect(
       WORKBENCH.creationPositionHint(prospectiveState.goal.target?.relative_position),
     ).toBeNull();

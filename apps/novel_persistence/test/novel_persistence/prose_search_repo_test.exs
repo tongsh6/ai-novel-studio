@@ -131,6 +131,38 @@ defmodule NovelPersistence.ProseSearchRepoTest do
                ProseSearchRepo.search(work_id, "资料", limit: 2, offset: 2)
 
       refute next_hit.chapter_id in Enum.map(hits, & &1.chapter_id)
+      scope = %{"from_chapter_seq" => 2, "to_chapter_seq" => 3}
+
+      assert {:ok, %{hits: scoped, more_chapters: false, source_version: version}} =
+               ProseSearchRepo.search(work_id, "资料", scope: scope)
+
+      assert Enum.sort(Enum.map(scoped, & &1.chapter_seq)) == [2, 3]
+      assert {:ok, ^version} = ProseSearchRepo.source_version(work_id, scope)
+
+      assert {:ok, %{hits: [match], order_version: order, more_chapters: true}} =
+               ProseSearchRepo.search(work_id, "资料。", scope: scope, limit: 1)
+
+      assert {:ok, %{hits: [remaining], order_version: ^order, more_chapters: false}} =
+               ProseSearchRepo.search(work_id, "资料。", scope: scope, limit: 1, offset: 1)
+
+      assert Enum.sort([match.chapter_seq, remaining.chapter_seq]) == [2, 3]
+
+      assert {:ok, %{hits: volume_hits}} =
+               ProseSearchRepo.search(work_id, "资料",
+                 scope: %{"volume_ref" => "volume:" <> volume_id}
+               )
+
+      assert length(volume_hits) == 3
+
+      assert {:error, :invalid_search_scope} =
+               ProseSearchRepo.search(work_id, "资料",
+                 scope: Map.put(scope, "volume_ref", "volume:" <> volume_id)
+               )
+
+      assert {:error, :invalid_search_scope} =
+               ProseSearchRepo.search(work_id, "资料",
+                 scope: %{"from_chapter_seq" => 2, "to_chapter_seq" => 4}
+               )
 
       assert {:ok, %{hits: [], more_chapters: false}} =
                ProseSearchRepo.search(work_id, "资料", limit: 2, offset: 3)

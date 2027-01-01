@@ -460,6 +460,11 @@ defmodule NovelDomain.StructureProposal do
 
   # Local bindings and actual owner path are independent of derived numbering.
   # Order-changing operations additionally bind only the affected owner lists.
+  @doc "The same dependency basis used by a real reserve, without allocating an object."
+  def position_basis(state, owner, position) do
+    {:ok, basis(state, [{:reserve, nil, owner, position!(position, %{})}])}
+  end
+
   defp basis(state, ops) do
     ops
     |> Enum.flat_map(&dependencies(state, &1))

@@ -146,7 +146,9 @@ export function WorkbenchTopBar({
               {WORKBENCH.creationTargetLabel(creationTarget.position_label)}
               {creationTarget.stale ? "（需重新定位）" : ""}
             </span>
-            <span className={styles.coordinateTitle}>{creationTarget.title}</span>
+            {creationTarget.title && (
+              <span className={styles.coordinateTitle}>{creationTarget.title}</span>
+            )}
           </div>
         ) : (
           <span className={styles.coordinate}>{COMMON.fullBookScope}</span>

@@ -316,12 +316,16 @@ defmodule NovelApplication.StructureToolTest do
     assert {:ok, position} =
              NovelApplication.ProseCreationTool.select_position_snapshot(
                state,
-               target,
+               Map.drop(target, ~w(chapter_title volume_title)),
                actual,
                "next-position"
              )
 
     assert position["position_label"] == "第27章"
+    assert position["title"] == nil
+
+    assert position["structure_signature"] ==
+             NovelApplication.ProseCreationTool.structure_signature(payload["structure"])
 
     assert position["chapter_target"] ==
              NovelDomain.ProseCreation.chapter_target_identity(payload["chapter_target"])
@@ -329,7 +333,7 @@ defmodule NovelApplication.StructureToolTest do
     selection_args = %{
       "facet" => "chapters",
       "for_operation" => "propose_prose",
-      "chapter_target" => target
+      "chapter_target" => Map.drop(target, ~w(chapter_title volume_title))
     }
 
     observed =
@@ -352,7 +356,7 @@ defmodule NovelApplication.StructureToolTest do
               "read_archive",
               selection_args,
               "next-position",
-              "read_archive/v17"
+              "read_archive/v18"
             )
           ]),
           RequestIR.message(:tool, :tool_result, [observed])
@@ -1089,7 +1093,7 @@ defmodule NovelApplication.StructureToolTest do
     assert Enum.count(AgentTools.specs(), &(&1.name == "propose_structure")) == 1
 
     assert %{
-             schema_version: "read_archive/v17",
+             schema_version: "read_archive/v18",
              input_schema: %{"properties" => %{"facet" => %{"enum" => facets}}}
            } =
              Enum.find(AgentTools.specs(), &(&1.name == "read_archive"))

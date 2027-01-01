@@ -1823,6 +1823,16 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert observation.content["working_design"]["artifact_ref"] ==
              "artifact:" <> pending["artifact_id"]
 
+    %{observation: mixed} =
+      NovelApplication.AgentTools.execute(
+        "read_chapter",
+        %{"chapter_id" => chapter_id, "working_design_only" => true, "formatting" => true},
+        "mixed-view",
+        %{work_id: work.id}
+      )
+
+    refute mixed.status == "ok"
+
     assert observation.content["working_design"]["design"]["design"] == design
     refute Map.has_key?(observation.content, "base_hash")
   end

@@ -342,7 +342,7 @@ export const AgentRunStateSchema = z.object({
     target: z
       .object({
         position_label: z.string(),
-        title: z.string(),
+        title: z.string().nullable(),
         goal_version: z.number().int().positive(),
         stale: z.boolean().optional(),
         relative_position: z

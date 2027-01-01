@@ -39,6 +39,7 @@ defmodule NovelPersistence.ProseSearchRepo do
           hits: [hit()],
           more_chapters: boolean(),
           source_version: String.t(),
+          order_version: String.t(),
           next_offset: non_neg_integer() | nil
         }
   @spec search(String.t(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
@@ -54,7 +55,14 @@ defmodule NovelPersistence.ProseSearchRepo do
       # One database snapshot for the source, derived index and result. The
       # qualification mode must not write even the rebuildable search index.
       Repo.transaction(fn ->
-        search_snapshot(work_uuid, query, limit, offset, Keyword.get(opts, :qualification, false))
+        search_snapshot(
+          work_uuid,
+          query,
+          limit,
+          offset,
+          Keyword.get(opts, :scope, %{}),
+          Keyword.get(opts, :qualification, false)
+        )
       end)
     end
   end
@@ -123,35 +131,73 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   defp literal_positions(body, term), do: :binary.matches(body, term)
 
-  defp search_snapshot(work_uuid, query, limit, offset, qualification?) do
-    rows = chapter_rows(work_uuid)
-    fingerprint = fingerprint(rows)
-
-    with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
-         {:ok, hits} <- indexed_search(work_uuid, query, limit + 1, offset) do
+  defp search_snapshot(work_uuid, query, limit, offset, scope, qualification?) do
+    with {:ok, %{chapters: chapters, toc: toc}} <- ReadingProjectionRepo.snapshot(work_uuid),
+         {:ok, ids} <- scope_ids(toc, scope),
+         rows = projection_rows(chapters),
+         scoped = scope_rows(rows, ids),
+         :ok <- ensure_fresh(work_uuid, rows, fingerprint(rows), qualification?),
+         {:ok, ordered} <- ordered_hits(work_uuid, query, ids),
+         page_ids = Enum.slice(ordered, offset, limit),
+         {:ok, hits} <- indexed_search(work_uuid, query, page_ids) do
       sources =
-        Map.new(rows, fn {id, _title, position, body, version} ->
+        Map.new(scoped, fn {id, _title, position, body, version} ->
           {id, {position, body, version}}
         end)
 
-      selected = Enum.take(hits, limit)
+      more? = offset + length(page_ids) < length(ordered)
 
       %{
-        hits: Enum.map(selected, &with_navigation(&1, sources, query)),
-        more_chapters: length(hits) > length(selected),
-        next_offset: if(length(hits) > length(selected), do: offset + length(selected)),
-        source_version: fingerprint
+        hits: Enum.map(hits, &with_navigation(&1, sources, query)),
+        more_chapters: more?,
+        next_offset: if(more?, do: offset + length(page_ids)),
+        source_version: fingerprint(scoped),
+        order_version: fingerprint(ordered)
       }
     else
       {:error, reason} -> Repo.rollback(reason)
     end
   end
 
-  @doc "正文检索的权威来源版本；包含零命中的情况，不读取或刷新派生索引。"
-  def source_version(work_id) do
+  @doc "正文检索的权威范围版本；包含零命中的情况，不读取或刷新派生索引。"
+  def source_version(work_id, scope \\ %{}) do
     with {:ok, work_uuid} <- cast_work_id(work_id),
-         {:ok, %{chapters: chapters}} <- ReadingProjectionRepo.snapshot(work_uuid),
-         do: {:ok, chapters |> projection_rows() |> fingerprint()}
+         {:ok, %{chapters: chapters, toc: toc}} <- ReadingProjectionRepo.snapshot(work_uuid),
+         {:ok, ids} <- scope_ids(toc, scope),
+         do: {:ok, chapters |> projection_rows() |> scope_rows(ids) |> fingerprint()}
+  end
+
+  defp scope_ids(_, scope) when scope == %{}, do: {:ok, nil}
+
+  defp scope_ids(toc, %{"volume_ref" => "volume:" <> id} = scope) when map_size(scope) == 1 do
+    case Enum.find(toc.volumes, &(&1.id == id and &1.children_known)) do
+      nil -> {:error, :invalid_search_scope}
+      volume -> {:ok, Enum.flat_map(volume.chapters, &List.wrap(&1.id))}
+    end
+  end
+
+  defp scope_ids(toc, %{"from_chapter_seq" => first, "to_chapter_seq" => last} = scope)
+       when map_size(scope) == 2 and is_integer(first) and is_integer(last) and first > 0 and
+              last >= first do
+    positions =
+      for volume <- toc.volumes,
+          chapter <- volume.chapters,
+          chapter.chapter_seq_complete and chapter.seq >= first and chapter.seq <= last,
+          do: chapter
+
+    if last <= toc.known_chapter_positions and
+         Enum.map(positions, & &1.seq) == Enum.to_list(first..last),
+       do: {:ok, Enum.flat_map(positions, &List.wrap(&1.id))},
+       else: {:error, :invalid_search_scope}
+  end
+
+  defp scope_ids(_, _), do: {:error, :invalid_search_scope}
+
+  defp scope_rows(rows, nil), do: rows
+
+  defp scope_rows(rows, ids) do
+    selected = MapSet.new(ids)
+    Enum.filter(rows, &MapSet.member?(selected, elem(&1, 0)))
   end
 
   defp cast_work_id(work_id) when is_binary(work_id) do
@@ -214,21 +260,63 @@ defmodule NovelPersistence.ProseSearchRepo do
     :ok
   end
 
-  defp indexed_search(work_uuid, query, limit, offset) do
+  # Capture the actual ordered IDs before slicing. BM25 statistics include the
+  # global FTS corpus, so a different work may change ordering without changing
+  # this work's source fingerprint. The cursor binds both independently.
+  defp ordered_hits(work_uuid, query, ids) do
+    {where, parameters, order} = search_condition(work_uuid, query, ids)
+
+    %{rows: rows} =
+      Repo.query!(
+        "SELECT chapter_id FROM prose_search_index " <> where <> " ORDER BY " <> order,
+        parameters
+      )
+
+    {:ok, Enum.map(rows, &hd/1)}
+  end
+
+  defp indexed_search(_, _, []), do: {:ok, []}
+
+  defp indexed_search(work_uuid, query, ids) do
+    {where, parameters, order} = search_condition(work_uuid, query, ids)
+
     if String.length(query) >= 3 do
-      match_search(work_uuid, query, limit, offset)
+      %{rows: rows} =
+        Repo.query!(
+          "SELECT chapter_id, chapter_title, snippet(prose_search_index, 3, '「', '」', '…', ?) FROM prose_search_index " <>
+            where <> " ORDER BY " <> order,
+          [@snippet_tokens | parameters]
+        )
+
+      {:ok, Enum.map(rows, fn [id, title, snippet] -> hit(id, title, snippet) end)}
     else
-      like_search(work_uuid, query, limit, offset)
+      %{rows: rows} =
+        Repo.query!(
+          "SELECT chapter_id, chapter_title, content FROM prose_search_index " <>
+            where <> " ORDER BY " <> order,
+          parameters
+        )
+
+      {:ok,
+       Enum.map(rows, fn [id, title, content] -> hit(id, title, excerpt(content, query)) end)}
     end
   end
 
-  # Search consumes exactly the same reachable chapter materials as reading.
-  # Detached scenes/chapters and empty positions cannot enter the FTS index.
-  defp chapter_rows(work_uuid) do
-    case ReadingProjectionRepo.snapshot(work_uuid) do
-      {:ok, %{chapters: chapters}} -> projection_rows(chapters)
-      {:error, reason} -> Repo.rollback(reason)
-    end
+  defp search_condition(work_uuid, query, ids) do
+    {where, params, order} =
+      if String.length(query) >= 3 do
+        {"WHERE work_id = ? AND prose_search_index MATCH ?", [work_uuid, fts_phrase(query)],
+         "rank, chapter_id"}
+      else
+        pattern = "%" <> String.replace(query, ~r/[%_\\]/, fn c -> "\\" <> c end) <> "%"
+        {"WHERE work_id = ? AND content LIKE ? ESCAPE '\\'", [work_uuid, pattern], "chapter_id"}
+      end
+
+    if is_nil(ids),
+      do: {where, params, order},
+      else:
+        {where <> " AND chapter_id IN (SELECT value FROM json_each(?))",
+         params ++ [Jason.encode!(ids)], order}
   end
 
   @doc "Derive index rows and actual source versions from canonical reading materials."
@@ -305,30 +393,6 @@ defmodule NovelPersistence.ProseSearchRepo do
   defp continuation_byte?(_body, _offset), do: false
 
   # ── 查询整形 ──
-
-  defp match_search(work_uuid, query, limit, offset) do
-    %{rows: rows} =
-      Repo.query!(
-        "SELECT chapter_id, chapter_title, snippet(prose_search_index, 3, '「', '」', '…', ?) " <>
-          "FROM prose_search_index WHERE work_id = ? AND prose_search_index MATCH ? ORDER BY rank, chapter_id LIMIT ? OFFSET ?",
-        [@snippet_tokens, work_uuid, fts_phrase(query), limit, offset]
-      )
-
-    {:ok, Enum.map(rows, fn [id, title, snippet] -> hit(id, title, snippet) end)}
-  end
-
-  defp like_search(work_uuid, query, limit, offset) do
-    pattern = "%" <> String.replace(query, ~r/[%_\\]/, fn c -> "\\" <> c end) <> "%"
-
-    %{rows: rows} =
-      Repo.query!(
-        "SELECT chapter_id, chapter_title, content FROM prose_search_index " <>
-          "WHERE work_id = ? AND content LIKE ? ESCAPE '\\' ORDER BY chapter_id LIMIT ? OFFSET ?",
-        [work_uuid, pattern, limit, offset]
-      )
-
-    {:ok, Enum.map(rows, fn [id, title, content] -> hit(id, title, excerpt(content, query)) end)}
-  end
 
   # FTS5 查询语法转短语（引号内双引号转义）：trigram 下短语=子串匹配，
   # 同时中和用户输入里的 FTS 运算符。

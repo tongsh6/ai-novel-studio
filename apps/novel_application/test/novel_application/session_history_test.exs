@@ -823,7 +823,7 @@ defmodule NovelApplication.SessionHistoryTest do
         {:character_read, "read_character_profile", %{"character_ref" => "character:person"}} ->
           {:ok, "v2"}
 
-        :prose_search ->
+        {:prose_search, %{"query" => "某人"}} ->
           {:ok, "index-v2"}
 
         other ->
@@ -853,7 +853,7 @@ defmodule NovelApplication.SessionHistoryTest do
                     {:character_read, "read_character_profile",
                      %{"character_ref" => "character:person"}}}
 
-    assert_receive {:resolve, :prose_search}
+    assert_receive {:resolve, {:prose_search, %{"query" => "某人"}}}
     refute_receive {:resolve, _}, 0
     assert_receive {:commit, ^tail, qualifier}
     assert qualifier.canonical_ref.sequence == tail + 1

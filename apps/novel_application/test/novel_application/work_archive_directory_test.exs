@@ -177,6 +177,7 @@ defmodule NovelApplication.WorkArchiveDirectoryTest do
     assert observation.content["creation_target"]["goal_version"] == 1
     assert observation.content["creation_target"]["goal_source_ref"] == "author_input:t"
     assert observation.content["creation_target"]["position_label"] == "第3章"
+    assert observation.content["creation_target"]["title"] == nil
 
     assert {:ok, ordinary} =
              AgentTools.archive_observation(

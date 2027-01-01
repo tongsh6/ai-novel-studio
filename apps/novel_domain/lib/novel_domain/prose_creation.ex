@@ -20,6 +20,13 @@ defmodule NovelDomain.ProseCreation do
     ]
   end
 
+  @doc "Pure position lookup has no proposed titles."
+  def position_fields do
+    target_fields()
+    |> Enum.reject(&(elem(&1, 0) in ~w(empty_chapter existing_scene reserved_chapter)))
+    |> Enum.map(fn {kind, fields} -> {kind, fields -- ~w(chapter_title volume_title)} end)
+  end
+
   @doc "A working chapter design addresses the chapter, not its storage scene."
   def chapter_target_fields do
     [
@@ -211,30 +218,6 @@ defmodule NovelDomain.ProseCreation do
     end
   end
 
-  defp placement(%{"kind" => "opening"} = t, state, []) do
-    if state.slots == [] and state.volumes == [] and state.chapters == [] and state.scenes == [],
-      do: new_volume(t, state.work_id, %{"kind" => "first"}),
-      else: {:error, :work_not_empty}
-  end
-
-  defp placement(%{"kind" => "opening"}, _, _), do: {:error, :work_not_empty}
-
-  defp placement(%{"kind" => "after_volume", "after_volume_ref" => ref} = t, state, volumes) do
-    with %{object_ref: {:volume, _} = object} = last <- List.last(volumes),
-         true <- StructureProposal.wire(object) == ref do
-      new_volume(t, state.work_id, after_slot(last))
-    else
-      _ -> {:error, :volume_position_changed}
-    end
-  end
-
-  defp placement(%{"kind" => "empty_volume", "volume_ref" => ref} = t, _, volumes) do
-    case Enum.find(volumes, &(StructureProposal.wire(&1.object_ref) == ref)) do
-      %{children: []} -> new_chapter(t, [], ref, %{"kind" => "first"})
-      _ -> {:error, :volume_position_changed}
-    end
-  end
-
   defp placement(%{"kind" => "reserved_chapter"} = t, _, _), do: fill_chapter(t)
 
   defp placement(%{"kind" => "chapter_slot", "slot_ref" => ref} = t, _, volumes) do
@@ -244,14 +227,13 @@ defmodule NovelDomain.ProseCreation do
     end
   end
 
-  defp placement(%{"after_chapter_ref" => ref} = t, _, volumes) do
-    with %{owner_ref: owner} = left <- by_ref(chapters(volumes), ref),
-         volume <- Enum.find(volumes, &(&1.object_ref == owner)),
-         [^left | rest] <- Enum.drop_while(volume.children, &(&1 != left)),
-         true <- right_boundary?(rest, t["before_chapter_ref"]) do
-      new_chapter(t, [], StructureProposal.wire(owner), after_slot(left))
-    else
-      _ -> {:error, :chapter_position_changed}
+  defp placement(%{"kind" => kind} = t, state, volumes)
+       when kind in ~w(opening after_volume empty_volume after_chapter between_chapters) do
+    with {:ok, {owner, position, _, _}} <- locate(t, state, volumes) do
+      case owner do
+        {:work, id} -> new_volume(t, id, position)
+        {:volume, _} -> new_chapter(t, [], StructureProposal.wire(owner), position)
+      end
     end
   end
 
@@ -275,6 +257,64 @@ defmodule NovelDomain.ProseCreation do
   end
 
   defp chapters(volumes), do: Enum.flat_map(volumes, &(&1.children || []))
+  @doc "Resolve a prospective chapter coordinate without allocating or naming any object."
+  def prospective_position(state, target) do
+    with {:ok, directory} <- WorkStructure.slot_directory(state),
+         {:ok, {owner, position, global_seq, local_seq}} <-
+           locate(target, state, directory.volumes),
+         {:ok, basis} <- StructureProposal.position_basis(state, owner, position) do
+      {:ok, %{chapter_seq: global_seq, local_seq: local_seq, basis: basis}}
+    end
+  end
+
+  defp locate(%{"kind" => "opening"}, state, []) do
+    if state.slots == [] and state.volumes == [] and state.chapters == [] and state.scenes == [],
+      do: {:ok, {{:work, state.work_id}, %{"kind" => "first"}, 1, 1}},
+      else: {:error, :work_not_empty}
+  end
+
+  defp locate(%{"kind" => "opening"}, _, _), do: {:error, :work_not_empty}
+
+  defp locate(%{"kind" => "after_volume", "after_volume_ref" => ref}, state, volumes) do
+    with %{object_ref: {:volume, _} = object} = last <- List.last(volumes),
+         true <- StructureProposal.wire(object) == ref do
+      {:ok, {{:work, state.work_id}, after_slot(last), next_global(volumes), 1}}
+    else
+      _ -> {:error, :volume_position_changed}
+    end
+  end
+
+  defp locate(%{"kind" => "empty_volume", "volume_ref" => ref}, _, volumes) do
+    {prior, rest} = Enum.split_while(volumes, &(StructureProposal.wire(&1.object_ref) != ref))
+
+    case rest do
+      [%{object_ref: owner, children: []} | _] ->
+        {:ok, {owner, %{"kind" => "first"}, next_global(prior), 1}}
+
+      _ ->
+        {:error, :volume_position_changed}
+    end
+  end
+
+  defp locate(%{"after_chapter_ref" => ref} = t, _, volumes) do
+    with %{owner_ref: owner} = left <- by_ref(chapters(volumes), ref),
+         volume <- Enum.find(volumes, &(&1.object_ref == owner)),
+         [^left | rest] <- Enum.drop_while(volume.children, &(&1 != left)),
+         true <- right_boundary?(rest, t["before_chapter_ref"]) do
+      seq = if left.chapter_seq_complete, do: left.chapter_seq + 1
+      {:ok, {owner, after_slot(left), seq, left.seq + 1}}
+    else
+      _ -> {:error, :chapter_position_changed}
+    end
+  end
+
+  defp locate(_, _, _), do: {:error, :invalid_creation_target}
+
+  defp next_global(volumes) do
+    if Enum.all?(volumes, &is_list(&1.children)),
+      do: length(chapters(volumes)) + 1
+  end
+
   defp by_ref(items, ref), do: Enum.find(items, &(StructureProposal.wire(&1.object_ref) == ref))
   defp right_boundary?([], nil), do: true
 

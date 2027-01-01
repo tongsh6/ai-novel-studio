@@ -114,7 +114,7 @@ defmodule NovelApplication.ProseCreationTool do
          "goal_version" => goal["version"],
          "goal_source_ref" => goal["source_ref"],
          "position_label" => position["position_label"],
-         "title" => position["title"],
+         "title" => if(position["object_ref"], do: position["title"]),
          "basis" => Map.put(position["position_basis"], "expected_chapter_seq", expected)
        }}
     else
@@ -154,18 +154,10 @@ defmodule NovelApplication.ProseCreationTool do
   def select_position_snapshot(_, _, _, _), do: {:error, :invalid_creation_target}
 
   defp prospective_selection(state, original, target, goal, call_id) do
-    with {:ok, input} <- ProseCreation.creation_input(state, %{"target" => target}),
-         {:ok, plan} <- StructureProposal.prepare(state, input["structure"]),
-         {:ok, {:chapter, id}} <- ProseCreation.resolve(input["chapter_ref"], plan.local_refs),
-         {:ok, directory} <- NovelDomain.WorkStructure.slot_directory(plan.next),
-         %{} = chapter <-
-           Enum.find(
-             Enum.flat_map(directory.volumes, &(&1.children || [])),
-             &(&1.object_ref == {:chapter, id})
-           ) do
+    with {:ok, position} <- ProseCreation.prospective_position(state, target) do
       seq = ProseCreation.expected_chapter_seq(original)
 
-      if is_integer(seq) and (not chapter.chapter_seq_complete or chapter.chapter_seq != seq) do
+      if is_integer(seq) and position.chapter_seq != seq do
         {:error, :chapter_position_changed}
       else
         {:ok,
@@ -174,19 +166,16 @@ defmodule NovelApplication.ProseCreationTool do
            "goal_version" => goal["version"],
            "goal_source_ref" => goal["source_ref"],
            "position_label" =>
-             if(chapter.chapter_seq_complete,
-               do: "第#{chapter.chapter_seq}章",
-               else: "卷内第#{chapter.seq}章"
+             if(position.chapter_seq,
+               do: "第#{position.chapter_seq}章",
+               else: "卷内第#{position.local_seq}章"
              ),
-           "title" => chapter.title,
+           "title" => original["chapter_title"],
            "chapter_target" => ProseCreation.chapter_target_identity(target),
-           "structure_signature" => structure_signature(plan.payload),
+           "structure_signature" => structure_signature(%{"basis" => position.basis}),
            "expected_chapter_seq" => seq
          }}
       end
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_creation_target}
     end
   end
 
