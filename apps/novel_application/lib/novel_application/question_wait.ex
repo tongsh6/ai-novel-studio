@@ -276,7 +276,8 @@ defmodule NovelApplication.QuestionWait do
           "skipped" => Map.get(state, :skipped_questions, %{}),
           "preview_only" => state.preview_only == true,
           "answer_refs" => state.answer_refs,
-          "saved_answers" => state.saved_answers
+          "saved_answers" => state.saved_answers,
+          "presented" => state |> Map.get(:presented_questions, MapSet.new()) |> MapSet.to_list()
         }
       end
     end
@@ -306,7 +307,12 @@ defmodule NovelApplication.QuestionWait do
         })
       end)
 
-    {waiting, renewed}
+    presented =
+      for ref <- Map.get(saved, "presented", []),
+          Map.has_key?(identities, ref),
+          do: Map.fetch!(identities, ref)
+
+    {waiting, renewed, presented}
   end
 
   def offer(nil), do: nil

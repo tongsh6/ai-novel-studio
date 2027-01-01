@@ -34,7 +34,9 @@
 
 <a id="resolve-question-review"></a>
 
-#### AU11-4 · 24 处理已有未决问题（2026-12-28 作者按方案 C 整体定稿，未实施）
+#### AU11-4 · 24 处理已有未决问题（2026-12-28 作者按方案 C 整体定稿；2026-12-31 方案 C 主体实施）
+
+**2026-12-31 24 实施 checkpoint。** `resolve_author_question/v3` 已实现（`NovelApplication.QuestionAnswers`、`SessionHistory.supply_resolution`、`AuthoringAgent.settle_questions`）：应用绑定唯一已提交主输入（输入移除 `author_input_ref`，按 `supplement` 核实来源、运行、目标版本与提交身份）；说明按契约四段并改条件式拼入；结果按题分派——普通题 `answered`/`obsolete`（必填 reason）/`agent_decided`（必填 arrangement），附稿普通题只 `answered`/`obsolete`，正式确认题 `discuss_only`/`withdraw_confirmation`（必填 reason，原 discuss/obsolete 退役）；同批按题去重（重复或冲突整批 `invalid_question_resolution`），每题按合法结果校验必填与多余字段，保存答案时最多处理一道且不得清空最后等待；`summary` 逐题说明并给出剩余题，回执含 `resolved`、`remaining`、`source_refs` 与 `production_write_performed: false`。普通题候选现含 23A 附稿普通题（仍排除暂缓重提 `later_ref` 题）。未展示普通题的选项修正一并落地：应用在暂停、跳过与答题推进等实际呈现当前题的时刻记录 `presented_questions`（随等待快照保存，恢复重发时按新引用映射），从未展示且有选项的普通题才开放 `option_changes`（`effect` 只改影响说明、`replace_with` 原位换新答案并给新选项引用；已展示的题只能沿 23A 完整换题，执行时再核一次）。修正直接更新原题选项并重建选项动作，经 `question_resolutions` 事务更新已交付回执的 `author_question.options` 与 `available_actions`；该题仍等待、不计入 `resolved`，回执 `option_changes` 与摘要逐项说明。题目候选数据按实际展示状态标注「当前展示／已展示／已展示后跳过／未展示」，附稿题加「附稿仅讨论」。未实施：按已核委托移除 `agent_decided` 的资格收窄、已办题目的重复请求回查与对应上下文提示；真实模型与桌面实窗。
 
 **已核事实。** 对照 [24 指令与条件反馈](../../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#resolve-author-question)和[生产、样本、方案及拟发原文](../../../docs/design/notes/2026-12-28-author-collaboration-tools.md#resolution-examples)。基线 `e24314b7`。百章 2,775 条请求中 14 次供给均为单稿正式确认分支，三次调用皆关题成功、没有正式写入。第 63、64 章明确改稿后模型选 discuss，后继仅六项查阅，交稿均被拒。第 24 章用 obsolete 后仍交出独立稿。普通题未展示选项调整尚待实现。不能用闭题回执或历史个案证明新方案有效。
 

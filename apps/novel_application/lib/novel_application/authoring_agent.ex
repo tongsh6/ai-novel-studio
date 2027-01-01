@@ -63,6 +63,7 @@ defmodule NovelApplication.AuthoringAgent do
     :operation_result,
     saved_answers: [],
     skipped_questions: %{},
+    presented_questions: MapSet.new(),
     answer_refs: [],
     goal_version: 1,
     open_questions: [],
@@ -471,8 +472,18 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
+  # “已展示”按桌面实际呈现的当前题记录：只有当时可见的当前题才算给作者看过。
+  defp mark_presented(%{presented_questions: presented} = state) do
+    case QuestionAnswers.visible(state) do
+      [%{"question_ref" => ref} | _] -> %{state | presented_questions: MapSet.put(presented, ref)}
+      _ -> state
+    end
+  end
+
   # 进度只写到等待快照，历史回查、临时查证和后继模型均看不到未交的答案。
   defp save_progress(state, next) do
+    next = mark_presented(next)
+
     case persist_facts(next, [], [{:check_questions, next.open_questions}], wait_reason(next)) do
       {:ok, _} ->
         broadcast(state.work_id, {:session_facts_changed, state.session_id})
@@ -580,7 +591,9 @@ defmodule NovelApplication.AuthoringAgent do
 
     cond do
       state.status == "awaiting_author" and pending != [] and not discussing ->
-        target = %{next | waiting: Map.put(next.waiting, "question_refs", pending)}
+        target =
+          %{next | waiting: Map.put(next.waiting, "question_refs", pending)}
+          |> mark_presented()
 
         case persist_facts(target, messages, effects, wait_reason(target)) do
           {:ok, _} ->
@@ -915,7 +928,8 @@ defmodule NovelApplication.AuthoringAgent do
       preview_only: saved["preview_only"],
       answer_refs: saved["answer_refs"],
       saved_answers: Map.get(saved, "saved_answers", []),
-      skipped_questions: saved["skipped"]
+      skipped_questions: saved["skipped"],
+      presented_questions: MapSet.new(Map.get(saved, "presented", []))
     }
   end
 
@@ -948,8 +962,10 @@ defmodule NovelApplication.AuthoringAgent do
         {:ok, next |> clear_wait() |> broadcast_run_state()}
       end
     else
-      {wait, renewed} = QuestionWait.reissue(source.checkpoint, source.questions, state.run_id)
-      next = %{state | open_questions: renewed}
+      {wait, renewed, presented} =
+        QuestionWait.reissue(source.checkpoint, source.questions, state.run_id)
+
+      next = %{state | open_questions: renewed, presented_questions: MapSet.new(presented)}
       messages = history ++ [QuestionWait.transfer_message(next, prior, renewed)]
 
       case pause_for_author(next, wait, messages, question_results(next, renewed), effects) do
@@ -1284,11 +1300,13 @@ defmodule NovelApplication.AuthoringAgent do
         actual_request: actual_request
       })
 
-    {state, obs_blocks, artifacts, questions, wait, resolutions, replacements} =
-      Enum.reduce(execution_calls, {state, [], [], [], nil, [], []}, fn tc,
-                                                                        {acc_state, obs, arts, qs,
-                                                                         wait, resolutions,
-                                                                         replacements} ->
+    {state, obs_blocks, artifacts, questions, wait, resolutions, replacements, updates} =
+      Enum.reduce(execution_calls, {state, [], [], [], nil, [], [], []}, fn tc,
+                                                                            {acc_state, obs, arts,
+                                                                             qs, wait,
+                                                                             resolutions,
+                                                                             replacements,
+                                                                             updates} ->
         label = Presenter.tool_label(tc.name)
         acc_state = emit_event(acc_state, :tool_started, "正在执行：#{label}", %{tool: tc.name})
 
@@ -1307,6 +1325,7 @@ defmodule NovelApplication.AuthoringAgent do
               replacement: NovelApplication.AuthorQuestionTool.visible_confirmation(acc_state),
               waiting_refs: pending_wait_refs(acc_state),
               saved_answers: acc_state.saved_answers,
+              presented_questions: acc_state.presented_questions,
               replaceable: replaceable,
               waiting: acc_state.waiting || wait,
               permitted_calls: permitted,
@@ -1359,7 +1378,8 @@ defmodule NovelApplication.AuthoringAgent do
 
         {settle_questions(acc_state, settlement), obs ++ [block], next_arts, next_qs,
          wait || Map.get(tool_out, :wait), resolutions ++ settled,
-         replacements ++ List.wrap(tool_out[:replace])}
+         replacements ++ List.wrap(tool_out[:replace]),
+         updates ++ List.wrap(Map.get(tool_out, :question_updates, []))}
       end)
 
     {obs_blocks, no_progress} =
@@ -1388,14 +1408,19 @@ defmodule NovelApplication.AuthoringAgent do
     {open_questions, waiting} =
       place_questions(state.open_questions, state.waiting, new_questions, replacements)
 
+    open_questions = apply_question_updates(open_questions, updates)
+
     next = %{state | open_questions: open_questions, waiting: waiting}
+
+    resolution_records =
+      resolutions ++ Enum.map(updates, &Map.take(&1, ["question_ref", "options", "actions"]))
 
     {artifacts, publications} =
       Enum.map_reduce(artifacts, [], &reviewed_publication(next, &1, &2))
 
     messages =
       [assistant_msg, tool_msg] ++
-        Enum.reverse(publications) ++ question_resolution_messages(next, resolutions)
+        Enum.reverse(publications) ++ question_resolution_messages(next, resolution_records)
 
     # A closed native exchange delivers its own candidates together with
     # actual public narration, never the accumulated run history.
@@ -1420,7 +1445,8 @@ defmodule NovelApplication.AuthoringAgent do
     deliveries = List.wrap(delivery) ++ question_results
 
     effects =
-      WorkDecisionBatch.effects(batch) ++ question_resolution_interactions(next, resolutions)
+      WorkDecisionBatch.effects(batch) ++
+        question_resolution_interactions(next, resolution_records)
 
     cond do
       wait ->
@@ -1445,7 +1471,7 @@ defmodule NovelApplication.AuthoringAgent do
 
         case persist_facts(next, messages, interactions) do
           {:ok, _} ->
-            if resolutions != [],
+            if resolution_records != [],
               do: broadcast(next.work_id, {:session_facts_changed, next.session_id})
 
             next = Enum.reduce(deliveries, next, &publish_delivery(&2, &1))
@@ -1480,6 +1506,14 @@ defmodule NovelApplication.AuthoringAgent do
 
         {artifact, [message | messages]}
     end
+  end
+
+  # 未展示题的选项修正直接更新原题，不改其位置、等待与引用。
+  defp apply_question_updates(open, []), do: open
+
+  defp apply_question_updates(open, updates) do
+    by_ref = Map.new(updates, &{&1["question_ref"], &1["question"]})
+    Enum.map(open, fn question -> Map.get(by_ref, question["question_ref"], question) end)
   end
 
   # 换题的新题接替旧题在未答列表与等待范围中的原顺位，其余新题按原方式附在后。
@@ -1548,10 +1582,10 @@ defmodule NovelApplication.AuthoringAgent do
     case pending_wait_refs(next) do
       [] ->
         case resolutions do
-          [%{"outcome" => "discuss", "question_ref" => q}] ->
+          [%{"outcome" => "discuss_only", "question_ref" => q}] ->
             %{clear_wait(request_scope(next)) | inquiry: q}
 
-          [%{"outcome" => "obsolete", "question_ref" => q}] ->
+          [%{"outcome" => "withdraw_confirmation", "question_ref" => q}] ->
             case {NovelApplication.AuthorQuestionTool.visible_confirmation(state),
                   state.supplement} do
               {{^q, _}, %{input: input, material: review}} ->
@@ -1588,13 +1622,14 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   defp pause_for_author(state, wait, messages, deliveries, effects) do
-    state = %{
-      state
-      | waiting: wait,
-        supplement: nil,
-        collecting_questions: false,
-        open_questions: QuestionWait.ordered(state.open_questions, wait)
-    }
+    state =
+      mark_presented(%{
+        state
+        | waiting: wait,
+          supplement: nil,
+          collecting_questions: false,
+          open_questions: QuestionWait.ordered(state.open_questions, wait)
+      })
 
     result =
       build_turn_result(state, %{
@@ -2219,46 +2254,7 @@ defmodule NovelApplication.AuthoringAgent do
   defp question_resolution_interactions(state, resolutions),
     do: [{:question_resolutions, Map.put(run_scope(state), :resolutions, resolutions)}]
 
-  defp build_question_actions(question) do
-    q_ref = question["question_ref"]
-
-    option_actions =
-      question["options"]
-      |> Enum.with_index(1)
-      |> Enum.map(fn {opt, idx} ->
-        %{
-          "action_id" => "choice:#{q_ref}:#{idx}",
-          "action_type" => "author_choice",
-          "label_key" => "author_question.option",
-          "source_turn_ref" => question["source_turn_ref"],
-          "target_ref" => q_ref,
-          "enabled" => is_nil(opt["candidate_effect"]) or is_nil(question["answer_scope"]),
-          "idempotency_key" => "choice:#{q_ref}:#{idx}",
-          "question_ref" => q_ref,
-          "expected_goal_version" => question["goal_version"],
-          "response_kind" => "choice",
-          "label" => opt["label"],
-          "candidate_ref" => opt["value"]
-        }
-      end)
-
-    reply_action = %{
-      "action_id" => "reply:#{q_ref}",
-      "action_type" => "author_choice",
-      "label_key" => "author_question.reply",
-      "source_turn_ref" => question["source_turn_ref"],
-      "target_ref" => q_ref,
-      "enabled" => true,
-      "idempotency_key" => "reply:#{q_ref}",
-      "question_ref" => q_ref,
-      "expected_goal_version" => question["goal_version"],
-      "response_kind" => "free_text"
-    }
-
-    if question["confirmation_ref"],
-      do: option_actions,
-      else: LaterQuestion.actions(question, option_actions, reply_action)
-  end
+  defp build_question_actions(question), do: QuestionAnswers.question_actions(question)
 
   defp emit_event(state, event_type, summary, payload \\ %{}) do
     seq = state.event_seq + 1

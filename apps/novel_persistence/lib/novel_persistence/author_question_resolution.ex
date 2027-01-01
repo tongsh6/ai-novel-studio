@@ -71,14 +71,29 @@ defmodule NovelPersistence.AuthorQuestionResolution do
 
         commit_reply!(work_id, session_id, resolution, question)
 
+        updated_question =
+          case resolution do
+            %{"options" => options} when is_list(options) ->
+              Map.put(question, "options", options)
+
+            _ ->
+              Map.merge(
+                question,
+                Map.take(resolution, ["status", "close_reason", "submission_id"])
+              )
+          end
+
         updated =
           result
-          |> Map.put(
-            "author_question",
-            Map.merge(question, Map.take(resolution, ["status", "close_reason", "submission_id"]))
-          )
+          |> Map.put("author_question", updated_question)
           |> Map.update("available_actions", [], fn actions ->
-            Enum.reject(actions, &(&1["question_ref"] == question["question_ref"]))
+            case resolution do
+              %{"actions" => new_actions} when is_list(new_actions) ->
+                new_actions
+
+              _ ->
+                Enum.reject(actions, &(&1["question_ref"] == question["question_ref"]))
+            end
           end)
 
         case row

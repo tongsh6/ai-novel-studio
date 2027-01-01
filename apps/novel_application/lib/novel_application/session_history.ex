@@ -321,7 +321,7 @@ defmodule NovelApplication.SessionHistory do
           NovelApplication.DeliveryConfirmationTool.supply(spec, request, receipts, resolved)
 
         %{name: "resolve_author_question"} = spec ->
-          supply_resolution(spec, request)
+          supply_resolution(spec, request, manuscript)
 
         %{requires: :prose_target} ->
           Enum.map(ordinary_prose, &offer_prose(&1, request))
@@ -379,15 +379,26 @@ defmodule NovelApplication.SessionHistory do
     |> map_size() > 0
   end
 
-  defp supply_resolution(spec, request) do
+  defp supply_resolution(spec, request, manuscript) do
     fields = RequestIR.Tools.input_schema(spec)["properties"]
-    [input] = fields["author_input_ref"]["enum"]
-    refs = fields["resolutions"]["items"]["properties"]["question_ref"]["enum"]
+    refs = resolution_refs(fields["resolutions"]["items"])
+    turn = Map.get(manuscript, :supplement)
+    input = if is_binary(turn), do: "author_input:" <> turn
 
-    if match?({:ok, _}, NovelApplication.AuthorInput.supplied_author_source(request, input)) and
+    if is_binary(input) and
+         match?({:ok, _}, NovelApplication.AuthorInput.supplied_author_source(request, input)) and
          refs -- NovelApplication.QuestionWait.registered_refs(request) == [],
        do: [spec],
        else: []
+  end
+
+  defp resolution_refs(items) do
+    variants = if is_map(items) and is_list(items["oneOf"]), do: items["oneOf"], else: [items]
+
+    for item <- variants,
+        ref <- get_in(item, ["properties", "question_ref", "enum"]) || [],
+        uniq: true,
+        do: ref
   end
 
   defp offer_prose(spec, request),

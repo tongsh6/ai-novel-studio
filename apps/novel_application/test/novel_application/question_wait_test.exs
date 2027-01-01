@@ -49,16 +49,17 @@ defmodule NovelApplication.QuestionWaitTest do
     assert saved["preview_only"]
     assert saved["answer_refs"] == ["first_answer"]
 
-    {new_wait, [replacement]} =
+    {new_wait, [replacement], presented} =
       NovelApplication.QuestionWait.reissue(saved, [question.("cloth")], "new")
 
+    assert presented == []
     refute replacement["question_ref"] == "cloth"
     assert replacement["origin_ref"] == "cloth"
     assert replacement["run_id"] == "new"
     assert new_wait["question_refs"] == [replacement["question_ref"]]
     assert new_wait["after_answer"] == "continue"
 
-    {_, [again]} =
+    {_, [again], _} =
       NovelApplication.QuestionWait.reissue(
         %{saved | "waiting" => new_wait},
         [replacement],

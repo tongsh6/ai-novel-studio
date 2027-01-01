@@ -7295,23 +7295,32 @@ defmodule NovelApplication.AuthoringAgentTest do
                 []
 
               spec ->
-                fields = spec.input_schema["properties"]
-                [input] = fields["author_input_ref"]["enum"]
-                item = fields["resolutions"]["items"]["properties"]
-                [question] = item["question_ref"]["enum"]
-                assert item["outcome"]["enum"] == ~w(discuss obsolete)
+                assert spec.description =~ "discuss_only"
+
+                item = spec.input_schema["properties"]["resolutions"]["items"]
+                [question] = item["properties"]["question_ref"]["enum"]
+
+                assert item["properties"]["outcome"]["enum"] ==
+                         ~w(discuss_only withdraw_confirmation)
+
+                turn =
+                  ir.messages
+                  |> Enum.filter(&(&1.role == "user"))
+                  |> List.last()
+                  |> Map.fetch!(:source_refs)
+                  |> hd()
+                  |> then(&(&1["ref"] || &1[:ref]))
 
                 resolution = %{
-                  "author_input_ref" => input,
-                  "resolutions" => [%{"question_ref" => question, "outcome" => "discuss"}]
+                  "resolutions" => [%{"question_ref" => question, "outcome" => "discuss_only"}]
                 }
 
                 cond do
-                  input == "author_input:follow-up" ->
+                  turn == "author_input:follow-up" ->
                     call.("discuss", spec.name, resolution)
 
                   "mixed" in ids ->
-                    assert input == "author_input:other"
+                    assert turn == "author_input:other"
                     []
 
                   true ->
@@ -7626,11 +7635,10 @@ defmodule NovelApplication.AuthoringAgentTest do
             ]
 
           call.("close-old", "resolve_author_question", %{
-            "author_input_ref" => ref,
             "resolutions" => [
               %{
                 "question_ref" => question,
-                "outcome" => "obsolete",
+                "outcome" => "withdraw_confirmation",
                 "reason" => "作者要求保留原稿但以明确原话另行登记。"
               }
             ]
@@ -9027,7 +9035,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                 id: "answered",
                 name: resolve.name,
                 arguments: %{
-                  "author_input_ref" => "author_input:train-answer",
                   "resolutions" => [%{"question_ref" => ref, "outcome" => "answered"}]
                 }
               }
@@ -9101,7 +9108,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                  id: "resolve",
                  name: "resolve_author_question",
                  arguments: %{
-                   "author_input_ref" => "author_input:answer",
                    "resolutions" => [
                      %{"question_ref" => a, "outcome" => "answered"},
                      %{"question_ref" => b, "outcome" => "answered"},
@@ -9137,7 +9143,6 @@ defmodule NovelApplication.AuthoringAgentTest do
                  id: "missing-plan",
                  name: spec.name,
                  arguments: %{
-                   "author_input_ref" => "author_input:answer",
                    "resolutions" => [
                      %{
                        "question_ref" => last,
@@ -9197,6 +9202,416 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, _} = AuthoringAgent.cancel(run.run_id, scope)
     await_idle(scope)
     Agent.stop(calls)
+  end
+
+  test "处理已有未决问题的声明按题目类型与附件给出合法结果" do
+    alias NovelApplication.QuestionAnswers
+
+    base = %{
+      supplement: %{
+        input: %{turn_id: "answer"},
+        ordinary: ["question:a", "question:b", "question:c"]
+      },
+      saved_answers: [],
+      waiting: %{"question_refs" => ["question:a", "question:b", "question:c"]},
+      run_id: "run",
+      goal_version: 1,
+      open_questions: [
+        %{
+          "question_ref" => "question:a",
+          "status" => "open",
+          "run_id" => "run",
+          "goal_version" => 1,
+          "question" => "她上船吗？",
+          "options" => []
+        },
+        %{
+          "question_ref" => "question:b",
+          "status" => "open",
+          "run_id" => "run",
+          "goal_version" => 1,
+          "question" => "先按哪一版继续打磨？",
+          "options" => [],
+          "material_refs" => ["artifact:one"]
+        },
+        %{
+          "question_ref" => "question:c",
+          "status" => "open",
+          "run_id" => "run",
+          "goal_version" => 1,
+          "question" => "下一步？",
+          "options" => []
+        }
+      ]
+    }
+
+    [spec] = QuestionAnswers.resolution_specs(base, nil)
+    refute Map.has_key?(spec.input_schema["properties"], "author_input_ref")
+    assert spec.input_schema["properties"]["resolutions"]["maxItems"] == 3
+    assert spec.description =~ "agent_decided 写明安排"
+    assert spec.description =~ "所附稿件只供讨论"
+
+    [plain, attached] = spec.input_schema["properties"]["resolutions"]["items"]["oneOf"]
+    assert Enum.sort(plain["properties"]["question_ref"]["enum"]) == ["question:a", "question:c"]
+    assert plain["properties"]["outcome"]["enum"] == ["answered", "obsolete", "agent_decided"]
+    assert attached["properties"]["question_ref"]["enum"] == ["question:b"]
+    assert attached["properties"]["outcome"]["enum"] == ["answered", "obsolete"]
+    refute Map.has_key?(attached["properties"], "arrangement")
+    assert attached["properties"]["question_ref"]["description"] =~ "附稿仅讨论"
+
+    plain_data = plain["properties"]["question_ref"]["description"]
+    assert plain_data =~ "她上船吗？（当前展示）"
+    assert plain_data =~ "下一步？（未展示）"
+
+    saved = %{base | saved_answers: [%{"origin" => "question:c"}]}
+    [saved_spec] = QuestionAnswers.resolution_specs(saved, nil)
+    assert saved_spec.input_schema["properties"]["resolutions"]["maxItems"] == 1
+    assert saved_spec.input_schema["properties"]["resolutions"]["description"] =~ "本次最多处理一道题"
+    assert saved_spec.description =~ "未发送的内容由作者保留"
+
+    confirmation = %{
+      "question_ref" => "question:q",
+      "status" => "open",
+      "question" => "确认写入「阿芦」？",
+      "options" => [
+        %{
+          "label" => "确认写入「阿芦」？",
+          "value" => "choice:q:1",
+          "candidate_effect" => %{"action_type" => "accept"}
+        }
+      ]
+    }
+
+    state = %{
+      supplement: %{input: %{turn_id: "steer"}, ordinary: [], material: nil},
+      saved_answers: [],
+      waiting: %{"question_refs" => ["question:q"], "after_answer" => "continue"},
+      open_questions: [confirmation]
+    }
+
+    [confirm_spec] = QuestionAnswers.resolution_specs(state, {"question:q", "artifact:one"})
+    item = confirm_spec.input_schema["properties"]["resolutions"]["items"]
+    assert item["properties"]["outcome"]["enum"] == ["discuss_only", "withdraw_confirmation"]
+    assert item["properties"]["question_ref"]["enum"] == ["question:q"]
+    assert confirm_spec.description =~ "discuss_only"
+    assert confirm_spec.description =~ "withdraw_confirmation"
+    refute Map.has_key?(confirm_spec.input_schema["properties"], "author_input_ref")
+  end
+
+  test "同一题重复结果整批不生效，修正后按实际剩余返回", %{work: work} do
+    alias NovelCommon.RequestIR
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, &{&1 + 1, &1 + 1}) do
+        1 ->
+          {:ok, %{content: "", tool_calls: [ask_call("a", "她上船吗？"), ask_call("b", "她带伞吗？")]}}
+
+        2 ->
+          {:ok, %{content: "", tool_calls: [wait_call("continue")]}}
+
+        3 ->
+          [a, _b] = delivered_question_refs(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "conflict",
+                 name: "resolve_author_question",
+                 arguments: %{
+                   "resolutions" => [
+                     %{"question_ref" => a, "outcome" => "answered"},
+                     %{"question_ref" => a, "outcome" => "obsolete", "reason" => "重复"}
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        4 ->
+          send(parent, {:conflict, ir})
+          [a, b] = delivered_question_refs(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "fix",
+                 name: "resolve_author_question",
+                 arguments: %{
+                   "resolutions" => [
+                     %{"question_ref" => a, "outcome" => "answered"},
+                     %{
+                       "question_ref" => b,
+                       "outcome" => "obsolete",
+                       "reason" => "她带伞与否不影响这一场。"
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        5 ->
+          send(parent, {:fixed, ir})
+          {:ok, %{content: "已按你的原话处理。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问两件事，再写一句。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, _} =
+             AuthoringAgent.steer(
+               run.run_id,
+               %{turn_id: "answer", text: "她上船，伞不用问。", expected_goal_version: 1},
+               scope
+             )
+
+    assert_receive {:conflict, conflict_ir}, 3000
+
+    assert %{status: "unavailable", content: content} =
+             Enum.find(
+               RequestIR.Observation.visible_observations(conflict_ir),
+               &(&1.call_id == "conflict")
+             )
+
+    assert content["error_code"] == "invalid_question_resolution"
+    assert content["summary"] =~ "重复或处理方式冲突。本次未执行"
+
+    assert_receive {:fixed, fixed_ir}, 3000
+
+    assert %{
+             status: "ok",
+             content: %{
+               "resolved" => [a_ref, b_ref],
+               "remaining" => [],
+               "production_write_performed" => false,
+               "summary" => summary
+             }
+           } =
+             Enum.find(
+               RequestIR.Observation.visible_observations(fixed_ir),
+               &(&1.call_id == "fix")
+             )
+
+    assert summary ==
+             "她上船吗？已关联本次作者原话，不再等答。她带伞吗？因她带伞与否不影响这一场。已结束。没有生成作者答案。本组已无待答题。请核对原委托还有哪些工作。"
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    await_idle(scope)
+
+    assert {:ok, %{transcript: turns, open_author_question_turn_results: []}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert [
+             {"answered", "answer"},
+             {"closed", nil}
+           ] =
+             for(
+               row <- turns,
+               %{"author_question" => %{"question_ref" => ref} = q} <- [row.turn_result],
+               ref in [a_ref, b_ref],
+               do: {q["status"], q["submission_id"]}
+             )
+  end
+
+  test "未展示的普通题可改影响或换失效选项，已展示的题只供完整换题", %{work: work} do
+    alias NovelCommon.RequestIR
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn ir ->
+      case Agent.get_and_update(calls, &{&1 + 1, &1 + 1}) do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               ask_call("q1", "她上船吗？")
+               |> put_in([:arguments, "replies"], [
+                 %{"answer" => "上船。"},
+                 %{"answer" => "不上船。"}
+               ]),
+               ask_call("q2", "蓑衣挂在哪儿？")
+               |> put_in([:arguments, "replies"], [
+                 %{"answer" => "挂在门后。"},
+                 %{"answer" => "挂在院子里的屋檐下。"}
+               ])
+             ]
+           }}
+
+        2 ->
+          {:ok, %{content: "", tool_calls: [wait_call("continue")]}}
+
+        3 ->
+          send(parent, {:resolving, ir})
+          [q1, q2] = delivered_question_refs(ir)
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "resolve",
+                 name: "resolve_author_question",
+                 arguments: %{
+                   "resolutions" => [
+                     %{"question_ref" => q1, "outcome" => "answered"},
+                     %{
+                       "question_ref" => q2,
+                       "option_changes" => [
+                         %{
+                           "option_ref" => "choice:#{q2}:1",
+                           "effect" => "船家开门时要避开这件滴水的蓑衣，可能在门槛留下水迹。"
+                         },
+                         %{
+                           "option_ref" => "choice:#{q2}:2",
+                           "replace_with" => %{
+                             "answer" => "挂在屋内靠窗的墙上。",
+                             "effect" => "蓑衣可能沾湿窗边那捆干柴。"
+                           }
+                         }
+                       ]
+                     }
+                   ]
+                 }
+               }
+             ]
+           }}
+
+        4 ->
+          send(parent, {:after_resolve, ir})
+          {:ok, %{content: "我去看看新选项。", tool_calls: []}}
+
+        5 ->
+          {:ok, %{content: "好，按这个安排。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, run} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先问两件事，再写一句。"})
+    scope = {work.id, run.session_id}
+    assert_receive {:turn_result, %{"author_question" => q1}}, 3000
+    assert_receive {:turn_result, %{"author_question" => q2}}, 3000
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, _} =
+             AuthoringAgent.steer(
+               run.run_id,
+               %{turn_id: "answer", text: "她上船了。小屋没有院子。", expected_goal_version: 1},
+               scope
+             )
+
+    assert_receive {:resolving, resolving_ir}, 3000
+    spec = Enum.find(resolving_ir.tools, &(&1.name == "resolve_author_question"))
+    items = spec.input_schema["properties"]["resolutions"]["items"]
+
+    change_variant =
+      Enum.find(items["oneOf"], &Map.has_key?(&1["properties"], "option_changes"))
+
+    assert change_variant["properties"]["question_ref"]["enum"] == [q2["question_ref"]]
+
+    assert change_variant["properties"]["option_changes"]["items"]["properties"]["option_ref"][
+             "enum"
+           ] == ["choice:#{q2["question_ref"]}:1", "choice:#{q2["question_ref"]}:2"]
+
+    assert_receive {:after_resolve, after_ir}, 3000
+
+    assert %{status: "ok", content: content} =
+             Enum.find(
+               RequestIR.Observation.visible_observations(after_ir),
+               &(&1.call_id == "resolve")
+             )
+
+    assert content["resolved"] == [q1["question_ref"]]
+    assert content["remaining"] == [q2["question_ref"]]
+
+    q2_ref = q2["question_ref"]
+    option_one = "choice:#{q2_ref}:1"
+    option_two = "choice:#{q2_ref}:2"
+    new_ref = "choice:#{q2_ref}:3"
+
+    assert [
+             %{
+               "question_ref" => ^q2_ref,
+               "option_ref" => ^option_one,
+               "effect" => "船家开门时要避开这件滴水的蓑衣，可能在门槛留下水迹。"
+             },
+             %{
+               "question_ref" => ^q2_ref,
+               "option_ref" => ^option_two,
+               "replace_with" => %{
+                 "answer" => "挂在屋内靠窗的墙上。",
+                 "effect" => "蓑衣可能沾湿窗边那捆干柴。"
+               },
+               "new_option_ref" => ^new_ref
+             }
+           ] = content["option_changes"]
+
+    assert content["summary"] ==
+             "她上船吗？已关联本次作者原话，不再等答。已修正蓑衣挂在哪儿？中挂在门后的影响说明。原答案保留，仍等作者选择。已替换蓑衣挂在哪儿？中失效的挂在院子里的屋檐下。新选项为挂在屋内靠窗的墙上，仍等作者选择。仍待回答蓑衣挂在哪儿。其余进度保留，无需重新发题或等答。"
+
+    assert_receive {:turn_result, %{"status" => "awaiting_author"}}, 3000
+
+    assert {:ok, %{transcript: turns, open_author_question_turn_results: [open]}} =
+             NovelApplication.WorkSessionService.show(work.id, run.session_id)
+
+    assert open["author_question"]["question_ref"] == q2_ref
+
+    assert Enum.map(open["author_question"]["options"], & &1["label"]) == [
+             "挂在门后。",
+             "挂在屋内靠窗的墙上。"
+           ]
+
+    assert Enum.map(open["author_question"]["options"], & &1["value"]) == [
+             option_one,
+             new_ref
+           ]
+
+    assert Enum.at(open["author_question"]["options"], 0)["effect"] ==
+             "船家开门时要避开这件滴水的蓑衣，可能在门槛留下水迹。"
+
+    assert Enum.at(open["author_question"]["options"], 1)["effect"] == "蓑衣可能沾湿窗边那捆干柴。"
+    assert Enum.any?(open["available_actions"], &(&1["candidate_ref"] == new_ref))
+
+    q1_ref = q1["question_ref"]
+
+    assert Enum.any?(turns, fn row ->
+             match?(
+               %{
+                 "author_question" => %{
+                   "question_ref" => ^q1_ref,
+                   "status" => "answered",
+                   "submission_id" => "answer"
+                 }
+               },
+               row.turn_result
+             )
+           end)
+
+    assert {:ok, _} =
+             AuthoringAgent.answer_question(
+               run.run_id,
+               %{
+                 "turn_id" => "pick",
+                 "text" => "挂在屋内靠窗的墙上。",
+                 "question_ref" => q2_ref,
+                 "target_ref" => q2_ref,
+                 "source_turn_ref" => q2["source_turn_ref"],
+                 "action_id" => "choice:#{q2_ref}:2",
+                 "candidate_ref" => new_ref,
+                 "expected_goal_version" => q2["goal_version"]
+               },
+               scope
+             )
+
+    assert_receive {:turn_result, %{"status" => "completed"}}, 3000
+    await_idle(scope)
   end
 
   test "等答期间查询补充的回执不重复交办，保留目标和原题，仍可取消",

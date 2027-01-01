@@ -76,8 +76,8 @@ defmodule NovelApplication.LaterQuestion do
     Enum.any?(items, fn item ->
       ref = item["question_ref"]
 
-      item["outcome"] == "discuss" or
-        (item["outcome"] == "obsolete" and match?({^ref, _}, confirmation))
+      item["outcome"] == "discuss_only" or
+        (item["outcome"] == "withdraw_confirmation" and match?({^ref, _}, confirmation))
     end)
   end
 
