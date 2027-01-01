@@ -1123,7 +1123,7 @@ defmodule NovelApplication.AgentTools do
         %{observation: observation, artifact: nil, question: nil}
 
       {:error, reason} ->
-        error_result(call_id, "无法读取指定会话历史，请核对消息坐标、续读偏移或检索条件。", reason)
+        error_result(call_id, "无法读取指定会话历史，请核对当前会话的消息坐标、原检索条件或实际返回的续读游标。", reason)
     end
   end
 

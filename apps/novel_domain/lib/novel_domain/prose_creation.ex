@@ -29,10 +29,7 @@ defmodule NovelDomain.ProseCreation do
 
   @doc "A working chapter design addresses the chapter, not its storage scene."
   def chapter_target_fields do
-    [
-      {"chapter", ["chapter_ref"]}
-      | Enum.reject(target_fields(), &(elem(&1, 0) in ["empty_chapter", "existing_scene"]))
-    ]
+    [{"chapter", ["chapter_ref"]}, {"reserved_chapter", ["slot_ref"]} | position_fields()]
   end
 
   def optional_target_fields("existing_scene"), do: []

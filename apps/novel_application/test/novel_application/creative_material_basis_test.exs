@@ -175,6 +175,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
       content:
         Map.merge(value, %{
           "material_kind" => "chapter_working_design",
+          "summary" => "已准备章设计，未交稿。",
           "working_design_ref" => ref
         })
     }

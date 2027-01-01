@@ -1620,14 +1620,14 @@ defmodule NovelApplication.AdoptionServiceTest do
           assert Enum.sort(spec.input_schema["required"]) == ~w(design target used_materials)
 
           assert Enum.sort(Map.keys(spec.input_schema["properties"])) ==
-                   ~w(design target used_materials)
+                   ~w(chapter_title design target used_materials volume_title)
 
           outline = Enum.find(ir.tools, &(&1.name == "propose_outline"))
           refute Map.has_key?(outline.input_schema["properties"], "chapter_work")
 
           assert Enum.any?(
                    spec.input_schema["properties"]["target"]["oneOf"],
-                   &(&1["properties"]["kind"]["enum"] == ["opening"])
+                   &(&1["const"] == "opening")
                  )
 
           refute Enum.any?(ir.tools, &(&1.name == "propose_structure"))
@@ -1640,7 +1640,18 @@ defmodule NovelApplication.AdoptionServiceTest do
                  id: "work-design-prepare",
                  name: "prepare_chapter_work",
                  arguments: %{
-                   "target" => target,
+                   "target" => 1,
+                   "design" => design,
+                   "used_materials" => []
+                 }
+               },
+               %{
+                 id: "work-design-titled",
+                 name: "prepare_chapter_work",
+                 arguments: %{
+                   "target" => "opening",
+                   "chapter_title" => "寻人",
+                   "volume_title" => "暂拟卷",
                    "design" => design,
                    "used_materials" => []
                  }
@@ -1649,8 +1660,19 @@ defmodule NovelApplication.AdoptionServiceTest do
            }}
 
         2 ->
-          assert %{"chapter_target" => %{"kind" => "opening"}} =
+          assert %{"chapter_target" => %{"kind" => "opening"}, "title" => "暂名《寻人》"} =
                    NovelApplication.SessionHistory.supplied_creation_target(ir, ir)
+
+          observations = NovelCommon.RequestIR.Observation.visible_observations(ir)
+          unnamed = Enum.find(observations, &(&1.call_id == "work-design-prepare"))
+          assert unnamed.status == "ok"
+          assert unnamed.content["creation_target"]["title"] == nil
+          assert unnamed.content["target"] == %{"kind" => "opening"}
+          refute Map.has_key?(unnamed.content, "chapter_title")
+          spec = Enum.find(ir.tools, &(&1.name == "propose_prose"))
+
+          assert spec.input_schema["properties"]["working_design_ref"]["enum"] ==
+                   ~w(observation:work-design-prepare observation:work-design-titled)
 
           {:ok,
            %{
@@ -1665,7 +1687,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                    "request_confirmation" => false,
                    "target" => target,
                    "body" => body,
-                   "working_design_ref" => "observation:work-design-prepare",
+                   "working_design_ref" => "observation:work-design-titled",
                    "used_materials" => []
                  }
                }
@@ -1690,7 +1712,10 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert pending["artifact_type"] == "prose_fragment"
     assert pending["payload"]["working_design"]["design"] == design
-    assert pending["payload"]["working_design"]["ref"] == "observation:work-design-prepare"
+    assert pending["payload"]["working_design"]["ref"] == "observation:work-design-titled"
+    assert pending["payload"]["working_design"]["chapter_title"] == "寻人"
+    assert pending["payload"]["working_design"]["volume_title"] == "暂拟卷"
+    assert pending["payload"]["working_design"]["target"] == %{"kind" => "opening"}
     assert pending["payload"]["body"] == body
     assert ReadingProjectionService.chapter_directory(work.id) == []
 
@@ -1835,6 +1860,80 @@ defmodule NovelApplication.AdoptionServiceTest do
 
     assert observation.content["working_design"]["design"]["design"] == design
     refute Map.has_key?(observation.content, "base_hash")
+
+    Stub.set_handler(fn ir ->
+      observations = NovelCommon.RequestIR.Observation.current_turn_observations(ir)
+      last = List.last(observations)
+      spec = Enum.find(ir.tools, &(&1.name == "prepare_chapter_work"))
+
+      case last && last.call_id do
+        nil ->
+          refute Enum.any?(
+                   spec.input_schema["properties"]["target"]["oneOf"],
+                   &(&1["const"] == "next")
+                 )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "select-next-work",
+                 name: "read_archive",
+                 arguments: %{
+                   "facet" => "chapters",
+                   "for_operation" => "propose_prose",
+                   "chapter_target" => %{"kind" => "chapter_seq", "chapter_seq" => 2}
+                 }
+               }
+             ]
+           }}
+
+        "select-next-work" ->
+          assert last.status == "ok"
+
+          assert Enum.any?(
+                   spec.input_schema["properties"]["target"]["oneOf"],
+                   &(&1["const"] == "next")
+                 )
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "prepare-next-work",
+                 name: "prepare_chapter_work",
+                 arguments: %{
+                   "target" => "next",
+                   "design" => %{"summary" => "在第二章追问来意"},
+                   "used_materials" => []
+                 }
+               }
+             ]
+           }}
+
+        "prepare-next-work" ->
+          assert last.status == "ok"
+          assert last.content["creation_target"]["position_label"] == "第2章"
+          assert last.content["creation_target"]["expected_chapter_seq"] == 2
+          assert last.content["creation_target"]["title"] == nil
+
+          assert last.content["target"] == %{
+                   "kind" => "after_chapter",
+                   "after_chapter_ref" => "chapter:" <> chapter_id
+                 }
+
+          {:ok, %{content: "第二章构思好了，还没写正文。", tool_calls: []}}
+      end
+    end)
+
+    before = ReadingProjectionService.chapter_directory(work.id)
+
+    assert {:ok, _} =
+             run_turn(%{work_id: work.id, session_id: turn.session_id, text: "先考虑第二章怎么写，先别写正文。"})
+
+    assert ReadingProjectionService.chapter_directory(work.id) == before
   end
 
   defp run_turn(params) do

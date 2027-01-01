@@ -140,10 +140,22 @@ defmodule NovelApplication.ProseCreationTool do
              is_integer(goal["version"]) and goal["version"] > 0,
          {:ok, target} <- ProseCreation.resolve_chapter_target(state, original) do
       case target do
-        %{"kind" => "chapter", "chapter_ref" => ref} -> {:existing, ref}
-        %{"kind" => "chapter_slot", "slot_ref" => ref} -> {:existing, ref}
-        %{"kind" => "reserved_chapter"} -> {:error, :invalid_creation_target}
-        _ -> prospective_selection(state, original, target, goal, call_id)
+        %{"kind" => "chapter", "chapter_ref" => ref} ->
+          {:existing, ref}
+
+        %{"kind" => "chapter_slot", "slot_ref" => ref} ->
+          with {:ok, {:slot, :chapter, _} = slot} <- StructureProposal.parse_ref(ref),
+               {:ok, %{object_ref: nil}} <- NovelDomain.WorkStructure.slot_binding(state, slot) do
+            {:existing, ref}
+          else
+            _ -> {:error, :chapter_slot_unavailable}
+          end
+
+        %{"kind" => "reserved_chapter"} ->
+          {:error, :invalid_creation_target}
+
+        _ ->
+          prospective_selection(state, original, target, goal, call_id)
       end
     else
       {:error, _} = error -> error
@@ -170,7 +182,7 @@ defmodule NovelApplication.ProseCreationTool do
                do: "第#{position.chapter_seq}章",
                else: "卷内第#{position.local_seq}章"
              ),
-           "title" => original["chapter_title"],
+           "title" => nil,
            "chapter_target" => ProseCreation.chapter_target_identity(target),
            "structure_signature" => structure_signature(%{"basis" => position.basis}),
            "expected_chapter_seq" => seq

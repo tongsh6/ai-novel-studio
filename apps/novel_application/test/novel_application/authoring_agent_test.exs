@@ -11350,6 +11350,32 @@ defmodule NovelApplication.AuthoringAgentTest do
     # the already committed continuation of the same chapter.
     {:ok, fresh} = NovelApplication.WorkSessionService.create(work.id)
 
+    other_context = %{
+      history_context
+      | session_id: fresh.id,
+        actual_request: %{history_request | run: %{work_id: work.id, session_id: fresh.id}}
+    }
+
+    foreign_history =
+      NovelApplication.AgentTools.execute(
+        "session_message_read",
+        locator,
+        "foreign-history",
+        other_context
+      ).observation
+
+    assert foreign_history.content["error_code"] == "history_message_not_found"
+
+    foreign_cursor =
+      NovelApplication.AgentTools.execute(
+        "session_message_read",
+        %{"cursor" => history_cursor},
+        "foreign-cursor",
+        other_context
+      ).observation
+
+    assert foreign_cursor.content["error_code"] == "invalid_read_cursor"
+
     Stub.set_handler(fn ir ->
       ids = RequestIR.call_ids(ir.messages)
 

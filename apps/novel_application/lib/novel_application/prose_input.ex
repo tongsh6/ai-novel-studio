@@ -132,9 +132,37 @@ defmodule NovelApplication.ProseInput do
         proposal(modes, targets, can_confirm, drafts)
         |> restrict_options(options)
         |> restrict_creation_targets(chapters, receipts, request.run[:session_id])
+        |> offer_working_designs(request, target)
       ]
     end
   end
+
+  defp offer_working_designs(
+         %{input_schema: %{"properties" => %{"working_design_ref" => field}}} = spec,
+         request,
+         target
+       ) do
+    case NovelApplication.ChapterWorkBasis.available_refs(request, target) do
+      [] ->
+        spec
+        |> update_in([:input_schema, "properties"], &Map.delete(&1, "working_design_ref"))
+        |> update_in([:input_schema, "anyOf"], fn variants ->
+          Enum.map(
+            variants,
+            &update_in(&1, ["properties"], fn props -> Map.delete(props, "working_design_ref") end)
+          )
+        end)
+
+      refs ->
+        put_in(
+          spec,
+          [:input_schema, "properties", "working_design_ref"],
+          Map.put(field, "enum", Enum.sort(refs))
+        )
+    end
+  end
+
+  defp offer_working_designs(spec, _, _), do: spec
 
   # Only positions that require an actual prior read/receipt are enumeration
   # bound. Explicit chapter ordinals remain application-resolved selectors.
@@ -320,11 +348,88 @@ defmodule NovelApplication.ProseInput do
     path = [:input_schema, "properties", "target", "oneOf"]
 
     targets =
-      Enum.filter(get_in(spec, path), fn target ->
-        Enum.any?(target["properties"]["kind"]["enum"], &(&1 in kinds))
+      Enum.flat_map(get_in(spec, path), fn
+        %{"type" => "integer"} = selector ->
+          if "chapter_seq" in kinds, do: [selector], else: []
+
+        %{"const" => "opening"} = selector ->
+          if "opening" in kinds, do: [selector], else: []
+
+        %{"const" => "next"} = selector ->
+          if NovelApplication.ChapterWorkBasis.next_target(target), do: [selector], else: []
+
+        %{"properties" => %{"kind" => %{"enum" => ["chapter"]}}} = selector ->
+          refs = Enum.map(chapters, &("chapter:" <> &1["chapter_id"])) |> Enum.uniq()
+
+          if refs == [],
+            do: [],
+            else: [put_in(selector, ["properties", "chapter_ref"], enum(refs))]
+
+        %{"properties" => %{"kind" => %{"enum" => ["reserved_chapter"]}}} = selector ->
+          slots =
+            for r <- receipts,
+                r.source_session_id == request.run[:session_id],
+                r.content["artifact_type"] == "structure",
+                %{"slot_ref" => slot} <- r.content["reserved_chapters"] || [],
+                do: slot
+
+          if slots == [],
+            do: [],
+            else: [put_in(selector, ["properties", "slot_ref"], enum(Enum.uniq(slots)))]
+
+        %{"properties" => %{"kind" => %{"enum" => [kind]}}} = selector ->
+          if kind in kinds, do: [selector], else: []
       end)
 
-    if targets == [], do: [], else: [put_in(spec, path, targets)]
+    if targets == [] do
+      []
+    else
+      [spec |> put_in(path, targets) |> working_title_scope(targets, target)]
+    end
+  end
+
+  defp working_title_scope(spec, targets, position) do
+    chapter_targets =
+      Enum.reject(targets, &(get_in(&1, ["properties", "kind", "enum"]) == ["chapter"]))
+
+    volume_targets =
+      Enum.filter(targets, fn
+        %{"type" => "integer"} ->
+          true
+
+        %{"const" => "opening"} ->
+          true
+
+        %{"const" => "next"} ->
+          NovelApplication.ChapterWorkBasis.next_target(position)["kind"] == "after_volume"
+
+        variant ->
+          get_in(variant, ["properties", "kind", "enum"]) == ["after_volume"]
+      end)
+
+    permissions = [
+      {targets -- chapter_targets, []},
+      {chapter_targets -- volume_targets, ["chapter_title"]},
+      {volume_targets, ~w(chapter_title volume_title)}
+    ]
+
+    variants =
+      for {allowed_targets, names} <- permissions, allowed_targets != [] do
+        fields = Map.new(~w(design used_materials) ++ names, &{&1, %{}})
+
+        object(
+          Map.put(fields, "target", %{"anyOf" => allowed_targets}),
+          ~w(target design used_materials)
+        )
+      end
+
+    spec
+    |> update_in([:input_schema, "properties"], fn properties ->
+      properties
+      |> then(&if(chapter_targets == [], do: Map.delete(&1, "chapter_title"), else: &1))
+      |> then(&if(volume_targets == [], do: Map.delete(&1, "volume_title"), else: &1))
+    end)
+    |> put_in([:input_schema, "anyOf"], variants)
   end
 
   defp position_basis(request, receipts, selected) do

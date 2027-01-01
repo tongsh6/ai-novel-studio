@@ -94,9 +94,9 @@ defmodule NovelApplication.OutlineTool do
   def working_spec do
     %{
       name: "prepare_chapter_work",
-      schema_version: "prepare_chapter_work/v2",
+      schema_version: "prepare_chapter_work/v3",
       description:
-        "按需为一整章组织目标、冲突、情绪与相互承接的文学场景。新章可按明确章序或实际相邻位置定位，应用核定；已有章按实际 read_chapter 取得底稿。直接填写 target、design 和 used_materials（未采用已读材料填 []）。不创建卷章场，不产生正式交付，不改变正式大纲。成功回执的 working_design_ref 可用于同一章 propose_prose 随稿保留工作设计；直接交稿也合法。与正式大纲提案分开。",
+        "按需为一整章组织目标、冲突、情绪与相互承接的文学场景。新章可按明确章序或实际相邻位置定位，应用核定；已有章按实际 read_chapter 取得底稿。先想清这一章要发生什么。卷章暂名可省略，不用为定位起名。已有卷章沿用原名。填写 target、design 和 used_materials（未采用已读材料填 []）。不创建卷章场，不产生正式交付，不改变正式大纲。成功回执的 working_design_ref 可用于同一章 propose_prose 随稿保留工作设计；直接交稿也合法。与正式大纲提案分开。",
       input_schema: working_schema()
     }
   end
@@ -104,9 +104,14 @@ defmodule NovelApplication.OutlineTool do
   defp working_schema do
     targets =
       NovelApplication.ProseInput.creation_target_schema(
-        ProseCreation.chapter_target_fields() ++ [{"chapter_seq", ~w(chapter_seq chapter_title)}],
-        :working
-      )["anyOf"]
+        Enum.reject(ProseCreation.chapter_target_fields(), &(elem(&1, 0) == "opening")),
+        :position
+      )["anyOf"] ++
+        [
+          %{"type" => "integer", "minimum" => 1, "description" => "明确的全书章号"},
+          %{"type" => "string", "const" => "opening", "description" => "空书开篇"},
+          %{"type" => "string", "const" => "next", "description" => "已核定的接写位置"}
+        ]
 
     design =
       text_fields(Outline.fields(:chapter) ++ ["summary"])
@@ -120,6 +125,8 @@ defmodule NovelApplication.OutlineTool do
     object(
       %{
         "target" => %{"oneOf" => targets},
+        "chapter_title" => Map.put(string(), "description", "仅拟建新章时按需暂拟章名；未想好可省略。"),
+        "volume_title" => Map.put(string(), "description", "仅空书开篇或另开新卷时按需暂拟卷名。"),
         "design" => object(design),
         "used_materials" => CreativeMaterialBasis.selection_schema()
       },
