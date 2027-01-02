@@ -4,6 +4,7 @@ defmodule NovelApplication.ChapterWorkBasis do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Observation
   alias NovelDomain.ProseCreation
+  alias NovelPersistence.CreativeMaterialRepo
 
   @doc "Only an actual, currently selected unambiguous continuation offers next."
   def next_target(%{"chapter_target" => %{"kind" => kind}} = position)
@@ -49,8 +50,11 @@ defmodule NovelApplication.ChapterWorkBasis do
           nil
       end
 
+    # 只收窄本次可绑定的设计，不让材料撤回使历史设计或已核定章位一并失效。
+    # 与 bind 使用同一材料版本权威；执行时仍须复核当时现值。
     for {ref, {value, _}} <- receipts(request),
         is_nil(target) or ProseCreation.chapter_target_identity(value["target"]) == target,
+        :ok == CreativeMaterialRepo.verify(request.run[:work_id], value["material_basis"]),
         do: ref
   end
 end

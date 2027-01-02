@@ -85,9 +85,8 @@ defmodule NovelApplication.WorkDecisionTool do
         schema_version: @record_tool <> "/v1",
         description: """
         记下作者这次新说定、以后写作或回改仍要遵守的取舍，包括明确要求保留的空白。只登记取舍，不改正文、大纲或正式档案。
-        作者已明确决定就可以记，不必等他说“记住”，也不必再问一次。讨论、举例、台词、猜测、只试一稿或只改眼前这版都不记。撤回、以后再定分别处理。只选稿、纠正一处人物经历或办理入书，不重复记成长期要求。
+        作者已明确决定就可以记，不必等他说“记住”，也不必再问一次。讨论、举例、台词、猜测、只试一稿或只改眼前这版都不记。改口、撤回、以后再定分别处理。只选稿、纠正一处人物经历或办理入书，不重复记成长期要求。
         一次选同一条作者发言。能分别改口的意思分项，保留所指、否定、条件和例外。分清只改这版、限定某章和全书约定。拿不准是否已经定过，就先查作者取舍。只办明确的部分。
-        先看 summary，再逐项核对 facts 中的结果、范围和当前效力。只把实际生效的内容说成已记下。
         """,
         input_schema:
           input_schema(%{
@@ -130,6 +129,14 @@ defmodule NovelApplication.WorkDecisionTool do
 
     spec = put_in(spec.input_schema["properties"]["items"]["items"]["anyOf"], items)
 
+    conditions =
+      "只限某章却没有对应章可选，先查该章。尚未建章就沿本次委托处理，不能改选全书。\n" <>
+        "人物设定要指明是谁。同名先辨人，已有身份即使没有小传也沿用。\n" <>
+        if(later != [], do: "首次说定暂缓事项时选原项，沿用原范围。只解决一部分就保留其余。界面已经办妥的不用再记。\n", else: "")
+
+    result =
+      "先看 summary，再逐项核对 facts 中的结果、范围和当前效力。只把实际生效的内容说成已记下。未办的说明原因，结果不明先查原回执。按有效取舍继续原委托，不把创作方向说成已经写进书里的事实。"
+
     case refs do
       [] ->
         []
@@ -145,12 +152,17 @@ defmodule NovelApplication.WorkDecisionTool do
           %{
             schema
             | input_schema: Map.put(schema.input_schema, "required", ["items"]),
-              description: spec.description <> note
+              description: spec.description <> note <> "\n" <> conditions <> result
           }
         ]
 
       _ ->
-        [put_in(spec.input_schema["properties"]["author_content_source_ref"]["enum"], refs)]
+        note = "本次有多条可用发言，选真正作出决定的那一条。不同发言分开提交。\n"
+
+        schema =
+          put_in(spec.input_schema["properties"]["author_content_source_ref"]["enum"], refs)
+
+        [%{schema | description: spec.description <> note <> conditions <> result}]
     end
   end
 

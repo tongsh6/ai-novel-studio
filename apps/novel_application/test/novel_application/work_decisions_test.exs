@@ -135,6 +135,8 @@ defmodule NovelApplication.WorkDecisionsTest do
       assert spec
       refute Map.has_key?(spec.input_schema["properties"], "author_content_source_ref")
       refute Jason.encode!(spec.input_schema) =~ "byte_range"
+      assert spec.description =~ "尚未建章就沿本次委托处理，不能改选全书。"
+      assert spec.description =~ "不把创作方向说成已经写进书里的事实。"
 
       [
         %{
@@ -2608,6 +2610,28 @@ defmodule NovelApplication.WorkDecisionsTest do
     assert {:ok, %{facts: []}} = WorkArchiveService.read(work, "decisions", 0, "character:north")
     assert {:ok, %{facts: [fact]}} = WorkArchiveService.read(work, "decisions", 0, first["ref"])
     assert fact["data"]["statement"] == hd(@clauses)
+
+    # Two real chapter-work receipts at one prospective location; only the selected material differs.
+    prepare = fn ir ->
+      for {name, basis} <- [{"first-design", first}, {"last-design", last}] do
+        %{
+          id: name,
+          name: "prepare_chapter_work",
+          arguments: %{
+            "target" => 1,
+            "design" => %{"summary" => name},
+            "used_materials" => [material_source(ir, "again", basis["ref"])]
+          }
+        }
+      end
+    end
+
+    {^session, prepared} = play(work, "先整理第一章的写作构思，暂时不写正文。", prepare, "prepare-sources")
+    spec = Enum.find(prepared.tools, &(&1.name == "propose_prose"))
+
+    assert spec.input_schema["properties"]["working_design_ref"]["enum"] ==
+             ~w(observation:first-design observation:last-design)
+
     withdraw = List.last(item["available_actions"]) |> Map.put("submission_id", "drop-one")
     assert {:ok, _} = AdoptionService.handle_action(work, session, withdraw)
 
@@ -2618,6 +2642,35 @@ defmodule NovelApplication.WorkDecisionsTest do
              NovelPersistence.CreativeMaterialRepo.verify(work, [first])
 
     assert :ok = NovelPersistence.CreativeMaterialRepo.verify(work, [last])
+
+    {^session, after_withdrawal} =
+      play(
+        work,
+        "再核一下现在的作者取舍。",
+        [%{id: "after-drop", name: "read_author_decisions", arguments: %{"view" => "decisions"}}],
+        "after-drop"
+      )
+
+    spec = Enum.find(after_withdrawal.tools, &(&1.name == "propose_prose"))
+
+    assert spec.input_schema["properties"]["working_design_ref"]["enum"] == [
+             "observation:last-design"
+           ]
+
+    # Qualification changed, not the chapter's identity or original working-design receipt.
+    receipts = NovelApplication.ChapterWorkBasis.receipts(after_withdrawal)
+    assert Map.has_key?(receipts, "observation:first-design")
+    assert Map.has_key?(receipts, "observation:last-design")
+
+    assert {:error, :creative_material_stale} =
+             NovelApplication.ChapterWork.bind(
+               %{
+                 "target" => %{"kind" => "opening"},
+                 "working_design_ref" => "observation:first-design"
+               },
+               %{},
+               %{work_id: work, actual_request: after_withdrawal}
+             )
   end
 
   defp decision_material(id, ref),
