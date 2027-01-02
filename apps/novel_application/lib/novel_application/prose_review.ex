@@ -349,10 +349,11 @@ defmodule NovelApplication.ProseReview do
          true <- supplied?(request, pending),
          true <- Enum.all?(checks, &meaningful?/1),
          prior = judgments(request, entry),
-         {:ok, checks} <- bind_corrections(checks, prior) do
+         material_refs = Map.keys(CreativeMaterialBasis.choices(request)),
+         {:ok, checks} <- bind_corrections(checks, blockers(prior, material_refs)) do
       all = effective_checks(prior ++ reference_checks(checks, call_id))
       missing = @ids -- Enum.flat_map(all, & &1["elements"])
-      issues = blockers(all, Map.keys(CreativeMaterialBasis.choices(request)))
+      issues = blockers(all, material_refs)
 
       result =
         observation(call_id, %{
@@ -376,8 +377,8 @@ defmodule NovelApplication.ProseReview do
     |> Enum.map(fn {check, index} -> Map.put(check, "check_ref", "#{call_id}:#{index}") end)
   end
 
-  defp bind_corrections(checks, prior) do
-    choices = Map.new(revisable_checks(prior), &{&1["check_ref"], &1})
+  defp bind_corrections(checks, outstanding) do
+    choices = Map.new(correctable_checks(outstanding), &{&1["check_ref"], &1})
     corrected = for %{"corrects" => ref} <- checks, do: ref
 
     if corrected == Enum.uniq(corrected) and Enum.all?(corrected, &Map.has_key?(choices, &1)) do
@@ -574,7 +575,7 @@ defmodule NovelApplication.ProseReview do
     prompt =
       cond do
         verify ->
-          "按本次实际列出的未解事项补查或更正，仍成立的问题照实保留。"
+          "按本次实际列出的未解事项补查或更正。若已经供给的同版原文证实需改或缺证判断是误判，使用实际开放的 corrects 分支指明原判断；普通 checked 不会自动取消旧问题。仍成立的问题照实保留。"
 
         partial ->
           "只补本次列出的缺项。已收且仍有效的判断不用重交。"
@@ -619,15 +620,16 @@ defmodule NovelApplication.ProseReview do
     }
   end
 
-  defp revisable_checks(checks), do: Enum.filter(checks, &(&1["impact"] == "revise"))
+  defp correctable_checks(checks), do: Enum.filter(checks, &(&1["impact"] in ~w(revise verify)))
 
   defp correction_branch(outstanding, manuscript_refs) do
-    case revisable_checks(outstanding) do
+    case correctable_checks(outstanding) do
       [] ->
         []
 
       checks ->
-        choices = Map.new(checks, &{&1["check_ref"], String.slice(&1["issue"], 0, 96)})
+        choices =
+          Map.new(checks, &{&1["check_ref"], String.slice(&1["issue"] || &1["missing"], 0, 96)})
 
         [
           object(
@@ -635,10 +637,10 @@ defmodule NovelApplication.ProseReview do
               "corrects" => %{
                 "enum" => Map.keys(choices),
                 "description" =>
-                  "同版原文证实某一条需改判断是误判时，选该判断。仍成立的问题继续处理。可更正的判断（数据）" <>
+                  "同版原文证实某条需改或缺证判断是误判时，选该判断并解释依据。已经供给的完整稿可直接核；外部依据仍缺时先查证，不可用本稿代替。仍成立的问题继续处理。可更正的判断（数据）" <>
                     Jason.encode!(choices)
               },
-              "refs" => values(manuscript_refs, "指向证实这项误判的同版原文。"),
+              "refs" => values(manuscript_refs, "指向证实这项需改或缺证误判的实际同版原文。"),
               "checked" => %{"type" => "string", "minLength" => 1}
             },
             ~w(corrects refs checked)

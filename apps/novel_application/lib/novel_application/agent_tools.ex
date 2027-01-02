@@ -513,6 +513,13 @@ defmodule NovelApplication.AgentTools do
         call.name == "read_delivery" ->
           %{"summary" => "还缺准确原件。可用 search_deliveries 按本书稿名、原词、当时章号或已知范围查找。"}
 
+        call.name in ~w(propose_prose revise_prose) and not is_nil(ProseReview.current(request)) and
+            Enum.any?(request.tools, &(&1.name == "submit_chapter_self_check")) ->
+          %{
+            "summary" =>
+              "当前待交章稿已保存，尚未交付。本次正文操作未执行。按实际提供的 submit_chapter_self_check 核对已供给的同版稿及未解判断，不重投正文；需要修改时仅使用本次实际开放的修订操作。"
+          }
+
         call.name == "propose_prose" ->
           target = SessionHistory.supplied_creation_target(request, request)
           ProseInput.target_help(call.arguments, request, target)

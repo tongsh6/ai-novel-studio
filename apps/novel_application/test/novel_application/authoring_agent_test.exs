@@ -7123,14 +7123,27 @@ defmodule NovelApplication.AuthoringAgentTest do
               assert [manuscript] = manuscript_contexts(ir)
               assert manuscript =~ before <> first_draft
 
+              %{name: "propose_prose", id: "repeat-while-reviewing", arguments: %{}}
+
+            %{call_id: "repeat-while-reviewing", status: "unavailable", content: result} ->
+              assert result["summary"] =~ "当前待交章稿已保存"
+              assert result["summary"] =~ "submit_chapter_self_check"
+              assert SessionHistory.current_goal_proposals(ir) == []
+
               update_in(chapter_review("find-append-issue").arguments["checks"], fn [check] ->
                 [
-                  Map.put(check, "elements", check["elements"] -- ["E27", "E31"]),
+                  Map.put(check, "elements", check["elements"] -- ["E27", "E28", "E31"]),
                   %{
                     "elements" => ["E27"],
                     "refs" => ["t2"],
                     "issue" => "推门的句子重复出现。",
                     "impact" => "revise"
+                  },
+                  %{
+                    "elements" => ["E28"],
+                    "refs" => ["本稿"],
+                    "missing" => "需读回合并稿，核对小船是否已靠岸。",
+                    "impact" => "verify"
                   },
                   %{
                     "elements" => ["E31"],
@@ -7142,8 +7155,34 @@ defmodule NovelApplication.AuthoringAgentTest do
               end)
 
             %{call_id: "find-append-issue", status: "ok", content: result} ->
-              assert [false_alarm, _] = result["blocking_checks"]
+              assert [_, _, _] = result["blocking_checks"]
+
+              %{
+                name: "submit_chapter_self_check",
+                id: "repeat-append-check",
+                arguments: %{
+                  "checks" => [
+                    %{"elements" => ["E28"], "refs" => ["t1"], "checked" => "小船已靠岸。"}
+                  ]
+                }
+              }
+
+            %{call_id: "repeat-append-check", status: "ok", content: result} ->
+              assert [false_alarm, false_missing, remaining] = result["blocking_checks"]
+              assert false_missing["impact"] == "verify"
               assert is_binary(false_alarm["check_ref"])
+              assert is_binary(false_missing["check_ref"])
+              assert SessionHistory.current_goal_proposals(ir) == []
+              spec = Enum.find(ir.tools, &(&1.name == "submit_chapter_self_check"))
+              branches = get_in(spec.input_schema, ~w(properties checks items oneOf))
+              correction = Enum.find(branches, &Map.has_key?(&1["properties"], "corrects"))
+
+              assert Enum.sort(correction["properties"]["corrects"]["enum"]) ==
+                       Enum.sort([
+                         false_alarm["check_ref"],
+                         false_missing["check_ref"],
+                         remaining["check_ref"]
+                       ])
 
               %{
                 name: "submit_chapter_self_check",
@@ -7154,6 +7193,11 @@ defmodule NovelApplication.AuthoringAgentTest do
                       "corrects" => false_alarm["check_ref"],
                       "refs" => ["本稿", "t2"],
                       "checked" => "推门只写了一次，先前误把本轮起稿参数又当作一段正文。"
+                    },
+                    %{
+                      "corrects" => false_missing["check_ref"],
+                      "refs" => ["本稿", "t1"],
+                      "checked" => "当前实际合并稿开头就是小船靠岸，原先缺证判断不成立。"
                     }
                   ]
                 }
