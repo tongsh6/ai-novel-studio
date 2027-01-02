@@ -597,7 +597,7 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
 
   test "all non-prose deliveries share explicit confirmation intent, without leaking it to domain payloads" do
     names =
-      ~w(propose_new_character propose_existing_character_profile propose_world_setting propose_new_world_rule propose_world_rule_replacement propose_work_profile propose_outline propose_structure)
+      ~w(propose_new_character propose_existing_character_profile propose_world_setting propose_new_world_rule propose_world_rule_replacement propose_style_rule propose_writing_constraint propose_work_profile propose_outline propose_structure)
 
     context = %{work_id: "work", turn_id: "turn"}
 
@@ -642,6 +642,12 @@ defmodule NovelApplication.CreativeMaterialBasisTest do
            %{
              "title" => "钟声",
              "content" => "子夜鸣钟。",
+             "used_materials" => []
+           }},
+          {"propose_style_rule",
+           %{
+             "title" => "钟声写法",
+             "content" => "写钟响时先写听者的反应。",
              "used_materials" => []
            }},
           {"propose_work_profile", %{"planned_volumes" => 2}}

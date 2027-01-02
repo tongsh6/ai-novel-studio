@@ -141,6 +141,10 @@ defmodule NovelPersistence.WorkArchiveRepo do
   def world_rules(work_id, id \\ nil) when is_binary(work_id),
     do: memory_items(work_id, [MemoryType.world_rule()], id)
 
+  @spec writing_rules(String.t(), String.t() | nil) :: [map()]
+  def writing_rules(work_id, id \\ nil) when is_binary(work_id),
+    do: memory_items(work_id, [MemoryType.style_rule(), MemoryType.constraint()], id)
+
   @doc "Current navigation facts without loading prose bodies or treating a written chapter as complete."
   def creation_overview(work_id) do
     read = fn ->

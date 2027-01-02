@@ -58,11 +58,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
           {"propose_new_world_rule", "world_rule", "WORLD_RULE", "rules"},
           {"propose_world_setting", "foreshadowing", "FORESHADOWING", "foreshadowing"},
           {"propose_world_setting", "plot_fact", "PLOT_FACT", "foreshadowing"},
-          {"propose_world_setting", "style_rule", "STYLE_RULE", "rules"},
-          {"propose_world_setting", "constraint", "CONSTRAINT", "rules"}
+          {"propose_style_rule", "style_rule", "STYLE_RULE", "rules"},
+          {"propose_writing_constraint", "constraint", "CONSTRAINT", "rules"}
         ] do
       args =
-        if tool == "propose_new_world_rule",
+        if tool in ["propose_new_world_rule", "propose_style_rule", "propose_writing_constraint"],
           do: %{"content" => text, "used_materials" => []},
           else: %{"content" => text, "category" => category, "used_materials" => []}
 
@@ -426,7 +426,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     end
 
     archive_page =
-      AgentTools.execute("read_archive", %{"facet" => "rules"}, "rules-page", context).observation
+      AgentTools.execute("read_writing_rules", %{}, "rules-page", context).observation
 
     assert archive_page.status == "partial"
     archive_cursor = archive_page.content["next_cursor"]
@@ -442,7 +442,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     }
 
     archive_next =
-      AgentTools.execute("read_archive", %{"cursor" => archive_cursor}, "rules-next", %{
+      AgentTools.execute("read_writing_rules", %{"cursor" => archive_cursor}, "rules-next", %{
         context
         | actual_request: archive_request
       }).observation

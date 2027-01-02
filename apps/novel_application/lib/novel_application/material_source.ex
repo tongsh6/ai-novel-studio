@@ -26,6 +26,9 @@ defmodule NovelApplication.MaterialSource do
   def key(%{content: %{"tool" => "read_world_rules", "selector" => selector}}),
     do: {:world_rule, selector}
 
+  def key(%{content: %{"tool" => "read_writing_rules", "selector" => selector}}),
+    do: {:writing_rule, selector}
+
   def key(%{content: %{"tool" => "read_author_decisions", "selector" => selector}}),
     do: {:author_decisions, selector}
 
@@ -121,6 +124,9 @@ defmodule NovelApplication.MaterialSource do
 
   def version(work_id, {:world_rule, selector}),
     do: NovelApplication.WorldRuleRead.version(work_id, selector)
+
+  def version(work_id, {:writing_rule, selector}),
+    do: NovelApplication.WritingRuleRead.version(work_id, selector)
 
   def version(work_id, {:author_decisions, selector}),
     do: NovelApplication.AuthorDecisionRead.version(work_id, selector)
@@ -330,6 +336,8 @@ defmodule NovelApplication.MaterialSource do
   defp reread({:character_read, tool, selector}, _), do: [path(tool, selector)]
 
   defp reread({:world_rule, selector}, _), do: [path("read_world_rules", selector)]
+
+  defp reread({:writing_rule, selector}, _), do: [path("read_writing_rules", selector)]
 
   defp reread({:author_decisions, selector}, _),
     do: [NovelApplication.AuthorDecisionRead.path(selector)]

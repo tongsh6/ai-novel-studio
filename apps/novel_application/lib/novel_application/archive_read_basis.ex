@@ -98,6 +98,12 @@ defmodule NovelApplication.ArchiveReadBasis do
        do: {:world_rule, selector}
 
   defp material_scope(%{
+         content: %{"tool" => "read_writing_rules", "selector" => selector},
+         coverage: %{"kind" => "writing_rule_range"}
+       }),
+       do: {:writing_rule, selector}
+
+  defp material_scope(%{
          content: %{"tool" => "read_archive", "facet" => facet} = content,
          coverage: %{"kind" => "archive_fact_range"}
        })
@@ -111,6 +117,8 @@ defmodule NovelApplication.ArchiveReadBasis do
        do: facts
 
   defp material_facts(%{content: %{"tool" => "read_world_rules", "facts" => facts}}), do: facts
+
+  defp material_facts(%{content: %{"tool" => "read_writing_rules", "facts" => facts}}), do: facts
 
   defp material_facts(%{content: %{"tool" => "read_archive", "facet" => facet, "facts" => facts}})
        when facet not in ~w(decisions later character_passages), do: facts

@@ -125,7 +125,8 @@ defmodule NovelApplication.WorldRuleProposal do
 
   @doc "按本次真实已读规则与完整未采用资料稿版本供给动态选项；没有可替换目标时不发 11B。"
   def supply(%{name: @new} = spec, request) do
-    bases = draft_bases(request, &match?({:new, _}, CandidateVersion.world_rule_intent(&1)))
+    bases =
+      draft_bases(request, &match?({:new, "world_rule", _}, CandidateVersion.rule_intent(&1)))
 
     if map_size(bases) == 0 do
       [spec]
@@ -143,7 +144,7 @@ defmodule NovelApplication.WorldRuleProposal do
     else
       bases =
         draft_bases(request, fn original ->
-          case CandidateVersion.world_rule_intent(original) do
+          case CandidateVersion.rule_intent(original) do
             {:replace, ref} when is_map_key(targets, ref) ->
               target = targets[ref]
 
@@ -210,7 +211,7 @@ defmodule NovelApplication.WorldRuleProposal do
           }
 
           if spec.name == @replacement do
-            {:replace, ref} = CandidateVersion.world_rule_intent(base.original)
+            {:replace, ref} = CandidateVersion.rule_intent(base.original)
             put_in(branch, ["properties", "replacement"], %{"enum" => [ref]})
           else
             branch
@@ -403,7 +404,7 @@ defmodule NovelApplication.WorldRuleProposal do
     bases =
       draft_bases(
         context.actual_request,
-        &match?({:new, _}, CandidateVersion.world_rule_intent(&1))
+        &match?({:new, "world_rule", _}, CandidateVersion.rule_intent(&1))
       )
 
     case bases[ref] do
@@ -422,7 +423,7 @@ defmodule NovelApplication.WorldRuleProposal do
     bases =
       draft_bases(
         context.actual_request,
-        &match?({:replace, _}, CandidateVersion.world_rule_intent(&1))
+        &match?({:replace, _}, CandidateVersion.rule_intent(&1))
       )
 
     case bases[ref] do
@@ -453,7 +454,7 @@ defmodule NovelApplication.WorldRuleProposal do
       content == selected_payload["content"] ->
         {:error, :setting_revision_unchanged, "新内容与指定稿件相同，没有新变更，不必重交。"}
 
-      new_rule? and not match?({:new, _}, CandidateVersion.world_rule_intent(original)) ->
+      new_rule? and not match?({:new, "world_rule", _}, CandidateVersion.rule_intent(original)) ->
         {:error, :world_rule_revision_base_unavailable, "未能沿稿修订。请读回作者指定的实际版本，不要自行换成最近一稿。"}
 
       true ->

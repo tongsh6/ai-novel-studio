@@ -10,8 +10,7 @@ defmodule NovelPersistence.AdoptionRepository do
     AdoptionStatus,
     MemoryScope,
     MemorySourceType,
-    MemoryStatus,
-    MemoryType
+    MemoryStatus
   }
 
   alias NovelDomain.{
@@ -1714,21 +1713,20 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp creation_target_available(
-         work,
-         %{"artifact_type" => "world_setting", "payload" => %{"category" => "world_rule"}} = entry
-       ) do
-    case CandidateVersion.world_rule_creation_target(work, entry) do
-      nil ->
-        :ok
+  defp creation_target_available(work, %{"artifact_type" => "world_setting"} = entry) do
+    case CandidateVersion.rule_intent(entry) do
+      {:new, category, _} ->
+        id = CandidateVersion.rule_creation_target(work, entry)
 
-      id ->
-        if WorkArchiveRepo.current_world_rules(work, [id]) == [],
+        if WorkArchiveRepo.rules(work, [id]) == [],
           do: :ok,
           else:
             {:error,
              {:adoption_action_unavailable,
-              %{"discussion_reason" => "world_rule_creation_target_occupied"}}}
+              %{"discussion_reason" => "#{category}_creation_target_occupied"}}}
+
+      _ ->
+        :ok
     end
   end
 
@@ -2139,7 +2137,7 @@ defmodule NovelPersistence.AdoptionRepository do
     chapter_ids = for {_, {"prose", id, _}} <- targets, do: id
     chapters = ReadingProjectionRepo.chapter_base_hashes(work_id, chapter_ids)
     rule_ids = for {_, {"memory", id, _}} <- targets, do: id
-    rules = Map.new(WorkArchiveRepo.current_world_rules(work_id, rule_ids), &{&1.id, &1})
+    rules = Map.new(WorkArchiveRepo.rules(work_id, rule_ids), &{&1.id, &1})
 
     profile_version =
       if Enum.any?(targets, fn {_, {kind, _, _}} -> kind == "profile" end) do
@@ -2160,11 +2158,16 @@ defmodule NovelPersistence.AdoptionRepository do
         {"profile", _, version} ->
           {row, compare_revision(entry, profile_version, version, "work_profile_review_required")}
 
-        {"memory", id, :new_rule} ->
+        {"memory", id, {:new_rule, category}} ->
           current = rules[id] && CreativeMaterialRepo.version("memory", rules[id])
 
           {row,
-           compare_revision(entry, current, :new_rule, "world_rule_creation_target_occupied")}
+           compare_revision(
+             entry,
+             current,
+             {:new_rule, category},
+             "#{category}_creation_target_occupied"
+           )}
 
         {"memory", id, version} ->
           current = CreativeMaterialRepo.version("memory", rules[id])
@@ -2213,13 +2216,13 @@ defmodule NovelPersistence.AdoptionRepository do
        )
        when is_binary(version), do: {"memory", id, version}
 
-  defp revision_target(
-         %{"artifact_type" => "world_setting", "payload" => %{"category" => "world_rule"}} = entry,
-         work
-       ) do
-    case CandidateVersion.world_rule_creation_target(work, entry) do
-      nil -> nil
-      id -> {"memory", id, :new_rule}
+  defp revision_target(%{"artifact_type" => "world_setting"} = entry, work) do
+    case CandidateVersion.rule_intent(entry) do
+      {:new, category, _} ->
+        {"memory", CandidateVersion.rule_creation_target(work, entry), {:new_rule, category}}
+
+      _ ->
+        nil
     end
   end
 
@@ -2259,7 +2262,7 @@ defmodule NovelPersistence.AdoptionRepository do
   defp revision_target(_, _), do: nil
 
   defp compare_revision(entry, nil, :first_profile, _), do: entry
-  defp compare_revision(entry, nil, :new_rule, _), do: entry
+  defp compare_revision(entry, nil, {:new_rule, _}, _), do: entry
   defp compare_revision(entry, version, version, _reason) when is_binary(version), do: entry
 
   defp compare_revision(entry, _, _, reason), do: require_review(entry, reason)
@@ -2450,8 +2453,8 @@ defmodule NovelPersistence.AdoptionRepository do
       tags = normalize_string_list(field(payload, :tags))
 
       id =
-        if is_binary(artifact_id) and type == MemoryType.world_rule() do
-          CandidateVersion.world_rule_creation_target(work.id, %{
+        if is_binary(artifact_id) do
+          CandidateVersion.rule_creation_target(work.id, %{
             "artifact_id" => artifact_id,
             "payload" => payload
           }) || Ecto.UUID.generate()

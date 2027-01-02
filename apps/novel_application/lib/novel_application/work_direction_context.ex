@@ -188,7 +188,8 @@ defmodule NovelApplication.WorkDirectionContext do
                 obs.content["tool"] in [
                   "read_archive",
                   "read_author_decisions",
-                  "read_world_rules"
+                  "read_world_rules",
+                  "read_writing_rules"
                 ],
                 fact <- sources,
                 {:ok, version, reads} <- [

@@ -316,14 +316,14 @@ defmodule NovelApplication.DeliveryDecisionTool do
           key(:person, NovelDomain.CandidateVersion.character_target_id(work, entry))
 
         "world_setting" ->
-          case NovelDomain.CandidateVersion.world_rule_intent(entry) do
+          case NovelDomain.CandidateVersion.rule_intent(entry) do
             {:replace, ref} ->
               key(:rule, ref)
 
-            {:new, _} ->
+            {:new, category, _} ->
               key(
-                :rule_intent,
-                NovelDomain.CandidateVersion.world_rule_creation_target(work, entry)
+                {:rule_intent, category},
+                NovelDomain.CandidateVersion.rule_creation_target(work, entry)
               )
 
             _ ->

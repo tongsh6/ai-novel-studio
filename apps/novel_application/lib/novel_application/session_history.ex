@@ -260,6 +260,9 @@ defmodule NovelApplication.SessionHistory do
         %{name: "read_world_rules"} ->
           [NovelApplication.WorldRuleRead.spec(request)]
 
+        %{name: "read_writing_rules"} ->
+          [NovelApplication.WritingRuleRead.spec(request)]
+
         %{name: tool} = spec
         when tool in ["propose_new_character", "propose_existing_character_profile"] ->
           NovelApplication.CharacterProposal.supply(spec, request, material, character_bases)
@@ -267,6 +270,10 @@ defmodule NovelApplication.SessionHistory do
         %{name: tool} = spec
         when tool in ["propose_new_world_rule", "propose_world_rule_replacement"] ->
           NovelApplication.WorldRuleProposal.supply(spec, request)
+
+        %{name: tool} = spec
+        when tool in ["propose_style_rule", "propose_writing_constraint"] ->
+          NovelApplication.WritingRuleProposal.supply(spec, request)
 
         %{name: "apply_author_attribution"} = spec ->
           NovelApplication.CharacterPassageCorrection.supply_author(

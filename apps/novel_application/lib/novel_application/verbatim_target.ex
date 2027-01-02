@@ -30,11 +30,25 @@ defmodule NovelApplication.VerbatimTarget do
       prose(request, ordinary_prose, receipts, target) ++
         if("propose_new_character" in tools, do: characters(run.work_id, material), else: []) ++
         if("propose_world_setting" in tools,
-          do: settings(run.work_id, material, WorldSetting.categories() -- ["world_rule"], false),
+          do:
+            settings(
+              run.work_id,
+              material,
+              WorldSetting.categories() -- ~w(world_rule style_rule constraint),
+              false
+            ),
           else: []
         ) ++
         if("propose_new_world_rule" in tools or "propose_world_rule_replacement" in tools,
           do: settings(run.work_id, material, ["world_rule"], true),
+          else: []
+        ) ++
+        if("propose_style_rule" in tools,
+          do: settings(run.work_id, material, ["style_rule"], false),
+          else: []
+        ) ++
+        if("propose_writing_constraint" in tools,
+          do: settings(run.work_id, material, ["constraint"], false),
           else: []
         ) ++
         if("propose_work_profile" in tools, do: [profile()], else: [])

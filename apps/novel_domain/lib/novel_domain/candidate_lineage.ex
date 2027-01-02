@@ -56,7 +56,7 @@ defmodule NovelDomain.CandidateLineage do
 
         match?(%Version{kind: :prose, text: text} when is_binary(text), versions[ref]) or
           match?(
-            %Version{kind: kind} when kind in [:volume_plan, :character_profile, :world_rule],
+            %Version{kind: kind} when kind in [:volume_plan, :character_profile, :rule],
             versions[ref]
           )
       end)

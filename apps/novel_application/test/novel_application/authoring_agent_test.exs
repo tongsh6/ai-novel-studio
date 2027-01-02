@@ -385,7 +385,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  name: "read_character_profile",
                  arguments: %{"character_ref" => person["ref"]}
                },
-               %{id: "exact-rules", name: "read_archive", arguments: %{"facet" => "rules"}},
+               %{id: "exact-rules", name: "read_world_rules", arguments: %{}},
                %{id: "exact-chapter", name: "read_chapter", arguments: %{"chapter_id" => chapter}}
              ]
            }}
@@ -1059,6 +1059,189 @@ defmodule NovelApplication.AuthoringAgentTest do
 
     assert length(WorkArchiveRepo.world_rules(work.id)) == 2
     assert Enum.count(WorkArchiveRepo.world_rules(work.id), &(&1.summary == "西门钟楼")) == 2
+  end
+
+  test "同一新增风格规则意图的两版互斥，采用后另一版不可再建，独立同名新风格规则仍可另设", %{
+    work: work
+  } do
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.{AdoptionRepository, DataCase, InteractionRepo, WorkArchiveRepo}
+
+    call = fn id, name, args ->
+      {:ok, %{content: "", tool_calls: [%{id: id, name: name, arguments: args}]}}
+    end
+
+    Stub.set_handler(fn ir ->
+      if "first-style" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "先看这份写法稿。", tool_calls: []}},
+        else:
+          call.("first-style", "propose_style_rule", %{
+            "title" => "重逢留白",
+            "content" => "写久别重逢，尽量用称呼和动作表现关系变化。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, started} =
+      run_turn(%{work_id: work.id, text: "拟一条全书重逢场景的写法，先给我看。"})
+
+    await_idle({work.id, started.session_id})
+    assert started.turn_result["status"] == "completed"
+    assert %{deliveries: [root]} = AdoptionRepository.delivery_history(work.id)
+    ref = "artifact:" <> root["artifact_id"]
+    assert root["payload"]["category"] == "style_rule"
+    assert WorkArchiveRepo.writing_rules(work.id) == []
+
+    assert {:ok, _} =
+             InteractionRepo.record_user_message(%{
+               work_id: work.id,
+               session_id: started.session_id,
+               turn_id: "style-hand",
+               text: "我把后半句改成保留亲口说清时的直白的话。",
+               metadata: %{
+                 "submission" => %{
+                   "kind" => "answer",
+                   "content_edit" => %{
+                     "artifact_ref" => ref,
+                     "source_turn_ref" => root["source_turn_ref"],
+                     "edited_content" => "写久别重逢，尽量用称呼和动作表现关系变化，人物愿意亲口说清时保留那句直白的话。"
+                   }
+                 }
+               }
+             })
+
+    Stub.set_handler(fn ir ->
+      ids = RequestIR.call_ids(ir.messages)
+
+      cond do
+        "revise-style" in ids ->
+          {:ok, %{content: "已按这一版补了不规定固定动作。", tool_calls: []}}
+
+        "read-style-hand" in ids ->
+          page =
+            Enum.find(
+              RequestIR.Observation.usable_observations(ir),
+              &(&1.call_id == "read-style-hand")
+            )
+
+          spec = Enum.find(ir.tools, &(&1.name == "propose_style_rule"))
+
+          assert page.content["version_ref"] in spec.input_schema["properties"][
+                   "base_delivery_ref"
+                 ]["enum"]
+
+          call.("revise-style", "propose_style_rule", %{
+            "base_delivery_ref" => page.content["version_ref"],
+            "content" => "写久别重逢，尽量用称呼和动作表现关系变化，人物愿意亲口说清时保留那句直白的话，不规定固定的身体动作。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+
+        "find-style-draft" in ids ->
+          call.(
+            "read-style-hand",
+            "read_delivery",
+            structured_version_args(ir, ref, "author_input:style-hand")
+          )
+
+        true ->
+          call.("find-style-draft", "search_deliveries", %{"query" => "重逢留白"})
+      end
+    end)
+
+    {:ok, revised} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "沿我改过的那份重逢写法，再补上不规定固定动作。"
+      })
+
+    await_idle({work.id, started.session_id})
+    assert revised.turn_result["status"] == "completed"
+
+    entries = AdoptionRepository.delivery_history(work.id).deliveries
+    assert length(entries) == 2
+    child = Enum.find(entries, &(&1["artifact_id"] != root["artifact_id"]))
+    assert child["draft_origin"] == ref
+    assert child["draft_number"] == 2
+    assert child["revision_source"]["artifact_ref"] == ref
+    assert child["revision_source"]["version_kind"] == "submitted_edit"
+    assert child["payload"]["category"] == "style_rule"
+    assert child["payload"]["title"] == "重逢留白"
+    assert child["payload"]["revision_of"]["artifact_ref"] == ref
+    assert child["payload"]["revision_of"]["creation_intent_ref"] == ref
+    assert WorkArchiveRepo.writing_rules(work.id) == []
+
+    accept = fn entry ->
+      Enum.find(entry["eligible_effects"], &(&1["action_type"] == "accept"))
+    end
+
+    original_action = accept.(root)
+    assert original_action
+
+    competing =
+      for entry <- [root, child],
+          do: %{
+            name: "accept_delivery",
+            arguments: %{"artifact_ref" => "artifact:" <> entry["artifact_id"]},
+            call_id: entry["artifact_id"]
+          }
+
+    assert NovelApplication.DeliveryDecisionTool.conflicting_accepts(work.id, competing, %{}) ==
+             competing
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(child)).()
+
+    assert [
+             %{
+               content: "写久别重逢，尽量用称呼和动作表现关系变化，人物愿意亲口说清时保留那句直白的话，不规定固定的身体动作。",
+               summary: "重逢留白",
+               type: "STYLE_RULE"
+             }
+           ] = WorkArchiveRepo.writing_rules(work.id)
+
+    assert {:ok, old} = AdoptionRepository.delivery_for_decision(work.id, root["artifact_id"])
+    refute accept.(old)
+    assert Enum.any?(old["eligible_effects"], &(&1["action_type"] == "discard"))
+
+    assert {:error,
+            {:adoption_action_unavailable,
+             %{"discussion_reason" => "style_rule_creation_target_occupied"}}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, original_action).()
+
+    Stub.set_handler(fn ir ->
+      if "independent-style" in RequestIR.call_ids(ir.messages),
+        do: {:ok, %{content: "另拟了一条同名写法。", tool_calls: []}},
+        else:
+          call.("independent-style", "propose_style_rule", %{
+            "title" => "重逢留白",
+            "content" => "重逢时不插回忆，只写眼前这一个动作和一句话。",
+            "used_materials" => [],
+            "request_confirmation" => false
+          })
+    end)
+
+    {:ok, independent_turn} =
+      run_turn(%{
+        work_id: work.id,
+        session_id: started.session_id,
+        text: "另拟一条也叫重逢留白的新写法，写重逢时不插回忆。"
+      })
+
+    await_idle({work.id, started.session_id})
+    assert independent_turn.turn_result["status"] == "completed"
+
+    all = AdoptionRepository.delivery_history(work.id).deliveries
+    independent = Enum.find(all, &(&1["source_tool_result_ref"] == "independent-style"))
+    refute independent["draft_origin"] == ref
+
+    assert {:ok, %{"action_status" => "adopted"}} =
+             DataCase.delivery_decision_fixture(work.id, started.session_id, accept.(independent)).()
+
+    assert length(WorkArchiveRepo.writing_rules(work.id)) == 2
+    assert Enum.count(WorkArchiveRepo.writing_rules(work.id), &(&1.summary == "重逢留白")) == 2
   end
 
   test "character revision hand edit preserves identity and untouched profile fields", %{
