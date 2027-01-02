@@ -71,3 +71,21 @@
 | G4 [世界观与规则](VS-00G-fact-inventory-run/G4.md#worldbuilding-delivery) | 按[38 项落地定稿](VS-00G-fact-inventory-run/G4.md#worldbuilding-scope)与[分项取得 D](VS-00G-fact-inventory-run/G4.md#world-rule-parts-delivery)核已有来源、查改和 Hook 缺口，按[09G、11A、11B 定稿](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#world-rule-instructions)核查阅、交付和正式结果 | 见下节 |
 | G5 [09H、11C、11D](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#other-knowledge-tool-boundaries) | 按已定职责与[方案 C 的资料分工](VS-00G-fact-inventory-run/G5.md#writing-requirements-delivery)落实[三项指令定稿](VS-00G-fact-inventory-run/G5.md#writing-rule-tool-review)，沿现有两种规则类型合查、分开交付。独立偏好样本沿 B55 的条件办理 | 作者只要求本章少写心理时，下一章不受永久限制。两份规则稿只采用一份，重开只读到实际生效项 |
 | G6 [09I、09J、12A、12B](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#plot-and-foreshadowing-instructions) | 已确认职责。[关键剧情事实 26 项](VS-00G-fact-inventory-run/G6-facts.md#plot-fact-scope)与[伏笔与悬念 30 项](VS-00G-fact-inventory-run/G6-suspense.md#foreshadowing-scope)均按方案 C 定稿。按[四项指令定稿](VS-00G-fact-inventory-run/G6-shared.md#plot-tool-review)实施。按已定边界从合并读口分查、分别交稿。提供原文和不确定性供 [VS-00F](VS-00F-five-ledgers-three-state.md#长篇审读与裁决) 审读 | 同一段可分别查到“他说过”与“他为什么这么说仍是疑问”，采纳一项不使另一项成立。不把已确认伏笔报告为正文已回收 |
+
+## 2027-01-02 · G1–G4 实现全链路复审（基线 d5f39a10）
+
+本次只读核对愿景、领域范围、VS-00M 契约、各步验收原案、应用/领域/持久化执行链及既有实模 HTTP 请求、工具结果和真实桌面记录。不是新的实窗验收，不修改设计、代码、业务库或 NEXT，不以测试数量判定完成。HTTP 200 只证明供应商完成请求；工具成功另核下一次实际请求中的同 call_id 回执、正式结果及后续取用。可核日志 12-30（44 请求）、12-31（220 请求）、01-02（71 请求）；以下行号为原日志物理行号，不在仓库复制原始日志/正文。
+
+| 阶段 | 已实现并有证据 | 未闭环、实现缺口或设计保留 |
+|---|---|---|
+| [G1](VS-00G-fact-inventory-run/G1.md) | SessionHistory → CreativeMaterialRepo 的同作品正式快照 → WorkDirectionContext 的作品方向/规则/全书纲/有效取舍及覆盖 → 实际工具供给；已验无纲可写、同书新会话接续、局部编辑不改其他原稿、部分作者取舍/撤回/推迟/问答。01-02 行35→36 真实关闭问题；行63–71 未建章位置读写及拟章工作依据有实模证据。d5f39a10 新增局部未建章不能扩大为全书及旧材料当前版本检查。 | 局部成稿曾在预审之后再发生14处变化，尚不能以历史预审签收最终正式版本；新版代码未跑真实完整拟章→使用 working_design_ref→自检→正式交付→重开取用；08精确范围读、独立23B确认及24剩余分支尚欠真实证据。真实长历史54–62容量拒绝仍无最终答复；记录为 G1/AU11 待核而非假称通过。 |
+| [G2](VS-00G-fact-inventory-run/G2.md) | CharacterRead 09A/09B 共用身份/正式小传/决定、名称线索，不把同名当身份；CharacterProposal 10A/10B v3 区分新建、已有首次补传及修订，CandidateVersion/Lineage 保护同创建意图和版本，已有 Stub 复合验收。12-30 行13/15/16、12-31 行2/14/169/196 的真实成功回执确认读口与未写小传的既有身份可用。 | **确认实现不足**：09B 的 topics 七个主题目前仅 identity 单独读取与其余全部读取两种分支（CharacterRead.entries/profile_fact）；其他主题并未独立投影。不是要求立即多建字段；按35 §5 已定30项，优先核原件是否满足。真实10A/10B同名双人只改目标、首次补传、沿稿手改保护及采用后重开尚无本批 HTTP 链证据；年龄按需时点和小传规范保留原任务。 |
+| [G3](VS-00G-fact-inventory-run/G3.md) | CharacterRead.experience_snapshot → WorkArchiveService.passage_snapshot → ReadingProjectionRepo 当前原段与归属，13/14C 及 B48 的14A/B 分开操作。12-30 行27六处整理均成功，32参数拒绝后33、35成功改AI概括，41→42 作者纠正归属成功；原文、另一处与作者原话保护有测试及既有实窗记录。12-31 09C 有实际分页。 | **已明确的未完成能力**：09C 实际只按章/整理文字分页，尚不能可靠按人物稳定身份或共同角色事件查询（明确不伪造身份参数）；22项设计中按时点、原件关联等仍依已有来源/后续能力，不提前建事件表。14A实际实窗、更正后重开人物页→后文沿用待验。01-02 52→53 两处整理在此前只读查证场景实际发生，作者答复未说明；核 G1/AU11 反馈真实性，在允许主动整理的同时不能说成完全无写入。 |
+| [G4](VS-00G-fact-inventory-run/G4.md) | WorldRuleRead/Proposal 09G/11A/11B 现役，真实01-02 行1→2 无规则，4→5 新增交稿，6→7 正式采用，7→8 新版可读，9→10 替换交稿，11→12 正式采用，13→14 新条文回读；14、16 为继续拟稿/确认题，不等于已采用。版本、同一创造意图和手改保护沿现有提案链。 | 同意过的38项范围不是38个字段。独立背景/硬规则条件与例外查改、分项 D/Hook05 有条件长期维护、旧分项退出和历史适用性仍未闭环；同意/手改/两版互斥的完整实窗及后文实际使用尚欠。read_archive(rules) 仍是现役合读过渡口，依 G5 收敛写作要求，不属于无依据删除。 |
+
+### 贯穿 G1–G4 的承重链与接续顺序
+
+- 同一作品 → 作者意图和有效决定 → 当前正式版本 → 按业务意图读/写 → 实际材料引用及可用范围 → 模型生成/整理 → 稿件交付 → 作者取舍与精确版本采用 → 重开/后续请求。已共用 RequestIR、MaterialPage、MaterialSource、CreativeMaterialRepo、候选版本链。继续沿此体系核证，不另建资料副本、兼容入口或强制所有章节执行相同步骤。
+- G1 的最终成稿连贯性、真实引用及全局引导是共同验收主线。当前先收 G1/AU11 已在做的缺口；结合已排的真实 B105/B48 场景，一批实窗把 G2/G3/G4 相互关联的读、改、用、重开验清楚，不能把相互独立的工具成功相加算完成。已确认的 G2 分主题不足、G3 人物身份查询缺口、G1 材料与回复反馈按原任务继续核，未达条件的 G4 分项仍按方案 D，暂不扩大范围。
+- **规模风险（待专项实测）**：CreativeMaterialRepo.formal_context_snapshot 当前取整书 position、characters、rules、foreshadowing 及 outline，WorkDirectionContext 对决定有覆盖限额但 rules 全进快照；09C 无章条件读取整书既有经历，CharacterRead 的名称线索先取已整理记录再筛。并非已证明500–1000万字性能不合格，但分页返回并不等于数据库分页，须沿既有大书性能任务核读取量、序列化、实际请求 token、时间及资料增长；不另设架构、不全量记录。
+- 结论：G1–G4 当前均不可整体签收。区分已实施未实窗、可复用资料的保留范围、已确认实际缺口与模型表现（错误调用/误解作者范围/有原文仍使用不当）。本次无新运行，不替代真实作者场景验收。
